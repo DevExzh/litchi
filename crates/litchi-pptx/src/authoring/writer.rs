@@ -170,6 +170,7 @@ fn assemble_parts<'a>(deck: &'a Deck, images: Images<'a>) -> Result<OpcPackage> 
         images,
         media: HashMap::new(),
         media_parts: Vec::new(),
+        waves: HashMap::new(),
         embedded_parts: Vec::new(),
         next_media: 1,
         next_embedded: 1,
@@ -229,6 +230,7 @@ struct Writer<'d> {
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
     media_parts: Vec<(String, String, Vec<u8>)>,
+    waves: HashMap<u64, usize>,
     embedded_parts: Vec<(String, String, Vec<u8>)>,
     next_media: usize,
     next_embedded: usize,
@@ -895,11 +897,7 @@ impl Writer<'_> {
                     if let Some(payload) = payload
                         && let Some(kind) = payload.media_kind
                     {
-                        let rel = self.media_rel(payload, kind, part);
-                        let tag = match kind {
-                            MediaKind::Audio => "audioFile",
-                            MediaKind::Video => "videoFile",
-                        };
+                        let media = self.media_xml(payload, kind, part);
                         let poster = match fallback {
                             Some(image) => self.image_rel(image.0, part)?.map(|id| {
                                 format!(
@@ -911,7 +909,7 @@ impl Writer<'_> {
                         let sp_pr = self.sp_pr(shape, part)?;
                         let _ = write!(
                             xml,
-                            "<p:pic><p:nvPicPr>{c_nv_pr}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr><a:{tag} r:link=\"{rel}\"/></p:nvPr></p:nvPicPr><p:blipFill>{poster}</p:blipFill>{sp_pr}</p:pic>"
+                            "<p:pic><p:nvPicPr>{c_nv_pr}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr>{media}</p:nvPr></p:nvPicPr><p:blipFill>{poster}</p:blipFill>{sp_pr}</p:pic>"
                         );
                         return Ok(());
                     }

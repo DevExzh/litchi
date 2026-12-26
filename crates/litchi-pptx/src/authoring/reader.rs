@@ -14,12 +14,13 @@ use super::model::{
     Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color,
     ColorScheme, Comment, Container, Crop, CustomShow, Dash, Deck, Direction, Effect, FieldKind,
     Fill, Geometry, Image, ImageRef, Issue, Layout, LayoutRole, Line, Link, ListStyle, Location,
-    Master, MediaKind, Numbering, Opaque, OpaquePayload, ParaProps, Paragraph, Path, PathCommand,
+    Master, Numbering, Opaque, OpaquePayload, ParaProps, Paragraph, Path, PathCommand,
     PictureFormat, Placeholder, PlaceholderKind, Preset, Run, RunProps, SchemeSlot, Shape,
     ShapeKind, Slide, Spacing, Speed, Subject, Table, TextBody, Theme, Transition,
     TransitionEffect, Xfrm,
 };
 use super::tree::Element;
+mod media;
 mod table_style;
 use crate::{Error, Result};
 
@@ -65,6 +66,7 @@ fn read_deck(package: &crate::Package, used_layouts_only: bool) -> Result<Deck> 
         opc,
         issues: Vec::new(),
         images: HashMap::new(),
+        media: media::SlideMedia::default(),
         deck_images: Vec::new(),
         theme: Theme::default(),
         slide_parts: Vec::new(),
@@ -135,6 +137,7 @@ struct Reader<'p> {
     opc: &'p OpcPackage,
     issues: Vec<Issue>,
     images: HashMap<String, Option<ImageRef>>,
+    media: media::SlideMedia,
     deck_images: Vec<Image>,
     theme: Theme,
     slide_parts: Vec<String>,
@@ -799,12 +802,12 @@ impl Reader<'_> {
                         || nv_pr.descendant("media").is_some()
                 });
                 let media_payload = if is_media {
-                    self.media_payload(owner, id)
+                    self.media.payload(self.opc, owner, id)
                 } else {
                     None
                 };
                 if is_media && media_payload.is_none() {
-                    self.issue(Subject::Media, Effect::PreviewOnly, location);
+                    self.issue(Subject::Media, Effect::NotRead, location);
                 }
                 let crop =
                     element
@@ -945,24 +948,6 @@ impl Reader<'_> {
             shape.text = Some(text);
         }
         Ok(Some(shape))
-    }
-
-    fn media_payload(&self, owner: &PackURI, shape_id: u32) -> Option<OpaquePayload> {
-        let list = crate::media_parts::load(self.opc, owner).ok()?;
-        let picture = list
-            .pictures
-            .into_iter()
-            .find(|picture| picture.shape_id == shape_id)?;
-        let resource = picture.resource?;
-        Some(OpaquePayload {
-            content_type: resource.content_type,
-            bytes: resource.data.as_slice().to_vec(),
-            media_kind: Some(match picture.kind {
-                crate::media_parts::Kind::Audio => MediaKind::Audio,
-                crate::media_parts::Kind::Video => MediaKind::Video,
-            }),
-            target: Some(resource.part_name),
-        })
     }
 
     /// The list style text in a shape inherits: the master text style for

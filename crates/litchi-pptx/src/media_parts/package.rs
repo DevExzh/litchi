@@ -24,6 +24,26 @@ pub(crate) fn load_with_limits(
     slide_name: &PackURI,
     limits: Limits,
 ) -> Result<List> {
+    load_pictures(package, slide_name, limits, false)
+}
+
+/// Keep independently resolvable pictures for conversion. Edits and replay
+/// still require the entire graph to validate.
+pub(crate) fn for_authoring(package: &OpcPackage, slide_name: &PackURI) -> Result<List> {
+    load_pictures(
+        package,
+        slide_name,
+        Limits::from_source(package.read_limits()),
+        true,
+    )
+}
+
+fn load_pictures(
+    package: &OpcPackage,
+    slide_name: &PackURI,
+    limits: Limits,
+    partial: bool,
+) -> Result<List> {
     if package
         .rels()
         .iter()
@@ -39,7 +59,7 @@ pub(crate) fn load_with_limits(
     let conformance = document_conformance_with_limits(slide.blob(), limits)?;
     let mut total = 0usize;
     let mut loaded: BTreeMap<String, Resource> = BTreeMap::new();
-    for picture in &mut value.pictures {
+    let mut resolve = |picture: &mut super::Picture| -> Result<()> {
         let primary = checked_relationship(
             slide,
             &picture.relationship_id,
@@ -72,7 +92,6 @@ pub(crate) fn load_with_limits(
             &mut loaded,
             limits,
         )?;
-        picture.resource = Some(resource.clone());
         if let Some(extension) = &picture.office_extension {
             for id in extension
                 .embed_relationship_id
@@ -99,6 +118,15 @@ pub(crate) fn load_with_limits(
                 &mut loaded,
                 limits,
             )?);
+        }
+        picture.resource = Some(resource);
+        Ok(())
+    };
+    for picture in &mut value.pictures {
+        if let Err(error) = resolve(picture)
+            && !partial
+        {
+            return Err(error);
         }
     }
     Ok(value)
