@@ -429,7 +429,7 @@ pub(super) fn underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
     spec::underline_style(name).ok_or_else(|| invalid("unknown DOC underline", "underline"))
 }
 
-pub(in crate::format::doc) fn size(value: &PropValue<'_>) -> Result<u16> {
+pub(super) fn size(value: &PropValue<'_>) -> Result<u16> {
     value
         .with_coerced(ValueType::Length(LengthSpec::FONT_SIZE), |value| {
             let Some(Scalar::Length(value)) = value else {

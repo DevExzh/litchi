@@ -475,3 +475,40 @@ fn equal_orientation_uses_the_staged_flag_not_the_dimensions() {
             .is_noop()
     );
 }
+
+#[test]
+fn defaults_round_to_word_units_before_checking_limits() {
+    let file = create(FileFormat::Doc).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (key, value, expected) in [
+        ("DocDefaults.FontSize", "12.25pt", "12.5pt"),
+        ("docDefaults.spaceBefore", "1.025pt", "1pt"),
+        ("docDefaults.spaceAfter", "1cm", "28.35pt"),
+    ] {
+        let edit = file
+            .apply_with(set("/", &[(key, value), ("title", "Kept")]), &warn)
+            .unwrap();
+        check(edit.file(), "/", "title", "Kept");
+        check(
+            edit.file(),
+            "/",
+            if key == "DocDefaults.FontSize" {
+                "docDefaults.fontSize"
+            } else {
+                key
+            },
+            expected,
+        );
+    }
+    for (key, value) in [
+        ("DocDefaults.FontSize", "1800pt"),
+        ("docDefaults.SpaceAfter", "23in"),
+        ("docDefaults.lineSpacing", "200x"),
+    ] {
+        let edit = file
+            .apply_with(set("/", &[(key, value), ("title", "Kept")]), &warn)
+            .unwrap();
+        check(edit.file(), "/", "title", "Kept");
+        assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+    }
+}
