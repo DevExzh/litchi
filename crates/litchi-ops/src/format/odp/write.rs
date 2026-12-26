@@ -409,7 +409,7 @@ pub(crate) fn plan_set(
                 _ => node.own_story().map(|story| (story, None)),
             };
         }
-        plan_node(node, values, &mut plan, limits).map_err(|error| {
+        plan_node(node, values, &mut plan, limits, props).map_err(|error| {
             if error.property_wire() == Some("link")
                 && let Some((key, _)) = props
                     .iter()
@@ -486,6 +486,7 @@ fn plan_node(
     mut values: Values,
     plan: &mut Plan,
     limits: &SemanticLimits,
+    props: &Props<'_>,
 ) -> Result<()> {
     let text_len = values.text.as_ref().map_or(0, String::len);
     plan.staged = plan.staged.saturating_add(text_len);
@@ -576,7 +577,7 @@ fn plan_node(
                     .ok_or_else(|| {
                         unsupported_target("this ODP shape has no text story to format")
                     })?;
-                format_story(node, &story, None, &values.format, plan)?;
+                format_story(node, &story, None, &values.format, plan, props, limits)?;
             }
             if !values.graphic.is_empty() {
                 plan.changes.push(Change::SetGraphicProperties {
@@ -625,22 +626,19 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                format_story(node, story, Some(*paragraph), &values.format, plan)?;
+                format_story(
+                    node,
+                    story,
+                    Some(*paragraph),
+                    &values.format,
+                    plan,
+                    props,
+                    limits,
+                )?;
             }
         },
         Item::Run(story, paragraph, run) => {
             if let Some(text) = values.text {
-                let kind = node
-                    .scene()
-                    .story(story)
-                    .and_then(|story| story.paragraphs().get(*paragraph))
-                    .and_then(|paragraph| paragraph.runs().get(*run))
-                    .map(litchi_odp::scene::Run::kind);
-                if kind == Some(litchi_odp::scene::RunKind::Field) {
-                    return Err(unsupported_target(
-                        "ODP field runs (page numbers, dates) are computed and cannot be set",
-                    ));
-                }
                 plan.changes.push(Change::SetRunText {
                     story: story.clone(),
                     paragraph: *paragraph,
@@ -661,9 +659,7 @@ fn plan_node(
                         &values.format,
                     )
                 {
-                    return Err(unsupported_target(
-                        "the ODP run contains nested text styles",
-                    ));
+                    return Err(text::nested_error(node, item, props, limits)?);
                 }
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
@@ -706,7 +702,7 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                format_story(node, &story()?, None, &values.format, plan)?;
+                format_story(node, &story()?, None, &values.format, plan, props, limits)?;
             }
         },
         _ => {

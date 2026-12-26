@@ -339,3 +339,35 @@ fn editing_an_old_nested_link_restores_visible_content() {
         .unwrap();
     assert_eq!(prop(&unlinked, FIRST, "bold").as_deref(), Some("true"));
 }
+#[test]
+fn conflicting_nested_and_field_edits_name_the_original_key() {
+    use litchi_ops::{
+        BatchItem, Props,
+        batch::{Options, Unsupported},
+    };
+    let file = text_fixture(
+        r#"<style:style style:name="NoKern" style:family="text"><style:text-properties style:letter-kerning="false"/></style:style>"#,
+        r#"<text:p><text:span>outer <text:span text:style-name="NoKern">inner</text:span></text:span><text:page-number>1</text:page-number></text:p>"#,
+    );
+    for (target, key, v) in [
+        (FIRST, "KeRn", "1200"),
+        ("/slide[1]/shape[1]/p[1]/r[2]", "TeXt", "bad"),
+    ] {
+        for fields in [
+            [(key, v), ("italic", "true")],
+            [("italic", "true"), (key, v)],
+        ] {
+            let mut cmd = BatchItem::new("set");
+            cmd.path = Some(target.into());
+            cmd.props = Some(Props::from_wire(fields.iter().copied()));
+            let e = file.apply(&cmd).unwrap_err();
+            assert_eq!(e.code(), Code::UnsupportedProperty);
+            assert_eq!(e.property_wire(), Some(key));
+            let edit = file
+                .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(prop(edit.file(), target, "italic").as_deref(), Some("true"));
+            assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+        }
+    }
+}
