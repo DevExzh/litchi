@@ -329,7 +329,7 @@ pub(crate) struct BodyEdits {
     flat_page: Vec<Splice>,
     named_inserts: String,
     label_names: HashSet<String>,
-    list_fonts: std::collections::BTreeSet<String>,
+    list_fonts: Vec<String>,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
@@ -1497,6 +1497,7 @@ fn normalize_tag(tag: &str) -> String {
 
 // Only the separators of a producer tag must be compact. Level edits
 // can retain the original delimiters and entity spellings of each value.
+#[inline(never)]
 fn compact_tag(tag: &str, preserve_values: bool) -> String {
     let empty = tag.trim_end().ends_with("/>");
     let mut out = String::with_capacity(tag.len());
@@ -2056,7 +2057,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 splice.bytes.clone(),
             ));
         }
-        splices.push(splice);
+        label_fonts::insert(&mut splices, splice);
     }
     splices.retain(|splice| content[splice.range.clone()] != splice.bytes);
     list_ids::link(body, &mut splices);
@@ -2115,9 +2116,10 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         publications.push(publication);
     }
     if !edits.named_inserts.is_empty() {
-        edits
-            .named_splices
-            .push(named::insert(body, edits.named_inserts)?);
+        label_fonts::insert(
+            &mut edits.named_splices,
+            named::insert(body, edits.named_inserts)?,
+        );
     }
     if !edits.regions.is_empty() || !edits.named_splices.is_empty() {
         let named_only =

@@ -374,3 +374,23 @@ fn compact_definition_dump_keeps_typed_values_and_omits_redundant_defaults() {
         Some("720")
     );
 }
+
+#[test]
+fn label_fonts_can_create_missing_containers_and_reuse_an_existing_face() {
+    let src = modify(&blank(), |_, s| {
+        Some(
+            s.replace("<office:font-face-decls/>", "")
+                .replace("<office:automatic-styles/>", ""),
+        )
+    });
+    let d = add(
+        "abstractNum",
+        &[("type", "single"), ("level0.font", "Arial")],
+    );
+    let created = src.apply(&d).unwrap();
+    let again = created.file().apply(&d).unwrap();
+    for name in ["content.xml", "styles.xml"] {
+        let xml = part(again.file(), name);
+        assert_eq!(xml.matches("svg:font-family=\"Arial\"").count(), 1);
+    }
+}

@@ -1,13 +1,27 @@
 //! Resolve label fonts once per edited part, including symbol-font character sets.
 use super::{Body, BodyEdits, Ns, Prefixes, Result, Splice, invalid, layout, push_attribute, xml};
 use quick_xml::{Reader, events::Event};
-use std::collections::BTreeSet;
+
+// Two newly created containers can share the insertion point immediately
+// before the body. Font declarations always precede the styles that use them.
+pub(super) fn insert(edits: &mut Vec<Splice>, style: Splice) {
+    if style.range.is_empty()
+        && let Some(last) = edits.last_mut()
+        && last.range == style.range
+    {
+        last.bytes.push_str(&style.bytes);
+    } else {
+        edits.push(style);
+    }
+}
 
 impl BodyEdits {
     pub(super) fn declare_list_fonts(&mut self, body: Body<'_>) -> Result<()> {
         if self.list_fonts.is_empty() {
             return Ok(());
         }
+        self.list_fonts.sort_unstable();
+        self.list_fonts.dedup();
         let insert = |source: &str, p: &Prefixes, edits: &mut Vec<Splice>| {
             declarations(source, p, &self.list_fonts, self.styles.shared, edits)
         };
@@ -20,16 +34,17 @@ impl BodyEdits {
     }
 }
 
+#[cold]
 fn declarations(
     source: &str,
     p: &Prefixes,
-    fonts: &BTreeSet<String>,
+    fonts: &[String],
     flat: bool,
     edits: &mut Vec<Splice>,
 ) -> Result<()> {
     let mut reader = Reader::from_str(source);
     let offsets = crate::core::private::XmlOffsets::new(source);
-    let mut missing = fonts.clone();
+    let mut present = vec![false; fonts.len()];
     let mut depth = 0usize;
     let mut header = None;
     let at = loop {
@@ -56,8 +71,10 @@ fn declarations(
                         )),
                     ) => break at,
                     (2, Some((Ns::Style, b"font-face"))) if header.is_some() => {
-                        if let Some(name) = xml::attribute(&source[at..end], p, Ns::Style, "name") {
-                            missing.remove(name.as_ref());
+                        if let Some(name) = xml::attribute(&source[at..end], p, Ns::Style, "name")
+                            && let Ok(i) = fonts.binary_search_by(|s| s.as_str().cmp(&name))
+                        {
+                            present[i] = true;
                         }
                     },
                     _ => {},
@@ -76,15 +93,18 @@ fn declarations(
             _ => {},
         }
     };
-    if missing.is_empty() || (flat && header.is_none()) {
+    if present.iter().all(|b| *b) || (flat && header.is_none()) {
         return Ok(());
     }
     let mut out = String::new();
-    for name in missing {
+    for (name, defined) in fonts.iter().zip(present) {
+        if defined {
+            continue;
+        }
         let mut tag = String::new();
         p.tag(&mut tag, "<", Ns::Style, "font-face", "");
-        push_attribute(&mut tag, p, Ns::Style, "name", &name);
-        push_attribute(&mut tag, p, Ns::Svg, "font-family", &name);
+        push_attribute(&mut tag, p, Ns::Style, "name", name);
+        push_attribute(&mut tag, p, Ns::Svg, "font-family", name);
         if [
             "Symbol",
             "Wingdings",

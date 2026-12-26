@@ -139,6 +139,7 @@ impl BodyEdits {
         Ok(())
     }
 
+    #[inline(never)]
     fn render_level(
         &mut self,
         body: Body<'_>,
@@ -320,7 +321,7 @@ impl BodyEdits {
             attrs.push((Ns::Text, "style-name", Some(fresh)));
             let mut changes = named::property_changes(&update.character.attributes());
             if let Some(font) = &update.character.font {
-                self.list_fonts.insert(font.clone());
+                self.list_fonts.push(font.clone());
                 changes.push((Ns::Style, "font-name", Some(font.clone())));
             }
             let child = patch(
