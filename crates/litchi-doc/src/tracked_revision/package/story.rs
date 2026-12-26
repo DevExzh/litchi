@@ -333,9 +333,7 @@ impl RevisionEditor {
         } else {
             None
         };
-        if let Some(mark) = self.implicit_final_mark() {
-            self.chpx.push(mark);
-        }
+        self.materialize_final_mark();
         let last = self.pieces.last().map_or(0, |p| p.end);
         if added != 0 {
             if work.text.is_none() {

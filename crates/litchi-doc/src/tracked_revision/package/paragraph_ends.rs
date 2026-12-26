@@ -66,6 +66,7 @@ impl RevisionEditor {
         let Some(cp) = self.document_mark() else {
             return Ok(());
         };
+        self.materialize_final_mark();
         let body = self.character_grpprl_at(self.main_ccp - 1)?;
         let last = self.character_grpprl_at(cp)?;
         if body == last {

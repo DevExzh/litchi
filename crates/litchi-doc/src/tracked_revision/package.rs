@@ -2247,7 +2247,9 @@ impl RevisionEditor {
         }
         let length = u32::try_from(units.len())
             .map_err(|_error| corrupted("new paragraph length exceeds u32"))?;
-        let template = if template_mark + 1 == self.main_ccp && self.implicit_final_mark().is_some()
+        let template = if template_mark + 1 == self.main_ccp
+            && self.document_mark().is_none()
+            && self.implicit_final_mark().is_some()
         {
             Vec::new()
         } else {
@@ -2317,9 +2319,7 @@ impl RevisionEditor {
         let fc =
             u32::try_from(fc).map_err(|_error| corrupted("inserted paragraph FC exceeds u32"))?;
         // Repacking otherwise extends the last text run over the mark.
-        if let Some(mark) = self.implicit_final_mark() {
-            self.chpx.push(mark);
-        }
+        self.materialize_final_mark();
         insert_piece(&mut self.pieces, at, added, fc)?;
         let mut cursor = fc;
         for (count, grpprl) in &copy.runs {

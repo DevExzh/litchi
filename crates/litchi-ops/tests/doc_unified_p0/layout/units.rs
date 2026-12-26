@@ -577,3 +577,18 @@ fn conflicting_line_distances_name_the_second_spelling() {
         assert_eq!(error.property_wire(), Some(values[1].0));
     }
 }
+
+#[test]
+fn an_implicit_document_terminator_accepts_the_final_paragraph_mark() {
+    let doc = crate::open_bytes(
+        include_bytes!("../../../../../test-data/ole/doc/watermark.doc").to_vec(),
+    )
+    .unwrap();
+    let path = "/body/p[16]";
+    let mark = Props::from_wire([("markRPr.size", "32pt")]);
+    let saved = doc.set(path, mark.clone()).unwrap();
+    assert_eq!(prop(&saved, path, "markRPr.size").as_deref(), Some("32pt"));
+    assert!(saved.set(path, mark).unwrap().to_bytes().unwrap() == saved.to_bytes().unwrap());
+    let moved = doc.move_to(PATH, litchi_ops::Placement::End).unwrap();
+    assert_eq!(crate::text(&moved, path), crate::text(&doc, PATH));
+}

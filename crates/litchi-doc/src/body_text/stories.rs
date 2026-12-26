@@ -608,6 +608,9 @@ impl Edit {
         {
             return Err(dependency);
         }
+        if slot == StorySlot::Main && end == limit {
+            self.editor.materialize_final_mark();
+        }
         self.refuse_tracked(start, end)?;
         let mut fragment = self.character_value_fragment(value)?;
         let ops = value.property().opcodes();
