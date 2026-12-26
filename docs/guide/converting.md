@@ -228,6 +228,12 @@ records. To keep supported formulas, upgrade to BIFF8 first.
 
 ## Fidelity findings
 
+Conversions between DOCX, DOC, RTF and ODT keep the character, paragraph,
+list, table and page formatting that both formats have. A property that the
+target cannot hold gives one `litchi_convert::Reason::FormattingProperty`
+finding for the document, with the `name` of the property and the `count` of
+places that lost it.
+
 Conversions between XLS, XLSX and XLSB preserve the calculation mode and
 the position of the leftmost tab independently of the active sheet. If
 worksheets in an XLS file specify different calculation modes, the

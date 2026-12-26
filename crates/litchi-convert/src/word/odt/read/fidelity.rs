@@ -98,6 +98,13 @@ pub(super) fn mapped_value(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool {
         ((STYLENS, "table-cell-properties"), Some(STYLENS), "vertical-align") => {
             matches!(a.value(), "middle" | "top" | "bottom")
         },
+        ((STYLENS, "table-cell-properties"), Some(STYLENS), "writing-mode") => {
+            matches!(a.value(), "lr-tb" | "tb-rl")
+        },
+        ((STYLENS, "page-layout-properties"), Some(STYLENS), "layout-grid-mode") => {
+            matches!(a.value(), "none" | "line")
+        },
+        ((STYLENS, "table-properties"), Some(STYLENS), "rel-width") => a.value().ends_with('%'),
         ((STYLENS, "tab-stop"), Some(STYLENS), "type") => {
             matches!(a.value(), "left" | "right" | "center" | "char")
         },
@@ -131,8 +138,8 @@ pub(super) fn mapped_value(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool {
             matches!(a.value(), "none" | "true")
         },
         (
-            (STYLENS, "table-cell-properties" | "paragraph-properties"),
-            Some(FONS),
+            (STYLENS, "table-cell-properties" | "paragraph-properties" | "text-properties"),
+            Some(FONS | LOEXTNS),
             "border" | "border-top" | "border-bottom" | "border-left" | "border-right",
         ) => a.value() == "none" || styles::border(a.value()).is_some(),
         (

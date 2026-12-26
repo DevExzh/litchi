@@ -13,7 +13,7 @@ use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::{
     conditional_formatting as cf, data_validation as dv, formula::ParsedFormula, raw::Limits,
 };
-use litchi_xlsx::authoring::{ObjectParts, VisualRule};
+use litchi_xlsx::authoring::ObjectParts;
 use std::collections::{HashMap, HashSet};
 
 fn ranges<'a>(refs: impl Iterator<Item = &'a str>) -> Option<Vec<Range>> {
@@ -108,11 +108,16 @@ fn validation_of(v: &dv::Validation) -> Option<Validation> {
     })
 }
 
-fn conditional_of(group: &cf::Formatting, rule: &cf::Rule) -> Option<ConditionalFormat> {
+/// The rule with whether it loses something.
+fn conditional_of(
+    group: &cf::Formatting,
+    rule: &cf::Rule,
+    styles: &[(Dxf, bool)],
+) -> Option<(ConditionalFormat, bool)> {
     if group.pivot_only
-        || rule.dxf_id.is_some()
         || rule.extension14.is_some()
         || rule.classic_extension_guid.is_some()
+        || rule.formula_texts.len() != rule.formulas.len()
     {
         return None;
     }
@@ -121,84 +126,66 @@ fn conditional_of(group: &cf::Formatting, rule: &cf::Rule) -> Option<Conditional
         .iter()
         .map(|s| text::parse(s).ok())
         .collect::<Option<Vec<_>>>()?;
-    if formulas.len() != rule.formulas.len() {
-        return None;
-    }
+    let mut lossy = false;
     let value = match rule.rule_type {
-        cf::RuleType::Expression if formulas.len() == 1 && rule.template == 1 => {
+        // Excel stores the test of its named kinds, such as "contains text"
+        // or "is blank", as an ordinary formula.
+        cf::RuleType::Expression if formulas.len() == 1 => {
+            lossy = rule.template != 1;
             CfRule::Expression(formulas.remove(0))
         },
         cf::RuleType::CellIs if rule.template == 0 && !formulas.is_empty() => CfRule::CellIs {
             operator: CompareOp::from_code(rule.operator?.checked_sub(1)?),
             formulas,
         },
+        cf::RuleType::TopN if formulas.is_empty() => CfRule::Top {
+            top: !rule.bottom,
+            percent: rule.percent,
+            rank: u16::try_from(rule.parameter).ok()?,
+        },
         _ => return None,
     };
-    Some(ConditionalFormat {
+    let style = match rule.dxf_id {
+        None => Dxf::default(),
+        Some(id) => {
+            let (style, partial) = styles.get(id as usize)?;
+            lossy |= *partial;
+            style.clone()
+        },
+    };
+    let format = ConditionalFormat {
         ranges: ranges(group.ranges.iter().map(String::as_str))?,
         rule: value,
-        style: Dxf::default(),
+        style,
         stop_if_true: rule.stop_if_true,
-    })
-}
-
-/// A classic icon-set rule. Office 2010 sets and custom icons use extension
-/// records and have no counterpart in the core rule.
-fn icon_rule(group: &cf::Formatting, rule: &cf::Rule) -> Option<(Vec<Range>, VisualRule)> {
-    use litchi_xlsx::conditional_formatting::{Icons, Value, ValueKind};
-    if group.pivot_only
-        || rule.extension14.is_some()
-        || rule.classic_extension_guid.is_some()
-        || !matches!(rule.rule_type, cf::RuleType::IconSet)
-    {
-        return None;
-    }
-    let icons = rule.icon_set.as_ref()?;
-    let set = *super::super::xls::visual::ICON_SETS.get(usize::from(icons.icon_set_type))?;
-    if usize::from(set.len()) != icons.cfvos.len() {
-        return None;
-    }
-    let thresholds = icons
-        .cfvos
-        .iter()
-        .map(|bound| {
-            let value = bound.value.clone()?;
-            if bound.formula_binary.is_some() {
-                text::parse(&value).ok()?;
-            }
-            Some(Value {
-                kind: match bound.cfvo_type {
-                    1 => ValueKind::Number,
-                    4 => ValueKind::Percent,
-                    5 => ValueKind::Percentile,
-                    7 => ValueKind::Formula,
-                    _ => return None,
-                },
-                value: Some(value),
-                formula: None,
-                greater_than_or_equal: bound.greater_than_or_equal,
-            })
-        })
-        .collect::<Option<_>>()?;
-    let icons = Icons {
-        set,
-        thresholds,
-        show_value: icons.show_value,
-        percent: true,
-        reverse: icons.reverse,
     };
-    Some((
-        ranges(group.ranges.iter().map(String::as_str))?,
-        VisualRule::IconSet(icons),
-    ))
+    Some((format, lossy))
 }
 
+/// Differential formats with whether the model lacks a part of each.
+pub(super) type Styles = Vec<(Dxf, bool)>;
+
+fn differentials(book: &litchi_xlsb::Workbook) -> Styles {
+    let (styles, partial) = book.differential_formats_with_gaps().unwrap_or_default();
+    let mut out = Styles::new();
+    for style in styles {
+        let lacking = style.size.is_some()
+            || style.name.is_some()
+            || partial.binary_search(&out.len()).is_ok();
+        out.push((crate::sheet::xls::binary_styles::model(&style), lacking));
+    }
+    out
+}
+
+/// `styles` holds the differential formats of the workbook once a
+/// conditional format has needed them.
 pub(super) fn read(
     source: &litchi_xlsb::sheet::Worksheet,
     sheet: usize,
-    format: FileFormat,
+    to: FileFormat,
     objects: &mut ObjectParts,
     target: &mut Sheet,
+    (book, styles): (&litchi_xlsb::Workbook, &mut Option<Styles>),
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let mut validations = Vec::new();
@@ -222,40 +209,47 @@ pub(super) fn read(
         }
     }
     rules.sort_by_key(|(_, _, v)| v.priority);
+    if styles.is_none() && rules.iter().any(|(_, _, rule)| rule.dxf_id.is_some()) {
+        *styles = Some(differentials(book));
+    }
+    let styles = styles.as_deref().unwrap_or_default();
     let mut formats = Vec::new();
     for (index, g, v) in rules {
-        if let Some(v) = conditional_of(g, v) {
+        let category = Category::ConditionalFormatting;
+        let location = Location::SheetObject { sheet, index };
+        let lossy = if let Some((format, lossy)) = conditional_of(g, v, styles) {
             formats.push(index);
-            target.conditional_formats.push(v);
-        } else if format != FileFormat::Ods
-            && let Some((ranges, icons)) = icon_rule(g, v)
-            && (format != FileFormat::Xls
-                || super::super::xls::visual::leaf_icons(&icons).is_some())
+            target.conditional_formats.push(format);
+            lossy
+        } else if to != FileFormat::Ods
+            && !g.pivot_only
+            && v.extension14.is_none()
+            && let Some(visual) = super::visual::to_xml(v)
+            && (to != FileFormat::Xls || super::super::xls::visual::leaf_icons(&visual).is_some())
+            && let Some(ranges) = ranges(g.ranges.iter().map(String::as_str))
         {
-            if format == FileFormat::Xls {
+            let position = target.conditional_formats.len();
+            objects.add_visual_rule(sheet, position, ranges, visual, v.stop_if_true);
+            // The Office 2010 part of a data bar stays behind.
+            let mut lossy = v.classic_extension_guid.is_some();
+            if to == FileFormat::Xls {
                 // The BIFF8 writer numbers the rules of both kinds together.
                 formats.push(index);
-                if v.stop_if_true {
-                    rec.degraded(
-                        Category::ConditionalFormatting,
-                        Location::SheetObject { sheet, index },
-                        Reason::Approximated,
-                    )?;
-                }
+                lossy |= v.stop_if_true;
             }
-            objects.add_visual_rule(
-                sheet,
-                target.conditional_formats.len(),
-                ranges,
-                icons,
-                v.stop_if_true,
-            );
+            lossy
         } else {
-            rec.dropped(
-                Category::ConditionalFormatting,
-                Location::SheetObject { sheet, index },
-                Reason::NotRepresentable,
-            )?;
+            // This rule only extends a data bar that has its own record.
+            let linked = v
+                .extension14
+                .is_some_and(|extra| extra.linked_classic_priority.is_some());
+            if !linked || to != FileFormat::Xlsx {
+                rec.dropped(category, location, Reason::NotRepresentable)?;
+            }
+            continue;
+        };
+        if lossy {
+            rec.degraded(category, location, Reason::Approximated)?;
         }
     }
     rec.project_rules(sheet, Category::DataValidation, validations);
@@ -333,45 +327,9 @@ fn add_validation(target: &mut litchi_xlsb::builder::Worksheet, out: dv::Validat
     true
 }
 
-/// Excel's core icon sets have the same order in ST_IconSetType and BIFF12.
-pub(in crate::sheet) fn icons(
-    icons: &litchi_xlsx::conditional_formatting::Icons<
-        litchi_xlsx::conditional_formatting::IconSet,
-    >,
-    ranges: &[Range],
-    stop: bool,
-) -> Option<cf::Formatting> {
-    use litchi_xlsx::conditional_formatting::ValueKind;
-    let thresholds = icons
-        .thresholds
-        .iter()
-        .map(|threshold| {
-            let kind = match threshold.kind {
-                ValueKind::Number => 1,
-                ValueKind::Percent => 4,
-                ValueKind::Percentile => 5,
-                _ => return None,
-            };
-            let text = threshold.value.as_ref()?;
-            if !text.parse::<f64>().ok()?.is_finite() {
-                return None;
-            }
-            let mut value = cf::Value::new(kind, Some(text.clone()));
-            value.greater_than_or_equal = threshold.greater_than_or_equal;
-            Some(value)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut set = cf::IconSet::new(icons.set as u8, thresholds);
-    set.reverse = icons.reverse;
-    set.show_value = icons.show_value;
-    let mut rule = cf::Rule::new(cf::RuleType::IconSet, 1);
-    rule.icon_set = Some(set);
-    rule.stop_if_true = stop;
-    let mut group = cf::Formatting::new(ranges.iter().map(Range::text).collect());
-    group.add_rule(rule);
-    let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
-    cf::write_conditional_formattings(&mut sink, std::slice::from_ref(&group)).ok()?;
-    Some(group)
+/// Whether the leaf writer takes the group.
+pub(super) fn writable(group: &cf::Formatting) -> bool {
+    group.to_bytes(Limits::DEFAULT).is_ok()
 }
 
 pub(super) fn write(
@@ -415,6 +373,7 @@ pub(super) fn write(
     let mut slots = std::collections::BTreeMap::new();
     for (index, v) in source.conditional_formats.iter().enumerate() {
         let location = Location::SheetObject { sheet, index };
+        let mut lossy = false;
         let parsed = (|| {
             let base = litchi_sheet::formula::rule_origin(
                 v.ranges.iter().map(|r| (r.first_row, r.first_column)),
@@ -437,7 +396,13 @@ pub(super) fn write(
                     rule.parameter = u32::from(rule.operator?);
                     (rule, formulas.as_slice())
                 },
-                _ => return None,
+                CfRule::Top { top, percent, rank } => {
+                    let mut rule = cf::Rule::new(cf::RuleType::TopN, priority);
+                    rule.bottom = !top;
+                    rule.percent = *percent;
+                    rule.parameter = u32::from(*rank);
+                    (rule, &[][..])
+                },
             };
             rule.stop_if_true = v.stop_if_true;
             for expr in formulas {
@@ -447,21 +412,30 @@ pub(super) fn write(
             }
             let mut out = cf::Formatting::new(v.ranges.iter().map(Range::text).collect());
             out.rules.push(rule);
-            let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
-            cf::write_conditional_formattings(&mut sink, std::slice::from_ref(&out)).ok()?;
+            if !writable(&out) {
+                return None;
+            }
             if v.style != Dxf::default() {
-                let style = crate::sheet::xls::binary_styles::style(&v.style)?;
-                out.rules[0].dxf_id = Some(styles.add_differential(&style).ok()?);
+                let (style, partial) = crate::sheet::xls::binary_styles::style(&v.style);
+                // A source that has not compared its styles with the model may
+                // have lost a part of any of them.
+                lossy = partial || !storage.is_some_and(|s| s.styles_checked);
+                if style != Default::default() {
+                    out.rules[0].dxf_id = Some(styles.add_differential(&style).ok()?);
+                }
             }
             Some(out)
         })();
         if let Some(mut out) = parsed {
-            // Only the common font and solid fill properties are projected.
-            if out.rules[0].dxf_id.is_some() {
+            if lossy {
                 rec.degraded(
                     Category::ConditionalFormatting,
                     location,
-                    Reason::Approximated,
+                    if out.rules[0].dxf_id.is_some() {
+                        Reason::Approximated
+                    } else {
+                        Reason::NotRepresentable
+                    },
                 )?;
             }
             let slot = *slots.entry(v.ranges.as_slice()).or_insert_with(|| {
@@ -479,7 +453,7 @@ pub(super) fn write(
         }
     }
     if let Some(storage) = storage {
-        for group in &storage.icons {
+        for group in &storage.visuals {
             target.add_conditional_formatting(group.clone());
             rec.converted(Category::ConditionalFormatting, 1);
         }

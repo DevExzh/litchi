@@ -363,10 +363,25 @@ fn projection(bytes: &[u8]) -> String {
                     node.view()
                         .format()
                         .map(|format| {
+                            let mut name_reference = None;
                             let mut values = format
+                                .inspect(|p| {
+                                    if p.key() == "nameRef" {
+                                        name_reference = Some(p.to_string());
+                                    }
+                                })
                                 .filter(|p| fields.contains(&p.key()))
                                 .map(|p| (p.key().to_owned(), p.to_string()))
                                 .collect::<BTreeMap<_, _>>();
+                            // The frozen reader reported the formula of a
+                            // series name that refers to a cell. The name is
+                            // now the cached text, and `nameRef` the formula.
+                            if let Some(reference) = name_reference
+                                && fields.contains(&"values")
+                            {
+                                let text = values.insert("name".into(), reference.clone());
+                                assert_ne!(text, Some(reference), "{path}");
+                            }
                             // The frozen reader reported only root stacking
                             // positions. Check the new group-local positions
                             // directly against the parent's document order.

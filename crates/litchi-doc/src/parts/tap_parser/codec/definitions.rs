@@ -79,6 +79,7 @@ impl TapParser<'_> {
                     cell_props.push(CellProperties::default());
                 }
             }
+            order_merges(&mut cell_props);
             tap.cell_properties = cell_props;
         } else {
             // No TC data - use defaults
@@ -123,8 +124,8 @@ impl TapParser<'_> {
         // Bits 0-1: horizontal merge state.
         props.merge_status = match flags & 0x0003 {
             0 => CellMergeStatus::None,
-            1 => CellMergeStatus::Merged,
-            2 | 3 => CellMergeStatus::First,
+            1 | 3 => CellMergeStatus::First,
+            2 => CellMergeStatus::Merged,
             _ => unreachable!(),
         };
 
@@ -204,11 +205,33 @@ impl TapParser<'_> {
         props.borders.left = Self::parse_border_code(data, offset + 8, opcode, tolerance)?;
         props.borders.bottom = Self::parse_border_code(data, offset + 12, opcode, tolerance)?;
         props.borders.right = Self::parse_border_code(data, offset + 16, opcode, tolerance)?;
-        props.direct_style.border_top = data[offset + 4..offset + 8] != [0xFF; 4];
-        props.direct_style.border_left = data[offset + 8..offset + 12] != [0xFF; 4];
-        props.direct_style.border_bottom = data[offset + 12..offset + 16] != [0xFF; 4];
-        props.direct_style.border_right = data[offset + 16..offset + 20] != [0xFF; 4];
+        // Word writes zeros for a line that the cell does not state, and ones
+        // for a line that the cell switches off.
+        props.direct_style.border_top = data[offset + 4..offset + 8] != [0; 4];
+        props.direct_style.border_left = data[offset + 8..offset + 12] != [0; 4];
+        props.direct_style.border_bottom = data[offset + 12..offset + 16] != [0; 4];
+        props.direct_style.border_right = data[offset + 16..offset + 20] != [0; 4];
 
         Ok(props)
+    }
+}
+
+/// Word marks the first cell of a merge with 1 and the others with 2. MS-DOC
+/// describes the reverse, and some files follow it. A merge cannot begin with
+/// one of the other cells, so the first mark of the row tells which it is.
+fn order_merges(cells: &mut [CellProperties]) {
+    let first = cells
+        .iter()
+        .map(|cell| cell.merge_status)
+        .find(|status| *status != CellMergeStatus::None);
+    if first != Some(CellMergeStatus::Merged) {
+        return;
+    }
+    for cell in cells {
+        cell.merge_status = match cell.merge_status {
+            CellMergeStatus::None => CellMergeStatus::None,
+            CellMergeStatus::First => CellMergeStatus::Merged,
+            CellMergeStatus::Merged => CellMergeStatus::First,
+        };
     }
 }

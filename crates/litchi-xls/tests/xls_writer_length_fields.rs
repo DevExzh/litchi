@@ -1374,12 +1374,6 @@ fn the_pivot_view_editor_writes_astral_names_that_read_back() {
 /// of a formula the cell no longer holds.
 #[test]
 fn a_replaced_formula_cell_writes_what_it_holds_now() {
-    let expected = |formula: &str| {
-        let tokens = litchi_xls::writer::FormulaTokenizer::new()
-            .tokenize(formula)
-            .unwrap();
-        litchi_xls::writer::formula::encode_ptg_tokens(&tokens).unwrap()
-    };
     let (mut writer, sheet) = one_sheet_writer("Formulas");
     writer.write_formula(sheet, 1, 0, "1+2").unwrap();
     writer.write_formula(sheet, 1, 1, "SUM(A1:B2)").unwrap();
@@ -1401,11 +1395,11 @@ fn a_replaced_formula_cell_writes_what_it_holds_now() {
     assert!(worksheet.get_cell(1, 1).unwrap().formula_bytes().is_none());
     assert_eq!(
         worksheet.get_cell(1, 2).unwrap().formula_bytes(),
-        Some(expected("ABS(-3)*2").as_slice())
+        Some(&[0x1e, 3, 0, 0x13, 0x41, 24, 0, 0x1e, 2, 0, 0x05][..])
     );
     assert_eq!(
         worksheet.get_cell(2, 0).unwrap().formula_bytes(),
-        Some(expected("MAX(1,2)").as_slice())
+        Some(&[0x1e, 1, 0, 0x1e, 2, 0, 0x42, 2, 7, 0][..])
     );
 }
 

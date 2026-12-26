@@ -10,6 +10,8 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{PackURI, Part, Relationships};
 
 use super::{Worksheet, WorksheetKind};
+
+pub(super) mod content;
 use crate::error::{Result, invalid};
 
 /// One worksheet table together with its physical relationship identity.
@@ -156,8 +158,6 @@ impl DataBarMarkup {
 pub struct RuleMarkup {
     /// The sheet may contain data validations.
     pub validations: bool,
-    /// The sheet may contain conditional formats other than data bars.
-    pub other_formats: bool,
     /// Print options outside page orientation and margins.
     pub print_options: bool,
     /// Page setup attributes beyond orientation.
@@ -209,16 +209,6 @@ impl RuleMarkup {
                 ],
             ),
             validations: memmem::find(xml, b"dataValidation").is_some(),
-            other_formats: memmem::find(xml, b"conditionalFormatting").is_some()
-                && memmem::find_iter(xml, b"cfRule").any(|at| {
-                    let Some(end) = memchr::memchr(b'>', &xml[at..]) else {
-                        return true;
-                    };
-                    let tag = &xml[at..at + end];
-                    tag.len() > 6
-                        && !tag.ends_with(b"cfRule")
-                        && memmem::find(tag, b"dataBar").is_none()
-                }),
         }
     }
 }
@@ -254,6 +244,15 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
 }
 
 impl Worksheet {
+    /// The kinds of content this worksheet stores besides its cells, from
+    /// its tags and relationships alone.
+    ///
+    /// # Errors
+    /// Returns an error for a sheet without a cell grid.
+    pub fn content(&self) -> Result<litchi_sheet::content::Content> {
+        Ok(content::probe(xml(self)?, relationships(self)?))
+    }
+
     /// Whether this worksheet has a pivot relationship, without reading any report.
     pub fn has_pivot_tables(&self) -> Result<bool> {
         Ok(has_pivot_tables(relationships(self)?))

@@ -5,7 +5,7 @@ use crate::value::ValueType;
 use std::borrow::Cow;
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
-pub(crate) mod pivot;
+pub(crate) use super::pivot;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod sparkline;
 
