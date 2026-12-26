@@ -331,3 +331,24 @@ fn moving_lines_reorders_records_and_preserves_their_targets() {
     );
     assert_eq!(read(&file, "/Sheet1/D4", "formula").as_deref(), Some("A3"));
 }
+
+#[test]
+fn empty_grid_has_no_movable_lines_or_phantom_used_range() {
+    for (kind, step) in [("row", "row[1]"), ("column", "col[A]")] {
+        let path = format!("/Sheet1/{step}");
+        assert_eq!(
+            new().move_to(path.as_str(), 1usize).unwrap_err().code(),
+            Code::NotFound
+        );
+        let added = new().apply(add(kind, Some(0), Props::new())).unwrap();
+        let absent = if kind == "row" {
+            "/Sheet1/row[2]"
+        } else {
+            "/Sheet1/col[B]"
+        };
+        assert_eq!(
+            added.file().remove(absent).unwrap_err().code(),
+            Code::NotFound
+        );
+    }
+}

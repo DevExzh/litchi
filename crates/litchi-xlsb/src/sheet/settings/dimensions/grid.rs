@@ -253,7 +253,7 @@ impl Shift<'_> {
         let mut strings = 0;
         for (uri, ws, local) in parts {
             let data = staged.blob(&uri)?;
-            let mut out = self.rewrite(data, local, &mut strings)?;
+            let mut out = self.rewrite(data, local, &mut strings, lines)?;
             if ws && local {
                 match self.action {
                     Action::Insert => out = self.insert(&out, lines)?,
@@ -373,27 +373,6 @@ impl Shift<'_> {
             writer.write_record(kind::END_COL_INFOS, &[])?;
         }
         out.extend_from_slice(&data[end..]);
-        // Explicit blank cells contribute to the used range, even when
-        // inserted before the first previously stored row.
-        if let Some(first) = lines.iter().position(|line| line.cells != 0) {
-            let last = lines
-                .iter()
-                .rposition(|line| line.cells != 0)
-                .unwrap_or(first);
-            let cols = lines.iter().map(|v| v.cells).max().unwrap_or(1);
-            let mut records = Records::new(&data[..slot.span.start], self.limits);
-            while let Some(record) = records.next() {
-                let r = record?;
-                if r.kind() == kind::WS_DIM {
-                    let p = &mut out[records.offset() - r.len()..records.offset()];
-                    put(p, 0, get(p, 0)?.min(self.at + first as u32))?;
-                    put(p, 4, get(p, 4)?.max(self.at + last as u32))?;
-                    put(p, 8, 0)?;
-                    put(p, 12, get(p, 12)?.max(cols - 1))?;
-                    break;
-                }
-            }
-        }
         Ok(out)
     }
 }

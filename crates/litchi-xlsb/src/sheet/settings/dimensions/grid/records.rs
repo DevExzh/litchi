@@ -1,6 +1,6 @@
 //! Shift addresses in worksheet records while preserving the original framing.
 
-use super::Action;
+use super::{Action, Line};
 use super::{Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused};
 use crate::cell_values::worksheet::append_spans;
 use crate::raw::Kind;
@@ -56,33 +56,6 @@ impl Shift<'_> {
             kind::ROW_HDR if self.rows => self.address(p, 0)?,
             k if !self.rows && is_cell_kind(k) => self.address(p, 0)?,
             kind::COL_INFO if !self.rows => self.range(p, 0, false)?,
-            kind::WS_DIM => {
-                if p.len() < 16 {
-                    return Err(outside());
-                }
-                let at = axis * 2;
-                let (a, b) = (get(p, at)?, get(p, at + 4)?);
-                match self.action {
-                    Action::Move(to) => {
-                        let mut low = self.point(a)?;
-                        let mut high = self.point(b)?;
-                        if (a..=b).contains(&self.at) {
-                            low = low.min(to);
-                            high = high.max(to);
-                            if self.at < b {
-                                low = low.min(self.point(self.at + 1)?);
-                            }
-                            if self.at > a {
-                                high = high.max(self.point(self.at - 1)?);
-                            }
-                        }
-                        put(p, at, low)?;
-                        put(p, at + 4, high)?;
-                    },
-                    Action::Delete if self.removed(a) && self.removed(b) => p[..16].fill(0),
-                    Action::Insert | Action::Delete => self.range(p, at, false)?,
-                }
-            },
             kind::MERGE_CELL | kind::H_LINK => {
                 self.range(p, axis * 2, self.action != Action::Insert)?
             },
@@ -164,7 +137,25 @@ impl Shift<'_> {
         Ok(())
     }
 
-    pub(super) fn rewrite(&self, data: &[u8], local: bool, strings: &mut i64) -> Result<Vec<u8>> {
+    pub(super) fn rewrite(
+        &self,
+        data: &[u8],
+        local: bool,
+        strings: &mut i64,
+        lines: &[Line],
+    ) -> Result<Vec<u8>> {
+        // BrtWsDim uses A1 for an empty sheet. Derive the new extent
+        // from the surviving cells, so that placeholder never moves.
+        let mut dimension = None;
+        let mut extent = [litchi_sheet::ROWS, 0, litchi_sheet::COLUMNS, 0];
+        let mut include = |row: u32, col: u32| {
+            extent[0] = extent[0].min(row);
+            extent[1] = extent[1].max(row);
+            extent[2] = extent[2].min(col);
+            extent[3] = extent[3].max(col);
+        };
+        let mut row = 0;
+        let mut content_changed = self.action == Action::Insert;
         let mut out = Vec::with_capacity(data.len());
         let mut row_break = false;
         let mut in_data = false;
@@ -242,6 +233,7 @@ impl Shift<'_> {
                     },
                     kind::COL_INFO if !self.rows => {
                         if self.removed(get(p, 0)?) && self.removed(get(p, 4)?) {
+                            content_changed = true;
                             continue;
                         }
                     },
@@ -250,6 +242,7 @@ impl Shift<'_> {
                     kind::ROW_HDR => {
                         deleted_row = self.rows && self.removed(get(p, 0)?);
                         if deleted_row {
+                            content_changed = true;
                             if let Some(from) = prefix.take() {
                                 out.truncate(from);
                             }
@@ -259,6 +252,7 @@ impl Shift<'_> {
                     },
                     k if is_cell_kind(k) => {
                         if deleted_row || !self.rows && self.removed(get(p, 0)?) {
+                            content_changed = true;
                             *strings += i64::from(k == kind::CELL_ISST);
                             continue;
                         }
@@ -271,6 +265,7 @@ impl Shift<'_> {
                 }
             }
             if local && !self.rows && k == kind::ROW_HDR {
+                row = get(p, 0)?;
                 let mut cols = std::collections::BTreeSet::new();
                 for next in Records::new(&data[end..], self.limits) {
                     let cell = next?;
@@ -299,6 +294,36 @@ impl Shift<'_> {
             self.formulas(k, bytes, local)?;
             if local {
                 self.adjust(k, bytes, row_break)?;
+                if !matches!(k, kind::SEL | kind::BEGIN_WS_VIEW) {
+                    content_changed |= bytes != p;
+                }
+                match k {
+                    kind::WS_DIM => dimension = Some(offset..out.len()),
+                    kind::ROW_HDR => row = get(bytes, 0)?,
+                    k if is_cell_kind(k) => include(row, get(bytes, 0)?),
+                    kind::SHR_FMLA | kind::ARR_FMLA => include(get(bytes, 4)?, get(bytes, 12)?),
+                    _ => {},
+                }
+            }
+        }
+        if let Some(span) = dimension {
+            if !content_changed {
+                // A selection change alone must not make an empty move succeed.
+                out.clear();
+                out.extend_from_slice(data);
+                return Ok(out);
+            }
+            for (row, line) in (self.at..).zip(lines) {
+                if line.cells != 0 {
+                    include(row, 0);
+                    include(row, line.cells - 1);
+                }
+            }
+            if extent[0] == litchi_sheet::ROWS {
+                extent = [0; 4];
+            }
+            for (i, n) in extent.into_iter().enumerate() {
+                put(&mut out[span.clone()], 4 * i, n)?;
             }
         }
         Ok(out)
@@ -336,13 +361,13 @@ mod tests {
                 limits,
                 context: &context,
             };
-            assert_eq!(shift.rewrite(&source, true, &mut 0).unwrap(), source);
+            assert_eq!(shift.rewrite(&source, true, &mut 0, &[]).unwrap(), source);
             let delete = Shift {
                 action: Action::Delete,
                 at: 1,
                 ..shift
             };
-            let updated = delete.rewrite(&source, true, &mut 0).unwrap();
+            let updated = delete.rewrite(&source, true, &mut 0, &[]).unwrap();
             let view = Records::new(&updated, limits).next().unwrap().unwrap();
             assert_eq!(get(view.payload(), if rows { 6 } else { 10 }).unwrap(), 2);
             let mut opaque = Vec::new();
@@ -350,11 +375,11 @@ mod tests {
             writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
             writer.write_record(kind::ROW_HDR, &[0; 17]).unwrap();
             writer.write_record(Kind::new(7000).unwrap(), &[1]).unwrap();
-            assert!(delete.rewrite(&opaque, true, &mut 0).is_err());
+            assert!(delete.rewrite(&opaque, true, &mut 0, &[]).is_err());
             let mut bad = source.clone();
             let field = Records::new(&source, limits).nth(2).unwrap().unwrap();
             bad[field.offset() + 3] = 2;
-            assert!(shift.rewrite(&bad, true, &mut 0).is_err());
+            assert!(shift.rewrite(&bad, true, &mut 0, &[]).is_err());
         }
     }
 }
