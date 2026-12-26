@@ -196,10 +196,7 @@ impl BodyEdits {
         let prefixes = body.prefixes();
         xml::check_text(&new.text, "comment text")?;
         new.fields.validate()?;
-        let id = self
-            .generated
-            .next_comment
-            .unwrap_or_else(|| body.next_comment());
+        let mut id = self.generated.next_comment.unwrap_or_else(|| body.free(1));
         let parent = if let Some(number) = new.parent {
             if let Some(node) = body.comment(number) {
                 if let Some(name) = node
@@ -210,10 +207,20 @@ impl BodyEdits {
                 } else {
                     self.claim(body, node.id(), start_tag_range(node), Claim::StartTag)?;
                     let fields = &mut self.edit_mut(node.id()).attributes;
-                    if fields.is_empty() {
-                        fields.push((Ns::Office, "name", Some(number.to_string())));
+                    if let Some((_, _, name)) = fields.first() {
+                        name.clone()
+                    } else {
+                        let assigned = if body.reserved(number) {
+                            let held = id;
+                            id = body.free(id + 1);
+                            held
+                        } else {
+                            number
+                        };
+                        let name = assigned.to_string();
+                        fields.push((Ns::Office, "name", Some(name.clone())));
                         let mut end = String::new();
-                        end_marker(&mut end, prefixes, &number.to_string());
+                        end_marker(&mut end, prefixes, &name);
                         let owner = node
                             .parent()
                             .ok_or_else(|| invalid("the ODT comment has no parent"))?;
@@ -223,10 +230,10 @@ impl BodyEdits {
                             Placement::After(node.id()),
                             Fragment::Markup(end),
                         )?;
+                        Some(name)
                     }
-                    Some(number.to_string())
                 }
-            } else if number >= body.next_comment() && number < id {
+            } else if number > 0 && number < id && !body.reserved(number) {
                 Some(number.to_string())
             } else {
                 return Err(invalid("parentId names no comment to reply to"));
@@ -234,7 +241,7 @@ impl BodyEdits {
         } else {
             None
         };
-        self.generated.next_comment = Some(body.comments().free(id + 1));
+        self.generated.next_comment = Some(body.free(id + 1));
         let name = id.to_string();
         let mut out = String::from("<");
         prefixes.push_name(&mut out, Ns::Office, "annotation");

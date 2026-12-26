@@ -14,7 +14,7 @@ pub(in crate::body) struct Index {
     nodes: Vec<(u32, u32)>,
     paragraphs: Vec<u32>,
 
-    next: u32,
+    reserved: OnceLock<Vec<u32>>,
 }
 
 fn numeric(name: &str) -> Option<u32> {
@@ -77,7 +77,7 @@ impl Index {
             index.nodes.push((*node, id));
             *node = id;
         }
-        index.next = index.free(next);
+
         sort_names(&mut index.names);
         for (i, (_, range)) in body.tree().comment_ends.iter().enumerate() {
             let tag = &body.content()[range.start as usize..range.end as usize];
@@ -90,13 +90,42 @@ impl Index {
         sort_names(&mut index.ends);
         index
     }
-
-    pub(super) fn free(&self, mut next: u32) -> u32 {
-        while self.ids.contains_key(&next) {
-            next += 1;
+}
+/// Annotation names also belong to headers, footers and excluded stories.
+/// Reserve numeric references even if their original target has gone.
+fn inventory(body: Body<'_>) -> Vec<u32> {
+    use quick_xml::events::Event;
+    let mut held = Vec::new();
+    for part in [body.content(), body.styles] {
+        if memchr::memmem::find(part.as_bytes(), b":annotation").is_none() {
+            continue;
         }
-        next
+        let mut reader = quick_xml::Reader::from_str(part);
+        while let Ok(event) = reader.read_event() {
+            let tag = match event {
+                Event::Start(t) | Event::Empty(t) => t,
+                Event::Eof => break,
+                _ => continue,
+            };
+            if !matches!(tag.local_name().as_ref(), b"annotation" | b"annotation-end") {
+                continue;
+            }
+            let start = tag.as_ptr() as usize - part.as_ptr() as usize - 1;
+            if let Some(end) = xml::tag_end(part.as_bytes(), start) {
+                for (key, value) in xml::attributes(&part[start..end]) {
+                    if matches!(
+                        xml::tag_name_local(key.as_bytes()),
+                        b"name" | b"parent-name"
+                    ) && let Some(id) = numeric(&xml::unescape(value))
+                    {
+                        held.push(id);
+                    }
+                }
+            }
+        }
     }
+    held.sort_unstable();
+    held
 }
 
 impl<'a> Body<'a> {
@@ -110,8 +139,19 @@ impl<'a> Body<'a> {
         self.node(NodeId(*self.comments().ids.get(&id)?))
     }
 
-    pub(super) fn next_comment(self) -> u32 {
-        self.comments().next
+    pub(super) fn reserved(self, id: u32) -> bool {
+        self.comments()
+            .reserved
+            .get_or_init(|| inventory(self))
+            .binary_search(&id)
+            .is_ok()
+    }
+
+    pub(super) fn free(self, mut id: u32) -> u32 {
+        while self.comments().ids.contains_key(&id) || self.reserved(id) {
+            id += 1;
+        }
+        id
     }
 
     /// A one-based body paragraph used by a range endpoint.

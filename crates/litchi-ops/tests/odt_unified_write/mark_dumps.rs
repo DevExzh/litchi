@@ -384,3 +384,19 @@ fn a_comment_field_blocks_only_the_text_assignment() {
         }
     }
 }
+
+#[test]
+fn header_comment_names_are_reserved() {
+    let file = header(
+        r#"<text:p>H<office:annotation office:name="1"><text:p>note</text:p></office:annotation>ead<office:annotation-end office:name="1"/>er</text:p>"#,
+    );
+    let file = apply(
+        &file,
+        &[add(
+            "/body/p[1]",
+            "comment",
+            &[("range", "true"), ("text", "body note")],
+        )],
+    );
+    check(&file, "/body/p[1]/comment[1]", &[("id", "2")]);
+}
