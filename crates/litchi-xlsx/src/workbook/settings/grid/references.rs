@@ -7,28 +7,12 @@ use litchi_sheet::formula::{CellRef, ErrorValue, Expr, SheetScope, Target, text}
 pub(super) type Step<'a> = (Shift<'a>, super::rules::Offsets);
 
 impl Shift<'_> {
-    #[inline(never)]
     pub(super) fn interval(self, a: u32, b: u32) -> Option<(u32, u32)> {
-        if b < self.at {
-            return Some((a, b));
-        }
-        if self.insert {
-            return Some((if a < self.at { a } else { a + self.count }, b + self.count));
-        }
-        let start = self.boundary(a);
-        let end = self.boundary(b + 1);
-        (start < end).then(|| (start, end - 1))
+        litchi_sheet::grid::interval((a, b), self.at, self.count, self.insert, self.live)
     }
 
     pub(super) fn boundary(self, at: u32) -> u32 {
-        if self.live.is_empty() {
-            at - (at.saturating_sub(self.at)).min(self.count)
-        } else {
-            self.live
-                .get(at as usize)
-                .copied()
-                .unwrap_or_else(|| at.saturating_sub(self.count))
-        }
+        litchi_sheet::grid::boundary(at, self.at, self.count, self.live)
     }
 
     pub(super) fn survivor(self, start: u32) -> u32 {
