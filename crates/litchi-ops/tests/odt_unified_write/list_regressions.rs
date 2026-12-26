@@ -682,3 +682,14 @@ fn public_master_ids_do_not_move_with_body_only_bindings() {
         );
     }
 }
+
+#[test]
+fn replay_separates_native_lists_with_generated_style_names() {
+    let src=document(
+        r#"<text:list-style style:name="litchi_NumberA"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>"#,
+        &r#"<text:list text:style-name="litchi_NumberA"><text:list-item><text:p>Item</text:p></text:list-item></text:list>"#.repeat(2));
+    assert_eq!(
+        prop(&replay(&src), "/body/p[2]", "start").as_deref(),
+        Some("1")
+    );
+}

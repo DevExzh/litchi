@@ -287,8 +287,15 @@ impl<'a> Node<'a> {
         start: Option<u32>,
         adjacent: bool,
     ) -> litchi_core::Result<Option<u32>> {
+        let unknown = || litchi_core::Error::Unsupported("cannot restore list continuation".into());
         let Some(w) = self.wrapper().filter(|w| w.group != 0) else {
-            return Ok(None);
+            // Native list bindings already include non-default starts.
+            return match (start, self.list_boundary()) {
+                (None, Some(false)) => Err(unknown()),
+                (None, Some(true)) if adjacent && depth == 0 => Ok(Some(1)),
+                (None, Some(true)) if adjacent => Err(unknown()),
+                _ => Ok(None),
+            };
         };
         let first = w.is_first(self.body);
         if first && start.is_none() && !adjacent {
@@ -303,7 +310,6 @@ impl<'a> Node<'a> {
                     .and_then(Node::wrapper)
                     .is_none_or(|prev| prev.group != w.group)
         };
-        let unknown = || litchi_core::Error::Unsupported("cannot restore list continuation".into());
         if depth != 0 {
             return if restart { Err(unknown()) } else { Ok(None) };
         }
