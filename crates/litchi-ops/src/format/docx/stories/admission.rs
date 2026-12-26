@@ -103,6 +103,17 @@ pub(super) fn check<'a>(
                         .ok_or_else(bad)?
                 };
                 let data = STANDARD.decode(data).map_err(|_| bad())?;
+                if ext == "svg"
+                    && (!litchi_docx::document::NewPicture::is_svg(&data)
+                        || litchi_opc::validate_source_xml_bytes(
+                            &part(key)?,
+                            &data,
+                            Default::default(),
+                        )
+                        .is_err())
+                {
+                    return Err(error(key, "invalid SVG payload"));
+                }
                 if let Some(opc) = opc.as_deref_mut() {
                     opc.try_add_part(Box::new(BlobPart::new(part(key)?, ct.to_owned(), data)))
                         .map_err(|_| error(key, "duplicate payload part"))?;

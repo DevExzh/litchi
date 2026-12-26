@@ -1,4 +1,4 @@
-use super::{BatchMode, blank, import, paragraph};
+use super::{BatchMode, blank, import, modify, paragraph, sample};
 use serde_json::{Value, json};
 
 fn refuses(props: Value, key: &str, reason: &str) {
@@ -39,4 +39,26 @@ fn named_keys_and_limits() {
         "media/1.png",
         "4194304",
     );
+}
+
+#[test]
+fn damaged_svg_falls_back_before_publication() {
+    let original = sample("microsoft-office/word/word-vector-diagram.docx");
+    let damaged = modify(&original, "word/media/image2.svg", |s| s[..229].into());
+    let dump = damaged.dump().unwrap();
+    assert!(!dump.warnings().is_empty());
+    assert!(dump.items().iter().all(|i| i.command != "import"));
+    blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    let mut props = serde_json::to_value(original.dump().unwrap().items().last().unwrap()).unwrap()
+        ["props"]
+        .clone();
+    let key = props
+        .as_object()
+        .unwrap()
+        .keys()
+        .find(|k| k.ends_with(".svg"))
+        .unwrap()
+        .clone();
+    props[&key] = json!("PHN2Zz4=");
+    refuses(props, &key, "SVG");
 }
