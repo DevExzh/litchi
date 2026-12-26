@@ -465,11 +465,13 @@ impl<'f> Node<'f> {
 /// The text of an annotation: its paragraphs joined by `\n`.
 pub(crate) fn annotation_text(info: &litchi_odp::annotation::Info) -> String {
     let mut text = String::new();
+    let mut first = true;
     for child in info.annotation.children() {
         if child.name().ends_with(":p") || child.name().ends_with(":h") {
-            if !text.is_empty() {
+            if !first {
                 text.push('\n');
             }
+            first = false;
             text.push_str(&child.plain_text());
         }
     }
