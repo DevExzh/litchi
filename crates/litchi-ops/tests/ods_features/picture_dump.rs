@@ -26,11 +26,12 @@ fn picture_dump_shares_one_payload_across_sheets() {
             .prop(Key::wire("name"), name)
             .prop(Key::wire("alt"), "Alt")
             .prop(Key::wire("title"), "Title")
-            .prop(Key::wire("rotation"), 45)
             .prop(Key::wire("contrast"), 15)
             .prop(Key::wire("cropLeft"), 20);
         if name == "Page" {
             node = node.prop(Key::wire("x"), "359999emu");
+        } else {
+            node = node.prop(Key::wire("rotation"), 45);
         }
         if name == "Cell" {
             node = node.prop(Key::wire("anchor"), "C2:F7");
@@ -38,6 +39,10 @@ fn picture_dump_shares_one_payload_across_sheets() {
         file = file.add(sheet, node).must().file;
     }
     let dump = file.dump().must();
+    assert_eq!(
+        prop(&file, "/Sheet1/picture[1]", "x").as_deref(),
+        Some("359999emu")
+    );
     let json = serde_json::to_string(dump.items()).unwrap();
     assert_eq!(json.matches("base64,").count(), 1, "{json}");
     assert_eq!(json.matches("cid:").count(), 2, "{json}");
