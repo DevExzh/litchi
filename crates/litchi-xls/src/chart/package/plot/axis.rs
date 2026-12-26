@@ -213,6 +213,7 @@ impl<'a> Axis<'a> {
     }
 
     /// The number in one of Excel's extended values.
+    #[inline(never)]
     fn double(&self, tag: u16) -> Option<f64> {
         let (_, _, v) = self.token(tag).filter(|(_, _, v)| v.len() == 16)?;
         f64_at(v, 8).ok()
@@ -584,6 +585,7 @@ fn scale(
 }
 
 /// Ten to a stored exponent, exact for whole exponents.
+#[inline(never)]
 fn power(n: f64) -> f64 {
     if n.fract() == 0.0 && n.abs() < 400.0 {
         // Multiplication is inexact from 10^23 on.
@@ -595,6 +597,7 @@ fn power(n: f64) -> f64 {
 
 /// The exponent of a bound, rounded up as Excel stores it, without a
 /// negative zero.
+#[inline(never)]
 fn ceiling(n: f64) -> f64 {
     exponent(n).unwrap_or_else(|_| n.log10().ceil()) + 0.0
 }

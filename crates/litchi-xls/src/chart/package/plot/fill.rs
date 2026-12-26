@@ -78,6 +78,7 @@ struct Frame<'a> {
     shape: Option<&'a Range>,
 }
 
+#[inline(never)]
 fn parse<'a>(input: &'a [u8], records: &'a [Range]) -> Option<Frame<'a>> {
     let [begin, line, area, rest @ ..] = records else {
         return None;
@@ -115,6 +116,7 @@ fn parse<'a>(input: &'a [u8], records: &'a [Range]) -> Option<Frame<'a>> {
     None
 }
 
+#[inline(never)]
 pub(in crate::chart) fn frame(input: &[u8], records: &[Range]) -> Option<FrameFill> {
     let Frame { line, area, shape } = parse(input, records)?;
     let v = &input[area.body_start..area.end];
