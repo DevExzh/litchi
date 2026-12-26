@@ -2080,7 +2080,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         {
             bars.collect(&child, sheets);
             tables.collect(&child, sheets, out);
-            pivots.collect(&child, sheets, out);
+            pivots.collect(&child, sheets);
         }
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
@@ -2230,7 +2230,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if sorted {
             sorts::check_limit(out);
         }
-        pivots.emit(out);
+        pivots.emit(out, file);
     }
     Ok(())
 }

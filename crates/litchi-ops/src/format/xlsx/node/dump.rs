@@ -28,14 +28,12 @@ impl super::Node<'_> {
         let Item::Sheet(sheet) = self.item() else {
             return None;
         };
-        let reports = match &sheet.handle {
-            SheetHandle::Source { sheet } => sheet.pivot_reports(),
-            SheetHandle::Eager { sheet, .. } => sheet.pivot_reports(),
+        let report = match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.replay_pivot(),
+            SheetHandle::Eager { sheet, .. } => sheet.replay_pivot(),
         }
         .ok()?;
-        let [r] = reports.as_slice() else {
-            return None;
-        };
+        let r = report.as_ref()?;
         let t = &r.table;
         if r.custom_items
             || r.data_on_rows

@@ -330,3 +330,34 @@ fn layout_only_changes_rewrite_the_saved_groups() {
     let reset = set(&spaced, r#""blankRows":false,"repeatLabels":false"#);
     assert_eq!(cells(&reset, "B5:D12"), cells(&file, "B5:D12"));
 }
+
+#[test]
+fn dump_counts_report_sheets_before_opening_candidates() {
+    let mut commands = Vec::new();
+    for i in 0..9 {
+        commands.push(format!(
+            r#"{{"command":"add","parent":"/","type":"sheet","props":{{"name":"P{i}"}}}}"#
+        ));
+        let pivot = PIVOT.replace("/Report", &format!("/P{i}"));
+        commands.push(if i == 8 {
+            pivot.replace("\"position\":", "\"topN\":\"2\",\"position\":")
+        } else {
+            pivot
+        });
+    }
+    let file = run(&sales(), &format!("[{}]", commands.join(",")));
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("pivot tables"))
+            .count(),
+        9
+    );
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("pivottable"))
+    );
+}

@@ -102,12 +102,46 @@ fn cache_name(rels: &Relationships) -> Option<PackURI> {
     link.target_partname().ok()
 }
 
+// Probe only the definition. Plain pivots and sheets with multiple
+// reports keep their saved cells without opening the cache.
+fn candidate(xml: &[u8]) -> bool {
+    static MARKERS: &[&[u8]] = &[
+        b"sortType",
+        b"showDataAs",
+        b"filters",
+        b"insertBlankRow",
+        b"fillDownLabels",
+        b"mergeItem=\"1",
+        b"mergeItem=\"true",
+        b"mergeItem='1",
+        b"mergeItem='true",
+    ];
+    MARKERS
+        .iter()
+        .any(|needle| memchr::memmem::find(xml, needle).is_some())
+}
+
 pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI, name: &str) -> Result<Vec<Report>> {
+    eager_reports(package, sheet, name, false)
+}
+
+pub(crate) fn eager_reports(
+    package: &OpcPackage,
+    sheet: &PackURI,
+    name: &str,
+    replay: bool,
+) -> Result<Vec<Report>> {
     let limits = package.read_limits();
     let names = table_names(package.get_part(sheet)?.rels())?;
+    if replay && names.len() != 1 {
+        return Ok(Vec::new());
+    }
     let mut reports = Vec::with_capacity(names.len());
     for uri in &names {
         let part = package.get_part(uri)?;
+        if replay && !candidate(part.blob()) {
+            continue;
+        }
         let cache = cache_name(part.rels())
             .and_then(|uri| package.get_part(&uri).ok())
             .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
@@ -126,12 +160,20 @@ pub(crate) fn source(
     package: &SourceBackedPackage,
     sheet: &PackURI,
     name: &str,
+    replay: bool,
 ) -> Result<Vec<Report>> {
     let limits = package.read_limits();
     let names = table_names(package.part(sheet)?.rels())?;
+    if replay && names.len() != 1 {
+        return Ok(Vec::new());
+    }
     let mut reports = Vec::with_capacity(names.len());
     for uri in &names {
         let part = package.part(uri)?;
+        let xml = part.data()?;
+        if replay && !candidate(xml.as_bytes()) {
+            continue;
+        }
         let cache = cache_name(part.rels())
             .and_then(|uri| package.part(&uri).ok())
             .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
@@ -140,7 +182,7 @@ pub(crate) fn source(
         reports.push(read(
             name,
             part.content_type(),
-            part.data()?.as_bytes(),
+            xml.as_bytes(),
             cache.as_ref().map(|c| c.as_bytes()),
             limits,
         )?);

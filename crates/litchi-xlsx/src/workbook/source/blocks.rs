@@ -456,7 +456,21 @@ impl SourceWorksheet {
             &self.owner.package,
             &self.data.part_uri,
             self.name(),
+            false,
         ))
+    }
+
+    /// The sole pivot with replay options, if present. Checks the definition
+    /// for those options before loading a cache.
+    pub fn replay_pivot(&self) -> Result<Option<crate::pivot::Report>> {
+        self.owner.execution_check()?;
+        self.finish_result(crate::pivot::reader::reports::source(
+            &self.owner.package,
+            &self.data.part_uri,
+            self.name(),
+            true,
+        ))
+        .map(|mut reports| reports.pop())
     }
 
     /// PivotTable definitions belonging to this worksheet, in relationship order.

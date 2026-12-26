@@ -176,6 +176,18 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
 }
 
 impl Worksheet {
+    /// The sole pivot with replay options, if present. Checks the definition
+    /// for those options before loading a cache.
+    pub fn replay_pivot(&self) -> Result<Option<crate::pivot::Report>> {
+        crate::pivot::reader::reports::eager_reports(
+            &self.owner.package,
+            &self.data.part_uri,
+            self.name(),
+            true,
+        )
+        .map(|mut reports| reports.pop())
+    }
+
     /// Whether this worksheet has a pivot relationship, without reading any report.
     pub fn has_pivot_tables(&self) -> Result<bool> {
         Ok(has_pivot_tables(relationships(self)?))
