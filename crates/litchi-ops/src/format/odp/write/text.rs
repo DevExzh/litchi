@@ -50,6 +50,20 @@ pub(super) fn format_story(
         }
         return Ok(());
     }
+    if paragraphs.is_empty() && node.element() == super::Kind::Notes {
+        plan.cell_text.push(Change::InsertParagraph {
+            story: story.clone(),
+            index: 0,
+            text: String::new(),
+        });
+        plan.changes.push(Change::SetTextProperties {
+            story: story.clone(),
+            paragraph: 0,
+            run: None,
+            properties: format.clone(),
+        });
+        return Ok(());
+    }
     let styles = node.file().automatic_styles()?;
     let common = node.file().common_styles()?;
     if paragraphs.is_empty() && node.element() == super::Kind::Shape {

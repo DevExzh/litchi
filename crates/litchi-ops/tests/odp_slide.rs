@@ -637,3 +637,40 @@ fn notes_never_target_other_placeholders() {
         }
     }
 }
+
+#[test]
+fn formatting_empty_notes_materializes_a_paragraph() {
+    for empty in ["<d:text-box/>", "<d:text-box></d:text-box>"] {
+        for file in
+            presentations(&FLAT.replace("<d:text-box><text:p>Speak</text:p></d:text-box>", empty))
+        {
+            let path = "/slide[1]/notes";
+            for result in [
+                file.set(
+                    path,
+                    props! {Key::wire("lang")=>"de-DE",Key::wire("direction")=>"rtl"},
+                )
+                .unwrap(),
+                file.add(
+                    FIRST,
+                    NewNode::wire("notes")
+                        .prop(Key::wire("direction"), "rtl")
+                        .prop(Key::wire("lang"), "de-DE"),
+                )
+                .unwrap()
+                .file,
+            ] {
+                check(&result, path, "lang", "de-DE");
+                check(&result, path, "direction", "rtl");
+                assert!(
+                    result
+                        .set(path, props! {Key::wire("lang")=>"de-DE"})
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == result.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
