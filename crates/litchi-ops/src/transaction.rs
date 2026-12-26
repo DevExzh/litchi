@@ -1526,16 +1526,24 @@ impl Edit {
         #[cfg(feature = "rtf")]
         if let File::Rtf(handle) = &self.current {
             use crate::format::rtf::write::append::Appends;
-            let handle = handle.clone();
+            let mut handle = handle.clone();
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
+            if let RunState::RtfAppends(run) = &self.pending
+                && run.yields(&parent, &node)
+            {
+                self.flush_pending()?;
+                if let File::Rtf(published) = &self.current {
+                    handle = published.clone();
+                }
+            }
             if matches!(self.pending, RunState::Idle)
                 && let Some(run) = Appends::start(&handle, &parent, &node, _item, self.rtf_replay)?
             {
                 self.begin(RunState::RtfAppends(Box::new(run)))?;
             }
             if let RunState::RtfAppends(run) = &mut self.pending
-                && let Some(path) = run.push(&parent, &node, &self.limits)?
+                && let Some(path) = run.push(&parent, &node, &self.limits, _item)?
             {
                 self.operations += 1;
                 return Ok(Some(path));
@@ -2564,6 +2572,27 @@ impl Edit {
         }
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
+            use crate::format::rtf::write::append::Appends;
+            if Appends::sets(_target, _props) {
+                self.publish_unless(|run| matches!(run, RunState::RtfAppends(_)))?;
+                for _ in 0..2 {
+                    if let File::Rtf(handle) = &self.current
+                        && matches!(self.pending, RunState::Idle)
+                    {
+                        let run = Appends::stories(handle, _index, self.rtf_replay)?;
+                        self.begin(RunState::RtfAppends(Box::new(run)))?;
+                    }
+                    if let RunState::RtfAppends(run) = &mut self.pending
+                        && let Some(changed) = run.set(_target, _props, _index, &self.limits)?
+                    {
+                        self.operations += 1;
+                        return Ok(Some(changed));
+                    }
+                    // The pending additions belong to the body.
+                    self.flush_pending()?;
+                }
+                return Ok(None);
+            }
             // A set closes pending picture removals and additions.
             self.publish_unless(|run| matches!(run, RunState::Rtf(_)))?;
             use crate::format::rtf::write::coalesce;

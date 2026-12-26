@@ -141,8 +141,9 @@ mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use marks::{
     SectionValue,
-    inline::{InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces},
+    inline::{InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces, StoryText},
     picture::PicturePatch,
+    story::{StoryContent, StoryId, StoryPlaces, StoryUpdate},
 };
 
 /// Exact bytes inserted for a raw ordinary-paragraph split.
@@ -8981,6 +8982,9 @@ fn ordinary_paragraph_body_source_span(
                     "RTF group nesting underflowed while locating the ordinary body",
                 ))?;
             },
+            // The line breaks between the groups of a header are no body text.
+            crate::lexer::Token::Text(text)
+                if semantic_text.is_empty() && text.trim().is_empty() => {},
             crate::lexer::Token::Text(_)
             | crate::lexer::Token::Control(crate::lexer::ControlWord::Par)
                 if depth == 1 && start.is_none() =>

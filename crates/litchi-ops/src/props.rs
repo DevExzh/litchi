@@ -968,7 +968,7 @@ impl<'a> Props<'a> {
     }
 
     /// Drops the assignments `keep` declines. It may change the values.
-    #[cfg(any(feature = "doc", feature = "odt", feature = "xls"))]
+    #[cfg(any(feature = "doc", feature = "odt", feature = "rtf", feature = "xls"))]
     #[inline(never)]
     pub(crate) fn retain(&mut self, keep: &mut dyn FnMut(&str, &mut PropValue<'a>) -> bool) {
         self.pairs
