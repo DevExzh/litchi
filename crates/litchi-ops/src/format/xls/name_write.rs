@@ -50,8 +50,15 @@ fn assignments(props: &Props<'_>, op: Operation, limits: &SemanticLimits) -> Res
     Ok(result)
 }
 
+fn wire_key<'a>(props: &'a Props<'_>, key: &'static str) -> &'a str {
+    props
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map_or(key, |(k, _)| k.as_str())
+}
+
 impl Xls {
-    fn name_scope(&self, scope: Option<&str>) -> Result<Option<usize>> {
+    fn name_scope(&self, props: &Props<'_>, scope: Option<&str>) -> Result<Option<usize>> {
         scope
             .filter(|s| !s.eq_ignore_ascii_case("workbook"))
             .map(|s| {
@@ -61,7 +68,7 @@ impl Xls {
                     .position(|tab| litchi_xls::sheet_name::equivalent(tab.name(), s))
                     .ok_or_else(|| {
                         error(Code::InvalidValue, "invalid defined-name scope")
-                            .with_property_wire("scope")
+                            .with_property_wire(wire_key(props, "scope"))
                     })
             })
             .transpose()
@@ -91,7 +98,7 @@ impl Xls {
         let formula = assignments
             .reference
             .ok_or_else(|| error(Code::MissingArgument, "a defined name needs a ref"))?;
-        let scope = self.name_scope(assignments.scope.as_deref())?;
+        let scope = self.name_scope(node.props(), assignments.scope.as_deref())?;
         let index = super::super::node::defined_names(self)?.len();
         let (commit, ()) = publish!(self, limits, |edit| edit
             .add_commented_name(&name, &formula, scope, assignments.comment.as_deref())
@@ -126,7 +133,7 @@ impl Xls {
         let name = &super::super::node::defined_names(self)?[*index];
         let assignments = assignments(props, Operation::Set, limits)?;
         use litchi_xls::NameScope;
-        let scope = self.name_scope(assignments.scope.as_deref())?;
+        let scope = self.name_scope(props, assignments.scope.as_deref())?;
         let scope = assignments
             .scope
             .map(|_| scope.map_or(NameScope::Workbook, NameScope::Worksheet));
@@ -165,10 +172,7 @@ impl Xls {
                             } else {
                                 "name"
                             };
-                            let wire = props
-                                .iter()
-                                .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                                .map_or(key, |(k, _)| k.as_str());
+                            let wire = wire_key(props, key);
                             return error(Code::UnsupportedProperty, e.message())
                                 .with_property_wire(wire);
                         }

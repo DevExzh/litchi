@@ -160,3 +160,21 @@ fn scope_preserves_an_existing_reference_unless_ref_is_supplied() {
         .unwrap();
     assert!(property(&new, path, "ref").unwrap().contains("Other"));
 }
+
+#[test]
+fn missing_scope_preserves_wire_spelling() {
+    let file = open_owner(&fixture(), true);
+    let node = NewNode::wire("namedrange")
+        .prop(Key::wire("name"), "Budget")
+        .prop(Key::wire("ref"), "Data!$B$3");
+    let err = file
+        .add("/", node.clone().prop(Key::wire("ScOpE"), "Gone"))
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("ScOpE"));
+    let added = file.add("/", node).unwrap();
+    let err = added
+        .file
+        .set(&added.path, props! {Key::wire("ScOpE")=>"Gone"})
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("ScOpE"));
+}
