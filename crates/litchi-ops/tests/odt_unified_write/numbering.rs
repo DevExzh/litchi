@@ -273,7 +273,7 @@ fn implicit_numbering_uses_the_preceding_item_at_staging_time() {
     assert_eq!(xml.matches("start-value").count(), 1);
     assert_eq!(
         xml.matches(r#"text:continue-list="litchiList1""#).count(),
-        2
+        1
     );
 }
 
@@ -315,6 +315,22 @@ fn dump_warns_once_for_each_unrepresentable_collection() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
     assert_eq!(text(replay.file(), "/body/p[1]"), "kept");
+}
+
+#[test]
+fn newly_numbered_paragraph_after_a_bullet_starts_a_fresh_sequence() {
+    let file = document("", "<text:p>a</text:p><text:p>b</text:p><text:p>c</text:p>");
+    let mut changed = file;
+    for (i, kind) in ["ordered", "bullet", "ordered"].into_iter().enumerate() {
+        changed = changed
+            .set(
+                &format!("/body/p[{}]", i + 1),
+                props! {Key::wire("listStyle")=>kind},
+            )
+            .unwrap();
+    }
+    let xml = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(xml.matches("xml:id=").count(), 3, "{xml}");
 }
 
 #[test]

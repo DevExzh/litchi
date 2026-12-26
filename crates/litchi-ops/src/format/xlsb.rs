@@ -57,6 +57,7 @@ mod children;
 pub(crate) mod create;
 mod dump;
 mod feature_write;
+pub(crate) use feature_write::table::is_range;
 mod features;
 mod header;
 mod merge_write;
@@ -65,8 +66,6 @@ mod name_write;
 mod nav;
 mod node;
 mod owner;
-#[path = "xlsx_plot.rs"]
-pub(crate) mod plot;
 #[cfg(test)]
 mod read_tests;
 mod runs;
@@ -75,6 +74,7 @@ pub(crate) mod source;
 mod spec;
 mod views;
 pub(crate) mod write;
+pub(crate) use feature_write::chart::run::Run as ChartRun;
 
 pub(crate) use children::Children;
 pub(crate) use features::FEATURE_ELEMENTS;

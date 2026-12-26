@@ -1,10 +1,14 @@
 //! Crop and placement edits within the drawing of a selected picture.
 
+mod marks;
+
 use std::ops::Range;
 
 use super::{Conformance, Error, PictureRewrite, Refusal, Result, refusal};
 use crate::drawing::{AxisPosition, FloatingPosition};
 use crate::picture_spans::{PictureSpan, with_attribute};
+
+pub(super) use marks::{property_children, remove_svg, set_decorative, svg_extension};
 
 fn invalid() -> Error {
     refusal(Refusal::ComplexContent)
@@ -79,9 +83,27 @@ fn wrap(mode: &str, namespace: &str) -> String {
     }
 }
 
+/// The stacking position of a new object: the requested one, or one above
+/// every object of the story.
+pub(super) fn height(pos: &FloatingPosition, story: &[u8]) -> u32 {
+    if let Some(height) = pos.relative_height {
+        return height;
+    }
+    let top = std::str::from_utf8(story)
+        .unwrap_or_default()
+        .split("relativeHeight=")
+        .skip(1)
+        .filter_map(|value| {
+            let value = value.get(1..)?;
+            let end = value.find(|c: char| !c.is_ascii_digit())?;
+            value[..end].parse::<u32>().ok()
+        })
+        .fold(crate::drawing::BOTTOM_HEIGHT, u32::max);
+    top.saturating_add(crate::drawing::HEIGHT_STEP)
+}
+
 /// The placement-specific parts before and after the extent.
-pub(super) fn anchor(pos: &FloatingPosition, id: u32, namespace: &str) -> (String, String) {
-    let height = pos.relative_height.unwrap_or(id);
+pub(super) fn anchor(pos: &FloatingPosition, height: u32, namespace: &str) -> (String, String) {
     let behind = u8::from(pos.behind_text.unwrap_or_default());
     let mut start = format!(
         r#" simplePos="0" relativeHeight="{height}" behindDoc="{behind}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#
@@ -279,4 +301,25 @@ pub(super) fn placement(
         }
     }
     Ok(applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_object_goes_above_the_highest_one() {
+        let any = FloatingPosition::default();
+        assert_eq!(height(&any, b"<w:document/>"), 251_659_264);
+        let story =
+            br#"<a relativeHeight="7"/><b relativeHeight='251700000'/><c relativeHeight="x"/>"#;
+        assert_eq!(height(&any, story), 251_701_024);
+        let top = br#"<a relativeHeight="4294967295"/>"#;
+        assert_eq!(height(&any, top), u32::MAX);
+        let asked = FloatingPosition {
+            relative_height: Some(5),
+            ..any
+        };
+        assert_eq!(height(&asked, story), 5);
+    }
 }

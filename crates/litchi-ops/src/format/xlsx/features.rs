@@ -42,11 +42,11 @@ use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
 use super::{Xlsx, XlsxOwner};
 use crate::error::{Code, Error, Result};
-use crate::node::spec::{Access as Flags, GapSpec, PropSpec};
+use crate::node::spec::{GapSpec, PropSpec};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
-use crate::registry::{Access, Alias, Constraint, Entry, Table};
-use crate::value::{Color, ColorContext, Length, LengthSpec, ValueType};
+use crate::registry::{Access, Constraint, Entry, Table};
+use crate::value::{Color, Length};
 
 use crate::format::workbook::objects::{self, Object};
 
@@ -308,6 +308,7 @@ fn sqref(validation: &xlsx::data_validation::Validation) -> String {
 // Listing
 
 pub(crate) struct SheetSettings {
+    sort: Option<Result<(xlsx::Rect, String)>>,
     common: super::spec::print::Settings,
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
@@ -330,6 +331,15 @@ fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value
 }
 
 impl SheetSettings {
+    pub(crate) fn take_sort(&mut self) -> Option<Result<(xlsx::Rect, String)>> {
+        self.sort.take().map(|value| {
+            if self.protection.protected {
+                Err(Error::new(Code::UnsupportedProperty, "protected sort"))
+            } else {
+                value
+            }
+        })
+    }
     pub(crate) fn active_fit(&self) -> Option<(u16, u16)> {
         self.fit_enabled.then_some(self.fit.unwrap_or((1, 1)))
     }
@@ -352,6 +362,12 @@ impl SheetSettings {
             6 => self.protection.hash.clone().map(owned),
             7 => self.protection.salt.clone().map(owned),
             8 => self.protection.spin_count.map(int),
+            9 => self
+                .sort
+                .as_ref()?
+                .as_ref()
+                .ok()
+                .map(|(_, v)| owned(v.clone())),
             _ => None,
         }
     }
@@ -401,6 +417,11 @@ impl SheetHandle {
             Ok(details.settings)
         })?;
         Ok(SheetSettings {
+            sort: if request.is_none_or(|k| k.eq_ignore_ascii_case("sort")) {
+                self.sort().transpose()
+            } else {
+                None
+            },
             common,
             paper,
             fit,
@@ -868,68 +889,12 @@ impl<'f> Node<'f> {
 // ---------------------------------------------------------------------------
 // Property tables
 
-const fn read(name: &'static str, ty: ValueType) -> PropSpec {
-    PropSpec::new(name, ty)
-}
-
-const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
-    let mut spec = PropSpec::new(name, ty);
-    spec.access = Flags {
-        get: false,
-        set: false,
-        add: false,
-    };
-    spec
-}
-
-const fn entry<S: Copy>(spec: PropSpec, access: Access<S>) -> Entry<S> {
-    Entry {
-        spec,
-        access,
-        constraint: Constraint::None,
-        clear: false,
-    }
-}
-
-const fn clearable<S: Copy>(spec: PropSpec, access: Access<S>) -> Entry<S> {
-    Entry {
-        spec,
-        access,
-        constraint: Constraint::None,
-        clear: true,
-    }
-}
-
-const fn alias(name: &'static str, entry: usize) -> Alias {
-    Alias { name, entry }
-}
-
-const TEXT: ValueType = ValueType::Text;
-const BOOL: ValueType = ValueType::Bool;
-const INT: ValueType = ValueType::Int;
-const NUMBER: ValueType = ValueType::Number;
-const SCALAR: ValueType = ValueType::Scalar;
-const SHEET_COLOR: ValueType = ValueType::Color(ColorContext::Spreadsheet);
-const DRAWING_COLOR: ValueType = ValueType::Color(ColorContext::Drawing);
-const FONT_SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
-
-macro_rules! keyed {
-    (static $key:ident, $($fields:tt)*) => { keyed!(@table static $key, $($fields)*); };
-    ($key:ident, $($fields:tt)*) => { keyed!(@table const $key, $($fields)*); };
-    (@table $storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
-        pub(crate) $storage $table: Table<
-            $setter,
-            { <[&str]>::len(&[$(stringify!($variant)),+]) },
-            { <[&str]>::len(&[$(stringify!($alias)),*]) },
-        > =
-            Table::new([$($entry),+], [$($alias),*]);
-        pub(crate) $storage $props: &[PropSpec] = &$table.readable();
-        $storage $keys: &[$key] = &[$($key::$variant),+];
-    };
-}
-
+use crate::format::workbook::feature::{
+    BOOL, FONT_SIZE, INT, SCALAR, SHEET_COLOR, TEXT, alias, clearable, entry, keyed, read,
+    write_only,
+};
 mod picture;
-pub(crate) use picture::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
+pub(crate) use crate::format::workbook::drawing::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
 
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1094,88 +1059,8 @@ fn hyperlink_value(link: &xlsx::hyperlinks::Hyperlink, key: HyperlinkKey) -> Opt
     }
 }
 
-/// Shape keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShapeKey {
-    Name,
-    Text,
-    Geometry,
-    X,
-    Y,
-    Width,
-    Height,
-    Fill,
-    Line,
-    Font,
-    Size,
-    Bold,
-    Italic,
-    Underline,
-    Color,
-    Align,
-    Valign,
-    Rotation,
-    Flip,
-    Hyperlink,
-    Alt,
-    Anchor,
-    FlipH,
-    FlipV,
-    FlipBoth,
-    Margin,
-    GradientFill,
-    Shadow,
-    Glow,
-    Reflection,
-    SoftEdge,
-}
-
-keyed!(static ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
-    entry(read("name", TEXT), Access::SetAndAdd(ShapeKey::Name)) => Name,
-    entry(read("text", TEXT), Access::SetAndAdd(ShapeKey::Text)) => Text,
-    entry(read("geometry", TEXT), Access::SetAndAdd(ShapeKey::Geometry)) => Geometry,
-    entry(read("x", SCALAR), Access::SetAndAdd(ShapeKey::X)) => X,
-    entry(read("y", SCALAR), Access::SetAndAdd(ShapeKey::Y)) => Y,
-    entry(read("width", SCALAR), Access::SetAndAdd(ShapeKey::Width)) => Width,
-    entry(read("height", SCALAR), Access::SetAndAdd(ShapeKey::Height)) => Height,
-    entry(read("fill", TEXT), Access::SetAndAdd(ShapeKey::Fill)) => Fill,
-    entry(read("line", TEXT), Access::SetAndAdd(ShapeKey::Line)) => Line,
-    entry(read("font", TEXT), Access::SetAndAdd(ShapeKey::Font)) => Font,
-    entry(read("size", FONT_SIZE), Access::SetAndAdd(ShapeKey::Size)) => Size,
-    entry(read("bold", BOOL), Access::SetAndAdd(ShapeKey::Bold)) => Bold,
-    entry(read("italic", BOOL), Access::SetAndAdd(ShapeKey::Italic)) => Italic,
-    entry(read("underline", TEXT), Access::SetAndAdd(ShapeKey::Underline)) => Underline,
-    entry(read("color", DRAWING_COLOR), Access::SetAndAdd(ShapeKey::Color)) => Color,
-    entry(read("align", TEXT), Access::SetAndAdd(ShapeKey::Align)) => Align,
-    entry(read("valign", TEXT), Access::SetAndAdd(ShapeKey::Valign)) => Valign,
-    entry(read("rotation", NUMBER), Access::SetAndAdd(ShapeKey::Rotation)) => Rotation,
-    entry(read("flip", TEXT), Access::SetAndAdd(ShapeKey::Flip)) => Flip,
-    clearable(read("hyperlink", TEXT), Access::SetAndAdd(ShapeKey::Hyperlink)) => Hyperlink,
-    clearable(read("alt", TEXT), Access::SetAndAdd(ShapeKey::Alt)) => Alt,
-    entry(write_only("anchor", TEXT), Access::Add(ShapeKey::Anchor)) => Anchor,
-    entry(write_only("flipH", BOOL), Access::SetAndAdd(ShapeKey::FlipH)) => FlipH,
-    entry(write_only("flipV", BOOL), Access::SetAndAdd(ShapeKey::FlipV)) => FlipV,
-    entry(write_only("flipBoth", BOOL), Access::SetAndAdd(ShapeKey::FlipBoth)) => FlipBoth,
-    entry(read("margin", TEXT), Access::SetAndAdd(ShapeKey::Margin)) => Margin,
-    clearable(read("gradientFill", TEXT), Access::SetAndAdd(ShapeKey::GradientFill)) => GradientFill,
-    clearable(read("shadow", TEXT), Access::SetAndAdd(ShapeKey::Shadow)) => Shadow,
-    clearable(read("glow", TEXT), Access::SetAndAdd(ShapeKey::Glow)) => Glow,
-    clearable(read("reflection", TEXT), Access::SetAndAdd(ShapeKey::Reflection)) => Reflection,
-    clearable(read("softEdge", TEXT), Access::SetAndAdd(ShapeKey::SoftEdge)) => SoftEdge,
-], [
-    alias("border", 8),
-    alias("font.bold", 11),
-    alias("font.color", 14),
-    alias("font.italic", 12),
-    alias("font.name", 9),
-    alias("font.size", 10),
-    alias("font.underline", 13),
-    alias("linecolor", 8),
-    alias("preset", 2),
-    alias("ref", 21),
-    alias("rot", 17),
-    alias("rotate", 17),
-]);
+use crate::format::workbook::drawing::SHAPE_KEYS;
+pub(crate) use crate::format::workbook::drawing::{SHAPE_PROPS, SHAPE_TABLE, ShapeKey};
 
 fn flip(h: bool, v: bool) -> Option<Value<'static>> {
     match (h, v) {
@@ -1306,7 +1191,9 @@ fn shape_value(element: &Element, key: ShapeKey) -> Option<Value<'_>> {
         | ShapeKey::Reflection
         | ShapeKey::Glow
         | ShapeKey::Shadow
-        | ShapeKey::GradientFill => super::effects::value(element, key),
+        | ShapeKey::GradientFill => {
+            super::effects::value(element.effects(crate::format::paint::project)?, key)
+        },
     }
 }
 
@@ -1814,6 +1701,7 @@ fn latex(equation: &xlsx::drawing::math::Equation) -> Option<String> {
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "table",
     "namedrange",
+    "pivottable",
     "sparkline",
     "comment",
     "hyperlink",

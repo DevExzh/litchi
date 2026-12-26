@@ -7,15 +7,17 @@
 //! this module does not maintain a second presentation model or rewrite raw
 //! streams itself.
 
-mod add_shape;
+pub(crate) mod add_shape;
+pub(crate) mod add_slide;
 mod chart;
+mod connector;
 mod presentation;
 mod ruler;
 use add_shape::add_shape;
 use presentation::{dimension_plan, master_id};
 use ruler::ruler_plans;
 pub(crate) mod coalesce;
-mod elements;
+pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(super) mod picture;
@@ -410,7 +412,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         limits,
         snapshot_budget,
     )
-    .map_err(|e| text::authored_key(e, &props))?;
+    .map_err(|e| connector::annotate(e, &props))?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -550,14 +552,17 @@ fn plan_set(
     masks: &[u128],
     limits: &SemanticLimits,
 ) -> Result<Prepared> {
-    if props
+    if let Some((key, _)) = props
         .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("zorder"))
+        .find(|(key, _)| key.eq_ignore_ascii_case("zorder"))
         && (props.len() != 1 || nodes.len() != 1)
     {
-        return Err(unsupported_target(
+        return Err(Error::new(
+            Code::UnsupportedProperty,
             "set zorder separately on one top-level shape",
-        ));
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(key.as_str()));
     }
     let pending = Assignments { props, masks };
     if let Some(result) = elements::plan(file, nodes, &pending, limits) {
@@ -621,6 +626,12 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
     let nodes = resolve_remove_nodes(file, &target, limits)?;
+    if nodes
+        .iter()
+        .all(|n| matches!(n.element(), Kind::Connector | Kind::Shape))
+    {
+        return connector::remove(file, &nodes, limits);
+    }
     if nodes.iter().any(|node| node.element() == Kind::Notes) {
         let [node] = nodes.as_slice() else {
             return Err(unsupported_target("remove one notes page at a time"));
@@ -788,64 +799,7 @@ pub(crate) fn add_with_limits(
         },
     );
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-    let mut name = None;
-    let mut duplicate = None;
-    for (key, value) in node.props().iter() {
-        if key.eq_ignore_ascii_case("duplicateFrom") {
-            if node.props().len() != 1 {
-                return Err(invalid_geometry(
-                    "use duplicateFrom alone, without a slide name or layout",
-                ));
-            }
-            let (_, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str())?;
-            duplicate = Some(
-                entry
-                    .prepare(Operation::Add, value, |_, scalar| {
-                        let Some(Scalar::Int(n)) = scalar else {
-                            return Err(invalid_geometry(
-                                "expected a one-based source slide number",
-                            ));
-                        };
-                        Ok(Position::new(usize::try_from(n - 1).map_err(|_| {
-                            invalid_geometry("invalid source slide number")
-                        })?))
-                    })
-                    .map_err(|e| e.with_format(FileFormat::Ppt))?,
-            );
-            continue;
-        }
-        if key.eq_ignore_ascii_case("name") {
-            if name.is_some() {
-                return Err(invalid_geometry("duplicate slide name"));
-            }
-            name = Some(
-                value
-                    .as_text()
-                    .ok_or_else(|| invalid_geometry("expected a slide name"))?,
-            );
-            continue;
-        }
-        if !key.as_str().eq_ignore_ascii_case("layout") {
-            return Err(Error::new(
-                Code::UnsupportedProperty,
-                "a new PPT slide accepts layout and name, or duplicateFrom",
-            )
-            .with_format(FileFormat::Ppt)
-            .with_property_wire(key.as_str().to_owned()));
-        }
-        if !value
-            .as_text()
-            .is_some_and(|layout| layout.eq_ignore_ascii_case("blank"))
-        {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "PPT slide insertion creates blank-layout slides only",
-            )
-            .with_format(FileFormat::Ppt)
-            .with_property_wire("layout")
-            .with_suggestion("use layout \"blank\" and add content with later edits"));
-        }
-    }
+    let slide = add_slide::Slide::parse(node.props())?;
     let count = file.slide_count()?;
     let position = match node.placement() {
         None | Some(Placement::End) => count,
@@ -872,22 +826,18 @@ pub(crate) fn add_with_limits(
             "the PPT slide insertion position is outside the presentation",
         ));
     }
-    let native = stage_structural(file, 1, limits, move |edit| {
-        if let Some(source) = duplicate {
-            edit.duplicate_slide(source, Position::new(position))
-        } else if let Some(name) = name {
-            edit.insert_named_slide(Position::new(position), name)
-        } else {
-            edit.insert_slide(Position::new(position))
-        }
-    })?;
+    let native = stage_structural(file, 1, limits, |edit| {
+        slide.insert(edit, Position::new(position))
+    })
+    .map_err(|e| text::authored_key(e, node.props()))?;
     file.check_source_for_write()?;
     let commit = finish_commit(file, native, limits)?;
-    Ok((
-        commit,
-        crate::path::Path::from_steps([crate::path::Step::new("slide")
-            .with(crate::path::Predicate::Index(Position::new(position)))]),
-    ))
+    Ok((commit, slide_path(position)))
+}
+
+pub(crate) fn slide_path(position: usize) -> crate::path::Path<'static> {
+    crate::path::Path::from_steps([crate::path::Step::new("slide")
+        .with(crate::path::Predicate::Index(Position::new(position)))])
 }
 
 /// Move one slide to a final sibling position or relative to another slide.
@@ -980,6 +930,17 @@ impl Assignments<'_> {
 fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Result<u128> {
     let kind = node.property_kind();
     let table = super::capability_props(kind.name()).unwrap_or(kind.spec().props);
+    if kind == Kind::Connector
+        && node.native_shape_target().is_some()
+        && props.iter().any(|(k, _)| {
+            k.eq_ignore_ascii_case("shape")
+                || super::spec::CONNECTOR_FRAME
+                    .lookup(k.as_str())
+                    .is_some_and(|(_, e)| !e.spec.access.get)
+        })
+    {
+        return Ok(u128::MAX);
+    }
     if props.is_empty() || props.len() > 128 || props.len() > table.len() {
         return Ok(u128::MAX);
     }
@@ -1486,7 +1447,14 @@ fn build_plans(
             return Ok(Vec::new());
         }
         let first_kind = kinds[0];
-        let values = admit_shape_props(props, first_kind, limits)?;
+        let (values, request) = if first_kind == Kind::Connector {
+            connector::parse(props, Operation::Set, limits)?
+        } else {
+            (
+                admit_shape_props(props, first_kind, limits)?,
+                Default::default(),
+            )
+        };
         // A query can intentionally select both physical shapes and semantic
         // placeholders. Validate the same payload against every selected
         // registry before allocating native plans.
@@ -1551,8 +1519,18 @@ fn build_plans(
             {
                 check_shape_text(node.file(), target.slide().get(), shape.id())?;
             }
-            let anchor = if values.has_geometry() {
-                build_anchor(&node, &values.geometry)?
+            let binding =
+                request.resolve(node.file(), target.slide(), Some(&node), props, &values)?;
+            let connected = binding.is_some();
+            if let Some(binding) = binding {
+                plans.push(Plan::Element(elements::Action::Connect(target, binding)));
+            }
+            let anchor = if !connected && values.has_geometry() {
+                let anchor = build_anchor(&node, &values.geometry)?;
+                if anchor.is_some() {
+                    connector::check_free(node.file(), &node, props)?;
+                }
+                anchor
             } else {
                 None
             };
@@ -1563,7 +1541,7 @@ fn build_plans(
                 target,
                 text: values.text.clone(),
                 drawing: values.drawing.clone(),
-                flips: values.flips,
+                flips: if connected { [None; 2] } else { values.flips },
                 anchor,
             }));
         }
@@ -1586,9 +1564,13 @@ fn build_plans(
         }
         let values = admit_slide_props(&nodes, props, limits)?;
         if values.title.is_some() && props.len() != 1 {
-            return Err(unsupported_target(
+            let error = Error::new(
+                Code::UnsupportedProperty,
                 "set the slide title separately from slide settings",
-            ));
+            )
+            .with_format(FileFormat::Ppt)
+            .with_property_wire("title");
+            return Err(text::authored_key(error, props));
         }
         let per_target = values
             .notes
@@ -1939,10 +1921,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     Ok(())
                 },
                 ShapeSetter::Border(edge) => {
-                    values.drawing.push(
-                        super::styles::border(edge, value)
-                            .map_err(|e| e.with_property_wire(entry.spec.name))?,
-                    );
+                    values.drawing.push(super::styles::border(edge, value)?);
                     Ok(())
                 },
                 ShapeSetter::Drawing => {
@@ -1955,7 +1934,6 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                         value,
                         limits.max_staged_bytes(),
                     )
-                    .map_err(|e| e.with_property_wire(entry.spec.name))
                 },
                 ShapeSetter::Text => {
                     let text = match value {
@@ -1998,7 +1976,11 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     for change in &values.drawing {
         use litchi_ppt::slide_order::DrawingChange;
@@ -2125,7 +2107,7 @@ fn admit_slide_props(
                     value,
                     limits.max_staged_bytes(),
                 ),
-                SlideSetter::DuplicateFrom => {
+                SlideSetter::Body | SlideSetter::DuplicateFrom => {
                     return Err(invalid_geometry("duplicateFrom requires slide insertion"));
                 },
                 SlideSetter::Layout => {
@@ -2362,6 +2344,22 @@ where
         &mut litchi_ppt::package::edit::Edit,
     ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
 {
+    let mut stage = Some(stage);
+    commit_structural(file, operations, limits, &mut |edit| match stage.take() {
+        Some(stage) => stage(edit),
+        None => Ok(()),
+    })
+}
+
+/// The part of [`stage_structural`] that all edits share, compiled once.
+fn commit_structural(
+    file: &Ppt,
+    operations: usize,
+    limits: &SemanticLimits,
+    stage: &mut dyn FnMut(
+        &mut litchi_ppt::package::edit::Edit,
+    ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
+) -> Result<litchi_ppt::Commit> {
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
     if operations > maximum {
         return Err(native_edit_error(litchi_ppt::package::edit::Error::Limit {

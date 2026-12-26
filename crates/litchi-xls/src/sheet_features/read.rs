@@ -483,6 +483,8 @@ fn rgb_of(palette: &crate::Palette, icv: u32) -> Option<u32> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SheetSettings {
+    /// Worksheet filter area, excluding custom views.
+    pub auto_filter: Option<Area>,
     /// Frozen columns and rows, in that order.
     pub frozen_panes: Option<(u16, u16)>,
     /// Whether the worksheet contents are protected.
@@ -506,6 +508,7 @@ impl SheetSettings {
             };
         };
         Self {
+            auto_filter: None,
             frozen_panes: view
                 .pane()
                 .filter(|_| view.has_frozen_panes())
@@ -541,6 +544,12 @@ pub(super) fn settings(
     let mut protection = crate::protection::SheetProtectionCollector::new();
     let records = stream::substream(bytes, globals.worksheet(sheet)?)?;
     let print = super::edit::PrintSettings::read(bytes, &globals, sheet, &records);
+    let filter = records
+        .iter()
+        .take_while(|r| r.kind != stream::DIMENSIONS)
+        .find(|r| r.kind == AUTO_FILTER_INFO)
+        .and_then(|_| filter_database(bytes, &globals, sheet))
+        .map(|(_, area)| area);
     for record in records {
         let offset = u32::try_from(record.start)
             .map_err(|_| crate::Error::InvalidData("worksheet record offset exceeds u32".into()))?;
@@ -549,12 +558,15 @@ pub(super) fn settings(
     }
     let (views, _) = views.finish_reporting()?;
     Ok((
-        SheetSettings::from_view(
-            views.first(),
-            protection
-                .finish(&mut crate::ToleranceReport::default())?
-                .is_protected(),
-        ),
+        SheetSettings {
+            auto_filter: filter,
+            ..SheetSettings::from_view(
+                views.first(),
+                protection
+                    .finish(&mut crate::ToleranceReport::default())?
+                    .is_protected(),
+            )
+        },
         print,
     ))
 }
@@ -1040,8 +1052,8 @@ impl crate::Worksheet {
     /// Projects conditional rules and visual thresholds using the supplied
     /// workbook name and external-sheet indices. A missing rule indicates
     /// a formula the projection could not represent. Range lists are ordered
-    /// by position and relative operands use the top-left cell of the first
-    /// output range.
+    /// by position and relative operands count from the smallest row and column
+    /// over all output ranges.
     pub fn visual_rules_with_context<R: std::io::Read + std::io::Seek>(
         &self,
         workbook: &crate::raw::Reader<R>,
@@ -1129,15 +1141,12 @@ impl crate::Worksheet {
                     Source::Classic(r, ..) => [r.formula1_tokens(), r.formula2_tokens()],
                     Source::Future(r) => [r.formula1_tokens(), r.formula2_tokens()],
                 };
-                let origins = ranges
-                    .iter()
-                    .flat_map(|v| {
-                        [
-                            (v.first_row().into(), v.first_column().into()),
-                            (v.last_row().into(), v.last_column().into()),
-                        ]
-                    })
-                    .collect::<Vec<_>>();
+                let (row, column) = corner(ranges);
+                let mut origins = Vec::with_capacity(ranges.len() + 1);
+                origins.push((row.into(), column.into()));
+                for range in ranges.iter() {
+                    origins.push((range.last_row().into(), range.last_column().into()));
+                }
                 if crate::formula_expr::rule_needs_separate_origins(&operands, &origins, ctx) {
                     split_ranges.insert(canonical(ranges));
                 }
@@ -1154,7 +1163,7 @@ impl crate::Worksheet {
                 if context.is_some() {
                     output
                         .sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
-                    origin.output = (output[0].first_row, output[0].first_column as u8);
+                    origin.output = corner(part);
                 }
                 let mut details = VisualDetails::default();
                 let converted = match rule {
@@ -1428,11 +1437,20 @@ struct FormulaOrigin<'a> {
     split: bool,
 }
 
+/// The cell a conditional format's relative references count from: the
+/// smallest row and column over all its ranges.
+#[inline(never)]
+fn corner(ranges: &[crate::ConditionalFormatRange]) -> (u16, u8) {
+    let cells = ranges
+        .iter()
+        .map(|range| (range.first_row().into(), range.first_column().into()));
+    let (row, column) = litchi_sheet::formula::rule_origin(cells).unwrap_or_default();
+    (row as u16, column as u8)
+}
+
 impl<'a> FormulaOrigin<'a> {
     fn new(context: Option<&'a FormulaContext>, ranges: &[crate::ConditionalFormatRange]) -> Self {
-        let (row, column) = ranges
-            .first()
-            .map_or((0, 0), |range| (range.first_row(), range.first_column()));
+        let (row, column) = corner(ranges);
         Self {
             decode: None,
             context,

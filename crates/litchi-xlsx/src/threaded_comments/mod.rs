@@ -4,6 +4,7 @@
 //! relationships and physical part lifecycle remain in the host adapter.
 
 mod codec;
+pub(crate) use codec::THREADED_COMMENTS_NAMESPACE as NAMESPACE;
 mod model;
 pub(crate) mod package;
 

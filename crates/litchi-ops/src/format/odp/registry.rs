@@ -18,6 +18,7 @@ pub(crate) enum Setter {
     /// `draw:name` of an object or page.
     Name,
     Page(super::slide::Setting),
+    Connector(u8),
     Alt,
     Source,
     Crop(u8),
@@ -30,6 +31,8 @@ pub(crate) enum Setter {
     Width,
     /// `svg:height`.
     Height,
+    /// Turn and mirrors, in the order of `placement::KEYS`.
+    Placement(u8),
     /// Stacking order.
     ZIndex,
     /// A graphic style property and any associated mode attributes.
@@ -254,6 +257,7 @@ pub(super) fn property_entry(
     use super::Kind;
     let (specs, setters): (&[PropSpec], &[Option<Setter>]) = match kind {
         Kind::Picture => (&PICTURE.specs, &PICTURE.setters),
+        Kind::Connector => (&CONNECTOR.specs, &CONNECTOR.setters),
         Kind::Slide => (&SLIDE.specs, &SLIDE.setters),
         Kind::Cell => (&CELL.specs, &CELL.setters),
         Kind::Table => (&TABLE.specs, &TABLE.setters),
@@ -262,8 +266,16 @@ pub(super) fn property_entry(
         _ => (&SHAPE.specs, &SHAPE.setters),
     };
     let name = |i: usize| specs[i].name;
+    let key = if kind == Kind::Connector && key.eq_ignore_ascii_case("startIdx") {
+        "fromIdx"
+    } else if kind == Kind::Connector && key.eq_ignore_ascii_case("endIdx") {
+        "toIdx"
+    } else {
+        key
+    };
     let index = match kind {
         Kind::Picture => PICTURE.index.resolve(key, &name),
+        Kind::Connector => CONNECTOR.index.resolve(key, &name),
         Kind::Slide => SLIDE.index.resolve(key, &name),
         Kind::Cell => CELL.index.resolve(key, &name),
         Kind::Table => TABLE.index.resolve(key, &name),
@@ -318,7 +330,7 @@ const NOTES_WRITABLE: &[&str] = &[
 ];
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + super::slide::SETTINGS.len();
-const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
+const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + super::placement::KEYS.len() + 1;
 const FRAME_WRITE_COUNT: usize = FRAME_PROPS.len();
 const GROUP_WRITE_COUNT: usize = GROUP_PROPS.len();
 const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 1;
@@ -337,7 +349,7 @@ static SLIDE: Properties<SLIDE_WRITE_COUNT, 0> = {
     entries[0].access = Access::SetAndAdd(Setter::Name);
     compact(entries, [])
 };
-static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
+static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
     let mut entries = text_entries::<SHAPE_WRITE_COUNT>(
         SHAPE_PROPS,
         SHAPE_WRITABLE,
@@ -367,11 +379,43 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
         }
         i += 1;
     }
-    compact(entries, [])
+    place_placement(&mut entries, SHAPE_PROPS.len());
+    compact(
+        entries,
+        [Alias {
+            name: "lineColor",
+            entry: super::spec::SHAPE_BASE.len() + super::graphic::LINE_START,
+        }],
+    )
 };
 pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;
-const PICTURE_COUNT: usize = CROP_START + super::crop::KEYS.len() + 1;
-static PICTURE: Properties<PICTURE_COUNT, 4> = {
+pub(super) const OUTLINE_START: usize = CROP_START + super::crop::KEYS.len();
+pub(super) const PICTURE_PLACEMENT: usize = OUTLINE_START + super::graphic::OUTLINE.len();
+const PICTURE_COUNT: usize = PICTURE_PLACEMENT + super::placement::KEYS.len() + 1;
+
+/// Fill in the turn and mirrors before the trailing write-only key.
+const fn place_placement(entries: &mut [Entry<Setter>], start: usize) {
+    let mut i = 0;
+    while i < super::placement::KEYS.len() {
+        let ty = if i == 0 {
+            ValueType::Number
+        } else {
+            ValueType::Bool
+        };
+        let entry = &mut entries[start + i];
+        *entry = Entry::read(PropSpec::new(super::placement::KEYS[i], ty));
+        entry.access = Access::SetAndAdd(Setter::Placement(i as u8));
+        if i == 0 {
+            // The range PPTX can store.
+            entry.constraint = Constraint::Number {
+                min: i32::MIN as f64 / 60_000.0,
+                max: i32::MAX as f64 / 60_000.0,
+            };
+        }
+        i += 1;
+    }
+}
+static PICTURE: Properties<PICTURE_COUNT, 5> = {
     let mut entries = write_entries::<PICTURE_COUNT>(FRAME_PROPS, GEOMETRY);
     entries[2].access = Access::Set(Setter::Alt);
     let mut i = 0;
@@ -400,9 +444,25 @@ static PICTURE: Properties<PICTURE_COUNT, 4> = {
         entries[CROP_START + i] = edge;
         i += 1;
     }
+    let mut i = 0;
+    while i < super::graphic::OUTLINE.len() {
+        let (attr, spec) = super::graphic::OUTLINE[i];
+        let mut entry = Entry::read(spec);
+        entry.access = Access::SetAndAdd(Setter::Graphic(attr));
+        if matches!(spec.ty, ValueType::Number) {
+            entry.constraint = Constraint::Number { min: 0., max: 1. };
+        }
+        entries[OUTLINE_START + i] = entry;
+        i += 1;
+    }
+    place_placement(&mut entries, PICTURE_PLACEMENT);
     compact(
         entries,
         [
+            Alias {
+                name: "lineColor",
+                entry: OUTLINE_START,
+            },
             Alias {
                 name: "crop.left",
                 entry: CROP_START + 1,
@@ -473,10 +533,73 @@ pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH.specs;
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN.specs;
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
-static CONNECTOR_CAPABILITY_PROPS: &[PropSpec] = &super::spec::extend::<
-    _,
-    { super::spec::CONNECTOR_PROPS.len() },
->(GROUP_CAPABILITY_PROPS, super::spec::ENDPOINTS);
+static CONNECTOR: Properties<20, 1> = {
+    use crate::value::LengthSpec;
+    use litchi_odf_common::drawing::GraphicAttribute as A;
+    let mut entries = write_entries::<20>(GROUP_PROPS, &["name"]);
+    entries[0].access = Access::SetAndAdd(Setter::Name);
+    let extra = [
+        ("startShape", ValueType::Text, None),
+        ("endShape", ValueType::Text, None),
+        ("startIdx", ValueType::Int, None),
+        ("endIdx", ValueType::Int, None),
+        (
+            "shape",
+            ValueType::Token(&super::connector::PRESETS),
+            Some(Setter::Connector(4)),
+        ),
+        ("from", ValueType::Text, Some(Setter::Connector(0))),
+        ("to", ValueType::Text, Some(Setter::Connector(1))),
+        ("fromIdx", ValueType::Int, Some(Setter::Connector(2))),
+        ("toIdx", ValueType::Int, Some(Setter::Connector(3))),
+        (
+            "x",
+            ValueType::Length(LengthSpec::POSITION),
+            Some(Setter::Connector(5)),
+        ),
+        (
+            "y",
+            ValueType::Length(LengthSpec::POSITION),
+            Some(Setter::Connector(6)),
+        ),
+        (
+            "width",
+            ValueType::Length(LengthSpec::EXTENT),
+            Some(Setter::Connector(7)),
+        ),
+        (
+            "height",
+            ValueType::Length(LengthSpec::EXTENT),
+            Some(Setter::Connector(8)),
+        ),
+        ("color", ValueType::Text, Some(Setter::Graphic(A::Stroke))),
+        (
+            "lineWidth",
+            ValueType::Length(LengthSpec::LINE_WIDTH),
+            Some(Setter::Graphic(A::StrokeWidth)),
+        ),
+    ];
+    let mut i = 0;
+    while i < extra.len() {
+        let (key, ty, setter) = extra[i];
+        let entry = &mut entries[GROUP_PROPS.len() + i];
+        *entry = Entry::read(PropSpec::new(key, ty));
+        if let Some(setter) = setter {
+            entry.access = Access::SetAndAdd(setter);
+        }
+        i += 1;
+    }
+    entries[19].access = Access::SetAndAdd(Setter::Text);
+    compact(
+        entries,
+        [Alias {
+            name: "line.width",
+            entry: 18,
+        }],
+    )
+};
+pub(super) static CONNECTOR_PROPS: &[PropSpec] =
+    CONNECTOR.specs.split_at(CONNECTOR.specs.len() - 1).0;
 
 /// The capability property table of an element, by canonical name.
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
@@ -488,7 +611,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,
-        "connector" => CONNECTOR_CAPABILITY_PROPS,
+        "connector" => &CONNECTOR.specs,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
         "tc" => &CELL.specs,
@@ -521,6 +644,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 pub(crate) const ADDABLE: &[&str] = &[
     "slide",
     "shape",
+    "connector",
     "picture",
     "paragraph",
     "hyperlink",

@@ -422,7 +422,7 @@ fn direct_cell_or_range_path(target: &TargetArg<'_>) -> bool {
 fn unsupported_target(node: Node<'_>) -> Error {
     Error::new(
         Code::UnsupportedElement,
-        "the XLSX sheet mutation target must be a sheet",
+        "select an XLSX sheet, cell or cell range for this operation",
     )
     .with_format(FileFormat::Xlsx)
     .with_suggestion(format!("resolved target kind: {}", node.kind()))

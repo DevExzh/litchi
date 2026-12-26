@@ -1177,7 +1177,7 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[5], COLUMN_PROPS, None),
     with_props(
         &workbook::SPEC.elements[6],
-        crate::format::workbook::table::PROPS,
+        super::feature_write::table::PROPS,
         None,
     ),
     with_props(&workbook::SPEC.elements[7], NAMED_RANGE_PROPS, None),

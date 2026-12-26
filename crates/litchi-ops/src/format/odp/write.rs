@@ -4,10 +4,11 @@
 //! the ODP write registry; the complete call becomes one list of leaf
 //! `scene::Change`s staged by `litchi_odp::edit::Edit::splice_scene` on one
 //! `Package::edit()` and published by its commit. Only the changed byte
-//! ranges of `content.xml` (and `meta.xml` for metadata) are rewritten;
+//! ranges of content, line resources and metadata are rewritten;
 //! every other byte and member keeps its source.
 
 mod admission;
+mod connector;
 mod picture;
 use admission::admit;
 pub(crate) mod coalesce;
@@ -73,6 +74,8 @@ pub(crate) struct Plan {
     // property must also see the results of all earlier calls.
     separate: bool,
     pub(crate) changes: Vec<Change>,
+    /// The object whose place this plan was worked out from.
+    placement_read: Option<litchi_odp::scene::ObjectRef>,
     /// A positional set can depend on the original style even when it stages no changes.
     style_read: Option<(StoryRef, Option<usize>)>,
     /// Text bytes the changes stage.
@@ -82,6 +85,7 @@ pub(crate) struct Plan {
 /// Values one call assigns.
 #[derive(Debug, Default)]
 struct Values {
+    connector: Option<Box<connector::Request>>,
     text: Option<String>,
     name: Option<String>,
     alt: Option<String>,
@@ -95,6 +99,7 @@ struct Values {
     reads_style: bool,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
+    placement: Option<Box<super::placement::Request>>,
     table: Vec<(litchi_odp::scene::TableAttribute, String)>,
 }
 
@@ -369,7 +374,17 @@ pub(crate) fn plan_set(
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
-        let values = admit(Some(node), node.element(), props, limits)?;
+        let mut values = admit(node.file(), Some(node), node.element(), props, limits)?;
+        if let Item::Object(object, Kind::Connector) = node.item() {
+            connector::set(node, object, &mut values, props, &mut plan)?;
+        }
+        if let Item::Object(object, kind) = node.item()
+            && (values.placement.is_some() || values.geometry.iter().any(Option::is_some))
+        {
+            plan.placement_read = Some(object.clone());
+            // The mirror of a picture belongs to its style.
+            values.reads_style |= values.placement.is_some() && *kind == Kind::Picture;
+        }
         // Only direct positional sets join a pending run. A suppressed
         // equal-value set still depends on the original style.
         if values.reads_style && nodes.len() == 1 {
@@ -510,6 +525,14 @@ fn plan_node(
             }
         },
         Item::Object(object, kind) => {
+            super::placement::plan(
+                node,
+                object,
+                values.placement.as_deref(),
+                &mut values.geometry,
+                &mut values.graphic,
+                &mut plan.changes,
+            )?;
             if let Some(link) = values.link {
                 plan.staged = plan.staged.saturating_add(link.len());
                 plan.changes
@@ -758,7 +781,8 @@ fn commit_scene(
             || cell_text.iter().chain(changes).any(|c| {
                 matches!(
                     c,
-                    Change::InsertStyledTextBox { .. }
+                    Change::InsertConnector { .. }
+                        | Change::InsertStyledTextBox { .. }
                         | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
                         | Change::SetTableProperties { .. }
@@ -836,6 +860,7 @@ pub(crate) fn add_with_limits(
     parent: PathArg<'_>,
     node: crate::NewNode<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.package()?;
     let nav = Nav::new(file);
@@ -844,7 +869,7 @@ pub(crate) fn add_with_limits(
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
         (Item::Presentation, "slide") => {
-            let values = admit(None, Kind::Slide, node.props(), limits)?;
+            let values = admit(file,None, Kind::Slide, node.props(), limits)?;
             let mut new_page = NewPage { name: values.name, ..Default::default() };
             if scene.pages().is_empty() {
                 new_page.master = file.masters()?.first().map(|master| master.name.clone());
@@ -863,6 +888,7 @@ pub(crate) fn add_with_limits(
             Ok((commit, path))
         },
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
+        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits, replay),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(Error::new(
@@ -872,9 +898,10 @@ pub(crate) fn add_with_limits(
                 .with_format(FileFormat::Odp)
                 .with_suggestion("add without a placement, then move the shape"));
             }
-            let values = admit(None, Kind::Shape, node.props(), limits)?;
+            let values = admit(file,None, Kind::Shape, node.props(), limits)?;
             let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
-            let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() {
+            let transform = values.placement.map_or(Ok(None), |p| p.of_new(&text_box.geometry))?;
+            let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() && transform.is_none() {
                 Change::InsertTextBox { page: *page, text_box }
             } else {
                 Change::InsertStyledTextBox {
@@ -883,6 +910,7 @@ pub(crate) fn add_with_limits(
                     properties: values.graphic,
                     format: values.format,
                     z_index: values.z_index,
+                    transform,
                 }
             };
             let ordinal = scene
@@ -902,15 +930,13 @@ pub(crate) fn add_with_limits(
             } else {
                 commit_changes(file, &[change], limits)?
             };
-            let mut steps = parent.steps().to_vec();
-            steps.push(crate::node::PathStep::at("shape", Position::new(ordinal)));
-            Ok((commit, owned_path(&steps)))
+            Ok((commit, drawing_path(&parent, Kind::Shape, ordinal)))
         },
         (Item::Object(_, Kind::Shape) | Item::Notes(_) | Item::Cell(..), "paragraph" | "p") => {
             let story = parent.own_story().ok_or_else(|| {
                 unsupported_target("this ODP element has no text story to add a paragraph to")
             })?;
-            let values = admit(None, Kind::Paragraph, node.props(), limits)?;
+            let values = admit(file,None, Kind::Paragraph, node.props(), limits)?;
             let text = values.text.unwrap_or_default();
             let count = scene
                 .story(&story)
@@ -999,7 +1025,7 @@ pub(crate) fn add_with_limits(
         },
         _ => Err(Error::new(
             Code::UnsupportedElement,
-            "ODP add supports a slide under /, a shape (text box) under a slide, a paragraph under a text story, a hyperlink under a shape or run, and a line break under a paragraph",
+            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and line breaks in paragraphs",
         )
         .with_format(FileFormat::Odp)),
     }
@@ -1011,6 +1037,17 @@ fn missing_link() -> Error {
         .with_property_wire("link")
 }
 
+#[inline(never)]
+fn drawing_path(parent: &Node<'_>, kind: Kind, ordinal: usize) -> crate::path::Path<'static> {
+    let mut steps = parent.steps().to_vec();
+    steps.push(crate::node::PathStep::at(
+        kind.name(),
+        Position::new(ordinal),
+    ));
+    owned_path(&steps)
+}
+
+#[inline(never)]
 fn owned_path(steps: &[crate::node::PathStep<'_>]) -> crate::path::Path<'static> {
     crate::node::NodePath::new(steps).to_path().into_owned()
 }
@@ -1030,6 +1067,7 @@ fn text_value(value: &crate::props::PropValue<'_>, key: &'static str) -> Result<
 }
 
 /// The text box an `add` of a shape describes.
+#[inline(never)]
 fn new_text_box(
     geometry: [Option<String>; 4],
     name: Option<String>,

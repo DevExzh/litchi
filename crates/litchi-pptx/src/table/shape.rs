@@ -5,7 +5,12 @@
 //! does not duplicate its XML subtrees.
 
 mod gradient;
+mod index;
 mod opacity;
+mod scan;
+
+use index::CellScope;
+pub use index::TableIndex;
 pub(crate) use opacity::opacity_byte;
 
 use litchi_core::xml::ReaderOrigin;
@@ -19,6 +24,7 @@ use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::reader::NsReader;
+use scan::{scan_with_context, scan_with_scope};
 
 use super::{CellBorder, CellEdge};
 use crate::{Error, Result};
@@ -49,9 +55,8 @@ impl Span {
 /// Table rows and cells are indexed from progressively smaller borrowed
 /// fragments. Keeping the owner and the absolute start of each fragment lets
 /// every scan restore the declarations that fragment inherits before its own
-/// root declarations are processed. The shared bounded owner walk is repeated
-/// for nested projections; this keeps the bridge allocation-free while leaving
-/// scope caching as a separate optimization.
+/// root declarations are processed. [`TableIndex`] shares the scope across
+/// cells when reading an entire frame.
 #[derive(Debug, Clone, Copy)]
 struct NamespaceContext<'a> {
     owner: &'a [u8],
@@ -84,6 +89,8 @@ pub(crate) fn inherited_scope(owner: &[u8], offset: usize) -> Result<NamespaceRe
 
 impl NamespaceContext<'_> {
     fn resolver(self) -> Result<NamespaceResolver> {
+        #[cfg(test)]
+        index::SCANS.with(|count| count.set(count.get() + 1));
         let scope = InScopeNamespaces::at_offset(self.owner, self.offset, &MceLimits::default())?;
         let mut resolver = NamespaceResolver::default();
         for (prefix, namespace) in scope.iter() {
@@ -294,10 +301,7 @@ impl<'a> Table<'a> {
     }
 
     /// Every cell's local properties and text body, by row and position in
-    /// the row, as [`Cell::properties`] and [`Cell::text_body`] read each. A
-    /// table that declares no namespace has one namespace scope, resolved once,
-    /// so reading every cell is proportional to the table rather than to the
-    /// part per row and cell.
+    /// the row, as [`Cell::properties`] and [`Cell::text_body`] read each.
     ///
     /// # Errors
     ///
@@ -309,17 +313,18 @@ impl<'a> Table<'a> {
         let table = self.xml()?;
         let Some(context) = self.context.filter(|_| !contains(table, b"xmlns")) else {
             let mut out = Vec::new();
-            for row in self.rows()? {
+            self.visit_rows(&mut |row| {
                 let mut cells = Vec::new();
-                for cell in row.cells()? {
+                for cell in row {
                     cells.push((cell.properties()?, cell.text_body()?));
                 }
                 out.push(cells);
-            }
+                Ok(())
+            })?;
             return Ok(out);
         };
         let scope = context.resolver()?;
-        let rows = scan_with_scope(table, b"tr", Some(scope.clone()), false)?;
+        let rows = scan_with_scope(table, b"tr", Some(scope.clone()), false, None)?;
         if rows.len() > MAX_ROWS {
             return Err(limit(
                 crate::error::CodecLimitKind::TableRows,
@@ -330,7 +335,7 @@ impl<'a> Table<'a> {
         let mut out = Vec::new();
         for row_span in rows {
             let row = row_span.get(table)?;
-            let spans = scan_with_scope(row, b"tc", Some(scope.clone()), false)?;
+            let spans = scan_with_scope(row, b"tc", Some(scope.clone()), false, None)?;
             if spans.len() > MAX_CELLS {
                 return Err(limit(
                     crate::error::CodecLimitKind::TableCells,
@@ -343,7 +348,7 @@ impl<'a> Table<'a> {
             for span in spans {
                 let cell = Cell {
                     xml: row,
-                    context: Some(row_context.child(span.start)?),
+                    context: Some(CellScope::Owner(row_context.child(span.start)?)),
                     span,
                 };
                 cells.push((
@@ -1145,9 +1150,9 @@ impl CellTextIndex {
     /// [`Cell::text_body`] refuses is indexed as one without a body.
     pub(crate) fn from_cells(table: Table<'_>) -> Result<Self> {
         let mut index = Self::default();
-        for row in table.rows()? {
+        table.visit_rows(&mut |row| {
             index.open_row()?;
-            for cell in row.cells()? {
+            for cell in row {
                 index.open_cell()?;
                 if let Ok(Some(body)) = cell.text_body() {
                     index.open_body();
@@ -1164,7 +1169,8 @@ impl CellTextIndex {
                 index.close_cell();
             }
             index.close_row();
-        }
+            Ok(())
+        })?;
         Ok(index)
     }
 
@@ -1362,7 +1368,7 @@ impl<'a> Row<'a> {
                 Ok(Cell {
                     xml: row,
                     span,
-                    context,
+                    context: context.map(CellScope::Owner),
                 })
             })
             .collect()
@@ -1377,7 +1383,7 @@ const DRAWINGML_MAIN: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006
 pub struct Cell<'a> {
     xml: &'a [u8],
     span: Span,
-    context: Option<NamespaceContext<'a>>,
+    context: Option<CellScope<'a>>,
 }
 
 impl<'a> Cell<'a> {
@@ -1395,7 +1401,12 @@ impl<'a> Cell<'a> {
     ///
     /// Returns an error if the operation fails.
     pub fn text(self) -> Result<String> {
-        extract_text(self.xml()?, self.context)
+        extract_text(
+            self.xml()?,
+            self.context
+                .map(|context| context.resolver(self.xml))
+                .transpose()?,
+        )
     }
 
     /// The cell's text body (`a:txBody`) with its local properties, read
@@ -1467,7 +1478,13 @@ impl<'a> Cell<'a> {
         };
         let scope = match (shared, self.context) {
             (Some(shared), _) => shared.clone(),
-            (None, Some(context)) => context.child(start)?.resolver()?,
+            (None, Some(CellScope::Owner(context))) => context.child(start)?.resolver()?,
+            (None, Some(CellScope::Indexed(..))) => {
+                // The body inherits declarations on the cell itself as well.
+                let mut cell = self.scoped_reader(None)?;
+                cell.read_event()?;
+                cell.resolver().clone()
+            },
             // A fragment cut from its part: its own prefix is DrawingML's,
             // as the cell text reader assumes.
             (None, None) => {
@@ -1561,13 +1578,16 @@ impl<'a> Cell<'a> {
         .transpose()
     }
 
-    fn scoped_reader(self, shared: Option<&NamespaceResolver>) -> Result<NsReader<&'a [u8]>> {
+    pub(crate) fn scoped_reader(
+        self,
+        shared: Option<&NamespaceResolver>,
+    ) -> Result<NsReader<&'a [u8]>> {
         let xml = self.xml()?;
         let mut reader = NsReader::from_reader(xml);
         if let Some(scope) = shared {
             *reader.resolver_mut() = scope.clone();
         } else if let Some(context) = self.context {
-            *reader.resolver_mut() = context.resolver()?;
+            *reader.resolver_mut() = context.resolver(self.xml)?;
         } else {
             // Bare public fragments inherit the cell prefix and the customary
             // DrawingML prefix. Explicit declarations on the cell take precedence.
@@ -1606,9 +1626,13 @@ impl<'a> Cell<'a> {
     fn properties_in(self, scope: Option<&NamespaceResolver>) -> Result<CellProperties> {
         let mut properties = self.source_properties()?;
         let xml = self.xml()?;
-        if memchr::memmem::find(xml, b"ln").is_some()
-            || memchr::memmem::find(xml, b"vert").is_some()
-            || memchr::memmem::find(xml, b"gradFill").is_some()
+        let has = |name: &[u8]| memchr::memmem::find(xml, name).is_some();
+        if has(b"ln")
+            || has(b"vert")
+            || has(b"gradFill")
+            || has(b"blipFill")
+            || has(b"cell3D")
+            || has(b"alpha")
         {
             // The source reader above owns the public value and its errors.
             // Extra fields can be absent on otherwise readable cells.
@@ -1660,10 +1684,30 @@ impl<'a> Cell<'a> {
                     .and_then(|v| v.parse().ok());
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
+                match path.get(2).map(Vec::as_slice) {
+                    Some(b"cell3D") if path.len() == 3 && local == b"bevel" => {
+                        properties.bevel = crate::opened::shape_3d::Bevel::from_tag(start);
+                    },
+                    Some(b"solidFill") if path.len() == 4 && local == b"alpha" => {
+                        properties.opacity =
+                            unqualified_attribute_value(start, b"val", start.decoder())
+                                .ok()
+                                .flatten()
+                                .and_then(|v| {
+                                    litchi_drawingml::lexical::percentage_in(&v, 0, 100_000).ok()
+                                })
+                                .and_then(|v| v.try_into().ok());
+                    },
+                    _ => {},
+                }
                 if path.len() == 2 {
                     if !empty && local == b"gradFill" && properties.fill.is_none() {
-                        properties.fill = gradient::read(reader.clone());
+                        if let Some((fill, opacity)) = gradient::read(reader.clone()) {
+                            properties.fill = Some(fill);
+                            properties.opacity = opacity;
+                        }
                     }
+                    properties.picture |= local == b"blipFill";
                     line = CellEdge::from_local(&local)
                         .and_then(|edge| Stroke::start(start).ok().map(|stroke| (edge, stroke)));
                 } else if let Some((edge, stroke)) = &mut line {
@@ -1829,6 +1873,12 @@ impl<'a> Cell<'a> {
 pub struct CellProperties {
     /// The local fill: solid RGB or theme colour, or no fill.
     pub fill: Option<crate::opened::CellFill>,
+    /// Opacity of the fill in thousandths of a percent.
+    pub opacity: Option<u32>,
+    /// Whether a picture fills the cell (`a:blipFill`).
+    pub picture: bool,
+    /// The bevel (`a:cell3D/a:bevel`).
+    pub bevel: Option<crate::opened::shape_3d::Bevel>,
     /// Opacity byte for a solid RGB cell fill.
     pub fill_alpha: Option<u8>,
     /// Local borders in [`CellEdge::ALL`] order.
@@ -1950,154 +2000,6 @@ pub(crate) fn check_table_target(owner: &[u8], frame: std::ops::Range<usize>) ->
         }
     }
     Ok(())
-}
-
-fn scan_with_context(
-    xml: &[u8],
-    target: &[u8],
-    context: Option<NamespaceContext<'_>>,
-) -> Result<Vec<Span>> {
-    let scope = context.map(NamespaceContext::resolver).transpose()?;
-    scan_with_scope(xml, target, scope, context.is_none())
-}
-
-/// [`scan_with_context`] with the scope at the start of `xml` already
-/// resolved.
-fn scan_with_scope(
-    xml: &[u8],
-    target: &[u8],
-    scope: Option<NamespaceResolver>,
-    allow_fragment_fallback: bool,
-) -> Result<Vec<Span>> {
-    enum ScanEvent {
-        Start { local: Vec<u8>, matched: bool },
-        Empty { matched: bool },
-        End { local: Vec<u8> },
-        Other,
-        Forbidden,
-        Eof,
-    }
-
-    if xml.len() > MAX_XML_BYTES {
-        return Err(limit(
-            crate::error::CodecLimitKind::XmlBytes,
-            xml.len(),
-            MAX_XML_BYTES,
-        ));
-    }
-    let mut reader = NsReader::from_reader(xml);
-    if let Some(scope) = scope {
-        *reader.resolver_mut() = scope;
-    }
-    let origin = ReaderOrigin::of(xml);
-    let mut stack: Vec<(usize, Vec<u8>, bool)> = Vec::new();
-    let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
-    let mut spans = Vec::new();
-    let mut nodes = 0usize;
-
-    loop {
-        let start = origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
-        let event = {
-            let (namespace, event) = reader
-                .read_resolved_event()
-                .map_err(|error| Error::Xml(error.to_string()))?;
-            match event {
-                Event::Start(element) => {
-                    if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
-                        fragment_prefix =
-                            Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
-                    }
-                    let matched = is_drawingml(
-                        &namespace,
-                        element.name(),
-                        target,
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    );
-                    ScanEvent::Start {
-                        local: element.local_name().as_ref().to_vec(),
-                        matched,
-                    }
-                },
-                Event::Empty(element) => {
-                    if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
-                        fragment_prefix =
-                            Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
-                    }
-                    ScanEvent::Empty {
-                        matched: is_drawingml(
-                            &namespace,
-                            element.name(),
-                            target,
-                            &fragment_prefix,
-                            allow_fragment_fallback,
-                        ),
-                    }
-                },
-                Event::End(element) => ScanEvent::End {
-                    local: element.local_name().as_ref().to_vec(),
-                },
-                Event::DocType(_) | Event::PI(_) => ScanEvent::Forbidden,
-                Event::Eof => ScanEvent::Eof,
-                _ => ScanEvent::Other,
-            }
-        };
-        let end = origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
-        nodes = nodes
-            .checked_add(1)
-            .ok_or_else(|| invalid("table XML node count overflow"))?;
-        if nodes > MAX_NODES {
-            return Err(limit(
-                crate::error::CodecLimitKind::XmlNodes,
-                nodes,
-                MAX_NODES,
-            ));
-        }
-
-        match event {
-            ScanEvent::Start { local, matched } => {
-                let depth = stack
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("table XML depth overflow"))?;
-                if depth > MAX_DEPTH {
-                    return Err(limit(
-                        crate::error::CodecLimitKind::XmlDepth,
-                        depth,
-                        MAX_DEPTH,
-                    ));
-                }
-                stack.push((start, local, matched));
-            },
-            ScanEvent::Empty { matched } => {
-                if matched {
-                    spans.push(Span { start, end });
-                }
-            },
-            ScanEvent::End { local: closing } => {
-                let Some((open, local, matched)) = stack.pop() else {
-                    return Err(invalid("table XML has an unexpected closing element"));
-                };
-                if local.as_slice() != closing.as_slice() {
-                    return Err(invalid("table XML closing element does not match"));
-                }
-                if matched {
-                    spans.push(Span { start: open, end });
-                }
-            },
-            ScanEvent::Forbidden => return Err(invalid("table XML contains forbidden markup")),
-            ScanEvent::Eof => break,
-            ScanEvent::Other => {},
-        }
-    }
-    if !stack.is_empty() {
-        return Err(invalid("table XML is unterminated"));
-    }
-    Ok(spans)
 }
 
 pub(super) fn append_style_text(style: &mut String, event: Event<'_>) -> Result<()> {
@@ -2359,7 +2261,7 @@ pub(super) fn properties_from_switches(values: [Option<bool>; 6]) -> Option<Prop
     })
 }
 
-fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<String> {
+fn extract_text(xml: &[u8], context: Option<NamespaceResolver>) -> Result<String> {
     if xml.len() > MAX_XML_BYTES {
         return Err(limit(
             crate::error::CodecLimitKind::XmlBytes,
@@ -2370,7 +2272,7 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
     let allow_fragment_fallback = context.is_none();
     let mut reader = NsReader::from_reader(xml);
     if let Some(context) = context {
-        *reader.resolver_mut() = context.resolver()?;
+        *reader.resolver_mut() = context;
     }
     let mut fragment_prefix = None;
     let mut depth = 0usize;

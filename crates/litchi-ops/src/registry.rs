@@ -302,6 +302,18 @@ pub(crate) struct Alias {
     pub(crate) entry: usize,
 }
 
+#[cfg(any(test, feature = "docx"))]
+impl Alias {
+    /// Another name of the entry `target`, checked at compile time.
+    pub(crate) const fn of<S>(entries: &[Entry<S>], name: &'static str, target: &str) -> Self {
+        let mut entry = 0;
+        while compare(entries[entry].spec.name, target) != 0 {
+            entry += 1;
+        }
+        Self { name, entry }
+    }
+}
+
 pub(crate) struct Table<S: 'static, const N: usize, const A: usize> {
     entries: [Entry<S>; N],
     pub(crate) index: PropertyIndex<N, A>,
@@ -389,9 +401,14 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     pub(crate) const fn readable(&self) -> [PropSpec; N] {
-        let mut props = [PropSpec::new("", ValueType::Text); N];
+        self.leading()
+    }
+
+    /// The first `M` entries of [`Self::readable`].
+    pub(crate) const fn leading<const M: usize>(&self) -> [PropSpec; M] {
+        let mut props = [PropSpec::new("", ValueType::Text); M];
         let mut i = 0;
-        while i < N {
+        while i < M {
             props[i] = self.entries[i].readable();
             i += 1;
         }
@@ -513,8 +530,18 @@ pub(crate) const fn compare(a: &str, b: &str) -> i8 {
 #[cfg(any(test, feature = "docx"))]
 macro_rules! registry {
     ($vis:vis $name:ident, $table:ident : $setter:ty { $($entry:expr),* $(,)? }) => {
-        $vis const $table: $crate::registry::Table<$setter, { [$(stringify!($entry)),*].len() }, 0> =
-            $crate::registry::Table::new([$($entry),*], []);
+        $crate::registry::registry!($vis $name, $table: $setter { $($entry),* } aliases {});
+    };
+    ($vis:vis $name:ident, $table:ident : $setter:ty { $($entry:expr),* $(,)? } aliases { $($alias:literal => $target:literal),* $(,)? }) => {
+        $vis const $table: $crate::registry::Table<
+            $setter,
+            { [$(stringify!($entry)),*].len() },
+            { let names: &[&str] = &[$($alias),*]; names.len() },
+        > = {
+            let entries = [$($entry),*];
+            let aliases = [$($crate::registry::Alias::of(&entries, $alias, $target)),*];
+            $crate::registry::Table::new(entries, aliases)
+        };
         $vis const $name: &[$crate::node::spec::PropSpec] = &$table.readable();
     };
 }

@@ -627,7 +627,9 @@ pub(super) fn parse_papx(word: &[u8], table: &[u8]) -> Result<Vec<PapxRun>> {
 }
 
 /// One PAPX FKP page that gives the text at `fc..fc_end` the PAPX run
-/// covering `mark_fc`, the mark of the paragraph the text belongs to.
+/// covering `mark_fc`, the mark of the paragraph the text belongs to. The
+/// range includes the unused unit after the text: a run that ended with the
+/// text would end the paragraph there ([MS-DOC] 2.4.2).
 /// `None` when the PAPX bin table does not parse or no run covers the mark;
 /// the caller then leaves the text without PAPX coverage, as before.
 pub(crate) fn appended_text_papx_page(
@@ -695,10 +697,16 @@ pub(super) fn build_papx_pages(runs: &[PapxRun]) -> Result<Vec<BuiltPapxPage>> {
         let last = subset
             .last()
             .ok_or_else(|| corrupted("PAPX page has no runs"))?;
+        // A gap belongs to the run after it, also at a page boundary.
+        let fc = pages.last().map_or(first.start, |page: &BuiltPapxPage| {
+            page.end.min(first.start)
+        });
+        let mut bytes = build_papx_page(subset)?;
+        bytes[..4].copy_from_slice(&fc.to_le_bytes());
         pages.push(BuiltPapxPage {
-            start: first.start,
+            start: fc,
             end: last.end,
-            bytes: build_papx_page(subset)?,
+            bytes,
         });
         start += count;
     }
@@ -732,8 +740,14 @@ pub(super) fn papx_storage_size(len: usize) -> Result<usize> {
 pub(super) fn build_papx_page(runs: &[PapxRun]) -> Result<Vec<u8>> {
     let mut page = vec![0u8; 512];
     let n = runs.len();
+    let mut previous = u32::MAX;
     for (i, run) in runs.iter().enumerate() {
-        page[i * 4..i * 4 + 4].copy_from_slice(&run.start.to_le_bytes());
+        // A run ends right after its paragraph mark. LibreOffice gives the
+        // properties of a longer run to the next paragraph as well, so a gap
+        // in the text storage belongs to the run after it.
+        let start = run.start.min(previous);
+        page[i * 4..i * 4 + 4].copy_from_slice(&start.to_le_bytes());
+        previous = run.end;
     }
     page[n * 4..n * 4 + 4].copy_from_slice(&runs[n - 1].end.to_le_bytes());
     page[511] = u8::try_from(n).map_err(|_| corrupted("too many PAPX entries"))?;
@@ -1314,6 +1328,8 @@ pub(super) fn align512(v: usize) -> Result<usize> {
         .map(|n| n & !511)
         .ok_or_else(|| corrupted("alignment overflow"))
 }
+#[cold]
+#[inline(never)]
 pub(super) fn corrupted(message: impl Into<String>) -> PackageError {
     PackageError::Corrupted(message.into())
 }

@@ -666,7 +666,7 @@ impl<'f> Nav<'f> {
             Some(grid) => grid
                 .get(row.row as usize)
                 .map_or(0, |cells| *cells as usize),
-            None => text::row_cells(&row.table.handle, row.row)?,
+            None => row.table.table_index()?.cell_count(row.row as usize)?,
         };
         Ok(match pick_index(cells, select) {
             Pick::Index(column) => Lookup::Found(Node::new(
@@ -754,7 +754,9 @@ impl<'f> Nav<'f> {
                 super::elements::animation_items(nav.file, s.position, None)?,
                 select,
             )),
-            (Item::Tree(t), Kind::Animation) if matches!(t.kind, Kind::Shape | Kind::Chart) => {
+            (Item::Tree(t), Kind::Animation)
+                if matches!(t.kind, Kind::Shape | Kind::Chart | Kind::Picture) =>
+            {
                 let Some(slide) = t.container.slide() else {
                     return Ok(Lookup::NotApplicable);
                 };
@@ -1092,7 +1094,7 @@ fn available_unfenced<'f>(nav: Nav<'f>, parent: &Node<'f>, out: &mut Available) 
             }
         },
         Item::Row(row) => {
-            for _ in 0..text::row_cells(&row.table.handle, row.row)? {
+            for _ in 0..row.table.table_index()?.cell_count(row.row as usize)? {
                 note(Kind::Cell);
             }
         },
@@ -1147,6 +1149,19 @@ impl<'f> Inspect<'f> for Nav<'f> {
 
     fn prop<'n>(&'n self, node: &'n Node<'f>, index: usize) -> Result<Option<Value<'n>>> {
         self.file.finish(|| node.prop_member(index))
+    }
+
+    fn cached_prop<'n>(
+        &'n self,
+        node: &'n Node<'f>,
+        index: usize,
+        properties: &mut crate::query::inspect::Properties<'n>,
+    ) -> Result<Option<Value<'n>>> {
+        if node.inherited(index) {
+            self.prop(node, index)
+        } else {
+            properties.get(index, || self.format(node))
+        }
     }
 
     fn write_step(

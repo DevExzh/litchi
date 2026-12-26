@@ -222,6 +222,45 @@ impl Headings {
     }
 }
 
+/// The part of a table whose columns take these names, or `None` when they
+/// have them already or no header row shows them.
+///
+/// # Errors
+///
+/// Refuses equal names and a name that a formula uses.
+#[cold]
+pub(crate) fn renamed(
+    base: &Workbook,
+    position: usize,
+    uri: &PackURI,
+    names: &[(String, Option<crate::TotalsRowFunction>)],
+) -> Result<Option<Vec<u8>>> {
+    let mut headings = Headings::default();
+    let tables = headings.on(base, position);
+    let Some(n) = tables
+        .iter()
+        .position(|h| h.uri == *uri && h.names.len() == names.len())
+    else {
+        return Ok(None);
+    };
+    if tables[n]
+        .names
+        .iter()
+        .zip(names)
+        .all(|(old, (new, _))| old == new)
+    {
+        return Ok(None);
+    }
+    for (i, (name, _)) in names.iter().enumerate() {
+        tables[n].rename(i, checked(name)?);
+    }
+    for i in 0..names.len() {
+        headings.validate(base, position, n, i)?;
+    }
+    let xml = base.inner.package.get_part(uri)?.blob();
+    headings.on(base, position)[n].rewrite(xml).map(Some)
+}
+
 impl Heading {
     fn column(&self, at: Address) -> Option<usize> {
         let start = self.area.start();

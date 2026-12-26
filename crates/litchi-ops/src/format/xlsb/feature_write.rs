@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `comment` | `comments::edit` (notes and their VML note shapes) |
 //! | `hyperlink` | `hyperlinks::edit` (`BrtHLink` and its relationship) |
-//! | `picture`, `shape` | `drawing::edit` |
+//! | `picture`, `shape`, `chart` | `drawing::edit` |
 //! | `cf` | `conditional_formatting::edit` (with a `BrtDXF` for its formatting) |
 //! | `dataValidation` | `data_validation::edit` |
 //! | `autofilter` | `auto_filter::edit` |
@@ -19,10 +19,13 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
+pub(crate) mod chart;
 mod dimensions;
 pub(super) mod sparkline;
+pub(super) mod table;
 
 use super::appearance;
+use crate::format::workbook::drawing::effects;
 use std::sync::OnceLock;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -52,15 +55,18 @@ use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 use crate::value::{Color, ColorContext, Length, Scalar};
 
+#[cold]
 fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, message.into()).with_format(FileFormat::Xlsb)
 }
 
+#[cold]
 fn invalid(key: &'static str, message: impl Into<String>) -> Error {
     error(Code::InvalidValue, message).with_property_wire(key)
 }
 
 /// A leaf refusal of authored input: an invalid value, not a corrupt file.
+#[cold]
 fn authored(error: xlsb::package::PackageError) -> Error {
     use xlsb::package::PackageError as Leaf;
     match error {
@@ -77,15 +83,7 @@ fn authored(error: xlsb::package::PackageError) -> Error {
     }
 }
 
-fn authored_axis(error: xlsb::package::PackageError) -> Error {
-    match error {
-        xlsb::package::PackageError::Drawing(litchi_drawingml::Error::Invalid(message)) => {
-            invalid("axis", message)
-        },
-        _ => authored(error),
-    }
-}
-
+#[cold]
 fn native(error: xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
 }
@@ -125,9 +123,19 @@ pub(crate) struct Images {
     /// probe is discarded.  Unsigned feature commits intentionally keep this
     /// absent so publishing a normal no-op does not walk retained payloads.
     native: Option<NativeFeatureProof>,
+    /// What the command had to drop.
+    warning: Option<&'static str>,
 }
 
 impl Images {
+    pub(crate) const fn warning(&self) -> Option<&'static str> {
+        self.warning
+    }
+
+    pub(super) const fn set_warning(&mut self, warning: Option<&'static str>) {
+        self.warning = warning;
+    }
+
     fn image(file: &Xlsb) -> Vec<u8> {
         let mut bytes = Vec::new();
         match file.write_to(&mut bytes) {
@@ -338,12 +346,21 @@ impl Xlsb {
         last: Commit,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        self.combine_within(prior, last, limits.max_snapshot_bytes())
+    }
+
+    pub(super) fn combine_within(
+        &self,
+        prior: usize,
+        last: Commit,
+        maximum: usize,
+    ) -> Result<Commit> {
         if prior == 0 {
             return Ok(last);
         }
         let retained = prior.saturating_add(last.snapshot_bytes());
-        if retained > limits.max_snapshot_bytes() {
-            return Err(snapshot_limit(retained, limits.max_snapshot_bytes()));
+        if retained > maximum {
+            return Err(snapshot_limit(retained, maximum));
         }
         let after = last.into_file();
         Ok(Commit::from_feature(
@@ -357,151 +374,9 @@ impl Xlsb {
                 parts: 1,
                 authored_operations: 1,
                 native: None,
+                warning: None,
             },
         ))
-    }
-
-    pub(super) fn try_set_chart(
-        &self,
-        target: &TargetArg<'_>,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Option<Commit>> {
-        use litchi_drawingml::chart::TitleText;
-        let Some(path) = target.path() else {
-            return Ok(None);
-        };
-        if !path
-            .path()
-            .steps()
-            .last()
-            .is_some_and(|v| matches!(v.name(), "chart" | "axis" | "series"))
-        {
-            return Ok(None);
-        }
-        let node = crate::path::resolve::get(&Nav::new(self), path)?;
-        let (item, kind) = match node.item() {
-            Item::Chart(c) => (c, Kind::Chart),
-            Item::Axis(c) => (c, Kind::Axis),
-            Item::Series(c) => (c, Kind::Series),
-            _ => return Ok(None),
-        };
-        use crate::format::chart as shared;
-        let summary = item.summary()?;
-        let mut changes = shared::ChartEdit::default();
-        appearance::check_staged(
-            props,
-            size_of::<litchi_sheet::drawing::plot::Change>(),
-            limits,
-            FileFormat::Xlsb,
-        )?;
-        match kind {
-            Kind::Series => {
-                let index = summary
-                    .series
-                    .get(item.child as usize)
-                    .ok_or_else(|| error(Code::PathNotFound, "series missing"))?
-                    .index;
-                for (key, value) in props.iter() {
-                    changes.set_series(Some(index), key.as_str(), value)?;
-                }
-            },
-            Kind::Chart => super::chart::assign(&mut changes, summary, props)?,
-            _ => {
-                let axis = summary
-                    .axes
-                    .get(item.child as usize)
-                    .ok_or_else(|| invalid("axis", "missing axis"))?;
-                let mut seen = shared::Assigned::default();
-                for (key, value) in props.iter() {
-                    let entry = shared::axis::resolve(key.as_str())?;
-                    entry.prepare(Operation::Set, value, |index, scalar| {
-                        if !seen.insert(index) {
-                            return Err(invalid(entry.spec.name, "duplicate chart axis property"));
-                        }
-                        // Existing binary charts can carry bounds on non-value axes too.
-                        if matches!(entry.spec.name, "min" | "max") {
-                            let n = match scalar {
-                                Some(Scalar::Number(n)) => Some(n),
-                                _ => None,
-                            };
-                            if changes.axis_ranges.is_empty() {
-                                changes.axis_ranges.push((axis.id, axis.min, axis.max));
-                            }
-                            if entry.spec.name == "min" {
-                                changes.axis_ranges[0].1 = n;
-                            } else {
-                                changes.axis_ranges[0].2 = n;
-                            }
-                            return Ok(());
-                        }
-                        changes.set_axis(axis, entry.spec.name, scalar)
-                    })?;
-                }
-            },
-        }
-        if let Some(f) = &mut changes.formatting {
-            f.check_binary(
-                summary,
-                changes
-                    .title
-                    .as_ref()
-                    .map_or(summary.title.is_some(), Option::is_some),
-                changes.legend.unwrap_or(summary.legend).is_some(),
-            )?;
-            if f.is_empty() {
-                changes.formatting = None;
-            }
-        }
-        if kind == Kind::Axis
-            || (props.len() == 1
-                && props
-                    .iter()
-                    .any(|(k, _)| k.as_str().eq_ignore_ascii_case("majorUnit")))
-        {
-            item.part.check_intervals(&changes.axis_changes)?;
-        }
-        let base = self.editor_for_write()?;
-        let mut edit = base.edit_drawings_with_options(feature_edit_options!(
-            drawing,
-            limits.max_snapshot_bytes()
-        ))?;
-        changes.resolve_theme(|| Ok(shared::has_theme(base.opc_package())))?;
-        if let Some((id, formats)) = changes.worksheet_formats() {
-            edit.format_series(node.sheet_position(), item.part.digest, id, &formats)
-                .map_err(authored)?;
-        } else {
-            let by_digest = kind == Kind::Series
-                || !changes.formats.is_empty()
-                || !changes.axis_changes.is_empty()
-                || (kind == Kind::Chart
-                    && (!changes.axis_titles.is_empty() || !changes.axis_ranges.is_empty()));
-            let apply = |editor: &mut litchi_drawingml::chart::edit::Edit| {
-                changes.apply_series(editor).map_err(|(_, e)| e)?;
-                shared::axis::apply(editor, &changes.axis_ranges, &changes.axis_changes)?;
-                for (id, title) in changes.axis_titles {
-                    editor.set_axis_title(id, title.map(TitleText::from_string))?;
-                }
-                if let Some(title) = changes.title {
-                    editor.set_title(title.map(TitleText::from_string))?;
-                }
-                if let Some(legend) = changes.legend {
-                    editor.set_legend(legend)?;
-                }
-                if let Some(change) = changes.formatting {
-                    editor.format(&change.format)?;
-                }
-                Ok(())
-            };
-            if by_digest {
-                edit.update_matching_chart(node.sheet_position(), item.part.digest, apply)
-            } else {
-                edit.update_chart(node.sheet_position(), item.chart as usize, apply)
-            }
-            .map_err(authored_axis)?;
-        }
-        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
-            .map(Some)
     }
 
     pub(super) fn try_set_workbook(
@@ -583,48 +458,8 @@ impl Xlsb {
         let Item::Table(table) = node.item() else {
             return Ok(None);
         };
-        let change = crate::format::workbook::table::Change::read(props)?;
-        let mut style = table.part.style_info.clone().unwrap_or_default();
-        let styling = change.name.is_some()
-            || change.rows.is_some()
-            || change.columns.is_some()
-            || change.first.is_some()
-            || change.last.is_some();
-        if let Some(name) = change.name {
-            style.name = name;
-        }
-        if let Some(v) = change.rows {
-            style.show_row_stripes = v;
-        }
-        if let Some(v) = change.columns {
-            style.show_column_stripes = v;
-        }
-        if let Some(v) = change.first {
-            style.show_first_column = v;
-        }
-        if let Some(v) = change.last {
-            style.show_last_column = v;
-        }
-        let base = self.editor_for_write()?;
-        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
-            settings,
-            limits.max_snapshot_bytes()
-        ))?;
-        if styling {
-            edit.set_table_style(node.sheet_position(), table.index, &style)?;
-        }
-        if change.reference.is_some() || change.header.is_some() || change.total.is_some() {
-            edit.set_table_layout(
-                node.sheet_position(),
-                table.index,
-                change.reference,
-                change.header,
-                change.total,
-            )
-            .map_err(authored)?;
-        }
-        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
-            .map(Some)
+        self.write_table(node.sheet_position(), Some(table), props, limits)
+            .map(|(commit, _)| Some(commit))
     }
 
     pub(super) fn set_direction(
@@ -781,6 +616,7 @@ impl Xlsb {
                 parts,
                 authored_operations,
                 native,
+                warning: None,
             },
         ))
     }
@@ -1023,8 +859,9 @@ impl Xlsb {
             },
             Kind::Comment => self.add_comment(&parent, node.props(), max_snapshot_bytes),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), max_snapshot_bytes),
-            Kind::Picture => self.add_picture(&parent, node.props(), max_snapshot_bytes),
-            Kind::Shape => self.add_shape(&parent, node.props(), max_snapshot_bytes),
+            Kind::Picture | Kind::Shape => self
+                .add_drawing(kind, &parent, node.props(), max_snapshot_bytes)
+                .map_err(|e| effects::spelled(e, node.props())),
             Kind::Cf => self.add_cf(&parent, implied, node.props(), max_snapshot_bytes),
             Kind::DataValidation => self.add_validation(&parent, node.props(), max_snapshot_bytes),
             Kind::Autofilter => self.add_autofilter(&parent, node.props(), max_snapshot_bytes),
@@ -1097,7 +934,9 @@ impl Xlsb {
             },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
-            Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
+            Kind::Picture | Kind::Shape => self
+                .set_drawing(sheet, feature, props, limits)
+                .map_err(|e| effects::spelled(e, props))?,
             Kind::Cf => self.set_cf(sheet, feature, props, limits)?,
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
             Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
@@ -1354,29 +1193,8 @@ impl Xlsb {
 // ---------------------------------------------------------------------------
 // Hyperlinks
 
-/// Unsafe link schemes OfficeCLI refuses.
-fn check_url(key: &'static str, url: &str) -> Result<()> {
-    let lower = url.trim().to_ascii_lowercase();
-    if ["javascript:", "vbscript:", "data:", "file:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
-        return Err(invalid(key, "the link scheme is not allowed"));
-    }
-    Ok(())
-}
-
-/// A link value as (location, external target): `#Sheet!A1` and `Sheet!A1`
-/// are internal, anything else an external target.
 fn link_target(key: &'static str, value: &str) -> Result<(Option<String>, Option<String>)> {
-    if let Some(location) = value.strip_prefix('#') {
-        return Ok((Some(location.to_owned()), None));
-    }
-    if !value.contains("://") && !value.contains(':') && value.contains('!') {
-        return Ok((Some(value.to_owned()), None));
-    }
-    check_url(key, value)?;
-    Ok((None, Some(value.to_owned())))
+    crate::format::workbook::links::target(key, value, FileFormat::Xlsb)
 }
 
 fn hyperlink(
@@ -1625,6 +1443,10 @@ impl Geometry {
         };
         x = self.x.unwrap_or(x);
         y = self.y.unwrap_or(y);
+        let (old_width, old_height) = match current {
+            Some(Placement::TwoCell { .. }) => (width, height),
+            _ => (Measure::Cells(1), Measure::Cells(1)),
+        };
         width = self.width.unwrap_or(width);
         height = self.height.unwrap_or(height);
         let mode = self
@@ -1641,7 +1463,7 @@ impl Geometry {
                 .iter()
                 .all(|measure| matches!(measure, Measure::Cells(_)))
         };
-        match mode.as_deref() {
+        let placement = match mode.as_deref() {
             Some("absolute") => Ok(Placement::Absolute {
                 x: emu(x, COLUMN_EMU),
                 y: emu(y, ROW_EMU),
@@ -1664,7 +1486,9 @@ impl Geometry {
                     Measure::Emu(_) => 0,
                 };
                 let (col, row) = (cells(x), cells(y));
-                if cells(width) == 0 || cells(height) == 0 {
+                // An object inside one column or row reports a size of zero.
+                let empty = |size, old| cells(size) == 0 && cells(old) != 0;
+                if empty(width, old_width) || empty(height, old_height) {
                     return Err(invalid("width", "a size must be positive"));
                 }
                 Ok(Placement::TwoCell {
@@ -1689,7 +1513,8 @@ impl Geometry {
                 "anchorMode",
                 "anchorMode is oneCell, twoCell or absolute",
             )),
-        }
+        }?;
+        Ok(placement.with_offsets_of(current))
     }
 }
 
@@ -1765,6 +1590,7 @@ impl Xlsb {
         &self,
         parent: &Parent,
         props: &Props<'_>,
+        format: &drawing::Format<'_>,
         max_snapshot_bytes: usize,
     ) -> Result<(Commit, Path<'static>)> {
         let mut spec = ShapeSpec::new(
@@ -1893,7 +1719,14 @@ impl Xlsb {
                 ShapeKey::FlipBoth => (spec.flip_h, spec.flip_v) = (arg.flag(), arg.flag()),
                 ShapeKey::Margin => spec.margin = Some(margin(name_key, &text())?),
                 ShapeKey::Alt => spec.description = arg.text(),
-                ShapeKey::Hyperlink | ShapeKey::Pending => {},
+                ShapeKey::Hyperlink
+                | ShapeKey::Glow
+                | ShapeKey::SoftEdge
+                | ShapeKey::GradientFill
+                | ShapeKey::Shadow
+                | ShapeKey::Reflection => {
+                    return Err(invalid(name_key, "unexpected drawing effect"));
+                },
             }
         }
         if !geometry.is_empty() {
@@ -1915,6 +1748,7 @@ impl Xlsb {
             .edit_drawings_with_options(feature_edit_options!(drawing, max_snapshot_bytes))
             .map_err(native)?;
         let index = edit.add_shape(parent.sheet, &spec).map_err(authored)?;
+        format.apply(&mut edit, parent.sheet, ElementKind::Shape, index)?;
         let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "shape", Some(index))))
     }
@@ -2085,10 +1919,9 @@ fn cf_ranges(key: &'static str, value: &str) -> Result<Vec<String>> {
     Ok(ranges)
 }
 
-/// The top-left cell of the first range, the anchor of generated formulas.
+/// The cell generated formulas name.
 fn first_cell(ranges: &[String]) -> String {
-    let range = ranges.first().map_or("A1", String::as_str);
-    range.split(':').next().unwrap_or("A1").to_owned()
+    crate::format::workbook::rule_cell::rule_cell_of(&mut ranges.iter().map(String::as_str))
 }
 
 fn quoted(text: &str) -> String {
@@ -2817,7 +2650,7 @@ impl Xlsb {
         })?;
         apply_cf(rule, &request, &ranges, false)?;
         // Formulas that only moved with their range are recompiled from the
-        // text they read as, relative to the new first cell.
+        // text they read as, relative to the new origin.
         if request.ranges.is_some() {
             for rule in format.rules.iter_mut().skip(1) {
                 if !rule.formula_texts.is_empty() {

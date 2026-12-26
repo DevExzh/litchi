@@ -29,7 +29,7 @@ pub(crate) struct Plan {
 /// The one property a run stages for a paragraph.
 pub(crate) enum Change {
     /// Direct layout settings leave text and paragraph positions stable.
-    Layout(Vec<ParagraphValue>),
+    Layout(Vec<ParagraphValue>, Option<u16>),
     /// Replace the paragraph's text.
     Text(String),
     /// Set a character toggle on the whole paragraph; `holds` is whether
@@ -103,10 +103,26 @@ impl Doc {
             {
                 return Ok(None);
             }
+            let mut style = None;
             let mut layout = Vec::with_capacity(props.len());
             for (key, value) in props.iter() {
+                if replay && key == "styleId" {
+                    if style.is_some() {
+                        return Ok(None);
+                    }
+                    style = value
+                        .as_text()
+                        .and_then(|id| super::parts::find_style(self, id));
+                    if style.is_none() {
+                        return Ok(None);
+                    }
+                    continue;
+                }
                 if key.eq_ignore_ascii_case("tabs") {
                     super::edit::decoration::tabs(key.as_str(), value, &mut layout)?;
+                    continue;
+                }
+                if super::edit::lists::collect(&mut layout, key.as_str(), value)? {
                     continue;
                 }
                 let Some(setting) = super::edit::paragraph_value(key.as_str(), value)? else {
@@ -124,11 +140,14 @@ impl Doc {
                 }
                 layout.push(setting);
             }
+            if layout.is_empty() {
+                return Ok(None);
+            }
             super::edit::decoration::check_keys(props)?;
             let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
             return Ok(node.paragraph_position().map(|position| Plan {
                 position,
-                change: Change::Layout(layout),
+                change: Change::Layout(layout, style),
             }));
         }
         let text = value.as_text();
@@ -260,11 +279,12 @@ impl Run {
         // the run so the isolated setter sees the published candidate.
         Ok(plan.filter(|plan| {
             if self.items.first().is_some_and(|item| {
-                matches!(item.change, Change::Layout(_)) != matches!(plan.change, Change::Layout(_))
+                matches!(item.change, Change::Layout(..))
+                    != matches!(plan.change, Change::Layout(..))
             }) {
                 return false;
             }
-            if matches!(plan.change, Change::Layout(_)) {
+            if matches!(plan.change, Change::Layout(..)) {
                 return true;
             }
             !self.items.iter().any(|item| {
@@ -284,7 +304,7 @@ impl Run {
         if self
             .items
             .first()
-            .is_some_and(|i| matches!(i.change, Change::Layout(_)))
+            .is_some_and(|i| matches!(i.change, Change::Layout(..)))
         {
             return Ok(source.saturating_add(size_of::<litchi_doc::Patch>()));
         }
@@ -293,7 +313,7 @@ impl Run {
             .iter()
             .fold(0usize, |total, item| match &item.change {
                 Change::Text(text) => total.saturating_add(text.len().saturating_mul(2)),
-                Change::Toggle { .. } | Change::Layout(_) => total,
+                Change::Toggle { .. } | Change::Layout(..) => total,
             });
         Ok(source
             .saturating_add(text)
@@ -321,12 +341,18 @@ impl Run {
             self.max_snapshot_bytes,
         )?;
         let changed = match &plan.change {
-            Change::Layout(values) => {
-                limit(LimitKind::Operations, values.len(), self.max_operations)?;
+            Change::Layout(values, style) => {
+                limit(
+                    LimitKind::Operations,
+                    values.len() + usize::from(style.is_some()),
+                    self.max_operations,
+                )?;
                 let slot = self.base.edit_position(plan.position)?;
-                self.edit
-                    .set(slot, values)
-                    .map_err(|err| super::edit::decoration::layout_error(err, props))?
+                match style {
+                    Some(_) => self.edit.set_with_style(slot, *style, values),
+                    None => self.edit.set(slot, values),
+                }
+                .map_err(|err| super::edit::decoration::layout_error(err, props))?
             },
             Change::Text(text) => {
                 let prior = self
@@ -414,19 +440,19 @@ impl Run {
         let Some(source) = self.edit.source_len()?.checked_mul(2) else {
             return Ok(None);
         };
-        let text = if matches!(plan.change, Change::Layout(_)) {
+        let text = if matches!(plan.change, Change::Layout(..)) {
             0
         } else {
             self.items
                 .iter()
                 .fold(0usize, |total, item| match &item.change {
                     Change::Text(text) => total.saturating_add(text.len().saturating_mul(2)),
-                    Change::Toggle { .. } | Change::Layout(_) => total,
+                    Change::Toggle { .. } | Change::Layout(..) => total,
                 })
         };
         let incoming = match &plan.change {
             Change::Text(text) => text.len().saturating_mul(2),
-            Change::Toggle { .. } | Change::Layout(_) => 0,
+            Change::Toggle { .. } | Change::Layout(..) => 0,
         };
         let Some(total) = source.checked_add(text.saturating_add(incoming)) else {
             return Ok(None);
@@ -457,7 +483,7 @@ impl Run {
         base.check_source_for_write()?;
         let operations = items.iter().fold(0usize, |n, item| {
             n.saturating_add(match &item.change {
-                Change::Layout(values) => values.len(),
+                Change::Layout(values, style) => values.len() + usize::from(style.is_some()),
                 _ => 1,
             })
         });
@@ -547,7 +573,7 @@ fn logical_noop(base: &Doc, items: &[Item]) -> Result<bool> {
     let mut final_toggles = HashMap::<(Position, CharacterProperty), (bool, bool)>::new();
     for item in items {
         match &item.change {
-            Change::Layout(_) => return Ok(false),
+            Change::Layout(..) => return Ok(false),
             Change::Text(text) => {
                 final_text.insert(item.position, text.clone());
             },
@@ -696,7 +722,9 @@ impl Appends {
         if staged > self.limits.max_staged_bytes() {
             return Ok(false);
         }
-        let Some(run) = super::edit::AppendedRun::plan(position, item, props, self.replay) else {
+        let Some(run) =
+            super::edit::AppendedRun::plan(&self.base, position, item, props, self.replay)
+        else {
             return Ok(false);
         };
         self.operations += props.len();

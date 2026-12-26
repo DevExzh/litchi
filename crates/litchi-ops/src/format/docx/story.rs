@@ -11,7 +11,10 @@
 
 use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
-use litchi_docx::document::{ElementAnchor, ElementPath, ElementStep, StoryTarget};
+use litchi_docx::BlockKind;
+use litchi_docx::document::{
+    BodyAnchor, BodyBlock, ElementAnchor, ElementPath, ElementStep, StoryTarget,
+};
 
 use super::element::{StoryKey, path_with, run_locations, story_path};
 use super::node::{Node, Value};
@@ -63,6 +66,35 @@ pub(super) fn added_position(parent: &Node<'_>, kind: Kind, direct: Position) ->
             .take_while(|block| block.direct_position().is_none_or(|at| at < direct))
             .count()
     });
+    Ok(Position::new(count))
+}
+
+/// Count visible paragraphs up to the insertion point in the original body.
+/// A wrapped paragraph counts in a path but has no direct position. Stop at
+/// the actual anchor so a wrapper just after it stays after the new paragraph.
+pub(super) fn body_paragraph(docx: &Docx, anchor: BodyAnchor) -> Result<Position> {
+    let blocks = super::nav::load_body(docx)?;
+    let (BodyAnchor::Before(target) | BodyAnchor::After(target)) = anchor else {
+        return Ok(Position::new(blocks.count(BlockKind::Paragraph)));
+    };
+    let mut count = 0;
+    for block in blocks.iter() {
+        let here = block.direct_position().is_some_and(|at| match target {
+            BodyBlock::Paragraph(p) => {
+                at == p && matches!(block.kind(), BlockKind::Paragraph | BlockKind::Equation)
+            },
+            BodyBlock::Table(t) => at == t && block.kind() == BlockKind::Table,
+            BodyBlock::ContentControl(c) => at == c && block.kind() == BlockKind::ContentControl,
+            _ => false,
+        });
+        if here && matches!(anchor, BodyAnchor::Before(_)) {
+            break;
+        }
+        count += usize::from(block.kind() == BlockKind::Paragraph);
+        if here {
+            break;
+        }
+    }
     Ok(Position::new(count))
 }
 
@@ -118,7 +150,10 @@ impl Docx {
     ) -> Result<(Commit, Path<'static>)> {
         let key = story_key(parent)?;
         let paragraph = (kind == Kind::Paragraph)
-            .then(|| super::structure::new_paragraph(node.props()))
+            .then(|| {
+                let covers_fill = self.covers_fill(node.props(), parent)?;
+                super::structure::new_paragraph(node.props(), covers_fill)
+            })
             .transpose()?;
         let anchor = self.story_anchor(parent, node.placement())?;
         let mut edit = self.story_edit(editor)?;
@@ -173,7 +208,7 @@ impl Docx {
             .ok_or_else(|| error(Code::InternalError, "a story holds no blocks"))?;
         let paragraph_at = |ordinal: usize| -> Result<Option<ElementStep>> {
             blocks
-                .nth(litchi_docx::BlockKind::Paragraph, Position::new(ordinal))
+                .nth(BlockKind::Paragraph, Position::new(ordinal))
                 .map(|block| {
                     block
                         .direct_position()
@@ -236,7 +271,7 @@ impl Docx {
                 "a paragraph node holds no paragraph",
             ));
         };
-        let run = super::structure::new_run(node.props())?;
+        let run = super::structure::new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
         let locations = run_locations(self, paragraph)?;
         let index = super::nested::sibling_position(
             self,
@@ -318,7 +353,7 @@ impl Docx {
                 .map(|(_, node)| *node)
                 .ok_or_else(|| error(Code::InternalError, "a story target vanished"))?;
             let total = super::parts::story_blocks(self, story_value(parent)?)?
-                .map_or(0, |blocks| blocks.count(litchi_docx::BlockKind::Paragraph));
+                .map_or(0, |blocks| blocks.count(BlockKind::Paragraph));
             if paragraphs > 0 && paragraphs >= total {
                 return Err(error(
                     Code::InvalidArgument,

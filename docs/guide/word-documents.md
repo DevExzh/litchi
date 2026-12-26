@@ -263,6 +263,57 @@ across pieces. To change text and layout together, supply both in one
 a conflicting style selector, or competing layout controls such as
 automatic spacing on the side being changed.
 
+Use `listStyle=ordered` or `listStyle=bullet` when adding or setting an
+ordinary DOC body paragraph. A compatible preceding list continues
+automatically. Use `start=5` to start a separate sequence at five, or
+`listStyle=none` to take the paragraph out of its list. To continue an
+existing list after a break, read its one-based `numId` and set that ID
+on the next paragraph. `numLevel` (also `ilvl`) selects level 0 through 8
+of a multilevel list. Single-level lists accept only level 0.
+
+A paragraph added to a DOC takes over the layout and the list of the one
+before it. Supply `listStyle=none` to add it without a number. Setting a
+`start` that the list of the paragraph already has changes nothing.
+
+To add a numbering instance under `/numbering`, supply `abstractNumId`,
+the zero-based index of an existing definition. The new `num` takes the
+next one-based ID. It restarts at the definition’s first value unless you
+supply `continue=true`. Use `start` for a level-zero override or
+`startOverride.0` through `startOverride.8` for individual levels. Starts
+range from 0 through 32767. Setting `abstractNumId` on `/numbering/num[N]`
+changes the definition used by that instance.
+
+Instead of naming a definition, a new `num` can describe its own with
+the template keys below. The two ways cannot be combined.
+
+Add an `abstractNum` under `/numbering` for a new list definition. It has
+nine levels that show decimal numbers, letters and Roman numerals in turn.
+`format=bullet` gives bullets. The keys `format`, `text`, `start` and
+`indent` describe the first level, except that `format` applies to every
+level without a format of its own. `level0.*` through `level8.*` take the
+same keys and `hanging`, `justification`, `suff`, `font`, `size`, `color`,
+`bold` and `italic` for one level. `type` is `hybridMultilevel`,
+`multilevel` or `singleLevel`, and `name` sets a unique list name.
+
+Set the levels of any definition at
+`/numbering/abstractNum[N]/level[L]`, where `L` is one more than the
+`ilvl` of the level. In `lvlText`, `%1` through `%9` stand for the numbers
+of the levels, down to the level itself. A bullet is a single character.
+`lvlRestart` accepts the number of upper levels that restart the level, or
+0 to never restart it, and `isLgl` shows the numbers of upper levels in
+decimal. Indents are in twips. To add a `level` with its `ilvl` replaces
+the level of that number. A list with one level gains the others when you
+set another `type`, but a list with nine levels keeps them.
+
+DOC dumps recreate list definitions, instances and the lists of body
+paragraphs. A warning names the first part of the definitions that the dump
+leaves out, such as tab stops of a level or links to styles. Another one
+reports numbered paragraphs outside the body.
+
+Markdown exports show list numbers. They return `unsupported_element` for
+a number format that they cannot spell out, such as `ordinal` on text
+without a language.
+
 You can apply a paragraph style and override its character formatting in
 one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.
@@ -298,6 +349,30 @@ to `#0055CC`. When a style supplies the underline, setting only
 underline in DOCX. The run border `bdr` takes values such as `single;8;336699;0`.
 For patterned shading, use `shading` with a pattern, background and foreground
 such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
+
+### DOCX text effects
+
+These keys work on runs, on the runs of a paragraph or cell, on styles and
+with find and replace. Paragraphs and cells do not report them; their runs do.
+A field in brackets is optional.
+
+| Property | Value | Example |
+| --- | --- | --- |
+| `textOutline` | `width;fill[;dash][;cap]` | `0.5pt;#FF0000;dash;round` |
+| `textFill` | a color, `noFill`, or `color;color[;angle]` for a gradient | `#FF0000;#0000FF;90` |
+| `w14shadow` | `color[;blur;angle;distance;opacity]` | `#000000;4;45;3;40` |
+| `w14glow` | `color[;radius;opacity]` | `accent1;8;75` |
+| `w14reflection` | `tight`, `half`, `full` or a percentage | `half` |
+
+Lengths are in points, angles in degrees and opacity in percent. Colors are
+RGB or theme colors, with changes such as `accent1+lumMod75`. A gradient
+starts with `radial:`, `rect:` or `path:` when it follows a path, takes up to
+10 colors, and accepts a position after each one, as in `#FF0000@0;#0000FF@30`.
+Inside an outline, commas separate the colors of a gradient.
+
+`none` removes an effect. Where a style supplies the effect, `none` switches it
+off for the selected text. Text with a `textFill` keeps that fill when you
+change `color`.
 
 On `/footnote[1]` or `/endnote[1]`, set `font`, `size`, `bold`, `italic`,
 `color`, `underline` or the script font and complex-script formatting keys.
@@ -373,6 +448,69 @@ the header. Without a header it measures the distance to the body text.
 LibreOffice can save individual column widths. Those layouts keep their
 column count and gap. A single column can store a gap for later use.
 
+### Headers and footers
+
+Add a `header` or `footer` under `/` on the first master page. Use
+`type=default` for all pages, `type=even` for left pages or `type=first`
+for the first page. Writer needs a default region for the other variants
+to appear. Adding a variant first creates an empty default if needed.
+
+Read or set `text`, `type`, `align`, `direction` (`ltr` or `rtl`), `font`,
+`size`, `bold`, `italic` and `color` on paths such as `/header[1]` or
+`/footer[@type=even]`. When adding a region, use `field` to append a live
+`page`, `numpages`, `date`, `author`, `title`, `time` or `filename` field
+after the text. In the text of a new region, a line feed starts a new
+paragraph and U+000B breaks the line. Replacing text that contains a field
+is refused. You can still change its formatting. A dump replays the
+paragraphs of the visible regions of the first master page with uniform
+formatting, and a single trailing field if the region has one paragraph. It
+warns about everything else, such as lists, tables, links and mixed
+formatting.
+
+### Notes and links
+
+Add a `footnote`, `endnote` or `hyperlink` under a paragraph such as
+`/body/p[1]`. The new element follows the existing content of the paragraph.
+
+- **Notes:** besides `text`, set `font`, `size`, `bold`, `italic`, `color`,
+  `underline` (`single` or `none`), `align` and `direction`. `font.latin`,
+  `font.ea`, `font.cs`, `bold.cs`, `italic.cs` and `size.cs` override the
+  general setting for one script. The note number keeps its own formatting.
+  A note inside a note or comment is refused.
+- **Links:** give `url`, or `anchor` for a bookmark in the same document.
+  `tooltip`, `rStyle`, `color`, `font`, `size`, `underline` (`single` or
+  `none`), `bold` and `italic` are optional. To change the formatting of an
+  existing link, set it on the runs of the link.
+
+A dump keeps one paragraph per note with the formatting that all its text
+shares, and warns when a note or link has more. A note or link with more
+than 1 MiB of text is left out with a warning.
+
+## DOCX pictures
+
+Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`
+URI. These properties go beyond its size, crop and placement:
+
+| Property | Use | Value |
+| --- | --- | --- |
+| `decorative` | add, set, get | `true` tells screen readers to skip the picture |
+| `link` | add, get | the address a click opens, or `#` and a bookmark name |
+| `effectExtent` | add | `left,top,right,bottom` in EMUs, the space effects take around the picture |
+| `fallback` | add | a PNG, JPEG or other raster image for readers that cannot show the SVG image in `src` |
+
+An SVG picture without a `fallback` is transparent in readers that do not
+support SVG. Replacing its `src` later takes a raster image and removes the
+SVG image from the picture.
+
+## DOCX breaks and list levels
+
+A `break` in a paragraph has a `breakType` of `page`, `column` or
+`textWrapping`, which you can set when you add the break or later. `type` is
+accepted for a new break too.
+
+A new `level` of an `abstractNum` takes `direction`, `ltr` or `rtl`, for lists
+in languages written from right to left.
+
 ## DOCX section breaks
 
 Adding a `section` under `/body` or `/` appends a break after the existing
@@ -425,6 +563,49 @@ settings or checkbox state. Set `alias` to change the display name and
 the displayed text and stored value. Changing either property requires
 an unlocked control with no data binding. Set `lock=unlocked` in a
 separate edit before renaming a locked control.
+
+## Headers, fields and notes in binary Word documents
+
+Add a `header` or `footer` at `/` for the last section or at `/section[N]`
+for another one. `type` is `default`, `first` or `even`, and a section holds
+one of each. A section without its own shows that of the section before it.
+Adding a `first` header switches on `titlePage`, and an `even` one
+`evenAndOddHeaders`. `text`, `align`, `direction`, `font`, `size`, `bold`,
+`italic`, `underline` and `color` work on add and set. On add, `field`
+appends a field such as `page` or `numpages` to the text. For example,
+
+```sh
+litchi add report.doc / --type header --prop text="Annual report" --prop align=center
+litchi add report.doc / --type footer --prop text="Page " --prop field=page
+litchi add report.doc /body --type p --prop text=Overview --prop outlineLvl=0
+litchi add report.doc '/body/p[last()]' --type footnote --prop text="Unaudited figures."
+litchi add report.doc /body --type toc --prop title=Contents --index 1
+litchi refresh report.doc
+```
+
+You can also edit the paragraphs and runs inside, such as
+`/header[1]/p[1]/r[1]`, and add fields and line breaks to them. Links go
+into body paragraphs only.
+
+A `field` goes into a paragraph and takes `fieldType` with its operands, or
+the whole code in `instruction`, as in DOCX. It stores the given `text` as
+its result, or a placeholder until you run `refresh` or update the field in
+Word. Set a field at `/field[N]`. A `hyperlink` accepts `rStyle`, `color`,
+`font`, `size`, `underline`, `bold` and `italic` on add.
+
+A `toc` takes `levels`, `title`, `hyperlinks` and `pageNumbers`. `refresh`
+builds its entries from the headings and outline levels. Page numbers need
+a word processor.
+
+Add a `footnote` or `endnote` with `text` under a body paragraph or run, and
+edit it at `/footnote[N]` or `/endnote[N]`. Later notes are renumbered. The
+keys are those of DOCX notes. Add a `break` with `type` `page`, `column` or
+`line` to a paragraph, and set `breakType` to change it. The binary format has no positional tabs, so `ptab`
+is refused.
+
+DOC dumps recreate headers, footers, fields, links, notes, breaks and
+contents tables. A warning names what a dump leaves out. If the commands for
+them would exceed the limits of one replay, the dump omits them and says so.
 
 ## Section settings in binary Word documents
 

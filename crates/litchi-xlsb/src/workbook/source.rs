@@ -1705,35 +1705,20 @@ impl SourceBackedWorksheet {
                         "source-backed XLSB worksheet catalog is internally inconsistent",
                     )
                 })?;
-            let count = self
-                .inner
-                .table_parts
-                .iter()
-                .filter(|part| part.worksheet_position == worksheet_position)
-                .count();
+            let parts = &self.inner.table_parts;
+            let first = parts.partition_point(|p| p.worksheet_position < worksheet_position);
+            let end = parts.partition_point(|p| p.worksheet_position <= worksheet_position);
             let mut tables = Vec::new();
             tables
-                .try_reserve_exact(count)
+                .try_reserve_exact(end - first)
                 .map_err(|source| Error::Allocation {
                     resource: "source-backed XLSB selected worksheet tables",
                     source,
                 })?;
-            for table_part in self
-                .inner
-                .table_parts
-                .iter()
-                .filter(|part| part.worksheet_position == worksheet_position)
-            {
-                let _ = preflight_package(&self.inner.package)?;
-                let part = self.inner.package.part(&table_part.partname)?;
-                require_content_type(&part, XLSB_TABLE_CONTENT_TYPE)?;
-                let data = part.data()?;
-                let table = crate::package::table::parse_table_part(
-                    data.as_bytes(),
-                    self.inner.raw_limits,
-                )?;
-                postflight_package(&self.inner.package)?;
-                tables.push(table);
+            match &parts[first..end] {
+                [] => {},
+                [part] => tables.push(self.read_table(&part.partname)?),
+                _ => self.read_ordered_tables(&mut tables, end - first)?,
             }
             Ok(tables.into())
         })();

@@ -1,12 +1,13 @@
 //! Worksheet picture insertion and drawing property changes.
 
+use super::effects;
 use super::{
     Arg, Code, Commit, Data, ElementKind, Feature, FileFormat, Geometry, Kind, Operation, Parent,
     Path, Props, Result, SemanticLimits, ShapeKey, Xlsb, admit, appearance, authored, error,
     feature_path, features, flip_value, invalid, measure, native, xlsb,
 };
 use features::PictureKey;
-use xlsb::drawing::edit::{Change, PictureSpec, Placement};
+use xlsb::drawing::edit::{Change, Edit, PictureFormat, PictureSpec, Placement};
 
 /// A picture source: a base64 `data:` URI or a local file path.
 fn read_source(src: &str, staged: usize) -> Result<Vec<u8>> {
@@ -148,11 +149,194 @@ impl Geometry {
     }
 }
 
+// Effects are separate from both the appearance and the placement writers.
+// Stage them on the same edit so a later refusal discards the whole command.
+#[derive(Default)]
+pub(super) struct Format<'a> {
+    value: PictureFormat,
+    first: Option<&'a str>,
+    crop_key: Option<&'a str>,
+    replacing_fill: bool,
+}
+
+impl<'a> Format<'a> {
+    fn split(
+        picture: bool,
+        op: Operation,
+        props: &'a Props<'_>,
+        limits: Option<&SemanticLimits>,
+    ) -> Result<(Self, Option<Props<'a>>)> {
+        use crate::format::workbook::drawing::{PICTURE_KEYS, SHAPE_KEYS};
+        let mut format = Self::default();
+        let mut rest: Option<Props<'a>> = None;
+        let mut seen = 0_u64;
+        const { assert!(PICTURE_KEYS.len() <= 64 && SHAPE_KEYS.len() <= 64) };
+        let mut crop = false;
+        let mut side = false;
+        let mut fill = None;
+        for (i, (key, value)) in props.iter().enumerate() {
+            let wire = key.as_str();
+            let field = if picture {
+                let (slot, entry) = features::PICTURE_TABLE
+                    .resolve(wire)
+                    .map_err(|e| e.with_property_wire(wire))?;
+                let key = PICTURE_KEYS[slot];
+                if key.effect().is_some()
+                    || key.side().is_some()
+                    || matches!(
+                        key,
+                        PictureKey::Crop
+                            | PictureKey::Opacity
+                            | PictureKey::Decorative
+                            | PictureKey::Hyperlink
+                    )
+                {
+                    crop |= key == PictureKey::Crop;
+                    side |= key.side().is_some();
+                    if key.side().is_some() || key == PictureKey::Crop {
+                        format.crop_key = Some(wire);
+                    }
+                    if crop && side {
+                        return Err(error(
+                            Code::UnsupportedProperty,
+                            "use crop or individual edges separately",
+                        )
+                        .with_property_wire(wire));
+                    }
+                    Some((
+                        slot,
+                        entry.spec.name,
+                        Some(key),
+                        entry.prepare(op, value, |_, v| Ok(Arg::of(v)))?,
+                    ))
+                } else {
+                    None
+                }
+            } else {
+                let (slot, entry) = features::SHAPE_TABLE
+                    .resolve(wire)
+                    .map_err(|e| e.with_property_wire(wire))?;
+                match SHAPE_KEYS[slot] {
+                    ShapeKey::Fill => {
+                        fill = Some(wire);
+                        None
+                    },
+                    ShapeKey::Hyperlink => Some((
+                        slot,
+                        entry.spec.name,
+                        Some(PictureKey::Hyperlink),
+                        entry.prepare(op, value, |_, v| Ok(Arg::of(v)))?,
+                    )),
+                    ShapeKey::Shadow
+                    | ShapeKey::Glow
+                    | ShapeKey::Reflection
+                    | ShapeKey::SoftEdge
+                    | ShapeKey::GradientFill => Some((
+                        slot,
+                        entry.spec.name,
+                        None,
+                        entry.prepare(op, value, |_, v| Ok(Arg::of(v)))?,
+                    )),
+                    _ => None,
+                }
+            };
+            let Some((slot, name, picture_key, arg)) = field else {
+                if let Some(remaining) = &mut rest {
+                    remaining.push(key.reborrow(), value.reborrow());
+                }
+                continue;
+            };
+            if seen & (1 << slot) != 0 {
+                return Err(
+                    error(Code::UnsupportedProperty, "duplicate drawing property")
+                        .with_property_wire(wire),
+                );
+            }
+            seen |= 1 << slot;
+            if rest.is_none() {
+                if let Some(limits) = limits {
+                    appearance::check_staged(props, 0, limits, FileFormat::Xlsb)?;
+                }
+                format.first = Some(wire);
+                let mut remaining = Props::with_capacity(props.len() - 1);
+                for (k, v) in props.iter().take(i) {
+                    remaining.push(k.reborrow(), v.reborrow());
+                }
+                rest = Some(remaining);
+            }
+            if let Some(k) = picture_key {
+                effects::picture_property(&mut format.value, k, name, arg.text(), FileFormat::Xlsb)
+            } else {
+                effects::set(&mut format.value, name, arg.text().as_deref())
+            }
+            .map_err(|e| e.with_property_wire(wire))?;
+        }
+        if let Some(fill) = fill
+            && format
+                .value
+                .effects
+                .as_ref()
+                .is_some_and(|fx| matches!(fx.gradient, Some(Some(_))))
+        {
+            return Err(
+                error(Code::UnsupportedProperty, "choose one shape fill").with_property_wire(fill)
+            );
+        }
+        Ok((format, rest))
+    }
+
+    pub(super) fn apply(
+        &self,
+        edit: &mut Edit,
+        sheet: usize,
+        kind: ElementKind,
+        index: usize,
+    ) -> Result<()> {
+        let Some(fallback) = self.first.or(self.replacing_fill.then_some("fill")) else {
+            return Ok(());
+        };
+        edit.format_object(sheet, kind, index, &self.value)
+            .map_err(|err| {
+                if let xlsb::package::PackageError::Refused(reason) = &err {
+                    let key = match effects::refusal_key(reason.operation(), &self.value) {
+                        Some("gradientFill") if self.replacing_fill => "fill",
+                        Some(key) => key,
+                        None => self.crop_key.unwrap_or(fallback),
+                    };
+                    return error(Code::UnsupportedProperty, reason.reason())
+                        .with_property_wire(key);
+                }
+                authored(err).with_property_wire(self.crop_key.unwrap_or(fallback))
+            })?;
+        Ok(())
+    }
+}
+
 impl Xlsb {
-    pub(super) fn add_picture(
+    pub(super) fn add_drawing(
+        &self,
+        kind: Kind,
+        parent: &Parent,
+        props: &Props<'_>,
+        max_snapshot_bytes: usize,
+    ) -> Result<(Commit, Path<'static>)> {
+        let picture = kind == Kind::Picture;
+        let unique = effects::coalesce(props, picture)?;
+        let props = unique.as_ref().unwrap_or(props);
+        let (format, rest) = Format::split(picture, Operation::Add, props, None)?;
+        let props = rest.as_ref().unwrap_or(props);
+        if picture {
+            self.add_picture(parent, props, &format, max_snapshot_bytes)
+        } else {
+            self.add_shape(parent, props, &format, max_snapshot_bytes)
+        }
+    }
+
+    fn add_picture(
         &self,
         parent: &Parent,
         props: &Props<'_>,
+        format: &Format<'_>,
         max_snapshot_bytes: usize,
     ) -> Result<(Commit, Path<'static>)> {
         let mut src = None;
@@ -179,11 +363,7 @@ impl Xlsb {
                 PictureKey::Anchor | PictureKey::AnchorMode => {
                     geometry.picture_anchor(key, arg.text().unwrap_or_default())?
                 },
-                PictureKey::Decorative
-                | PictureKey::Hyperlink
-                | PictureKey::ContentType
-                | PictureKey::FileSize
-                | PictureKey::Pending => {},
+                _ => return Err(invalid(name_key, "unexpected picture property")),
             }
         }
         let src = src.ok_or_else(|| {
@@ -216,6 +396,7 @@ impl Xlsb {
             .edit_drawings_with_options(feature_edit_options!(drawing, max_snapshot_bytes))
             .map_err(native)?;
         let index = edit.add_picture(parent.sheet, &spec).map_err(authored)?;
+        format.apply(&mut edit, parent.sheet, ElementKind::Picture, index)?;
         let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "picture", Some(index))))
     }
@@ -238,6 +419,20 @@ impl Xlsb {
         let mut geometry = Geometry::default();
         let mut flips = [None; 2];
         let picture = feature.kind == Kind::Picture;
+        let unique = effects::coalesce(props, picture)?;
+        let props = unique.as_ref().unwrap_or(props);
+        let unchanged = element
+            .hyperlink
+            .as_deref()
+            .and_then(|link| effects::without_unchanged_link(props, link));
+        let props = unchanged.as_ref().unwrap_or(props);
+        let (mut format, rest) = Format::split(picture, Operation::Set, props, Some(limits))?;
+        let props = rest.as_ref().unwrap_or(props);
+        let kind = if picture {
+            ElementKind::Picture
+        } else {
+            ElementKind::Shape
+        };
         let style = if picture {
             appearance::take(
                 props,
@@ -253,7 +448,14 @@ impl Xlsb {
                 false,
                 FileFormat::Xlsb,
                 limits,
-            )?
+            )
+            .map_err(|e| {
+                if element.has_gradient() {
+                    effects::fill_refusal(e, props)
+                } else {
+                    e
+                }
+            })?
         };
         if let Some(style) = style {
             let id = element.id.ok_or_else(|| {
@@ -269,6 +471,11 @@ impl Xlsb {
                     limits.max_snapshot_bytes()
                 ))
                 .map_err(native)?;
+            if style.fill.is_some() && element.has_gradient() {
+                format.value.effects.get_or_insert_default().gradient = Some(None);
+                format.replacing_fill = true;
+            }
+            format.apply(&mut edit, sheet, kind, feature.index as usize)?;
             edit.set_appearance(sheet, id, &style).map_err(authored)?;
             return publish!(self, edit, limits);
         }
@@ -348,8 +555,7 @@ impl Xlsb {
             change.placement = Some(geometry.placement(element.placement, [0, 0, 5, 5])?);
         }
         if picture {
-            // Compare with the projected values before touching the anchor. In
-            // particular, cell coordinates do not expose the marker offsets.
+            // Compare with the projected values before touching the anchor.
             if change.name == element.name {
                 change.name = None;
             }
@@ -361,38 +567,15 @@ impl Xlsb {
             }
             change.flip_h = change.flip_h.filter(|&v| v != element.flip_h);
             change.flip_v = change.flip_v.filter(|&v| v != element.flip_v);
-            match (&mut change.placement, element.placement) {
-                (
-                    Some(Placement::OneCell { from, .. }),
-                    Some(Placement::OneCell { from: old, .. }),
-                ) => {
-                    from.col_offset = old.col_offset;
-                    from.row_offset = old.row_offset;
-                },
-                (
-                    Some(Placement::TwoCell { from, to }),
-                    Some(Placement::TwoCell { from: a, to: b }),
-                ) => {
-                    from.col_offset = a.col_offset;
-                    from.row_offset = a.row_offset;
-                    to.col_offset = b.col_offset;
-                    to.row_offset = b.row_offset;
-                },
-                _ => {},
-            }
             if change.placement == element.placement {
                 change.placement = None;
             }
         }
-        let kind = if picture {
-            ElementKind::Picture
-        } else {
-            ElementKind::Shape
-        };
         let editor = self.editor_for_write()?;
         let mut edit = editor
             .edit_drawings_with_options(feature_edit_options!(drawing, limits.max_snapshot_bytes()))
             .map_err(native)?;
+        format.apply(&mut edit, sheet, kind, feature.index as usize)?;
         if let Some((bytes, content_type, extension)) = image {
             let id = element
                 .id

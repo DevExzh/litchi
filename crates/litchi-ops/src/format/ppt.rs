@@ -37,17 +37,17 @@ mod animation;
 mod chart;
 mod children;
 mod elements;
-mod layout;
+pub(crate) mod layout;
 mod legacy;
 mod metadata;
 mod nav;
-mod node;
+pub(crate) mod node;
 mod spec;
-mod styles;
+pub(crate) mod styles;
 mod views;
 pub(crate) mod write;
 
-pub(crate) use children::Children;
+pub(crate) use children::{Children, is_connector};
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
@@ -59,6 +59,8 @@ use spec::{
 };
 pub(crate) use spec::{SPEC, legacy_props};
 
+pub(crate) static CONNECTOR_ALIASES: &[crate::registry::PropAlias] =
+    &spec::CONNECTOR_FRAME.prop_aliases();
 pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
     &spec::PICTURE_WRITE_TABLE.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
@@ -106,6 +108,8 @@ pub(crate) const ADDABLE: &[&str] = &[
 
 /// PPT elements the unified `remove` verb deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "connector",
+    "shape",
     "slide",
     "comment",
     "hyperlink",
@@ -224,11 +228,11 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         subject: Subject::OperationWire {
             verb: "add",
             element: "slide",
-            context: "blank-layout",
+            context: "layout-placeholders",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "Add a blank slide, then set layout or layoutType",
-        reason: "New slides start blank. To duplicate a self-contained slide, supply its one-based number in duplicateFrom alone. Speaker notes, pictures, animations, comments and external object dependencies prevent duplication.",
+        follow_up: "Use a binary layout name, type or number with matching master placeholders",
+        reason: "Title and text default to Title and Content. A slide without content defaults to Blank. Use duplicateFrom alone to copy a self-contained slide.",
     },
     GapSpec {
         subject: Subject::OperationWire {

@@ -43,7 +43,8 @@ impl Docx {
             (NewKind::Paragraph, Kind::Body | Kind::Cell | Kind::Sdt) => {
                 let container = container_path(parent)?;
                 let anchor = block_anchor(self, parent, &container, placement, None)?;
-                let (paragraph, list) = new_paragraph_with_list(node.props())?;
+                let (paragraph, list) =
+                    new_paragraph_with_list(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
                 // A new list definition is a new part.
                 let editor = if list.is_some() {
@@ -293,7 +294,7 @@ impl Docx {
                     },
                 };
                 let ordinal = at.unwrap_or(locations.len()).min(locations.len());
-                let run = new_run(node.props())?;
+                let run = new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;
                 edit.insert_run_at(&owner, direct, &run)?;
@@ -1065,6 +1066,7 @@ impl Docx {
             return Ok(Err(editor));
         }
         let mut change = CommentChange::new();
+        let mut text = None;
         for (key, value) in props.iter() {
             let (_, entry) = super::spec::COMMENT_REGISTRY
                 .resolve(key.as_str())
@@ -1089,7 +1091,10 @@ impl Docx {
                         Setter::CommentAuthor => current.with_author(value),
                         Setter::CommentInitials => current.with_initials(value),
                         Setter::CommentDate => current.with_date(value),
-                        Setter::CommentText => current.with_text(value),
+                        Setter::CommentText => {
+                            text = Some(value);
+                            current
+                        },
                         _ => {
                             return Err(Error::new(
                                 Code::UnsupportedProperty,
@@ -1110,6 +1115,13 @@ impl Docx {
             let Value::Comment(comment) = &node.value else {
                 return Err(refusal("the comment node holds no comment"));
             };
+            // New text replaces the runs and symbols of a comment, so a
+            // comment that shows it already keeps them.
+            if let Some(new) = &text
+                && *new != super::props::comment_text(comment)?
+            {
+                change = change.with_text(new.as_str());
+            }
             ids.push(comment.id());
         }
         ids.sort_unstable();

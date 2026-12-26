@@ -129,7 +129,7 @@ fn shape_effect_edits_preserve_siblings_and_direct_colors() {
     }
 }
 
-fn painted_shape(paint: &str) -> File {
+pub(super) fn painted_shape(paint: &str) -> File {
     use litchi_core::FileFormat;
     let file = litchi_ops::create(FileFormat::Pptx)
         .unwrap()
@@ -197,7 +197,7 @@ fn shape_warnings_skip_only_the_refused_key() {
     }
 }
 
-fn replay_paint(source: &File, lossy: bool) -> File {
+pub(super) fn replay_paint(source: &File, lossy: bool) -> File {
     let dump = source.dump().unwrap();
     let count = dump
         .warnings()

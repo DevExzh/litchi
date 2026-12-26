@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::mem::size_of;
 use std::path::Path as FilePath;
 
-use caseless::Caseless as _;
+use crate::path::vocabulary::caseless_key;
 use litchi_core::selector::{CellRange, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsb::cell_values::Format as NativeFormat;
@@ -25,8 +25,8 @@ use litchi_xlsb::cell_values::{
     Scalar as NativeScalar, TransferLimits, structure::Patch as NativeStructurePatch,
 };
 use litchi_xlsb::sheet::{Rect, Selector as NativeSelector, State as SheetState};
-use unicode_normalization::UnicodeNormalization;
 
+use super::feature_write::table::headers::Headers;
 use super::node::{Item, Node};
 use super::spec::{Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::{Nav, Xlsb, XlsbEditor, XlsbOwner};
@@ -151,6 +151,10 @@ pub(crate) struct Commit {
 
 impl Commit {
     /// Consume the result for the format-neutral one-shot setter.
+    pub(super) const fn file(&self) -> &Xlsb {
+        &self.after
+    }
+
     pub(crate) fn into_file(self) -> Xlsb {
         self.after
     }
@@ -177,6 +181,14 @@ impl Commit {
             operations,
             snapshot_bytes,
         }
+    }
+
+    /// Report what the command had to drop.
+    pub(super) fn with_warning(mut self, warning: Option<&'static str>) -> Self {
+        if let Patch::Feature(images) = &mut self.patch {
+            images.set_warning(warning);
+        }
+        self
     }
 
     /// The retained native proof.
@@ -534,8 +546,26 @@ pub(crate) fn add_with_limits<'p, 'n>(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+    if parent.element() == Kind::Sheet
+        && (node.kind_name().eq_ignore_ascii_case("table")
+            || node.kind_name().eq_ignore_ascii_case("listobject"))
+    {
+        if !matches!(node.placement(), None | Some(Placement::End)) {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "tables are appended to a worksheet",
+            ));
+        }
+        return file.write_table(parent.sheet_position(), None, node.props(), limits);
+    }
     if node.kind_name().eq_ignore_ascii_case("cell") {
         return add_cell(&parent, &node, limits);
+    }
+    if crate::format::chart::series_kind(node.kind_name()) {
+        return file.add_series(&parent, &node, limits);
+    }
+    if node.kind_name().eq_ignore_ascii_case("chart") {
+        return file.add_chart(&parent, &node, limits);
     }
     if matches!(parent.element(), Kind::Sheet | Kind::Cell | Kind::Range)
         && let Some((kind, implied)) =
@@ -773,6 +803,9 @@ pub(crate) fn remove_with_limits(
     // prove a real identity patch for signed no-op removals (for example an
     // unstored cell or an identity sheet selector).
     file.admit_edit_for_write()?;
+    if let Some(commit) = file.try_remove_chart(&target, limits)? {
+        return Ok(commit);
+    }
     if let Some(commit) = file.try_remove_feature(&target, limits)? {
         return Ok(commit);
     }
@@ -846,7 +879,17 @@ pub(crate) fn remove_with_limits(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        let mut headers = Headers::read(file, sheet)?;
         for target in targets {
+            if let Some(headers) = &mut headers {
+                headers.take(
+                    file,
+                    target.reference,
+                    Some(&mut NativeScalar::Blank),
+                    None,
+                    None,
+                )?;
+            }
             // The native owner treats an absent or virtual cell as an
             // idempotent no-op.  This is deliberately a cell-value removal;
             // it never shifts neighboring cells or edits row/column layout.
@@ -1341,6 +1384,8 @@ fn set_cells_with_limits(
     let editor = file.editor_for_write()?;
     let mut package = package_from_editor(editor);
     let mut patches = Vec::new();
+    let mut renamed = Vec::new();
+    let key = cell::value_key(props);
     patches
         .try_reserve(grouped.len())
         .map_err(|_| allocation("XLSB cell write patches"))?;
@@ -1365,8 +1410,26 @@ fn set_cells_with_limits(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        let mut headers = match key {
+            Some(_) => Headers::read(file, sheet)?,
+            None => None,
+        };
         for target in targets {
-            apply_cell_assignments(&mut edit, target.reference, &assignments)?;
+            if let Some(headers) = &mut headers
+                && headers.holds(target.reference)
+            {
+                let mut value = assignments.value.clone();
+                let code = assignments.format.number_format.as_deref();
+                headers.take(file, target.reference, value.as_mut(), code, key)?;
+                apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
+            } else {
+                let value = assignments.value.clone();
+                apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
+            }
+        }
+        if let Some(headers) = headers {
+            headers.check(key)?;
+            renamed.push(headers);
         }
         let native = edit.commit().map_err(native_error)?;
         let (next, patch) = native.into_parts();
@@ -1394,7 +1457,7 @@ fn set_cells_with_limits(
         )
         .with_format(FileFormat::Xlsb)
     })?;
-    let commit = Commit::from_cell_parts(
+    let mut commit = Commit::from_cell_parts(
         file,
         package,
         patches,
@@ -1403,6 +1466,10 @@ fn set_cells_with_limits(
         limits.max_snapshot_bytes(),
         authored_operations,
     )?;
+    for headers in renamed {
+        commit = headers.finish(file, commit, limits.max_snapshot_bytes())?;
+    }
+    commit.operations = authored_operations;
     Ok(Some(commit))
 }
 
@@ -1431,11 +1498,11 @@ fn identity_commit(file: &Xlsb, limits: &SemanticLimits) -> Result<Commit> {
 fn apply_cell_assignments(
     edit: &mut NativeCellEdit,
     reference: Reference,
+    value: Option<NativeScalar>,
     assignments: &CellAssignments,
 ) -> Result<()> {
-    if let Some(value) = assignments.value.as_ref() {
-        edit.set_scalar(reference, value.clone())
-            .map_err(native_error)?;
+    if let Some(value) = value {
+        edit.set_scalar(reference, value).map_err(native_error)?;
     }
     if let Some(formula) = assignments.formula.as_deref() {
         edit.set_formula_text(reference, formula)
@@ -1450,16 +1517,21 @@ fn apply_cell_assignments(
 
 /// Classify a leaf refusal of a caller-supplied value: invalid text is
 /// `invalid_value` on the property; other failures keep their class.
+#[cold]
 fn caller_value_error(error: litchi_xlsb::package::PackageError, property: &'static str) -> Error {
     match error {
         litchi_xlsb::package::PackageError::InvalidFormula(_)
-        | litchi_xlsb::package::PackageError::InvalidCellReference(_)
-        | litchi_xlsb::package::PackageError::InvalidFormat(_) => Error::new(
+        | litchi_xlsb::package::PackageError::InvalidCellReference(_) => Error::new(
             Code::InvalidValue,
             format!("the XLSB {property} value is not valid"),
         )
         .with_format(FileFormat::Xlsb)
         .with_property_wire(property),
+        litchi_xlsb::package::PackageError::InvalidFormat(reason) => {
+            Error::new(Code::InvalidValue, reason)
+                .with_format(FileFormat::Xlsb)
+                .with_property_wire(property)
+        },
         error => native_error(error).with_property_wire(property),
     }
 }
@@ -2063,10 +2135,6 @@ fn validate_sheet_name(file: &Xlsb, targets: &[usize], name: &str) -> Result<()>
     Ok(())
 }
 
-fn caseless_key(value: &str) -> String {
-    value.nfd().default_case_fold().nfd().collect()
-}
-
 fn check_limits(
     targets: usize,
     assignments: &SheetAssignments,
@@ -2099,14 +2167,17 @@ fn expanded_limit(observed: usize, maximum: usize) -> Error {
     transaction_limit(LimitKind::ExpandedTargets, observed, maximum)
 }
 
+#[cold]
 fn staged_limit(observed: usize, maximum: usize) -> Error {
     transaction_limit(LimitKind::StagedBytes, observed, maximum)
 }
 
+#[cold]
 pub(super) fn snapshot_limit(observed: usize, maximum: usize) -> Error {
     transaction_limit(LimitKind::SnapshotBytes, observed, maximum)
 }
 
+#[cold]
 fn transaction_limit(kind: LimitKind, observed: usize, maximum: usize) -> Error {
     Error::from(TransactionError::Limit {
         kind,
@@ -2131,6 +2202,7 @@ fn allocation(resource: &'static str) -> Error {
         .with_suggestion(resource)
 }
 
+#[cold]
 pub(super) fn native_error(error: litchi_xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
 }

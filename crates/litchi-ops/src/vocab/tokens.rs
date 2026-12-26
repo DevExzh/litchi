@@ -666,6 +666,8 @@ token_enum! {
         Bullet => "bullet",
         /// `ordered`
         Ordered => "ordered",
+        /// `none`
+        None => "none",
     }
 }
 token_enum! {
@@ -1456,12 +1458,6 @@ token_enum! {
         EvenPage => "evenPage",
         /// `oddPage`
         OddPage => "oddPage",
-        /// `text`
-        Text => "text",
-        /// `checkbox`
-        Checkbox => "checkbox",
-        /// `dropdown`
-        Dropdown => "dropdown",
         /// `page`
         Page => "page",
         /// `column`
@@ -1470,6 +1466,12 @@ token_enum! {
         TextWrapping => "textWrapping",
         /// `line`
         Line => "line",
+        /// `text`
+        Text => "text",
+        /// `checkbox`
+        Checkbox => "checkbox",
+        /// `dropdown`
+        Dropdown => "dropdown",
         /// `title`
         Title => "title",
         /// `tx`
@@ -1872,6 +1874,10 @@ pub mod equation {
     pub use super::Mode;
 }
 
+pub mod field {
+    pub use super::VertAlign;
+}
+
 pub mod footer {
     pub use super::Align;
     pub use super::Direction;
@@ -1914,6 +1920,7 @@ pub mod hyperlink {
 }
 
 pub mod level {
+    pub use super::Direction;
     pub use super::Justification;
     pub use super::NumFmt;
     pub use super::Suff;
@@ -1921,6 +1928,10 @@ pub mod level {
 
 pub mod modern_comment {
     pub use super::Status;
+}
+
+pub mod notes {
+    pub use super::Direction;
 }
 
 pub mod num {
@@ -1951,6 +1962,9 @@ pub mod perm_start {
 
 pub mod picture {
     pub use super::CompressionState;
+    pub use super::HeadEnd;
+    pub use super::LineCap;
+    pub use super::LineDash;
     pub use super::Type;
 }
 

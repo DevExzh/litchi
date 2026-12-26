@@ -319,12 +319,16 @@ impl<'n, 'f> View<'n, 'f> {
     }
 
     /// The `format` member: typed entries in the order of the kind's
-    /// property table, local (not effective) properties only.
+    /// property table. A direct PPTX get above depth zero includes inherited text.
     ///
     /// # Errors
     ///
     /// The leaf's error when parsing the node's property set fails.
     pub fn format(&self) -> Result<Format<'n>> {
+        #[cfg(feature = "pptx")]
+        if let Node::Pptx(node) = self.node {
+            return node.view_format(self.options.depth);
+        }
         Project::format(self.node)
     }
 
@@ -465,6 +469,15 @@ impl<'a> Source<'a> {
 )]
 impl<'a> Format<'a> {
     #[cfg(feature = "xlsx")]
+    pub(crate) fn take_xlsx_sort(&mut self) -> Option<Result<(litchi_sheet::Rect, String)>> {
+        if let Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) = &mut self.source {
+            settings.take_sort()
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
     pub(crate) fn active_xlsx_fit(&self) -> bool {
         matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.active_fit().is_some())
     }
@@ -518,7 +531,7 @@ impl<'a> Format<'a> {
     fn next_visible(&mut self, cache: &mut PropertyCache<'a>) -> Option<Prop<'a>> {
         while self.next < self.props.len() {
             #[cfg(feature = "odt")]
-            if matches!(self.next, 2 | 12 | 14 | 26 | 42 | 46)
+            if matches!(self.next, 2 | 3 | 6 | 12 | 14 | 26 | 42 | 46)
                 && let Source::Odt(source) = &mut self.source
             {
                 self.next = source.next_styled_property(self.next);

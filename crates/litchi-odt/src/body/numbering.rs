@@ -34,6 +34,15 @@ pub(super) fn group_id(id: &str) -> Option<u32> {
 }
 
 impl Wrapper {
+    pub(super) fn tag<'a>(&self, body: Body<'a>) -> &'a str {
+        &body.content[self.start as usize..self.open_end as usize]
+    }
+
+    /// Whether this item carries the identity that later items continue.
+    pub(super) fn is_first(&self, body: Body<'_>) -> bool {
+        self.group != 0 && self.tag(body).contains("xml:id")
+    }
+
     pub(super) fn nested(&self, node: Node<'_>) -> bool {
         node.body.content[self.open_end as usize..node.range().start].contains(":list>")
     }
@@ -195,17 +204,12 @@ impl<'a> Node<'a> {
 
     #[inline(never)]
     pub(super) fn group_name(self, w: &Wrapper) -> Option<std::borrow::Cow<'a, str>> {
-        let tag = &self.body.content[w.start as usize..w.open_end as usize];
-        xml::attribute(
-            tag,
-            self.body.prefixes(),
-            Ns::Text,
-            if w.group == 0 {
-                "list-id"
-            } else {
-                "continue-list"
-            },
-        )
+        let (ns, key) = match w.group {
+            0 => (Ns::Text, "list-id"),
+            _ if w.is_first(self.body) => (Ns::Xml, "id"),
+            _ => (Ns::Text, "continue-list"),
+        };
+        xml::attribute(w.tag(self.body), self.body.prefixes(), ns, key)
     }
 
     #[inline(never)]

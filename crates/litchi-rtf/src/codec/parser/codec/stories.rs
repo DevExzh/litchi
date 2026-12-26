@@ -567,6 +567,7 @@ impl<'a> Parser<'a> {
 
     /// Parse footnote or endnote content.
     pub(super) fn parse_note(&mut self, is_footnote: bool) -> crate::Result<()> {
+        self.text_provenance.cell_marks |= self.current_state().is_ok_and(|s| s.in_table);
         let mut is_footnote = is_footnote;
         // The note group's own state carries the enclosing table flag; the
         // state below it is the destination the reference stands in.

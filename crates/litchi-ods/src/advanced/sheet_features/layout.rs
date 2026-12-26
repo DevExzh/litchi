@@ -2,8 +2,8 @@
 
 pub(crate) mod bands;
 mod markup;
-use markup::compact;
-pub(in crate::advanced) mod shift;
+pub(in crate::advanced) use markup::compact;
+pub(crate) mod shift;
 pub use bands::Bands;
 
 use super::{
@@ -58,6 +58,9 @@ pub struct Layout {
     pub rtl: Option<bool>,
     /// Hide the sheet or line.
     pub hidden: Option<bool>,
+    /// Give a hidden row no style. Only Excel needs one, and it reads no flat
+    /// files, where a first automatic style cannot be added.
+    pub hidden_without_style: bool,
     /// Sheet protection flag.
     pub protected: Option<bool>,
     /// Zero-based print rectangles. An empty list removes the print area.
@@ -288,6 +291,10 @@ pub(crate) fn set(
     }
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
+    // Excel shows a hidden row that has no style, whatever the style says.
+    let hides_row = matches!(target, Target::Row(_))
+        && changes.hidden == Some(true)
+        && !changes.hidden_without_style;
     let mut edits = Vec::new();
     let mut retag = |mut tag: String| -> Result<String> {
         if changes.size_cm.is_some()
@@ -295,6 +302,7 @@ pub(crate) fn set(
             || changes.tab_color.is_some()
             || changes.rtl.is_some()
             || (target == Target::Sheet && changes.hidden.is_some())
+            || (hides_row && !tag.contains(" table:style-name="))
         {
             let (_, attrs, _) = super::tag_parts(&tag)?;
             let base = attrs
@@ -376,6 +384,7 @@ pub(crate) fn set(
             && changes.optimal.is_none()
             && changes.default_style.is_none()
             && attribute(&xml, span, b"table:visibility")?.as_deref() == Some("collapse")
+            && (!hides_row || attribute(&xml, span, b"table:style-name")?.is_some())
         {
             return Ok(source.to_vec());
         }

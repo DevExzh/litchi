@@ -281,6 +281,11 @@ impl<'f> Node<'f> {
                 .page(*page)
                 .map(|p| Cow::Owned(super::slide::text(p))),
             Item::Object(_, Kind::Shape) => self.object().map(|object| Cow::Owned(object.text())),
+            Item::Object(_, Kind::Connector) => self
+                .object()
+                .map(Object::text)
+                .filter(|s| !s.is_empty())
+                .map(Cow::Owned),
             Item::Object(_, Kind::Table) => self.object().and_then(Object::table).map(|table| {
                 let mut text = String::new();
                 for row in table.rows() {
@@ -572,6 +577,7 @@ enum PropValues<'a> {
         &'a Odp,
         std::cell::OnceCell<Option<litchi_odp::scene::parts::GraphicProperties<'a>>>,
     ),
+    Connector(&'a Object, &'a Odp, Box<super::connector::Properties<'a>>),
     Picture(&'a Object, &'a Odp, super::picture::Properties<'a>),
     /// A paragraph or run with the character properties its style chain
     /// resolves to.
@@ -637,6 +643,9 @@ impl<'a> Props<'a> {
                     kind: *kind,
                     file: node.file,
                 }),
+            Item::Object(_, Kind::Connector) => node.object().map_or(PropValues::None, |object| {
+                PropValues::Connector(object, node.file, Default::default())
+            }),
             Item::Object(_, Kind::Picture) => node.object().map_or(PropValues::None, |object| {
                 PropValues::Picture(object, node.file, Default::default())
             }),
@@ -824,6 +833,9 @@ impl<'a> Props<'a> {
                 if matches!(self.kind, Kind::Shape | Kind::Placeholder)
                     && index >= super::spec::SHAPE_BASE.len() =>
             {
+                if let Some(i) = index.checked_sub(super::spec::SHAPE_PROPS.len()) {
+                    return super::placement::read(file, object, None, i);
+                }
                 let attr = super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0;
                 if attr == litchi_odf_common::drawing::GraphicAttribute::WritingMode {
                     let vertical = file.scene().ok()?.vertical_text(
@@ -842,47 +854,14 @@ impl<'a> Props<'a> {
                         object,
                     )
                 });
-                super::graphic::read(style.as_ref()?, attr)
+                super::graphic::outline::read(file, style.as_ref()?, attr)
             },
-            PropValues::Object(object, _, file, _)
-                if self.kind == Kind::Connector && index >= super::spec::GROUP_PROPS.len() =>
-            {
-                let (local, spec) = super::spec::ENDPOINTS[index - super::spec::GROUP_PROPS.len()];
-                let scene = file.scene().ok()?;
-                let xml = file.content_xml().ok()?;
-                let get = |attr| scene.connector_attribute(xml, object, attr);
-                let value = get(local);
-                // ODF 1.3 Part 3 §§19.187, 19.229.2. Rectangular glue points
-                // run clockwise from the top. PPTX counts left before right.
-                if local == "type" {
-                    let shape = match value.as_deref() {
-                        Some("line") => "straight",
-                        Some("curve") => "curve",
-                        None if object.kind() == ObjectKind::Line => "straight",
-                        Some("standard" | "lines") | None => "elbow",
-                        _ => return None,
-                    };
-                    return text(Some(shape));
+            PropValues::Connector(object, file, props) => {
+                if index < super::spec::GROUP_PROPS.len() {
+                    object_value(object, key)
+                } else {
+                    props.get(file, object, index - super::spec::GROUP_PROPS.len())
                 }
-                if matches!(spec.ty, crate::value::ValueType::Int) {
-                    let idx = match value {
-                        Some(value) => value.parse::<u32>().ok()?,
-                        None => {
-                            get(if local == "start-glue-point" {
-                                "start-shape"
-                            } else {
-                                "end-shape"
-                            })?;
-                            0
-                        },
-                    };
-                    return Some(Value::Int(i64::from(match idx {
-                        1 => 3,
-                        3 => 1,
-                        other => other,
-                    })));
-                }
-                owned(value)
             },
             PropValues::Object(object, _, file, _)
                 if self.kind == Kind::Table && index >= super::spec::TABLE_BASE.len() =>
@@ -1109,8 +1088,8 @@ fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a>> {
         "placeholderType" => text(object.class()),
         "isTitle" => Some(Value::Bool(object.class() == Some("title"))),
         "source" => text(object.href()),
-        "x" => length(object.translation().map(|xy| xy[0]).or_else(|| object.x())),
-        "y" => length(object.translation().map(|xy| xy[1]).or_else(|| object.y())),
+        "x" => position(object, 0),
+        "y" => position(object, 1),
         "width" => length(object.width()),
         "height" => length(object.height()),
         "zorder" => object
@@ -1125,6 +1104,18 @@ fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a>> {
         "cols" => object.table().map(|table| count(table.columns())),
         _ => None,
     }
+}
+
+fn position(object: &Object, axis: usize) -> Option<Value<'static>> {
+    if let Some(corner) = super::placement::turned_position(object) {
+        return Some(Value::Length(corner[axis]));
+    }
+    length(
+        object
+            .translation()
+            .map(|xy| xy[axis])
+            .or_else(|| [object.x(), object.y()][axis]),
+    )
 }
 
 /// The ODF drawing element name of a shape.

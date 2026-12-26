@@ -18,8 +18,7 @@ use std::collections::BTreeMap;
 use litchi_core::FileFormat;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_ods::advanced::sheet_features::{
-    self as sf, DrawingChange, DrawingKind, DrawingSpec, FormatStyle, Rect, ValidationSpec,
-    address, to_odff,
+    self as sf, DrawingChange, DrawingKind, DrawingSpec, FormatStyle, Rect, ValidationSpec, address,
 };
 use litchi_ods::document::{Collision, Resource};
 use litchi_ods::model::conditional_format::{self as cf, EntryType};
@@ -33,6 +32,7 @@ use super::features::{
 };
 use super::node::{Item, Node};
 use super::spec::Kind;
+use super::write::formula::rule::stored;
 use super::write::{Commit, finish, leaf, odf_leaf, stage_cells};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
@@ -47,6 +47,8 @@ fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, message.into()).with_format(FileFormat::Ods)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn invalid(key: &'static str, message: impl Into<String>) -> Error {
     error(Code::InvalidValue, message).with_property_wire(key)
 }
@@ -187,7 +189,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     Ok(admitted)
 }
 
-fn feature_path(sheet: u32, step: &str, index: Option<usize>) -> Path<'static> {
+pub(super) fn feature_path(sheet: u32, step: &str, index: Option<usize>) -> Path<'static> {
     let mut last = Step::new(step.to_owned());
     if let Some(index) = index {
         last = last.with(Predicate::Index(litchi_core::Position::new(index)));
@@ -286,6 +288,7 @@ pub(super) fn add(
     }
     let props = node.props();
     match kind {
+        Kind::Chart => super::charts::publish::add(file, parent, node, limits),
         Kind::Hyperlink => add_hyperlink(file, parent, props, limits),
         Kind::Picture => add_drawing(file, parent, true, props, limits),
         Kind::Shape => add_drawing(file, parent, false, props, limits),
@@ -336,7 +339,7 @@ pub(super) fn try_set(
     };
     let sheet = node.sheet_position();
     Ok(Some(match feature.kind {
-        Kind::Chart | Kind::Axis => super::charts::set(file, feature, props, limits)?,
+        Kind::Chart | Kind::Axis => super::charts::set(file, sheet, feature, props, limits)?,
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
         Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)?,
         Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
@@ -362,12 +365,7 @@ pub(super) fn try_remove(
     let name = sheet_name(file, sheet)?;
     let index = feature.index as usize;
     Ok(Some(match &feature.data {
-        Data::Chart(..) => {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "embedded charts cannot be removed",
-            ));
-        },
+        Data::Chart(..) => super::charts::publish::remove(file, sheet, feature, limits)?,
         Data::Hyperlink(link) => {
             let mut cell = existing_cell(file, sheet, link.row, link.column)?;
             cell.remove_hyperlink(link.slot)
@@ -1211,7 +1209,7 @@ fn cf_threshold(key: &'static str, value: Option<&str>, fallback: EntryType) -> 
         (EntryType::Number, value)
     };
     if kind == EntryType::Formula {
-        return Ok((kind, to_odff(text.trim())));
+        return Ok((kind, stored(text.trim())));
     }
     if text.trim().parse::<f64>().is_err() {
         return Err(invalid(key, "the threshold is not a number"));
@@ -1636,23 +1634,16 @@ impl CfState {
     /// The leaf format over `ranges` of `sheet`.
     fn format(&self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
         let addresses: Vec<String> = ranges.iter().map(|rect| address(sheet, *rect)).collect();
-        let base = ranges
-            .first()
-            .map(|rect| address(sheet, (rect.0, rect.1, rect.0, rect.1)));
-        let first = ranges.first().map_or_else(
-            || "A1".to_owned(),
-            |rect| {
-                crate::format::workbook::Label::cell(rect.1, rect.0)
-                    .as_str()
-                    .to_owned()
-            },
-        );
+        let cells = || ranges.iter().map(|rect| (rect.0, rect.1));
+        let base = litchi_sheet::formula::rule_origin(cells())
+            .map(|(row, column)| address(sheet, (row, column, row, column)));
+        let first = crate::format::workbook::rule_cell::rule_cell(&mut cells());
         let odff = |key: &'static str, value: &str| -> Result<String> {
             let value = value.trim();
             if value.is_empty() {
                 return Err(invalid(key, "the value cannot be empty"));
             }
-            Ok(to_odff(value.strip_prefix('=').unwrap_or(value)))
+            Ok(stored(value.strip_prefix('=').unwrap_or(value)))
         };
         let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
         let condition = |text: String| -> cf::Rule {
@@ -1705,11 +1696,11 @@ impl CfState {
             },
             CfKind::ContainsBlanks => condition(format!(
                 "formula-is({})",
-                to_odff(&format!("LEN(TRIM({first}))=0"))
+                stored(&format!("LEN(TRIM({first}))=0"))
             )),
             CfKind::NotContainsBlanks => condition(format!(
                 "formula-is({})",
-                to_odff(&format!("LEN(TRIM({first}))>0"))
+                stored(&format!("LEN(TRIM({first}))>0"))
             )),
             CfKind::ContainsErrors => condition("is-error".to_owned()),
             CfKind::NotContainsErrors => condition("is-no-error".to_owned()),
@@ -1840,19 +1831,28 @@ fn set_cf(
         }
         merge_style(&mut style, &request.style);
     }
-    let ranges = match &request.ranges {
-        Some(ranges) => ranges.clone(),
-        None => current
-            .format
-            .target_range_addresses
-            .iter()
-            .filter_map(|range| sf::parse_address(range).map(|(_, rect)| rect))
-            .collect(),
-    };
+    let held = features::rectangles(&current.format.target_range_addresses);
+    let ranges = request.ranges.as_ref().unwrap_or(&held);
     let name = sheet_name(file, sheet)?;
-    let format = state.format(&name, &ranges)?;
+    let mut format = state.format(&name, ranges)?;
+    // A rule the request leaves alone keeps its spelling and its base cell.
+    let markup = |format: &cf::Format| {
+        let mut markup = String::new();
+        cf::write_conditional_formats(&mut markup, std::slice::from_ref(format)).ok()?;
+        Some(markup)
+    };
+    let kept = *ranges == held
+        && CfState::of(current)
+            .and_then(|before| markup(&before.format(&name, ranges).ok()?))
+            .is_some_and(|before| markup(&format) == Some(before));
+    if kept {
+        format = current.format.clone();
+    }
     let index = feature.index as usize;
     publish(file, limits, |edit| {
+        if kept && style == current.style {
+            return Ok(());
+        }
         edit.set_sheet_format(&name, index, &format, &style)
             .map_err(native)
     })
@@ -2005,7 +2005,7 @@ impl DvState {
                 .as_deref()
                 .ok_or_else(|| missing(key, "a typed validation needs formula1"))?
                 .trim();
-            Ok(to_odff(value.strip_prefix('=').unwrap_or(value)))
+            Ok(stored(value.strip_prefix('=').unwrap_or(value)))
         };
         let comparison = |subject: &str| -> Result<String> {
             let (_, spelling) = VALIDATION_OPERATORS[self.operator];
@@ -2027,7 +2027,7 @@ impl DvState {
                     .ok_or_else(|| missing("formula1", "a list validation needs formula1"))?
                     .trim();
                 if let Some(formula) = value.strip_prefix('=') {
-                    format!("of:cell-content-is-in-list({})", to_odff(formula))
+                    format!("of:cell-content-is-in-list({})", stored(formula))
                 } else {
                     let literal = value
                         .strip_prefix('"')
@@ -2036,7 +2036,7 @@ impl DvState {
                     let reference = parse_rect(literal.trim_start_matches('$')).is_some()
                         || literal.contains('!');
                     if reference && !value.starts_with('"') && !literal.contains(',') {
-                        format!("of:cell-content-is-in-list({})", to_odff(literal))
+                        format!("of:cell-content-is-in-list({})", stored(literal))
                     } else {
                         let items: Vec<String> = literal
                             .split(',')
@@ -2165,6 +2165,7 @@ fn set_validation(
         ));
     };
     let mut state = DvState::of(current);
+    let held = state.leaf().ok();
     state.apply(props, Operation::Set)?;
     let index = feature.index as usize;
     let existing = features::list(file, sheet, Kind::DataValidation)?;
@@ -2181,9 +2182,17 @@ fn set_validation(
         )
         .with_property_wire("ref"));
     }
-    let spec = state.leaf()?;
+    let mut spec = state.leaf()?;
+    let same = held.as_ref() == Some(&spec);
+    if held.is_some_and(|held| held.condition == spec.condition) {
+        // It keeps its spelling.
+        spec.condition.clone_from(&current.condition);
+    }
     let name = sheet_name(file, sheet)?;
     publish(file, limits, |edit| {
+        if same {
+            return Ok(());
+        }
         edit.set_sheet_validation(&name, index, &spec)
             .map_err(native)
     })

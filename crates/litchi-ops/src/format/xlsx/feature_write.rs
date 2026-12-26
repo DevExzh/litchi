@@ -86,7 +86,6 @@ native_feature_commit!(xlsx::page_breaks::edit::Commit);
 
 mod chart_anchor;
 pub(crate) mod data_bars;
-pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod drawing;
 pub(crate) use drawing::{batch_drawing_keys, drawing_batch};
 mod equations;
@@ -331,6 +330,9 @@ impl Xlsx {
                 Some(node.props()),
                 limits,
             ),
+            Kind::PivotTable if parent.reference.is_none() => {
+                self.add_pivot(parent.sheet, node.props(), limits)
+            },
             Kind::Comment => self.add_comment(&parent, node.props(), limits),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), limits),
             Kind::Picture => self
@@ -485,16 +487,32 @@ impl Xlsx {
             })?;
         }
         let commit = edit.commit()?;
-        let changed = commit.diagnostics().changed();
-        let size = commit.patch().retained_bytes();
-        self.publish_with_limit(
-            base,
-            commit.into_package(),
-            changed,
-            size,
-            limits.max_snapshot_bytes(),
-        )
-        .map(Some)
+        let mut changed = commit.diagnostics().changed();
+        let mut size = commit.patch().retained_bytes();
+        let mut target = commit.into_package();
+        let header = before.header_row_count.unwrap_or(1) != 0;
+        let away = change
+            .reference
+            .is_some_and(|r| before.range().is_ok_and(|old| old.start() != r.start()));
+        if change.header.unwrap_or(header) && (away || !header) {
+            let field = if away { "ref" } else { "headerRow" };
+            let key = props
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .find(|key| super::tables::canonical(key).eq_ignore_ascii_case(field));
+            if let Some((package, retained)) = super::tables::headings::follow(
+                &target,
+                (node.sheet_position(), table.index),
+                !away,
+                key.unwrap_or(field),
+                limits,
+            )? {
+                (target, changed) = (package, true);
+                size = size.saturating_add(retained);
+            }
+        }
+        self.publish_with_limit(base, target, changed, size, limits.max_snapshot_bytes())
+            .map(Some)
     }
 
     /// A `set` on a feature path; `None` for other targets.
@@ -632,7 +650,13 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
-            Data::Sparkline(..) | Data::Pivot(_) | Data::Object(_) | Data::Detected(_) => {
+            Data::Pivot(_) => {
+                let maximum = limits.max_snapshot_bytes();
+                return self
+                    .remove_pivot(source, sheet, feature.index as usize, maximum)
+                    .map(Some);
+            },
+            Data::Sparkline(..) | Data::Object(_) | Data::Detected(_) => {
                 return Ok(None);
             },
             Data::Break(_) => {
@@ -1015,29 +1039,8 @@ fn commit_file(commit: &Commit) -> &Xlsx {
 // ---------------------------------------------------------------------------
 // Hyperlinks
 
-/// Unsafe link schemes OfficeCLI refuses.
-fn check_url(key: &'static str, url: &str) -> Result<()> {
-    let lower = url.trim().to_ascii_lowercase();
-    if ["javascript:", "vbscript:", "data:", "file:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
-        return Err(invalid(key, "the link scheme is not allowed"));
-    }
-    Ok(())
-}
-
-/// A link value as (location, external target): `#Sheet!A1` and `Sheet!A1`
-/// are internal, anything else an external target.
 fn link_target(key: &'static str, value: &str) -> Result<(Option<String>, Option<String>)> {
-    if let Some(location) = value.strip_prefix('#') {
-        return Ok((Some(location.to_owned()), None));
-    }
-    if !value.contains("://") && !value.contains(':') && value.contains('!') {
-        return Ok((Some(value.to_owned()), None));
-    }
-    check_url(key, value)?;
-    Ok((None, Some(value.to_owned())))
+    crate::format::workbook::links::target(key, value, FileFormat::Xlsx)
 }
 
 /// The hyperlink properties of one cell `set` (`link`, `tooltip`,
@@ -1447,24 +1450,11 @@ impl Geometry {
     /// The placement, from `current` (a set) or defaults (an add).
     fn placement(&self, current: Option<Placement>, defaults: [u32; 4]) -> Result<Placement> {
         if let Some(anchor) = &self.anchor {
-            let anchor = anchor.trim().replace('$', "");
-            let rect = match xlsx::Rect::from_a1(&anchor) {
-                Ok(rect) => rect,
-                Err(_) => {
-                    // A single cell spans four columns and two rows.
-                    let cell = litchi_core::selector::CellRef::parse(&anchor)
-                        .ok_or_else(|| invalid("anchor", "the anchor is not an A1 range"))?;
-                    return Ok(Placement::TwoCell {
-                        from: Marker::cell(cell.column(), cell.row()),
-                        to: Marker::cell(cell.column() + 4, cell.row() + 2),
-                    });
-                },
-            };
-            let start = rect.start();
-            let (end_row, end_column) = rect.end();
+            let [x, y, width, height] = crate::format::workbook::chart::anchor_range(anchor)
+                .ok_or_else(|| invalid("anchor", "the anchor is not an A1 range"))?;
             return Ok(Placement::TwoCell {
-                from: Marker::cell(start.column().get(), start.row().get()),
-                to: Marker::cell(end_column, end_row),
+                from: Marker::cell(x, y),
+                to: Marker::cell(x + width, y + height),
             });
         }
         let (mut x, mut y, mut width, mut height) = match current {
@@ -1495,6 +1485,10 @@ impl Geometry {
         };
         x = self.x.unwrap_or(x);
         y = self.y.unwrap_or(y);
+        let (old_width, old_height) = match current {
+            Some(Placement::TwoCell { .. }) => (width, height),
+            _ => (Measure::Cells(1), Measure::Cells(1)),
+        };
         width = self.width.unwrap_or(width);
         height = self.height.unwrap_or(height);
         let mode = self
@@ -1511,7 +1505,7 @@ impl Geometry {
                 .iter()
                 .all(|measure| matches!(measure, Measure::Cells(_)))
         };
-        match mode.as_deref() {
+        let placement = match mode.as_deref() {
             Some("absolute") => Ok(Placement::Absolute {
                 x: emu(x, COLUMN_EMU),
                 y: emu(y, ROW_EMU),
@@ -1534,7 +1528,9 @@ impl Geometry {
                     Measure::Emu(_) => 0,
                 };
                 let (col, row) = (cells(x), cells(y));
-                if cells(width) == 0 || cells(height) == 0 {
+                // An object inside one column or row reports a size of zero.
+                let empty = |size, old| cells(size) == 0 && cells(old) != 0;
+                if empty(width, old_width) || empty(height, old_height) {
                     return Err(invalid("width", "a size must be positive"));
                 }
                 Ok(Placement::TwoCell {
@@ -1559,7 +1555,8 @@ impl Geometry {
                 "anchorMode",
                 "anchorMode is oneCell, twoCell or absolute",
             )),
-        }
+        }?;
+        Ok(placement.with_offsets_of(current))
     }
 }
 
@@ -1742,10 +1739,9 @@ fn cf_ranges(key: &'static str, value: &str) -> Result<Vec<CfRange>> {
     Ok(ranges)
 }
 
-/// The top-left cell of the first range, the anchor of generated formulas.
+/// The cell generated formulas name.
 fn first_cell(ranges: &[CfRange]) -> String {
-    let range = ranges.first().map_or("A1", CfRange::as_str);
-    range.split(':').next().unwrap_or("A1").to_owned()
+    crate::format::workbook::rule_cell::rule_cell_of(&mut ranges.iter().map(CfRange::as_str))
 }
 
 fn quoted(text: &str) -> String {

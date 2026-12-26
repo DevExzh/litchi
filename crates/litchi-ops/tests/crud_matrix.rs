@@ -481,7 +481,133 @@ const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB
 const MP4: &str = "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t";
 const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
 
+// Both elements create their enclosing frame when added to a paragraph.
+const WRITER_PICTURE: Recipe = Recipe {
+    format: "odt",
+    element: "picture",
+    fixture: "unified-ops/acceptance-fixtures/parts.odt",
+    parent: "/body/p[1]",
+    props: &[("src", PNG)],
+    start: false,
+};
+const WRITER_BOX: Recipe = Recipe {
+    element: "textbox",
+    props: &[("text", "Frame")],
+    ..WRITER_PICTURE
+};
+
 const RECIPES: &[Recipe] = &[
+    Recipe {
+        format: "odt",
+        element: "header",
+        fixture: "create()",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "odt",
+        element: "footer",
+        fixture: "create()",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "oth",
+        element: "header",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "oth",
+        element: "footer",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "odm",
+        element: "header",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "odm",
+        element: "footer",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    // A new link takes one target, and a character style only if it exists.
+    Recipe {
+        format: "odt",
+        element: "hyperlink",
+        fixture: "unified-ops/acceptance-fixtures/parts.odt",
+        parent: "/body/p[1]",
+        props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
+        start: false,
+    },
+    Recipe {
+        format: "oth",
+        element: "hyperlink",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        parent: "/body/p[1]",
+        props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
+        start: false,
+    },
+    Recipe {
+        format: "odm",
+        element: "hyperlink",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        parent: "/body/p[1]",
+        props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "level",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering/abstractNum[1]",
+        props: &[("ilvl", "2"), ("format", "upperRoman")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "num",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering",
+        props: &[("abstractNumId", "0")],
+        start: false,
+    },
+    WRITER_PICTURE,
+    WRITER_BOX,
+    Recipe {
+        format: "oth",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        ..WRITER_PICTURE
+    },
+    Recipe {
+        format: "oth",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        ..WRITER_BOX
+    },
+    Recipe {
+        format: "odm",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        ..WRITER_PICTURE
+    },
+    Recipe {
+        format: "odm",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        ..WRITER_BOX
+    },
     // The web template already declares the generic "Litchi" name and
     // references both paragraph styles. Add an unused character style.
     Recipe {
@@ -520,13 +646,99 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
         props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
         start: false,
     },
+    // A table names its range, a header row included.
+    Recipe {
+        format: "xlsx",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "pivottable",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsx",
+        parent: "/sheet[2]",
+        props: &[
+            ("source", "Table1"),
+            ("position", "G3"),
+            ("rows", "Region"),
+            ("values", "Revenue"),
+        ],
+        start: false,
+    },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
+    Recipe {
+        format: "doc",
+        element: "header",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/",
+        props: &[("type", "even"), ("text", "Litchi")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "footer",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/",
+        props: &[("type", "even"), ("text", "Litchi")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "field",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/body/p[2]",
+        props: &[("fieldType", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "toc",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/body",
+        props: &[("levels", "1-3")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "footnote",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/body/p[2]",
+        props: &[("text", "Litchi")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "endnote",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/body/p[2]",
+        props: &[("text", "Litchi")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "break",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/body/p[2]",
+        props: &[("type", "page")],
+        start: false,
+    },
     Recipe {
         format: "doc",
         element: "hyperlink",
@@ -658,6 +870,56 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    // Exercise a root-level tab definition even when the first paragraph
+    // candidates are grouped runs containing inline objects.
+    Recipe {
+        format: "rtf",
+        element: "tab",
+        fixture: "unified-ops/acceptance-fixtures/parts.rtf",
+        parent: "/body/p[1]",
+        props: &[("pos", "2880"), ("val", "decimal")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "picture",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "field",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("fieldType", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "hyperlink",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "bookmark",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("name", "Intro")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "table",
+        fixture: "create()",
+        parent: "/body",
+        props: &[("rows", "2"), ("cols", "2"), ("data", "a,b;c,d")],
         start: false,
     },
     Recipe {
@@ -917,7 +1179,31 @@ const RECIPES: &[Recipe] = &[
         props: &[("col", "4")],
         start: false,
     },
+    Recipe {
+        format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("ref", "A1:B4"), ("columns", "Product,Quantity")],
+        start: false,
+    },
     // The XLSB worksheet features take the XLSX recipes.
+    Recipe {
+        format: "xlsb",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
+        element: "series",
+        fixture: "create() + add chart",
+        parent: "/Sheet1/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
+        start: false,
+    },
     Recipe {
         format: "xlsb",
         element: "sparkline",
@@ -1222,6 +1508,22 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "xlsx",
+        element: "row",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("height", "24pt")],
+        start: true,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "column",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("width", "14")],
+        start: true,
+    },
+    Recipe {
         format: "xls",
         element: "row",
         fixture: "create()",
@@ -1246,6 +1548,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
         start: false,
     },
     Recipe {
@@ -2215,7 +2525,13 @@ fn run_format(spec: &Spec) -> Report {
                     Some(again) => again.file,
                     None => added.file,
                 };
-                walked.push(walk_one(&file, 3000));
+                let mut nodes = walk_one(&file, 3000);
+                // DOC styles are absent from the body walk. Try the added
+                // style before the fixed slots that cannot be removed.
+                if spec.format == FileFormat::Doc && element.name() == "style" {
+                    nodes.insert(0, ("style", added.path));
+                }
+                walked.push(nodes);
                 fixtures.push(Fixture { label, file });
             },
             None => {

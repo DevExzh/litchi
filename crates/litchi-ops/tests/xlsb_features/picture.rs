@@ -1,7 +1,7 @@
 //! Picture source replacement and property admission.
 
 use super::{NewNode, PNG, prop, props, reopen, workbook};
-use litchi_ops::Key;
+use litchi_ops::{Code, Key};
 
 const GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const PATH: &str = "/Sheet1/picture[1]";
@@ -214,7 +214,7 @@ fn only_unedited_handle_requires_current_source() {
     let err = file
         .set(PATH, props! {Key::wire("name")=>"new"})
         .unwrap_err();
-    assert_eq!(err.code(), super::Code::IoError);
+    assert_eq!(err.code(), Code::IoError);
 }
 
 #[test]
@@ -273,5 +273,186 @@ fn redundant_picture_properties_must_agree_in_both_orders() {
         };
         let updated = book.set(PATH, props).unwrap();
         assert_eq!(prop(&updated, PATH, "flip").as_deref(), Some("both"));
+    }
+}
+
+#[test]
+fn formatted_picture_aliases_and_staged_readback() {
+    let values = [
+        ("crop.l", "cropLeft", "12.5", "5"),
+        ("cropTop", "cropTop", "1", "6"),
+        ("crop.r", "cropRight", "2", "7"),
+        ("crop.b", "cropBottom", "3", "8"),
+        ("opacity", "opacity", "0.75", "25%"),
+        ("decorative", "decorative", "true", "false"),
+        ("hyperlink", "hyperlink", "https://example.org/a", "none"),
+        ("glow", "glow", "accent1-4-50", "none"),
+        ("reflection", "reflection", "half", "tight"),
+        ("softEdge", "softEdge", "2pt", "4pt"),
+        ("shadow", "shadow", "#000000-4-45-3-40", "none"),
+    ];
+    let mut input = picture();
+    for (key, _, v, _) in values {
+        input = input.prop(Key::wire(key), v);
+    }
+    let file = workbook().add("/Sheet1", input).unwrap().file;
+    for eager in [false, true] {
+        let file = reopen(&file, eager);
+        let before = file.to_bytes().unwrap();
+        let crop = prop(&file, PATH, "crop").unwrap();
+        assert_eq!(crop, "12.5,1,2,3");
+        assert_eq!(
+            file.set(PATH, props! {Key::wire("srcRect")=>crop})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        for (key, read, value, other) in values {
+            assert_eq!(prop(&file, PATH, read).as_deref(), Some(value), "{key}");
+            let set = |v: &'static str| props! {Key::wire(key)=>v};
+            assert_eq!(
+                file.set(PATH, set(value)).unwrap().to_bytes().unwrap(),
+                before,
+                "{key}"
+            );
+            let edit = file
+                .edit(|e| {
+                    e.set(PATH, set(other))?;
+                    e.set(PATH, set(value))
+                })
+                .unwrap();
+            assert_eq!(
+                prop(edit.file(), PATH, read).as_deref(),
+                Some(value),
+                "{key}"
+            );
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+        }
+        let changed = file
+            .set(
+                PATH,
+                props! {Key::wire("srcRect")=>"r=4,b=5",Key::wire("title")=>"logo"},
+            )
+            .unwrap();
+        assert_eq!(prop(&changed, PATH, "crop").as_deref(), Some("12.5,1,4,5"));
+        assert_eq!(prop(&changed, PATH, "title").as_deref(), Some("logo"));
+        assert_eq!(
+            changed
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .filter(|e| e.message().contains("pictures"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn crop_conflicts_do_not_hide_other_assignments() {
+    use litchi_ops::{
+        BatchItem, Code, Props,
+        batch::{Options, Unsupported},
+    };
+    let file = workbook().add("/Sheet1", picture()).unwrap().file;
+    for (first, last) in [
+        ("crop.b", "srcRect"),
+        ("srcRect", "crop.b"),
+        ("cropLeft", "crop.l"),
+        ("crop.l", "cropLeft"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(PATH.into());
+        item.props = Some(Props::from_wire([
+            (first, "10"),
+            ("alt", "ok"),
+            (last, "20"),
+        ]));
+        let err = file.apply(&item).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(last));
+        let edit = file
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(edit.value().warnings[0].property_wire(), Some(last));
+        assert_eq!(prop(edit.file(), PATH, "alt").as_deref(), Some("ok"));
+    }
+    for (key, bad) in [("opacity", "101%"), ("srcRect", "1,2,3"), ("crop.l", "120")] {
+        let err = file
+            .set(
+                PATH,
+                props! {Key::wire(key)=>bad,Key::wire("alt")=>"changed"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn an_equal_assignment_can_be_repeated_and_a_different_one_cannot() {
+    let shape = NewNode::wire("shape").prop(Key::wire("text"), "a");
+    let file = workbook().add("/Sheet1", picture()).unwrap().file;
+    let file = file.add("/Sheet1", shape).unwrap().file;
+    for path in [PATH, "/Sheet1/shape[1]"] {
+        let twice = props! {Key::wire("shadow") => "red", Key::wire("Shadow") => "red"};
+        let changed = file.set(path, twice).unwrap();
+        assert!(prop(&changed, path, "shadow").is_some());
+        let error = file
+            .set(
+                path,
+                props! {Key::wire("shadow") => "red", Key::wire("Shadow") => "blue"},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("shadow"));
+    }
+}
+
+#[test]
+fn a_crop_without_a_visible_part_says_so() {
+    let file = workbook().add("/Sheet1", picture()).unwrap().file;
+    for (key, value) in [("crop", "50"), ("cropLeft", "100")] {
+        let error = file
+            .set(PATH, props! {Key::wire(key) => value})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("opposite crop edges"), "{error}");
+    }
+}
+
+#[test]
+fn a_fill_with_a_placement_on_a_gradient_shape_is_refused_by_its_key() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let shape = NewNode::wire("shape").prop(Key::wire("gradientFill"), "FF0000-0000FF");
+    let file = workbook().add("/Sheet1", shape).unwrap().file;
+    let mut item = BatchItem::new("set");
+    item.path = Some("/Sheet1/shape[1]".into());
+    item.props = Some(
+        Props::from_props(props! {Key::wire("Fill") => "00FF00", Key::wire("x") => 2}).unwrap(),
+    );
+    let error = file.apply(&item).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("Fill"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().unsupported(Unsupported::Warn).mode(mode);
+        let changed = file
+            .batch_with(std::slice::from_ref(&item), &options)
+            .unwrap();
+        let path = "/Sheet1/shape[1]";
+        assert_eq!(prop(changed.file(), path, "x").as_deref(), Some("2"));
+        assert!(prop(changed.file(), path, "gradientFill").is_some());
     }
 }

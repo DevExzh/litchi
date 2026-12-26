@@ -12,12 +12,14 @@
 //! unified writes stage checked scene splices on one `Package::edit()`.
 
 pub(crate) mod children;
+pub(crate) mod connector;
 mod crop;
 mod graphic;
 mod nav;
 mod node;
 mod parts;
 mod picture;
+pub(crate) mod placement;
 mod registry;
 mod slide;
 mod spec;
@@ -26,6 +28,7 @@ mod text;
 pub(crate) mod views;
 pub(crate) mod write;
 
+pub(crate) use graphic::outline::dump_outline;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
@@ -57,6 +60,8 @@ struct OdpState {
     odf_options: litchi_odf_common::OpenOptions,
     /// The scene index of the owner's `content.xml`, built on first use.
     scene: OnceLock<Scene>,
+    /// Top-level shape IDs are needed only when connecting named targets.
+    connector_ids: OnceLock<std::collections::HashMap<String, usize>>,
     /// Only internal drawing links need a name-to-page index.
     page_names: OnceLock<std::collections::HashMap<String, usize>>,
     #[cfg(feature = "markdown")]
@@ -66,6 +71,7 @@ struct OdpState {
     /// The common styles of `styles.xml` (or the flat document), indexed
     /// on first use.
     common_styles: OnceLock<litchi_odp::scene::CommonStyles>,
+    outlines: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
     /// Master pages, layouts and annotations, each parsed on first use.
     masters: OnceLock<Vec<litchi_odp::master::Summary>>,
     layouts: OnceLock<Vec<litchi_odp::layout::Layout>>,
@@ -189,11 +195,13 @@ impl Odp {
             origin,
             odf_options,
             scene: OnceLock::new(),
+            connector_ids: OnceLock::new(),
             page_names: OnceLock::new(),
             #[cfg(feature = "markdown")]
             markdown_slides: OnceLock::new(),
             styles: OnceLock::new(),
             common_styles: OnceLock::new(),
+            outlines: OnceLock::new(),
             masters: OnceLock::new(),
             layouts: OnceLock::new(),
             annotations: OnceLock::new(),
@@ -229,11 +237,13 @@ impl Odp {
                 origin,
                 odf_options: shared.odf_options,
                 scene: OnceLock::new(),
+                connector_ids: OnceLock::new(),
                 page_names: OnceLock::new(),
                 #[cfg(feature = "markdown")]
                 markdown_slides: OnceLock::new(),
                 styles: OnceLock::new(),
                 common_styles: OnceLock::new(),
+                outlines: OnceLock::new(),
                 masters: OnceLock::new(),
                 layouts: OnceLock::new(),
                 annotations: OnceLock::new(),
@@ -616,7 +626,12 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        self.add_with_limits(parent, node, &crate::transaction::SemanticLimits::default())
+        self.add_with_limits(
+            parent,
+            node,
+            &crate::transaction::SemanticLimits::default(),
+            false,
+        )
     }
 
     /// Add with the caller's transaction limits.
@@ -625,8 +640,9 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
         limits: &crate::transaction::SemanticLimits,
+        replay: bool,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        write::add_with_limits(self, parent, node, limits)
+        write::add_with_limits(self, parent, node, limits, replay)
     }
 
     /// Remove the selected slides, objects, paragraphs or runs.

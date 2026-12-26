@@ -4,46 +4,10 @@ use super::{
     Kind, Node, Odp, Placement, Position, SemanticLimits, WriteCommit, admit, check_snapshot,
     finish, leaf_error, object_kind, owned_path,
 };
+use crate::format::odf_picture::payload;
 use crate::{Code, Error, NewNode, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use litchi_odf_common::media::authoring::{Format, validate_payload};
 use litchi_odp::scene::{Change, PictureSource};
-
-fn invalid(message: &'static str) -> Error {
-    Error::new(Code::InvalidValue, message)
-}
-
-fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format, [u32; 2])> {
-    let (bytes, media) = crate::format::picture_source::read(
-        src,
-        maximum.min(64 * 1024 * 1024),
-        litchi_core::FileFormat::Odp,
-    )?;
-    let format =
-        validate_payload(&bytes).map_err(|_| invalid("expected a PNG, JPEG or GIF picture"))?;
-    if let Some(media) = media
-        && !format.media_type().eq_ignore_ascii_case(media)
-        && !(format == Format::Jpeg && media.eq_ignore_ascii_case("image/jpg"))
-    {
-        return Err(invalid(
-            "the data URI media type does not match the picture",
-        ));
-    }
-    let size = litchi_imgconv::frame::dimensions(&bytes)
-        .ok_or_else(|| invalid("invalid or incomplete picture header"))?;
-    // This path retains compressed images, including large cameras and
-    // panoramas. Rendering limits belong to the bitmap decoder.
-    if u64::from(size[0]) * u64::from(size[1]) > 256 * 1024 * 1024 {
-        return Err(Error::new(
-            Code::LimitExceeded,
-            "the picture exceeds the ODP limit of 268435456 pixels",
-        ));
-    }
-    if !litchi_imgconv::frame::complete(&bytes) {
-        return Err(invalid("invalid or incomplete picture"));
-    }
-    Ok((bytes, format, size))
-}
 
 pub(super) fn add(
     file: &Odp,
@@ -57,7 +21,7 @@ pub(super) fn add(
             "pictures are appended to the slide",
         ));
     }
-    let values = admit(None, Kind::Picture, node.props(), limits)?;
+    let values = admit(file, None, Kind::Picture, node.props(), limits)?;
     let src = values.src.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
     })?;
@@ -66,8 +30,12 @@ pub(super) fn add(
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("src"))
         .map_or("src", |(key, _)| key.as_str());
-    let (bytes, format, pixels) =
-        payload(&src, limits.max_staged_bytes()).map_err(|e| e.with_property_wire(key))?;
+    let (bytes, format, pixels) = payload(
+        &src,
+        limits.max_staged_bytes(),
+        litchi_core::FileFormat::Odp,
+    )
+    .map_err(|e| e.with_property_wire(key))?;
     let extent = size::natural(&bytes, pixels);
     if let Some(key) = values.crop_key {
         if !file.scene()?.can_write_clip() {
@@ -86,9 +54,14 @@ pub(super) fn add(
             .map_err(super::core_error)?
     };
     let geometry = size::geometry(values.geometry, extent);
+    let mut graphic = values.graphic;
+    let transform = values
+        .placement
+        .and_then(|request| request.of_new_picture(&geometry, &mut graphic));
     let change = Change::InsertPicture {
         page,
         name: values.name,
+        transform,
         geometry: Box::new(geometry),
         alt: values.alt,
         source,
@@ -107,10 +80,10 @@ pub(super) fn add(
         .page(page)
         .ok_or_else(|| super::unsupported_target("missing ODP slide"))?
         .objects();
-    if !values.graphic.is_empty() {
+    if !graphic.is_empty() {
         edit.splice_scene(&[Change::SetGraphicProperties {
             object: litchi_odp::scene::ObjectRef::new(page, objects.len()),
-            properties: values.graphic,
+            properties: graphic,
         }])
         .map_err(leaf_error)?;
     }

@@ -13,18 +13,28 @@
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "doc")]
+mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(feature = "odp")]
+mod odp;
 #[cfg(feature = "ods")]
 mod ods;
 #[cfg(feature = "odt")]
 mod odt;
+#[cfg(feature = "ppt")]
+mod ppt;
 mod presentation;
+#[cfg(feature = "rtf")]
+mod rtf;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(feature = "xlsx")]
+mod sorts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -143,7 +153,7 @@ const fn plan(format: FileFormat) -> Option<Plan> {
         FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods | FileFormat::Xls => {
             Some(Plan::Workbook)
         },
-        FileFormat::Pptx => Some(Plan::Presentation),
+        FileFormat::Ppt | FileFormat::Pptx | FileFormat::Odp => Some(Plan::Presentation),
         _ => None,
     }
 }
@@ -169,12 +179,21 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders and shapes.
+    /// placeholders and shapes. PPT slide names, layouts, titles and body text. ODP slides, text boxes and connectors.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
+        self.dump_with(true, true)
+    }
+
+    // A DOC dump over the batch item limit is repeated without styles, so
+    // that the references to them go too, and one over the replay limits
+    // without fields, notes, headers and footers.
+    fn dump_with(&self, doc_styles: bool, doc_marks: bool) -> Result<Dump> {
+        #[cfg(not(feature = "doc"))]
+        let _ = (doc_styles, doc_marks);
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -190,6 +209,11 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "doc")]
+        {
+            out.doc_styles = doc_styles && format == FileFormat::Doc;
+            out.doc_marks.skip = !doc_marks;
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
             out.limit_rtf_scripts = rtf.near_replay_limit();
@@ -219,29 +243,57 @@ impl File {
                 owner.ensure_current()?;
                 result?;
                 if let Some(body) = docx.cached_body() {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "rtf")]
+                if let File::Rtf(rtf) = self {
+                    rtf::objects::append(&mut out, rtf.package());
+                }
+                #[cfg(feature = "doc")]
+                if out.doc_styles
+                    && out.items.len()
+                        > crate::transaction::SemanticLimits::default().max_operations()
+                {
+                    return self.dump_with(false, doc_marks);
+                }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                     && let Some(body) = docx.cached_body()
                 {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
-            (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
+            #[cfg(feature = "ppt")]
+            (Plan::Presentation, _) if format == FileFormat::Ppt => ppt::slides(&mut out, self)?,
+            (Plan::Presentation, _) => match &root {
+                #[cfg(feature = "odp")]
+                Node::Odp(slides) => odp::presentation(&mut out, slides)?,
+                _ => presentation(&mut out, &root, format)?,
+            },
         }
         #[cfg(feature = "doc")]
         if let File::Doc(doc) = match self {
             File::Signed(signed) => signed.file(),
             file => file,
         } {
-            doc_fonts(&mut out, doc)?;
+            doc::lists::emit(&mut out, doc)?;
+            // The text of headers and notes can name fonts that do not replay
+            // beside those of the body.
+            match doc_fonts(&mut out, doc) {
+                Err(error) if doc_marks && error.code() == Code::UnsupportedCapability => {
+                    return self.dump_with(doc_styles, false);
+                },
+                result => result?,
+            }
             doc::settings(&mut out, doc);
+            if !doc::marks::finish(&mut out) {
+                return self.dump_with(doc_styles, false);
+            }
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
                     Error::new(
@@ -289,20 +341,6 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
             header.other_font,
             complex,
         ];
-        // Resolved run and paragraph values are emitted separately. A
-        // modified built-in definition also controls future text and can
-        // carry settings that have no writable counterpart.
-        if sheet
-            .resolve_paragraph_style_sprms(0)
-            .is_ok_and(|(_, pap, chp)| !pap.is_empty() || !chp.is_empty())
-            || sheet
-                .resolve_character_style_sprms(10)
-                .is_ok_and(|(_, chp)| !chp.is_empty())
-        {
-            out.warnings.push(Error::new(Code::UnsupportedProperty,
-                "DOC replay retains writable formatting but does not recreate modified default styles")
-                .with_property_wire("style"));
-        }
     }
     let fonts = reader.font_table()?.ok_or_else(refused)?;
     // The blank template has a single shared fallback. If the source
@@ -349,7 +387,7 @@ fn refused(file: &File) -> Error {
         Code::UnsupportedCapability,
         "dump is not available for this format",
     )
-    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS and PPTX");
+    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPT, PPTX and ODP");
     match file.format() {
         Some(format) => error.with_format(format),
         None => error,
@@ -365,13 +403,22 @@ fn meta() -> BatchItem<'static> {
 struct Out {
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
+    #[cfg(feature = "docx")]
+    docx_breaks: docx::Breaks,
+    #[cfg(feature = "odt")]
+    frames: odt::drawing::Frames,
+    #[cfg(feature = "odt")]
+    marks: odt::marks::Marks,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
-    omitted_rtf_pictures: bool,
+    #[cfg(feature = "rtf")]
+    rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
+    #[cfg(feature = "xlsb")]
+    xlsb_charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
@@ -389,10 +436,17 @@ struct Out {
     /// The registry's writable properties per element kind, looked up once
     /// per kind instead of once per node.
     writable: Vec<(ElementKind, Option<Writable>)>,
+    /// Whether the dump writes the styles of a DOC.
+    #[cfg(feature = "doc")]
+    doc_styles: bool,
     #[cfg(feature = "doc")]
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
     doc_inherited_slots: [bool; 4],
+    #[cfg(feature = "doc")]
+    doc_lists: doc::lists::Bindings,
+    #[cfg(feature = "doc")]
+    doc_marks: doc::marks::Marks,
     #[cfg(feature = "doc")]
     doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
@@ -425,13 +479,22 @@ impl Out {
             format,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
+            #[cfg(feature = "docx")]
+            docx_breaks: docx::Breaks::default(),
+            #[cfg(feature = "odt")]
+            frames: Default::default(),
+            #[cfg(feature = "odt")]
+            marks: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
-            omitted_rtf_pictures: false,
+            #[cfg(feature = "rtf")]
+            rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt: 0,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
+            #[cfg(feature = "xlsb")]
+            xlsb_charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
@@ -447,9 +510,15 @@ impl Out {
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
+            doc_styles: false,
+            #[cfg(feature = "doc")]
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
             doc_inherited_slots: [false; 4],
+            #[cfg(feature = "doc")]
+            doc_lists: Default::default(),
+            #[cfg(feature = "doc")]
+            doc_marks: Default::default(),
             #[cfg(feature = "doc")]
             doc_border_effect: None,
             items: Vec::new(),
@@ -457,17 +526,9 @@ impl Out {
         }
     }
 
+    // Many callers share one copy.
+    #[inline(never)]
     fn skip(&mut self, node: &Node<'_>) {
-        if self.format == FileFormat::Rtf && node.kind() == ElementKind::Picture {
-            if !self.omitted_rtf_pictures {
-                self.omitted_rtf_pictures = true;
-                self.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    "dump skipped inline pictures because RTF replay cannot insert them",
-                ));
-            }
-            return;
-        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -540,6 +601,8 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
+        #[cfg(feature = "docx")]
+        let mut effects = None;
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
             && matches!(element, ElementKind::Cell | ElementKind::Sheet)
@@ -791,6 +854,20 @@ impl Out {
             };
             #[cfg(feature = "docx")]
             if self.format == FileFormat::Docx {
+                if let Node::Docx(docx) = node
+                    && !docx.replays_effect(key, &mut effects)?
+                {
+                    self.warnings.push(
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            format!(
+                                "dump kept the values of {key} at {} without its less common attributes",
+                                node.positional_path()
+                            ),
+                        )
+                        .with_property_wire(key),
+                    );
+                }
                 // The table add already supplies automatic width.
                 if element == ElementKind::Table
                     && key == "width"
@@ -886,6 +963,7 @@ impl Out {
         // These elements accept all writable properties on add.
         if matches!(self.format, FileFormat::Rtf | FileFormat::Odt)
             && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+            || self.format == FileFormat::Odt && element == ElementKind::Hyperlink
         {
             return Ok((add, Props::new()));
         }
@@ -1033,6 +1111,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             doc.styles.push(style_id(&style?)?);
         }
     }
+    #[cfg(feature = "doc")]
+    if let Node::Doc(source) = root {
+        if out.doc_styles {
+            doc_styles::emit(out, source, &mut doc.styles)?;
+            out.doc_styles = out.items.len() > 1;
+        } else {
+            doc::warn(out, "dump skipped DOC styles at the batch item limit");
+        }
+    }
     // Styles first, so the body's style references resolve on replay.
     for child in children(root) {
         let child = child?;
@@ -1049,11 +1136,24 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         {
             out.skip(&child);
         }
+        #[cfg(feature = "doc")]
+        if format == FileFormat::Doc
+            && matches!(
+                child.kind(),
+                ElementKind::Header
+                    | ElementKind::Footer
+                    | ElementKind::Footnote
+                    | ElementKind::Endnote
+            )
+        {
+            doc::marks::story(out, &child, &doc)?;
+        }
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
     }
     #[cfg(feature = "odt")]
     if format == FileFormat::Odt {
+        odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
     }
     Ok(())
@@ -1182,6 +1282,7 @@ fn doc_layout(key: &str) -> bool {
     matches!(
         key,
         "align"
+            | "styleId"
             | "indent"
             | "rightIndent"
             | "firstLineIndent"
@@ -1229,9 +1330,26 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
     #[cfg(feature = "docx")]
+    let mut fields = (out.format == FileFormat::Docx).then(|| memchr::memmem::Finder::new(b"fld"));
+    #[cfg(feature = "docx")]
     let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
+        #[cfg(feature = "docx")]
+        if let Some(finder) = &fields
+            && let Some(native) = child.as_docx()
+            && let Some(block) = native.block()?
+            && finder.find_iter(block.xml_bytes()).any(|i| {
+                let bytes = block.xml_bytes();
+                i > 0
+                    && matches!(bytes[i - 1], b'<' | b':')
+                    && (bytes[i..].starts_with(b"fldSimple") || bytes[i..].starts_with(b"fldChar"))
+            })
+        {
+            fields = None;
+            out.warnings.push(Error::new(Code::UnsupportedElement,
+                "dump keeps the displayed text of DOCX fields where possible and omits their instructions"));
+        }
         match child.kind() {
             ElementKind::Paragraph => {
                 #[cfg(feature = "docx")]
@@ -1242,8 +1360,14 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                     ));
                     warned_controls = true;
                 }
+                let paragraph_path = format!("{path}/p[{}]", paragraphs + 1);
+                #[cfg(feature = "doc")]
+                if let Node::Doc(node) = &child
+                    && doc::marks::covers(out, node, &paragraph_path, paragraphs, &doc.styles)?
+                {
+                    continue;
+                }
                 paragraphs += 1;
-                let paragraph_path = format!("{path}/p[{paragraphs}]");
                 if paragraph(
                     out,
                     &child,
@@ -1255,6 +1379,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                     single_runs.insert(paragraph_path);
                 }
             },
+            #[cfg(feature = "rtf")]
+            ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
             ElementKind::Table => {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
@@ -1292,6 +1418,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "rtf")]
+    if !out.rtf_tables.pending.is_empty() {
+        rtf::order(out, first_item);
     }
     if out.format == FileFormat::Doc
         && out.items[first_item..].iter().any(|item| {
@@ -1517,7 +1647,12 @@ fn paragraph(
         },
         _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
-        Node::Doc(p) => p.has_list_binding()?,
+        Node::Doc(p) => {
+            if let Some(binding) = p.list_binding()? {
+                out.doc_lists.record(path, binding);
+            }
+            false
+        },
         _ => node.view().format()?.any(|prop| {
             plain_docx = false;
             matches!(prop.key(), "numId" | "listStyle" | "start")
@@ -1533,11 +1668,18 @@ fn paragraph(
             ),
         ).with_property_wire("numId"));
     }
-    let text = if doc.runs {
-        None
-    } else {
-        Some(text(node)?).filter(|text| !text.is_empty())
-    };
+    #[cfg(feature = "doc")]
+    let lead = out.doc_marks.lead.take();
+    #[cfg(feature = "doc")]
+    let marked = lead.as_ref().map(|lead| lead.text.clone());
+    #[cfg(not(feature = "doc"))]
+    let marked = None;
+    let text = match marked {
+        _ if doc.runs => None,
+        Some(text) => Some(text),
+        None => Some(text(node)?),
+    }
+    .filter(|text| !text.is_empty());
     // Only the blank template's actual values are redundant. In particular,
     // a zero-length indent is distinct from an absent indent. Keep overrides
     // if the paragraph will acquire a different style on replay.
@@ -1565,7 +1707,7 @@ fn paragraph(
         let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
         props = settings(out, props);
         if let Some(text) = text {
-            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            props.push(crate::Key::wire("text"), break_lines(&text));
         }
         out.set(path, props);
     } else {
@@ -1584,7 +1726,7 @@ fn paragraph(
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
         if let Some(text) = text {
-            add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            add.push(crate::Key::wire("text"), break_lines(&text));
         }
         out.add(parent, ElementKind::Paragraph, add);
         if doc.paragraph_sets {
@@ -1614,7 +1756,15 @@ fn paragraph(
         }
         Ok(false)
     } else {
-        first_run(out, node, path, &doc.styles)
+        #[cfg(feature = "doc")]
+        if let Some(lead) = lead {
+            doc::marks::format(out, path, lead);
+            return Ok(false);
+        }
+        #[cfg(feature = "doc")]
+        return doc::runs::first(out, node, path, &doc.styles);
+        #[cfg(not(feature = "doc"))]
+        Ok(false)
     }
 }
 
@@ -1627,12 +1777,26 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
     let mut any = false;
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
+    #[cfg(feature = "odt")]
+    let mut run_end = 0;
     for child in children(paragraph) {
         let child = child?;
         any = true;
+        #[cfg(feature = "odt")]
+        if child.kind() == ElementKind::Run
+            && let Some(leaf) = child.as_odt().and_then(|run| run.leaf())
+        {
+            run_end = leaf.content_range().end;
+        }
         match child.kind() {
+            ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
-                let (add, rest) = out.split(&child, kind, &["text"])?;
+                #[cfg_attr(not(feature = "odt"), allow(unused_mut))]
+                let (mut add, rest) = out.split(&child, kind, &["text"])?;
+                #[cfg(feature = "odt")]
+                if kind == ElementKind::Hyperlink && out.format == FileFormat::Odt {
+                    odt::marks::link(out, &child, &mut add, &doc.styles);
+                }
                 let mut add = out.known_styles(&child, add, &doc.styles);
                 let rest = out.known_styles(&child, rest, &doc.styles);
                 let text = text(&child)?;
@@ -1640,20 +1804,28 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 #[cfg(feature = "odt")]
                 if kind == ElementKind::Hyperlink
                     && out.format == FileFormat::Odt
-                    && odt::plain_link(out, path, &add, &text)
+                    && odt::plain_link(out, &child, path, &add, &text)
                 {
                     runs += 1;
                     continue;
                 }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
-                    add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+                    add.push(crate::Key::wire("text"), break_lines(&text));
                 }
                 out.add(path, kind, add);
                 if kind == ElementKind::Run {
                     runs += 1;
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
+            },
+            #[cfg(feature = "odt")]
+            ElementKind::Frame if out.format == FileFormat::Odt => {
+                odt::drawing::emit(out, &child, path)?
+            },
+            #[cfg(feature = "odt")]
+            kind if out.format == FileFormat::Odt && odt::marks::is_mark(kind) => {
+                odt::marks::mark(out, &child, path, run_end)?;
             },
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},
@@ -1665,6 +1837,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "docx")]
+    docx::Breaks::note(out, paragraph, path, &rebuilt)?;
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
         // control's runs) is not rebuilt.
@@ -1684,100 +1858,11 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             out.add(
                 path,
                 ElementKind::Run,
-                Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
+                Props::new().with(crate::Key::wire("text"), break_lines(&text)),
             );
         }
     }
     Ok(())
-}
-
-/// A format whose paragraphs are added with their text (DOC): the first
-/// run takes the run formatting; a paragraph whose runs differ loses the
-/// formatting of the others, reported.
-fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String]) -> Result<bool> {
-    let mut first: Option<(Props<'static>, [Option<u16>; 5])> = None;
-    for child in children(paragraph) {
-        let child = child?;
-        if child.kind() != ElementKind::Run {
-            out.skip(&child);
-            continue;
-        }
-        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
-        let props = out.known_styles(&child, props, styles);
-        #[cfg(feature = "doc")]
-        let (props, index) = if let Some(node) = child.as_doc() {
-            let mut props = props;
-            let (slots, loss) = node.dump_run_fonts(&mut props)?;
-            if loss {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("DOC replay cannot preserve all font modifiers at {path}"),
-                    )
-                    .with_property_wire("font"),
-                );
-            }
-            (props, slots)
-        } else {
-            (props, [None; 5])
-        };
-        #[cfg(not(feature = "doc"))]
-        let index = [None; 5];
-        match &first {
-            None => first = Some((props, index)),
-            Some((first, font)) if *first == props && *font == index => {},
-            Some(_) => out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!(
-                    "dump kept the first run's formatting only for the {} at {}",
-                    paragraph.kind(),
-                    paragraph.positional_path()
-                ),
-            )),
-        }
-    }
-    // An empty paragraph is added without a run to format.
-    let Some((props, _font_index)) = first else {
-        return Ok(false);
-    };
-    let content = text(paragraph)?;
-    if content.is_empty() {
-        return Ok(false);
-    }
-    #[cfg(feature = "doc")]
-    {
-        // Include only records referenced by this assignment. A scalar
-        // carries a single name even on the warned, best-effort path.
-        match props.get(crate::Key::wire("font")) {
-            Some(PropValue::List(_)) => out
-                .doc_font_indices
-                .extend(_font_index.into_iter().flatten()),
-            Some(_) => out.doc_font_indices.extend(_font_index[1]),
-            None => {},
-        }
-        for (needed, slot) in out.doc_inherited_slots.iter_mut().zip(&_font_index[1..]) {
-            *needed |= slot.is_none();
-        }
-    }
-    if props.is_empty() {
-        return Ok(false);
-    }
-    // DOC replay inserts the whole text as one run, including ordinary
-    // tabs. Group the override on that reconstructed run even if the source
-    // split it across several runs. Preserve the loss warning above.
-    let groupable = !content.chars().any(|ch| ch.is_control() && ch != '\t')
-        && props.iter().all(|(key, _)| {
-            #[cfg(feature = "doc")]
-            if crate::format::doc::run_effect_key(key.as_str()) {
-                return true;
-            }
-            matches!(
-                key.as_str(),
-                "bold" | "italic" | "underline" | "size" | "color" | "font"
-            )
-        });
-    out.set(&format!("{path}/r[1]"), props);
-    Ok(groupable)
 }
 
 fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc) -> Result<()> {
@@ -1903,6 +1988,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
     #[cfg(feature = "xlsx")]
+    let mut sorted = false;
+    #[cfg(feature = "xlsx")]
     let mut tables = xlsx_tables::Tables::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
@@ -1911,6 +1998,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut blank_sheet = None;
     #[cfg(feature = "xls")]
     let mut sheet_settings = Vec::new();
+    #[cfg(feature = "xls")]
+    let mut filters = Vec::new();
     #[cfg(feature = "xls")]
     let mut layout = sheet::XlsLayout::default();
     #[cfg(feature = "ods")]
@@ -1926,16 +2015,41 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // XLS replays tab color with the other sheet settings. Renames use
         // the tab editor and must remain separate, including on the first tab.
         let exclude: &[&str] = if separate {
-            &["hidden", "tabColor"]
+            &["hidden", "tabColor", "autoFilter"]
         } else {
             &["hidden"]
         };
+        #[cfg(feature = "xlsx")]
+        let (props, sort) = if format == FileFormat::Xlsx {
+            let mut view = child.view().format()?;
+            let sort = view.take_xlsx_sort();
+            (
+                out.props_from(
+                    &child,
+                    ElementKind::Sheet,
+                    Command::Add,
+                    exclude,
+                    Some(view),
+                )?,
+                sort,
+            )
+        } else {
+            (
+                out.props(&child, ElementKind::Sheet, Command::Add, exclude)?,
+                None,
+            )
+        };
+        #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
+        }
+        #[cfg(feature = "xlsx")]
+        if let Some(sort) = sort {
+            sorted |= sorts::emit(out, sheets, sort);
         }
         if !separate && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
@@ -1965,7 +2079,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 Command::Set,
                 &["name", "hidden"],
             )? {
-                if key.as_str() == "visibility" {
+                if key.as_str() == "autoFilter" {
+                    filters.push((sheets, value));
+                } else if key.as_str() == "visibility" {
                     hidden.push((sheets, Props::new().with(key, value)));
                 } else {
                     props.push(key, value);
@@ -2013,6 +2129,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
         std::mem::take(&mut out.xlsb_styles).emit(out);
+        std::mem::take(&mut out.xlsb_charts).emit(out);
     }
     #[cfg(feature = "xls")]
     if let File::Xls(book) = file {
@@ -2022,6 +2139,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             book.owner().reader_ref()?.get_ref().get_ref().len()
         };
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
+        xls::filters::emit(out, book, filters, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -2094,6 +2212,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", settings);
         bars.emit(out);
         tables.emit(out);
+        if sorted {
+            sorts::check_limit(out);
+        }
     }
     Ok(())
 }
@@ -2179,6 +2300,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_tables()
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB tables on /sheet[{index}]"),
+        ));
+    }
+    #[cfg(feature = "xlsb")]
     let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,
         _ => (false, false, false),
@@ -2225,6 +2355,13 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
+        ));
+    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles
@@ -2404,4 +2541,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         out.set(&path, props);
     }
     Ok(())
+}
+
+/// `text` with its line breaks as U+000B, the form that commands take.
+#[inline(never)]
+pub(crate) fn break_lines(text: &str) -> String {
+    text.replace('\n', "\u{b}")
 }

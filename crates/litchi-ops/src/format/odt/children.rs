@@ -13,6 +13,7 @@ use crate::path::navigate::KindSet;
 pub(crate) struct Children<'f> {
     odt: &'f Odt,
     parent: Address,
+    query_result: bool,
     kinds: KindSet<Kind>,
     /// Ordinals of the structural kinds; parts count their own.
     counters: [u32; Kind::STRUCTURAL],
@@ -77,6 +78,7 @@ impl<'f> Children<'f> {
         Ok(Self {
             odt: parent.odt,
             parent: parent.address().clone(),
+            query_result: parent.query_result,
             kinds,
             counters: [0; Kind::STRUCTURAL],
             axis,
@@ -143,12 +145,14 @@ impl<'f> Iterator for Children<'f> {
                                 return Some(Err(error));
                             },
                         };
-                        return Some(Ok(Node::new(
+                        let mut child = Node::new(
                             self.odt,
                             kind,
                             Target::Body(body, litchi_odt::body::NodeId::BODY),
                             address,
-                        )));
+                        );
+                        child.query_result = self.query_result;
+                        return Some(Ok(child));
                     }
                     return Some(Ok(Node::new(self.odt, kind, Target::Synthetic, address)));
                 },
@@ -166,12 +170,10 @@ impl<'f> Iterator for Children<'f> {
                         continue;
                     }
                     let address = self.parent.with(Step::new(kind, ordinal));
-                    return Some(Ok(Node::new(
-                        self.odt,
-                        kind,
-                        Target::Body(body, child.id()),
-                        address,
-                    )));
+                    let mut child =
+                        Node::new(self.odt, kind, Target::Body(body, child.id()), address);
+                    child.query_result = self.query_result;
+                    return Some(Ok(child));
                 },
                 Axis::Styles(styles) => {
                     let Some(style) = styles.next() else {

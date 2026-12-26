@@ -72,6 +72,97 @@ Not every element supports every verb in every format. An unsupported
 request fails with `unsupported_capability` or `unsupported_property` before
 anything is written; a write never applies part of a change.
 
+## Creating an XLSX pivot table
+
+Add the report to the destination sheet. The source needs a header row
+with nonempty headings and at least one data row. A repeated heading is
+numbered as in Excel: `Price`, then `Price2`. Name a field by the text its
+heading displays, or by its column number, counting from 0. Use a local A1
+range, a sheet-qualified range, a table name or a defined name referring
+to one worksheet range. The output includes saved cells and a copy of the
+source data in the pivot cache, including fields omitted from the report.
+
+```rust
+use litchi::{ElementKind, NewNode, keys::pivottable};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/xlsx/Pivot2_Row.xlsx")?;
+    let report = NewNode::new(ElementKind::PivotTable)
+        .prop(pivottable::SOURCE, "Sheet1!A1:C6")
+        .prop(pivottable::POSITION, "E3")
+        .prop(pivottable::ROWS, "Type")
+        .prop(pivottable::VALUES, "Price:sum,Price:average");
+    let added = file.add("/Sheet2", report)?;
+    assert_eq!(added.file.query("pivottable")?.count(), 2);
+    Ok(())
+}
+```
+
+Items are sorted in ascending order: numbers and dates, text, logical
+values, errors and blanks. List fields in display order, separated by commas.
+Use `rows` and `cols` to group values and `filters` to add report filters
+initially set to all items. Each field in `values` takes an optional aggregate
+after a colon: `sum`, `count`, `avg`, `min`, `max`, `product`, `countNums`,
+`stdev`, `stdevp`, `var` or `varp`. Fields without one use `aggregate`, which
+is a single name or a list in the order of `values`. The last name of the list
+also covers the fields after it. Without `aggregate` they are summed.
+LibreOffice may mix up the measures when it refreshes a report with more than
+two measures of the same field.
+
+Times that round to the same second share one
+row or column.
+If the same field is also in `values`, each time gets its own.
+
+The `position` cell includes the filter area. By default the report starts
+one empty column after the source or at A1 on a different sheet.
+Leave room for headings,
+subtotals and grand totals. Output cannot overlap populated cells, merged
+ranges, tables or another report. Choose `layout` from `compact`,
+`outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
+A dump retains the displayed cells and warns that it omitted the pivot.
+
+## Changing or removing an XLSX pivot table
+
+Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or
+`position` writes the report again from the present source cells. Everything
+you do not name stays, including captions, number formats and the order of the
+items. This also works on pivots that Excel saved.
+
+```rust
+use litchi::{keys::pivottable, props};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/xlsx/Pivot2_Row.xlsx")?;
+    let file = file.set(
+        "/Sheet2/pivottable[1]",
+        props! { pivottable::ROWS => "Type", pivottable::VALUES => "Price:average" },
+    )?;
+    let file = file.remove("/Sheet2/pivottable[1]")?;
+    assert_eq!(file.query("pivottable")?.count(), 0);
+    Ok(())
+}
+```
+
+Each list replaces the old one, and an empty text removes the row, column or
+filter fields. `aggregate` alone changes the functions of the present values.
+Together with new `rows` or `cols`, `subtotals` applies to all of these fields.
+If the report would grow over a cell that is in use, the change is refused and
+the message names the cell. Cell formats that you applied by hand are reset.
+
+A change is also refused when the report would lose something. The message
+names it. This concerns sorted, hidden, selected, collapsed and grouped items,
+label, value and top filters, `showDataAs` modes, calculated fields, merged
+labels, hidden drill buttons, values on rows, the classic layout, formats of
+single areas and external or OLAP sources. Settings such as `style` and
+`layout` can still change on such pivots.
+
+Slicers, timelines, pivot charts and `GETPIVOTDATA` formulas that use a pivot
+refuse both its change and its removal. Litchi cannot remove slicers and
+timelines, so remove those in Excel first.
+
+Removing a pivot also removes its cells, their formats and a cache that no
+other pivot uses. Removing a sheet removes its pivots.
+
 ## Chart plot options
 
 On classic DOCX, PPTX and XLSX charts, use these properties with `add` or
@@ -258,8 +349,8 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-`File::dump` (DOC, DOCX, PPTX, RTF, XLS, XLSX, XLSB, ODT and ODS) writes a
-document out as such a batch: replaying it onto
+`File::dump` (DOC, DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT and ODS) writes
+a document out as such a batch: replaying it onto
 `litchi::create(format)` rebuilds the body, sheets or slides. Content the
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.

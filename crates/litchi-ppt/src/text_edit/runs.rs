@@ -274,6 +274,30 @@ impl TextRuns {
             .map(|(_, level, pf)| (*level, pf))
     }
 
+    /// Whether a paragraph has an indent level, a format or a ruler of its own.
+    #[must_use]
+    pub fn has_paragraph_styles(&self) -> bool {
+        self.ruler.is_some()
+            || self
+                .paragraphs
+                .iter()
+                .any(|(_, level, format)| *level != 0 || format.masks() != 0)
+    }
+
+    /// Whether the text has a ruler of its own.
+    #[must_use]
+    pub fn has_ruler(&self) -> bool {
+        self.ruler.is_some()
+    }
+
+    /// Whether part of the text states a proofing language.
+    #[must_use]
+    pub fn has_languages(&self) -> bool {
+        self.languages
+            .iter()
+            .any(|(_, language)| language.is_some())
+    }
+
     /// The text hyperlinks, in record order.
     #[must_use]
     pub fn links(&self) -> &[TextLink] {

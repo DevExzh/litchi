@@ -10,11 +10,101 @@ use crate::{
 };
 use litchi_core::unit::ppt_master_i64_to_emu_i32 as emu;
 
-fn unsupported() -> Error {
+pub(super) fn unsupported() -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element: "drawing",
         reason: "the selected slide has an ambiguous drawing or shape count. Convert to PPTX before adding a shape",
     })
+}
+
+/// Reserve the next shape ID of a drawing in the document record.
+pub(super) fn next_id(document: &[u8], drawing: u32) -> Result<(Vec<u8>, u32)> {
+    blank::resize_drawing(document, drawing, blank::Resize::AppendShape).map_err(|error| {
+        match error {
+            Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
+                element: "drawing",
+                reason: "the selected slide has no available shape ID range. Convert to PPTX before adding a shape",
+            }),
+            other => other,
+        }
+    })
+}
+
+/// The records of a slide that take new shapes.
+pub(super) struct Host<'a> {
+    pub(super) drawing: u32,
+    owners: [&'a [u8]; 4],
+    fdg: &'a [u8],
+    count: u32,
+}
+
+impl<'a> Host<'a> {
+    pub(super) fn read(source: &'a [u8], limits: crate::SourceLimits) -> Result<Self> {
+        let pp =
+            blank::find_nested(source, &[RecordType::PPDrawing as u16])?.ok_or_else(unsupported)?;
+        let mut ids = std::collections::BTreeSet::new();
+        records::inspect_shape_atoms(wire::payload(pp)?, limits, |sp| {
+            ids.insert(word(sp, 8)?);
+            Ok(())
+        })?;
+        order::drawing_root(pp).map_err(|error| match error {
+            Error::Refused(_) => unsupported(),
+            other => other,
+        })?;
+        let dg = wire::payload(pp)?;
+        let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;
+        let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
+        // Producers differ on whether the separate background counts.
+        let count = word(fdg, 8)?;
+        if count as usize != ids.len()
+            && (count.checked_add(1) != Some(ids.len() as u32)
+                || word(
+                    blank::find_nested(dg, &[0xf004, 0xf00a])?.ok_or_else(unsupported)?,
+                    12,
+                )? & 0x400
+                    == 0)
+        {
+            return Err(unsupported());
+        }
+        Ok(Self {
+            drawing: u32::from(wire::record_instance(fdg)?),
+            owners: [source, pp, dg, group],
+            fdg,
+            count,
+        })
+    }
+
+    /// The patriarch group.
+    pub(super) fn group(&self) -> &'a [u8] {
+        self.owners[3]
+    }
+
+    /// The slide with `added` behind its other shapes: `count` containers,
+    /// the last one with the shape ID `last`.
+    pub(super) fn append(
+        &self,
+        source: &[u8],
+        added: &[u8],
+        count: u32,
+        last: u32,
+    ) -> Result<Vec<u8>> {
+        let offset = |r: &[u8]| r.as_ptr() as usize - source.as_ptr() as usize;
+        let end = offset(self.group()) + self.group().len();
+        let mut bytes = Vec::with_capacity(source.len() + added.len());
+        bytes.extend_from_slice(&source[..end]);
+        bytes.extend_from_slice(added);
+        bytes.extend_from_slice(&source[end..]);
+        for owner in self.owners {
+            let at = offset(owner) + 4;
+            let len = u32::try_from(owner.len() - wire::HEADER_LEN + added.len())
+                .map_err(|_| unsupported())?;
+            bytes[at..at + 4].copy_from_slice(&len.to_le_bytes());
+        }
+        let at = offset(self.fdg) + wire::HEADER_LEN;
+        bytes[at..at + 4].copy_from_slice(&(self.count + count).to_le_bytes());
+        bytes[at + 4..at + 8].copy_from_slice(&last.to_le_bytes());
+        Ok(bytes)
+    }
 }
 
 impl Transaction {
@@ -67,59 +157,15 @@ impl Transaction {
         self.stage_records(Some(slide), true, |view| {
             let source = view.slide.ok_or_else(unsupported)?.bytes;
             let doc = view.document.ok_or_else(unsupported)?;
-            let pp = blank::find_nested(source, &[RecordType::PPDrawing as u16])?
-                .ok_or_else(unsupported)?;
-            let mut ids = std::collections::BTreeSet::new();
-            records::inspect_shape_atoms(wire::payload(pp)?, view.snapshot.limits, |sp| {
-                ids.insert(word(sp, 8)?);
-                Ok(())
-            })?;
-            order::drawing_root(pp).map_err(|error| match error {
-                Error::Refused(_) => unsupported(),
-                other => other,
-            })?;
-            let dg = wire::payload(pp)?;
-            let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;
-            drawing = u32::from(wire::record_instance(fdg)?);
+            let host = Host::read(source, view.snapshot.limits)?;
+            drawing = host.drawing;
             blank::validate_shape(view.snapshot, persist, drawing)?;
-            let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
-            // Producers differ on whether the separate background counts.
-            let count = word(fdg, 8)?;
-            if count as usize != ids.len()
-                && (count.checked_add(1) != Some(ids.len() as u32)
-                    || word(
-                        blank::find_nested(dg, &[0xf004, 0xf00a])?.ok_or_else(unsupported)?,
-                        12,
-                    )? & 0x400
-                        == 0)
-            {
-                return Err(unsupported());
-            }
-            let (document, next) = blank::resize_drawing(doc, drawing, blank::Resize::AppendShape)
-                .map_err(|error| match error {
-                    Error::Refused(_) => Error::Refused(Refusal::UnsupportedElement {
-                        element: "drawing",
-                        reason: "the selected slide has no available shape ID range. Convert to PPTX before adding a shape",
-                    }),
-                    other => other,
-                })?;
+            let (document, next) = next_id(doc, drawing)?;
             id = next;
-            let offset = |r: &[u8]| r.as_ptr() as usize - source.as_ptr() as usize;
-            let end = offset(group) + group.len();
-            let mut bytes = source[..end].to_vec();
-            escher::append_user_shape_container(&mut bytes, next, &shape)
+            let mut added = Vec::new();
+            escher::append_user_shape_container(&mut added, next, &shape)
                 .map_err(|_| unsupported())?;
-            let added = bytes.len() - end;
-            bytes.extend_from_slice(&source[end..]);
-            for owner in [source, pp, dg, group] {
-                let at = offset(owner) + 4;
-                let len = u32::try_from(owner.len() - wire::HEADER_LEN + added)
-                    .map_err(|_| unsupported())?;
-                bytes[at..at + 4].copy_from_slice(&len.to_le_bytes());
-            }
-            let at = offset(fdg) + wire::HEADER_LEN;
-            bytes[at..at + 4].copy_from_slice(&(count + 1).to_le_bytes());
-            bytes[at + 4..at + 8].copy_from_slice(&next.to_le_bytes());
+            let bytes = host.append(source, &added, 1, next)?;
             Ok(records::Replacement {
                 slide: Some(bytes),
                 document: Some(document),

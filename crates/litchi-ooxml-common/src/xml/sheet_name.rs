@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, TryReserveError};
 use std::str::Utf8Error;
 
+use litchi_core::selector::sheet_name_needs_quotes;
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::escape_xml;
 use quick_xml::XmlVersion;
@@ -2831,9 +2832,8 @@ fn rewrite_sheet_prefix(
         return None;
     }
 
-    let quote = quoted
-        || !formula_name_is_unquoted(first)
-        || last.is_some_and(|last| !formula_name_is_unquoted(last));
+    let quote =
+        quoted || sheet_name_needs_quotes(first) || last.is_some_and(sheet_name_needs_quotes);
     let mut output = String::with_capacity(raw.len());
     if quote {
         output.push('\'');
@@ -2881,13 +2881,6 @@ fn mapped_name<'a>(
         }
     }
     name
-}
-
-fn formula_name_is_unquoted(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|character| character.is_alphanumeric() || matches!(character, '_' | '.'))
 }
 
 fn push_formula_name(output: &mut String, name: &str, quoted: bool) {

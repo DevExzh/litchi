@@ -20,7 +20,7 @@
 //! weighted scene memo is the only retention policy.
 //!
 //! The view's `format` member reads typed values from those leaf values with
-//! OfficeCLI's keys ([`super::spec`]), local properties only.
+//! OfficeCLI's keys ([`super::spec`]), including inherited text on a direct object read.
 
 #[path = "visual.rs"]
 mod visual;
@@ -43,18 +43,19 @@ use litchi_pptx::presentation::related::{Comment, Comments};
 use litchi_pptx::shape::Shape;
 use litchi_pptx::shape::owned::{Handle, Handles, Scene as SharedScene};
 use litchi_pptx::table::Properties as TableProperties;
+use litchi_pptx::table::shape::TableIndex;
 
 use super::Pptx;
 use super::children::{Children, Listing};
 use super::owner::SlideFacts;
 use super::spec::{
-    AXIS_PROPS, CELL_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
+    AXIS_PROPS, CELL_READ_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
-    PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
-    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_READ_PROPS,
-    SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_READ_PROPS, THEME_PROPS,
-    TableKey,
+    PARAGRAPH_READ_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey,
+    ROW_PROPS, RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS,
+    SLIDE_READ_PROPS, SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey,
+    TABLE_READ_PROPS, THEME_PROPS, TableKey,
 };
 use super::steps::{self, Builder};
 use super::text;
@@ -73,6 +74,19 @@ const UNTITLED: &str = "(untitled)";
 
 /// A node of a PPTX presentation.
 ///
+/// Direct `get` views above depth zero show inherited text properties under
+/// `effective.*`. Shapes use their first text run. Sizes precede `normAutofit`
+/// scaling. Effective colours are resolved to hex, including theme references
+/// and supported transforms. Unresolved values and exact local duplicates are
+/// omitted. Local `color` retains the original scheme spelling.
+///
+/// The matching `.src` identifies the layer that supplied the value. Sources
+/// include `/run`, `/paragraph/pPr`, `/shape/txBody/lstStyle`, `/tc/txBody/lstStyle`,
+/// `/tableStyle/<region>`, `/slideLayout/placeholder`, `/slideMaster/placeholder`,
+/// `/slideMaster/txStyles/{titleStyle,bodyStyle,otherStyle}`,
+/// `/presentation/defaultTextStyle` and `/theme`. A font reference appends
+/// `/style/fontRef` to the shape or placeholder path.
+///
 /// Get one from the unified `get`, `find`, `query` and `children` reads; it
 /// borrows the [`Pptx`] handle it came from. The generic accessors live on
 /// [`crate::node::Node`]; the typed ones here give the leaf values.
@@ -90,14 +104,14 @@ const UNTITLED: &str = "(untitled)";
 pub struct Node<'f> {
     file: &'f Pptx,
     item: Item,
-    /// The paths of an address of more than four steps, written on first
-    /// use; shorter paths are written on each request.
-    deep: OnceLock<Box<DeepPaths>>,
+    /// Only direct reads and paths longer than four steps need this storage.
+    details: OnceLock<Box<Details>>,
 }
 
-/// The paths of a deep address, each written on first use.
+/// Keep the extra state off the nodes moved through every query.
 #[derive(Clone, Default)]
-struct DeepPaths {
+struct Details {
+    direct: bool,
     canonical: OnceLock<Box<[PathStep<'static>]>>,
     positional: OnceLock<Box<[PathStep<'static>]>>,
 }
@@ -149,7 +163,7 @@ pub(super) struct AnimationItem {
     pub(super) slide: u32,
     pub(super) shape: Option<TreeItem>,
     pub(super) index: u32,
-    pub(super) effects: Arc<[litchi_pptx::animations::EffectInstance]>,
+    pub(super) effects: Arc<Vec<litchi_pptx::animations::Playback>>,
     pub(super) effect: usize,
 }
 
@@ -388,15 +402,7 @@ pub(super) struct TreeItem {
 enum FramePart {
     Chart(Arc<Summary>),
     Diagram(Arc<Outline>),
-    Table(Arc<TableRead>),
-}
-
-/// The public selectors for dimensions and row navigation have different
-/// rules for extension content. Cache each independent result once.
-#[derive(Default)]
-struct TableRead {
-    dimensions: OnceLock<Result<(usize, usize)>>,
-    grid: OnceLock<Result<Arc<Vec<u32>>>>,
+    Table(Arc<TableIndex>),
 }
 
 impl TreeItem {
@@ -467,40 +473,31 @@ impl TreeItem {
         }
     }
 
-    fn table_read(&self) -> &TableRead {
-        let part = self
-            .frame
-            .get_or_init(|| Ok(Some(FramePart::Table(Arc::default()))));
-        let Ok(Some(FramePart::Table(table))) = part else {
-            unreachable!("a table frame has its own projection cache")
-        };
-        table
+    pub(super) fn table_index(&self) -> Result<&TableIndex> {
+        let part = self.frame.get_or_init(|| {
+            #[cfg(test)]
+            table_scans::note();
+            Ok(Some(FramePart::Table(Arc::new(TableIndex::read(
+                &self.handle,
+            )?))))
+        });
+        match part {
+            Ok(Some(FramePart::Table(index))) => Ok(index),
+            Err(error) => Err(error.clone()),
+            _ => unreachable!("a table frame has its own projection cache"),
+        }
     }
 
     pub(super) fn table_grid(&self) -> Result<Option<Arc<Vec<u32>>>> {
         if self.kind != Kind::Table {
             return Ok(None);
         }
-        self.table_read()
-            .grid
-            .get_or_init(|| {
-                let counts = self.handle.table()?.row_cell_counts()?;
-                Ok(Arc::new(
-                    counts
-                        .into_iter()
-                        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
-                        .collect(),
-                ))
-            })
-            .clone()
-            .map(Some)
+        Ok(Some(self.table_index()?.grid()?))
     }
 
     pub(super) fn table_shape(&self) -> Result<(usize, usize)> {
-        self.table_read()
-            .dimensions
-            .get_or_init(|| text::table_shape(&self.handle))
-            .clone()
+        let index = self.table_index()?;
+        Ok((index.row_count()?, index.cell_count(0)?))
     }
 
     pub(super) const fn slide_position(&self) -> Option<u32> {
@@ -825,8 +822,28 @@ impl<'f> Node<'f> {
         Self {
             file,
             item,
-            deep: OnceLock::new(),
+            details: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn direct(mut self) -> Self {
+        if matches!(self.item, Item::Presentation | Item::Run(_) | Item::Tree(_)) {
+            let mut details = self.details.take().unwrap_or_default();
+            details.direct = true;
+            self.details = OnceLock::from(details);
+        }
+        self
+    }
+
+    pub(crate) fn view_format(&self, depth: u32) -> Result<Format<'_>> {
+        self.file.finish(|| {
+            self.project_format(depth != 0 && self.details.get().is_some_and(|d| d.direct))
+        })
+    }
+
+    pub(crate) fn key_format(&self, name: &str) -> Result<Format<'_>> {
+        self.file
+            .finish(|| self.project_format(super::effective::is_key(name)))
     }
 
     pub(super) fn file(&self) -> &'f Pptx {
@@ -1294,7 +1311,7 @@ impl<'f> Node<'f> {
                     .filter(|run| text::listed_run(run).is_some())
                     .count()
             }),
-            Item::Row(table) => text::row_cells(&table.table.handle, table.row)?,
+            Item::Row(table) => table.table.table_index()?.cell_count(table.row as usize)?,
             Item::Run(_)
             | Item::LineBreak(_)
             | Item::Cell(_)
@@ -1316,6 +1333,15 @@ impl<'f> Node<'f> {
         Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))
     }
 
+    pub(super) fn inherited(&self, index: usize) -> bool {
+        match &self.item {
+            Item::Presentation => index >= PRESENTATION_PROPS.len(),
+            Item::Run(_) => index >= RUN_PROPS.len(),
+            Item::Tree(t) if t.kind == Kind::Shape => index >= SHAPE_READ_PROPS.len(),
+            _ => false,
+        }
+    }
+
     /// The value at `index` of the node's property table: what
     /// [`Self::format_member`] gives there. A shape-tree element other than
     /// a table reads only that key's inputs (its transform, alternative
@@ -1323,6 +1349,9 @@ impl<'f> Node<'f> {
     /// does not decode the text body; a read error of an input
     /// the key does not use is not reported here, but by `format`.
     pub(super) fn prop_member(&self, index: usize) -> Result<Option<Value<'_>>> {
+        if self.inherited(index) {
+            return Ok(self.project_format(true)?.get(index));
+        }
         if let Item::Cell(cell) = &self.item
             && let Some(key) = CellKey::at(index)
             && !matches!(
@@ -1341,7 +1370,7 @@ impl<'f> Node<'f> {
         {
             // The cell's own properties answer this key: its merge flags and
             // text body need not be read.
-            let table = cell.table.handle.table()?;
+            let table = cell.table.table_index()?;
             let properties = table
                 .cell(cell.row as usize, cell.column as usize)?
                 .map(|cell| cell.properties())
@@ -1417,31 +1446,42 @@ impl<'f> Node<'f> {
     /// The canonical or positional path: written now and carried by value
     /// when it has at most four steps, else written once and kept.
     fn address(&self, canonical: bool) -> NodePath<'_> {
-        fn kept(deep: &DeepPaths, canonical: bool) -> &OnceLock<Box<[PathStep<'static>]>> {
+        fn kept(deep: &Details, canonical: bool) -> &OnceLock<Box<[PathStep<'static>]>> {
             if canonical {
                 &deep.canonical
             } else {
                 &deep.positional
             }
         }
-        if let Some(steps) = self.deep.get().and_then(|deep| kept(deep, canonical).get()) {
+        if let Some(steps) = self
+            .details
+            .get()
+            .and_then(|deep| kept(deep, canonical).get())
+        {
             return NodePath::new(steps);
         }
         let steps = self.steps(canonical).finish();
         if let Some(path) = NodePath::inline(steps.as_slice()) {
             return path;
         }
-        let deep = self.deep.get_or_init(Box::default);
+        let deep = self.details.get_or_init(Box::default);
         NodePath::new(kept(deep, canonical).get_or_init(|| steps.into_boxed()))
     }
 
     /// The `format` member's values.
     pub(super) fn format_member(&self) -> Result<Format<'_>> {
+        self.project_format(false)
+    }
+
+    fn project_format(&self, resolve: bool) -> Result<Format<'_>> {
         let (table, kind) = match &self.item {
             Item::Presentation => {
                 let (width, height) = self.file.slide_size()?;
                 let metadata = self.file.cached_metadata()?;
-                let theme = optional(self.file.presentation_theme())?.map(AsRef::as_ref);
+                let theme = match resolve.then(|| self.file.named_theme()).flatten() {
+                    Some(named) if named.2 => Some(&named.0),
+                    _ => optional(self.file.presentation_theme())?.map(AsRef::as_ref),
+                };
                 let (settings, font) = self.file.finish(|| {
                     use super::PptxOwner;
                     let mut settings = optional(match &self.file.0.owner {
@@ -1526,11 +1566,12 @@ impl<'f> Node<'f> {
                 },
                 Kind::Table => {
                     let (rows, cols) = tree.table_shape()?;
-                    let properties = text::table_properties(&tree.handle)?;
+                    let table = tree.handle.table()?;
+                    let properties = table.properties()?;
                     let frame = TreeProps::read(tree, false)?;
                     // Only new descriptors need the direct-child projection.
                     // Its absence must not make an existing table unreadable.
-                    let layout = tree.handle.table()?.display_layout().unwrap_or_default();
+                    let layout = table.display_layout().unwrap_or_default();
                     (
                         TABLE_READ_PROPS,
                         PropKind::Table(Box::new(TableProps {
@@ -1550,6 +1591,7 @@ impl<'f> Node<'f> {
                             super::media::trim(tree, true)?,
                             super::media::trim(tree, false)?,
                         ),
+                        playback: super::media::playback(tree),
                     })),
                 ),
                 Kind::SmartArt => (
@@ -1580,8 +1622,8 @@ impl<'f> Node<'f> {
                 ),
             },
             Item::Paragraph(text) => match text.paragraph() {
-                Some(paragraph) => (PARAGRAPH_PROPS, PropKind::Paragraph(paragraph)),
-                None => (PARAGRAPH_PROPS, PropKind::Empty),
+                Some(paragraph) => (PARAGRAPH_READ_PROPS, PropKind::Paragraph(paragraph)),
+                None => (PARAGRAPH_READ_PROPS, PropKind::Empty),
             },
             Item::Run(text) => match text.run() {
                 Some(run) => (
@@ -1596,14 +1638,14 @@ impl<'f> Node<'f> {
             Item::Cell(cell) => {
                 #[cfg(test)]
                 body_reads::note();
-                let table = cell.table.handle.table()?;
+                let table = cell.table.table_index()?;
                 let selected = table.cell(cell.row as usize, cell.column as usize)?;
                 let merge = selected
                     .map(|cell| visual::cell_merge(cell.xml()?))
                     .transpose()?
                     .unwrap_or_default();
                 (
-                    CELL_PROPS,
+                    CELL_READ_PROPS,
                     PropKind::Cell(
                         Box::new(
                             selected
@@ -1618,7 +1660,10 @@ impl<'f> Node<'f> {
                     ),
                 )
             },
-            Item::Row(row) => (ROW_PROPS, PropKind::Row(text::row_height(row)?)),
+            Item::Row(row) => (
+                ROW_PROPS,
+                PropKind::Row(row.table.table_index()?.row_height(row.row as usize)?),
+            ),
             Item::LineBreak(_) => (&[][..], PropKind::Empty),
             Item::Series(item) => (SERIES_PROPS, PropKind::Series(item)),
             Item::DiagramNode(item) => (NODE_PROPS, PropKind::DiagramNode(item)),
@@ -1652,6 +1697,15 @@ impl<'f> Node<'f> {
             Item::Hyperlink(item) => (HYPERLINK_PROPS, PropKind::Hyperlink(item)),
             Item::Equation(item) => (EQUATION_PROPS, PropKind::Equation(item)),
         };
+        // Return the local projection directly on walks and dumps.
+        if resolve && let Some(full) = super::effective::table(self) {
+            let local = Props { kind };
+            let values = super::effective::read(self, &local);
+            let props = Props {
+                kind: PropKind::Resolved(Box::new((local, table.len(), values))),
+            };
+            return Ok(Format::new(full, Source::Pptx(props)));
+        }
         Ok(Format::new(table, Source::Pptx(Props { kind })))
     }
 }
@@ -1660,6 +1714,7 @@ impl<'f> Node<'f> {
 struct MediaProps<'a> {
     tree: TreeProps<'a>,
     trim: (Option<String>, Option<String>),
+    playback: litchi_pptx::opened::MediaPlayback,
 }
 
 /// The shape a hyperlink belongs to.
@@ -1815,7 +1870,7 @@ fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Res
 
 enum PropKind<'a> {
     Section(&'a SectionItem),
-    Animation(&'a litchi_pptx::animations::EffectInstance),
+    Animation(&'a litchi_pptx::animations::Playback),
     Root {
         size: (i64, i64),
         settings: Box<litchi_pptx::opened::PresentationSettings>,
@@ -1859,6 +1914,7 @@ enum PropKind<'a> {
     Media(Box<MediaProps<'a>>),
     Equation(&'a super::equations::EquationItem),
     Empty,
+    Resolved(Box<(Props<'a>, usize, super::effective::Values)>),
 }
 
 /// A shape-tree element's values. Fallible leaf properties are decoded while
@@ -1931,7 +1987,6 @@ impl Needs {
             visual::drawing_keys!() => Self::NONE,
             ShapeKey::Name
             | ShapeKey::PhType
-            | ShapeKey::PhIndex
             | ShapeKey::Id
             | ShapeKey::IsTitle
             | ShapeKey::Zorder
@@ -1955,6 +2010,12 @@ impl Needs {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::TextFill
+            | ShapeKey::TextOutline
+            | ShapeKey::TextOutlineColor
+            | ShapeKey::TextOutlineWidth
+            | ShapeKey::Superscript
+            | ShapeKey::Subscript
             | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing
@@ -2136,7 +2197,6 @@ impl<'a> TreeProps<'a> {
             visual::drawing_keys!() => self.visual.shape_value(key),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
-            ShapeKey::PhIndex => None,
             ShapeKey::Id => self.id(),
             ShapeKey::Alt => self.alt(),
             ShapeKey::IsTitle => Some(Value::Bool(tree.is_title())),
@@ -2165,6 +2225,12 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::TextFill
+            | ShapeKey::TextOutline
+            | ShapeKey::TextOutlineColor
+            | ShapeKey::TextOutlineWidth
+            | ShapeKey::Superscript
+            | ShapeKey::Subscript
             | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing
@@ -2656,34 +2722,7 @@ impl<'a> Props<'a> {
                 "slideCount" => Some(Value::Int(section.count as i64)),
                 _ => None,
             },
-            PropKind::Animation(effect) => {
-                use litchi_pptx::animations::{Duration, Trigger};
-                match super::spec::ANIMATION_PROPS.get(index)?.name {
-                    "effect" => Some(Value::Text(Cow::Borrowed(animation_name(&effect.effect)))),
-                    "class" => Some(Value::Text(Cow::Borrowed(
-                        match effect.effect.preset_class() {
-                            "entr" => "entrance",
-                            "emph" => "emphasis",
-                            "path" => "motion",
-                            other => other,
-                        },
-                    ))),
-                    "presetId" => Some(Value::Int(i64::from(effect.effect.preset_id()))),
-                    "trigger" => Some(Value::Text(Cow::Borrowed(match effect.trigger {
-                        Trigger::OnClick => "onClick",
-                        Trigger::AfterPrevious => "afterPrevious",
-                        Trigger::WithPrevious => "withPrevious",
-                    }))),
-                    "order" => Some(Value::Int(effect.order.into())),
-                    "shapeId" => Some(Value::Int(effect.shape_id.into())),
-                    "delay" => Some(Value::Int(effect.delay.into())),
-                    "duration" => match effect.duration {
-                        Duration::Finite(ms) => Some(Value::Int(ms.into())),
-                        Duration::Indefinite => None,
-                    },
-                    _ => None,
-                }
-            },
+            PropKind::Animation(effect) => super::animation::value(effect, index),
             PropKind::Theme(theme) => super::theme::value(theme, index),
             PropKind::Column(item) => super::columns::value(item, index),
             PropKind::Hyperlink(item) => super::links::value(item, index),
@@ -2691,36 +2730,24 @@ impl<'a> Props<'a> {
             PropKind::Media(props) => match MediaKey::at(index)? {
                 MediaKey::TrimStart => props.trim.0.clone().map(|ms| Value::Text(Cow::Owned(ms))),
                 MediaKey::TrimEnd => props.trim.1.clone().map(|ms| Value::Text(Cow::Owned(ms))),
+                MediaKey::Volume => props
+                    .playback
+                    .volume
+                    .and_then(|volume| Value::number(f64::from(volume) / 1000.0)),
+                MediaKey::AutoPlay => props.playback.auto_play.then_some(Value::Bool(true)),
+                MediaKey::Loop => props.playback.repeat.then_some(Value::Bool(true)),
                 _ => props.tree.frame(FrameKey::at(index)?),
+            },
+            PropKind::Resolved(values) => {
+                let (local, start, extra) = &**values;
+                if index < *start {
+                    local.get(index)
+                } else {
+                    extra.get(index - *start)?.clone()
+                }
             },
             PropKind::Empty => None,
         }
-    }
-}
-
-fn animation_name(effect: &litchi_pptx::animations::Effect) -> &str {
-    use litchi_pptx::animations::Effect;
-    match effect {
-        Effect::Appear => "appear",
-        Effect::Fade => "fade",
-        Effect::FlyIn => "fly",
-        Effect::FloatIn => "float",
-        Effect::Split => "split",
-        Effect::Wipe => "wipe",
-        Effect::Zoom => "zoom",
-        Effect::Bounce => "bounce",
-        Effect::Spin => "spin",
-        Effect::GrowShrink => "growShrink",
-        Effect::Custom(token) => match (effect.preset_class(), effect.preset_id()) {
-            ("exit", 1) => "disappear",
-            ("exit", 2) => "fly",
-            ("exit", 10) => "fade",
-            ("exit", 22) => "wipe",
-            ("entr" | "exit", 3) => "blinds",
-            ("entr" | "exit", 5) => "checkerboard",
-            ("entr" | "exit", 9) => "dissolve",
-            _ => token,
-        },
     }
 }
 
@@ -2906,6 +2933,25 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Node<'static>>();
 };
+
+/// Table frames indexed on this thread, for tests that count scans.
+#[cfg(test)]
+pub(super) mod table_scans {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SCANS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn note() {
+        SCANS.with(|scans| scans.set(scans.get() + 1));
+    }
+
+    /// The frames indexed since the previous call.
+    pub(in crate::format::pptx) fn take() -> usize {
+        SCANS.with(|scans| scans.replace(0))
+    }
+}
 
 /// Counts the text bodies items parse on the current thread, a cell's
 /// included, so a test can tell a reused body from a second parse.

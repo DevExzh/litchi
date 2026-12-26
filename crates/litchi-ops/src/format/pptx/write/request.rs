@@ -2,6 +2,8 @@
 //! another assignment and consume staging space even when its value is
 //! already present in the source. Decide those facts before projecting a
 //! request onto the individual native writers.
+mod rules;
+
 use super::super::{frame, spec::*};
 use super::{Kind, bound, error, text};
 use crate::format::metadata;
@@ -11,6 +13,7 @@ use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::{Code, PropValue, Props, Result};
 use litchi_core::FileFormat;
+use rules::*;
 use std::mem::size_of;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,280 +26,6 @@ pub(in crate::format::pptx) enum Owner {
     // payload reader. Their entire allowance excludes the other fields.
     Payload,
 }
-
-enum Rule {
-    /// This assignment cannot share a mutation with any other field.
-    Alone(&'static str),
-    /// Different input representations for one source.
-    Exclusive(&'static [&'static str]),
-    /// Only a nonempty paint replaces another fill choice.
-    Paint(&'static str, &'static str),
-    /// Shorthand writing a set of individual properties.
-    Covers(&'static str, &'static [&'static str], Code),
-    /// Script-specific fonts may repeat the general assignment.
-    Same(&'static str, &'static [&'static str]),
-    /// The segments after the color in a compound outline are optional.
-    Compound(&'static str, &'static [&'static str]),
-    /// A nonempty assignment restricts a companion value, if specified.
-    Requires(&'static [&'static str], &'static str, &'static str),
-    /// A replacement would erase an explicitly supplied sibling.
-    Retain(&'static str, &'static str),
-}
-
-struct Rules {
-    kinds: &'static [Kind],
-    rules: &'static [Rule],
-}
-
-// Existing text and click replacements retain the original companion
-// keys. New shapes and runs have no producer markup to replace.
-const TEXT_OR_CLICK: &[&str] = &["text", "link", "tooltip"];
-const CLICK: &[&str] = &["link", "tooltip"];
-static PARAGRAPH_OVERRIDES: [&str; 8] = [
-    "level",
-    "marginLeft",
-    "marginRight",
-    "indent",
-    "lineSpacing",
-    "list",
-    "tabs",
-    "lang",
-];
-const REPLACEMENT_RULES: &[Rules] = &[
-    Rules {
-        kinds: &[Kind::Paragraph],
-        rules: &[Rule::Covers(
-            "text",
-            &PARAGRAPH_OVERRIDES,
-            Code::UnsupportedProperty,
-        )],
-    },
-    // A group click is a separate operation. Warning mode must never retry
-    // it on its own after dropping a requested group frame assignment.
-    Rules {
-        kinds: &[Kind::Group],
-        rules: &[
-            Rule::Covers("name", CLICK, Code::UnsupportedCapability),
-            Rule::Covers("height", CLICK, Code::UnsupportedCapability),
-            Rule::Covers("width", CLICK, Code::UnsupportedCapability),
-            Rule::Covers("x", CLICK, Code::UnsupportedCapability),
-            Rule::Covers("y", CLICK, Code::UnsupportedCapability),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Group],
-        rules: &[Rule::Covers(
-            "alt",
-            TEXT_OR_CLICK,
-            Code::UnsupportedProperty,
-        )],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Picture],
-        rules: &[Rule::Covers(
-            "name",
-            TEXT_OR_CLICK,
-            Code::UnsupportedProperty,
-        )],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder],
-        rules: &[
-            Rule::Covers("opacity", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineOpacity", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("gradient", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineGradient", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("pattern", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("shadow", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("innerShadow", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("glow", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("softEdge", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("reflection", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("autoFit", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("cmpd", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("columns", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("direction", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("fontScale", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("headEnd", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("indent", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("line", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineAlign", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineCap", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineDash", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineJoin", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineSpacing", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lineWidth", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("list", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lnSpcReduction", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("margin", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("marginLeft", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("marginRight", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("miterLimit", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("spaceAfter", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("spaceBefore", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("tailEnd", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("textDirection", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("valign", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("wrap", TEXT_OR_CLICK, Code::UnsupportedProperty),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Run],
-        rules: &[Rule::Covers(
-            "baseline",
-            TEXT_OR_CLICK,
-            Code::UnsupportedProperty,
-        )],
-    },
-    Rules {
-        kinds: &[Kind::Picture],
-        rules: &[
-            Rule::Covers("brightness", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("compressionState", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("contrast", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("crop", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("cropBottom", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("cropLeft", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("cropRight", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("cropTop", CLICK, Code::UnsupportedProperty),
-            Rule::Covers("opacity", CLICK, Code::UnsupportedProperty),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Run],
-        rules: &[
-            Rule::Covers("cap", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("font.cs", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("font.ea", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("highlight", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("kern", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("lang", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("spacing", TEXT_OR_CLICK, Code::UnsupportedProperty),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Picture, Kind::Group],
-        rules: &[
-            Rule::Covers("flipH", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("flipV", TEXT_OR_CLICK, Code::UnsupportedProperty),
-            Rule::Covers("rotation", TEXT_OR_CLICK, Code::UnsupportedProperty),
-        ],
-    },
-];
-
-const RULES: &[Rules] = &[
-    Rules {
-        kinds: &[Kind::Slide, Kind::SlideMaster, Kind::SlideLayout],
-        rules: &[
-            Rule::Retain("background", "background.alpha"),
-            Rule::Retain("background", "background.mode"),
-            Rule::Retain("background", "background.scale"),
-            Rule::Retain("background.mode", "background.scale"),
-            Rule::Requires(&["background.scale"], "background.mode", "tile"),
-        ],
-    },
-    // Check the entire request before the no-op filter can discard a
-    // preset inferred from the current aspect ratio.
-    Rules {
-        kinds: &[Kind::Presentation],
-        rules: &[Rule::Requires(
-            &["slideWidth", "slideHeight"],
-            "slideSize",
-            "custom",
-        )],
-    },
-    Rules {
-        kinds: &[Kind::Slide],
-        rules: &[
-            Rule::Alone("notes"),
-            Rule::Retain("transition", "advanceTime"),
-            Rule::Retain("transition", "advanceClick"),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Equation],
-        rules: &[Rule::Exclusive(&["latex", "omml", "mtef"])],
-    },
-    Rules {
-        kinds: &[
-            Kind::Shape,
-            Kind::Placeholder,
-            Kind::Picture,
-            Kind::Group,
-            Kind::Run,
-            Kind::Hyperlink,
-        ],
-        rules: &[Rule::Retain("link", "tooltip")],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Run, Kind::Cell],
-        rules: &[Rule::Same("font", &["font.latin", "font.ea", "font.cs"])],
-    },
-    Rules {
-        kinds: &[Kind::Picture],
-        rules: &[Rule::Covers(
-            "crop",
-            &["cropLeft", "cropTop", "cropRight", "cropBottom"],
-            Code::InvalidValue,
-        )],
-    },
-    Rules {
-        kinds: &[Kind::Table, Kind::Cell],
-        rules: &[
-            Rule::Retain("border.all", "border.left"),
-            Rule::Retain("border.all", "border.right"),
-            Rule::Retain("border.all", "border.top"),
-            Rule::Retain("border.all", "border.bottom"),
-            Rule::Retain("border.all", "border.horizontal"),
-            Rule::Retain("border.all", "border.vertical"),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Cell],
-        rules: &[Rule::Covers(
-            "padding",
-            &[
-                "padding.left",
-                "padding.right",
-                "padding.top",
-                "padding.bottom",
-            ],
-            Code::InvalidArgument,
-        )],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder],
-        rules: &[
-            Rule::Paint("gradient", "fill"),
-            Rule::Paint("gradient", "pattern"),
-            Rule::Paint("pattern", "fill"),
-            Rule::Paint("lineGradient", "line"),
-            Rule::Retain("fill", "opacity"),
-            Rule::Retain("gradient", "opacity"),
-            Rule::Retain("pattern", "opacity"),
-            Rule::Retain("line", "lineOpacity"),
-            Rule::Retain("lineGradient", "lineOpacity"),
-            Rule::Retain("geometry", "adj"),
-            Rule::Compound("line", &["lineWidth", "lineDash"]),
-            Rule::Requires(&["fontScale", "lnSpcReduction"], "autoFit", "normal"),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Group],
-        rules: &[
-            Rule::Retain("keepAspect", "width"),
-            Rule::Retain("keepAspect", "height"),
-        ],
-    },
-    Rules {
-        kinds: &[Kind::Connector],
-        rules: &[Rule::Compound("color", &["lineWidth", "lineDash"])],
-    },
-    Rules {
-        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Connector],
-        rules: &[Rule::Requires(&["miterLimit"], "lineJoin", "miter")],
-    },
-];
 
 pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kind> {
     if metadata::is_root(target) || metadata::is_target(target) {
@@ -317,11 +46,13 @@ pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kin
 }
 
 /// Connector sides have OfficeCLI aliases in addition to their wire names.
-pub(in crate::format::pptx) fn connector_key(key: &str) -> &str {
+pub(in crate::format::pptx) fn frame_key(key: &str) -> &str {
     if key.eq_ignore_ascii_case("startSide") {
         "fromSide"
     } else if key.eq_ignore_ascii_case("endSide") {
         "toSide"
+    } else if key.eq_ignore_ascii_case("autoStart") {
+        "autoPlay"
     } else {
         key
     }
@@ -331,10 +62,13 @@ pub(in crate::format::pptx) fn connector_key(key: &str) -> &str {
 pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> crate::Error {
     if let Some(key) = err.property_wire()
         && let Some((name, _)) = props.iter().find(|(k, _)| {
-            connector_key(k.as_str()).eq_ignore_ascii_case(key)
+            frame_key(k.as_str()).eq_ignore_ascii_case(key)
                 || (key == "zorder" && super::super::stacking::key(k.as_str()))
+                || super::names_style(k.as_str(), key)
         })
         && key != name.as_str()
+        // A repeated chart key already names the later assignment exactly.
+        && !props.iter().any(|(k, _)| k.as_str() == key)
     {
         return err.with_property_wire(name.as_str());
     }
@@ -343,7 +77,7 @@ pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> 
 
 fn canonical(kind: Kind, key: &str) -> &str {
     if kind == Kind::Connector {
-        let key = connector_key(key);
+        let key = frame_key(key);
         if let Some(p) = kind
             .spec()
             .props
@@ -371,7 +105,7 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
         Kind::Chart => lookup!(CHART_WRITE_TABLE),
         Kind::Presentation => lookup!(SETTINGS),
-        Kind::Theme => lookup!(THEME_WRITE_TABLE),
+        Kind::Theme => THEME_WRITE_TABLE.name(key),
         Kind::Equation => lookup!(EQUATION_WRITE_TABLE),
         Kind::Slide => SLIDE_WRITE_TABLE.name(key),
         Kind::Audio | Kind::Video | Kind::Media => lookup!(MEDIA_WRITE_TABLE),
@@ -479,6 +213,12 @@ impl Request {
                 .iter()
                 .any(|field: &Field<'_>| field.key.eq_ignore_ascii_case(key))
             {
+                if kind == Kind::Chart {
+                    return Err(crate::format::chart::Assigned::duplicate(
+                        key,
+                        name.as_str(),
+                    ));
+                }
                 return Err(error(
                     Code::InvalidArgument,
                     "a property was assigned more than once",
@@ -502,7 +242,7 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
-            if matches!(kind, Kind::Shape | Kind::Placeholder) {
+            if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Cell) {
                 for (key, opacity) in [("fill", "opacity"), ("line", "lineOpacity")] {
                     let assigned = |key| fields.iter().position(|f| f.key == key);
                     if let (Some(paint), Some(i)) = (assigned(key), assigned(opacity))
@@ -566,12 +306,14 @@ impl Request {
                                 | TextSetter::BodyDirection
                                 | TextSetter::Wrap
                                 | TextSetter::Baseline
+                                | TextSetter::TextOutline(_)
+                                | TextSetter::Script(_)
                                 | TextSetter::Border(_)
                         )
                     ) {
                         return Err(error(
                             Code::UnsupportedProperty,
-                            "the element has no such property",
+                            "set this cell property separately from replacement text",
                         )
                         .with_property_wire(name.to_owned()));
                     }

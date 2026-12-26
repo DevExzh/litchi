@@ -7,6 +7,15 @@ use std::path::PathBuf;
 
 use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, OpenOptions, Placement, SourceMode};
 
+#[path = "ppt_slide_add/bulk.rs"]
+mod bulk;
+#[path = "ppt_slide_add/drawings.rs"]
+mod drawings;
+#[path = "ppt_slide_add/dump.rs"]
+mod dump;
+#[path = "ppt_slide_add/placement.rs"]
+mod placement;
+
 const SAMPLE: &str = "ole/ppt/SampleShow.ppt";
 
 fn fixture(path: &str) -> Vec<u8> {
@@ -150,14 +159,14 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
     );
     assert_eq!(
         refusal(
-            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "title"),
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "999"),
             "/"
         ),
-        Code::UnsupportedCapability
+        Code::InvalidValue
     );
     assert_eq!(
         refusal(
-            NewNode::wire("slide").prop(litchi_ops::Key::wire("title"), "x"),
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "custom"),
             "/"
         ),
         Code::UnsupportedProperty
@@ -321,4 +330,240 @@ fn slide_add_charges_the_authored_value_and_destination_before_coercion() {
     let invalid = NewNode::wire("slide").prop(Key::wire("duplicateFrom"), "unknown");
     assert_eq!(add(action, invalid), Err(Code::LimitExceeded));
     assert!(file.to_bytes().unwrap() == bytes);
+}
+
+#[test]
+fn inserted_titles_share_the_office_outline_and_survive_subsequent_edits() {
+    use litchi_ops::{Key, props::wire_entries};
+    use litchi_ppt::Package;
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    for (layout, roles) in [
+        ("Title and Content", [0, 1]),
+        ("titleBody", [0, 1]),
+        ("1", [0, 1]),
+        ("blank", [0, 1]),
+        ("title", [6, 5]),
+    ] {
+        let added = source
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("text"), "First\n第二")
+                    .prop(Key::wire("name"), "Intro")
+                    .prop(Key::wire("layout"), layout)
+                    .prop(Key::wire("title"), "Résumé 📊"),
+            )
+            .unwrap();
+        let bytes = added.file.to_bytes().unwrap();
+        let package = Package::from_bytes(&bytes).unwrap();
+        let reader = package.presentation().unwrap();
+        let page = reader.slide_at(0).unwrap().unwrap();
+        assert_eq!(page.name().as_deref(), Some("Intro"));
+        let bodies = page.outline_text_bodies();
+        assert_eq!(bodies.len(), 2);
+        for (index, body) in bodies.iter().enumerate() {
+            assert_eq!(body.text_header_instance() as usize, index);
+            assert_eq!(body.text_type().value(), roles[index]);
+            assert_eq!(body.text().unwrap(), ["Résumé 📊", "First\r第二"][index]);
+        }
+        each_owner(&bytes, |file| {
+            let title = "/slide[1]";
+            assert_eq!(
+                file.set(title, wire_entries(&["title=Résumé 📊"][..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+            let commit = file
+                .edit(|edit| {
+                    edit.set(title, wire_entries(&["title=Changed"][..]))?;
+                    edit.set(title, wire_entries(&["title=Résumé 📊"][..]))
+                })
+                .unwrap();
+            assert_eq!(previews(commit.file()), ["Résumé 📊"]);
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        });
+    }
+}
+
+#[test]
+fn text_and_layout_additions_replay_and_undo_as_slides() {
+    use litchi_ops::{Key, props::wire_entries};
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let change = source
+        .edit(|edit| {
+            edit.add("/", NewNode::wire("slide").prop(Key::wire("title"), "A"))?;
+            edit.add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("text"), "B\nLine two"),
+            )?;
+            edit.add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("layout"), "titleOnly")
+                    .prop(Key::wire("text"), "C"),
+            )?;
+            edit.set("/slide[2]", wire_entries(&["title=Added later"][..]))
+        })
+        .unwrap();
+    let file = change.file();
+    assert_eq!(
+        change
+            .patch()
+            .inverse()
+            .apply(file)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    assert_eq!(dump.items().len(), 4);
+    let replay = source.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(replay.file().text().unwrap(), file.text().unwrap());
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    assert!(file.text().unwrap().contains("Added later"));
+    assert!(file.text().unwrap().contains('C'));
+}
+
+#[test]
+fn unavailable_slide_properties_leave_the_other_assignments_in_warning_mode() {
+    use litchi_ops::batch::{self, ItemResult, Options, Unsupported};
+    let file = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    for (props, skipped) in [
+        (r#""LaYoUt":"custom","title":"First""#, "LaYoUt"),
+        (r#""title":"First","LaYoUt":"custom""#, "LaYoUt"),
+        (r#""layout":"bigObject","Title":"A""#, "Title"),
+        (r#""TeXt":"A","layout":"bigObject""#, "TeXt"),
+    ] {
+        let input = format!(
+            r#"[{{"command":"add","parent":"/","type":"slide","props":{{{props},"name":"Keep"}}}}]"#
+        );
+        let items = batch::from_bytes(input.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let change = file
+                .batch_with(
+                    &items,
+                    &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                )
+                .unwrap();
+            let ItemResult::Applied(applied) = &change.value()[0] else {
+                panic!("the slide name should still apply");
+            };
+            assert_eq!(applied.warnings.len(), 1);
+            assert_eq!(applied.warnings[0].property_wire(), Some(skipped));
+            let slide = change.file().get("/slide[1]").unwrap();
+            assert!(
+                slide
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == "name" && p.value().to_string() == "Keep")
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_groups_keep_paths_undo_and_failing_indices() {
+    use litchi_ops::{Key, Props, batch::ItemResult};
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let mut items = source.dump().unwrap().into_items();
+    for i in 1..=20 {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("slide".into());
+        item.parent = Some("/".into());
+        item.props = Some(Props::new().with(Key::wire("title"), format!("Title {i}")));
+        items.push(item);
+    }
+    let change = source.batch(&items, BatchMode::Atomic).unwrap();
+    for (i, result) in change.value().iter().enumerate().skip(1) {
+        let ItemResult::Applied(added) = result else {
+            panic!("missing slide {i}")
+        };
+        assert_eq!(
+            added.path.as_ref().unwrap().to_string(),
+            format!("/slide[{i}]")
+        );
+    }
+    assert_eq!(change.file().dump().unwrap().items().len(), items.len());
+    assert_eq!(
+        change
+            .patch()
+            .inverse()
+            .apply(change.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+    items[7].props = Some(Props::new().with(Key::wire("layout"), "999"));
+    let error = source.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!((error.code(), error.item()), (Code::InvalidValue, Some(7)));
+    let partial = source.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(matches!(&partial.value()[7], ItemResult::Failed(_)));
+    assert_eq!(previews(partial.file()).len(), 19);
+}
+
+#[test]
+fn two_content_uses_separate_half_body_slots_after_the_title() {
+    use litchi_ops::{Key, props::wire_entries};
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let added = source
+        .add(
+            "/",
+            NewNode::wire("slide")
+                .prop(Key::wire("layout"), "twoObj")
+                .prop(Key::wire("title"), "Columns")
+                .prop(Key::wire("text"), "Left"),
+        )
+        .unwrap();
+    let file = added
+        .file
+        .set("/slide[1]", wire_entries(&["title=Updated"][..]))
+        .unwrap();
+    let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let reader = package.presentation().unwrap();
+    let page = reader.slide_at(0).unwrap().unwrap();
+    let bodies = page.outline_text_bodies();
+    assert_eq!(
+        bodies
+            .iter()
+            .map(|b| b.text_type().value())
+            .collect::<Vec<_>>(),
+        [0, 7, 7]
+    );
+    assert_eq!(bodies[1].text().unwrap(), "Left");
+    assert!(bodies[2].text().unwrap().is_empty());
+}
+
+#[test]
+fn an_unknown_layout_lists_the_names_and_an_empty_slide_name_is_no_name() {
+    let source = eager(&fixture(SAMPLE));
+    let add = |key: &str, value: &str| {
+        source.add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire(key), value),
+        )
+    };
+    let error = add("layout", "nope").expect_err("unknown layout");
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    let suggestion = error.suggestion().expect("suggestion");
+    assert!(
+        suggestion.contains("Title Slide, Title and Content"),
+        "{suggestion}"
+    );
+    let commit = add("name", "").expect("empty name");
+    assert_eq!(previews(&commit.file).len(), previews(&source).len() + 1);
 }

@@ -17,6 +17,7 @@ use super::Nav;
 use super::node::{Node, Value, WriteSelection};
 use super::setters::Setter;
 use super::spec::{Kind, PARAGRAPH_REGISTRY, RUN_REGISTRY};
+use super::write::inherited_effects::clears_fill;
 use super::write::{Commit, WorkEdit};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
@@ -71,7 +72,7 @@ impl Docx {
         {
             let added = self.owner().finish((|| {
                 self.edit_policy()?;
-                let Ok(paragraph) = new_paragraph(node.props()) else {
+                let Some(paragraph) = simple_paragraph(node.props()) else {
                     // The ordinary route resolves the parent before reporting a
                     // property error, including on malformed source documents.
                     return Ok(None);
@@ -196,10 +197,22 @@ impl Docx {
                 ]),
             ));
         }
+        if node.kind_name().eq_ignore_ascii_case("watermark") {
+            if !matches!(parent.element_kind(), Kind::Body | Kind::Document)
+                || !matches!(placement, None | Some(Placement::End))
+            {
+                return Err(refusal("a watermark belongs to the document"));
+            }
+            let commit = self.watermark(editor, Some(node.props()), None)?;
+            return Ok((commit, Path::from_steps([Step::new("watermark")])));
+        }
         let kind = new_kind(node.kind_name())?;
         let (planned, anchor) = match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body) => {
-                let (paragraph, list) = new_paragraph_with_list(node.props())?;
+                let (paragraph, list) = new_paragraph_with_list(
+                    node.props(),
+                    self.covers_fill(node.props(), &parent)?,
+                )?;
                 let anchor = body_anchor(self, placement.as_ref(), false)?;
                 (
                     PlannedNode::Paragraph(Box::new(paragraph), list),
@@ -225,21 +238,31 @@ impl Docx {
                         ));
                     },
                 };
-                // Hyperlink runs make the addressable run axis differ from
-                // the direct runs the body route counts.
-                if let Value::Paragraph {
+                let Value::Paragraph {
                     paragraph: value, ..
                 } = &parent.value
-                    && super::element::run_locations(self, value)
-                        .is_ok_and(|locations| locations.iter().any(|location| location.len() != 1))
+                else {
+                    return Err(internal("a run parent has no paragraph"));
+                };
+                if super::nav::inlines(self, value).is_ok_and(|inlines| {
+                    inlines
+                        .iter()
+                        .any(|inline| matches!(inline, litchi_docx::Inline::Hyperlink(_)))
+                }) && super::element::run_locations(self, value)
+                    .is_ok_and(|locations| locations.iter().any(|location| location.len() != 1))
                 {
                     return self.add_nested(editor, &parent, kind, &node);
                 }
-                let run = new_run(node.props())?;
+                let run = new_run(node.props(), self.covers_fill(node.props(), &parent)?)?;
                 let at = run_position(self, &parent, placement.as_ref())?;
+                let ordinal = value.run_insertion_ordinal(at)?;
                 (
                     PlannedNode::Run(Box::new(run)),
-                    PlannedAnchor::Run { paragraph, at },
+                    PlannedAnchor::Run {
+                        paragraph,
+                        at,
+                        ordinal,
+                    },
                 )
             },
             (NewKind::Run, _) => {
@@ -293,11 +316,18 @@ impl Docx {
                         list,
                     )?;
                 }
-                paragraph_path(position)
+                paragraph_path(super::story::body_paragraph(self, anchor)?)
             },
-            (PlannedNode::Run(run), PlannedAnchor::Run { paragraph, at }) => {
-                let position = edit.insert_run(paragraph, at, &run)?;
-                run_path(paragraph, position)
+            (
+                PlannedNode::Run(run),
+                PlannedAnchor::Run {
+                    paragraph,
+                    at,
+                    ordinal,
+                },
+            ) => {
+                edit.insert_run(paragraph, at, &run)?;
+                super::element::path_with(&parent, Some((Kind::Run, ordinal)))
             },
             _ => return Err(internal("DOCX add plan does not match its parent")),
         };
@@ -552,6 +582,7 @@ enum PlannedAnchor {
     Run {
         paragraph: Position,
         at: Option<Position>,
+        ordinal: Position,
     },
 }
 
@@ -661,7 +692,9 @@ fn insert_command_paragraphs(
 
 /// A new paragraph that takes no list: `listStyle` and `start` are refused
 /// (headers, footers and notes, as on `set`).
-pub(super) fn new_paragraph(props: &Props<'_>) -> Result<NewParagraph> {
+///
+/// `covers_fill` is what [`Docx::covers_fill`] finds, as for the others.
+pub(super) fn new_paragraph(props: &Props<'_>, covers_fill: bool) -> Result<NewParagraph> {
     // Name each list key as given, so that a caller may leave it out.
     if let Some((key, _)) = props.iter().find(|(key, _)| {
         PARAGRAPH_REGISTRY
@@ -676,7 +709,7 @@ pub(super) fn new_paragraph(props: &Props<'_>) -> Result<NewParagraph> {
             key,
         ));
     }
-    let (paragraph, _) = new_paragraph_with_list(props)?;
+    let (paragraph, _) = new_paragraph_with_list(props, covers_fill)?;
     Ok(paragraph)
 }
 
@@ -684,6 +717,7 @@ pub(super) fn new_paragraph(props: &Props<'_>) -> Result<NewParagraph> {
 /// [`super::lists::number_added`] applies once it is inserted.
 pub(super) fn new_paragraph_with_list(
     props: &Props<'_>,
+    covers_fill: bool,
 ) -> Result<(NewParagraph, Option<super::lists::Request>)> {
     super::write::check_tab_aliases(props)?;
     super::setters::character::check(props, crate::ElementKind::Paragraph)?;
@@ -691,7 +725,7 @@ pub(super) fn new_paragraph_with_list(
     let mut run = NewRun::new("");
     let mut has_run = false;
     let mut list = None::<super::lists::Request>;
-    for (key, value) in props.iter() {
+    for (key, value) in ordered(props, covers_fill) {
         if let Some((_, entry)) = PARAGRAPH_REGISTRY.lookup(key.as_str()) {
             let result = match (entry.access, super::lists::list_setter(entry.access)) {
                 (_, Some(setter)) => {
@@ -741,11 +775,33 @@ pub(super) fn new_paragraph_with_list(
     Ok((paragraph, list))
 }
 
-pub(super) fn new_run(props: &Props<'_>) -> Result<NewRun> {
+/// A new paragraph or run that needs nothing from the styles; `None` leaves
+/// the properties, and any error in them, to the ordinary route.
+pub(super) fn simple_paragraph(props: &Props<'_>) -> Option<NewParagraph> {
+    (!clears_fill(props)).then(|| new_paragraph(props, false).ok())?
+}
+
+pub(super) fn simple_run(props: &Props<'_>) -> Option<NewRun> {
+    (!clears_fill(props)).then(|| new_run(props, false).ok())?
+}
+
+/// The properties, with a cleared fill that must cover the one of a style
+/// last, as it takes the text color.
+fn ordered<'p, 'v>(
+    props: &'p Props<'v>,
+    covers_fill: bool,
+) -> impl Iterator<Item = (&'p Key<'v>, &'p PropValue<'v>)> {
+    let last = move |key: &Key<'_>| covers_fill && key.as_str().eq_ignore_ascii_case("textFill");
+    let first = props.iter().filter(move |(key, _)| !last(key));
+    let covered = props.iter().filter(move |(key, _)| last(key));
+    first.chain(covered.map(|(key, _)| (key, &super::setters::text_effects::OFF)))
+}
+
+pub(super) fn new_run(props: &Props<'_>, covers_fill: bool) -> Result<NewRun> {
     let mut run = NewRun::new("");
     let mut has_text = false;
     super::setters::character::check(props, crate::ElementKind::Run)?;
-    for (key, value) in props.iter() {
+    for (key, value) in ordered(props, covers_fill) {
         let (_, entry) = RUN_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| property_error(error, key))?;
@@ -779,6 +835,7 @@ fn prepare_run_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
+    let value = super::setters::text_effects::for_new_entry(entry.access, value).unwrap_or(value);
     entry
         .prepare(Operation::Add, value, |setter, value| {
             if setter.is_text() {

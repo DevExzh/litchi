@@ -80,6 +80,23 @@ impl Scene {
         self.prefixes.style.is_some() && self.prefixes.fo.is_some()
     }
 
+    /// Whether an outline can use the document's drawing and property prefixes.
+    /// A solid stroke or dash can be stored without an SVG namespace.
+    #[must_use]
+    pub fn can_write_outline(
+        &self,
+        xml: &str,
+        object: Option<&Object>,
+        changes: &[(Attr, String)],
+    ) -> bool {
+        self.prefixes.style.is_some()
+            && self.prefixes.draw.is_some()
+            && object.is_none_or(|o| self.graphic_family(xml, o).is_some())
+            && changes
+                .iter()
+                .all(|(key, _)| self.prefixes.graphic_name(*key).is_some())
+    }
+
     /// Whether the paragraph copy of the requested area paint can be updated.
     /// Alternate bindings elsewhere on a paragraph style matter only when
     /// the style would actually need to be copied.

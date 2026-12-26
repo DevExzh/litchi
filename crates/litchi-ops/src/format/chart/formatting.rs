@@ -226,12 +226,6 @@ impl Changes {
                 self.format.plot_options.push(change);
             }
         }
-        if spec.variant().kind.is_extended() {
-            return Err(invalid(
-                "formatting requires a classic chart",
-                self.property(),
-            ));
-        }
         self.check(
             spec.title().is_some(),
             spec.legend().is_some(),
@@ -317,24 +311,9 @@ impl Changes {
                 },
                 _ => continue,
             };
-            return Err(invalid(message, prop.name));
+            return Err(super::admission::unsupported(prop.name, message));
         }
         Ok(())
-    }
-
-    #[cfg(feature = "xlsb")]
-    pub(crate) fn check_binary(
-        &mut self,
-        summary: &super::Summary,
-        title: bool,
-        legend: bool,
-    ) -> Result<()> {
-        let chart = summary
-            .chart
-            .as_deref()
-            .ok_or_else(|| invalid("formatting requires a classic chart", self.property()))?;
-        self.prepare_plot(chart)?;
-        self.check_chart(chart, title, legend)
     }
 }
 
@@ -472,17 +451,7 @@ pub(super) fn value(f: &Formatting, key: Field) -> Option<Value<'static>> {
         Field::TitleBold | Field::TitleColor | Field::TitleSize | Field::TitleFont => {
             return title(&f.title, key);
         },
-        Field::LegendFont if f.legend != Font::default() => {
-            let size = f
-                .legend
-                .size
-                .map(|n| (f64::from(n.get()) / 100.).to_string())
-                .unwrap_or_default();
-            let color = f.legend.color.map(color_name).unwrap_or_default();
-            let color = color.trim_start_matches('#');
-            let name = f.legend.name.as_deref().unwrap_or_default();
-            text_value(format!("{size}:{color}:{name}").trim_end_matches(':'))
-        },
+        Field::LegendFont => font_value(&f.legend)?,
         Field::LabelSize => Value::Length(Length::from_centipoints(
             i32::try_from(f.labels.size?.get()).ok()?,
         )),
@@ -496,4 +465,20 @@ pub(super) fn value(f: &Formatting, key: Field) -> Option<Value<'static>> {
         )),
         _ => return None,
     })
+}
+
+pub(super) fn font_value(font: &Font) -> Option<Value<'static>> {
+    if *font == Font::default() {
+        return None;
+    }
+    let size = font
+        .size
+        .map(|n| (f64::from(n.get()) / 100.).to_string())
+        .unwrap_or_default();
+    let color = font.color.map(color_name).unwrap_or_default();
+    let color = color.trim_start_matches('#');
+    let name = font.name.as_deref().unwrap_or_default();
+    Some(text_value(
+        format!("{size}:{color}:{name}").trim_end_matches(':'),
+    ))
 }

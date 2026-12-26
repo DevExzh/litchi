@@ -50,6 +50,7 @@ use crate::options::OpenOptions;
 use crate::{opc, pptx};
 
 mod advance;
+pub(crate) mod animation;
 pub(in crate::format) mod background;
 mod borders;
 mod chart;
@@ -58,6 +59,7 @@ mod columns;
 mod comments;
 pub(crate) mod create;
 mod drawing;
+mod effective;
 mod elements;
 mod equations;
 mod frame;
@@ -98,8 +100,8 @@ pub(crate) use spec::{
     AXIS_CAPABILITY_PROPS, CELL_CAPABILITY_PROPS, CELL_PROP_ALIASES, CHART_CAPABILITY_PROPS,
     COMMENT_CAPABILITY_PROPS, GROUP_CAPABILITY_PROPS, NOTES_CAPABILITY_PROPS,
     PARAGRAPH_CAPABILITY_PROPS, PARAGRAPH_PROP_ALIASES, PICTURE_CAPABILITY_PROPS,
-    PLACEHOLDER_CAPABILITY_PROPS, RUN_CAPABILITY_PROPS, RUN_PROP_ALIASES, SERIES_CAPABILITY_PROPS,
-    SETTINGS_ALIASES, SHAPE_CAPABILITY_PROPS, SHAPE_PROP_ALIASES, SLIDE_CAPABILITY_PROPS, SPEC,
+    RUN_CAPABILITY_PROPS, RUN_PROP_ALIASES, SERIES_CAPABILITY_PROPS, SETTINGS_ALIASES,
+    SHAPE_PROP_ALIASES, SLIDE_CAPABILITY_PROPS, SPEC,
 };
 pub(crate) use spec::{
     COLUMN_CAPABILITY_PROPS, HYPERLINK_CAPABILITY_PROPS, LAYOUT_CAPABILITY_PROPS,
@@ -123,6 +125,7 @@ pub(super) fn eager_package_from_source(
 
 /// The elements `set` writes (the capability report's `set` flag).
 pub(crate) const SETTABLE: &[&str] = &[
+    "animation",
     "slide",
     "shape",
     "placeholder",
@@ -164,14 +167,9 @@ pub(crate) const SETTABLE: &[&str] = &[
     "equation",
 ];
 
-/// The root's capability table: its document-property keys are settable on
-/// `/`.
-static PRESENTATION_CAPABILITY_PROPS: [crate::node::spec::PropSpec;
-    spec::PRESENTATION_PROPS.len()] =
-    crate::format::metadata::root_capability(spec::PRESENTATION_PROPS);
-
 /// The non-slide elements `add` creates when the owner admits shape adds.
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
+    "animation",
     "shape",
     "connector",
     "chart",
@@ -203,6 +201,7 @@ pub(crate) const SHAPE_ADDABLE: &[&str] = &[
 /// The non-slide elements `remove` deletes when the owner admits shape
 /// removal.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "animation",
     "shape",
     "placeholder",
     "picture",
@@ -235,9 +234,9 @@ pub(crate) const REMOVABLE: &[&str] = &[
 /// its read table; `None` keeps the spec's.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::spec::PropSpec]> {
     Some(match element {
-        "presentation" => &PRESENTATION_CAPABILITY_PROPS,
-        "shape" => SHAPE_CAPABILITY_PROPS,
-        "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
+        "presentation" => spec::ROOT_READ,
+        "shape" => &spec::SHAPE_CAPABILITY_PROPS,
+        "placeholder" => &spec::PLACEHOLDER_CAPABILITY_PROPS,
         "slide" => SLIDE_CAPABILITY_PROPS,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
@@ -611,7 +610,11 @@ impl Pptx {
         .with_origin(self.origin())
     }
 
-    pub(crate) fn write_to(&self, writer: impl Write) -> Result<()> {
+    pub(crate) fn write_to(&self, mut writer: impl Write) -> Result<()> {
+        self.write_body(&mut writer)
+    }
+
+    fn write_body(&self, writer: &mut dyn Write) -> Result<()> {
         self.finish(|| {
             if self.signature() == Signature::RemovalAuthorized {
                 return Ok(self.promote_unsigned()?.write_to(writer)?);
@@ -1463,5 +1466,7 @@ fn source_not_retained() -> Error {
     .with_suggestion("open it again with `OpenOptions::retain_source(true)`")
 }
 
+#[cfg(test)]
+mod table_batch_tests;
 #[cfg(test)]
 mod tests;

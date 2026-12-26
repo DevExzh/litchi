@@ -337,7 +337,7 @@ fn has_reference(bytes: &[u8]) -> bool {
 }
 
 // Update only changed slots, counting references from live persist owners.
-pub(super) fn release_slots(
+pub(in crate::slide_order) fn release_slots(
     reader: &Presentation,
     document: Option<&[u8]>,
     before: &[u8],
@@ -382,6 +382,7 @@ pub(super) fn release_slots(
             if refs == 0 && rest.len() > usize::from(fixed[41]) {
                 header = [0; 44];
                 header[..8].copy_from_slice(&[2, 0, 7, 0xf0, 36, 0, 0, 0]);
+                header[8..].copy_from_slice(&crate::odraw::EMPTY_FBSE);
                 entry = &[];
             } else {
                 header = *fixed;

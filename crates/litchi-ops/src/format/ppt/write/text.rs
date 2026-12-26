@@ -30,13 +30,15 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
     use litchi_ppt::slide_order::{Error::Refused, Refusal};
     let (key, reason, code) = match error {
         Native(Refused(Refusal::UnsupportedElement {
-            element: key @ ("src" | "gradient" | "opacity" | "fill" | "image" | "pattern"),
+            element:
+                key @ ("title" | "text" | "layout" | "src" | "gradient" | "opacity" | "fill" | "image"
+                | "pattern" | "flipH" | "flipV" | "rotation"),
             reason,
         })) => (key, reason, Code::UnsupportedProperty),
         Native(Refused(Refusal::InvalidElementValue {
-            element: "src",
+            element: key @ ("src" | "title" | "text"),
             reason,
-        })) => ("src", reason, Code::InvalidValue),
+        })) => (key, reason, Code::InvalidValue),
         _ => return Error::from(error).with_format(FileFormat::Ppt),
     };
     Error::new(code, reason)

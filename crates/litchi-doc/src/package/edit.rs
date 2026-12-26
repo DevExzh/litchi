@@ -14,9 +14,12 @@
 //! protection, and full-candidate validation gates remain authoritative at
 //! every publication boundary.
 
+mod lists;
 mod paragraph;
 mod settings;
+mod stories;
 mod story;
+mod styles;
 mod table;
 pub use paragraph::ParagraphLayouts;
 pub use settings::{DocumentSettings, SectionLayouts};
@@ -169,6 +172,8 @@ impl From<PackageError> for Error {
 }
 
 impl From<body_text::Error> for Error {
+    #[cold]
+    #[inline(never)]
     fn from(error: body_text::Error) -> Self {
         match error {
             body_text::Error::Refused(body_text::Refusal::OperationLimit { observed, limit }) => {

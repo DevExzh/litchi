@@ -1,0 +1,173 @@
+//! Write a report again with other fields, measures, filters or places.
+
+use super::remove::{deselect, drop_cache, links, recalculate, vacated};
+use super::{Element, Existing};
+use crate::error::{Result, invalid};
+use crate::part_edit::Staged;
+use crate::pivot::create::{grid::Grid, occupied, parts, source::Source};
+use crate::pivot::reader::reports::{apply, eager};
+use crate::pivot::{Create, PivotFieldRole, Report};
+use crate::raw::worksheet::edit::{Action, rewrite};
+use crate::sheet::equivalent;
+use crate::sheet::settings::{Commit, attrs};
+use crate::{EditOptions, Package};
+use litchi_opc::constants::relationship_type as rt;
+
+/// Whether a request names the fields of a report.
+fn same_axes(request: &Create, report: &Report) -> bool {
+    let axis = |new: &[String], old: &[PivotFieldRole]| {
+        new.len() == old.len()
+            && (new.iter().zip(old)).all(|(new, old)| equivalent(new.trim(), old.field_name.trim()))
+    };
+    let table = &report.table;
+    axis(&request.rows, &table.row_fields)
+        && axis(&request.cols, &table.column_fields)
+        && axis(&request.filters, &table.filter_fields)
+}
+
+/// Whether a request names the fields and measures of a report.
+fn same(request: &Create, report: &Report) -> bool {
+    let table = &report.table;
+    same_axes(request, report)
+        && request.values.len() == table.data_fields.len()
+        && (request.values.iter().zip(&table.data_fields)).all(|((name, subtotal), old)| {
+            equivalent(name.trim(), old.field_name.trim())
+                && subtotal.to_pivot_value_function() == old.function
+        })
+}
+
+impl Package {
+    /// Change a PivotTable by zero-based worksheet and report index into the
+    /// one a request describes. The fields and values of the request are
+    /// complete lists. An empty source, an absent position and absent
+    /// settings keep the present ones.
+    ///
+    /// A report with other fields, values, source or position is written
+    /// again from the present cells of its source.
+    ///
+    /// # Errors
+    ///
+    /// Refuses reports with content that would be lost, missing fields and
+    /// occupied destinations. No part is published on failure.
+    pub fn change_pivot(
+        &self,
+        sheet: usize,
+        index: usize,
+        request: &Create,
+        options: EditOptions,
+    ) -> Result<Commit> {
+        let mut stage = Staged::new_with_options(self, "change_pivot", options)?;
+        let owner = stage.worksheet(sheet)?;
+        let present = |stage: &Staged| -> Result<Report> {
+            let mut reports = eager(stage.opc(), &owner, "")?.into_iter();
+            (reports.nth(index)).ok_or_else(|| invalid("missing pivot table"))
+        };
+        let book = self.workbook_ref();
+        let before = Existing::read(&stage, book, sheet, index)?;
+        let report = present(&stage)?;
+        if request.source.is_empty()
+            && request.position.is_none_or(|at| at == before.start())
+            && same(request, &report)
+        {
+            apply(&mut stage, sheet, index, &request.settings, true)?;
+            return Ok(Commit::new(stage.commit()?));
+        }
+
+        // The new report shows the subtotals of its own fields.
+        let mut settings = request.settings.clone();
+        let (mut outer, mut all) = (settings.subtotals.take(), settings.default_subtotal.take());
+        // With other fields, the setting is for all of them as in a new report.
+        if all.is_none() && !same_axes(request, &report) {
+            all = outer.take();
+        }
+        apply(&mut stage, sheet, index, &settings, false)?;
+        let pivot = Existing::read(&stage, book, sheet, index)?;
+        let report = present(&stage)?;
+        let target = (book.sheet(sheet)?).ok_or_else(|| invalid("missing worksheet"))?;
+        pivot.ensure_free(&stage, book, sheet)?;
+        occupied::ensure_unlocked(&target)?;
+        let mut stored = pivot.stored(&stage, &target, &before.definition, &report)?;
+        let new = &mut stored.request;
+        if !request.source.is_empty() {
+            new.source.clone_from(&request.source);
+        }
+        new.rows.clone_from(&request.rows);
+        new.cols.clone_from(&request.cols);
+        new.filters.clone_from(&request.filters);
+        new.values.clone_from(&request.values);
+        (new.settings.subtotals, new.settings.default_subtotal) = (outer, all);
+
+        let mut source = Source::read(book, &target, new.source.trim(), &new.values)?;
+        let old: Vec<_> = pivot.areas().collect();
+        occupied::ensure_apart(&target, &source, &old)?;
+        let anchor = request.position.unwrap_or(pivot.start());
+        let grid = Grid::build(&source, new, &stored.keep, anchor)?;
+        occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index))?;
+        let mut cells = vacated(&target, &old)?;
+        for (at, mut action) in grid.cells {
+            // A cell of the old report must not pass its format on.
+            if cells.contains_key(&at) {
+                action.merge(Action::reset_style());
+            }
+            cells.insert(at, action);
+        }
+        let xml = rewrite(stage.blob(&owner)?, target.name(), cells)?;
+        stage.replace_blob(&owner, xml)?;
+        deselect(&mut stage, &owner, &pivot.uri)?;
+
+        let cache = &mut source.cache;
+        cache.refresh_on_load = stored.refresh_on_load;
+        [
+            cache.created_version,
+            cache.refreshed_version,
+            cache.min_refreshable_version,
+        ] = stored.versions;
+        let (id, uri) = parts::cache(&mut stage, book, source)?;
+        if uri != stored.cache {
+            for rel in links(stage.opc().get_part(&pivot.uri)?.rels(), &stored.cache) {
+                stage
+                    .opc_mut()?
+                    .get_part_mut(&pivot.uri)?
+                    .rels_mut()
+                    .remove(&rel);
+            }
+            parts::link(&mut stage, &pivot.uri, &uri, rt::PIVOT_CACHE_DEFINITION)?;
+            drop_cache(&mut stage, &stored.cache)?;
+        }
+        let body = grid.view.xml(&pivot.name, id, new)?;
+        let xml = joined(stage.blob(&pivot.uri)?, &pivot.definition, &body, id)?;
+        crate::source_limits::validate_xml_limits(&xml, stage.opc().read_limits())?;
+        stage.replace_blob(&pivot.uri, xml)?;
+        recalculate(&mut stage, book)?;
+        Ok(Commit::new(stage.commit()?))
+    }
+}
+
+/// The new fields and items in the old definition. Its root element, which
+/// describes the view, its style and its extensions remain.
+fn joined(old: &[u8], root: &Element, new: &str, cache: u32) -> Result<Vec<u8>> {
+    let malformed = || invalid("expected the elements of a pivot table");
+    let first = root.children.first().ok_or_else(malformed)?;
+    let tail = (root.children.iter())
+        .find(|child| matches!(&*child.name, "pivotTableStyleInfo" | "extLst"));
+    let tail = match tail {
+        Some(child) => child.span.start,
+        None => root
+            .children
+            .last()
+            .map_or(first.span.end, |last| last.span.end),
+    };
+    let body = (new.find("<location").zip(new.rfind("<pivotTableStyleInfo")))
+        .and_then(|(start, end)| new.get(start..end))
+        .ok_or_else(malformed)?;
+    let open = &old[root.span.start..first.span.start];
+    let mut out = old[..root.span.start].to_vec();
+    if root.number("cacheId") == Some(cache) {
+        out.extend_from_slice(open);
+    } else {
+        out.extend(attrs(open, &[("cacheId", Some(cache.to_string()))])?);
+    }
+    out.extend_from_slice(body.as_bytes());
+    out.extend_from_slice(&old[tail..]);
+    Ok(out)
+}

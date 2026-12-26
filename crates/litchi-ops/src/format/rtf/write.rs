@@ -35,6 +35,7 @@ use formatting::{
 };
 mod marks;
 mod metadata;
+mod objects;
 mod picture;
 pub(crate) mod removal;
 mod scripts;
@@ -180,6 +181,10 @@ pub(crate) fn add_command(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = resolve_exact(file, &parent)?;
+    if let Some(kind) = table::structure::kind(&node) {
+        return table::structure::add(file, &parent, kind, &node, limits)
+            .map_err(|e| e.with_format(FileFormat::Rtf));
+    }
     if name_eq(node.kind_name(), "r") || name_eq(node.kind_name(), "run") {
         if parent.element_kind() != super::Kind::Paragraph {
             return Err(Error::new(
@@ -189,6 +194,9 @@ pub(crate) fn add_command(
             .with_format(FileFormat::Rtf));
         }
         return add_run_with_limits(file, parent, node, limits, replay);
+    }
+    if objects::accepts(&node) {
+        return objects::add(file, parent, &node, limits);
     }
     if name_eq(node.kind_name(), "tab") {
         let paragraph = parent
@@ -214,11 +222,10 @@ pub(crate) fn add_command(
         .with_format(FileFormat::Rtf));
     }
     if !name_eq(node.kind_name(), "p") && !name_eq(node.kind_name(), "paragraph") {
-        return Err(Error::new(
-            Code::UnsupportedElement,
-            "the RTF structural verb supports paragraph nodes only",
-        )
-        .with_format(FileFormat::Rtf));
+        return Err(
+            Error::new(Code::UnsupportedElement, "unsupported RTF body element")
+                .with_format(FileFormat::Rtf),
+        );
     }
     let props = node.props();
     let mut run = RunFormatPatch::new();
@@ -780,6 +787,7 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
         super::Kind::Picture => Some(MutationKind::Picture),
         super::Kind::Section
         | super::Kind::Bookmark
+        | super::Kind::Hyperlink
         | super::Kind::Field
         | super::Kind::Toc
         | super::Kind::Tab => marks::Target::of(node).map(|_| MutationKind::Mark),
@@ -1122,12 +1130,8 @@ pub(crate) fn remove_with_limits<'p>(
         MutationTargets::Mark(targets) => {
             return marks::remove(file, targets.as_slice(), limits);
         },
-        MutationTargets::Destination(_) => {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "RTF table cells, header/footer stories, notes and comments cannot be removed; set their text instead",
-            )
-            .with_format(FileFormat::Rtf));
+        MutationTargets::Destination(targets) => {
+            return table::structure::remove(file, targets.as_slice(), limits);
         },
         MutationTargets::Run(targets) => {
             // Removing text runs preserves their containing paragraphs and all

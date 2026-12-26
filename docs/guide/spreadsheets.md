@@ -17,6 +17,30 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
 properties.
 
+ODS files store formulas in the OpenFormula syntax, with brackets around
+references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
+You can write a formula in this syntax or the way Excel shows it:
+
+- A formula in OpenFormula syntax keeps its meaning. If references have no
+  brackets, they get them; nothing else changes.
+- A formula with `,` between its arguments is in Excel syntax and is
+  translated. `SUM(A1:A3,Sheet2!B1)` is stored as
+  `SUM([.A1:.A3];[$Sheet2.B1])`, and `get` returns the stored form.
+- With `;` between the arguments, arrays and functions have their OpenFormula
+  meaning: `{1;2|3;4}` has two rows, and `CEILING(-7;-2)` is -6. With `,` they
+  have that of Excel: `{1,2;3,4}` is the same array, and `CEILING(-7,-2)` is
+  -8. Functions that only Excel has, such as `XLOOKUP`, are translated in both.
+- An array such as `{1;2}` in a formula without `,` has two columns, as in
+  OpenFormula.
+- `!` after the name of a sheet belongs to the reference. After any other name
+  it is the intersection of two ranges, as in OpenFormula. A named range wins
+  over a sheet of the same name, unless the sheet name is in quotes or the
+  arguments are separated by `,`.
+- The same holds for the formulas of validations and conditions. There `get`
+  returns references without brackets, and `,` between arguments if that
+  means the same.
+- References to tables, such as `Sales[Total]`, are not translated.
+
 ```rust
 use litchi::{FileFormat, NewNode, props};
 
@@ -107,6 +131,11 @@ A value set in a heading cell of a table also renames its column. Headings
 are text, must differ from each other and cannot be cleared. A heading
 that a formula uses cannot be changed before that formula.
 
+Set `ref` on an existing table to move or resize it. If its first cell
+changes, the new header cells name the columns, and formulas in those cells
+become text. `headerRow=true` shows a hidden header row again. The column
+names then return to their cells, which must be empty or hold these names.
+
 Remove a table such as `/Sheet1/table[1]` to turn it back into ordinary
 cells. References to the table in formulas prevent its removal.
 
@@ -114,6 +143,41 @@ Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
 to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
+
+## Sorting XLSX rows
+
+Set `sort=B desc,C` on `/Sheet1/A1:D50` to order the rows by column B
+from highest to lowest, then by column C from lowest to highest. Add
+`sortHeader=true` to keep the first row in place. A sheet path uses the
+stored cells' extent and assumes a header when the sheet has an auto-filter.
+A range includes its first row by default. For a table, select its entire
+data range, excluding the header and totals.
+
+Hidden rows, including rows excluded by a filter, keep their positions.
+Visible rows with equal keys retain their original order. Numbers and dates
+sort together. Text comparisons ignore case and compare base letters before
+accents. Punctuation and locale-specific ordering can differ from Excel.
+Blanks come last in either direction. If a formula used as a key has no
+cached result, recalculate and save the workbook before sorting.
+
+Values, styles, cached results, notes, comment threads, hyperlinks and
+validation rules follow their cells. Relative references in moved formulas
+adjust to the new location. Row heights move only when the selection covers
+all stored cells in those rows. Cell-bound pictures, shapes and charts that
+fit in one row follow it. The command warns once if a drawing spans rows or
+its anchor cannot move safely.
+
+A sort is refused if it would tear apart a validation rule whose formula has
+relative references, because the cell that the formula counts from would
+no longer be certain. Merged cells and shared or array formulas in the
+selection are refused too.
+
+Formulas outside the selection, fixed-position drawings, conditional formats,
+sparklines, protected ranges, ignored errors and cell watches keep their
+addresses.
+The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
+again after editing the data. Set `sort=none` or pass an empty `sort`
+value to clear the saved setting without rearranging the rows.
 
 ## XLSX column widths
 
@@ -196,6 +260,46 @@ Choose either a fixed `width` or `autofit=true` in one edit.
 Set `numberformat` on a column to change its default Excel format code.
 Existing cells keep their individual formats.
 
+## XLS worksheet filters
+
+Set `autoFilter` on a worksheet to an A1 range such as `B2:D50`. Use
+`true` for the used range and `false` or `none` to remove the filter.
+The first row contains the headings. Resize a range with active criteria
+on its `autofilter` node to keep the conditions on their column offsets.
+
+To filter the data, add an `autofilter` with `range=B2:D50`, or set
+criteria on `/Sheet1/autofilter`. Column offsets start at zero, so
+`criteria0.contains=West` and `criteria2.gte=50` keep rows where column
+B contains West and column D is at least 50. A filter uses stored cell
+values, including the stored results of formulas. A row that depends on a
+formula without a stored result stays as it is, and the command warns with
+the number of such rows.
+
+- Compare with `equals`, `notEquals`, `gt`, `gte`, `lt` or `lte`.
+- Match text with `contains`, `doesNotContain`, `beginsWith` or `endsWith`.
+- Use `between=10,20` for an inclusive interval or `notBetween=10,20`
+  for values outside it. Two separate comparisons on one column match
+  if either holds.
+- Use `top`, `bottom`, `topPercent` or `bottomPercent` for numeric rankings.
+  Use `blanks=true` or `nonBlanks=true` to test for empty cells.
+- `notEquals` and `doesNotContain` also show empty cells. Add a second
+  condition to hide them: `["and","notEquals=Red","nonBlanks=true"]`.
+- Text matches such as `contains` do not find numbers. A formula with an
+  empty text as its result, such as `=""`, counts as blank.
+- Give dates as serial numbers: `criteria0.gte=45296` for 2024-01-05.
+
+Read back `criteria0`, `criteria1` and so on. A single condition uses
+`operator=value`, with Excel wildcards for text matches. Two conditions
+use a JSON string such as `["and","gte=10","lte=20"]`. You can pass
+either form back to the same key. An empty value such as `criteria0=`
+clears the condition of one column. Extended filters such as color and
+icon filters are read-only.
+
+Changing a condition or the range applies the filter to every row of the
+range. Setting what the filter already holds changes nothing. Use
+`reapply=true` to apply the filter again after cell edits, and
+`reapply=false` to change a condition without showing or hiding rows.
+
 ## XLS merged cells
 
 Set `merge` to `true` on a range such as `/Sheet1/A1:C2`. The top-left
@@ -217,6 +321,8 @@ cell or a range of stored cells can combine `font.name`, `font.size`,
 `font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
 `numberformat` with alignment, fill, border and protection settings.
 Set `quotePrefix` to `true` to mark prefixed text without changing the stored value.
+A range with cells that are not stored accepts `fill` and
+`alignment.horizontal`, which create blank cells, but no font or number format.
 Include the top-left cell when formatting a merged region.
 Use `null` to clear an underline or restore the General number format.
 
@@ -363,7 +469,7 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
-## XLSX shape and picture effects
+## XLSX and XLSB shape and picture effects
 
 Use these properties when adding or editing a shape or picture, for example
 at `/Sheet1/shape[1]` or `/Sheet1/picture[1]`. Reads report direct effects.
@@ -382,7 +488,32 @@ For `glow` and `shadow`, a color alone uses the default dimensions. Use
 `FF0000@0,accent1@30,0000FF@100,angle=90deg`. Use either `fill` or
 `gradientFill` in a command. Each replaces the other. Set `hyperlink` on
 a shape to an external target. Use `none` or null to clear the link or
-gradient. A dump omits worksheet drawings.
+gradient. A dump omits these shapes and pictures.
+
+## XLSX and XLSB charts
+
+Add a `chart` to a worksheet, change it at a path such as `/Sheet1/chart[1]`,
+and remove it with its data. Both formats take the same properties.
+
+- `dataRange=Sheet1!A1:C5` reads the names from the first row, the
+  categories from the first column and one series from each other column.
+- `data=North:1,2,3;South:4,5,6` stores the values in the chart, with
+  `categories=Q1,Q2,Q3`.
+- `series1.values=Sheet1!B2:B5`, `series1.name` and `series1.color` describe
+  one series.
+- `chartType` selects the type, for example `column`, `line`, `pie`,
+  `scatter` or `waterfall`.
+- `anchor=D2:K16`, or `x`, `y`, `width` and `height` in cells, place the chart.
+
+The chart keeps a copy of the cell values that it read. Changing the cells
+later does not change that copy; a spreadsheet program refreshes it. Add a
+`series` below a chart to append data. Set names, values and colours at
+`/Sheet1/chart[1]/series[1]`, and scales and gridlines at
+`/Sheet1/chart[1]/axis[1]`. Renaming a worksheet updates the ranges.
+
+An XLSB dump replays the charts that `add` can build with exactly the same
+content. It warns once per sheet about others, such as charts from another
+program or with values from formulas. An XLSX dump omits charts.
 
 ## XLSX data bars
 
@@ -405,7 +536,7 @@ later classic additions and removals on that sheet are refused. A dump replays
 supported linked bars in priority order and warns once per sheet about skipped
 bars.
 
-## XLS and XLSX pictures
+## XLS, XLSX and XLSB pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
@@ -423,18 +554,18 @@ accept up to 2,048 UTF-16 units. Clearing a link also removes its tooltip.
 
 Reads return numeric crop percentages. Setting `crop=0` removes the crop
 in XLS unless the picture needs to override a workbook default. A picture
-without a crop returns no crop properties in XLS. XLSX reports `0,0,0,0`
-after clearing. Only XLSX supports `opacity` (a fraction from 0 to 1 or a
+without a crop returns no crop properties in XLS. XLSX and XLSB report `0,0,0,0`
+after clearing. Both support `opacity` (a fraction from 0 to 1 or a
 percentage such as `75%`) and `decorative` (whether assistive technology
-should skip the image). XLSX reads return opacity as a fraction.
+should skip the image). Both report opacity as a fraction.
 
 An XLS dump replays embedded PNG and JPEG pictures within the replay limits.
 If several pictures share an image, the first add embeds it. Later adds use a
 `cid:` reference to that image in the workbook. Keep those adds in order.
 The add command uses whole cells for position and size. The dump warns once
 per sheet when it omits pictures, offsets within cells, unsupported links or
-other formatting. An XLSX dump skips pictures and warns once per sheet whose
-drawing references images, including fills and fallbacks.
+other formatting. XLSX and XLSB dumps skip pictures and warn once per sheet
+whose drawing references images, including fills and fallbacks.
 
 ## XLSX and XLSB sparklines
 

@@ -17,10 +17,11 @@ use litchi_drawingml::text::body::{
 };
 use litchi_drawingml::text::{Alignment, Strike, Underline};
 use litchi_pptx::shape::owned::Handle as ShapeHandle;
-use litchi_pptx::table::{Properties as TableProperties, Table};
+use litchi_pptx::table::shape::TableIndex;
 
 use super::node::TableItem;
 use super::spec::{Kind, ParagraphKey, RunKey, ShapeKey};
+use super::write::text::glyph::{Part as OutlinePart, outline_text};
 use crate::error::Result;
 use crate::node::Value;
 use crate::value::{Color, Rgba, Scheme, System, Transform, TransformKind};
@@ -80,57 +81,28 @@ impl super::node::Node<'_> {
     }
 }
 
-/// The table a graphic frame holds.
-fn table(handle: &ShapeHandle) -> Result<Table<'_>> {
-    Ok(handle.table()?)
-}
-
 /// A table's row count and its first row's cell count.
 pub(crate) fn table_shape(handle: &ShapeHandle) -> Result<(usize, usize)> {
-    let table = table(handle)?;
-    let rows = table.rows()?;
-    let cols = rows.first().map_or(0, |row| row.cell_count());
-    Ok((rows.len(), cols))
-}
-
-/// A table's `a:tblPr` switches and style.
-pub(crate) fn table_properties(handle: &ShapeHandle) -> Result<Option<TableProperties>> {
-    Ok(table(handle)?.properties()?)
-}
-
-/// The number of cells in row `row` (zero-based) of a table.
-pub(crate) fn row_cells(handle: &ShapeHandle, row: u32) -> Result<usize> {
-    Ok(table(handle)?
-        .rows()?
-        .get(row as usize)
-        .map_or(0, |row| row.cell_count()))
+    let table = TableIndex::read(handle)?;
+    Ok((table.row_count()?, table.cell_count(0)?))
 }
 
 /// The text of a table cell, paragraphs separated by line feeds.
 pub(crate) fn cell_text(item: &TableItem) -> Result<String> {
-    let table = table(&item.table.handle)?;
-    let Some(row) = table.rows()?.get(item.row as usize).copied() else {
-        return Ok(String::new());
-    };
-    match row.cells()?.get(item.column as usize) {
+    match item
+        .table
+        .table_index()?
+        .cell(item.row as usize, item.column as usize)?
+    {
         Some(cell) => Ok(cell.text()?),
         None => Ok(String::new()),
-    }
-}
-
-/// A table row's height (`a:tr@h`).
-pub(crate) fn row_height(item: &TableItem) -> Result<Option<i64>> {
-    let table = table(&item.table.handle)?;
-    match table.rows()?.get(item.row as usize) {
-        Some(row) => Ok(row.height()?),
-        None => Ok(None),
     }
 }
 
 /// A table cell's text body with its local properties;
 /// `None` for a missing cell or a cell without a body.
 pub(crate) fn cell_body(item: &TableItem) -> Result<Option<Body>> {
-    let table = table(&item.table.handle)?;
+    let table = item.table.table_index()?;
     match table.cell(item.row as usize, item.column as usize)? {
         Some(cell) => Ok(cell.text_body()?),
         None => Ok(None),
@@ -177,6 +149,11 @@ pub(crate) fn cell_value(
         )
         .map(|s| Value::Text(Cow::Owned(s))),
         CellKey::Baseline => None,
+        CellKey::Opacity => Value::number(f64::from(properties.opacity?) / 100_000.),
+        CellKey::Bevel => Some(Value::Text(Cow::Owned(super::style::bevel_text(
+            properties.bevel?,
+        )))),
+        CellKey::Image => properties.picture.then_some(Value::Token("true")),
         CellKey::Colspan
         | CellKey::Rowspan
         | CellKey::Hmerge
@@ -220,11 +197,13 @@ pub(crate) fn cell_value(
 
 /// The text of every cell of a table, row by row.
 pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
-    let table = table(handle)?;
+    let table = TableIndex::read(handle)?;
     let mut cells = Vec::new();
-    for row in table.rows()? {
-        for cell in row.cells()? {
-            cells.push(cell.text()?);
+    for row in 0..table.row_count()? {
+        for column in 0..table.cell_count(row)? {
+            if let Some(cell) = table.cell(row, column)? {
+                cells.push(cell.text()?);
+            }
         }
     }
     Ok(cells)
@@ -334,6 +313,14 @@ impl<'a> Facts<'a> {
             ShapeKey::Spacing => run_value(self.first?, RunKey::Spacing),
             ShapeKey::Color if !self.mixed_color => character(RunKey::Color),
             ShapeKey::Lang => uniform_character(self.paragraphs, RunKey::Lang),
+            ShapeKey::TextFill => uniform_character(self.paragraphs, RunKey::TextFill),
+            ShapeKey::TextOutline => uniform_character(self.paragraphs, RunKey::TextOutline),
+            ShapeKey::TextOutlineColor => {
+                uniform_character(self.paragraphs, RunKey::TextOutlineColor)
+            },
+            ShapeKey::TextOutlineWidth => {
+                uniform_character(self.paragraphs, RunKey::TextOutlineWidth)
+            },
             ShapeKey::Kern => uniform_character(self.paragraphs, RunKey::Kern),
             _ => None,
         }
@@ -513,6 +500,24 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
         RunKey::Kern => properties
             .kerning
             .map(|kerning| Value::Int(i64::from(kerning.get()))),
+        RunKey::TextFill => match properties.fill.as_ref()? {
+            litchi_drawingml::text::body::TextFill::None => Some(Value::Token("none")),
+            litchi_drawingml::text::body::TextFill::Gradient => {
+                let gradient = properties.paint.as_ref()?.gradient.as_ref()?;
+                crate::format::paint::gradient_text(gradient, false)
+                    .map(|text| Value::Text(Cow::Owned(text)))
+            },
+            _ => None,
+        },
+        RunKey::TextOutline | RunKey::TextOutlineColor | RunKey::TextOutlineWidth => {
+            let part = match key {
+                RunKey::TextOutline => OutlinePart::Whole,
+                RunKey::TextOutlineColor => OutlinePart::Color,
+                _ => OutlinePart::Width,
+            };
+            let outline = properties.paint.as_ref()?.outline.as_ref()?;
+            outline_text(outline, part).map(|text| Value::Text(Cow::Owned(text)))
+        },
         // Resolved through the slide's relationships by the node layer.
         RunKey::Link | RunKey::Tooltip => None,
         RunKey::Lang => properties

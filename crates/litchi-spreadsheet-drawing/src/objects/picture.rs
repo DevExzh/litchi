@@ -69,7 +69,10 @@ pub(super) fn click_id(tag: &BytesStart<'_>) -> Option<String> {
 type Edits = Vec<(Range<usize>, String)>;
 
 fn ambiguous() -> Error {
-    invalid("ambiguous drawing markup or click relationship")
+    Error::ProtectedPaint(
+        "edit_drawing",
+        "ambiguous drawing markup or click relationship",
+    )
 }
 
 struct Tag<'a> {
@@ -188,7 +191,9 @@ fn format_object(
         limits,
     )
     .map_err(|e| match e {
-        Error::Invalid(_) if change.effects.is_some() || change.hyperlink.is_some() => {
+        Error::Invalid(_) | Error::ProtectedPaint("edit_drawing", _)
+            if change.effects.is_some() || change.hyperlink.is_some() =>
+        {
             Error::ProtectedPaint(
                 "effects",
                 "the selected drawing has ambiguous or alternate markup",
@@ -231,7 +236,8 @@ fn format_object(
             Ok(crop) => crop.flatten(),
             Err(_) if change.crop.iter().all(Option::is_some) => None,
             Err(_) => {
-                return Err(invalid(
+                return Err(Error::ProtectedPaint(
+                    "crop",
                     "the current crop is unreadable, set all four edges",
                 ));
             },
@@ -258,7 +264,7 @@ fn format_object(
         }
         let [l, t, r, b] = edges.map(i64::from);
         if !edits.is_empty() && (l + r >= 100_000 || t + b >= 100_000) {
-            return Err(invalid(
+            return Err(Error::InvalidValue(
                 "opposite crop edges must leave some of the picture visible",
             ));
         }
@@ -489,7 +495,7 @@ fn locate<'a>(
             Event::Eof => break,
             _ => continue,
         };
-        if inspect && stack.len() < 4 && tag.attributes_raw().contains(&b'&') {
+        if inspect && stack.len() <= 5 && tag.attributes_raw().contains(&b'&') {
             source::resolve_paint_bindings(reader.resolver_mut(), &tag).map_err(|_| ambiguous())?;
         }
         let uri = match reader.resolver().resolve_element(tag.name()).0 {

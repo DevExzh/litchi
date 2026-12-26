@@ -16,11 +16,12 @@
 //! `EscherDggRecord.allocateShapeId` does; every other byte of the live
 //! document is copied exactly.
 
+use crate::writer::spec::SlideLayoutType as Geometry;
 use std::collections::BTreeMap;
 
 use super::{Error, PackageError, Refusal, Result};
 
-use super::{Position, SlidePayload, Transaction, layout, persisted_record, require_master};
+use super::{NewSlide, Position, Transaction};
 
 impl Transaction {
     /// Inserts a blank slide at a projected position; `position ==
@@ -46,50 +47,15 @@ impl Transaction {
         position: Position,
         name: Option<&str>,
     ) -> Result<()> {
-        self.require_change_allowed()?;
-        let count = self.slide_count();
-        if position.get() > count {
-            return Err(Error::Refused(Refusal::SlideNotFound { position }));
-        }
-        let slides = self.document.slides()?;
-        let neighbor = position
-            .get()
-            .checked_sub(1)
-            .or_else(|| (count > 0).then_some(0))
-            .map(|index| slides[index].persist_id());
-        let (master_id, color_scheme) = match neighbor {
-            Some(persist_id) => {
-                let record = match self.inserted_records.get(&persist_id) {
-                    Some(record) => record.clone(),
-                    None => persisted_record(&self.working, persist_id)?,
-                };
-                master_and_scheme(&record)?
-            },
-            None => {
-                let master = self
-                    .document
-                    .masters()?
-                    .first()
-                    .copied()
-                    .ok_or(Error::Refused(Refusal::MissingMasterDependency {
-                        master_id: 0,
-                    }))?;
-                (master.master_id(), None)
-            },
-        };
-        require_master(&self.document, master_id)?;
-        let allocation = allocate_blank(&self.working, &self.inserted_records)?;
-        let mut record = slide_record(master_id, color_scheme, allocation)?;
-        if let Some(name) = name {
-            record = layout::named_slide(&record, name)?;
-        }
-        let payload = SlidePayload {
-            group: slide_list_group(),
-            record,
-            master_id,
-            pictures: Vec::new(),
-        };
-        self.insert_payload(position, payload)
+        self.insert_slides(
+            position,
+            &mut std::iter::once(NewSlide {
+                layout: Geometry::Blank,
+                name,
+                title: None,
+                body: None,
+            }),
+        )
     }
 }
 
@@ -201,7 +167,7 @@ pub(super) struct Allocation {
 
 mod inventory;
 pub(super) use inventory::{
-    allocate, allocate_blank, validate, validate_insertions, validate_shape,
+    Allocator, allocate, validate, validate_insertions, validate_shape, validate_shapes,
 };
 
 /// Encodes a blank `SlideContainer` following `master_id`, with the given

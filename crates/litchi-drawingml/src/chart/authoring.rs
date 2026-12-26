@@ -504,8 +504,11 @@ pub struct Spec {
     category_axis_title: Option<String>,
     value_axis_title: Option<String>,
     binding: Binding,
+    /// The first bound column holds the X values of every series.
+    shared_x: bool,
     appearance: Appearance,
     series_kinds: Vec<Kind>,
+    pub(super) extended_text: Option<Box<super::chartex::TextSettings>>,
     formats: Vec<crate::chart::edit::SeriesFormat>,
     secondary: Vec<usize>,
     sizes: Vec<(usize, Vec<f64>, Option<String>)>,
@@ -530,7 +533,7 @@ pub(crate) fn srgb(color: &Argb) -> String {
     }
 }
 
-fn line_xml(line: &Line) -> String {
+pub(super) fn line_xml(line: &Line) -> String {
     let width = line
         .width
         .map(|points| format!(r#" w="{}""#, (points * 12_700.0).round() as i64))
@@ -566,8 +569,10 @@ impl Spec {
             category_axis_title: None,
             value_axis_title: None,
             binding: Binding::Literal,
+            shared_x: false,
             appearance: Appearance::default(),
             series_kinds: Vec::new(),
+            extended_text: None,
             formats: Vec::new(),
             secondary: Vec::new(),
             sizes: Vec::new(),
@@ -802,6 +807,17 @@ impl Spec {
         self
     }
 
+    /// Bind a scatter or bubble chart to a plain table: its first column holds
+    /// the X values of every series and each following column the values of one
+    /// series, as Excel reads a selected range. Bubble sizes repeat the values.
+    /// Without this, [`Binding::Sheet`] refers to the [`Spec::sheet_layout`]
+    /// columns. Other charts already read a table this way.
+    #[must_use]
+    pub const fn with_shared_x(mut self) -> Self {
+        self.shared_x = true;
+        self
+    }
+
     /// Bind the values of series `index` to the worksheet range `values`
     /// (`Sheet1!$B$2:$B$13`), and its categories to `categories` when
     /// given; the series keeps its cached values. Each reference overrides the
@@ -1031,7 +1047,12 @@ impl Spec {
         Ok(())
     }
 
-    fn validate_appearance(&self) -> Result<()> {
+    /// Check chart formatting independently of the series data. This allows
+    /// callers to validate an edit even when a chart has no writable data cache.
+    ///
+    /// # Errors
+    /// Returns [`Error::Invalid`] for inconsistent settings or out-of-range values.
+    pub fn validate_appearance(&self) -> Result<()> {
         let appearance = &self.appearance;
         let invalid = |message: &str| Err(Error::Invalid(message.into()));
         if appearance.colors.len() > MAX_POINTS {
@@ -1285,7 +1306,7 @@ impl Spec {
         else {
             return None;
         };
-        let name = quote_sheet(sheet);
+        let name = litchi_core::selector::quoted_sheet_name(sheet);
         let column = column_name(column + column_origin);
         let (first_row, last_row) = (first_row + row_origin, last_row + row_origin);
         Some(if first_row == last_row {
@@ -1413,14 +1434,18 @@ impl Spec {
                     built.explosion = appearance.explosion;
                 }
                 if self.is_xy() {
-                    let first = index * stride;
+                    let (first, y, size) = if self.shared_x {
+                        (0, index + 1, index + 1)
+                    } else {
+                        (index * stride, index * stride + 1, index * stride + 2)
+                    };
                     let x = x_values.get(..points).unwrap_or(&x_values).to_vec();
                     built.x_values = Some(self.numbers(first, x));
-                    built.y_values = Some(self.numbers(first + 1, series.values.clone()));
+                    built.y_values = Some(self.numbers(y, series.values.clone()));
                     if self.variant.kind == Kind::Bubble {
                         let data = self.sizes(index);
                         let points = data.map_or(&series.values, |(_, sizes, _)| sizes);
-                        let mut sizes = self.numbers(first + 2, points.clone());
+                        let mut sizes = self.numbers(size, points.clone());
                         if let Some((_, _, Some(reference))) = data {
                             sizes.source_ref = Some(DataSourceRef::new(reference.clone()));
                         }
@@ -1868,22 +1893,6 @@ impl Spec {
             }
         }
         Ok(xml)
-    }
-}
-
-/// Quote a worksheet name for a formula when it is not a plain identifier.
-fn quote_sheet(name: &str) -> String {
-    let plain = name
-        .chars()
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_');
-    if plain {
-        name.to_owned()
-    } else {
-        format!("'{}'", name.replace('\'', "''"))
     }
 }
 

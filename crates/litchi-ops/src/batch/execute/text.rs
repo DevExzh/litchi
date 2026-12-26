@@ -10,6 +10,50 @@ pub(super) fn add_text_props<'a>(
     kind: &str,
     props: &'a Props<'a>,
 ) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+    if matches!(
+        format,
+        Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
+    ) && ["textbox", "footnote", "endnote", "hyperlink"]
+        .iter()
+        .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        return Ok(inline_text_props(props));
+    }
+    if matches!(
+        format,
+        Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
+    ) && ["header", "footer"]
+        .iter()
+        .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        // A line feed separates the paragraphs of a new header or footer and
+        // U+000B breaks a line in one of them.
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    if format == Some(FileFormat::Ppt)
+        && ["slide", "shape", "textbox"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        // Native insertion converts paragraph marks and retains soft breaks.
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    if format == Some(FileFormat::Doc)
+        && ["field", "hyperlink", "link"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        // The result of a field holds soft breaks, as a run does.
+        return Ok(inline_text_props(props));
+    }
+    if format == Some(FileFormat::Odp)
+        && ["shape", "textbox", "connector", "connection", "line"]
+            .iter()
+            .any(|k| kind.eq_ignore_ascii_case(k))
+    {
+        // The ODP drawing writer accepts one paragraph per line.
+        return Ok(inline_text_props(props));
+    }
     if format == Some(FileFormat::Pptx)
         && ["shape", "textbox", "notes", "placeholder", "ph"]
             .iter()
@@ -25,6 +69,11 @@ pub(super) fn add_text_props<'a>(
         .any(|name| kind.eq_ignore_ascii_case(name))
     {
         return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    if format == Some(FileFormat::Rtf)
+        && (kind.eq_ignore_ascii_case("cell") || kind.eq_ignore_ascii_case("tc"))
+    {
+        return Ok(inline_text_props(props));
     }
     if !kind.eq_ignore_ascii_case("r") && !kind.eq_ignore_ascii_case("run") {
         if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {

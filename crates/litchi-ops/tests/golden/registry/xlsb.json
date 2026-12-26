@@ -2043,7 +2043,7 @@
         "listobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2061,66 +2061,78 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "displayName": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "ref": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "style": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "headerRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "totalRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalFunction": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "totalLabel": {
           "type": "string",
           "add": false,
           "set": false,
@@ -2263,11 +2275,11 @@
       "element": "chart",
       "parent": "sheet",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2287,34 +2299,37 @@
       "properties": {
         "chartType": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "title": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "legend": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "categories": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "catTitle": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2324,467 +2339,1440 @@
           "set": false,
           "get": true
         },
-        "x": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
+        "data": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
         },
-        "y": {
-          "type": "int",
-          "add": false,
+        "dataRange": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
           "set": false,
-          "get": true
-        },
-        "width": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "height": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
+          "get": false
         },
         "axisTitle": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "x": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 1048575
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 1048575
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 16384
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 1048576
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "anchor": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "markerColor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "showMarker": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "invertIfNeg": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "errBars": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "trendline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "seriesOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "seriesShadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "transparency": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "secondaryAxis": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "colors": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "dataLabels": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelPos": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "varyColors": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "gapWidth": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "overlap": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "holeSize": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "firstSliceAngle": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "scatterStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "radarStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "smooth": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "explosion": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "legend.overlay": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoTitleDeleted": {
+          "type": "bool",
+          "add": true,
           "set": true,
           "get": true
         },
         "axisMin": {
           "type": "number",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisMax": {
           "type": "number",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "majorUnit": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
-        "markerColor": {
+        "gridlines": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
-        "showMarker": {
+        "minorGridlines": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "comboTypes": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "comboSplit": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "marker": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "markerSize": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "showMarkers": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
-        "lineDash": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "invertIfNeg": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "errBars": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "trendline": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "seriesOutline": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "seriesShadow": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "transparency": {
+        "lineWidth": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
-          "get": false
+          "get": true
+        },
+        "view3d": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "increaseColor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "decreaseColor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalColor": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "binCount": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "binSize": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "intervalClosed": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "overflowBin": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underflowBin": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "quartileMethod": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "parentLabelLayout": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         },
         "catAxisVisible": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "valAxisVisible": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisVisible": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "axisLine": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "catAxisLine": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "valAxisLine": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "axisPosition": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "majorTickMark": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "minorTickMark": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tickLabelPos": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "crosses": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "crossesAt": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "crossBetween": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "minorUnit": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "logBase": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisFont": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisNumFmt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisOrientation": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "labelRotation": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "labelOffset": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tickLabelSkip": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "dispUnits": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.color": {
           "type": "color",
           "colorContext": "drawing",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.overlay": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "legendFont": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "labelfont": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "labelFont.size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "labelFont.color": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "labelFont.bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "labelFont.name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "chartFill": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "plotFill": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "chartareafill": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "areafill": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "gradient": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "gradients": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "chartborder": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "plotborder": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "roundedCorners": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "style": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "view3d.perspective": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "view3d.rotateX": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "view3d.rotateY": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "dispBlanksAs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "plotvisonly": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "dataTable": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "droplines": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hilowlines": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "updownbars": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "serlines": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "leaderlines": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "gapdepth": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "shape": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bubbleScale": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "shownegbubbles": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "sizerepresents": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
+        },
+        "series1": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series2": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series3": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series4": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series5": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series6": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series7": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series8": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series9": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series10": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series11": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series12": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series13": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series14": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series15": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series16": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series17": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series18": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series19": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series20": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series1.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series1.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series1.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series2.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series2.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series2.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series3.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series3.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series3.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series4.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series4.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series4.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series5.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series5.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series5.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series6.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series6.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series6.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series7.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series7.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series7.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series8.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series8.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series8.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series9.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series9.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series9.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series10.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series10.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series10.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series11.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series11.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series11.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series12.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series12.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series12.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series13.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series13.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series13.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series14.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series14.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series14.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series15.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series15.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series15.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series16.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series16.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series16.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series17.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series17.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series17.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series18.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series18.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series18.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series19.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series19.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series19.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series20.name": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series20.values": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "series20.color": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2800,7 +3788,7 @@
       "element": "series",
       "parent": "chart",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2814,7 +3802,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2823,13 +3811,13 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "categories": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2839,7 +3827,7 @@
             "notEmpty": true
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2965,13 +3953,13 @@
         },
         "bubbleSize": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "bubbleSizeRef": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         }
@@ -4019,6 +5007,10 @@
         },
         "alt": {
           "type": "string",
+          "aliases": [
+            "alttext",
+            "description"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -4032,14 +5024,15 @@
         },
         "decorative": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "x": {
@@ -4098,6 +5091,10 @@
         },
         "src": {
           "type": "string",
+          "aliases": [
+            "image",
+            "path"
+          ],
           "add": true,
           "set": true,
           "get": false
@@ -4128,69 +5125,82 @@
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "aliases": [
+            "srcRect"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         },
         "opacity": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "aliases": [
+            "crop.l"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "aliases": [
+            "crop.t"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "aliases": [
+            "crop.r"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "aliases": [
+            "crop.b"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -4336,8 +5346,9 @@
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "alt": {
@@ -4379,58 +5390,38 @@
         },
         "gradientFill": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

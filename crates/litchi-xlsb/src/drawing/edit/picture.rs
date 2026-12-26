@@ -1,11 +1,49 @@
-//! Replace one worksheet picture's media without rewriting the anchor.
+//! Worksheet drawing formatting and picture media replacement.
+
+use litchi_spreadsheet_drawing::Error as DrawingError;
 
 use super::{
-    BlobPart, Edit, Limits, LinkPolicy, PackageError, Result, drawing_layout, invalid, rt,
-    unsupported_drawing,
+    BlobPart, Edit, ElementKind, Limits, LinkPolicy, PackageError, PictureFormat, Result,
+    drawing_layout, invalid, objects, rt, unsupported_drawing,
 };
 
 impl Edit {
+    /// Edit effects, a shape gradient, a picture crop or an external click link.
+    /// The index counts only objects of the selected kind on this worksheet.
+    ///
+    /// # Errors
+    /// Refuses invalid values, ambiguous markup and drawings shared across sheets.
+    pub fn format_object(
+        &mut self,
+        sheet: usize,
+        kind: ElementKind,
+        index: usize,
+        format: &PictureFormat,
+    ) -> Result<bool> {
+        let apply = if kind == ElementKind::Shape {
+            objects::format_shape
+        } else if kind == ElementKind::Picture {
+            objects::format_picture
+        } else {
+            return Err(unsupported_drawing());
+        };
+        let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let part = self.staged.opc().get_part(&drawing)?;
+        let Some((xml, rels)) =
+            apply(part.blob(), part.rels(), index, format, &limits).map_err(format_error)?
+        else {
+            return Ok(false);
+        };
+        let part = self.staged.opc_mut()?.get_part_mut(&drawing)?;
+        part.set_blob(xml);
+        if let Some(rels) = rels {
+            *part.rels_mut() = rels;
+        }
+        self.staged.touch(&drawing);
+        Ok(true)
+    }
+
     /// Replace the image of the top-level picture with the given non-visual ID.
     /// A separate relationship to the old image keeps that media part alive.
     ///
@@ -74,4 +112,18 @@ impl Edit {
         }
         Ok(true)
     }
+}
+
+fn format_error(error: DrawingError) -> PackageError {
+    if let DrawingError::ProtectedPaint(key, reason) = error {
+        let kind = litchi_core::edit::RefusalKind::UnsupportedProperty;
+        return PackageError::refused(kind, key, reason);
+    }
+    if let DrawingError::InvalidValue(reason) = error {
+        return PackageError::InvalidFormat(reason);
+    }
+    if matches!(error, DrawingError::UnsupportedEffect) {
+        return unsupported_drawing();
+    }
+    error.into()
 }

@@ -891,6 +891,18 @@ pub(crate) fn set_series_color(
                 .is_none_or(|style| style != b"filled"))
     });
     let shape = document.child(series, b"spPr", NamespaceKind::Chart)?;
+    if let (Some(shape), Some(color)) = (shape, color) {
+        let painted = if lined {
+            document.child(shape, b"ln", NamespaceKind::Drawing)?
+        } else {
+            Some(shape)
+        };
+        if let Some(painted) = painted
+            && update.shows(painted, color)?
+        {
+            return Ok(source);
+        }
+    }
     match shape {
         None => {
             let Some(fill) = fill else { return Ok(source) };

@@ -116,6 +116,18 @@ pub fn validate_payload(bytes: &[u8]) -> Result<Format> {
 /// Returns an error when the extension is unsafe or no free picture path remains.
 pub fn allocate_picture_path(
     extension: &str,
+    is_taken: impl FnMut(&str) -> bool,
+) -> Result<String> {
+    allocate_picture_path_from(extension, &mut 0, is_taken)
+}
+
+/// Continue a sequence of picture paths without rescanning earlier allocations.
+///
+/// # Errors
+/// Returns an error for an unsafe extension or exhausted picture names.
+pub fn allocate_picture_path_from(
+    extension: &str,
+    last: &mut u32,
     mut is_taken: impl FnMut(&str) -> bool,
 ) -> Result<String> {
     if extension.is_empty() || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
@@ -123,9 +135,10 @@ pub fn allocate_picture_path(
             "ODF picture extension is empty or contains unsafe characters",
         ));
     }
-    for index in 1..MAX_PICTURE_INDEX {
+    for index in last.saturating_add(1)..MAX_PICTURE_INDEX {
         let path = format!("{PICTURES_DIRECTORY}image{index}.{extension}");
         if !is_taken(&path) {
+            *last = index;
             return Ok(path);
         }
     }

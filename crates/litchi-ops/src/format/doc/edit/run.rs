@@ -15,7 +15,7 @@ use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
 
 /// One formatting assignment of a `set` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Format {
+pub(in crate::format::doc) enum Format {
     Effect(CharacterEffect, bool),
     Highlight(HighlightColor),
     Bold(bool),
@@ -84,6 +84,17 @@ impl Format {
             .filter(|name| !name.is_empty())
     }
 
+    /// The one font this value names. Slot lists use [`Self::font_names`].
+    pub(super) fn font_name(&self) -> Option<&str> {
+        match self {
+            Self::Font(name)
+            | Self::Ascii(name)
+            | Self::HighAnsi(name)
+            | Self::ScriptFont(_, name) => Some(name),
+            _ => None,
+        }
+    }
+
     /// Whether `run` already reads as this value.
     pub(super) fn holds(&self, run: &litchi_doc::Run, font: Option<&str>, replay: bool) -> bool {
         match self {
@@ -120,7 +131,10 @@ impl Format {
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
             },
-            Self::Font(value) => font == Some(value.as_str()),
+            Self::Font(value) => {
+                font == Some(value.as_str())
+                    && (!replay || run.properties().font_index_other == run.properties().font_index)
+            },
             // A resolved name cannot prove that the same direct modifiers
             // exist. The native edit compares the complete stored fragment.
             Self::FontSlots(_) => false,
@@ -173,50 +187,70 @@ impl Format {
         Ok(self.holds(run, font, false))
     }
 
+    /// The value the native editor stores.
+    pub(in crate::format::doc) fn value(&self, replay: bool) -> CharacterValue<'_> {
+        use CharacterValue as V;
+        match self {
+            Self::Bold(v) => V::Bold(*v),
+            Self::Italic(v) => V::Italic(*v),
+            Self::HighAnsi(name) => V::HighAnsiFont(name),
+            Self::Character(value) => *value,
+            Self::RightToLeft(v) => V::RightToLeft(*v),
+            Self::ComplexBold(v) => V::ComplexBold(*v),
+            Self::ComplexItalic(v) => V::ComplexItalic(*v),
+            Self::NoProof(v) => V::NoProof(*v),
+            Self::ComplexSize(v) => V::ComplexSize(*v),
+            Self::Kerning(v) => V::Kerning(*v),
+            Self::Position(v) => V::Position(*v),
+            Self::ScriptFont(slot, name) => V::ScriptFont(*slot, name),
+            Self::Fill(rgb) => V::Fill(*rgb),
+            Self::Spacing(v) => V::Spacing(*v),
+            Self::Underline(v) => V::Underline(*v),
+            Self::Script(VerticalPosition::Superscript, true) => V::Superscript,
+            Self::Script(VerticalPosition::Subscript, true) => V::Subscript,
+            Self::Script(..) => V::Baseline,
+            Self::Effect(effect, on) => V::Effect(*effect, *on),
+            Self::Highlight(color) => V::Highlight(*color),
+            Self::Size(v) => V::Size(*v),
+            Self::Color(v) => V::Color(*v),
+            // Older v2 batches use the builder's three modifiers. A slot
+            // list specifies the complete direct assignment instead.
+            Self::FontSlots(names) => V::FontSlots(
+                names
+                    .each_ref()
+                    .map(|name| (!name.is_empty()).then_some(name.as_str())),
+            ),
+            Self::Font(name) if replay => V::DefaultFont(name),
+            Self::Font(name) | Self::Ascii(name) => V::Font(name),
+            Self::Style(istd) => V::Style(*istd),
+        }
+    }
+
     pub(super) fn stage(
         &self,
         edit: &mut litchi_doc::Edit<'static>,
-        target: TextTarget,
+        target: impl Into<Span>,
         replay: bool,
     ) -> Result<()> {
-        let mut set_value = |value| {
-            if self.is_effect() && replay {
-                edit.stage_explicit_run_effect(target, value)
-            } else if replay || self.is_effect() {
-                edit.stage_character_value(target, value)
-            } else {
-                edit.set_character_value(target, value)
-            }
+        let value = self.value(replay);
+        let target = match target.into() {
+            Span::Body(target) => target,
+            Span::Story(range) => {
+                return edit.format_story_text(range, value).map_err(Error::from);
+            },
         };
+        let mut set = |property, on| edit.set_character_property(target, property, on);
         match self {
-            Self::Bold(value) => {
-                edit.set_character_property(target, CharacterProperty::Bold, *value)
-            },
-            Self::Italic(value) => {
-                edit.set_character_property(target, CharacterProperty::Italic, *value)
-            },
-            Self::HighAnsi(name) => set_value(CharacterValue::HighAnsiFont(name)),
-            Self::Ascii(name) => set_value(CharacterValue::Font(name)),
-            Self::Character(value) => edit.stage_character_value(target, *value),
-            Self::RightToLeft(v) => set_value(CharacterValue::RightToLeft(*v)),
-            Self::ComplexBold(v) => set_value(CharacterValue::ComplexBold(*v)),
-            Self::ComplexItalic(v) => set_value(CharacterValue::ComplexItalic(*v)),
-            Self::NoProof(v) => set_value(CharacterValue::NoProof(*v)),
-            Self::ComplexSize(v) => set_value(CharacterValue::ComplexSize(*v)),
-            Self::Kerning(v) => set_value(CharacterValue::Kerning(*v)),
-            Self::Position(v) => set_value(CharacterValue::Position(*v)),
-            Self::ScriptFont(slot, name) => set_value(CharacterValue::ScriptFont(*slot, name)),
-            Self::Fill(rgb) => set_value(CharacterValue::Fill(*rgb)),
-            Self::Spacing(value) => set_value(CharacterValue::Spacing(*value)),
-            Self::Underline(value) => {
+            Self::Bold(on) => set(CharacterProperty::Bold, *on),
+            Self::Italic(on) => set(CharacterProperty::Italic, *on),
+            Self::Underline(style) => {
                 // Retain the Boolean path for existing assignments. A non-Boolean
                 // KUL operand needs a reversible fragment instead.
-                if matches!(value, UnderlineStyle::None | UnderlineStyle::Single) {
+                if matches!(style, UnderlineStyle::None | UnderlineStyle::Single) {
                     use litchi_doc::body_text::{Error as BodyError, Refusal};
-                    let result = edit.set_character_property(
-                        target,
+                    let result = set(
                         CharacterProperty::Underline,
-                        *value == UnderlineStyle::Single,
+                        *style == UnderlineStyle::Single,
                     );
                     if !matches!(
                         result,
@@ -227,29 +261,28 @@ impl Format {
                         return result.map_err(Error::from);
                     }
                 }
-                edit.stage_character_value(target, CharacterValue::Underline(*value))
+                edit.stage_character_value(target, value)
             },
-            Self::Script(position, enabled) => set_value(match (position, enabled) {
-                (VerticalPosition::Superscript, true) => CharacterValue::Superscript,
-                (VerticalPosition::Subscript, true) => CharacterValue::Subscript,
-                _ => CharacterValue::Baseline,
-            }),
-            Self::Effect(effect, enabled) => set_value(CharacterValue::Effect(*effect, *enabled)),
-            Self::Highlight(color) => set_value(CharacterValue::Highlight(*color)),
-            Self::Size(value) => set_value(CharacterValue::Size(*value)),
-            Self::Color(value) => set_value(CharacterValue::Color(*value)),
-            // Older v2 batches use the builder's three modifiers. A slot
-            // list specifies the complete direct assignment instead.
-            Self::FontSlots(names) => set_value(CharacterValue::FontSlots(
-                names
-                    .each_ref()
-                    .map(|name| (!name.is_empty()).then_some(name.as_str())),
-            )),
-            Self::Font(value) if replay => set_value(CharacterValue::DefaultFont(value)),
-            Self::Font(value) => set_value(CharacterValue::Font(value)),
-            Self::Style(istd) => set_value(CharacterValue::Style(*istd)),
+            _ if self.is_effect() && replay => edit.stage_explicit_run_effect(target, value),
+            Self::Character(_) => edit.stage_character_value(target, value),
+            _ if replay || self.is_effect() => edit.stage_character_value(target, value),
+            _ => edit.set_character_value(target, value),
         }
         .map_err(Error::from)
+    }
+}
+
+/// The text a [`Format`] applies to: text of the body, or text of a header,
+/// a footer or a note by its document character positions.
+#[derive(Clone, Copy)]
+pub(super) enum Span {
+    Body(TextTarget),
+    Story(litchi_doc::CpRange),
+}
+
+impl From<TextTarget> for Span {
+    fn from(target: TextTarget) -> Self {
+        Self::Body(target)
     }
 }
 
@@ -466,7 +499,7 @@ pub(super) fn refused(props: &crate::Props<'_>, key: &str, message: &str) -> Err
 }
 
 #[cold]
-pub(super) fn unsupported(name: &str, message: &str) -> Error {
+pub(in crate::format::doc) fn unsupported(name: &str, message: &str) -> Error {
     Error::new(Code::UnsupportedProperty, message.to_owned())
         .with_property_wire(name)
         .with_format(FileFormat::Doc)
@@ -610,21 +643,23 @@ impl super::Assignment {
         &self,
         format: &Format,
         edit: &mut litchi_doc::Edit<'static>,
-        span: TextTarget,
+        span: impl Into<Span>,
         run: &litchi_doc::Run,
         props: &crate::Props<'_>,
         replay: bool,
     ) -> Result<()> {
+        let span = span.into();
         let p = run.properties();
         let mut adjusted;
         let next = match format {
             Format::Character(CharacterValue::UnderlineColor(_))
                 if !replay && !run.underline_specified() && self.needs_underline() =>
             {
-                edit.stage_character_value(
-                    span,
-                    CharacterValue::Underline(UnderlineStyle::Single),
-                )?;
+                let single = CharacterValue::Underline(UnderlineStyle::Single);
+                match span {
+                    Span::Body(target) => edit.stage_character_value(target, single)?,
+                    Span::Story(range) => edit.format_story_text(range, single)?,
+                }
                 format
             },
             Format::Fill(rgb) if p.shading.is_some() => {

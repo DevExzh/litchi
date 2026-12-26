@@ -3,13 +3,16 @@ pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
 mod notes;
-pub(super) use notes::notes_error;
+pub(super) use notes::NotesValues;
 pub(super) mod paint;
 mod reapply;
 pub(super) mod request;
 use request::{Owner, Request};
 pub(crate) mod refresh;
 mod slides;
+mod style;
+pub(super) use style::shape_error;
+pub(crate) use style::{names_style, style_warning};
 pub(super) mod text;
 pub(in crate::format) mod transition;
 
@@ -308,7 +311,7 @@ impl Pptx {
         } else {
             self.check_source()?;
         }
-        let result = (|| self.set_inner(target, Props::from_props(props)?, limits))()
+        let result = (|| self.set_any(target, Props::from_props(props)?, limits))()
             .map_err(|error| error.with_format(FileFormat::Pptx));
         result.and_then(|commit| {
             // Every native proof retains source/target endpoints, including
@@ -357,7 +360,7 @@ impl Pptx {
             }
         })
     }
-    fn set_inner(
+    pub(super) fn set_inner(
         &self,
         target: TargetArg<'_>,
         props: Props<'_>,
@@ -567,6 +570,9 @@ impl Pptx {
                 requires_opened_text |=
                     tree.handle.scene().is_rewritten() || needs_body_edit(old, new_text);
             }
+            requires_opened_text |= values
+                .format
+                .edits_images(tree.handle.view().xml().map_err(native_error)?);
             targets.push(Target {
                 slide: target.0,
                 position: target.1,
@@ -642,7 +648,7 @@ impl Pptx {
                     {
                         operations += edit
                             .set_text_properties(*slide, chunk)
-                            .map_err(shape_error)?;
+                            .map_err(|e| request::spelled(&props, shape_error(e)))?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -678,7 +684,7 @@ impl Pptx {
                     {
                         operations += edit
                             .set_text_properties(*slide, chunk)
-                            .map_err(shape_error)?;
+                            .map_err(|e| request::spelled(&props, shape_error(e)))?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -767,18 +773,6 @@ struct Target {
     slide: usize,
     position: usize,
     bounds: Option<(i64, i64, i64, i64)>,
-}
-
-/// The text of a new notes page: its `text`, empty when the
-/// call assigns none.
-pub(in crate::format::pptx) fn notes_add_text(
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<String> {
-    if props.iter().next().is_none() {
-        return Ok(String::new());
-    }
-    notes::admitted_text(props, "text", limits)
 }
 
 /// Slide-grouped body edits: rich formatting for every target, and the text
@@ -929,47 +923,6 @@ fn allocation(source: std::collections::TryReserveError) -> Error {
 }
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Pptx)
-}
-
-fn is_style(key: &str) -> bool {
-    use super::spec::ShapeKey;
-    SHAPE_WRITE_TABLE.lookup(key).is_some_and(|(i, _)| {
-        (ShapeKey::Opacity as usize..=ShapeKey::Reflection as usize).contains(&i)
-    })
-}
-
-/// In warning mode a shape style whose value isn't supported can be
-/// skipped without discarding the other fields of the shape.
-pub(crate) fn style_warning(item: &crate::BatchItem<'_>, key: &str) -> bool {
-    if !is_style(key) {
-        return false;
-    }
-    if let Some(kind) = item.kind.as_deref() {
-        return ["shape", "textbox", "title"]
-            .iter()
-            .any(|s| kind.eq_ignore_ascii_case(s));
-    }
-    matches!(
-        item.path
-            .as_deref()
-            .and_then(|s| TargetArg::parse(s).ok())
-            .as_ref()
-            .and_then(request::target_kind),
-        Some(Kind::Shape | Kind::Placeholder)
-    )
-}
-
-// Shape-specific refusals identify the assignment that warning mode can remove.
-pub(super) fn shape_error(source: litchi_pptx::Error) -> Error {
-    let key = source.refusal().map(|r| r.operation());
-    let err = native_error(source);
-    if let Some(k) = key
-        && is_style(k)
-    {
-        err.with_property_wire(k)
-    } else {
-        err
-    }
 }
 
 /// Warning retries must remove the key as spelled by the caller.

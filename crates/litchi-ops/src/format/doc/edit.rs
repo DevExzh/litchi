@@ -17,10 +17,16 @@
 
 mod assignment;
 pub(crate) mod decoration;
+pub(crate) mod headers;
+pub(super) mod lists;
+pub(super) mod notes;
+pub(crate) mod numbering;
 mod run;
 pub(super) mod story;
-pub(super) use run::color;
+pub(super) mod story_text;
+mod style;
 use run::{Format, fill};
+pub(super) use run::{color, unsupported as unsupported_property};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -367,6 +373,34 @@ fn invalid(message: &'static str, key: &'static str) -> Error {
         .with_format(FileFormat::Doc)
 }
 
+/// Assign the properties of one item in a group. In warning mode drop each
+/// property the element refuses and assign the others, as the dispatcher does
+/// for a command of its own.
+fn skipping(
+    props: &Props<'_>,
+    skip: Option<crate::batch::DocSkip>,
+    adding: bool,
+    assign: &mut dyn FnMut(&Props<'_>) -> Result<bool>,
+) -> Result<(bool, Vec<Error>)> {
+    let mut warnings = Vec::new();
+    let mut rest = None;
+    loop {
+        let props = rest.as_ref().unwrap_or(props);
+        if !warnings.is_empty() && props.is_empty() && !adding {
+            return Ok((false, warnings));
+        }
+        let error = match assign(props) {
+            Ok(changed) => return Ok((changed, warnings)),
+            Err(error) => error,
+        };
+        let Some(next) = skip.and_then(|skip| skip(props, &error)) else {
+            return Err(error);
+        };
+        warnings.push(error);
+        rest = Some(next);
+    }
+}
+
 /// Resolve every stored index before deciding how to represent a font.
 /// Only an absent modifier can be represented by an empty slot.
 fn font_slot_names(doc: &litchi_doc::Document, slots: [Option<u16>; 5]) -> Result<[&str; 5]> {
@@ -425,10 +459,7 @@ impl Node<'_> {
         {
             return Ok((slots, loss));
         }
-        *props = std::mem::take(props)
-            .into_iter()
-            .filter(|(key, _)| key != "font")
-            .collect();
+        props.retain(&mut |key, _| !key.eq_ignore_ascii_case("font"));
         props.push(
             crate::Key::wire("font"),
             names.into_iter().map(str::to_owned).collect::<Vec<_>>(),
@@ -447,6 +478,7 @@ pub(super) struct AppendedRun {
 
 impl AppendedRun {
     pub(super) fn plan(
+        doc: &Doc,
         position: usize,
         item: usize,
         props: &Props<'_>,
@@ -462,7 +494,9 @@ impl AppendedRun {
         {
             return None;
         }
-        let formats = Assignment::parse(props, replay).ok()?.formats;
+        let mut assignment = Assignment::parse(props, replay).ok()?;
+        assignment.resolve_styles(doc).ok()?;
+        let formats = assignment.formats;
         Some(Self {
             position,
             item,
@@ -515,7 +549,9 @@ impl AppendedRun {
                 let before = edit.changes()?.len();
                 format.stage(edit, target.effect_target(doc)?, replay)?;
                 count += usize::from(edit.changes()?.len() != before);
-            } else if !target.holds(format, replay) {
+            } else if matches!(self.formats.first(), Some(Format::Style(_)))
+                || !target.holds(format, replay)
+            {
                 format.stage(edit, target.leaf(), replay)?;
                 count += 1;
             }
@@ -931,6 +967,12 @@ impl Doc {
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);
             }
+            if let Some(list) = self.list_target(&target)? {
+                return Ok(self.write_list(list, &props, limits)?.0);
+            }
+            if let Some(index) = self.style_target(&target)? {
+                return self.write_style(index, &props, limits);
+            }
             if let Some(commit) = self.set_mark(&target, &props, limits)? {
                 return Ok(commit);
             }
@@ -951,13 +993,47 @@ impl Doc {
                 )
                 .with_format(FileFormat::Doc));
             }
+            if !assignment.styles.is_empty()
+                && target
+                    .path()
+                    .and_then(|p| p.path().last())
+                    .is_some_and(|step| {
+                        step.name().eq_ignore_ascii_case("r")
+                            || step.name().eq_ignore_ascii_case("run")
+                    })
+            {
+                assignment.run_style_alias(self, &props, false)?;
+            }
             let paragraph_style = assignment.resolve_styles(self)?;
+            let numbering = matches!(assignment.layout.first(), Some(ParagraphValue::List { .. }));
             let mut targets = resolve_targets(
                 self,
                 &target,
                 limits.max_expanded_targets(),
                 !assignment.formats.is_empty() && paragraph_style.is_none(),
-            )?;
+            )
+            .map_err(|e| {
+                if numbering
+                    && e.code() == Code::UnsupportedCapability
+                    && let Some(key) = lists::key(&props)
+                {
+                    return run::unsupported(
+                        key,
+                        "DOC list assignments require ordinary body paragraphs",
+                    );
+                }
+                e
+            })?;
+            if numbering {
+                if matches!(targets.first(), Some(Target::Run { .. })) {
+                    return Err(run::unsupported(
+                        lists::key(&props).unwrap_or("listStyle"),
+                        "DOC list assignments require ordinary body paragraphs",
+                    ));
+                }
+                // Continuation sees the preceding assignment of this selection.
+                targets.reverse();
+            }
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
                 decoration::check_keys(&props)?;
                 assignment.paragraph_overrides();
@@ -1249,6 +1325,23 @@ impl Doc {
             if let Some(added) = self.add_equation(&parent, &node, limits)? {
                 return Ok(added);
             }
+            if let Some(added) = self.add_list(&parent, &node, limits)? {
+                return Ok(added);
+            }
+            if parent.element_kind() == super::spec::Kind::Styles
+                && node.kind_name().eq_ignore_ascii_case("style")
+            {
+                return self.add_style(&node, limits);
+            }
+            if let Some(added) = self.add_header(&parent, &node, limits)? {
+                return Ok(added);
+            }
+            if let Some(added) = self.add_note(&parent, &node, limits)? {
+                return Ok(added);
+            }
+            if let Some(added) = self.add_story_text(&parent, &node, limits)? {
+                return Ok(added);
+            }
             if let Some(added) = self.add_mark(&parent, &node, limits)? {
                 return Ok(added);
             }
@@ -1340,6 +1433,7 @@ impl Doc {
         }
         limit(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let mut assignment = Assignment::parse(node.props(), false)?;
+        assignment.run_style_alias(self, node.props(), true)?;
         assignment.default_underline();
         // A character style precedes direct overrides in the CHPX.
         if let Some(name) = assignment.run_style.take() {
@@ -1430,6 +1524,9 @@ impl Doc {
         }
         decoration::check_keys(props)?;
         let mut assignment = Assignment::parse(props, false)?;
+        if let Some(ParagraphValue::List { adding, .. }) = assignment.layout.first_mut() {
+            *adding = true;
+        }
         assignment.default_underline();
         assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;
@@ -1498,6 +1595,20 @@ impl Doc {
             if Self::is_print_target(&target) {
                 limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
                 return self.edit_metadata(Change::RemovePrint, limits);
+            }
+            if let Some(index) = self.style_target(&target)? {
+                limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+                limit(LimitKind::Operations, 1, limits.max_operations())?;
+                let mut edit = self.native_edit(limits)?;
+                edit.remove_style(index).map_err(|e| {
+                    let reason = e.to_string();
+                    let error = Error::from(e);
+                    if error.code() == Code::DocumentProtected {
+                        return error;
+                    }
+                    Error::new(Code::UnsupportedCapability, reason).with_format(FileFormat::Doc)
+                })?;
+                return self.publish(edit, 1, limits);
             }
             if let Some(commit) = self.remove_equation(&target, limits)? {
                 return Ok(commit);

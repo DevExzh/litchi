@@ -86,7 +86,7 @@ impl Story {
     }
 }
 
-fn source_or<T>(
+pub(super) fn source_or<T>(
     docx: &Docx,
     eager: impl FnOnce(&litchi_docx::Package) -> litchi_docx::Result<T>,
     source: impl FnOnce(&litchi_docx::source_backed::Package) -> litchi_docx::Result<T>,
@@ -1009,6 +1009,7 @@ pub(crate) enum LevelKey {
     Suffix,
     Restart,
     Legal,
+    Direction,
 }
 
 /// The abstract definition keys.
@@ -1059,32 +1060,12 @@ pub(crate) static STYLE_TYPE: Tokens = Tokens::new(
 pub(crate) static STORY_TYPE: Tokens =
     Tokens::new("header type", &["default", "first", "even"], &[]);
 
-/// A level's `justification`: `ST_Jc` as levels use it.
-pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
-    "level justification",
-    &["left", "center", "right", "start", "end"],
-    &[],
-);
-
-/// A level's `suff`: `ST_LevelSuffix`.
-pub(crate) static LEVEL_SUFFIX: Tokens =
-    Tokens::new("level suffix", &["tab", "space", "nothing"], &[("none", 2)]);
-
-/// A definition's `type`: `ST_MultiLevelType`.
-pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
-    "multi-level type",
-    &["hybridMultilevel", "multilevel", "singleLevel"],
-    &[("hybrid", 0), ("multi", 1), ("single", 2)],
-);
+pub(crate) use crate::format::word::numbering::{
+    LEVEL_JUSTIFICATION, LEVEL_SUFFIX, MULTI_LEVEL_TYPE,
+};
 
 /// A new story's field: OfficeCLI's `field` values.
-pub(crate) static STORY_FIELD: Tokens = Tokens::new(
-    "story field",
-    &[
-        "page", "numpages", "date", "author", "title", "time", "filename",
-    ],
-    &[("pagenum", 0), ("pagenumber", 0)],
-);
+pub(crate) use crate::format::field_code::STORY_FIELD;
 
 const fn meta(
     name: &'static str,
@@ -1183,6 +1164,8 @@ const fn run(
     }
 }
 
+use litchi_docx::run_effects::EffectKind;
+
 use super::setters::character::{self, Character as C};
 use super::setters::{ParagraphEdge, Setter as S};
 
@@ -1257,7 +1240,9 @@ macro_rules! seeded_registry {
             ],
             [],
         );
-        $vis const $name: &[crate::node::spec::PropSpec] = &$table.readable();
+        // The shared table of `level<N>.*` keys follows these.
+        $vis const $name: &[crate::node::spec::PropSpec] =
+            &$table.leading::<{ [$(stringify!($entry)),*].len() }>();
     };
 }
 
@@ -1314,6 +1299,11 @@ crate::registry::registry! {
     run("rtl", "rtl", S::Character(C::Rtl)),
     run("vertAlign", "vertAlign", S::Character(C::Vertical)),
     run("shading", "shading", S::Character(C::Shading)),
+    run("textOutline", "textOutline", S::Character(C::Effect(EffectKind::TextOutline))),
+    run("textFill", "textFill", S::Character(C::Effect(EffectKind::TextFill))),
+    run("w14shadow", "w14shadow", S::Character(C::Effect(EffectKind::Shadow))),
+    run("w14glow", "w14glow", S::Character(C::Effect(EffectKind::Glow))),
+    run("w14reflection", "w14reflection", S::Character(C::Effect(EffectKind::Reflection))),
     rsa("bidi", ValueType::Bool, PartSetter::Paragraph(S::StyleBidi), Constraint::None),
     write_only("pbdr", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
     write_only("pbdr.all", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
@@ -1438,7 +1428,8 @@ crate::registry::registry! {
     run("color", "color", S::RunColor),
     run("bold", "bold", S::RunBold),
     run("italic", "italic", S::RunItalic),
-    }
+    add_only("direction", ValueType::Token(&super::spec::SWITCHED_DIRECTION), PartSetter::Level(LevelKey::Direction), Constraint::None),
+    } aliases { "dir" => "direction", "bidi" => "direction" }
 }
 
 // `/header[N]` and `/footer[N]`, in `GetHeaderNode` order.

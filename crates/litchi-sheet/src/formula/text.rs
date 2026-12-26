@@ -10,11 +10,14 @@
 
 mod depth;
 mod grouping;
+mod operand;
 mod print;
 
 pub use grouping::clean_rendered;
 pub use litchi_core::selector::column_letters;
 pub use print::print;
+
+use operand::Operand;
 
 use super::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, MAX_COLUMN, MAX_ROW, NameRef,
@@ -125,37 +128,36 @@ impl Parser {
         }
         self.height = 0;
         let mut left = self.unary(union)?;
-        loop {
-            let save = self.position;
-            let spaced = self.skip_spaces();
-            let Some((operator, width)) = self.binary_operator(union) else {
-                // Whitespace between two operands is the intersection.
-                if spaced && minimum <= BinaryOp::Intersect.precedence() && self.starts_operand() {
-                    let height = self.height;
-                    let right =
-                        self.expression_with(BinaryOp::Intersect.precedence() + 1, union)?;
-                    self.extend_tree(height)?;
-                    left = Expr::Binary(BinaryOp::Intersect, Box::new(left), Box::new(right));
-                    continue;
-                }
-                self.position = save;
-                break;
-            };
-            let precedence = operator.precedence();
-            if precedence < minimum {
-                self.position = save;
-                break;
-            }
-            self.position += width;
-            self.skip_spaces();
+        while let Some(operator) = self.next_operator(minimum, union) {
             // `^` is left-associative in Excel like every other operator.
             let height = self.height;
-            let right = self.expression_with(precedence + 1, union)?;
+            let right = self.expression_with(operator.precedence() + 1, union)?;
             self.extend_tree(height)?;
-            left = Expr::Binary(operator, Box::new(left), Box::new(right));
+            left = operand::joined(operator, left, right);
         }
         self.depth -= 1;
         Ok(left)
+    }
+
+    /// Pass over the next binary operator of at least `minimum` strength.
+    /// The cursor stays where it is when there is none.
+    fn next_operator(&mut self, minimum: u8, union: bool) -> Option<BinaryOp> {
+        let save = self.position;
+        let spaced = self.skip_spaces();
+        let found = match self.binary_operator(union) {
+            Some((operator, width)) => {
+                self.position += width;
+                self.skip_spaces();
+                Some(operator)
+            },
+            // Whitespace between two operands is the intersection.
+            None => (spaced && self.starts_operand()).then_some(BinaryOp::Intersect),
+        };
+        let found = found.filter(|operator| operator.precedence() >= minimum);
+        if found.is_none() {
+            self.position = save;
+        }
+        found
     }
 
     fn starts_operand(&self) -> bool {
@@ -186,55 +188,17 @@ impl Parser {
     }
 
     fn unary(&mut self, union: bool) -> Result<Expr, ParseError> {
-        self.skip_spaces();
-        let operator = match self.peek() {
-            Some('-') => Some(UnaryOp::Minus),
-            Some('+') => Some(UnaryOp::Plus),
-            _ => None,
-        };
-        if let Some(operator) = operator {
-            self.position += 1;
-            let operand = self.expression_with(UNARY_PRECEDENCE, union)?;
-            self.extend_tree(0)?;
-            return Ok(Expr::Unary(operator, Box::new(operand)));
-        }
-        let mut operand = self.primary()?;
-        loop {
-            let save = self.position;
-            self.skip_spaces();
-            if self.eat('%') {
-                self.extend_tree(0)?;
-                operand = Expr::Percent(Box::new(operand));
-            } else {
-                self.position = save;
-                break;
-            }
-        }
-        let _ = PERCENT_PRECEDENCE;
-        Ok(operand)
-    }
-
-    fn primary(&mut self) -> Result<Expr, ParseError> {
-        self.skip_spaces();
-        let Some(first) = self.peek() else {
-            return Err(self.error());
-        };
-        match first {
-            '(' => {
-                self.position += 1;
-                self.skip_spaces();
-                let inner = self.expression_with(0, true)?;
-                self.skip_spaces();
-                self.expect(')')?;
-                self.extend_tree(0)?;
-                Ok(Expr::Paren(Box::new(inner)))
+        match self.operand()? {
+            Operand::Whole(operand) => self.percents(operand),
+            Operand::Callee(function) => self.call(function),
+            Operand::Signed(operator) => {
+                let operand = self.expression_with(UNARY_PRECEDENCE, union)?;
+                self.signed(operator, operand)
             },
-            '"' => Ok(Expr::Text(self.string()?)),
-            '{' => self.array(),
-            '#' => self.error_or_ref(SheetScope::Local),
-            c if c.is_ascii_digit() || c == '.' => self.number_or_rows(),
-            '\'' | '[' => self.prefixed(),
-            _ => self.word(),
+            Operand::Group => {
+                let inner = self.expression_with(0, true)?;
+                self.close_group(inner)
+            },
         }
     }
 
@@ -396,7 +360,7 @@ impl Parser {
     }
 
     /// A quoted sheet prefix or an `[n]` external-book prefix.
-    fn prefixed(&mut self) -> Result<Expr, ParseError> {
+    fn prefixed(&mut self) -> Result<Operand, ParseError> {
         let start = self.position;
         let (book, sheet_text) = if self.peek() == Some('\'') {
             self.position += 1;
@@ -441,7 +405,7 @@ impl Parser {
                 },
                 Err(_) => {
                     self.position = start;
-                    return self.structured(String::new());
+                    return self.structured(String::new()).map(Operand::Whole);
                 },
             }
         };
@@ -465,13 +429,13 @@ impl Parser {
         text
     }
 
-    fn after_prefix(&mut self, scope: SheetScope) -> Result<Expr, ParseError> {
+    fn after_prefix(&mut self, scope: SheetScope) -> Result<Operand, ParseError> {
         if self.peek() == Some('#') {
-            return self.error_or_ref(scope);
+            return self.error_or_ref(scope).map(Operand::Whole);
         }
         let start = self.position;
         if let Some(target) = self.try_target() {
-            return Ok(Expr::Reference(Reference { scope, target }));
+            return Ok(Operand::Whole(Expr::Reference(Reference { scope, target })));
         }
         self.position = start;
         let name = self.identifier();
@@ -480,10 +444,9 @@ impl Parser {
         }
         let name_ref = NameRef { scope, name };
         if self.peek() == Some('(') {
-            let arguments = self.arguments()?;
-            return Ok(Expr::Call(Function::Custom(name_ref), arguments));
+            return Ok(Operand::Callee(Function::Custom(name_ref)));
         }
-        Ok(Expr::Name(name_ref))
+        Ok(Operand::Whole(Expr::Name(name_ref)))
     }
 
     fn identifier(&mut self) -> String {
@@ -499,24 +462,37 @@ impl Parser {
         text
     }
 
-    fn word(&mut self) -> Result<Expr, ParseError> {
+    fn word(&mut self) -> Result<Operand, ParseError> {
         let start = self.position;
         if let Some(target) = self.try_target() {
-            return Ok(Expr::Reference(Reference {
+            // A built-in such as LOG10 can also be a cell address. Preserve
+            // intersection syntax unless a known function precedes the call.
+            let end = self.position;
+            if self.skip_spaces() && self.peek() == Some('(') {
+                let name = self.chars[start..end]
+                    .iter()
+                    .collect::<String>()
+                    .to_ascii_uppercase();
+                if super::functions::biff12_by_name(&name).is_some() {
+                    return Ok(Operand::Callee(Function::Named(name)));
+                }
+            }
+            self.position = end;
+            return Ok(Operand::Whole(Expr::Reference(Reference {
                 scope: SheetScope::Local,
                 target,
-            }));
+            })));
         }
         self.position = start;
         let word = self.identifier();
         if word.is_empty() {
             return Err(self.error());
         }
-        match self.peek() {
+        let whole = match self.peek() {
             Some('!') => {
                 self.position += 1;
                 let scope = scope_for(None, Some(&word));
-                self.after_prefix(scope)
+                return self.after_prefix(scope);
             },
             Some(':') if is_sheet_span_start(&self.chars, self.position) => {
                 // `Sheet1:Sheet3!A1`.
@@ -525,20 +501,20 @@ impl Parser {
                 if !self.eat('!') {
                     return Err(self.error());
                 }
-                self.after_prefix(SheetScope::Span(word, last))
+                return self.after_prefix(SheetScope::Span(word, last));
             },
             Some('(') => {
-                let arguments = self.arguments()?;
-                Ok(Expr::Call(Function::Named(function_case(&word)), arguments))
+                return Ok(Operand::Callee(Function::Named(function_case(&word))));
             },
-            Some('[') => self.structured(word),
-            _ if word.eq_ignore_ascii_case("TRUE") => Ok(Expr::Bool(true)),
-            _ if word.eq_ignore_ascii_case("FALSE") => Ok(Expr::Bool(false)),
-            _ => Ok(Expr::Name(NameRef {
+            Some('[') => self.structured(word)?,
+            _ if word.eq_ignore_ascii_case("TRUE") => Expr::Bool(true),
+            _ if word.eq_ignore_ascii_case("FALSE") => Expr::Bool(false),
+            _ => Expr::Name(NameRef {
                 scope: SheetScope::Local,
                 name: word,
-            })),
-        }
+            }),
+        };
+        Ok(Operand::Whole(whole))
     }
 
     /// A structured reference: the table name, then balanced brackets.
@@ -572,13 +548,15 @@ impl Parser {
         Ok(Expr::Structured(text))
     }
 
-    fn arguments(&mut self) -> Result<Vec<Expr>, ParseError> {
+    /// A call of `function`, whose argument list starts at the cursor, with
+    /// the percent signs that follow it.
+    fn call(&mut self, function: Function) -> Result<Expr, ParseError> {
         self.expect('(')?;
         let mut arguments = Vec::new();
         let mut height = 0;
         self.skip_spaces();
         if self.eat(')') {
-            return Ok(arguments);
+            return self.close_call(function, arguments, None);
         }
         loop {
             self.skip_spaces();
@@ -593,8 +571,7 @@ impl Parser {
                 Some(',') => self.position += 1,
                 Some(')') => {
                     self.position += 1;
-                    self.extend_tree(height)?;
-                    return Ok(arguments);
+                    return self.close_call(function, arguments, Some(height));
                 },
                 _ => return Err(self.error()),
             }
@@ -809,33 +786,7 @@ pub fn number(value: f64) -> String {
 /// Whether a sheet name must be quoted in a reference prefix.
 #[must_use]
 pub fn needs_quotes(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return true;
-    };
-    if first.is_ascii_digit() || !(first.is_alphabetic() || first == '_') {
-        return true;
-    }
-    if name
-        .chars()
-        .any(|c| !(c.is_alphanumeric() || c == '_' || c == '.'))
-    {
-        return true;
-    }
-    // A name that reads as a cell reference or an R1C1 reference.
-    let mut probe = Parser {
-        chars: name.chars().collect(),
-        position: 0,
-        depth: 0,
-        height: 0,
-    };
-    if matches!(probe.cell_part(), Some(Part::Cell(_))) && probe.position == probe.chars.len() {
-        return true;
-    }
-    let upper = name.to_ascii_uppercase();
-    upper.starts_with('R') && upper[1..].chars().all(|c| c.is_ascii_digit() || c == 'C')
-        || upper == "TRUE"
-        || upper == "FALSE"
+    litchi_core::selector::sheet_name_needs_quotes(name)
 }
 
 fn quote_into(out: &mut String, text: &str) {

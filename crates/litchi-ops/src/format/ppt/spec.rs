@@ -7,6 +7,7 @@
 //! path.  Property tables contain only values the native projection answers.
 
 mod chart;
+mod connector;
 use crate::Code;
 use crate::node::spec::{
     Access, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
@@ -16,6 +17,7 @@ use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
 pub(super) use chart::CHART_FRAME;
 use chart::{CHART_PROPS, SERIES_PROPS};
+pub(super) use connector::CONNECTOR_FRAME;
 
 /// A node kind in a legacy PowerPoint presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -170,7 +172,16 @@ impl ElementKind for Kind {
     }
 
     fn public_identity(self, key: &str) -> bool {
-        matches!(self, Self::Connector | Self::Picture) && key.eq_ignore_ascii_case("id")
+        matches!(
+            self,
+            Self::Shape
+                | Self::Placeholder
+                | Self::Connector
+                | Self::Picture
+                | Self::Table
+                | Self::Group
+                | Self::Chart
+        ) && key.eq_ignore_ascii_case("id")
     }
 
     fn ordinal(self) -> u8 {
@@ -492,7 +503,7 @@ const SLIDE_PROPS: &[PropSpec] = &[
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -566,7 +577,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -638,7 +649,7 @@ const PICTURE_PROPS: &[PropSpec] = &[
 ];
 
 const TABLE_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -652,7 +663,7 @@ const TABLE_PROPS: &[PropSpec] = &[
 ];
 
 const GROUP_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -672,7 +683,14 @@ const GROUP_PROPS: &[PropSpec] = &[
 static CONNECTOR_PRESETS: Tokens = Tokens::new(
     "connector preset",
     &["straightConnector1", "bentConnector3", "curvedConnector3"],
-    &[("curve", 2), ("curved", 2), ("elbow", 1), ("straight", 0)],
+    &[
+        ("bentconnector2", 1),
+        ("curve", 2),
+        ("curved", 2),
+        ("curvedconnector2", 2),
+        ("elbow", 1),
+        ("straight", 0),
+    ],
 );
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -1598,6 +1616,7 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Body,
     Name,
     Title,
     Background,
@@ -1777,7 +1796,7 @@ const fn shape_write_entries<const N: usize>(
                 };
             }
         } else if matches!(kind, Kind::Connector) && same_name(readable[index].name, "shape") {
-            entries[index].access = WriteAccess::Add(ShapeSetter::Drawing);
+            entries[index].access = WriteAccess::SetAndAdd(ShapeSetter::Drawing);
         }
         index += 1;
     }
@@ -1796,7 +1815,6 @@ macro_rules! frame_tables {
 }
 frame_tables! {
     GROUP_FRAME: GROUP_PROPS => Group,
-    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector,
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 
@@ -1932,7 +1950,7 @@ pub(super) static PICTURE_WRITE_TABLE: crate::registry::Table<
 pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] =
     &link_capabilities(PICTURE_WRITE_TABLE.readable());
 
-const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 1;
+const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 2;
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
     use crate::registry::{Access as WriteAccess, Entry};
 
@@ -1945,7 +1963,7 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         } else if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
         } else if same_name(SLIDE_PROPS[index].name, "title") {
-            entries[index].access = WriteAccess::Set(SlideSetter::Title);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Title);
         } else if same_name(SLIDE_PROPS[index].name, "background")
             || same_name(SLIDE_PROPS[index].name, "background.alpha")
             || same_name(SLIDE_PROPS[index].name, "background.mode")
@@ -1980,6 +1998,14 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         }
         index += 1;
     }
+    let mut body = PropSpec::new("text", ValueType::Text);
+    body.access.get = false;
+    entries[SLIDE_PROPS.len() + 1] = Entry {
+        spec: body,
+        access: WriteAccess::Add(SlideSetter::Body),
+        constraint: crate::registry::Constraint::None,
+        clear: false,
+    };
     let mut source = PropSpec::new("duplicateFrom", ValueType::Int);
     source.access.get = false;
     entries[SLIDE_PROPS.len()] = Entry {
@@ -1994,9 +2020,9 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
     entries
 }
 
-pub(super) const SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 0> =
+pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 0> =
     crate::registry::Table::new(slide_write_entries(), []);
-pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
+pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
 
 /// Setter key of the text-only notes and paragraph registries.
 #[derive(Clone, Copy)]

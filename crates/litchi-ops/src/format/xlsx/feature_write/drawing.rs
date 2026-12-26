@@ -7,94 +7,17 @@ use super::{
     margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
-// The registry uses canonical names. Warning-mode retries and diagnostics
-// must identify the actual assignment, including the caller's capitalization.
-pub(super) fn spelled(error: crate::Error, props: &Props<'_>) -> crate::Error {
-    if let Some(name) = error.property_wire()
-        && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
-    {
-        return error.with_property_wire(key.as_str());
-    }
-    error
-}
+pub(super) use crate::format::workbook::drawing::effects::spelled;
+use crate::format::workbook::drawing::effects::{coalesce, fill_refusal, is_effect};
 
 pub(super) fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::Error {
     if let xlsx::Error::Refused(refusal) = &err {
-        let key =
-            match refusal.operation() {
-                key @ ("shadow" | "softEdge" | "glow" | "reflection" | "gradientFill"
-                | "hyperlink") => Some(key),
-                "effects" | "edit_drawing" => format
-                    .effects
-                    .as_ref()
-                    .and_then(|fx| {
-                        [
-                            (fx.shadow.is_some(), "shadow"),
-                            (fx.glow.is_some(), "glow"),
-                            (fx.reflection.is_some(), "reflection"),
-                            (fx.soft_edge.is_some(), "softEdge"),
-                            (fx.gradient.is_some(), "gradientFill"),
-                        ]
-                        .into_iter()
-                        .find(|(set, _)| *set)
-                        .map(|(_, key)| key)
-                    })
-                    .or_else(|| format.hyperlink.is_some().then_some("hyperlink")),
-                _ => None,
-            };
+        let key = super::super::effects::refusal_key(refusal.operation(), format);
         if let Some(key) = key {
             return error(Code::UnsupportedProperty, refusal.reason()).with_property_wire(key);
         }
     }
     authored(err)
-}
-
-fn effect_index(key: &str, picture: bool) -> Option<usize> {
-    use crate::registry::Access::SetAndAdd;
-    match features::SHAPE_TABLE.lookup(key)?.1.access {
-        SetAndAdd(ShapeKey::Glow) => Some(0),
-        SetAndAdd(ShapeKey::Shadow) => Some(1),
-        SetAndAdd(ShapeKey::Reflection) => Some(2),
-        SetAndAdd(ShapeKey::SoftEdge) => Some(3),
-        SetAndAdd(ShapeKey::GradientFill) if !picture => Some(4),
-        SetAndAdd(ShapeKey::Hyperlink) if !picture => Some(5),
-        _ => None,
-    }
-}
-
-// Keep the ordinary admission rules for existing drawing properties. An
-// effect may be specified more than once only if all assignments agree.
-// Warning mode removes all assignments of a conflicting key together.
-pub(super) fn coalesce<'a>(props: &'a Props<'_>, picture: bool) -> Result<Option<Props<'a>>> {
-    if props.len() < 2 {
-        return Ok(None);
-    }
-    let mut seen = [None; 6];
-    let mut unique = None;
-    for (i, (key, value)) in props.iter().enumerate() {
-        if let Some(slot) = effect_index(key.as_str(), picture)
-            && let Some(previous) = seen[slot].replace(value)
-        {
-            if previous != value {
-                return Err(
-                    error(Code::UnsupportedProperty, "conflicting drawing assignments")
-                        .with_property_wire(key.as_str()),
-                );
-            }
-            unique.get_or_insert_with(|| {
-                let mut prefix = Props::with_capacity(props.len() - 1);
-                for (k, v) in props.iter().take(i) {
-                    prefix.push(k.reborrow(), v.reborrow());
-                }
-                prefix
-            });
-            continue;
-        }
-        if let Some(filtered) = &mut unique {
-            filtered.push(key.reborrow(), value.reborrow());
-        }
-    }
-    Ok(unique)
 }
 
 fn split_format<'a>(
@@ -109,7 +32,7 @@ fn split_format<'a>(
     if picture && !props.iter().any(|(k, _)| k.eq_ignore_ascii_case("title")) {
         return Ok((format, None));
     }
-    let special = |k: &str| effect_index(k, picture).is_some();
+    let special = |k: &str| is_effect(k, picture);
     if !props.iter().any(|(k, _)| special(k.as_str())) {
         return Ok((format, None));
     }
@@ -404,14 +327,8 @@ impl Xlsx {
                 limits,
             )
             .map_err(|e| {
-                // Appearance and placement still use separate writers.
-                // Attribute that combination refusal to the replacement fill.
-                if e.code() == Code::InvalidArgument
-                    && e.property_wire().is_none()
-                    && element.has_gradient()
-                    && props.iter().any(|(k, _)| k.eq_ignore_ascii_case("fill"))
-                {
-                    error(Code::UnsupportedProperty, e.message()).with_property_wire("fill")
+                if element.has_gradient() {
+                    fill_refusal(e, props)
                 } else {
                     e
                 }

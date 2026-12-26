@@ -264,13 +264,8 @@ mod pages {
         ));
 
         let file = open_bytes(bytes).expect("Pages unified source");
-        let error = file
-            .get(PATH)
-            .expect("Pages chart path")
-            .view()
-            .format()
-            .expect_err("unified chart projection must retain the typed refusal");
-        assert_eq!(error.code(), litchi_ops::Code::InvalidInput);
+        let properties = format_values(&file, PATH);
+        assert!(!properties.iter().any(|(k, _)| k == "font.size"));
     }
 
     #[test]
@@ -565,6 +560,9 @@ mod keynote {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../test-data/iwork/keynote/chart-data-native.key"),
         );
+        let values = format_values(&refused, PATH);
+        assert!(values.iter().any(|(key, _)| key == "zorder"));
+        assert!(!values.iter().any(|(key, _)| key == "font.size"));
         let frame_only = refused
             .query("chart[zorder>=0]")
             .expect("frame-only query")
@@ -592,26 +590,16 @@ mod keynote {
             .expect("generic chart path");
         assert_eq!(fast.path().to_string(), generic.path().to_string());
 
-        let refused = read(
+        let mixed = read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../test-data/iwork/keynote/chart-data-native.key"),
         );
-        assert_eq!(
-            refused
-                .get(PATH)
-                .expect("fast chart path")
-                .view()
-                .format()
-                .unwrap_err()
-                .code(),
-            refused
-                .get("/slide[1]/chart[last()]")
-                .expect("generic chart path")
-                .view()
-                .format()
-                .unwrap_err()
-                .code()
-        );
+        // The labels of this chart have several sizes, so both paths leave
+        // the size out and still list everything else.
+        let values = format_values(&mixed, PATH);
+        assert!(!values.iter().any(|(key, _)| key == "font.size"));
+        assert!(!values.is_empty());
+        assert_eq!(values, format_values(&mixed, "/slide[1]/chart[last()]"));
         assert_eq!(
             file.get("/slide[1]/chart[999]").unwrap_err().code(),
             litchi_ops::Code::PathNotFound

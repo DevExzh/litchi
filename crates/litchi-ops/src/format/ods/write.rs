@@ -13,7 +13,9 @@ mod cells;
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(super) mod formatting;
+pub(super) mod formula;
 pub(crate) mod import;
+mod insert;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -21,7 +23,7 @@ use std::num::NonZeroUsize;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_ods::annotations::Annotation;
-use litchi_ods::document::{Edit, LogicalRowOperation, SheetPosition};
+use litchi_ods::document::{ColumnEdit, Edit, LogicalRowOperation, SheetPosition};
 use litchi_ods::model::names::{Definition, Range as NamedRange, Scope};
 use litchi_ods::worksheet::{CellChange, Selector};
 use litchi_ods::{Cell, Package, Row, Sheet};
@@ -46,6 +48,7 @@ use litchi_ods::advanced::sheet_features::layout::Target as LayoutTarget;
 
 /// The native proof of one unified ODS write.
 pub(crate) enum Patch {
+    Flat(bool),
     /// A primary document transaction.
     Document(litchi_ods::document::Patch),
     /// A `/metadata` commit of the metadata family.
@@ -56,6 +59,7 @@ impl Patch {
     pub(crate) fn is_noop(&self) -> bool {
         match self {
             Self::Document(patch) => patch.is_noop(),
+            Self::Flat(changed) => !changed,
             Self::Metadata(patch) => patch.is_noop(),
         }
     }
@@ -218,16 +222,17 @@ impl Ods {
     /// A flat spreadsheet republishes the edit of its projection into its
     /// flat bytes, element by element.
     pub(crate) fn with_package(&self, package: Package) -> Result<Self> {
-        if let Some(flat) = self.flat_bytes() {
-            let options = self
-                .flat_options()
-                .expect("flat bytes always come from a flat owner");
+        if let OdsOwner::Flat(owner) = self.owner() {
+            let options = owner.options();
+            let xml = owner.projection_xml();
+            let flat = xml.as_bytes();
             let flat_limits = litchi_odf_common::flat::Limits::from_options(options);
             let parts =
                 litchi_odf_common::flat::Parts::split(flat, &flat_limits).map_err(odf_error)?;
             let bytes = parts
                 .merge_package_projection(flat, package.as_bytes(), &flat_limits)
                 .map_err(odf_error)?;
+            let bytes = owner.restore_charts(bytes).map_err(odf_error)?;
             let next = Self::from_flat(bytes, &crate::OpenOptions::new().odf_options(options))?;
             return Ok(next.with_origin(self.origin()));
         }
@@ -420,13 +425,23 @@ fn resolve(file: &Ods, target: &TargetArg<'_>, limits: &SemanticLimits) -> Resul
     Ok(targets)
 }
 
-/// Commit `edit` and wrap its endpoints.
+/// Commit `edit` and wrap its endpoints. Named definitions that stand too
+/// early for Excel move to their place, unless the edit fails with that.
 pub(super) fn finish(
     file: &Ods,
     edit: Edit,
     operations: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if let Some(ordered) = edit.with_ordered_definitions()
+        && let Ok(commit) = publish(file, ordered, operations, limits)
+    {
+        return Ok(commit);
+    }
+    publish(file, edit, operations, limits)
+}
+
+fn publish(file: &Ods, edit: Edit, operations: usize, limits: &SemanticLimits) -> Result<Commit> {
     let commit = edit.commit().map_err(odf_error)?;
     let changed = commit.diagnostics().changed();
     let (package, patch) = commit.into_parts();
@@ -635,13 +650,9 @@ fn set_sheet(
     let name = changes.name.as_ref().unwrap_or(current);
     let mut edit = file.leaf_edit()?;
     if current != name {
-        validate_sheet_name(file, Some(position as usize), name)?;
-        refuse_sheet_dependencies(file, current)?;
-        // The leaf moves exact table fragments: copy the sheet under its new
-        // name in its own slot, then drop the original after it.
-        edit.copy_sheet(current, name, SheetPosition::Index(position as usize))
-            .map_err(|error| file.structural_error(error, changes.name_key()))?;
-        edit.remove_sheet(current)
+        validate_sheet_name(file, Some(position as usize), name)
+            .map_err(|e| e.with_property_wire(changes.name_key().unwrap_or("name")))?;
+        edit.rename_sheet(current, name)
             .map_err(|error| file.structural_error(error, changes.name_key()))?;
     }
     changes.apply(&mut edit, name, target)?;
@@ -674,31 +685,6 @@ fn validate_sheet_name(file: &Ods, except: Option<usize>, name: &str) -> Result<
                     .with_property_wire("name"),
             );
         }
-    }
-    Ok(())
-}
-
-/// Refuse renaming or removing a sheet that a formula, a named range or
-/// expression still names: the leaf rewrites no reference.
-fn refuse_sheet_dependencies(file: &Ods, name: &str) -> Result<()> {
-    let named = |text: &str| text.contains(name);
-    let in_formula = file.worksheets()?.iter().any(|sheet| {
-        sheet.rows.iter().any(|row| {
-            row.cells
-                .iter()
-                .any(|cell| cell.formula.as_deref().is_some_and(named))
-        })
-    });
-    let in_definition = file.definitions()?.iter().any(|definition| {
-        named(super::node::definition_reference(definition))
-            || definition.scope().sheet_name() == Some(name)
-    });
-    if in_formula || in_definition {
-        return Err(refusal(
-            Code::UnsupportedCapability,
-            "a formula or named range still references the sheet; the ODS writer rewrites no reference",
-        )
-        .with_suggestion("remove or retarget the references first"));
     }
     Ok(())
 }
@@ -778,11 +764,11 @@ fn set_name(
 /// An ODF cell range address from an Excel-style one (`Sheet1!$A$1:$B$2`
 /// becomes `$Sheet1.$A$1:.$B$2`); an ODF address is kept as written.
 fn range_address(text: &str) -> String {
-    let Some((sheet, cells)) = text.split_once('!') else {
+    let Some((sheet, cells)) = text.rsplit_once('!') else {
         return text.to_owned();
     };
-    let sheet = sheet.trim_matches('\'');
-    let mut out = format!("${sheet}.");
+    let name = sheet.trim_matches('\'').replace("''", "'");
+    let mut out = litchi_sheet::formula::open::sheet_name(&name) + ".";
     match cells.split_once(':') {
         Some((first, last)) => {
             out.push_str(first);
@@ -902,30 +888,40 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 .get(position as usize)
                 .ok_or_else(super::node::missing_sheet)?
                 .name;
-            refuse_sheet_dependencies(file, name)?;
+            // The projection of a flat document leaves the charts out.
+            let charts = match file.owner() {
+                OdsOwner::Flat(flat) => flat.charts_beside(name).map_err(odf_error)?,
+                _ => Vec::new(),
+            };
             let mut edit = file.leaf_edit()?;
-            edit.remove_sheet(name)
+            edit.remove_sheet_beside(name, &charts)
                 .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
-        Kind::Row => {
+        Kind::Row | Kind::Column => {
             let (sheet, index) = single(
                 targets,
                 |target| match target {
-                    Target::Row { sheet, index } => Some((sheet, index)),
+                    Target::Row { sheet, index } | Target::Column { sheet, index } => {
+                        Some((sheet, index))
+                    },
                     _ => None,
                 },
-                "an ODS row removal takes one row per call",
+                "an ODS line removal takes one row or column per call",
             )?;
             let name = sheet_name(file, sheet)?;
             let mut edit = file.leaf_edit()?;
-            edit.edit_logical_rows(
-                &name,
-                &[LogicalRowOperation::Remove {
-                    at: index as usize,
-                    count: 1,
-                }],
-            )
+            if first.element() == Kind::Column {
+                edit.edit_logical_column(&name, ColumnEdit::Remove(index))
+            } else {
+                edit.edit_logical_rows(
+                    &name,
+                    &[LogicalRowOperation::Remove {
+                        at: index as usize,
+                        count: 1,
+                    }],
+                )
+            }
             .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
@@ -994,11 +990,6 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
             stage_cells(&mut edit, changes)?;
             finish(file, edit, 1, limits)
         },
-        Kind::Column => Err(refusal(
-            Code::UnsupportedCapability,
-            "removing an ODS column needs a logical column editor the leaf does not have",
-        )
-        .with_suggestion("follow-up: ODS adapter")),
         _ => Err(refusal(
             Code::UnsupportedElement,
             "ODS removes cells, ranges, sheets, rows, named ranges, annotations and merge spans",
@@ -1186,8 +1177,9 @@ fn add(
         ]);
         return Ok((commit, path));
     }
-    if kind.eq_ignore_ascii_case("row") {
-        return add_row(file, parent, node, limits);
+    let col = kind.eq_ignore_ascii_case("col") || kind.eq_ignore_ascii_case("column");
+    if col || kind.eq_ignore_ascii_case("row") {
+        return add_line(file, parent, node, limits, col);
     }
     if kind.eq_ignore_ascii_case("namedrange") || kind.eq_ignore_ascii_case("definedname") {
         return add_name(file, parent, node, limits);
@@ -1247,21 +1239,29 @@ fn add_sheet(
     if limits.max_operations() < 1 {
         return Err(limit(LimitKind::Operations, 1, limits.max_operations()));
     }
-    // One empty row with one empty cell, as spreadsheet applications author
-    // a new sheet: later cell writes splice rows next to it.
-    let mut sheet = Sheet::new(name.clone()).map_err(|error| leaf(error, Code::InvalidValue))?;
-    let mut row = Row::new();
-    row.push_cell(Cell::empty())
-        .map_err(|error| leaf(error, Code::InvalidValue))?;
-    sheet
-        .push_row(row)
-        .map_err(|error| leaf(error, Code::InvalidValue))?;
     let mut edit = file.leaf_edit()?;
-    edit.append_sheet(&sheet)
-        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
-    if position != count {
-        edit.move_sheet(&name, SheetPosition::Index(position))
-            .map_err(|error| file.structural_error(error, None))?;
+    if let Some(path) = node.copy_source() {
+        let from = sheet_target(file, &PathArg::parse(path)?)?;
+        let sheet = &file.worksheets()?[from].name;
+        edit.copy_sheet(sheet, &name, SheetPosition::Index(position))
+            .map_err(|e| file.structural_error(e, None))?;
+    } else {
+        // One empty row with one empty cell, as spreadsheet applications author
+        // a new sheet: later cell writes splice rows next to it.
+        let mut sheet =
+            Sheet::new(name.clone()).map_err(|error| leaf(error, Code::InvalidValue))?;
+        let mut row = Row::new();
+        row.push_cell(Cell::empty())
+            .map_err(|error| leaf(error, Code::InvalidValue))?;
+        sheet
+            .push_row(row)
+            .map_err(|error| leaf(error, Code::InvalidValue))?;
+        edit.append_sheet(&sheet)
+            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+        if position != count {
+            edit.move_sheet(&name, SheetPosition::Index(position))
+                .map_err(|error| file.structural_error(error, None))?;
+        }
     }
     changes.apply(&mut edit, &name, LayoutTarget::Sheet)?;
     let commit = finish(file, edit, 1, limits).map_err(|e| changes.refusal(e))?;
@@ -1281,71 +1281,88 @@ fn sheet_target(file: &Ods, path: &PathArg<'_>) -> Result<usize> {
 }
 
 /// The zero-based row a placement path names in `sheet`.
-fn row_target(file: &Ods, sheet: u32, path: &PathArg<'_>) -> Result<u32> {
+fn line_target(file: &Ods, sheet: u32, col: bool, path: &PathArg<'_>) -> Result<u32> {
     match Target::of(&crate::path::resolve::get(&Nav::new(file), path)?) {
         Target::Row {
             sheet: owner,
             index,
-        } if owner == sheet => Ok(index),
+        } if !col && owner == sheet => Ok(index),
+        Target::Column {
+            sheet: owner,
+            index,
+        } if col && owner == sheet => Ok(index),
         _ => Err(refusal(
             Code::UnsupportedType,
-            "an ODS row placement names a row of the same sheet",
+            "ODS placement needs the same line type and sheet",
         )),
     }
 }
 
 /// The row after the last content row: where `End` inserts.
-fn row_end(file: &Ods, sheet: u32) -> Result<u32> {
+fn line_end(file: &Ods, sheet: u32, col: bool) -> Result<u32> {
+    if col {
+        return Ok(super::node::sheet_index(file, sheet)?
+            .last_column()
+            .map_or(0, |c| c + 1));
+    }
     Ok(super::node::sheet_index(file, sheet)?
         .row_entries()
         .last()
         .map_or(0, |(row, _)| row + 1))
 }
 
-fn add_row(
+fn add_line(
     file: &Ods,
     parent: Target,
     node: &NewNode<'_>,
     limits: &SemanticLimits,
+    col: bool,
 ) -> Result<(Commit, Path<'static>)> {
     let Target::Sheet(sheet) = parent else {
         return Err(refusal(
             Code::UnsupportedType,
-            "ODS rows are added under a sheet",
+            "ODS rows and columns are added under a sheet",
         ));
     };
     let at = match node.placement() {
-        None | Some(Placement::End) => row_end(file, sheet)?,
+        None | Some(Placement::End) => line_end(file, sheet, col)?,
         Some(Placement::Start) => 0,
         Some(Placement::Position(position)) => u32::try_from(position.get()).unwrap_or(u32::MAX),
-        Some(Placement::Before(path)) => row_target(file, sheet, path)?,
-        Some(Placement::After(path)) => row_target(file, sheet, path)?.saturating_add(1),
+        Some(Placement::Before(path)) => line_target(file, sheet, col, path)?,
+        Some(Placement::After(path)) => line_target(file, sheet, col, path)?.saturating_add(1),
         Some(Placement::Into(_, position)) => match position {
             Some(position) => u32::try_from(position.get()).unwrap_or(u32::MAX),
-            None => row_end(file, sheet)?,
+            None => line_end(file, sheet, col)?,
         },
     };
-    let changes = Changes::parse(
-        file,
-        LayoutTarget::Row(at),
-        node.props(),
-        Operation::Add,
-        sheet as usize,
-    )?;
+    let target = if col {
+        LayoutTarget::Column(at)
+    } else {
+        LayoutTarget::Row(at)
+    };
+    let changes = Changes::parse(file, target, node.props(), Operation::Add, sheet as usize)?;
     let name = sheet_name(file, sheet)?;
     let mut edit = file.leaf_edit()?;
-    edit.edit_logical_rows(
-        &name,
-        &[LogicalRowOperation::Insert {
-            at: at as usize,
-            rows: vec![Row::new()],
-        }],
-    )
+    if col {
+        edit.edit_logical_column(&name, ColumnEdit::Insert(at))
+    } else {
+        edit.edit_logical_rows(
+            &name,
+            &[LogicalRowOperation::Insert {
+                at: at as usize,
+                rows: vec![Row::new()],
+            }],
+        )
+    }
     .map_err(|error| file.structural_error(error, None))?;
-    changes.apply(&mut edit, &name, LayoutTarget::Row(at))?;
+    changes.apply(&mut edit, &name, target)?;
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
-        Step::new("row").with(Predicate::Index(Position::new(at as usize))),
+        if col {
+            crate::node::PathStep::column("col", at).to_step()
+        } else {
+            Step::new("row").with(Predicate::Index(Position::new(at as usize)))
+        },
     ]);
     Ok((finish(file, edit, 1, limits)?, path))
 }
@@ -1400,13 +1417,21 @@ fn add_name(
     let definition = Definition::Range(
         NamedRange::new(name, reference, scope).map_err(|error| leaf(error, Code::InvalidValue))?,
     );
-    let index = file.definitions()?.len();
+    let added = definition.clone();
     let mut edit = file.leaf_edit()?;
     edit.definitions(|definitions| definitions.add(definition))
         .map_err(|error| odf_leaf(error, Code::InvalidValue))?;
+    let commit = finish(file, edit, 1, limits)?;
+    // The names of a sheet stand before those of the workbook.
+    let index = commit
+        .after
+        .definitions()?
+        .iter()
+        .rposition(|definition| *definition == added)
+        .unwrap_or_default();
     let path =
         Path::from_steps([Step::new("namedrange").with(Predicate::Index(Position::new(index)))]);
-    Ok((finish(file, edit, 1, limits)?, path))
+    Ok((commit, path))
 }
 
 fn add_comment(
@@ -1512,8 +1537,9 @@ fn move_target(
                 .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
-        Target::Row { sheet, index } => {
-            let end = row_end(file, sheet)?;
+        Target::Row { sheet, index } | Target::Column { sheet, index } => {
+            let col = matches!(target, Target::Column { .. });
+            let end = line_end(file, sheet, col)?;
             let to = match placement {
                 // The end of the content rows, measured after detaching.
                 Placement::End if index < end => end - 1,
@@ -1521,17 +1547,17 @@ fn move_target(
                 Placement::Start => 0,
                 Placement::Position(position) => u32::try_from(position.get()).unwrap_or(u32::MAX),
                 Placement::Before(path) => {
-                    let before = row_target(file, sheet, path)?;
+                    let before = line_target(file, sheet, col, path)?;
                     if before > index { before - 1 } else { before }
                 },
                 Placement::After(path) => {
-                    let after = row_target(file, sheet, path)?;
+                    let after = line_target(file, sheet, col, path)?;
                     if after >= index { after } else { after + 1 }
                 },
                 Placement::Into(_, _) => {
                     return Err(refusal(
                         Code::UnsupportedType,
-                        "ODS rows move within their sheet",
+                        "ODS rows and columns move within their sheet",
                     ));
                 },
             };
@@ -1540,20 +1566,24 @@ fn move_target(
             }
             let name = sheet_name(file, sheet)?;
             let mut edit = file.leaf_edit()?;
-            edit.edit_logical_rows(
-                &name,
-                &[LogicalRowOperation::Move {
-                    at: index as usize,
-                    count: 1,
-                    to: to as usize,
-                }],
-            )
+            if col {
+                edit.edit_logical_column(&name, ColumnEdit::Move { from: index, to })
+            } else {
+                edit.edit_logical_rows(
+                    &name,
+                    &[LogicalRowOperation::Move {
+                        at: index as usize,
+                        count: 1,
+                        to: to as usize,
+                    }],
+                )
+            }
             .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         _ => Err(refusal(
             Code::UnsupportedElement,
-            "ODS moves sheets and rows",
+            "ODS moves sheets, rows and columns",
         )),
     }
 }
@@ -1619,7 +1649,7 @@ fn swap_targets(
 
 #[cfg(test)]
 mod tests {
-    use super::{cells::formula_token, leaf, odf_leaf, range_address};
+    use super::{leaf, odf_leaf, range_address};
     use crate::error::{Code, Source};
 
     #[test]
@@ -1658,17 +1688,9 @@ mod tests {
     }
 
     #[test]
-    fn formulas_gain_the_openformula_namespace() {
-        assert_eq!(formula_token("SUM([.A1:.A2])"), "of:=SUM([.A1:.A2])");
-        assert_eq!(formula_token("=[.A1]*2"), "of:=[.A1]*2");
-        assert_eq!(formula_token("of:=[.A1]"), "of:=[.A1]");
-        assert_eq!(formula_token("oooc:=[.A1]"), "oooc:=[.A1]");
-    }
-
-    #[test]
     fn excel_range_addresses_become_odf_addresses() {
         assert_eq!(range_address("Sheet1!$A$1:$B$2"), "$Sheet1.$A$1:.$B$2");
-        assert_eq!(range_address("'My Sheet'!$C$3"), "$My Sheet.$C$3");
+        assert_eq!(range_address("'My Sheet'!$C$3"), "$'My Sheet'.$C$3");
         assert_eq!(range_address("$Sheet1.$A$1"), "$Sheet1.$A$1");
     }
 }

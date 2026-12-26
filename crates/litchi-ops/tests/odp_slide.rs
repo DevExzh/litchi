@@ -1,12 +1,20 @@
 //! Slide settings on shared and private drawing-page styles.
 #![cfg(feature = "odp")]
 
+#[path = "odp_slide/connectors.rs"]
+mod connectors;
 #[path = "odp_slide/links.rs"]
 mod links;
+#[path = "odp_slide/outline.rs"]
+mod outline;
 #[path = "odp_slide/paint.rs"]
 mod paint;
 #[path = "odp_slide/pictures.rs"]
 mod pictures;
+#[path = "odp_slide/placement.rs"]
+mod placement;
+#[path = "odp_slide/sequence.rs"]
+mod sequence;
 #[path = "odp_slide/warnings.rs"]
 mod warnings;
 

@@ -5,6 +5,7 @@
 //!
 //! Uses soapberry-zip for high-performance ZIP writing.
 
+use super::manifest_version::{repair_manifest, source_manifest_version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use litchi_core::metadata::WallTime;
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -472,7 +473,7 @@ use super::package::{OwnedPackage, is_signature_owner_path};
 use super::xml_splice::XmlSplicePublication;
 use crate::package::validate_manifest_path;
 
-const MANIFEST_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+pub(super) const MANIFEST_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 
 /// Manifest entries in path order. The manifest model is a hash map, and a
 /// generated manifest must not depend on its iteration order.
@@ -625,6 +626,8 @@ pub struct PackageWriter<W: Write = io::Cursor<Vec<u8>>> {
     manifest_metadata_bytes: u64,
     archive_entry_count: usize,
     manifest_version: Option<String>,
+    /// Whether the content chose `manifest_version`, not this writer.
+    follows_content_version: bool,
     preserved_manifest: Option<PreservedManifest>,
     phase: WriterPhase,
     encryption: Option<WriterEncryption>,
@@ -760,6 +763,7 @@ impl PackageWriter<io::Cursor<Vec<u8>>> {
             manifest_metadata_bytes: 0,
             archive_entry_count: 0,
             manifest_version: Some(DEFAULT_MANIFEST_VERSION.to_owned()),
+            follows_content_version: false,
             preserved_manifest: None,
             phase: WriterPhase::Empty,
             encryption: None,
@@ -794,6 +798,7 @@ impl<W: Write> PackageWriter<W> {
             manifest_metadata_bytes: 0,
             archive_entry_count: 0,
             manifest_version: Some(DEFAULT_MANIFEST_VERSION.to_owned()),
+            follows_content_version: false,
             preserved_manifest: None,
             phase: WriterPhase::Empty,
             encryption: None,
@@ -1844,7 +1849,8 @@ impl<W: Write> PackageWriter<W> {
             return Ok(());
         }
 
-        let bytes = source.get_file(MANIFEST_PATH)?;
+        let mut bytes = source.get_file(MANIFEST_PATH)?;
+        repair_manifest(source, &mut bytes);
         let byte_count = u64::try_from(bytes.len()).map_err(|error| {
             Error::InvalidFormat(format!("ODF source manifest is too large: {error}"))
         })?;
@@ -1902,17 +1908,24 @@ impl<W: Write> PackageWriter<W> {
         match version {
             "1.0" | "1.1" => self.manifest_version = None,
             "1.2" | "1.3" | "1.4" => self.manifest_version = Some(version.to_owned()),
-            _ => {},
+            _ => return,
         }
+        self.follows_content_version = true;
     }
 
+    /// Take the version the source manifest states. Without one, state none
+    /// either: LibreOffice refuses a package whose manifest names another
+    /// version than its documents.
     fn inherit_manifest_version(&mut self, source: &OwnedPackage) -> Result<()> {
-        let bytes = source
+        let mut bytes = source
             .get_file("META-INF/manifest.xml")
             .or_else(|_| source.get_file("manifest.xml"))?;
+        repair_manifest(source, &mut bytes);
         if let Some(version) = source_manifest_version(&bytes)? {
             Self::validate_manifest_version(&version)?;
             self.manifest_version = Some(version);
+        } else if !self.follows_content_version {
+            self.manifest_version = None;
         }
         Ok(())
     }
@@ -2496,63 +2509,6 @@ impl Structure {
     #[must_use]
     pub fn default_settings_xml() -> String {
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" office:version="1.3"><office:settings><config:config-item-set config:name="ooo:view-settings"><config:config-item config:name="ViewAreaTop" config:type="long">0</config:config-item><config:config-item config:name="ViewAreaLeft" config:type="long">0</config:config-item><config:config-item config:name="ViewAreaWidth" config:type="long">1</config:config-item><config:config-item config:name="ViewAreaHeight" config:type="long">1</config:config-item></config:config-item-set></office:settings></office:document-settings>"#.to_string()
-    }
-}
-
-fn source_manifest_version(bytes: &[u8]) -> Result<Option<String>> {
-    let mut reader = NsReader::from_reader(bytes);
-    let mut buffer = Vec::new();
-    loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| {
-                Error::InvalidFormat(format!("invalid source manifest XML: {error}"))
-            })?;
-        match event {
-            Event::Start(element) | Event::Empty(element)
-                if matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == MANIFEST_NAMESPACE)
-                    && element.local_name().as_ref() == b"manifest" =>
-            {
-                for raw_attribute in element.attributes() {
-                    let attribute = raw_attribute.map_err(|error| {
-                        Error::InvalidFormat(format!("invalid source manifest attribute: {error}"))
-                    })?;
-                    let (attribute_namespace, local) =
-                        reader.resolver().resolve_attribute(attribute.key);
-                    if matches!(attribute_namespace, ResolveResult::Bound(Namespace(uri)) if uri == MANIFEST_NAMESPACE)
-                        && local.as_ref() == b"version"
-                    {
-                        let version = attribute
-                            .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                            .map_err(|error| {
-                                Error::InvalidFormat(format!(
-                                    "invalid source manifest version: {error}"
-                                ))
-                            })?
-                            .into_owned();
-                        if !matches!(version.as_str(), "1.0" | "1.1" | "1.2" | "1.3" | "1.4") {
-                            return Err(Error::InvalidFormat(format!(
-                                "unsupported source manifest version '{version}'"
-                            )));
-                        }
-                        return Ok(Some(version));
-                    }
-                }
-                return Ok(None);
-            },
-            Event::Eof => return Ok(None),
-            Event::Start(_)
-            | Event::End(_)
-            | Event::Empty(_)
-            | Event::Text(_)
-            | Event::CData(_)
-            | Event::Comment(_)
-            | Event::Decl(_)
-            | Event::PI(_)
-            | Event::DocType(_)
-            | Event::GeneralRef(_) => {},
-        }
-        buffer.clear();
     }
 }
 

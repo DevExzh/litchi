@@ -298,7 +298,7 @@ impl File {
             Self::Pptx(handle) => {
                 let path = path.into_path()?;
                 crate::path::resolve::get(&crate::format::pptx::Nav::new(handle), &path)
-                    .map(Node::Pptx)
+                    .map(|node| Node::Pptx(node.direct()))
             },
             #[cfg(feature = "ppt")]
             Self::Ppt(handle) => {

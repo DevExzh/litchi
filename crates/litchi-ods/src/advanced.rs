@@ -23,6 +23,7 @@ use quick_xml::{
 use crate::{Cell, CellValue, Row, Sheet, package::Archive};
 
 mod cell_formats;
+use sheet_features::layout::shift::{Change, Grid};
 pub mod sheet_features;
 pub use cell_formats::{CellAttribute, CellFormatRef, CellFormats};
 
@@ -717,22 +718,44 @@ pub(crate) fn edit_logical_rows(
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
-    let wrapped = spans.iter().any(|s| {
-        s.namespace.as_deref() == Some(TABLE)
-            && matches!(
-                s.local.as_str(),
-                "table-row-group"
-                    | "table-header-rows"
-                    | "table-rows"
-                    | "table-column-group"
-                    | "table-header-columns"
-                    | "table-columns"
-            )
-    });
+    let wrapped = package
+        .styles_xml()
+        .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
+        || spans.iter().any(|s| {
+            is_element(s, STYLE, "map")
+                || is_element(s, CALCEXT, "conditional-formats")
+                || is_element(s, TABLE, "table")
+                    && xml[s.start..s.tag_end].contains("table:print-ranges")
+                || is_element(s, TABLE, "table-cell")
+                    && xml[s.start..s.tag_end].contains("table:formula")
+                || s.namespace.as_deref() == Some(TABLE)
+                    && matches!(
+                        s.local.as_str(),
+                        "database-ranges"
+                            | "named-range"
+                            | "named-expression"
+                            | "content-validation"
+                            | "table-row-group"
+                            | "table-header-rows"
+                            | "table-rows"
+                            | "table-column-group"
+                            | "table-header-columns"
+                            | "table-columns"
+                    )
+        });
     audit_logical_row_package(&package, wrapped)?;
     if wrapped {
         return sheet_features::layout::shift::shift(
-            source, &xml, &spans, table, edits, max_output,
+            source,
+            Grid {
+                package: &package,
+                xml: &xml,
+                spans: &spans,
+                table,
+                sheet,
+            },
+            edits,
+            max_output,
         );
     }
     audit_ordinary_row_content(&xml, sheet)?;
@@ -999,7 +1022,9 @@ fn compact_planned_rows(rows: &mut Vec<PlannedRow>) -> Result<()> {
     for row in rows.drain(..) {
         if let Some(previous) = compacted.last_mut()
             && previous.origin == row.origin
-            && previous.row.equivalent_run(&row.row)
+            && (previous.row.joins(&row.row)
+                // Pieces of one stored row become that row again.
+                || row.origin.is_some() && previous.row.equivalent_run(&row.row))
         {
             let repeat = previous
                 .row
@@ -1105,7 +1130,7 @@ fn audit_logical_row_package(package: &Archive, wrapped: bool) -> Result<()> {
             || lower.starts_with("object")
         {
             return invalid(format!(
-                "ODS ordinary logical-row edits refuse dependent package member '{path}'"
+                "ODS structural edit cannot update dependent package member '{path}'"
             ));
         }
     }
@@ -1124,8 +1149,9 @@ fn audit_ordinary_row_content(xml: &str, selected_sheet: &str) -> Result<()> {
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| invalid_error(format!("invalid ODS content XML: {error}")))?;
+        let opens = matches!(&event, Event::Start(_));
         match event {
-            Event::Start(element) => {
+            Event::Start(element) | Event::Empty(element) => {
                 let kind = ordinary_element(&namespace, element.local_name().as_ref())?;
                 audit_ordinary_parent(stack.last().map(|entry| entry.0), kind)?;
                 let name = audit_ordinary_attributes(&element, &reader, kind)?;
@@ -1145,29 +1171,10 @@ fn audit_ordinary_row_content(xml: &str, selected_sheet: &str) -> Result<()> {
                         );
                     }
                 }
-                stack.push((kind, 0));
-                if stack.len() > 1_024 {
-                    return invalid("ODS ordinary logical-row XML depth exceeds the limit");
-                }
-            },
-            Event::Empty(element) => {
-                let kind = ordinary_element(&namespace, element.local_name().as_ref())?;
-                audit_ordinary_parent(stack.last().map(|entry| entry.0), kind)?;
-                let name = audit_ordinary_attributes(&element, &reader, kind)?;
-                if kind == OrdinaryElement::Root {
-                    roots += 1;
-                }
-                if kind == OrdinaryElement::Table && name.as_deref() == Some(selected_sheet) {
-                    selected += 1;
-                }
-                if kind == OrdinaryElement::Paragraph
-                    && let Some((OrdinaryElement::Cell, paragraphs)) = stack.last_mut()
-                {
-                    *paragraphs += 1;
-                    if *paragraphs > 1 {
-                        return invalid(
-                            "ODS ordinary logical-row edits refuse multi-paragraph cells",
-                        );
+                if opens {
+                    stack.push((kind, 0));
+                    if stack.len() > 1_024 {
+                        return invalid("ODS ordinary logical-row XML depth exceeds the limit");
                     }
                 }
             },
@@ -1233,17 +1240,16 @@ fn ordinary_element(namespace: &ResolveResult<'_>, local: &[u8]) -> Result<Ordin
             ));
         },
     };
-    match (uri, local) {
-        (value, b"document-content") if *value == OFFICE.as_bytes() => Ok(OrdinaryElement::Root),
-        (value, b"body") if *value == OFFICE.as_bytes() => Ok(OrdinaryElement::Body),
-        (value, b"spreadsheet") if *value == OFFICE.as_bytes() => Ok(OrdinaryElement::Workbook),
-        (value, b"table") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Table),
-        (value, b"table-column") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Column),
-        (value, b"table-row") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Row),
-        (value, b"table-cell") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Cell),
-        (value, b"p") if *value == crate::worksheet::codec::TEXT_NAMESPACE.as_bytes() => {
-            Ok(OrdinaryElement::Paragraph)
-        },
+    use SheetCopyNamespace::{Office, Table, Text};
+    match (sheet_copy_namespace(uri), local) {
+        (Office, b"document-content") => Ok(OrdinaryElement::Root),
+        (Office, b"body") => Ok(OrdinaryElement::Body),
+        (Office, b"spreadsheet") => Ok(OrdinaryElement::Workbook),
+        (Table, b"table") => Ok(OrdinaryElement::Table),
+        (Table, b"table-column") => Ok(OrdinaryElement::Column),
+        (Table, b"table-row") => Ok(OrdinaryElement::Row),
+        (Table, b"table-cell") => Ok(OrdinaryElement::Cell),
+        (Text, b"p") => Ok(OrdinaryElement::Paragraph),
         _ => invalid(format!(
             "ODS ordinary logical-row edits refuse element '{}':{}",
             String::from_utf8_lossy(uri),
@@ -1295,33 +1301,23 @@ fn audit_ordinary_attributes(
             },
         };
         let local = local.as_ref();
-        let allowed = match kind {
-            OrdinaryElement::Root => uri == OFFICE.as_bytes() && local == b"version",
-            OrdinaryElement::Body | OrdinaryElement::Workbook => false,
-            OrdinaryElement::Table => uri == TABLE.as_bytes() && local == b"name",
-            OrdinaryElement::Column => {
-                uri == TABLE.as_bytes()
-                    && matches!(local, b"number-columns-repeated" | b"visibility")
+        use SheetCopyNamespace::{Office, Table, Xml};
+        let allowed = match (kind, sheet_copy_namespace(uri)) {
+            (OrdinaryElement::Root, Office) => local == b"version",
+            (OrdinaryElement::Table, Table) => local == b"name",
+            (OrdinaryElement::Column, Table) => {
+                matches!(local, b"number-columns-repeated" | b"visibility")
             },
-            OrdinaryElement::Row => {
-                uri == TABLE.as_bytes() && matches!(local, b"number-rows-repeated" | b"visibility")
+            (OrdinaryElement::Row, Table) => {
+                matches!(local, b"number-rows-repeated" | b"visibility")
             },
-            OrdinaryElement::Cell => {
-                uri == TABLE.as_bytes() && local == b"number-columns-repeated"
-                    || uri == OFFICE.as_bytes()
-                        && matches!(
-                            local,
-                            b"value-type"
-                                | b"value"
-                                | b"date-value"
-                                | b"time-value"
-                                | b"boolean-value"
-                                | b"currency"
-                        )
-            },
-            OrdinaryElement::Paragraph => {
-                uri == b"http://www.w3.org/XML/1998/namespace" && local == b"space"
-            },
+            (OrdinaryElement::Cell, Table) => local == b"number-columns-repeated",
+            (OrdinaryElement::Cell, Office) => includes_name(
+                b"value-type value date-value time-value boolean-value currency",
+                local,
+            ),
+            (OrdinaryElement::Paragraph, Xml) => local == b"space",
+            _ => false,
         };
         if !allowed {
             return invalid(format!(
@@ -1329,33 +1325,23 @@ fn audit_ordinary_attributes(
                 String::from_utf8_lossy(qname)
             ));
         }
-        if kind == OrdinaryElement::Table && uri == TABLE.as_bytes() && local == b"name" {
+        if matches!(local, b"name" | b"visibility" | b"space") {
             let value = raw
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
-                .map_err(|error| invalid_error(format!("invalid ODS table name: {error}")))?
-                .into_owned();
-            if table_name.replace(value).is_some() {
-                return invalid("ODS ordinary logical-row table name is duplicated");
-            }
-        }
-        if matches!(kind, OrdinaryElement::Row | OrdinaryElement::Column)
-            && uri == TABLE.as_bytes()
-            && local == b"visibility"
-        {
-            let value = raw
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
-                .map_err(|error| invalid_error(format!("invalid ODS visibility: {error}")))?;
-            let _visibility = crate::model::structure::Visibility::parse(&value)?;
-        }
-        if kind == OrdinaryElement::Paragraph
-            && uri == b"http://www.w3.org/XML/1998/namespace"
-            && local == b"space"
-        {
-            let value = raw
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
-                .map_err(|error| invalid_error(format!("invalid ODS xml:space: {error}")))?;
-            if !matches!(value.as_ref(), "default" | "preserve") {
-                return invalid("ODS ordinary logical-row paragraph xml:space is invalid");
+                .map_err(|error| invalid_error(format!("invalid ODS attribute: {error}")))?;
+            match kind {
+                OrdinaryElement::Table => {
+                    if table_name.replace(value.into_owned()).is_some() {
+                        return invalid("ODS ordinary logical-row table name is duplicated");
+                    }
+                },
+                OrdinaryElement::Row | OrdinaryElement::Column => {
+                    crate::model::structure::Visibility::parse(&value)?;
+                },
+                OrdinaryElement::Paragraph if !matches!(value.as_ref(), "default" | "preserve") => {
+                    return invalid("ODS ordinary logical-row paragraph xml:space is invalid");
+                },
+                _ => {},
             }
         }
     }
@@ -1374,48 +1360,9 @@ fn source_row_lexical(
     let span = spans
         .get(row_index)
         .ok_or_else(|| invalid_error("ODS source-row span is missing"))?;
-    let mut ancestors = Vec::new();
-    let mut parent = span.parent;
-    while let Some(index) = parent {
-        let ancestor = spans
-            .get(index)
-            .ok_or_else(|| invalid_error("ODS source-row ancestor span is missing"))?;
-        ancestors.push(ancestor);
-        parent = ancestor.parent;
-    }
-    let mut wrapped = String::new();
-    for ancestor in ancestors.iter().rev() {
-        bounded_append(
-            &mut wrapped,
-            xml.get(ancestor.start..ancestor.tag_end)
-                .ok_or_else(|| invalid_error("ODS source-row ancestor tag is invalid"))?,
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-    }
-    bounded_append(
-        &mut wrapped,
-        xml.get(span.start..span.end)
-            .ok_or_else(|| invalid_error("ODS source-row range is invalid"))?,
-        crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-    )?;
-    for ancestor in &ancestors {
-        bounded_append(
-            &mut wrapped,
-            "</",
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-        bounded_append(
-            &mut wrapped,
-            start_qname(xml, ancestor)?,
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-        bounded_append(
-            &mut wrapped,
-            ">",
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-    }
-
+    // The walk stops at the end of this row, with its ancestor bindings
+    // still in scope. No closing markup for the ancestors is consumed.
+    let (wrapped, _) = resolved_element_fragment(xml, spans, row_index)?;
     let mut reader = NsReader::from_str(&wrapped);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -1428,57 +1375,9 @@ fn source_row_lexical(
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| invalid_error(format!("invalid ODS source-row XML: {error}")))?;
+        let empty = matches!(&event, Event::Empty(_));
         match event {
-            Event::Start(element) => {
-                let empty = false;
-                let is_row = matches!(
-                    &namespace,
-                    ResolveResult::Bound(Namespace(uri)) if *uri == TABLE.as_bytes()
-                ) && element.local_name().as_ref() == b"table-row";
-                if !inside && is_row {
-                    inside = true;
-                    depth = 0;
-                }
-                if inside {
-                    register_element_namespace(
-                        &mut namespaces,
-                        element.name().as_ref(),
-                        &namespace,
-                    )?;
-                    for raw in element.attributes().with_checks(true) {
-                        let raw = raw.map_err(|error| {
-                            invalid_error(format!("invalid ODS source-row attribute: {error}"))
-                        })?;
-                        let qname = raw.key.as_ref();
-                        if depth == 0 && (qname == b"xmlns" || qname.starts_with(b"xmlns:")) {
-                            let prefix = qname
-                                .strip_prefix(b"xmlns:")
-                                .map_or(b"".as_slice(), |value| value);
-                            declared_prefixes.insert(decode(prefix, "namespace prefix")?);
-                            continue;
-                        }
-                        let (attribute_namespace, local) =
-                            reader.resolver().resolve_attribute(raw.key);
-                        register_attribute_namespace(&mut namespaces, qname, &attribute_namespace)?;
-                        if depth == 0
-                            && matches!(
-                                &attribute_namespace,
-                                ResolveResult::Bound(Namespace(uri)) if *uri == TABLE.as_bytes()
-                            )
-                            && local.as_ref() == b"number-rows-repeated"
-                        {
-                            repeat_qname = Some(decode(qname, "row repeat attribute name")?);
-                        }
-                    }
-                    if !empty {
-                        depth = depth.checked_add(1).ok_or_else(|| {
-                            invalid_error("ODS source-row namespace depth overflows")
-                        })?;
-                    }
-                }
-            },
-            Event::Empty(element) => {
-                let empty = true;
+            Event::Start(element) | Event::Empty(element) => {
                 let is_row = matches!(
                     &namespace,
                     ResolveResult::Bound(Namespace(uri)) if *uri == TABLE.as_bytes()
@@ -1709,84 +1608,18 @@ fn bind_fragment_namespaces(
 }
 
 fn replace_attribute_value(markup: &str, qname: &str, replacement: &str) -> Result<String> {
-    let bytes = markup.as_bytes();
-    let tag_end = quote_aware_tag_end(bytes)?;
-    let mut cursor = bytes[1..tag_end]
-        .iter()
-        .position(u8::is_ascii_whitespace)
-        .map_or(tag_end, |offset| offset + 1);
-    while cursor < tag_end {
-        while cursor < tag_end && bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        if cursor >= tag_end || bytes[cursor] == b'/' {
-            break;
-        }
-        let name_start = cursor;
-        while cursor < tag_end
-            && !bytes[cursor].is_ascii_whitespace()
-            && !matches!(bytes[cursor], b'=' | b'/' | b'>')
-        {
-            cursor += 1;
-        }
-        let name_end = cursor;
-        while cursor < tag_end && bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        if cursor >= tag_end || bytes[cursor] != b'=' {
-            return invalid("ODS source-row attribute has no equals sign");
-        }
-        cursor += 1;
-        while cursor < tag_end && bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        let quote = *bytes
-            .get(cursor)
-            .ok_or_else(|| invalid_error("ODS source-row attribute value is missing"))?;
-        if !matches!(quote, b'\'' | b'"') {
-            return invalid("ODS source-row attribute value is not quoted");
-        }
-        cursor += 1;
-        let value_start = cursor;
-        while cursor < tag_end && bytes[cursor] != quote {
-            cursor += 1;
-        }
-        if cursor >= tag_end {
-            return invalid("ODS source-row attribute quote is unclosed");
-        }
-        let value_end = cursor;
-        cursor += 1;
-        if &bytes[name_start..name_end] == qname.as_bytes() {
-            let capacity = markup
-                .len()
-                .checked_sub(value_end - value_start)
-                .and_then(|value| value.checked_add(replacement.len()))
-                .ok_or_else(|| invalid_error("ODS source-row attribute size overflows"))?;
-            let mut output = String::new();
-            output
-                .try_reserve_exact(capacity)
-                .map_err(|_error| invalid_error("ODS source-row attribute allocation failed"))?;
-            output.push_str(&markup[..value_start]);
-            output.push_str(replacement);
-            output.push_str(&markup[value_end..]);
-            return Ok(output);
-        }
-    }
-    invalid(format!("ODS source-row attribute '{qname}' was not found"))
-}
-
-fn quote_aware_tag_end(bytes: &[u8]) -> Result<usize> {
-    let mut quote = None;
-    for (index, byte) in bytes.iter().copied().enumerate() {
-        match (quote, byte) {
-            (Some(delimiter), current) if current == delimiter => quote = None,
-            (Some(_), _) => {},
-            (None, b'\'' | b'"') => quote = Some(byte),
-            (None, b'>') => return Ok(index),
-            _ => {},
-        }
-    }
-    invalid("ODS source-row start tag is incomplete")
+    let range = lexical_attribute_value_range(markup, 0..markup.len(), qname.as_bytes())?;
+    let capacity = (markup.len() - range.len())
+        .checked_add(replacement.len())
+        .ok_or_else(|| invalid_error("ODS attribute size overflows"))?;
+    let mut output = String::new();
+    output
+        .try_reserve_exact(capacity)
+        .map_err(|_error| invalid_error("ODS attribute allocation failed"))?;
+    output.push_str(&markup[..range.start]);
+    output.push_str(replacement);
+    output.push_str(&markup[range.end..]);
+    Ok(output)
 }
 
 fn bounded_append(output: &mut String, value: &str, max_output: usize) -> Result<()> {
@@ -1903,33 +1736,55 @@ pub(crate) fn remove_column(
 }
 
 pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> Result<Vec<u8>> {
+    use crate::codec::names::order::{Kind, kind};
     let (_xml, spans) = content_spans(source)?;
     let spreadsheet = one(&spans, OFFICE, "spreadsheet")?;
     let markup = crate::worksheet::codec::write_sheet(sheet)?;
-    splice_content(
-        source,
-        spans[spreadsheet].close_start..spans[spreadsheet].close_start,
-        markup.into_bytes(),
-        max_output,
-    )
+    // Behind the last sheet, before the names, database ranges and so on.
+    let mut at = None;
+    for span in spans.iter().filter(|s| s.parent == Some(spreadsheet)) {
+        let [table, office] = [TABLE, OFFICE].map(|ns| span.namespace.as_deref() == Some(ns));
+        if kind(table, office, span.local.as_bytes()) == Kind::Before {
+            at = None;
+        } else {
+            at.get_or_insert(span.start);
+        }
+    }
+    let at = at.unwrap_or(spans[spreadsheet].close_start);
+    splice_content(source, at..at, markup.into_bytes(), max_output)
 }
 
-pub(crate) fn remove_sheet(source: &[u8], sheet: &str, max_output: usize) -> Result<Vec<u8>> {
-    let (xml, spans) = content_spans(source)?;
-    let table = select_sheet(&xml, &spans, sheet)?;
-    splice_content(
-        source,
-        spans[table].start..spans[table].end,
-        Vec::new(),
-        max_output,
-    )
+/// Remove a sheet, unless something beside it still names it. `charts` are
+/// the places and contents of charts that the package does not hold.
+pub(crate) fn remove_sheet(
+    source: &[u8],
+    sheet: &str,
+    charts: &[(String, String)],
+    max_output: usize,
+) -> Result<Vec<u8>> {
+    let package = Archive::from_bytes(source.to_vec())?;
+    let xml = package.content_xml();
+    let spans = scan(xml)?;
+    let table = select_sheet(xml, &spans, sheet)?;
+    let grid = Grid {
+        package: &package,
+        xml,
+        spans: &spans,
+        table,
+        sheet,
+    };
+    for (place, xml) in charts {
+        grid.check_chart(xml, place)?;
+    }
+    let mut edits = grid.plan(Change::Drop)?;
+    edits.push((spans[table].start..spans[table].end, Vec::new()));
+    let bytes = grid.publish(source, Change::Drop, edits, max_output)?;
+    grid.drop_charts(bytes)
 }
 
 /// Reorder one complete worksheet owner while retaining every source fragment byte.
 ///
-/// This closure is deliberately narrower than general spreadsheet editing.  It
-/// accepts only ordinary, independent sheets and refuses every known owner of
-/// sheet names or ordinal coordinates before constructing the replacement.
+/// Database addresses identify sheets by name and survive the permutation.
 pub(crate) fn move_sheet(
     source: &[u8],
     sheet: &str,
@@ -1966,16 +1821,30 @@ pub(crate) fn move_sheet(
         return Ok(source.to_vec());
     }
 
-    audit_sheet_move_package(&package, &xml, &spans, spreadsheet)?;
+    if package.package().has_file("settings.xml")?
+        || spans
+            .iter()
+            .any(|s| is_element(s, TABLE, "database-ranges"))
+    {
+        audit_logical_row_package(&package, true)?;
+        let grid = Grid {
+            package: &package,
+            xml: &xml,
+            spans: &spans,
+            table: selected,
+            sheet,
+        };
+        grid.plan(Change::Reorder)?;
+        if package.package().has_file("settings.xml")? {
+            grid.views(Change::Reorder)?;
+        }
+    } else {
+        audit_sheet_move_package(&package, &xml, &spans, spreadsheet)?;
+    }
 
     // The table slots remain at their exact lexical positions.  Only the
     // complete table fragments occupying those slots are permuted; whitespace
     // and all bytes between slots remain in their original positions.
-    let first = spans[tables[0]].start;
-    let last = spans[*tables
-        .last()
-        .ok_or_else(|| invalid_error("ODS sheet inventory unexpectedly became empty"))?]
-    .end;
     let mut order = Vec::new();
     order
         .try_reserve_exact(tables.len())
@@ -1983,46 +1852,30 @@ pub(crate) fn move_sheet(
     order.extend(0..tables.len());
     let moved = order.remove(from);
     order.insert(final_position, moved);
-    let replaced_len = last
-        .checked_sub(first)
-        .ok_or_else(|| invalid_error("ODS sheet-move span is invalid"))?;
-    let mut replacement = Vec::new();
-    replacement
-        .try_reserve_exact(replaced_len)
-        .map_err(|_error| invalid_error("ODS sheet-move replacement allocation failed"))?;
+    let part = XmlSourcePart::load(package.package(), CONTENT_PATH)?;
+    let mut publication = XmlSplicePublication::new(part.clone());
     for (slot, origin) in order.into_iter().enumerate() {
-        let origin_span = &spans[tables[origin]];
-        replacement.extend_from_slice(
-            xml.as_bytes()
-                .get(origin_span.start..origin_span.end)
-                .ok_or_else(|| invalid_error("ODS sheet source fragment is invalid"))?,
-        );
-        if slot + 1 < tables.len() {
-            let gap_start = spans[tables[slot]].end;
-            let gap_end = spans[tables[slot + 1]].start;
-            replacement.extend_from_slice(
-                xml.as_bytes()
-                    .get(gap_start..gap_end)
-                    .ok_or_else(|| invalid_error("ODS sheet interstitial span is invalid"))?,
-            );
+        if slot == origin {
+            continue;
         }
+        let dst = &spans[tables[slot]];
+        let src = &spans[tables[origin]];
+        let range = dst.start..dst.end;
+        let proof = part.checked_range(range.clone(), &xml.as_bytes()[range])?;
+        publication.replace(
+            proof,
+            AuthoredXmlFragment::relocated(&part, src.start..src.end)?,
+        )?;
     }
-    if replacement.len() != replaced_len {
-        return invalid("ODS sheet move changed the checked content span length");
-    }
-    splice_content(source, first..last, replacement, max_output)
+    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
 }
 
-/// Clone one dependency-free worksheet owner and rename only its copied name attribute.
-///
-/// The source table fragment remains byte-exact apart from the required `table:name`
-/// value replacement. All semantic audits run before the replacement allocation or
-/// package publication.
+/// Clone at a position, or rename in place when no position is supplied.
 pub(crate) fn copy_sheet(
     source: &[u8],
     source_sheet: &str,
     destination_name: &str,
-    final_position: usize,
+    copy_at: Option<usize>,
     max_output: usize,
 ) -> Result<Vec<u8>> {
     if source.len() > max_output {
@@ -2048,7 +1901,9 @@ pub(crate) fn copy_sheet(
             MAX_SHEET_MOVE_SHEETS - 1
         ));
     }
-    if final_position > tables.len() {
+    if let Some(final_position) = copy_at
+        && final_position > tables.len()
+    {
         return invalid(format!(
             "ODS sheet copy destination {final_position} exceeds final sheet count {}",
             tables.len() + 1
@@ -2066,7 +1921,44 @@ pub(crate) fn copy_sheet(
         }
     }
 
-    let name_range = audit_sheet_copy(&package, &xml, &spans, spreadsheet, selected)?;
+    let grid = Grid {
+        package: &package,
+        xml: &xml,
+        spans: &spans,
+        table: selected,
+        sheet: source_sheet,
+    };
+    let change = if copy_at.is_some() {
+        Change::Copy(destination_name)
+    } else {
+        Change::Rename(destination_name)
+    };
+    let mut edits = Vec::new();
+    let mapped = copy_at.is_none()
+        && xml[spans[selected].start..spans[selected].tag_end].contains("table:name")
+        || package.package().has_file("settings.xml")?
+        || package.styles_xml().is_some_and(|x| x.contains(":map"))
+        || spans.iter().any(|s| {
+            is_element(s, TABLE, "database-ranges")
+                || copy_at.is_none()
+                    && (is_element(s, STYLE, "map")
+                        || is_element(s, TABLE, "named-range")
+                        || is_element(s, TABLE, "named-expression"))
+        });
+    let name_range = if mapped {
+        audit_logical_row_package(&package, true)?;
+        edits = grid.plan(change)?;
+        if copy_at.is_none() {
+            return grid.publish(source, change, edits, max_output);
+        }
+        lexical_attribute_value_range(
+            &xml,
+            spans[selected].start..spans[selected].tag_end,
+            b"table:name",
+        )?
+    } else {
+        audit_sheet_copy(&package, &xml, &spans, spreadsheet, selected)?
+    };
     let selected_span = spans
         .get(selected)
         .ok_or_else(|| invalid_error("ODS selected sheet span is missing"))?;
@@ -2109,6 +2001,14 @@ pub(crate) fn copy_sheet(
     replacement.extend_from_slice(escaped_name.as_bytes());
     replacement.extend_from_slice(&fragment[relative_name.end..]);
 
+    let Some(final_position) = copy_at else {
+        return splice_content(
+            source,
+            selected_span.start..selected_span.end,
+            replacement,
+            max_output,
+        );
+    };
     let insertion = if final_position == tables.len() {
         spans[*tables
             .last()
@@ -2117,7 +2017,14 @@ pub(crate) fn copy_sheet(
     } else {
         spans[tables[final_position]].start
     };
-    splice_content(source, insertion..insertion, replacement, max_output)
+    if !mapped {
+        return splice_content(source, insertion..insertion, replacement, max_output);
+    }
+    let replacement = sheet_features::layout::compact(
+        String::from_utf8(replacement).map_err(|_| invalid_error("invalid ODS sheet encoding"))?,
+    )?;
+    edits.push((insertion..insertion, replacement));
+    grid.publish(source, change, edits, max_output)
 }
 
 /// Transfer one worksheet whose complete selected owner is a bounded plain-scalar grid.
@@ -3291,7 +3198,8 @@ fn audit_sheet_copy(
         ));
     }
 
-    audit_sheet_copy_attributes(xml, spans, selected)
+    audit_sheet_attributes(xml, Some(&spans[selected]))?
+        .ok_or_else(|| invalid_error("ODS copied sheet name attribute is missing"))
 }
 
 fn sheet_copy_element_supported(span: &Span) -> bool {
@@ -3342,66 +3250,72 @@ fn sheet_copy_namespace(uri: &[u8]) -> SheetCopyNamespace {
     }
 }
 
+// Keep the allowed element and attribute names together, shared by
+// worksheet copy and logical line edits. ODF local names cannot contain spaces.
+#[inline(never)]
+fn includes_name(names: &[u8], name: &[u8]) -> bool {
+    names.split(|b| *b == b' ').any(|n| n == name)
+}
+
 fn sheet_copy_attribute_supported(
     element_namespace: SheetCopyNamespace,
     element_local: &[u8],
     attribute_namespace: SheetCopyNamespace,
     attribute_local: &[u8],
 ) -> bool {
-    match (element_namespace, element_local, attribute_namespace) {
-        (SheetCopyNamespace::Table, b"table", SheetCopyNamespace::Table) => matches!(
-            attribute_local,
-            b"name" | b"style-name" | b"display" | b"print"
-        ),
-        (SheetCopyNamespace::Table, b"table-column", SheetCopyNamespace::Table) => matches!(
-            attribute_local,
-            b"style-name" | b"default-cell-style-name" | b"number-columns-repeated" | b"visibility"
-        ),
-        (SheetCopyNamespace::Table, b"table-row", SheetCopyNamespace::Table) => matches!(
-            attribute_local,
-            b"style-name" | b"default-cell-style-name" | b"number-rows-repeated" | b"visibility"
+    use SheetCopyNamespace::{Office, Table, Text, Xml};
+    type Rule = (
+        SheetCopyNamespace,
+        &'static [u8],
+        SheetCopyNamespace,
+        &'static [u8],
+    );
+    static RULES: &[Rule] = &[
+        (Table, b"table", Table, b"name style-name display print"),
+        (
+            Table,
+            b"table-column",
+            Table,
+            b"style-name default-cell-style-name number-columns-repeated visibility",
         ),
         (
-            SheetCopyNamespace::Table,
-            b"table-column-group" | b"table-row-group",
-            SheetCopyNamespace::Table,
-        ) => attribute_local == b"display",
+            Table,
+            b"table-row",
+            Table,
+            b"style-name default-cell-style-name number-rows-repeated visibility",
+        ),
         (
-            SheetCopyNamespace::Table,
-            b"table-cell" | b"covered-table-cell",
-            SheetCopyNamespace::Table,
-        ) => matches!(
-            attribute_local,
-            b"style-name"
-                | b"number-columns-repeated"
-                | b"number-columns-spanned"
-                | b"number-rows-spanned"
+            Table,
+            b"table-column-group table-row-group",
+            Table,
+            b"display",
         ),
-        (SheetCopyNamespace::Table, b"table-cell", SheetCopyNamespace::Office) => matches!(
-            attribute_local,
-            b"value-type"
-                | b"value"
-                | b"boolean-value"
-                | b"date-value"
-                | b"time-value"
-                | b"string-value"
-                | b"currency"
+        (
+            Table,
+            b"table-cell covered-table-cell",
+            Table,
+            b"style-name number-columns-repeated number-columns-spanned number-rows-spanned",
         ),
-        (SheetCopyNamespace::Text, b"p" | b"span", SheetCopyNamespace::Text) => {
-            attribute_local == b"style-name"
-        },
-        (SheetCopyNamespace::Text, b"s", SheetCopyNamespace::Text) => attribute_local == b"c",
-        (SheetCopyNamespace::Text, b"p" | b"span", SheetCopyNamespace::Xml) => {
-            matches!(attribute_local, b"lang" | b"space")
-        },
-        _ => false,
-    }
+        (
+            Table,
+            b"table-cell",
+            Office,
+            b"value-type value boolean-value date-value time-value string-value currency",
+        ),
+        (Text, b"p span", Text, b"style-name"),
+        (Text, b"s", Text, b"c"),
+        (Text, b"p span", Xml, b"lang space"),
+    ];
+    RULES.iter().any(|&(en, e, an, a)| {
+        en == element_namespace
+            && an == attribute_namespace
+            && includes_name(e, element_local)
+            && includes_name(a, attribute_local)
+    })
 }
 
-fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Result<Range<usize>> {
-    let selected_span = spans
-        .get(selected)
-        .ok_or_else(|| invalid_error("ODS selected sheet span is missing"))?;
+#[inline(never)]
+fn audit_sheet_attributes(xml: &str, copied: Option<&Span>) -> Result<Option<Range<usize>>> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
@@ -3413,7 +3327,7 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
         events = events
             .checked_add(1)
             .ok_or_else(|| invalid_error("ODS sheet-copy XML event count overflows"))?;
-        if events > MAX_SHEET_COPY_EVENTS {
+        if copied.is_some() && events > MAX_SHEET_COPY_EVENTS {
             return invalid(format!(
                 "ODS sheet copy exceeds the {MAX_SHEET_COPY_EVENTS} XML event limit"
             ));
@@ -3441,10 +3355,9 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
                     invalid_error("ODS sheet-copy element namespace classification is missing")
                 })?;
                 let tag_end = position(&reader)?;
-                let tag_start = tag_start(xml, tag_end)?;
-                let selected_start = tag_start == selected_span.start;
+                let selected_start = copied.is_some_and(|s| tag_end == s.tag_end);
                 let within_selected =
-                    tag_start >= selected_span.start && tag_end <= selected_span.end;
+                    copied.is_some_and(|s| tag_end >= s.tag_end && tag_end <= s.end);
                 let element_local = element.local_name();
                 for raw in element.attributes().with_checks(true) {
                     let raw = raw.map_err(|error| {
@@ -3456,6 +3369,7 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
                     let local = raw.key.local_name();
                     let resolved = reader.resolver().resolve_attribute(raw.key).0;
                     match resolved {
+                        ResolveResult::Unbound if copied.is_none() => continue,
                         ResolveResult::Unbound => {
                             return invalid("ODS sheet copy refuses unbound attribute ownership");
                         },
@@ -3463,26 +3377,16 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
                             let namespace = sheet_copy_namespace(uri);
                             if namespace == SheetCopyNamespace::Other {
                                 return invalid(
-                                    "ODS sheet copy refuses MCE or unknown attribute namespace owners",
+                                    "ODS structural edit refuses MCE or unknown attribute namespace owners",
                                 );
                             }
+                            if copied.is_none() {
+                                continue;
+                            }
                             if namespace == SheetCopyNamespace::Table
-                                && matches!(
-                                    local.as_ref(),
-                                    b"formula"
-                                        | b"cell-range-address"
-                                        | b"base-cell-address"
-                                        | b"target-range-address"
-                                        | b"source-cell-range-address"
-                                        | b"source-range-address"
-                                        | b"print-ranges"
-                                        | b"content-validation-name"
-                                        | b"protected"
-                                        | b"structure-protected"
-                                        | b"protection-key"
-                                        | b"protection-key-digest-algorithm"
-                                        | b"protection-key-digest-algorithm-2"
-                                )
+                                && includes_name(
+                                    b"formula cell-range-address base-cell-address target-range-address source-cell-range-address source-range-address print-ranges content-validation-name protected structure-protected protection-key protection-key-digest-algorithm protection-key-digest-algorithm-2",
+                                    local.as_ref())
                             {
                                 return invalid(
                                     "ODS sheet copy refuses name/range/protection attributes",
@@ -3516,7 +3420,7 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
                         },
                         ResolveResult::Unknown(_) => {
                             return invalid(
-                                "ODS sheet copy refuses MCE or unknown attribute namespace owners",
+                                "ODS structural edit refuses MCE or unknown attribute namespace owners",
                             );
                         },
                     }
@@ -3525,7 +3429,7 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
                     depth = depth
                         .checked_add(1)
                         .ok_or_else(|| invalid_error("ODS sheet-copy XML depth overflows"))?;
-                    if depth > MAX_SHEET_COPY_DEPTH {
+                    if copied.is_some() && depth > MAX_SHEET_COPY_DEPTH {
                         return invalid(format!(
                             "ODS sheet copy exceeds the {MAX_SHEET_COPY_DEPTH} XML depth limit"
                         ));
@@ -3537,6 +3441,7 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
                     .checked_sub(1)
                     .ok_or_else(|| invalid_error("ODS sheet-copy XML depth underflows"))?;
             },
+            Event::PI(_) if copied.is_none() => {},
             Event::DocType(_) | Event::PI(_) => {
                 return invalid(
                     "ODS sheet copy refuses document types and processing instructions",
@@ -3554,11 +3459,16 @@ fn audit_sheet_copy_attributes(xml: &str, spans: &[Span], selected: usize) -> Re
     if depth != 0 {
         return invalid("ODS sheet-copy XML has an unclosed element");
     }
+    let Some(selected_span) = copied else {
+        return Ok(None);
+    };
     let key =
         name_key.ok_or_else(|| invalid_error("ODS copied sheet name attribute is missing"))?;
-    lexical_attribute_value_range(xml, selected_span.start..selected_span.tag_end, &key)
+    lexical_attribute_value_range(xml, selected_span.start..selected_span.tag_end, &key).map(Some)
 }
 
+// Stop at the end of the opening tag, even when the caller passes a
+// whole row fragment. Delimiters inside quoted values belong to the value.
 fn lexical_attribute_value_range(xml: &str, tag: Range<usize>, key: &[u8]) -> Result<Range<usize>> {
     let bytes = xml
         .as_bytes()
@@ -3611,7 +3521,7 @@ fn lexical_attribute_value_range(xml: &str, tag: Range<usize>, key: &[u8]) -> Re
             return Ok((tag.start + value_start)..(tag.start + value_end));
         }
     }
-    invalid("ODS copied sheet name attribute lexical span was not found")
+    invalid("ODS attribute lexical span was not found")
 }
 
 fn audit_sheet_move_package(
@@ -3643,7 +3553,7 @@ fn audit_sheet_move_package(
     {
         return invalid("ODS sheet move refuses MCE or unknown namespace owners");
     }
-    audit_sheet_move_attributes(xml)?;
+    audit_sheet_attributes(xml, None)?;
     if spans
         .iter()
         .any(|span| span.parent == Some(spreadsheet) && !is_element(span, TABLE, "table"))
@@ -3694,55 +3604,6 @@ fn audit_sheet_move_package(
 
 fn sheet_move_namespace_supported(namespace: Option<&str>) -> bool {
     matches!(namespace, Some(OFFICE | TABLE | TEXT | STYLE | NUMBER))
-}
-
-fn audit_sheet_move_attributes(xml: &str) -> Result<()> {
-    let mut reader = NsReader::from_str(xml);
-    reader.config_mut().check_end_names = true;
-    let mut buffer = Vec::new();
-    loop {
-        let (_namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| invalid_error(format!("invalid ODS sheet-move XML: {error}")))?;
-        match event {
-            Event::Start(element) | Event::Empty(element) => {
-                for raw in element.attributes().with_checks(true) {
-                    let raw = raw.map_err(|error| {
-                        invalid_error(format!("invalid ODS sheet-move attribute: {error}"))
-                    })?;
-                    if raw.key.as_ref() == b"xmlns" || raw.key.as_ref().starts_with(b"xmlns:") {
-                        continue;
-                    }
-                    match reader.resolver().resolve_attribute(raw.key).0 {
-                        ResolveResult::Unbound => {},
-                        ResolveResult::Bound(Namespace(uri))
-                            if std::str::from_utf8(uri).is_ok_and(|namespace| {
-                                sheet_move_namespace_supported(Some(namespace))
-                                    || namespace == "http://www.w3.org/XML/1998/namespace"
-                            }) => {},
-                        ResolveResult::Bound(_) | ResolveResult::Unknown(_) => {
-                            return invalid(
-                                "ODS sheet move refuses MCE or unknown attribute namespace owners",
-                            );
-                        },
-                    }
-                }
-            },
-            Event::DocType(_) => {
-                return invalid("ODS sheet move refuses document type declarations");
-            },
-            Event::Eof => break,
-            Event::End(_)
-            | Event::Decl(_)
-            | Event::PI(_)
-            | Event::Comment(_)
-            | Event::Text(_)
-            | Event::CData(_)
-            | Event::GeneralRef(_) => {},
-        }
-        buffer.clear();
-    }
-    Ok(())
 }
 
 fn starts_with_ascii_case_insensitive(value: &str, prefix: &str) -> bool {
@@ -5840,6 +5701,9 @@ fn write_text_attributes(
     }
     output.push_str("<style:text-properties");
     push_optional_attribute(output, "fo:color", value.color.as_deref());
+    // Excel reads only the name of a font, LibreOffice only the family when
+    // the name is not declared.
+    push_optional_attribute(output, "style:font-name", value.font_family.as_deref());
     push_optional_attribute(output, "fo:font-family", value.font_family.as_deref());
     if let Some(size) = value.font_size_pt {
         write!(output, " fo:font-size=\"{size}pt\"")
@@ -7391,6 +7255,8 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
     Err(invalid_error(message))
 }
 
+#[cold]
+#[inline(never)]
 fn invalid_error(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }

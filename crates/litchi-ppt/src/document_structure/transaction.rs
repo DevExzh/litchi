@@ -386,46 +386,59 @@ impl Transaction {
         position: usize,
         present: bool,
     ) -> Result<()> {
+        self.set_slides_non_outline_data(&[position], present)
+    }
+
+    /// As [`Self::set_slide_non_outline_data`], for many slides in one
+    /// candidate.
+    pub(crate) fn set_slides_non_outline_data(
+        &mut self,
+        positions: &[usize],
+        present: bool,
+    ) -> Result<()> {
         const NON_OUTLINE_DATA_FLAG: u32 = 1 << 2;
 
-        let slide = self
-            .slides()?
-            .get(position)
-            .copied()
-            .ok_or_else(|| Error::InvalidFormat("slide position is out of range".into()))?;
-        let before = slide.flags() & NON_OUTLINE_DATA_FLAG != 0;
-        if before == present {
+        let slides = self.slides()?;
+        let mut changed = Vec::with_capacity(positions.len());
+        for &position in positions {
+            let slide = slides
+                .get(position)
+                .ok_or_else(|| Error::InvalidFormat("slide position is out of range".into()))?;
+            if (slide.flags() & NON_OUTLINE_DATA_FLAG != 0) != present {
+                changed.push((position, slide.child_index()));
+            }
+        }
+        if changed.is_empty() {
             return Ok(());
         }
         let list_index = validation::list_index(&self.candidate, 0)?
             .ok_or_else(|| Error::InvalidFormat("the presentation slide list is absent".into()))?;
         let mut candidate = self.candidate.clone();
-        let atom = candidate.children[list_index]
-            .children
-            .get_mut(slide.child_index())
-            .ok_or_else(|| Error::Corrupted("slide reference index is inconsistent".into()))?;
-        if atom.record_type != RecordType::SlidePersistAtom || atom.data.len() != 20 {
-            return Err(Error::Corrupted(
-                "slide reference is not a fixed-width SlidePersistAtom".into(),
-            ));
+        for &(_, child) in &changed {
+            let atom = candidate.children[list_index]
+                .children
+                .get_mut(child)
+                .ok_or_else(|| Error::Corrupted("slide reference index is inconsistent".into()))?;
+            if atom.record_type != RecordType::SlidePersistAtom || atom.data.len() != 20 {
+                return Err(Error::Corrupted(
+                    "slide reference is not a fixed-width SlidePersistAtom".into(),
+                ));
+            }
+            // The flag is in the low byte of the flags.
+            if present {
+                atom.data[4] |= NON_OUTLINE_DATA_FLAG as u8;
+            } else {
+                atom.data[4] &= !NON_OUTLINE_DATA_FLAG as u8;
+            }
         }
-        let mut flags = u32::from_le_bytes(
-            atom.data[4..8]
-                .try_into()
-                .map_err(|_error| Error::Corrupted("slide flags are truncated".into()))?,
-        );
-        if present {
-            flags |= NON_OUTLINE_DATA_FLAG;
-        } else {
-            flags &= !NON_OUTLINE_DATA_FLAG;
-        }
-        atom.data[4..8].copy_from_slice(&flags.to_le_bytes());
         self.publish_candidate(candidate)?;
-        self.changes.push(Change::SlideNonOutlineDataChanged {
-            position,
-            before,
-            after: present,
-        });
+        for (position, _) in changed {
+            self.changes.push(Change::SlideNonOutlineDataChanged {
+                position,
+                before: !present,
+                after: present,
+            });
+        }
         Ok(())
     }
 
@@ -456,7 +469,22 @@ impl Transaction {
     /// group does not begin with exactly one `SlidePersistAtom`, or the
     /// resulting document violates identifier and outline-text invariants.
     pub(crate) fn insert_slide_group(&mut self, position: usize, group: Vec<Record>) -> Result<()> {
-        validate_slide_group(&group)?;
+        self.insert_slide_groups(position, vec![group])
+    }
+
+    /// Inserts consecutive slide-list groups, the first at `position`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::insert_slide_group`].
+    pub(crate) fn insert_slide_groups(
+        &mut self,
+        position: usize,
+        inserted: Vec<Vec<Record>>,
+    ) -> Result<()> {
+        for group in &inserted {
+            validate_slide_group(group)?;
+        }
         let mut candidate = self.candidate.clone();
         let list_index = match validation::list_index(&candidate, 0)? {
             Some(index) => index,
@@ -475,14 +503,18 @@ impl Transaction {
             return invalid("slide insertion position is out of range");
         }
         let mut reordered = groups.groups;
-        reordered.insert(position, group.clone());
+        reordered.splice(position..position, inserted.iter().cloned());
         let mut children = groups.prefix;
         for owned_group in reordered {
             children.extend(owned_group);
         }
         candidate.children[list_index].children = children;
         self.publish_candidate(candidate)?;
-        self.changes.push(Change::SlideInserted { position, group });
+        self.changes.extend(
+            (position..)
+                .zip(inserted)
+                .map(|(position, group)| Change::SlideInserted { position, group }),
+        );
         Ok(())
     }
 

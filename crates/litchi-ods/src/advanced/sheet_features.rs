@@ -14,12 +14,16 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+pub mod charts;
 mod content;
 pub mod drawing;
+mod formula;
+mod geometry;
 pub mod layout;
 pub(crate) use content::splice_sheet;
 pub mod runs;
 pub(crate) mod view;
+pub use formula::{from_odff, to_odff};
 pub use litchi_core::selector::column_letters;
 pub use view::ViewChange;
 
@@ -346,192 +350,6 @@ pub fn address(
     )
 }
 
-/// Convert the A1 references of a formula (`A1`, `$B$2:C3`, `Sheet2!A1`)
-/// to OpenFormula references (`[.A1]`, `[.$B$2:.C3]`, `[Sheet2.A1]`);
-/// strings are kept.
-#[must_use]
-pub fn to_odff(formula: &str) -> String {
-    let chars: Vec<char> = formula.chars().collect();
-    let mut out = String::with_capacity(formula.len() + 8);
-    let mut index = 0;
-    while index < chars.len() {
-        let char = chars[index];
-        if char == '"' {
-            out.push(char);
-            index += 1;
-            while index < chars.len() {
-                out.push(chars[index]);
-                if chars[index] == '"' {
-                    if chars.get(index + 1) == Some(&'"') {
-                        out.push('"');
-                        index += 2;
-                        continue;
-                    }
-                    index += 1;
-                    break;
-                }
-                index += 1;
-            }
-            continue;
-        }
-        if char.is_ascii_alphabetic() || char == '$' || char == '\'' {
-            let previous = index.checked_sub(1).map(|at| chars[at]);
-            let boundary = previous.is_none_or(|previous| {
-                !(previous.is_alphanumeric()
-                    || previous == '_'
-                    || previous == '.'
-                    || previous == '[')
-            });
-            if boundary {
-                if let Some((length, text)) = reference_at(&chars[index..]) {
-                    out.push_str(&text);
-                    index += length;
-                    continue;
-                }
-            }
-            // Copy the whole identifier so its tail is not read as a
-            // reference.
-            while index < chars.len()
-                && (chars[index].is_alphanumeric() || chars[index] == '_' || chars[index] == '.')
-            {
-                out.push(chars[index]);
-                index += 1;
-            }
-            continue;
-        }
-        out.push(char);
-        index += 1;
-    }
-    out
-}
-
-/// A reference at the start of `chars`: its length and OpenFormula text.
-fn reference_at(chars: &[char]) -> Option<(usize, String)> {
-    let mut at = 0;
-    let mut sheet = None;
-    // An optional sheet: `Name!` or `'Quoted Name'!`.
-    if chars.first() == Some(&'\'') {
-        let mut end = 1;
-        while end < chars.len() && chars[end] != '\'' {
-            end += 1;
-        }
-        if chars.get(end + 1) != Some(&'!') {
-            return None;
-        }
-        sheet = Some(chars[1..end].iter().collect::<String>());
-        at = end + 2;
-    } else if let Some(bang) = chars.iter().take(64).position(|char| *char == '!') {
-        let name: String = chars[..bang].iter().collect();
-        if !name.is_empty()
-            && name
-                .chars()
-                .all(|char| char.is_alphanumeric() || char == '_')
-        {
-            sheet = Some(name);
-            at = bang + 1;
-        }
-    }
-    let cell = |from: usize| -> Option<(usize, String)> {
-        let mut end = from;
-        if chars.get(end) == Some(&'$') {
-            end += 1;
-        }
-        let letters_start = end;
-        while end < chars.len() && chars[end].is_ascii_alphabetic() {
-            end += 1;
-        }
-        if end == letters_start || end - letters_start > 3 {
-            return None;
-        }
-        if chars.get(end) == Some(&'$') {
-            end += 1;
-        }
-        let digits_start = end;
-        while end < chars.len() && chars[end].is_ascii_digit() {
-            end += 1;
-        }
-        if end == digits_start {
-            return None;
-        }
-        Some((end, chars[from..end].iter().collect()))
-    };
-    let (end, first) = cell(at)?;
-    // Not a function name (`LOG10(`) or a longer identifier.
-    if chars
-        .get(end)
-        .is_some_and(|char| char.is_alphanumeric() || *char == '(' || *char == '_')
-    {
-        return None;
-    }
-    let (end, last) = if chars.get(end) == Some(&':') {
-        match cell(end + 1) {
-            Some((stop, last))
-                if !chars
-                    .get(stop)
-                    .is_some_and(|char| char.is_alphanumeric() || *char == '(') =>
-            {
-                (stop, Some(last))
-            },
-            _ => (end, None),
-        }
-    } else {
-        (end, None)
-    };
-    let prefix = sheet.map_or_else(
-        || ".".to_owned(),
-        |sheet| format!("{}.", quoted_sheet(&sheet)),
-    );
-    let text = match last {
-        Some(last) => format!("[{prefix}{first}:.{last}]"),
-        None => format!("[{prefix}{first}]"),
-    };
-    Some((end, text))
-}
-
-/// Convert OpenFormula references back to the A1 syntax.
-#[must_use]
-pub fn from_odff(formula: &str) -> String {
-    let formula = formula.strip_prefix("of:").unwrap_or(formula);
-    let formula = formula.strip_prefix('=').unwrap_or(formula);
-    let mut out = String::with_capacity(formula.len());
-    let mut rest = formula;
-    let mut quoted = false;
-    while let Some(char) = rest.chars().next() {
-        if char == '"' {
-            quoted = !quoted;
-        }
-        if char == '[' && !quoted {
-            if let Some(close) = rest.find(']') {
-                let inner = &rest[1..close];
-                out.push_str(&odff_reference(inner));
-                rest = &rest[close + 1..];
-                continue;
-            }
-        }
-        out.push(char);
-        rest = &rest[char.len_utf8()..];
-    }
-    out
-}
-
-fn odff_reference(inner: &str) -> String {
-    let parts = split_unquoted(inner, ':');
-    let mut out = Vec::new();
-    for (index, part) in parts.iter().enumerate() {
-        let (sheet, cell) = match part.rfind('.') {
-            Some(dot) => (&part[..dot], &part[dot + 1..]),
-            None => ("", part.as_str()),
-        };
-        let sheet = sheet.trim_start_matches('$');
-        if index == 0 && !sheet.is_empty() {
-            out.push(format!("{sheet}!{cell}"));
-        } else {
-            out.push(cell.to_owned());
-        }
-    }
-    out.join(":")
-}
-
 // ---------------------------------------------------------------------------
 // The sheet grid
 
@@ -544,12 +362,7 @@ pub(super) struct RowRun {
 }
 
 /// One cell run of a row.
-#[derive(Debug, Clone, Copy)]
-struct CellRun {
-    span: usize,
-    first: u32,
-    repeat: u32,
-}
+type CellRun = RowRun;
 
 fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
     Ok(match attribute(xml, span, name)? {
@@ -2988,10 +2801,9 @@ pub(crate) fn add_drawing(
                 }
             }
         }
-        let geometry = spec.geometry.as_deref().unwrap_or("rectangle");
         format!(
-            "<draw:custom-shape{attributes}>{body}{text}<draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{}\"/></draw:custom-shape>",
-            escape_xml(geometry)
+            "<draw:custom-shape{attributes}>{body}{text}{}</draw:custom-shape>",
+            geometry::markup(spec.geometry.as_deref().unwrap_or("rectangle"))
         )
     };
     let mut element = element;
@@ -3004,44 +2816,7 @@ pub(crate) fn add_drawing(
     ] {
         element = bind(element, &xml, prefix, namespace);
     }
-    let shapes = children(&spans, table, TABLE, "shapes");
-    if shapes.len() > 1 {
-        return invalid("ODS sheet has more than one shapes container");
-    }
-    match shapes.first() {
-        Some(shapes) => {
-            let parent = &spans[*shapes];
-            edits.push(drawing::insert(&xml, parent, parent.close_start, element)?);
-        },
-        None => {
-            // `table:shapes` precedes the columns and rows (ODF 1.3 9.1.2).
-            let at = spans
-                .iter()
-                .filter(|span| span.parent == Some(table))
-                .find(|span| {
-                    span.namespace.as_deref() == Some(TABLE)
-                        && matches!(
-                            span.local.as_str(),
-                            "table-column"
-                                | "table-columns"
-                                | "table-column-group"
-                                | "table-header-columns"
-                                | "table-row"
-                                | "table-row-group"
-                                | "table-header-rows"
-                                | "table-rows"
-                        )
-                })
-                .map_or(spans[table].close_start, |span| span.start);
-            let markup = bind(
-                format!("<table:shapes>{element}</table:shapes>"),
-                &xml,
-                "table",
-                TABLE,
-            );
-            edits.push(drawing::insert(&xml, &spans[table], at, markup)?);
-        },
-    }
+    edits.push(drawing::insert_drawing(&xml, &spans, table, element)?);
     Ok((splice_sheet(source, edits, max_output)?, position))
 }
 
@@ -3174,19 +2949,6 @@ pub(crate) fn remove_drawing(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn formulas_convert_between_a1_and_openformula() {
-        assert_eq!(to_odff("A1>5"), "[.A1]>5");
-        assert_eq!(
-            to_odff("SUM($B$2:C3)>LOG10(4)"),
-            "SUM([.$B$2:.C3])>LOG10(4)"
-        );
-        assert_eq!(to_odff("Sheet2!A1+\"A1\""), "[Sheet2.A1]+\"A1\"");
-        assert_eq!(from_odff("SUM([.E10:.E13])"), "SUM(E10:E13)");
-        assert_eq!(from_odff("[Sheet2.A1]+1"), "Sheet2!A1+1");
-        assert_eq!(from_odff(&to_odff("ISODD(A2)")), "ISODD(A2)");
-    }
 
     #[test]
     fn addresses_round_trip() {

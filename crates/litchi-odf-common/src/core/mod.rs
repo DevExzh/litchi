@@ -70,6 +70,8 @@ pub mod family;
 mod generated_xml;
 /// ODF manifest parsing
 mod manifest;
+mod manifest_version;
+pub(crate) use manifest_version::repair_manifest;
 /// ODF metadata parsing
 pub mod metadata;
 /// ODF package handling

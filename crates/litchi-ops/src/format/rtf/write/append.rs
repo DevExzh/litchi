@@ -1,9 +1,9 @@
-//! Atomic replay of the fully specified paragraph and run additions in a dump.
+//! Atomic replay of paragraph and run additions or a sequence of table rows.
 //! Each run starts at its paragraph’s default character state.
 
 use super::{
     Commit, NewNode, ParagraphLayoutPatch, Path, PathArg, Position, Result, Rtf, RunTables,
-    SemanticLimits, coalesce,
+    SemanticLimits, coalesce, table::structure,
 };
 use crate::transaction::LimitKind;
 use crate::{ElementKind, Key};
@@ -13,11 +13,59 @@ pub(crate) struct Appends {
     pub(crate) first: usize,
     base: Rtf,
     tables: RunTables,
+    grids: litchi_rtf::edit::BodyTables,
     paragraphs: Vec<(Option<litchi_rtf::Alignment>, ParagraphLayoutPatch)>,
     overrides: Vec<(usize, litchi_rtf::edit::ParagraphAppearance)>,
     runs: Vec<RunTextInsertion>,
     ordinal: usize,
     bytes: usize,
+    objects: Option<super::objects::Objects>,
+    rows: Option<(usize, Vec<usize>)>,
+    plain: Option<String>,
+}
+
+fn row(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<usize> {
+    let [body, table] = parent.path().steps() else {
+        return None;
+    };
+    if parent.raw
+        || !parent.is_absolute()
+        || !coalesce::body_step(body)
+        || !(super::name_eq(table.name(), "tbl") || super::name_eq(table.name(), "table"))
+        || structure::kind(node) != Some(super::super::Kind::Row)
+        || !matches!(node.placement(), None | Some(super::Placement::End))
+        || !node
+            .props()
+            .iter()
+            .all(|(k, _)| k.eq_ignore_ascii_case("cols"))
+    {
+        return None;
+    }
+    Some(table.index()?.get())
+}
+
+fn plain<'a>(parent: &PathArg<'_>, node: &'a NewNode<'_>) -> Option<&'a str> {
+    if parent.raw
+        || !parent.is_absolute()
+        || !matches!(parent.path().steps(), [s] if coalesce::body_step(s))
+        || !matches!(node.kind_name(), "paragraph" | "p")
+        || !matches!(node.placement(), None | Some(super::Placement::End))
+        || node.props().len() != 1
+    {
+        return None;
+    }
+    node.props()
+        .get(Key::wire("text"))?
+        .as_text()
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+}
+
+fn grid(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
+    !parent.raw
+        && parent.is_absolute()
+        && matches!(parent.path().steps(),[s] if coalesce::body_step(s))
+        && node.kind() == Some(ElementKind::Table)
+        && matches!(node.placement(), None | Some(super::Placement::End))
 }
 
 fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
@@ -40,20 +88,43 @@ impl Appends {
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
         first: usize,
+        replay: bool,
     ) -> Result<Option<Self>> {
-        if !paragraph(parent, node) || base.0.package.paragraph_count() != 0 {
+        let objects = super::objects::target(parent, node)
+            .map(|_| super::objects::Objects::new(base))
+            .transpose()?;
+        let rows = row(parent, node).filter(|&t| t < base.0.package.tables().len());
+        // Joining plain paragraphs preserves their text and breaks. The
+        // native writer can spell Unicode escapes differently in a batch.
+        let text = plain(parent, node).is_some()
+            && base.0.package.is_empty()
+            && base.validation_report().counts().source_bytes() < 256
+            && base.same_content(&Rtf::create(&crate::CreateOptions::default())?)?;
+        // Only dumps specify every run independently of preceding formatting.
+        if objects.is_none()
+            && !text
+            && rows.is_none()
+            && (!replay
+                || !(paragraph(parent, node) || grid(parent, node))
+                || base.0.package.paragraph_count() != 0
+                || !base.0.package.tables().is_empty())
+        {
             return Ok(None);
         }
         base.admit_edit()?;
         Ok(Some(Self {
             first,
+            objects,
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
+            grids: Default::default(),
             paragraphs: Vec::new(),
             overrides: Vec::new(),
             runs: Vec::new(),
             ordinal: 0,
             bytes: 0,
+            plain: text.then(String::new),
+            rows: rows.map(|t| (t, Vec::new())),
         }))
     }
 
@@ -63,7 +134,63 @@ impl Appends {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Path<'static>>> {
-        let path = if paragraph(parent, node) {
+        if let Some(objects) = &mut self.objects {
+            let Some(p) = super::objects::target(parent, node) else {
+                return Ok(None);
+            };
+            return match objects.push(p, node, limits) {
+                Ok(path) => Ok(Some(path)),
+                Err(e) if e.code() == crate::Code::UnsupportedProperty => Ok(None),
+                Err(e) => Err(e),
+            };
+        }
+        let path = if let Some(body) = &mut self.plain {
+            let Some(text) = plain(parent, node) else {
+                return Ok(None);
+            };
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            body.push_str(text);
+            self.bytes = body.len();
+            self.ordinal += 1;
+            super::paragraph_path(self.ordinal - 1)
+        } else if let Some((t, counts)) = &mut self.rows {
+            if row(parent, node) != Some(*t) {
+                return Ok(None);
+            }
+            let table = &self.base.0.package.tables()[*t];
+            let at = table.row_count() + counts.len();
+            let default = counts
+                .last()
+                .copied()
+                .unwrap_or_else(|| table.rows().last().map_or(1, |r| r.cell_count()));
+            let n = structure::columns(node.props(), default)?;
+            if at >= 65_536 {
+                return Err(crate::Error::new(
+                    crate::Code::OutOfRange,
+                    "RTF row limit exceeded",
+                ));
+            }
+            counts.push(n);
+            self.bytes = self.bytes.saturating_add(32 + n * 64);
+            structure::path(litchi_rtf::edit::TableTarget::Row(*t, at))
+        } else if grid(parent, node) {
+            let index = self.grids.len();
+            let Some(bytes) = structure::stage(
+                &self.base,
+                node.props(),
+                limits,
+                &mut self.tables,
+                &mut self.grids,
+                self.paragraphs.len(),
+            )?
+            else {
+                return Ok(None);
+            };
+            self.bytes = self.bytes.saturating_add(bytes);
+            structure::path(litchi_rtf::edit::TableTarget::Table(index))
+        } else if paragraph(parent, node) {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
             if !fields.appearance.is_empty() {
@@ -108,12 +235,42 @@ impl Appends {
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
+        if let Some(objects) = self.objects {
+            let commit = objects.commit(&self.base, limits, Some(self.first))?;
+            return Ok((self.base, commit));
+        }
         let options = super::destination::native_options(limits)?;
-        let native = self.tables.commit_body_with_appearance(
+        if let Some(body) = self.plain {
+            let mut edit = self.base.0.package.edit_with_options(options);
+            edit.replace_body_text(body)?;
+            let mut commit = super::publish_format(&self.base, edit.commit()?, limits)?;
+            commit.operations = self.ordinal;
+            return Ok((self.base, commit));
+        }
+        if let Some((t, counts)) = self.rows {
+            let package = &self.base.0.package;
+            let change =
+                litchi_rtf::edit::TableChange::Rows(t, package.tables()[t].row_count(), &counts);
+            let native = package
+                .edit_with_options(options)
+                .commit_table_change(change)?;
+            let commit = super::publish_format(&self.base, native, limits)?;
+            return Ok((self.base, commit));
+        }
+        if self.grids.is_empty() && self.paragraphs.is_empty() {
+            let commit = super::publish_format(
+                &self.base,
+                super::native_edit(&self.base, limits)?.commit()?,
+                limits,
+            )?;
+            return Ok((self.base, commit));
+        }
+        let native = self.tables.commit_body_with_tables(
             &self.paragraphs,
             &self.runs,
             &self.overrides,
             options,
+            self.grids,
         )?;
         let commit = super::publish_format(&self.base, native, limits)?;
         Ok((self.base, commit))

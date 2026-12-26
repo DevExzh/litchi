@@ -152,6 +152,7 @@ struct ColumnData {
 /// Built once per document by its owner; see the module documentation.
 #[derive(Debug, Default)]
 pub struct Parts {
+    stories: std::sync::OnceLock<Option<Box<super::Tree>>>,
     style_prefixes: Prefixes,
     lists: Vec<ListData>,
     list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
@@ -197,6 +198,16 @@ impl Parts {
     /// Returns an error when `content.xml` or `styles.xml` is not
     /// well-formed, or holds more entries than the index admits.
     pub fn build(body: Body<'_>) -> Result<Self> {
+        let mut parts = Self::master_pages(body)?;
+        scan_content(body.content, body.prefixes(), &mut parts)?;
+        Ok(parts)
+    }
+
+    /// Index the master pages without scanning any body content.
+    ///
+    /// # Errors
+    /// Returns an error if the styles part cannot be indexed.
+    pub fn master_pages(body: Body<'_>) -> Result<Self> {
         let mut parts = Self {
             style_prefixes: Prefixes::of_root(body.styles),
             ..Self::default()
@@ -205,7 +216,6 @@ impl Parts {
             let prefixes = parts.style_prefixes.clone();
             scan_styles(body.styles, &prefixes, &mut parts)?;
         }
-        scan_content(body.content, body.prefixes(), &mut parts)?;
         Ok(parts)
     }
 
@@ -1241,6 +1251,10 @@ impl<'a> Region<'a> {
         .is_none_or(|value| value != "false")
     }
 
+    pub(super) fn style_prefixes(self) -> &'a Prefixes {
+        &self.view.parts.style_prefixes
+    }
+
     /// The region's visible text: paragraphs separated by line feeds.
     ///
     /// # Errors
@@ -1815,10 +1829,14 @@ pub fn tab_stops(node: Node<'_>) -> Vec<TabStop<'_>> {
     let Some(style) = node.automatic_style() else {
         return Vec::new();
     };
-    read_tabs(style.xml(), node.body().prefixes())
+    style.tab_stops().unwrap_or_default()
 }
 
-pub(super) fn read_tabs<'a>(source: &'a str, prefixes: &Prefixes) -> Vec<TabStop<'a>> {
+pub(super) fn read_tabs<'a>(
+    source: &'a str,
+    prefixes: &'a Prefixes,
+    offset: usize,
+) -> Vec<TabStop<'a>> {
     let mut stops = Vec::new();
     let mut cursor = 0;
     while let Some(found) = source[cursor..].find('<') {
@@ -1826,7 +1844,10 @@ pub(super) fn read_tabs<'a>(source: &'a str, prefixes: &Prefixes) -> Vec<TabStop
         let Some(end) = xml::tag_end(source.as_bytes(), start) else {
             break;
         };
-        let tag = &source[start..end];
+        let tag = prefixes
+            .tags
+            .get(offset + start)
+            .unwrap_or(&source[start..end]);
         if prefixes.is(xml::tag_name(tag).as_bytes(), Ns::Style, "tab-stop") {
             let read = |local: &str| attribute(tag, prefixes, Ns::Style, local);
             if let Some(position) = read("position") {
@@ -1919,6 +1940,8 @@ pub fn formula_text(mathml: &str) -> Option<String> {
         _ => Some(tokens),
     }
 }
+
+mod regions;
 
 impl Region<'_> {
     /// The splice that replaces the region's content with one paragraph

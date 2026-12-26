@@ -9,6 +9,10 @@
 //! vocabularies of ODF use them without ambiguity there.
 
 mod click;
+mod connector;
+pub use connector::ConnectorRouting;
+mod mirror;
+pub(crate) use mirror::shape_geometry;
 mod picture;
 pub(crate) use click::wrapper_ranges;
 pub use click::{Click, shape_click};
@@ -630,6 +634,20 @@ pub(super) fn property_value<'a>(tag: &'a str, prefix: &str, local: &str) -> Opt
 
 /// Include style uses inside notes, groups and opaque drawing content.
 pub(super) fn style_references(xml: &str, mut visit: impl FnMut(&str)) -> litchi_core::Result<()> {
+    references(xml, b"style-name", &mut visit)
+}
+
+pub(super) fn reserved_ids(xml: &str) -> litchi_core::Result<std::collections::HashSet<String>> {
+    let mut ids = std::collections::HashSet::new();
+    references(xml, b":id", &mut |id| {
+        ids.insert(id.to_owned());
+    })?;
+    Ok(ids)
+}
+
+// Include identifiers and style uses in opaque XML without constructing a second scene.
+#[inline(never)]
+fn references(xml: &str, suffix: &[u8], visit: &mut dyn FnMut(&str)) -> litchi_core::Result<()> {
     let mut reader = Reader::from_str(xml);
     loop {
         match reader
@@ -638,11 +656,11 @@ pub(super) fn style_references(xml: &str, mut visit: impl FnMut(&str)) -> litchi
         {
             Event::Start(tag) | Event::Empty(tag) => {
                 for (key, value) in raw_attributes(tag.as_ref()) {
-                    if local(key) == b"class-names" {
+                    if suffix == b"style-name" && local(key) == b"class-names" {
                         for name in unescape(value).split_ascii_whitespace() {
                             visit(name);
                         }
-                    } else if key.ends_with(b"style-name") {
+                    } else if key.ends_with(suffix) {
                         if value.contains(&b'&') {
                             visit(&unescape(value));
                         } else if let Ok(name) = std::str::from_utf8(value) {
@@ -664,6 +682,7 @@ impl super::Prefixes {
             "draw" => &self.draw,
             "svg" => &self.svg,
             "fo" => &self.fo,
+            "style" => &self.style,
             _ => return None,
         };
         Some((prefix.as_deref()?, local))
@@ -675,6 +694,7 @@ impl super::Scene {
     /// ODF 1.3 Part 3 §§19.144, 19.215, 19.217 use XML IDs for shapes
     /// and integer glue point identifiers.
     #[must_use]
+    #[inline(never)]
     pub fn connector_attribute(&self, xml: &str, object: &Object, local: &str) -> Option<String> {
         if object.kind() != super::ObjectKind::Connector {
             return None;

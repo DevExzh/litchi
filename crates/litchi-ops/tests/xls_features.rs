@@ -544,6 +544,47 @@ fn conditional_formats_of_every_kind() {
 }
 
 #[test]
+fn moving_a_validation_keeps_both_formula_targets() {
+    use litchi_ops::Key;
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("validation")
+                .prop(Key::wire("type"), "whole")
+                .prop(Key::wire("ref"), "D5:D10")
+                .prop(Key::wire("operator"), "between")
+                .prop(Key::wire("formula1"), "A$1")
+                .prop(Key::wire("formula2"), "SUM($B2:C3)"),
+        )
+        .unwrap()
+        .file;
+    let path = "/Sheet1/validation[1]";
+    for range in ["A1", "IV65536"] {
+        let moved = file.set(path, props! {Key::wire("range")=>range}).unwrap();
+        for key in ["formula1", "formula2"] {
+            assert_eq!(prop(&moved, path, key), prop(&file, path, key));
+        }
+    }
+}
+
+#[test]
+fn a_validation_of_a_deleted_area_moves() {
+    use litchi_ops::Key;
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/50939.xls").to_vec(),
+    )
+    .unwrap();
+    let path = "/sheet[1]/dataValidation[2]";
+    let moved = file.set(path, props! {Key::wire("ref")=>"Z40"}).unwrap();
+    let saved = litchi_ops::open_bytes(moved.to_bytes().unwrap()).unwrap();
+    assert_eq!(prop(&saved, path, "ref").as_deref(), Some("Z40"));
+    assert_eq!(
+        prop(&saved, path, "formula1"),
+        prop(&file, path, "formula1")
+    );
+}
+
+#[test]
 fn validations_autofilter_and_breaks() {
     let file = workbook()
         .add(
@@ -672,7 +713,7 @@ fn validations_autofilter_and_breaks() {
             "/Sheet1",
             NewNode::wire("autofilter")
                 .prop(litchi_ops::Key::wire("range"), "A1:B5")
-                .prop(litchi_ops::Key::wire("criteria0.equals"), "x"),
+                .prop(litchi_ops::Key::wire("criteria0.dynamic"), "today"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -913,7 +954,12 @@ fn moving_a_validation_compiles_each_supplied_operand_at_the_destination() {
         } else {
             (rule.formula2(), rule.formula1(), original.formula1())
         };
-        assert_eq!(untouched.unwrap().tokens(), before.unwrap().tokens());
+        // The other operand still names the same cells, so the relative
+        // coordinates change when its origin moves to H8.
+        let untouched = untouched.unwrap();
+        let before = before.unwrap();
+        assert_eq!(untouched.rendered(), before.rendered());
+        assert_eq!(untouched.tokens()[0], before.tokens()[0]);
         assert_eq!(
             changed
                 .unwrap()

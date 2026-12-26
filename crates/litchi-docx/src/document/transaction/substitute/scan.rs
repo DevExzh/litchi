@@ -396,12 +396,13 @@ pub(super) fn xml_error(message: impl Into<String>) -> Error {
 }
 
 /// Run content that reads as one fixed character.
-fn fixed_character(local: &[u8]) -> Option<char> {
+fn fixed_character(local: &[u8], element: &BytesStart<'_>) -> Option<char> {
     Some(match local {
         b"tab" | b"ptab" => '\t',
         b"br" | b"cr" => '\n',
         b"noBreakHyphen" => '\u{2011}',
         b"softHyphen" => '\u{AD}',
+        b"sym" => return crate::paragraph::run_symbol(element),
         _ => return None,
     })
 }
@@ -608,7 +609,7 @@ impl Scanner<'_> {
                         }
                     },
                     _ => {
-                        let character = fixed_character(local).unwrap_or(OBJECT);
+                        let character = fixed_character(local, element).unwrap_or(OBJECT);
                         if let Some(paragraph) = self.paragraphs.last_mut() {
                             paragraph.push_fixed(character);
                         }

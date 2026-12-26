@@ -24,7 +24,10 @@ mod failure;
 mod structure;
 
 use super::text::{self, TextValues};
-use super::{Commit, Editable, Pptx, Proof, Target, admit_shape_props, allocation, error};
+use super::{
+    Commit, Editable, Pptx, Proof, Target, admit_shape_props, allocation, error, shape_error,
+};
+use crate::format::pptx::node::CellRef;
 use crate::format::pptx::spec::{Kind, PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE};
 use crate::format::pptx::steps;
 use crate::registry::Operation;
@@ -243,7 +246,8 @@ struct CachedScene {
     tables: Box<[usize]>,
     /// Each table indexed so far, by scene position: its cells'
     /// paragraphs and text runs, indexed once per run.
-    cells: HashMap<usize, Arc<Cells>>,
+    // Hold the lazy reader only for this immutable scene, never on the file.
+    cells: HashMap<usize, (Arc<Cells>, Option<Box<super::super::node::TreeItem>>)>,
     /// The notes page's body placeholder: its notes-scene position and
     /// body; `Some(None)` when the slide has none.
     notes: Option<NotesBody>,
@@ -279,9 +283,17 @@ pub(crate) struct Cells {
     /// provide the native value used by the cancellation proof. Ordinary
     /// unsigned runs keep the historical index-only path.
     bodies: Option<Vec<CapturedRow>>,
+    /// Whether the table's markup fills something with an image.
+    images: std::sync::OnceLock<bool>,
 }
 
 impl Cells {
+    /// Whether `xml`, the markup of this table, holds an image: looked up
+    /// once for all of its cells.
+    fn hold_image(&self, xml: &[u8]) -> bool {
+        *self.images.get_or_init(|| text::holds_image(xml))
+    }
+
     fn capture_charge(&self) -> usize {
         let Some(rows) = &self.bodies else {
             return 0;
@@ -701,7 +713,7 @@ fn shape_plan(
     // Nonvisual properties use the native frame editor, including when mixed with text.
     if props.iter().any(|(key, _)| {
         super::super::stacking::key(key.as_str())
-            || ["name", "alt"]
+            || ["name", "alt", "animation"]
                 .iter()
                 .any(|s| key.as_str().eq_ignore_ascii_case(s))
     }) {
@@ -776,7 +788,7 @@ fn shape_plan(
             let shape =
                 super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32)
                     .with_body(Arc::clone(&body));
-            text_node(file, shape, body, step)
+            text_node(file, shape, body, step, CellRef::NONE)
         } else if let Some(cell) = cached_cell(file, path, scene_cache) {
             // The ordinary plan indexed this table's cells: address the
             // cell in the cached scene rather than navigate to it again.
@@ -819,14 +831,16 @@ fn shape_plan(
 }
 
 /// The paragraph or run node `step` addresses in `body`, the text body of
-/// `shape`; `None` when it has no such paragraph or run.
+/// `shape` or of its table cell `cell`; `None` when it has no such
+/// paragraph or run.
 fn text_node<'f>(
     file: &'f Pptx,
     shape: super::super::node::TreeItem,
     body: Arc<litchi_drawingml::text::body::Body>,
     step: TextStep,
+    cell: CellRef,
 ) -> Option<super::super::Node<'f>> {
-    use super::super::node::{CellRef, Item, TextItem};
+    use super::super::node::{Item, TextItem};
     let to_u32 = |value: usize| u32::try_from(value).ok();
     let item = match step {
         TextStep::Paragraph(paragraph) => {
@@ -838,7 +852,7 @@ fn text_node<'f>(
                 paragraph,
                 run: 0,
                 ordinal: paragraph,
-                cell: CellRef::NONE,
+                cell,
             })
         },
         TextStep::Run(paragraph, ordinal) => {
@@ -857,49 +871,67 @@ fn text_node<'f>(
                 paragraph,
                 run,
                 ordinal,
-                cell: CellRef::NONE,
+                cell,
             })
         },
     };
     Some(super::super::Node::new(file, item))
 }
 
-/// The cell a whole-cell story path names, built from the scene and the
-/// cell index the ordinary plan cached; `None` when either is missing.
+/// The cell, or its paragraph or run, that a story path names, built from
+/// the scene and the cell index the ordinary plan cached; `None` when either
+/// is missing.
 fn cached_cell<'f>(
     file: &'f Pptx,
     path: &crate::path::PathArg<'_>,
-    scene_cache: &Option<(usize, CachedScene)>,
+    scene_cache: &mut Option<(usize, CachedScene)>,
 ) -> Option<super::super::Node<'f>> {
     use super::super::node::{Item, TableItem, TreeItem};
     let story = story_path(path.path())?;
     let (table, row, column) = story.cell?;
-    if story.paragraph.is_some() {
-        return None;
-    }
-    let (slide, cached) = scene_cache.as_ref()?;
+    let (slide, cached) = scene_cache.as_mut()?;
     if *slide != story.slide {
         return None;
     }
     let frame = *cached.tables.get(table)?;
-    if !cached.cells.get(&frame)?.index.has_cell(row, column) {
+    let (cells, reader) = cached.cells.get_mut(&frame)?;
+    if !cells.index.has_cell(row, column) {
         return None;
     }
-    let handle = cached.scene.as_ref()?.shape(Position::new(frame)).ok()??;
-    let table = TreeItem::new(
-        u32::try_from(*slide).ok()?,
-        Kind::Table,
-        handle,
-        u32::try_from(table).ok()?,
-    );
-    Some(super::super::Node::new(
-        file,
-        Item::Cell(TableItem {
-            table,
-            row: u32::try_from(row).ok()?,
-            column: u32::try_from(column).ok()?,
-        }),
-    ))
+    if reader.is_none() {
+        let handle = cached.scene.as_ref()?.shape(Position::new(frame)).ok()??;
+        let tree = TreeItem::new(
+            u32::try_from(*slide).ok()?,
+            Kind::Table,
+            handle,
+            u32::try_from(table).ok()?,
+        );
+        // Initialize the shared frame before cloning. Property lookup still
+        // handles any read error under the existing reapplication rules.
+        let _ = tree.table_index();
+        *reader = Some(Box::new(tree));
+    }
+    let item = TableItem {
+        table: reader.as_deref()?.clone(),
+        row: u32::try_from(row).ok()?,
+        column: u32::try_from(column).ok()?,
+    };
+    let Some(paragraph) = story.paragraph else {
+        return Some(super::super::Node::new(file, Item::Cell(item)));
+    };
+    // Navigation reaches a paragraph through the table's direct rows and
+    // cells only, while the cell index also counts nested ones.
+    let grid = item.table.table_grid().ok()??;
+    if *grid.get(row)? <= item.column {
+        return None;
+    }
+    let step = match story.run {
+        Some(run) => TextStep::Run(paragraph, run),
+        None => TextStep::Paragraph(paragraph),
+    };
+    let body = Arc::new(super::super::text::cell_body(&item).ok()??);
+    let cell = CellRef::new(item.row, item.column)?;
+    text_node(file, item.table, body, step, cell)
 }
 
 /// The native plan of an assignment that is not a reported value.
@@ -1183,9 +1215,10 @@ fn format_plan(
     let Some(handle) = direct_handle(cached, kind, ordinal)? else {
         return Ok(None);
     };
-    // A fill alone belongs to spPr. Every other coalescible shape
-    // assignment here needs the same text body as a text-only edit.
-    if values.has_shape_fill() {
+    // A fill, a picture and 3-D effects alone belong to spPr. Every other
+    // coalescible shape assignment here needs the same text body as a
+    // text-only edit.
+    if values.paints_shape() {
         // Leave a missing properties element to the ordinary writer. It
         // can report this target immediately, before we collect more plans.
         if first_lookup
@@ -1194,10 +1227,13 @@ fn format_plan(
         {
             return Ok(None);
         }
-        if file.signature() == crate::format::signature::Signature::Signed {
+        if file.signature() == crate::format::signature::Signature::Signed
+            || (!file.edits_eagerly()
+                && values.edits_images(handle.view().xml().map_err(native_error)?))
+        {
             return Ok(None);
         }
-        if !values.is_empty_except_shape_fill() {
+        if !values.leaves_text() {
             let Ok(Some(body)) = handle.view().text_body() else {
                 return Ok(None);
             };
@@ -1283,8 +1319,8 @@ fn format_plan(
         Scope::Cell(..) | Scope::CellParagraph(..) | Scope::CellRun(..) => return Ok(None),
     };
     // The local character comparison does not cover tab stops, list
-    // markers or language. Use the actual per-assignment splice result.
-    let change = if values.has_paragraph_or_language() {
+    // markers, language or glyph paint. Use the actual per-assignment splice result.
+    let change = if values.changes_at_commit() {
         ChangeReport::AtCommit
     } else {
         ChangeReport::Known(changed)
@@ -1528,7 +1564,7 @@ fn story_plan(
                 return Ok(None);
             };
             let cells = match cached.cells.get(&frame) {
-                Some(cells) => Arc::clone(cells),
+                Some((cells, _)) => Arc::clone(cells),
                 None => {
                     let capture_text =
                         file.signature() == crate::format::signature::Signature::Signed;
@@ -1541,7 +1577,7 @@ fn story_plan(
                     };
                     cached.cells.try_reserve(1).map_err(allocation)?;
                     let capture_charge = cells.capture_charge();
-                    cached.cells.insert(frame, Arc::clone(&cells));
+                    cached.cells.insert(frame, (Arc::clone(&cells), None));
                     staged_bytes = staged_bytes.saturating_add(capture_charge);
                     bound(
                         LimitKind::StagedBytes,
@@ -1553,6 +1589,15 @@ fn story_plan(
             };
             let index = &cells.index;
             if !index.has_cell(row, column) {
+                return Ok(None);
+            }
+            if (values.assigns_cell_fill() || values.paints_shape())
+                && !file.edits_eagerly()
+                && let Some(scene) = cached.scene.as_ref()
+                && let Ok(Some(table)) = scene.shape(Position::new(frame))
+                && let xml = table.view().xml().map_err(native_error)?
+                && values.edits_images_of(|| cells.hold_image(xml))
+            {
                 return Ok(None);
             }
             let shape = Position::new(frame);
@@ -1848,7 +1893,11 @@ fn read_cells(
     } else {
         None
     };
-    Ok(Some(Arc::new(Cells { index, bodies })))
+    Ok(Some(Arc::new(Cells {
+        index,
+        bodies,
+        images: Default::default(),
+    })))
 }
 
 fn body_capture_charge(body: &litchi_drawingml::text::body::Body) -> usize {
@@ -2267,16 +2316,16 @@ fn stage_one(edit: &mut NativeEdit, plan: &Plan) -> Result<()> {
             {
                 edit.set_text_property_chunks(Position::new(plan.target.slide), &[&edits])
                     .map(|_| ())
-                    .map_err(native_error)
+                    .map_err(shape_error)
             },
             NativeEdit::Source(edit) => edit
                 .set_text_properties(Position::new(plan.target.slide), &edits)
                 .map(|_| ())
-                .map_err(native_error),
+                .map_err(shape_error),
             NativeEdit::Eager(edit) => edit
                 .set_text_properties(plan.target.slide, &edits)
                 .map(|_| ())
-                .map_err(native_error),
+                .map_err(shape_error),
         };
     }
     if plan.has_geometry() {

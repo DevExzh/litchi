@@ -16,6 +16,7 @@ mod owner;
 #[path = "source_backed/paragraph_copy_record.rs"]
 #[allow(unreachable_pub)]
 mod paragraph_copy_record;
+mod relationships;
 mod svg_lifecycle;
 
 #[cfg(test)]

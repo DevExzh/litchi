@@ -8,7 +8,7 @@
 //! | `/bookmark[N]`, `/bookmark[@name=X]` | a bookmark of the main story (Word's hidden `_` bookmarks excluded) | `Document::bookmarks` |
 //! | `/field[N]` | a field of the main story | `Document::fields` |
 //! | `/toc[N]` | a `TOC` field | `Document::fields` |
-//! | `/watermark` | the first text watermark of the headers | `Story::watermarks` |
+//! | `/watermark` | the first watermark of the headers | `WatermarkShape::first` |
 //! | `/body/textbox[N]` | a text box of the main story | `Document::text_boxes` |
 //!
 //! Marks are reached by path and query; the node view of the root, the body
@@ -20,10 +20,13 @@ use std::sync::Arc;
 use litchi_docx::bookmark::Bookmark;
 use litchi_docx::document::fields::FormField;
 use litchi_docx::properties::{self as direct, TabKind, TabLeader, TabStop};
-use litchi_docx::{Field, RunBreakType, RunContent, Watermark, WatermarkLayout};
+use litchi_docx::{Field, RunBreakType, document::WatermarkShape};
+
+use breaks::breaks;
 
 use super::node::{Address, Node, Step, Value};
 use super::spec::Kind;
+use super::watermark::read as watermark;
 use super::{Docx, DocxOwner};
 use crate::error::{Code, Error, Result};
 use crate::node::Value as NodeValue;
@@ -32,6 +35,7 @@ use crate::path::navigate::{KindSet, Lookup, Resolved, Select};
 use crate::registry::{Access, Constraint, Entry};
 use crate::value::{Tokens, ValueType};
 
+mod breaks;
 pub(super) mod inline;
 pub(super) mod write;
 
@@ -62,7 +66,7 @@ pub(crate) enum MarkValue {
     Field(Field),
     FormField(Box<FormField>),
     Toc(Field),
-    Watermark(Watermark),
+    Watermark(WatermarkShape),
     TextBox(Arc<litchi_docx::textbox::TextBox>),
     Revision(Arc<litchi_docx::revision::Revision>),
     Shape(litchi_docx::drawing::Object),
@@ -174,45 +178,12 @@ pub(super) fn is_toc(field: &Field) -> bool {
     field.field_type().eq_ignore_ascii_case("TOC")
 }
 
-/// The first text watermark of the headers, in header order.
-fn watermark(docx: &Docx) -> Result<Option<Watermark>> {
-    for index in 0..super::parts::stories(docx)?.len() {
-        let xml = super::parts::story_xml(docx, index)?;
-        let story = litchi_docx::header_footer::Story::from_shared_bytes(
-            xml,
-            litchi_docx::header_footer::Kind::Primary,
-        )
-        .map_err(Error::from)?;
-        if let Some(found) = story.watermarks().map_err(Error::from)?.into_iter().next() {
-            return Ok(Some(found));
-        }
-    }
-    Ok(None)
-}
-
 /// The tab stops of a paragraph value, in its `w:tabs` order.
 fn tab_stops(paragraph: &Value) -> Result<Vec<TabStop>> {
     let Value::Paragraph { paragraph, .. } = paragraph else {
         return Ok(Vec::new());
     };
     Ok(paragraph.direct_properties()?.tabs.unwrap_or_default())
-}
-
-/// The breaks of a paragraph value's addressable runs, in order: each
-/// break's type and its run's index.
-fn breaks(paragraph: &Value) -> Result<Vec<(RunBreakType, usize)>> {
-    let Value::Paragraph { paragraph, .. } = paragraph else {
-        return Ok(Vec::new());
-    };
-    let mut found = Vec::new();
-    for (index, run) in paragraph.addressable_runs()?.iter().enumerate() {
-        for content in run.contents()? {
-            if let RunContent::Break(run_break) = content {
-                found.push((run_break.break_type, index));
-            }
-        }
-    }
-    Ok(found)
 }
 
 fn pick(len: usize, select: &Select<'_>) -> Option<Option<usize>> {
@@ -706,6 +677,9 @@ pub(crate) enum MarkSetter {
     FieldText,
     FieldName,
     FieldFormat,
+    FieldId,
+    FieldLock,
+    FieldAlign,
     /// A `REF`-family field's `\\h` switch and an `IF` field's expression
     /// and texts.
     FieldHyperlink,
@@ -804,10 +778,10 @@ crate::registry::registry! {
     }
 }
 
-// A run break: `breakType` on get, `type` seeds a new one.
+// A run break: its `breakType`; `type` also seeds a new one.
 crate::registry::registry! {
     pub(crate) BREAK_PROPS, BREAK_REGISTRY: MarkSetter {
-    read("breakType", ValueType::Token(&BREAK_TYPE)),
+    rsa("breakType", ValueType::Token(&BREAK_TYPE), MarkSetter::BreakType, Constraint::None),
     add_only("type", ValueType::Token(&BREAK_TYPE), MarkSetter::BreakType),
     }
 }
@@ -822,25 +796,8 @@ crate::registry::registry! {
     }
 }
 
-// A field: its type, instruction, lock and whether it has a result. A new
-// field takes OfficeCLI's `fieldType` (with `name` and `format`) or a raw
-// `instruction`; `set` replaces the instruction or the result `text`.
-crate::registry::registry! {
-    pub(crate) FIELD_PROPS, FIELD_REGISTRY: MarkSetter {
-    read_add("fieldType", ValueType::Text, MarkSetter::FieldType),
-    rsa("instruction", ValueType::Text, MarkSetter::FieldInstruction, Constraint::NotEmpty),
-    read("fldLock", ValueType::Bool),
-    read("evaluated", ValueType::Bool),
-    write_only("text", ValueType::Text, MarkSetter::FieldText),
-    add_only("name", ValueType::Text, MarkSetter::FieldName),
-    add_only("bookmarkName", ValueType::Text, MarkSetter::FieldName),
-    add_only("format", ValueType::Text, MarkSetter::FieldFormat),
-    add_only("hyperlink", ValueType::Bool, MarkSetter::FieldHyperlink),
-    add_only("expression", ValueType::Text, MarkSetter::FieldExpression),
-    add_only("trueText", ValueType::Text, MarkSetter::FieldTrueText),
-    add_only("falseText", ValueType::Text, MarkSetter::FieldFalseText),
-    }
-}
+pub(super) use write::field::FIELD_PROPS;
+use write::field::FIELD_REGISTRY;
 
 // A table of contents, from its `TOC` field's switches; written on add and
 // set, with a `title` heading on add.
@@ -853,19 +810,8 @@ crate::registry::registry! {
     }
 }
 
-// The watermark, from its VML text shape.
-crate::registry::registry! {
-    pub(crate) WATERMARK_PROPS, WATERMARK_REGISTRY: MarkSetter {
-    read("text", ValueType::Text),
-    read("color", ValueType::Text),
-    read("font", ValueType::Text),
-    read("rotation", ValueType::Int),
-    read("opacity", ValueType::Text),
-    read("size", ValueType::Text),
-    }
-}
-
 pub(super) use super::shape::TEXT_BOX_PROPS;
+pub(super) use super::watermark::PROPS as WATERMARK_PROPS;
 
 /// The kind's property table.
 pub(super) fn table(kind: Kind) -> &'static [PropSpec] {
@@ -952,9 +898,11 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
         MarkValue::FormField(form) => write::forms::value(form, index),
         MarkValue::Field(field) => match FIELD_PROPS.get(index)?.name {
             "fieldType" => Some(NodeValue::Text(Cow::Owned(
-                field.field_type().to_ascii_lowercase(),
+                write::field::keyword(field.instruction()).to_ascii_lowercase(),
             ))),
             "instruction" => Some(text_value(field.instruction().trim())),
+            key @ ("name" | "id" | "format") => write::field::operand(field.instruction(), key)
+                .map(|s| NodeValue::Text(Cow::Owned(s))),
             "fldLock" => field.is_locked().then_some(NodeValue::Bool(true)),
             "evaluated" => Some(NodeValue::Bool(field.result().is_some())),
             _ => None,
@@ -967,26 +915,7 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
             "pageNumbers" => Some(NodeValue::Bool(!toc_switch(field.instruction(), 'n').0)),
             _ => None,
         },
-        MarkValue::Watermark(mark) => match WATERMARK_PROPS.get(index)?.name {
-            "text" => Some(text_value(mark.get_text())),
-            "color" => (!mark.color().is_empty()).then(|| {
-                let color = mark.color().trim_start_matches('#');
-                NodeValue::Text(Cow::Owned(format!("#{}", color.to_ascii_uppercase())))
-            }),
-            "font" => (!mark.font().is_empty()).then(|| text_value(mark.font())),
-            "rotation" => Some(NodeValue::Int(match mark.layout() {
-                WatermarkLayout::Diagonal => 315,
-                WatermarkLayout::Horizontal => 0,
-            })),
-            "opacity" => mark
-                .semitransparent()
-                .then_some(NodeValue::Text(Cow::Borrowed(".5"))),
-            "size" => Some(NodeValue::Text(Cow::Owned(format!(
-                "{}pt",
-                crate::value::DotNetDouble(mark.font_size())
-            )))),
-            _ => None,
-        },
+        MarkValue::Watermark(mark) => super::watermark::value(mark, index),
         MarkValue::TextBox(text_box) => match TEXT_BOX_PROPS.get(index)?.name {
             "name" => text_box.name.as_deref().map(text_value),
             "geometry" => text_box
@@ -1007,7 +936,7 @@ pub(super) fn text(mark: &MarkValue) -> Option<String> {
         MarkValue::Ole(_) | MarkValue::Section(..) => None,
         MarkValue::FormField(form) => Some(form.text.clone()),
         MarkValue::Field(field) | MarkValue::Toc(field) => field.result().map(str::to_owned),
-        MarkValue::Watermark(mark) => Some(mark.get_text().to_owned()),
+        MarkValue::Watermark(mark) => mark.text.clone(),
         MarkValue::TextBox(text_box) => Some(text_box.text()),
         MarkValue::Tab { .. }
         | MarkValue::Break { .. }

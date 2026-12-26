@@ -6,6 +6,9 @@
 //! `insert_picture_at`: a media part, its relationship and a run holding
 //! the drawing, in one commit.
 //!
+//! An SVG `src` is stored with a raster image for readers without SVG
+//! support: `fallback`, or a transparent pixel.
+//!
 //! `set` writes `width`, `height` (the drawing's and the
 //! shape's extent; one side keeps the other), `alt`, `name` and `src` (a
 //! new image part the picture then names) through the leaf
@@ -13,7 +16,7 @@
 //! holds nothing else, through `remove_picture_at`.
 
 use litchi_core::{FileFormat, Position};
-use litchi_docx::document::{ElementPath, NewPicture, PictureChange};
+use litchi_docx::document::{ElementPath, HyperlinkTarget, NewPicture, PictureChange};
 use litchi_docx::drawing::{AxisPosition, FloatingPosition};
 
 use super::element::{element_path, refusal};
@@ -47,7 +50,7 @@ fn bound(observed: usize, maximum: usize) -> Result<()> {
 }
 
 /// Read a picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
+pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     if let Some(rest) = src.strip_prefix("data:") {
         let (header, payload) = rest.split_once(',').ok_or_else(|| {
             error(
@@ -80,6 +83,102 @@ struct PictureProps {
     name: Option<String>,
     crop: [Option<i32>; 4],
     floating: Option<FloatingPosition>,
+    decorative: Option<bool>,
+    link: Option<HyperlinkTarget>,
+    effect_extent: Option<[i64; 4]>,
+    /// The key as the caller spelled it, and the source.
+    fallback: Option<(String, String)>,
+}
+
+/// The target of a picture's click link: an address, or `#` and a bookmark
+/// name.
+fn link_target(raw: &str) -> Result<HyperlinkTarget> {
+    let invalid = |message| Err(Error::new(Code::InvalidValue, message));
+    if raw.chars().any(char::is_control) {
+        return invalid("a picture link cannot contain control characters");
+    }
+    let value = raw.trim();
+    if let Some(bookmark) = value.strip_prefix('#') {
+        if bookmark.is_empty() {
+            return invalid("a picture link to a bookmark needs its name after `#`");
+        }
+        return Ok(HyperlinkTarget::Anchor(bookmark.to_owned()));
+    }
+    if value.is_empty() {
+        return invalid("a picture link needs an address, or `#` and a bookmark name");
+    }
+    // Schemes that run or carry content instead of naming a place.
+    let scheme = value.split_once(':').map_or("", |(scheme, _)| scheme);
+    if ["javascript", "vbscript", "data"]
+        .iter()
+        .any(|unsafe_scheme| scheme.eq_ignore_ascii_case(unsafe_scheme))
+    {
+        return invalid("the link scheme is not allowed");
+    }
+    Ok(HyperlinkTarget::Url(value.to_owned()))
+}
+
+/// The four edges of `effectExtent`: `left,top,right,bottom` in EMUs.
+fn effect_extent(raw: &str) -> Result<[i64; 4]> {
+    let mut edges = [0; 4];
+    let mut parts = raw.split(',');
+    for edge in &mut edges {
+        // The range of a DrawingML coordinate (ECMA-376 §20.1.10.16).
+        *edge = parts
+            .next()
+            .and_then(|part| part.trim().parse().ok())
+            .filter(|edge| (-27_273_042_329_600..=27_273_042_316_900).contains(edge))
+            .ok_or_else(effect_extent_error)?;
+    }
+    if parts.next().is_some() {
+        return Err(effect_extent_error());
+    }
+    Ok(edges)
+}
+
+fn effect_extent_error() -> Error {
+    Error::new(
+        Code::InvalidValue,
+        "an effect extent is four whole numbers of EMUs: left,top,right,bottom",
+    )
+}
+
+/// The target of the click link of `picture`, resolved through the part that
+/// holds `node`.
+pub(super) fn link(
+    node: &Node<'_>,
+    picture: &litchi_docx::image::InlineImage,
+) -> Result<Option<String>> {
+    use super::element::StoryKey;
+    use litchi_docx::image::Story;
+
+    let Some(id) = picture.hyperlink_relationship_id() else {
+        return Ok(None);
+    };
+    let key = node
+        .address
+        .steps()
+        .iter()
+        .find(|step| {
+            matches!(
+                step.kind,
+                Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote
+            )
+        })
+        .map(|step| super::parts::story_of(node.docx, step.kind, step.ordinal as usize))
+        .transpose()?
+        .map(|(key, _)| key);
+    let story = match &key {
+        None => Story::Main,
+        Some(StoryKey::Part(name)) => Story::Part(name),
+        Some(StoryKey::Note(litchi_docx::document::NoteKind::Endnote, _)) => Story::Endnotes,
+        Some(StoryKey::Note(..)) => Story::Footnotes,
+    };
+    super::parts::source_or(
+        node.docx,
+        |package| package.relationship_target(story, id),
+        |package| package.relationship_target(story, id),
+    )
 }
 
 pub(super) fn crop_percent(raw: &str) -> Result<i32> {
@@ -129,6 +228,14 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
                     (Setter::PictureAlt, Scalar::Text(s)) => p.alt = Some(s.to_owned()),
                     (Setter::PictureName, Scalar::Text(s)) => p.name = Some(s.to_owned()),
                     (Setter::PictureAnchor, Scalar::Bool(v)) => anchor = v,
+                    (Setter::PictureDecorative, Scalar::Bool(v)) => p.decorative = Some(v),
+                    (Setter::PictureLink, Scalar::Text(s)) => p.link = Some(link_target(s)?),
+                    (Setter::PictureEffectExtent, Scalar::Text(s)) => {
+                        p.effect_extent = Some(effect_extent(s)?)
+                    },
+                    (Setter::PictureFallback, Scalar::Text(s)) => {
+                        p.fallback = Some((key.as_str().to_owned(), s.to_owned()))
+                    },
                     (Setter::PictureBehind, Scalar::Bool(v)) => {
                         p.floating.get_or_insert_default().behind_text = Some(v)
                     },
@@ -230,15 +337,26 @@ impl PictureProps {
     }
 }
 
-fn image(src: &str) -> Result<Vec<u8>> {
-    let data = read_source(src, SemanticLimits::default().max_staged_bytes())?;
+fn source(key: &str, src: &str) -> Result<Vec<u8>> {
+    read_source(src, SemanticLimits::default().max_staged_bytes())
+        .map_err(|error| error.with_property_wire(key))
+}
+
+/// The raster image `key` names.
+fn image(key: &str, src: &str) -> Result<Vec<u8>> {
+    let data = source(key, src)?;
     if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none() {
-        return Err(error(
-            Code::InvalidValue,
-            "the picture source is not a recognized image",
-        ));
+        return Err(not_an_image(key));
     }
     Ok(data)
+}
+
+fn not_an_image(key: &str) -> Error {
+    error(
+        Code::InvalidValue,
+        "the picture source is not a recognized image",
+    )
+    .with_property_wire(key)
 }
 
 /// A new picture from its add properties.
@@ -250,9 +368,34 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
             "a new DOCX picture needs its image source",
         )
     })?;
-    let mut picture = NewPicture::new(image(&src)?)
+    let data = source("src", &src)?;
+    let raster = litchi_docx::ImageFormat::detect_from_bytes(&data).is_some();
+    if let Some((key, _)) = p.fallback.as_ref().filter(|_| raster) {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "a fallback image stands for an SVG source only",
+        )
+        .with_format(FileFormat::Docx)
+        .with_property_wire(key.as_str()));
+    }
+    if !raster && !NewPicture::is_svg(&data) {
+        return Err(error(
+            Code::InvalidValue,
+            "the picture source is neither a recognized image nor well-formed SVG without a DTD",
+        )
+        .with_property_wire("src"));
+    }
+    let mut picture = NewPicture::new(data)
         .with_size(p.width, p.height)
-        .with_crop(p.crop);
+        .with_crop(p.crop)
+        .with_effect_extent(p.effect_extent.unwrap_or_default())
+        .with_decorative(p.decorative == Some(true));
+    if let Some((key, fallback)) = p.fallback {
+        picture = picture.with_fallback(image(&key, &fallback)?);
+    }
+    if let Some(link) = p.link {
+        picture = picture.with_hyperlink(link);
+    }
     if let Some(alt) = p.alt {
         picture = picture.with_description(alt);
     }
@@ -303,8 +446,11 @@ impl Docx {
             }
             change = change.with_floating_position(pos);
         }
+        if let Some(decorative) = p.decorative {
+            change = change.with_decorative(decorative);
+        }
         if let Some(src) = p.src {
-            change = change.with_image(image(&src)?);
+            change = change.with_image(image("src", &src)?);
         }
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {

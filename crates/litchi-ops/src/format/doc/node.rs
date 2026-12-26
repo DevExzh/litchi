@@ -166,6 +166,8 @@ pub(crate) enum Item<'f> {
     Section(&'f litchi_doc::section::Section),
     /// A tab stop of a paragraph.
     Tab(litchi_doc::parts::pap::TabStop),
+    /// A break character and its document character position.
+    Break(char, u32),
     TextBox(Arc<super::marks::TextBox>),
     Shape(&'f litchi_doc::parts::spa::ShapeAnchor),
     /// An equation object of a paragraph.
@@ -312,6 +314,11 @@ impl<'f> Node<'f> {
         }
     }
 
+    /// The document of the node.
+    pub(crate) const fn doc(&self) -> &'f Doc {
+        self.doc
+    }
+
     /// The native run of a run node.
     pub(crate) fn run(&self) -> Option<&litchi_doc::Run> {
         match &self.item {
@@ -352,7 +359,7 @@ impl<'f> Node<'f> {
 
     /// The native paragraph of a paragraph node, built on first use for a
     /// main-story paragraph.
-    pub(super) fn native_paragraph(&self) -> Result<Option<&litchi_doc::Paragraph>> {
+    pub(crate) fn native_paragraph(&self) -> Result<Option<&litchi_doc::Paragraph>> {
         match &self.item {
             Item::BodyParagraph {
                 position, built, ..
@@ -458,6 +465,11 @@ impl<'f> Node<'f> {
             .then(|| Position::new(steps.positions[1]))
     }
 
+    /// The kind of the first step of the node's path.
+    pub(crate) fn top_kind(&self) -> Option<Kind> {
+        (self.steps.len() > 0).then_some(self.steps.kinds[0])
+    }
+
     /// The node's own position among its kind's siblings.
     pub(crate) fn own_position(&self) -> Option<Position> {
         let len = self.steps.len();
@@ -516,7 +528,9 @@ impl<'f> Node<'f> {
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width, doc)),
             Item::Story { story, number } => match story.as_ref() {
-                Story::HeaderFooter(story) => (spec::STORY_PROPS, NodeProps::HeaderFooter(story)),
+                Story::HeaderFooter(story) => {
+                    (spec::STORY_PROPS, NodeProps::HeaderFooter(story, doc))
+                },
                 Story::Note(note) => (spec::NOTE_PROPS, NodeProps::Note(*number, note, doc)),
                 Story::Comment(comment) => {
                     (spec::COMMENT_PROPS, NodeProps::Comment { comment, doc })
@@ -546,14 +560,13 @@ impl<'f> Node<'f> {
                 let view = match view.get() {
                     Some(view) => view,
                     None => {
-                        let Some(style) = doc
-                            .reader()?
-                            .stylesheet()
-                            .and_then(|sheet| sheet.get(*istd))
-                        else {
+                        let Some(sheet) = doc.reader()?.stylesheet() else {
                             return Ok(Format::empty());
                         };
-                        let _ = view.set(Arc::new(super::parts::StyleView::of(style)));
+                        let Some(style) = sheet.get(*istd) else {
+                            return Ok(Format::empty());
+                        };
+                        let _ = view.set(Arc::new(super::parts::StyleView::of(sheet, style)));
                         view.get().ok_or_else(|| {
                             crate::Error::new(crate::Code::InternalError, "DOC style view missing")
                         })?
@@ -608,6 +621,7 @@ impl<'f> Node<'f> {
                 ),
             ),
             Item::Tab(stop) => (spec::TAB_PROPS, NodeProps::Tab(stop)),
+            Item::Break(mark, _) => (spec::BREAK_PROPS, NodeProps::Break(*mark)),
             Item::TextBox(text_box) => (spec::TEXT_BOX_PROPS, NodeProps::TextBox(text_box)),
             Item::Shape(anchor) => (spec::SHAPE_PROPS, NodeProps::Shape(anchor)),
             Item::Equation(equation) => {
@@ -646,6 +660,7 @@ const fn kind_step(kind: Kind) -> &'static str {
         Kind::Toc => "toc",
         Kind::Section => "section",
         Kind::Tab => "tab",
+        Kind::Break => "break",
         Kind::TextBox => "textbox",
         Kind::Shape => "shape",
         Kind::Equation => "equation",
@@ -677,7 +692,7 @@ pub(crate) enum NodeProps<'a> {
     Table(&'a litchi_doc::Table),
     Row(&'a litchi_doc::Row),
     Cell(&'a litchi_doc::Cell, Option<i32>, &'a Doc),
-    HeaderFooter(&'a litchi_doc::HeaderFooter),
+    HeaderFooter(&'a litchi_doc::HeaderFooter, &'a Doc),
     Note(usize, &'a litchi_doc::Footnote, &'a Doc),
     Comment {
         comment: &'a litchi_doc::Comment,
@@ -718,6 +733,7 @@ pub(crate) enum NodeProps<'a> {
         Option<&'a [Option<litchi_doc::parts::pap::Border>; 4]>,
     ),
     Tab(&'a litchi_doc::parts::pap::TabStop),
+    Break(char),
     TextBox(&'a super::marks::TextBox),
     Shape(&'a litchi_doc::parts::spa::ShapeAnchor),
     Equation {
@@ -764,6 +780,10 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
+                    66 => doc
+                        .parsed()
+                        .paragraph_list_binding(paragraph)
+                        .map(|b| Value::Int(i64::from(b.lfo_id))),
                     25..=32 | 52..=63 if omit.is_some_and(|mask| paragraph::skip(index, mask)) => {
                         None
                     },
@@ -806,8 +826,18 @@ impl<'a> NodeProps<'a> {
                 ),
                 _ => table::cell_value(cell, grid_width, index),
             },
-            Self::HeaderFooter(story) => match index {
+            Self::HeaderFooter(story, doc) => match index {
                 1 => Some(Value::Token(story_type(story.header_footer_type))),
+                2..=6 => run::uniform(
+                    super::edit::story_text::content(&story.paragraphs, true),
+                    doc,
+                    index - 2,
+                ),
+                7 => story.paragraphs.first().map(|paragraph| {
+                    Value::Token(spec::alignment_name(
+                        paragraph.properties().alignment_in_text_direction(),
+                    ))
+                }),
                 _ => None,
             },
             Self::Note(number, note, doc) => match index {
@@ -854,6 +884,7 @@ impl<'a> NodeProps<'a> {
             },
             Self::Section(section, ..) => super::marks::section_value(section, index),
             Self::Tab(stop) => super::marks::tab_value(stop, index),
+            Self::Break(mark) => super::marks::break_value(mark, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),
             Self::FormField(form) => super::objects::form_value(form, index),
@@ -933,6 +964,7 @@ impl<'f> Project<'f> for Node<'f> {
             | Item::Toc(_)
             | Item::Section(_)
             | Item::Tab(_)
+            | Item::Break(..)
             | Item::TextBox(_)
             | Item::Shape(_)
             | Item::Picture(_)

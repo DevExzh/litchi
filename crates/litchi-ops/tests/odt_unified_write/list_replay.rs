@@ -62,7 +62,7 @@ fn renumbering_only_writes_requested_starts() {
     assert!(!xml.contains("start-value"));
     assert_eq!(
         xml.matches(r#"text:continue-list="litchiList1""#).count(),
-        2
+        1
     );
     let removed = changed.remove("/body/p[1]").unwrap();
     assert_eq!(text(&removed, "/body/p[1]"), "two");

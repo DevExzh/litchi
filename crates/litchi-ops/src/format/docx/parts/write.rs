@@ -466,10 +466,61 @@ impl Docx {
             &mut assignments,
             entry.kind().unwrap_or(StyleType::Paragraph),
             Operation::Set,
+            entry.based_on(),
             || catalog.paragraph_properties(entry).map_err(Error::from),
             || catalog.run_properties(entry).map_err(Error::from),
         )?;
         eager.set_style(&id, &change).map_err(Error::from)?;
+        Ok(())
+    }
+
+    /// Tell each `none` of a text effect whether the style inherits it.
+    fn resolve_style_effects(
+        &self,
+        assignments: &mut [Assignment<'_, '_>],
+        operation: Operation,
+        parent: Option<&str>,
+    ) -> Result<()> {
+        use super::super::setters::{Setter, character::Character, text_effects};
+        use crate::registry::Access;
+        let access = |access| match access {
+            Access::Set(setter) | Access::SetAndAdd(setter) => Some(setter),
+            _ => None,
+        };
+        // The command's own `basedOn` counts, not the one it replaces.
+        let based_on = (assignments.iter().rev())
+            .find(|a| access(a.entry.access) == Some(PartSetter::Style(StyleKey::BasedOn)));
+        let parent = match based_on {
+            Some(a) => (a.value.as_text())
+                .map(|key| resolve_style_id(self, key))
+                .transpose()?,
+            None => parent.map(str::to_owned),
+        };
+        super::super::write::inherited_effects::order(assignments, |a| {
+            let run = match access(a.entry.access) {
+                Some(PartSetter::Run(setter)) => Some(setter),
+                _ => None,
+            };
+            (run, text_effects::switches_off(a.value))
+        });
+        for assignment in assignments {
+            let Access::SetAndAdd(PartSetter::Run(Setter::Character(Character::Effect(kind)))) =
+                assignment.entry.access
+            else {
+                continue;
+            };
+            if matches!(operation, Operation::Add)
+                && let Some(value) = text_effects::for_new(kind, assignment.value)
+            {
+                assignment.value = value;
+            } else if text_effects::switches_off(assignment.value)
+                && let Some(styles) =
+                    super::super::write::inherited_effects::Styles::load(self, kind)?
+                && styles.below(parent.as_deref())
+            {
+                assignment.value = &text_effects::OFF;
+            }
+        }
         Ok(())
     }
 
@@ -479,6 +530,7 @@ impl Docx {
         assignments: &mut [Assignment<'_, '_>],
         kind: StyleType,
         operation: Operation,
+        parent: Option<&str>,
         current_paragraph: impl FnOnce() -> Result<direct::Paragraph>,
         current_run: impl FnOnce() -> Result<direct::Run>,
     ) -> Result<StyleChange> {
@@ -496,6 +548,7 @@ impl Docx {
                 }
             }
         }
+        self.resolve_style_effects(assignments, operation, parent)?;
         let mut change = StyleChange::default();
         for assignment in assignments
             .iter()
@@ -863,6 +916,7 @@ impl Docx {
             &mut others,
             kind,
             Operation::Add,
+            None,
             || Ok(direct::Paragraph::default()),
             || Ok(direct::Run::default()),
         )?;
@@ -1200,6 +1254,7 @@ impl Docx {
         let mut start = None;
         let mut justification = None;
         let mut suffix = None;
+        let mut direction = None;
         let mut paragraph = direct::Paragraph::default();
         for assignment in assignments
             .iter()
@@ -1213,6 +1268,17 @@ impl Docx {
                     PartSetter::Level(LevelKey::Start) => start = int_of(value),
                     PartSetter::Level(LevelKey::Justification) => justification = text_of(value),
                     PartSetter::Level(LevelKey::Suffix) => suffix = text_of(value),
+                    // Left to right is a level's default.
+                    PartSetter::Level(LevelKey::Direction) => {
+                        let rtl = text_of(value).as_deref() == Some("rtl");
+                        if direction.replace(rtl).is_some_and(|before| before != rtl) {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "the level states two directions",
+                            ));
+                        }
+                        paragraph.bidi = rtl.then_some(true);
+                    },
                     PartSetter::Level(key @ (LevelKey::Indent | LevelKey::Hanging)) => {
                         set_indentation(&mut paragraph, key, int_of(value));
                     },
@@ -1333,12 +1399,8 @@ impl Docx {
                             })?;
                     },
                     PartSetter::StoryField => {
-                        field = text_of(value).map(|name| match name.as_str() {
-                            "page" => " PAGE ".to_owned(),
-                            "numpages" => " NUMPAGES ".to_owned(),
-                            "date" => " DATE \\@ \"yyyy-MM-dd\" ".to_owned(),
-                            other => format!(" {} ", other.to_ascii_uppercase()),
-                        });
+                        field = text_of(value)
+                            .map(|name| crate::format::field_code::story_instruction(&name));
                     },
                     _ => {},
                 }

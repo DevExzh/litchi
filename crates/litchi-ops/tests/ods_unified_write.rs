@@ -255,16 +255,16 @@ fn sheets_are_added_renamed_moved_swapped_and_removed() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::DuplicateName);
-    // Its RDF metadata and view settings are order and name owners the
-    // leaf's copy and move refuse to rewrite: typed refusals.
-    let error = file
+    // A real Calc document retains the active sheet and unrelated views.
+    let renamed = file
         .set(
             "/Extra",
             props! { litchi_ops::Key::wire("name") => "Renamed" },
         )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    let file = reopen(&file.remove("/Extra").must());
+        .must();
+    assert_eq!(text(&renamed, "/Renamed/A1"), "hi");
+    assert_eq!(json(&renamed, "/")["format"]["activeTab"], 1);
+    let file = reopen(&renamed.remove("/Renamed").must());
     assert_eq!(
         file.workbook().must().worksheet_names().must(),
         ["sheet1", "sheet2"]
@@ -1787,6 +1787,9 @@ fn explicitly_disabled_diagonal_does_not_take_the_default_direction() {
     }
 }
 
+#[path = "ods_unified_write/equal_neighbours.rs"]
+mod equal_neighbours;
+
 #[path = "ods_unified_write/links_and_merges.rs"]
 mod links_and_merges;
 
@@ -1798,3 +1801,6 @@ mod sheet_ranges;
 
 #[path = "ods_unified_write/whitespace.rs"]
 mod whitespace;
+
+#[path = "ods_unified_write/formulas.rs"]
+mod formulas;

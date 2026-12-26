@@ -1446,14 +1446,7 @@ pub(crate) fn relationships_equal(
     left: &litchi_opc::Relationships,
     right: &litchi_opc::Relationships,
 ) -> bool {
-    left.len() == right.len()
-        && left.iter().all(|relationship| {
-            right.get(relationship.r_id()).is_some_and(|other| {
-                other.reltype() == relationship.reltype()
-                    && other.target_ref() == relationship.target_ref()
-                    && other.is_external() == relationship.is_external()
-            })
-        })
+    left.same_entries(right)
 }
 
 fn feed_relationships(

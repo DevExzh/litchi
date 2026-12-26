@@ -522,9 +522,10 @@ pub(crate) fn respliced_paragraph(
     target: &properties::Paragraph,
     strict: bool,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    part: &[u8],
 ) -> Result<Option<Vec<u8>>> {
     let wrapper = before.map_or_else(|| wrap(prefix, "p", &[]), |(wrapper, _)| wrapper);
-    let spliced = properties::splice_paragraph(&wrapper, current, target, strict, bindings)
+    let spliced = properties::splice_paragraph(&wrapper, current, target, strict, bindings, part)
         .map_err(splice_error)?
         .unwrap_or(wrapper);
     let inner = unwrap(prefix, "p", &spliced)?;
@@ -539,9 +540,10 @@ pub(crate) fn respliced_run(
     current: &properties::Run,
     target: &properties::Run,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    part: &[u8],
 ) -> Result<Option<Vec<u8>>> {
     let wrapper = before.map_or_else(|| wrap(prefix, "r", &[]), |(wrapper, _)| wrapper);
-    let spliced = properties::splice_run(&wrapper, current, target, bindings)
+    let spliced = properties::splice_run(&wrapper, current, target, bindings, part)
         .map_err(splice_error)?
         .unwrap_or(wrapper);
     let inner = unwrap(prefix, "r", &spliced)?;
@@ -600,7 +602,7 @@ pub(crate) fn holds_any(xml: &[u8], locals: &[&[u8]]) -> Result<bool> {
 /// field adds its result to the new text, and replacing it loses it.
 pub(crate) const FIELD_MARKUP: &[&[u8]] = &[b"fldChar", b"instrText", b"fldSimple"];
 
-/// The concatenated `w:t` text of the runs of `xml`, skipping runs that
+/// The concatenated `w:t` text and symbols of the runs of `xml`, skipping runs that
 /// hold an element named in `skip` and alternate-content fallbacks: the text
 /// OfficeCLI reads from a header, footer or note.
 pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
@@ -611,10 +613,12 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
     let mut skipped = false;
     let mut in_text = false;
     let mut fallback = 0usize;
+    let mut removed = crate::paragraph::Removed::default();
     loop {
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        removed.observe(&event);
         match event {
             Event::Start(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback += 1,
@@ -631,6 +635,11 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
             },
             Event::Empty(element) if skip.contains(&element.local_name().as_ref()) => {
                 skipped = true;
+            },
+            Event::Empty(element)
+                if fallback == 0 && in_run > 0 && element.local_name().as_ref() == b"sym" =>
+            {
+                run.extend(removed.symbol(&element));
             },
             Event::End(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback = fallback.saturating_sub(1),

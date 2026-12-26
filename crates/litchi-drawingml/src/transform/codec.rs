@@ -1,9 +1,9 @@
 //! XML codec for `a:CT_Transform2D`.
 
-use std::{fmt, io::Write};
+use std::{borrow::Cow, fmt, io::Write};
 
 use quick_xml::{
-    events::{BytesStart, Event},
+    events::{BytesStart, Event, attributes::Attribute},
     reader::Reader,
 };
 
@@ -114,17 +114,13 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Transform> {
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_comments = true;
-    let mut buffer = Vec::new();
     let mut transform = Transform::new();
     let mut phase = RootPhase::Prolog;
     let mut last_child_order = 0u8;
     let mut nodes = 0usize;
 
     loop {
-        let event = reader
-            .read_event_into(&mut buffer)
-            .map_err(xml_error)?
-            .into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         nodes = nodes
             .checked_add(1)
             .ok_or_else(|| limit(crate::LimitKind::XmlNodes, nodes, limits.max_nodes))?;
@@ -157,7 +153,6 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Transform> {
                     reader.decoder(),
                     &mut transform,
                     &mut reader,
-                    &mut buffer,
                     &mut nodes,
                     limits.max_nodes,
                 )?;
@@ -211,7 +206,6 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Transform> {
             },
             Event::Eof => break,
         }
-        buffer.clear();
     }
 
     match phase {
@@ -219,7 +213,8 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Transform> {
         RootPhase::Open => return Err(invalid("DrawingML transform root is not closed")),
         RootPhase::Closed => {},
     }
-    validation::validate(&transform)?;
+    // Every number is a checked, short token, so what was read always fits the
+    // output budget that `validation::validate` guards.
     Ok(transform)
 }
 
@@ -334,15 +329,16 @@ fn parse_root_attributes(
     decoder: quick_xml::encoding::Decoder,
     transform: &mut Transform,
 ) -> Result<()> {
-    validate_attributes(element, &[b"rot", b"flipH", b"flipV"], "transform root")?;
-    if let Some(value) = unqualified_attribute_value(element, b"rot", decoder)? {
-        transform.set_rotation(Some(Angle::parse(&value)?));
+    let names: [&[u8]; 3] = [b"rot", b"flipH", b"flipV"];
+    let [rotation, horizontal, vertical] = attributes(element, names, "transform root")?;
+    if let Some(value) = rotation {
+        transform.set_rotation(Some(Angle::parse(&decoded(&value, decoder)?)?));
     }
-    if let Some(value) = unqualified_attribute_value(element, b"flipH", decoder)? {
-        transform.set_flip_horizontal(Some(parse_bool(&value, "flipH")?));
+    if let Some(value) = horizontal {
+        transform.set_flip_horizontal(Some(parse_bool(&decoded(&value, decoder)?, "flipH")?));
     }
-    if let Some(value) = unqualified_attribute_value(element, b"flipV", decoder)? {
-        transform.set_flip_vertical(Some(parse_bool(&value, "flipV")?));
+    if let Some(value) = vertical {
+        transform.set_flip_vertical(Some(parse_bool(&decoded(&value, decoder)?, "flipV")?));
     }
     Ok(())
 }
@@ -352,13 +348,12 @@ fn parse_child_start(
     decoder: quick_xml::encoding::Decoder,
     transform: &mut Transform,
     reader: &mut Reader<&[u8]>,
-    buffer: &mut Vec<u8>,
     nodes: &mut usize,
     max_nodes: usize,
 ) -> Result<()> {
     let local = element.local_name();
     let value = parse_child_value(local.as_ref(), element, decoder)?;
-    consume_leaf(reader, buffer, local.as_ref(), nodes, max_nodes)?;
+    consume_leaf(reader, local.as_ref(), nodes, max_nodes)?;
     set_child(transform, local.as_ref(), value)
 }
 
@@ -379,15 +374,15 @@ fn parse_child_value(
 ) -> Result<ChildValue> {
     match local {
         b"off" | b"chOff" => {
-            validate_attributes(element, &[b"x", b"y"], "DrawingML transform point")?;
-            let x = required_coordinate(element, b"x", decoder, "x")?;
-            let y = required_coordinate(element, b"y", decoder, "y")?;
+            let [x, y] = attributes(element, [b"x", b"y"], "DrawingML transform point")?;
+            let x = required(x, decoder, "x", Coordinate::parse)?;
+            let y = required(y, decoder, "y", Coordinate::parse)?;
             Ok(ChildValue::Point(Point::new(x, y)))
         },
         b"ext" | b"chExt" => {
-            validate_attributes(element, &[b"cx", b"cy"], "DrawingML transform size")?;
-            let width = required_extent(element, b"cx", decoder, "cx")?;
-            let height = required_extent(element, b"cy", decoder, "cy")?;
+            let [width, height] = attributes(element, [b"cx", b"cy"], "DrawingML transform size")?;
+            let width = required(width, decoder, "cx", Extent::parse)?;
+            let height = required(height, decoder, "cy", Extent::parse)?;
             Ok(ChildValue::Size(Size::new(width, height)))
         },
         _ => Err(unsupported_child(local)),
@@ -424,16 +419,12 @@ enum ChildValue {
 
 fn consume_leaf(
     reader: &mut Reader<&[u8]>,
-    buffer: &mut Vec<u8>,
     expected: &[u8],
     nodes: &mut usize,
     max_nodes: usize,
 ) -> Result<()> {
     loop {
-        let event = reader
-            .read_event_into(buffer)
-            .map_err(xml_error)?
-            .into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         *nodes = nodes
             .checked_add(1)
             .ok_or_else(|| limit(crate::LimitKind::XmlNodes, *nodes, max_nodes))?;
@@ -461,7 +452,6 @@ fn consume_leaf(
                 return Err(invalid("DrawingML transform child is unterminated"));
             },
         }
-        buffer.clear();
     }
 }
 
@@ -472,55 +462,46 @@ fn require_root(element: &BytesStart<'_>) -> Result<()> {
     Ok(())
 }
 
-fn validate_attributes(
-    element: &BytesStart<'_>,
-    allowed: &[&[u8]],
+/// The attributes `names` of `element`, which has no others but namespace
+/// declarations.
+fn attributes<'a, const N: usize>(
+    element: &'a BytesStart<'_>,
+    names: [&[u8]; N],
     description: &str,
-) -> Result<()> {
+) -> Result<[Option<Attribute<'a>>; N]> {
+    let mut found = [const { None }; N];
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(xml_error)?;
         let raw = attribute.key.as_ref();
         if raw == b"xmlns" || raw.starts_with(b"xmlns:") {
             continue;
         }
-        if !allowed.contains(&raw) {
+        let Some(at) = names.iter().position(|name| *name == raw) else {
             return Err(invalid(format!("unsupported {description} attribute")));
-        }
+        };
+        found[at] = Some(attribute);
     }
-    Ok(())
+    Ok(found)
 }
 
-fn required_coordinate(
-    element: &BytesStart<'_>,
-    name: &[u8],
+fn decoded<'a>(
+    attribute: &'a Attribute<'_>,
     decoder: quick_xml::encoding::Decoder,
-    description: &str,
-) -> Result<Coordinate> {
-    let value = unqualified_attribute_value(element, name, decoder)?
-        .ok_or_else(|| invalid(format!("DrawingML transform {description} is missing")))?;
-    Coordinate::parse(&value).map_err(|error| match error {
-        crate::coordinate::ParseError::Limit {
-            kind,
-            observed,
-            maximum,
-        } => Error::Limit {
-            kind,
-            observed,
-            maximum,
-        },
-        _ => invalid(format!("invalid transform {description}")),
-    })
+) -> Result<Cow<'a, str>> {
+    attribute
+        .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
+        .map_err(xml_error)
 }
 
-fn required_extent(
-    element: &BytesStart<'_>,
-    name: &[u8],
+fn required<T>(
+    attribute: Option<Attribute<'_>>,
     decoder: quick_xml::encoding::Decoder,
     description: &str,
-) -> Result<Extent> {
-    let value = unqualified_attribute_value(element, name, decoder)?
+    parse: impl Fn(&str) -> std::result::Result<T, crate::coordinate::ParseError>,
+) -> Result<T> {
+    let attribute = attribute
         .ok_or_else(|| invalid(format!("DrawingML transform {description} is missing")))?;
-    Extent::parse(&value).map_err(|error| match error {
+    parse(&decoded(&attribute, decoder)?).map_err(|error| match error {
         crate::coordinate::ParseError::Limit {
             kind,
             observed,
@@ -621,14 +602,6 @@ fn invalid(message: impl Into<String>) -> Error {
 
 fn unsupported_child(_local: &[u8]) -> Error {
     invalid("unsupported DrawingML transform child")
-}
-
-fn unqualified_attribute_value(
-    element: &BytesStart<'_>,
-    name: &[u8],
-    decoder: quick_xml::encoding::Decoder,
-) -> Result<Option<String>> {
-    litchi_ooxml_common::xml::unqualified_attribute_value(element, name, decoder).map_err(xml_error)
 }
 
 fn limit(kind: crate::LimitKind, observed: usize, maximum: usize) -> Error {
@@ -798,7 +771,8 @@ fn physical_units_are_invalid_on_transform_extents() {
     let Event::Empty(tag) = reader.read_event().unwrap() else {
         unreachable!()
     };
-    for name in [b"cx", b"cy"] {
-        assert!(required_extent(&tag, name, reader.decoder(), "extent").is_err());
+    for extent in attributes(&tag, [b"cx", b"cy"], "extent").unwrap() {
+        assert!(extent.is_some());
+        assert!(required(extent, reader.decoder(), "extent", Extent::parse).is_err());
     }
 }

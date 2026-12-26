@@ -230,6 +230,7 @@ fn replace_tables_bounded(xml: &str, sheets: &[Sheet], max_output_bytes: usize) 
         }
     }
 
+    declare_formula_prefix(xml, &spans, &mut edits);
     let updated = apply_edits_bounded(xml, edits, max_output_bytes)?;
     crate::authoring::validate_content_xml(&updated)?;
     codec::parse(&updated)?;
@@ -760,6 +761,8 @@ pub(crate) fn try_replace_changed_rows_spliced(
         let proof = source_part.checked_range(edit.start..edit.end, expected)?;
         let fragment = if edit.replacement.is_empty() {
             AuthoredXmlFragment::deletion()
+        } else if edit.replacement.ends_with(FORMULA_PREFIX) {
+            AuthoredXmlFragment::start_tag(edit.replacement.into_bytes())?
         } else {
             AuthoredXmlFragment::markup(edit.replacement.into_bytes())?
         };
@@ -999,9 +1002,37 @@ fn changed_row_edits(
         });
     }
 
+    declare_formula_prefix(xml, spans, &mut edits);
+
     // `owned_layout` is `Some` exactly when this call ran the scan; cached
     // calls return `None`, matching the established retention contract.
     Ok((Some(edits), owned_layout))
+}
+
+/// The end of a start tag that declares the prefix of formulas.
+const FORMULA_PREFIX: &str = r#" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2">"#;
+
+/// Declare the prefix of new `of:=` formulas on the body, because the root of
+/// a flat document must not change. Without the declaration, LibreOffice reads
+/// such a formula as an error. A body with attributes of its own stays.
+#[inline(never)]
+fn declare_formula_prefix(xml: &str, spans: &[Span], edits: &mut Vec<RowEdit>) {
+    let Some(body) = spans.iter().find(|span| span.local == "body") else {
+        return;
+    };
+    let name = body.start + 1 + body.qname.len();
+    if name + 1 == body.tag_end
+        && edits
+            .iter()
+            .any(|edit| edit.replacement.contains(" table:formula=\"of:"))
+        && !xml[spans[0].start..spans[0].tag_end].contains("xmlns:of=")
+    {
+        edits.push(RowEdit {
+            start: body.start,
+            end: body.tag_end,
+            replacement: [&xml[body.start..name], FORMULA_PREFIX].concat(),
+        });
+    }
 }
 
 pub(crate) fn validate_owned_link_delta(source: &[Sheet], candidate: &[Sheet]) -> Result<()> {

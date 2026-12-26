@@ -14,9 +14,10 @@ use std::sync::Arc;
 use litchi_core::Position;
 use litchi_opc::PackURI;
 
-use super::super::transaction::{GraphChange, ReplacedPart};
+use super::super::transaction::{GraphChange, PartRelationship, ReplacedPart};
 use super::super::{ElementPath, NewRun, Result};
 use super::Edit;
+use super::equation_object::Owner;
 use crate::Package;
 use crate::document::{TransferPart, TransferRelationship};
 
@@ -49,6 +50,27 @@ impl Edit<Package> {
         relationship_type: &str,
         target: &str,
     ) -> Result<String> {
+        self.stage_main_relationship(relationship_type, target, true)
+    }
+
+    /// Stage the relationship of a drawing's click link and return its new
+    /// identifier. A bookmark is an internal target, as Word writes it.
+    pub(super) fn stage_drawing_link(&mut self, target: &HyperlinkTarget) -> Result<String> {
+        let relationship_type = self.hyperlink_relationship()?;
+        match target {
+            HyperlinkTarget::Url(url) => self.stage_main_relationship(relationship_type, url, true),
+            HyperlinkTarget::Anchor(anchor) => {
+                self.stage_main_relationship(relationship_type, &format!("#{anchor}"), false)
+            },
+        }
+    }
+
+    fn stage_main_relationship(
+        &mut self,
+        relationship_type: &str,
+        target: &str,
+        external: bool,
+    ) -> Result<String> {
         let id = self.next_relationship_id()?;
         self.inner_mut()?.stage_graph_change(
             Arc::new(GraphChange {
@@ -56,7 +78,7 @@ impl Edit<Package> {
                     id: id.clone(),
                     relationship_type: relationship_type.to_owned(),
                     target: target.to_owned(),
-                    external: true,
+                    external,
                 }]),
                 parts: Arc::new([]),
                 replaced: Arc::new([]),
@@ -107,7 +129,31 @@ impl Edit<Package> {
         content_type: &str,
         payload: Vec<u8>,
     ) -> Result<(String, String)> {
-        let base = self.main_folder()?;
+        self.stage_part_of(
+            &Owner::Main,
+            relationship_type,
+            (directory, stem, extension),
+            unnumbered_first,
+            content_type,
+            payload,
+        )
+    }
+
+    /// As [`Self::stage_related_part`], with the relationship on the part of
+    /// `owner`.
+    pub(super) fn stage_part_of(
+        &mut self,
+        owner: &Owner<'_>,
+        relationship_type: &str,
+        (directory, stem, extension): (&str, &str, &str),
+        unnumbered_first: bool,
+        content_type: &str,
+        payload: Vec<u8>,
+    ) -> Result<(String, String)> {
+        let base = match owner {
+            Owner::Main => self.main_folder()?,
+            Owner::Story { part, .. } => part[..=part.rfind('/').unwrap_or(0)].to_owned(),
+        };
         let used = self.part_names()?;
         let plain = format!("{directory}{stem}{extension}");
         let (name, target) = if unnumbered_first && !used.contains(&format!("{base}{plain}")) {
@@ -124,27 +170,63 @@ impl Edit<Package> {
             }
         };
         PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
-        let id = self.next_relationship_id()?;
-        self.inner_mut()?.stage_graph_change(
-            Arc::new(GraphChange {
-                relationships: Arc::new([TransferRelationship {
-                    id: id.clone(),
-                    relationship_type: relationship_type.to_owned(),
-                    target,
-                    external: false,
-                }]),
-                parts: Arc::new([TransferPart {
-                    name: name.clone(),
-                    content_type: content_type.to_owned(),
-                    blob: Arc::new(payload),
-                    relationships: Arc::new([]),
-                }]),
-                replaced: Arc::new([]),
-                part_relationships: Arc::new([]),
-            }),
-            true,
-        )?;
+        let part = TransferPart {
+            name: name.clone(),
+            content_type: content_type.to_owned(),
+            blob: Arc::new(payload),
+            relationships: Arc::new([]),
+        };
+        let id = self.stage_relationship_of(owner, relationship_type, target, Arc::new([part]))?;
         Ok((name, id))
+    }
+
+    /// Stage a relationship from the part of `owner` to `target`, with the
+    /// new `parts` it reaches, and return its identifier.
+    pub(super) fn stage_relationship_of(
+        &mut self,
+        owner: &Owner<'_>,
+        relationship_type: &str,
+        target: String,
+        parts: Arc<[TransferPart]>,
+    ) -> Result<String> {
+        let id = match owner {
+            Owner::Main => self.next_relationship_id()?,
+            Owner::Story { .. } => {
+                let used = self.owner_relationships(owner)?;
+                let mut number = used.len();
+                loop {
+                    number += 1;
+                    let candidate = format!("rId{number}");
+                    if !used.iter().any(|(id, ..)| *id == candidate) {
+                        break candidate;
+                    }
+                }
+            },
+        };
+        let relationship = TransferRelationship {
+            id: id.clone(),
+            relationship_type: relationship_type.to_owned(),
+            target,
+            external: false,
+        };
+        let mut change = GraphChange {
+            relationships: Arc::new([]),
+            parts,
+            replaced: Arc::new([]),
+            part_relationships: Arc::new([]),
+        };
+        match owner {
+            Owner::Main => change.relationships = Arc::new([relationship]),
+            Owner::Story { part, .. } => {
+                change.part_relationships = Arc::new([PartRelationship {
+                    part: part.clone(),
+                    relationship,
+                }]);
+            },
+        }
+        self.inner_mut()?
+            .stage_graph_change(Arc::new(change), true)?;
+        Ok(id)
     }
 
     /// Stage an exact replacement of an existing part's payload.

@@ -108,7 +108,8 @@ impl<'a> Key<'a> {
     /// registry matches a key.
     #[must_use]
     pub fn eq_ignore_ascii_case(&self, other: &str) -> bool {
-        self.as_str().eq_ignore_ascii_case(other)
+        let key = self.as_str();
+        key.len() == other.len() && same_letters(key, other)
     }
 
     /// The same key, borrowing from this one: no allocation.
@@ -129,6 +130,13 @@ impl<'a> Key<'a> {
             KeyRepr::Canonical(name) => Key(KeyRepr::Canonical(name)),
         }
     }
+}
+
+/// Many call sites compare keys. The compiler unrolls the loop, so they
+/// share one copy of it.
+#[inline(never)]
+fn same_letters(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
 }
 
 impl PartialEq for Key<'_> {
@@ -657,10 +665,9 @@ impl<'a> PropValue<'a> {
         document_view,
         feature = "ppt",
         feature = "pptx",
-        feature = "xlsb",
         feature = "xlsx",
         feature = "odp",
-        feature = "xlsb",
+        feature = "ods",
         iwork_adapter,
         odf_objects
     ))]
@@ -960,6 +967,14 @@ impl<'a> Props<'a> {
         self
     }
 
+    /// Drops the assignments `keep` declines. It may change the values.
+    #[cfg(any(feature = "doc", feature = "odt"))]
+    #[inline(never)]
+    pub(crate) fn retain(&mut self, keep: &mut dyn FnMut(&str, &mut PropValue<'a>) -> bool) {
+        self.pairs
+            .retain_mut(|(key, value)| keep(key.as_str(), value));
+    }
+
     /// The number of assignments, repeated keys included.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -981,6 +996,16 @@ impl<'a> Props<'a> {
     #[must_use]
     pub fn as_slice(&self) -> &[(Key<'a>, PropValue<'a>)] {
         &self.pairs
+    }
+
+    /// Makes the assigned values of `key` empty texts.
+    #[cfg(feature = "ppt")]
+    pub(crate) fn empty(&mut self, key: &str) {
+        for (assigned, value) in &mut self.pairs {
+            if assigned.as_str() == key {
+                *value = PropValue::Text(Cow::Borrowed(""));
+            }
+        }
     }
 
     /// The value the last assignment of `key` gives, matching keys ASCII

@@ -129,6 +129,7 @@ impl RevisionEditor {
         let saved_selection = self.saved_selection_splice(at, at, added)?;
         let paragraph = self.paragraph_papx_of_text(at);
         let mut candidate = self.clone();
+        let appending = candidate.begin_append()?;
         let fc = align2(candidate.word.len())?;
         candidate.word.resize(fc, 0);
         let fc = u32::try_from(fc).map_err(|_error| corrupted("inserted text FC exceeds u32"))?;
@@ -152,6 +153,7 @@ impl RevisionEditor {
             });
             cursor += length;
         }
+        let run_end = candidate.end_appended_text();
         insert_piece(&mut candidate.pieces, at, added, fc)?;
         candidate.shift_cp_tables(at, 0, added)?;
         candidate.main_ccp = candidate
@@ -165,10 +167,12 @@ impl RevisionEditor {
                 insert_entry(table, *cp, record)?;
             }
         }
-        candidate.rewrite_chpx()?;
-        if let Some(paragraph) = paragraph {
-            candidate.cover_appended_text(fc as usize, cursor as usize, paragraph)?;
-        }
+        let covered = paragraph.map(|mut run| {
+            run.start = fc;
+            run.end = run_end;
+            run
+        });
+        candidate.finish_append(appending, covered.into_iter().collect())?;
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {
@@ -543,7 +547,12 @@ impl RevisionEditor {
         Ok(())
     }
 
-    fn cp_table_mut(&mut self, index: usize, record_size: usize, terminal: u32) -> &mut CpTable {
+    pub(super) fn cp_table_mut(
+        &mut self,
+        index: usize,
+        record_size: usize,
+        terminal: u32,
+    ) -> &mut CpTable {
         let _ = record_size;
         if let Some(position) = self.cp_tables.iter().position(|table| table.index == index) {
             return &mut self.cp_tables[position];
@@ -570,7 +579,7 @@ pub(super) fn split_papx(runs: &mut Vec<PapxRun>, fc: u32) {
 
 /// Insert one marker into a PLCF, before the first entry at or after `cp`;
 /// the terminal CP stays last.
-fn insert_entry(table: &mut CpTable, cp: u32, record: &[u8]) -> Result<()> {
+pub(super) fn insert_entry(table: &mut CpTable, cp: u32, record: &[u8]) -> Result<()> {
     let entries = table.cps.len().saturating_sub(1);
     let index = table.cps[..entries].partition_point(|existing| *existing < cp);
     if table.cps.last().is_some_and(|terminal| *terminal < cp) {
@@ -583,7 +592,12 @@ fn insert_entry(table: &mut CpTable, cp: u32, record: &[u8]) -> Result<()> {
 }
 
 /// Remove every entry of a PLCF whose CP lies in `start..end`.
-fn remove_entries(table: &mut CpTable, start: u32, end: u32, record_size: usize) -> Result<()> {
+pub(super) fn remove_entries(
+    table: &mut CpTable,
+    start: u32,
+    end: u32,
+    record_size: usize,
+) -> Result<()> {
     let entries = table.cps.len().saturating_sub(1);
     if table.records.len() != entries * record_size {
         return Err(corrupted("PLCF records disagree with its CPs"));

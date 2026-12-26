@@ -2,18 +2,133 @@
 
 use super::{
     Applied, BatchItem, BatchMode, Edit, FileFormat, ItemResult, Options, Result, TargetArg,
-    TransactionError, Verb, apply_item, fatal, set_fields,
+    TransactionError, Unsupported, Verb, apply_item, fatal, set_fields, warnings::without_refused,
 };
+use crate::format::doc::ListTarget;
 use litchi_core::selector::Predicate;
 
 pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
-    item.path
-        .as_deref()
-        .is_some_and(|s| s == "/" || s.starts_with("/section["))
-        && Verb::of(item) == Verb::Set
+    match Verb::of(item) {
+        Verb::Set => item.path.as_deref().is_some_and(|s| {
+            s == "/"
+                || ["/section[", "/styles/", LISTS]
+                    .iter()
+                    .any(|root| s.starts_with(root))
+        }),
+        Verb::Remove => item
+            .path
+            .as_deref()
+            .is_some_and(|s| s.starts_with("/styles/")),
+        Verb::Add => {
+            item.parent.as_deref() == Some("/styles") && item.kind.as_deref() == Some("style")
+                || (item.parent.as_deref())
+                    .is_some_and(|s| s == "/numbering" || s.starts_with(LISTS))
+        },
+        _ => false,
+    }
 }
 
+const LISTS: &str = "/numbering/";
+
+/// One command on the list tables.
+pub(crate) struct ListChange<'a>(pub(crate) ListTarget, pub(crate) &'a crate::Props<'a>);
+
+/// The steps below `/numbering`: a name and an index each.
+fn list_steps(path: &str) -> Option<(String, usize, Option<usize>)> {
+    let target = TargetArg::parse(path).ok()?;
+    let [root, steps @ ..] = target.path()?.path().steps() else {
+        return None;
+    };
+    let index = |step: &litchi_core::selector::Step<'_>| match step.predicates() {
+        [Predicate::Index(index)] => Some(index.get()),
+        _ => None,
+    };
+    if !root.name().eq_ignore_ascii_case("numbering") || !root.predicates().is_empty() {
+        return None;
+    }
+    Some(match steps {
+        [step] => (step.name().to_ascii_lowercase(), index(step)?, None),
+        [step, level]
+            if ["level", "lvl"]
+                .iter()
+                .any(|k| level.name().eq_ignore_ascii_case(k)) =>
+        {
+            (
+                step.name().to_ascii_lowercase(),
+                index(step)?,
+                Some(index(level)?),
+            )
+        },
+        _ => return None,
+    })
+}
+
+/// One command on the stylesheet, with the id of the style it names.
+pub(crate) enum StyleChange<'a> {
+    Add(&'a crate::Props<'a>),
+    Set(&'a str, &'a crate::Props<'a>),
+    Remove(&'a str),
+}
+
+/// The remaining properties after the one a refusal names, in warning mode.
+pub(crate) type Skip = for<'a> fn(&crate::Props<'a>, &crate::Error) -> Option<crate::Props<'a>>;
+
 impl BatchItem<'_> {
+    pub(crate) fn doc_list_change(&self) -> Option<ListChange<'_>> {
+        match Verb::of(self) {
+            Verb::Add => {
+                super::fields(self, &["parent", "type", "props"]).ok()?;
+                let parent = match self.parent.as_deref()? {
+                    "/numbering" => None,
+                    path => match list_steps(path)? {
+                        (name, index, None) if name == "abstractnum" => Some(index),
+                        _ => return None,
+                    },
+                };
+                let target = ListTarget::adding(parent, self.kind.as_deref()?)?;
+                Some(ListChange(target, self.props.as_ref()?))
+            },
+            Verb::Set => {
+                let (path, props) = set_fields(self).ok()?;
+                if !path.starts_with(LISTS) || crate::find::requested(props) {
+                    return None;
+                }
+                let target = match list_steps(path)? {
+                    (name, index, None) if name == "num" => ListTarget::Instance(index),
+                    (name, index, None) if name == "abstractnum" => ListTarget::Definition(index),
+                    (name, index, Some(level)) if name == "abstractnum" => {
+                        ListTarget::Level(index, u8::try_from(level).ok()?)
+                    },
+                    _ => return None,
+                };
+                Some(ListChange(target, props))
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn doc_style_change(&self) -> Option<StyleChange<'_>> {
+        fn id(path: &str) -> Option<&str> {
+            path.strip_prefix("/styles/")
+                .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        }
+        Some(match Verb::of(self) {
+            Verb::Add if self.parent.as_deref() == Some("/styles") => {
+                super::fields(self, &["parent", "type", "props"]).ok()?;
+                StyleChange::Add(self.props.as_ref()?)
+            },
+            Verb::Remove => StyleChange::Remove(id(super::remove_fields(self).ok()?)?),
+            Verb::Add => return None,
+            _ => {
+                let (path, props) = set_fields(self).ok()?;
+                if crate::find::requested(props) {
+                    return None;
+                }
+                StyleChange::Set(id(path)?, props)
+            },
+        })
+    }
+
     pub(crate) fn doc_assignment(&self) -> Option<(Option<usize>, &crate::Props<'_>)> {
         let (path, props) = set_fields(self).ok()?;
         if crate::find::requested(props) {
@@ -48,11 +163,14 @@ pub(super) fn apply(
     while !rest.is_empty() {
         if !retry && rest.len() > 1 {
             let before = results.len();
-            let count = edit.doc_settings(rest, &mut |changed| {
+            let skip: Option<Skip> = (options.unsupported == Unsupported::Warn)
+                .then_some(|props, error| without_refused(Some(FileFormat::Doc), props, error));
+            let count = edit.doc_settings(rest, skip, &mut |changed, path, warnings| {
+                let index = results.len();
                 results.push(ItemResult::Applied(Applied {
                     changed,
-                    path: None,
-                    warnings: Box::default(),
+                    path: path.map(Box::new),
+                    warnings: warnings.into_iter().map(|e| e.with_item(index)).collect(),
                     found: 0,
                 }))
             });
@@ -74,7 +192,7 @@ pub(super) fn apply(
         let result = apply_item(
             Some(FileFormat::Doc),
             edit,
-            Verb::Set,
+            Verb::of(item),
             item,
             options.unsupported,
             index,

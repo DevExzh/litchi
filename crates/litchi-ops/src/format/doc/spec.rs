@@ -64,6 +64,8 @@ pub enum Kind {
     Section,
     /// A paragraph tab stop (`/body/p[N]/tab[M]`).
     Tab,
+    /// A manual page, column or line break (`/body/p[N]/break[M]`).
+    Break,
     /// A main-story text box (`/body/textbox[N]`).
     TextBox,
     /// A main-story floating shape anchor (`/body/shape[N]`).
@@ -114,6 +116,7 @@ impl Kind {
             Self::Toc => "toc",
             Self::Section => "section",
             Self::Tab => "tab",
+            Self::Break => "break",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
@@ -163,6 +166,7 @@ impl ElementKind for Kind {
             "toc" | "tableofcontents" => Some(Self::Toc),
             "section" => Some(Self::Section),
             "tab" => Some(Self::Tab),
+            "break" | "br" | "pagebreak" => Some(Self::Break),
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
             "picture" | "img" | "image" => Some(Self::Picture),
@@ -200,6 +204,7 @@ impl ElementKind for Kind {
             Self::Toc => "toc",
             Self::Section => "section",
             Self::Tab => "tab",
+            Self::Break => "break",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
@@ -296,7 +301,17 @@ pub(crate) use paragraph::PARAGRAPH_PROPS;
 pub(super) use paragraph::{FLAG_START, FLAGS};
 
 /// A paragraph's list kind, as DOCX reports it.
-pub(crate) static LIST_STYLE: Tokens = Tokens::new("list style", &["bullet", "ordered"], &[]);
+pub(crate) static LIST_STYLE: Tokens = Tokens::new(
+    "list style",
+    &["bullet", "ordered", "none"],
+    &[
+        ("clear", 2),
+        ("decimal", 1),
+        ("remove", 2),
+        ("ul", 0),
+        ("unordered", 0),
+    ],
+);
 
 pub(super) static VERT_ALIGN: Tokens = Tokens::new(
     "vertical alignment",
@@ -315,31 +330,29 @@ pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
 pub(crate) const STORY_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("type", ValueType::Token(&STORY_TYPE), Access::READ),
-];
-
-/// Footnote and endnote properties, in [`super::node::NodeProps`] index order.
-pub(crate) static NOTE_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("number", ValueType::Int, Access::READ),
-    prop("font", ValueType::Text, READ_SET),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
-    prop("bold", ValueType::Bool, READ_SET),
-    prop("italic", ValueType::Bool, READ_SET),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
-    prop("underline", ValueType::Token(&UNDERLINE), SET_ONLY),
-    prop("font.latin", ValueType::Text, SET_ONLY),
-    prop("font.ea", ValueType::Text, SET_ONLY),
-    prop("font.cs", ValueType::Text, SET_ONLY),
-    prop("bold.cs", ValueType::Bool, SET_ONLY),
-    prop("italic.cs", ValueType::Bool, SET_ONLY),
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("type", ValueType::Token(&STORY_TYPE), READ_SET_ADD),
+    prop("font", ValueType::Text, READ_SET_ADD),
     prop(
-        "size.cs",
+        "size",
         ValueType::Length(LengthSpec::FONT_SIZE),
-        SET_ONLY,
+        READ_SET_ADD,
+    ),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("align", ValueType::Token(&ALIGNMENT), READ_SET_ADD),
+    prop("underline", ValueType::Token(&UNDERLINE), SET_ADD_ONLY),
+    prop("direction", ValueType::Token(&DIRECTION), SET_ADD_ONLY),
+    prop(
+        "field",
+        ValueType::Token(&crate::format::field_code::STORY_FIELD),
+        ADD_ONLY,
     ),
 ];
+
+mod note;
+pub(crate) use note::{NOTE_PROPS, NOTE_TEXT};
 
 /// Comment properties, in [`super::node::NodeProps`] index order.
 pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
@@ -386,20 +399,7 @@ pub(crate) static HIGHLIGHT: Tokens = Tokens::new(
     &[],
 );
 
-/// A list definition's kind (`LSTF.fSimpleList`, `LSTF.fHybrid`).
-pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
-    "multi-level type",
-    &["hybridMultilevel", "multilevel", "singleLevel"],
-    &[("hybrid", 0), ("multi", 1), ("single", 2)],
-);
-
-/// A level's number alignment (`LVLF.jc`).
-pub(crate) static LEVEL_JUSTIFICATION: Tokens =
-    Tokens::new("level justification", &["left", "center", "right"], &[]);
-
-/// The character after a level's number (`LVLF.ixchFollow`).
-pub(crate) static LEVEL_SUFFIX: Tokens =
-    Tokens::new("level suffix", &["tab", "space", "nothing"], &[("none", 2)]);
+pub(crate) use crate::format::word::numbering::{LEVEL_SUFFIX, MULTI_LEVEL_TYPE};
 
 /// A tab stop's alignment (`TBD.jc`), under the `ST_TabJc` spelling.
 pub(crate) static TAB_VAL: Tokens = Tokens::new(
@@ -480,118 +480,13 @@ const fn read(name: &'static str, ty: ValueType) -> PropSpec {
 /// `/styles`: the number of styles.
 pub(crate) const STYLES_PROPS: &[PropSpec] = &[read("count", ValueType::Int)];
 
-/// A style, in the DOCX style order: identity and UI flags,
-/// then the style's own character properties, then its own paragraph
-/// properties. Values are the style's direct `UPX` properties, never the
-/// inherited chain.
-pub(crate) static STYLE_PROPS: &[PropSpec] = &[
-    read("id", ValueType::Text),
-    read("name", ValueType::Text),
-    read("type", ValueType::Token(&STYLE_TYPE)),
-    read("default", ValueType::Bool),
-    read("basedOn", ValueType::Text),
-    read("next", ValueType::Text),
-    read("linked", ValueType::Text),
-    read("autoRedefine", ValueType::Bool),
-    read("hidden", ValueType::Bool),
-    read("qFormat", ValueType::Bool),
-    read("uiPriority", ValueType::Int),
-    read("semiHidden", ValueType::Bool),
-    read("unhideWhenUsed", ValueType::Bool),
-    read("locked", ValueType::Bool),
-    read("customStyle", ValueType::Bool),
-    read("font", ValueType::Text),
-    read("font.ea", ValueType::Text),
-    read("font.cs", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("size.cs", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("bold", ValueType::Bool),
-    read("bold.cs", ValueType::Bool),
-    read("italic", ValueType::Bool),
-    read("italic.cs", ValueType::Bool),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("underline", ValueType::Token(&UNDERLINE)),
-    read("strike", ValueType::Bool),
-    read("dstrike", ValueType::Bool),
-    read("caps", ValueType::Bool),
-    read("smallCaps", ValueType::Bool),
-    read("vanish", ValueType::Bool),
-    read("highlight", ValueType::Token(&HIGHLIGHT)),
-    read("superscript", ValueType::Bool),
-    read("subscript", ValueType::Bool),
-    read("charSpacing", ValueType::Length(SIGNED_POINTS)),
-    read("align", ValueType::Token(&ALIGNMENT)),
-    read("spaceBefore", ValueType::Length(SPACING)),
-    read("spaceAfter", ValueType::Length(SPACING)),
-    read("firstLineIndent", ValueType::Length(SIGNED_POINTS)),
-    read("leftIndent", ValueType::Length(SIGNED_POINTS)),
-    read("rightIndent", ValueType::Length(SIGNED_POINTS)),
-    read("outlineLvl", ValueType::Int),
-    read("keepNext", ValueType::Bool),
-    read("keepLines", ValueType::Bool),
-    read("pageBreakBefore", ValueType::Bool),
-    read("basedOn.path", ValueType::Text),
-    read("widowControl", ValueType::Bool),
-    read("contextualSpacing", ValueType::Bool),
-    read("spaceBeforeAuto", ValueType::Bool),
-    read("spaceAfterAuto", ValueType::Bool),
-    read("suppressLineNumbers", ValueType::Bool),
-    read("suppressAutoHyphens", ValueType::Bool),
-    read("kinsoku", ValueType::Bool),
-    read("wordWrap", ValueType::Bool),
-    read("overflowPunct", ValueType::Bool),
-    read("topLinePunct", ValueType::Bool),
-    read("autoSpaceDE", ValueType::Bool),
-    read("autoSpaceDN", ValueType::Bool),
-];
+mod style;
+pub(crate) use style::{STYLE_PARAGRAPH, STYLE_PROPS};
 
-/// `/numbering`: the numbers of list definitions and instances.
-pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
-    read("abstractNumCount", ValueType::Int),
-    read("numCount", ValueType::Int),
-];
-
-/// A list definition (`LSTF`). Its `id` is the native index, a raw
-/// identity.
-pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    read("type", ValueType::Token(&MULTI_LEVEL_TYPE)),
-    read("name", ValueType::Text),
-];
-
-/// A list instance (`LFO`): the definition it uses and its start overrides.
-pub(crate) const NUM_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    read("abstractNumId", ValueType::Int),
-    read("startOverride.0", ValueType::Int),
-    read("startOverride.1", ValueType::Int),
-    read("startOverride.2", ValueType::Int),
-    read("startOverride.3", ValueType::Int),
-    read("startOverride.4", ValueType::Int),
-    read("startOverride.5", ValueType::Int),
-    read("startOverride.6", ValueType::Int),
-    read("startOverride.7", ValueType::Int),
-    read("startOverride.8", ValueType::Int),
-];
-
-/// A list level (`LVL`), in the DOCX level order.
-pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
-    raw("ilvl", ValueType::Int),
-    read("start", ValueType::Int),
-    read("format", ValueType::Text),
-    read("lvlText", ValueType::Text),
-    read("justification", ValueType::Token(&LEVEL_JUSTIFICATION)),
-    read("suff", ValueType::Token(&LEVEL_SUFFIX)),
-    read("lvlRestart", ValueType::Int),
-    read("isLgl", ValueType::Bool),
-    read("indent", ValueType::Int),
-    read("hanging", ValueType::Int),
-    read("font", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-];
+mod numbering;
+pub(crate) use numbering::{
+    ABSTRACT_NUM_PROPS, LEVEL_JUSTIFICATION, LEVEL_PROPS, NUM_PROPS, NUMBERING_PROPS,
+};
 
 /// A `HYPERLINK` field: its instruction switches, then the formatting of
 /// its first result run, as DOCX reads a hyperlink's first run.
@@ -600,14 +495,14 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     prop("anchor", ValueType::Text, READ_ADD),
     prop("tooltip", ValueType::Text, READ_ADD),
     read("tgtFrame", ValueType::Text),
-    read("font", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("underline", ValueType::Token(&UNDERLINE)),
+    prop("font", ValueType::Text, READ_ADD),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_ADD),
+    prop("bold", ValueType::Bool, READ_ADD),
+    prop("italic", ValueType::Bool, READ_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_ADD),
+    prop("underline", ValueType::Token(&UNDERLINE), READ_ADD),
     read("strike", ValueType::Bool),
-    read("rStyle", ValueType::Text),
+    prop("rStyle", ValueType::Text, READ_ADD),
     prop("text", ValueType::Text, READ_SET_ADD),
 ];
 
@@ -632,20 +527,8 @@ pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, ADD_ONLY),
 ];
 
-/// A field: its type, instruction, lock and whether it has a result.
-pub(crate) const FIELD_PROPS: &[PropSpec] = &[
-    read("fieldType", ValueType::Text),
-    read("instruction", ValueType::Text),
-    read("fldLock", ValueType::Bool),
-    read("evaluated", ValueType::Bool),
-];
-
-/// A table of contents, from its `TOC` field's switches.
-pub(crate) const TOC_PROPS: &[PropSpec] = &[
-    read("levels", ValueType::Text),
-    read("hyperlinks", ValueType::Bool),
-    read("pageNumbers", ValueType::Bool),
-];
+mod field;
+pub(crate) use field::{BREAK_PROPS, BREAK_TYPE, FIELD_PROPS, TOC_PROPS};
 
 mod section;
 pub(crate) use section::SECTION_PROPS;
@@ -737,6 +620,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
         Kind::Run,
         Kind::Hyperlink,
         Kind::Tab,
+        Kind::Break,
         Kind::Equation,
         Kind::Picture,
     ],
@@ -1103,6 +987,17 @@ const TAB: ElementSpec<Kind> = element(
     TAB_PROPS,
 );
 
+const BREAK: ElementSpec<Kind> = element(
+    Kind::Break,
+    "break",
+    &["br", "break", "pagebreak"],
+    &[Kind::Paragraph],
+    &[],
+    &[],
+    &["/body/p[N]/break[M]"],
+    BREAK_PROPS,
+);
+
 const TEXT_BOX: ElementSpec<Kind> = element(
     Kind::TextBox,
     "textbox",
@@ -1155,6 +1050,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         TOC,
         SECTION,
         TAB,
+        BREAK,
         TEXT_BOX,
         SHAPE,
         EQUATION,
@@ -1251,6 +1147,14 @@ const _: () = assert!(
 pub(crate) const SETTABLE: &[&str] = &[
     "footnote",
     "endnote",
+    "toc",
+    "field",
+    "header",
+    "footer",
+    "abstractNum",
+    "level",
+    "num",
+    "style",
     "document",
     "tbl",
     "tr",
@@ -1264,11 +1168,45 @@ pub(crate) const SETTABLE: &[&str] = &[
     "tab",
     "section",
     "equation",
+    "break",
 ];
 /// Elements the unified DOC writer creates.
-pub(crate) const ADDABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const ADDABLE: &[&str] = &[
+    "footnote",
+    "endnote",
+    "toc",
+    "field",
+    "header",
+    "footer",
+    "abstractNum",
+    "level",
+    "num",
+    "style",
+    "p",
+    "r",
+    "hyperlink",
+    "bookmark",
+    "tab",
+    "equation",
+    "break",
+];
 /// Elements the unified DOC writer removes.
-pub(crate) const REMOVABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const REMOVABLE: &[&str] = &[
+    "footnote",
+    "endnote",
+    "toc",
+    "field",
+    "header",
+    "footer",
+    "style",
+    "p",
+    "r",
+    "hyperlink",
+    "bookmark",
+    "tab",
+    "equation",
+    "break",
+];
 
 /// A gap for an OfficeCLI Word element the table has no kind for:
 /// naming it is `unsupported_capability`.
@@ -1313,4 +1251,4 @@ pub(crate) const fn alignment_name(
 }
 
 mod run;
-pub(crate) use run::{underline_name, underline_style};
+pub(crate) use run::{run_effect_key, underline_name, underline_style};

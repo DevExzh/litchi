@@ -1,0 +1,183 @@
+//! Spreadsheet references carried by structures outside the edited line.
+use std::io::Write as _;
+
+use super::{File, Must, NewNode, part, props};
+use litchi_ops::{Key, Placement};
+
+pub(super) fn input(styles: &str, before: &str, rows: &str, after: &str, extra: &str) -> File {
+    let xml = format!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:spreadsheet>{before}<table:table table:name="S"><table:table-column table:number-columns-repeated="4"/>{rows}{after}</table:table><table:table table:name="Other"><table:table-row/></table:table>{extra}</office:spreadsheet></office:body></office:document-content>"#
+    );
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer.add_file("content.xml", xml.as_bytes()).unwrap();
+    writer.add_file("styles.xml",br#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3"><office:styles><style:style style:name="Good" style:family="table-cell"/></office:styles></office:document-styles>"#).unwrap();
+    litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must()
+}
+
+/// A package with this `content.xml`, in whatever layout it has.
+pub(super) fn packed(xml: &str) -> litchi_ops::Result<File> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let manifest = r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#;
+    for (name, text) in [
+        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+        ("content.xml", xml),
+        ("META-INF/manifest.xml", manifest),
+    ] {
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file(name, stored).unwrap();
+        writer.write_all(text.as_bytes()).unwrap();
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner())
+}
+
+const FILTER: &str = r#"<table:database-ranges><table:database-range table:name="Sales" table:display-filter-buttons="true" table:target-range-address="S.A1:S.D6"/></table:database-ranges>"#;
+const ROWS: &str =
+    r#"<table:table-row table:number-rows-repeated="6"><table:table-cell/></table:table-row>"#;
+fn pos(i: usize) -> Placement<'static> {
+    Placement::Position(litchi_core::Position::new(i))
+}
+fn xml(file: &File) -> String {
+    part(file, "content.xml")
+}
+
+#[test]
+fn functions_and_relative_names_keep_their_meaning() {
+    let names = r#"<table:named-expressions><table:named-range table:name="nn" table:base-cell-address="$S.$D$2" table:cell-range-address="$S.B4:.$D$6"/><table:named-expression table:name="plus" table:base-cell-address="$S.$D$2" table:expression="of:=[.B4]+[.$B$5]"/></table:named-expressions>"#;
+    let rows = format!(
+        r#"{ROWS}<table:table-row><table:table-cell table:formula="of:=LOG10 ([.A4])+LOG10&#10;(A4)"/></table:table-row>"#
+    );
+    let f = input("", "", &rows, "", &format!("{names}{FILTER}"));
+    let out = xml(&f.add("/S", NewNode::wire("row").at(pos(2))).must().file);
+    assert!(out.contains("LOG10 ([.A5])"), "{out}");
+    assert!(!out.contains("LOG11"));
+    assert!(out.contains("$S.B4:.$D$7"));
+    assert!(out.contains("[.B4]+[.$B$6]"));
+    let moved = xml(&f.move_to("/S/row[3]", pos(5)).must());
+    assert!(moved.contains("$S.B4:.$D$5"));
+    let renamed = xml(&f.set("/S", props! {Key::wire("name")=>"New"}).must());
+    assert!(renamed.contains("$New.$D$2"));
+    let plain = input("", "", &rows, "", names);
+    assert!(xml(&plain.set("/S", props! {Key::wire("name")=>"New"}).must()).contains("$New.$D$2"));
+}
+
+#[test]
+fn rule_bases_and_maps_move_with_their_relative_references() {
+    let styles = r#"<style:style style:name="c" style:family="table-cell"><style:map style:condition="is-true-formula([.B2]&gt;[$S.$C$5])" style:apply-style-name="Good" style:base-cell-address="S.B2"/></style:style>"#;
+    let before = r#"<table:content-validations><table:content-validation table:name="v" table:condition="of:cell-content()&gt;[S.$C1]" table:base-cell-address="S.B2"/></table:content-validations>"#;
+    let rules = r#"<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="S.B2:S.B6"><calcext:condition calcext:apply-style-name="Good" calcext:value="formula-is([.C2]=[.B1]+[.B4])" calcext:base-cell-address="S.B2"/></calcext:conditional-format></calcext:conditional-formats>"#;
+    let f = input(styles, before, ROWS, rules, FILTER);
+    for change in [
+        f.move_to("/S/row[2]", pos(3)),
+        f.move_to("/S/row[4]", pos(1)),
+        f.remove("/S/row[2]"),
+    ] {
+        let out = xml(&change.must());
+        assert!(out.contains("[.C2]=[.B1]+[.B4]"), "{out}");
+        assert!(out.contains("[S.$C1]"));
+        assert_eq!(out.matches("base-cell-address=\"S.B2\"").count(), 3);
+    }
+    let out = xml(&f.add("/S", NewNode::wire("row").at(pos(2))).must().file);
+    assert!(out.contains("[$S.$C$6]"));
+    let f = input(styles, "", ROWS, "", "");
+    let out = xml(&f.set("/S", props! {Key::wire("name")=>"New"}).must());
+    assert!(out.contains("[$New.$C$5]"));
+    assert!(out.contains("style:base-cell-address=\"New.B2\""));
+}
+
+#[test]
+fn filter_criteria_and_destinations_follow_the_referenced_sheet() {
+    let side = r#"<table:filter table:target-range-address="S.A10:S.C15" table:condition-source-range-address="S.E1:S.E3"/><table:sort table:target-range-address="S.H1"/>"#;
+    for name in ["S", "Other"] {
+        let extra = format!(
+            r#"<table:database-ranges><table:database-range table:name="db" table:target-range-address="{name}.A1:{name}.C6">{side}</table:database-range></table:database-ranges>"#
+        );
+        let f = input("", "", ROWS, "", &extra);
+        let out = xml(&f.add("/S", NewNode::wire("row").at(pos(0))).must().file);
+        for addr in ["S.A11:S.C16", "S.E2:S.E4", "S.H2"] {
+            assert!(out.contains(addr), "{out}");
+        }
+        let out = xml(&f.set("/S", props! {Key::wire("name")=>"New"}).must());
+        assert!(out.contains(&side.replace("S.", "New.")));
+        if name == "S" {
+            let mut copy = litchi_ops::BatchItem::new("add");
+            copy.parent = Some("/".into());
+            copy.from = Some("/S".into());
+            let out = xml(f.apply(copy).must().file());
+            assert!(out.contains(side));
+            assert!(out.contains(&side.replace("S.", "Sheet3.")));
+        } else {
+            assert!(f.remove("/S").is_err());
+        }
+    }
+}
+
+#[test]
+fn calculated_lines_include_their_formula_edits_in_the_move() {
+    let rows=(1..=6).map(|r|format!(r#"<table:table-row><table:table-cell office:value-type="float" office:value="{r}"/><table:table-cell table:formula="of:=[.A{r}]+[.B{r}]"/></table:table-row>"#)).collect::<String>();
+    let f = input("", "", &rows, "", FILTER);
+    for (from, to) in [(2, 4), (4, 2)] {
+        let out = xml(&f
+            .move_to(format!("/S/row[{from}]").as_str(), pos(to - 1))
+            .must());
+        for i in 1..=6 {
+            assert!(out.contains(&format!("of:=[.A{i}]+[.B{i}]")), "{out}");
+        }
+    }
+    let out = xml(&f.move_to("/S/col[B]", pos(0)).must());
+    assert!(out.contains("of:=[.B2]+[.A2]"), "{out}");
+    assert!(!xml(&f.remove("/S/row[4]").must()).contains("[.A6]"));
+    assert!(!xml(&f.remove("/S/col[B]").must()).contains("table:formula"));
+    assert!(f.remove("/S/col[A]").is_err());
+}
+
+#[test]
+fn insert_runs_keep_paths_undo_and_error_positions() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult};
+    let rows=(1..=6).map(|r|format!(r#"<table:table-row><table:table-cell office:value-type="float" office:value="{r}"/><table:table-cell table:formula="of:=[.A{r}]"/></table:table-row>"#)).collect::<String>();
+    let file = input("", "", &rows, "", FILTER);
+    let add = |i: i32| {
+        let mut x = BatchItem::new("add");
+        x.parent = Some("/S".into());
+        x.kind = Some("row".into());
+        x.index = Some(i);
+        x
+    };
+    let group = file.batch([1, 1, 3, 6].map(add), BatchMode::Atomic).must();
+    for (item, i) in group.value().iter().zip([2, 2, 4, 7]) {
+        let ItemResult::Applied(a) = item else {
+            panic!("row not inserted")
+        };
+        assert!(a.changed);
+        assert_eq!(
+            a.path.as_ref().unwrap().to_string(),
+            format!("/sheet[1]/row[{i}]")
+        );
+    }
+    let changed = xml(group.file());
+    assert!(changed.contains("S.A1:S.D10"));
+    assert!(changed.contains("of:=[.A10]"));
+    assert_eq!(
+        group
+            .patch()
+            .inverse()
+            .apply(group.file())
+            .must()
+            .to_bytes()
+            .must(),
+        file.to_bytes().must()
+    );
+    let items = [1, 2, 10000, 3].map(add);
+    assert_eq!(
+        file.batch(items.clone(), BatchMode::Atomic)
+            .unwrap_err()
+            .item(),
+        Some(2)
+    );
+    let best = file.batch(items, BatchMode::BestEffort).must();
+    assert!(matches!(&best.value()[2], ItemResult::Failed(_)));
+    assert!(xml(best.file()).contains("S.A1:S.D9"));
+}

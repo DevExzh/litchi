@@ -2,7 +2,11 @@
 
 use std::fmt::Write as _;
 
-use super::{Setter, bool_value, color, direct, int, invalid, parse_border, text, token};
+use litchi_docx::run_effects::EffectKind;
+
+use super::{
+    Setter, bool_value, color, direct, int, invalid, parse_border, text, text_effects, token,
+};
 use crate::format::docx::props::{border_value, shading_fill, shading_pattern};
 use crate::node::Value;
 use crate::value::{Color, ColorContext, Scalar, Tokens};
@@ -30,6 +34,8 @@ pub(crate) enum Character {
     Border,
     SpecialVanish,
     Grid,
+    /// A Word 2010 text effect.
+    Effect(EffectKind),
 }
 
 impl Character {
@@ -44,6 +50,7 @@ impl Character {
             Self::Border => border_value(run.border?),
             Self::SpecialVanish => Value::Bool(run.special_vanish?),
             Self::Grid => Value::Bool(run.snap_to_grid?),
+            Self::Effect(kind) => text_effects::read(&run.text_effects, kind)?,
             // The bare font assigns multiple slots. Read the individual slots.
             Self::Font => return None,
         })
@@ -88,6 +95,7 @@ impl Character {
             },
             Self::SpecialVanish => run.special_vanish = bool_value(value)?,
             Self::Grid => run.snap_to_grid = bool_value(value)?,
+            Self::Effect(kind) => text_effects::apply(run, kind, value)?,
         }
         Ok(())
     }
@@ -219,6 +227,7 @@ fn set_fill(slot: &mut Option<direct::Shading>, value: Option<Scalar<'_>>) -> Re
 // such as bold support ordered updates in the same assignment list.
 pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
     use crate::ElementKind::{Run, Style};
+    check_effects(props)?;
     if props.len() < 2 {
         return Ok(());
     }
@@ -269,6 +278,26 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
             return Err(
                 invalid("repeated or conflicting DOCX formatting properties")
                     .with_property_wire(name),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Each text effect is one value, stated once.
+pub(crate) fn check_effects(props: &Props<'_>) -> Result<()> {
+    let effect = |key: &str| {
+        let mut keys = text_effects::KEYS.iter();
+        keys.position(|(name, _)| key.eq_ignore_ascii_case(name))
+    };
+    let mut seen = [false; text_effects::KEYS.len()];
+    for (key, value) in props.iter() {
+        let Some(index) = effect(key.as_str()) else {
+            continue;
+        };
+        if std::mem::replace(&mut seen[index], true) || text_effects::is_marked(value) {
+            return Err(
+                invalid("repeated or malformed DOCX text effect").with_property_wire(key.as_str())
             );
         }
     }

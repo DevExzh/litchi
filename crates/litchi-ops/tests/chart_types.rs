@@ -417,6 +417,11 @@ fn chart_sets_cover_type_data_geometry_axes_and_colors() {
             file.to_bytes().unwrap()
         });
         assert!(translucent[0] == translucent[1] && translucent[0] != translucent[2]);
+        let transparent = litchi_ops::open_bytes(translucent[0].clone()).unwrap();
+        assert_eq!(
+            prop(&transparent, &format!("{path}/series[2]"), "color").as_deref(),
+            Some("8070AD47")
+        );
         let edited = ok(edited.set(
             path,
             props! { litchi_ops::Key::wire("axisTitle") => "Count" },
@@ -763,15 +768,14 @@ fn changing_chart_family_never_replays_old_axis_ids() {
         props! {Key::wire("chartType")=>"bar",Key::wire("tickLabelSkip")=>2},
     ));
     assert_eq!(prop(&bar, chart, "tickLabelSkip").as_deref(), Some("2"));
-    assert_eq!(
-        f.set(
+    let err = f
+        .set(
             chart,
-            props! {Key::wire("chartType")=>"pie",Key::wire("minorUnit")=>5}
+            props! {Key::wire("chartType")=>"pie",Key::wire("minorUnit")=>5},
         )
-        .unwrap_err()
-        .code(),
-        Code::UnsupportedCapability
-    );
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("minorUnit"));
 }
 
 #[test]
@@ -784,7 +788,11 @@ fn chart_axis_tokens_and_limits_are_property_specific() {
             f.set(chart, props! {Key::wire("axisPosition")=>value})
                 .unwrap_err()
                 .code(),
-            Code::InvalidValue
+            if value == "nextTo" {
+                Code::UnsupportedProperty
+            } else {
+                Code::InvalidValue
+            }
         );
         let edited = ok(f.set(chart, props! {Key::wire("tickLabelPos")=>value}));
         assert_eq!(prop(&edited, chart, "tickLabelPos").as_deref(), Some(value));
@@ -1139,3 +1147,5 @@ fn chart_queries_accept_direct_color_mappings_and_text_x_values() {
 
 #[path = "chart_types/plot.rs"]
 mod plot;
+#[path = "chart_types/table_range.rs"]
+mod table_range;

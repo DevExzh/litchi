@@ -326,12 +326,25 @@ const fn create(name: &'static str, ty: ValueType) -> PropSpec {
 const COLOR: ValueType = ValueType::Color(ColorContext::Word);
 const SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
 
-pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
+pub(crate) static HYPERLINK_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
     create("url", ValueType::Text),
-    write("tooltip", ValueType::Text),
-    write("tgtFrame", ValueType::Text),
+    create("tooltip", ValueType::Text),
+    create("tgtFrame", ValueType::Text),
+    link_format("anchor", ValueType::Text),
+    link_format("rStyle", ValueType::Text),
+    link_format("color", COLOR),
+    link_format("font", ValueType::Text),
+    link_format("size", SIZE),
+    link_format("underline", ValueType::Token(&styles::UNDERLINE)),
+    link_format("bold", ValueType::Bool),
+    link_format("italic", ValueType::Bool),
 ];
+
+/// Written with a new hyperlink, then set on the runs in it.
+const fn link_format(name: &'static str, ty: ValueType) -> PropSpec {
+    prop(name, ty, true, false, true)
+}
 
 pub(crate) const LIST_PROPS: &[PropSpec] = &[read("style", ValueType::Text)];
 
@@ -452,14 +465,27 @@ pub(crate) const FRAME_PROPS: &[PropSpec] = &[
     write("anchor", ValueType::Token(&ANCHOR)),
 ];
 
-pub(crate) const PICTURE_PROPS: &[PropSpec] = &[read("src", ValueType::Text)];
+mod drawing;
+pub(crate) use drawing::{PICTURE_PROPS, TEXT_BOX_PROPS};
 
-pub(crate) const TEXT_BOX_PROPS: &[PropSpec] = &[write("text", ValueType::Text)];
-
-pub(crate) const NOTE_PROPS: &[PropSpec] = &[
+pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
     read("citation", ValueType::Text),
     read("class", ValueType::Token(&NOTE_CLASS)),
+    RUN_PROPS[8],
+    RUN_PROPS[6],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[7],
+    create("underline", ValueType::Token(&styles::UNDERLINE)),
+    create("direction", ValueType::Token(&super::document::DIRECTION)),
+    create("align", ValueType::Token(&STORY_ALIGN)),
+    RUN_PROPS[16],
+    RUN_PROPS[15],
+    RUN_PROPS[14],
+    RUN_PROPS[17],
+    RUN_PROPS[18],
+    RUN_PROPS[19],
 ];
 
 pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
@@ -539,11 +565,33 @@ const fn raw(name: &'static str, ty: ValueType) -> PropSpec {
 
 /// A header or footer region: its text, the pages it shows on and its
 /// master page.
-pub(crate) const STORY_PROPS: &[PropSpec] = &[
-    write("text", ValueType::Text),
-    read("type", ValueType::Token(&STORY_TYPE)),
+pub(crate) static STORY_PROPS: &[PropSpec] = &[
+    create("text", ValueType::Text),
+    create("type", ValueType::Token(&STORY_TYPE)),
     read("masterPage", ValueType::Text),
+    create("align", ValueType::Token(&STORY_ALIGN)),
+    create("direction", ValueType::Token(&super::document::DIRECTION)),
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
+    RUN_PROPS[8],
+    prop("field", ValueType::Token(&STORY_FIELD), true, false, true),
 ];
+
+static STORY_ALIGN: Tokens = Tokens::new(
+    "alignment",
+    &["left", "center", "right", "justify"],
+    &[("both", 3), ("end", 2), ("start", 0)],
+);
+pub(super) static FIELD_NAMES: [&str; 7] = [
+    "page", "numpages", "date", "author", "title", "time", "filename",
+];
+static STORY_FIELD: Tokens = Tokens::new(
+    "story field",
+    &FIELD_NAMES,
+    &[("pagenum", 0), ("pagenumber", 0)],
+);
 
 /// `/numbering`: the numbers of list definitions and instances.
 pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
@@ -1267,6 +1315,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "listItem",
     "metadata",
     "p",
+    "picture",
     "r",
     "ruby",
     "section",
@@ -1283,17 +1332,21 @@ pub(crate) const ADDABLE: &[&str] = &[
     "bookmark",
     "comment",
     "endnote",
+    "footer",
     "footnote",
     "h",
+    "header",
     "hyperlink",
     "list",
     "listItem",
     "p",
+    "picture",
     "r",
     "section",
     "style",
     "tab",
     "tbl",
+    "textbox",
     "tr",
 ];
 
@@ -1339,7 +1392,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
     operation_gap(
         "remove",
         "cell",
@@ -1370,17 +1423,10 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
     ),
     operation_gap(
         "add",
-        "picture",
-        "image-resources",
-        "ODT drawing and media edits",
-        "adding an image needs a package media resource and a frame; frames and images are readable, settable (frame geometry) and removable",
-    ),
-    operation_gap(
-        "add",
         "frame",
         "drawing-resources",
         "ODT drawing and media edits",
-        "frames are created with their content (image or text box), which the body edits do not author yet",
+        "add a picture or text box to a paragraph to create its enclosing frame",
     ),
     operation_gap(
         "set",
@@ -1408,7 +1454,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "document",
         "flat-odf-input",
         "flat ODF package members",
-        "a single-XML .fodt is edited through the leaf's packaged projection and republished element by element; an edit that adds a package member (a picture, an embedded object) or changes a part's root has no flat form and is refused",
+        "a single-XML .fodt is edited through the leaf's packaged projection and republished element by element; an edit that adds a package member (an embedded object) or changes a part's root has no flat form and is refused",
     ),
     operation_gap(
         "create",

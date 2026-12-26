@@ -6,8 +6,8 @@
 //! elements [`Edit::story_within`] names), a header, a footer, the footnotes,
 //! the endnotes or the comments. Each [`Paragraph`] reads as one string.
 //! `w:t` text is replaceable; every other run content is fixed: a tab is
-//! `\t`, a break `\n`, and anything without text (a drawing, a symbol, a note
-//! reference, a field marker) is [`OBJECT`]. Field markers bracket each
+//! `\t`, a break `\n`, a symbol its character, and anything without text (a
+//! drawing, a note reference, a field marker) is [`OBJECT`]. Field markers bracket each
 //! field's [`Field::range`]. A paragraph's text is also split into
 //! [`Segment`]s, one per `w:t` element, grouped so that a search never joins
 //! text across a boundary the markup draws.
@@ -53,8 +53,8 @@ mod write;
 use scan::{Phase, Scope, Start, xml_error};
 
 /// The character that stands for run content without text: a drawing, an
-/// embedded object, a symbol, a note reference, a field marker. It is never
-/// part of a replaceable range.
+/// embedded object, a note reference, a field marker. It is never part of a
+/// replaceable range.
 pub const OBJECT: char = '\u{FFFC}';
 
 /// How a field is written.
@@ -612,11 +612,11 @@ fn read_back_part(before: &Story, after: &[u8], expected: &[(usize, String)]) ->
 }
 
 /// Rewrite a story part's payload, or `None` when nothing changes.
-pub(crate) fn substitute_part<F: FnMut(&mut properties::Run)>(
+pub(crate) fn substitute_part(
     story: &Story,
     current: &[u8],
     replacements: &[Replacement],
-    mut format: F,
+    format: write::Format<'_>,
     check: &mut crate::document::BlockReadback,
 ) -> Result<(Option<Vec<u8>>, Outcome)> {
     if story.part.is_none() {
@@ -625,7 +625,7 @@ pub(crate) fn substitute_part<F: FnMut(&mut properties::Run)>(
     if current != story.xml.as_slice() {
         return Err(Error::PatchConflict);
     }
-    let plan = write::plan(story, replacements, &mut format)?;
+    let plan = write::plan(story, replacements, format)?;
     if plan.changes.is_empty() {
         return Ok((None, plan.outcome));
     }
@@ -963,6 +963,15 @@ impl Edit {
         replacements: &[Replacement],
         mut format: F,
     ) -> Result<Outcome> {
+        self.substitute_with(story, replacements, &mut format)
+    }
+
+    fn substitute_with(
+        &mut self,
+        story: &Story,
+        replacements: &[Replacement],
+        format: write::Format<'_>,
+    ) -> Result<Outcome> {
         if story.part.is_some() {
             return Err(refused(0, Refusal::StoryReference));
         }
@@ -970,7 +979,7 @@ impl Edit {
         if !is_current(&self.projected, story) {
             return Err(Error::PatchConflict);
         }
-        let plan = write::plan(story, replacements, &mut format)?;
+        let plan = write::plan(story, replacements, format)?;
         if plan.changes.is_empty() {
             return Ok(plan.outcome);
         }

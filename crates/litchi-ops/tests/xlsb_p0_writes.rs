@@ -610,11 +610,26 @@ fn signed_workbooks_refuse_every_p0_write_until_unsigned() {
             )
             .expect_err("signed refusal");
         assert_eq!(error.code(), Code::DocumentProtected, "{error:?}");
+        let chart = || {
+            let mut item = litchi_ops::BatchItem::new("add");
+            item.parent = Some("/Data".into());
+            item.kind = Some("chart".into());
+            item.props = Some(Props::new().with(litchi_ops::Key::wire("dataRange"), "A1:B2"));
+            item
+        };
+        let error = file
+            .batch([chart(), chart()], litchi_ops::BatchMode::Atomic)
+            .expect_err("signed refusal");
+        assert_eq!(error.code(), Code::DocumentProtected, "{error:?}");
         assert_eq!(file.to_bytes().unwrap(), bytes);
         let File::Signed(signed) = file else {
             panic!("a signed fixture opens as File::Signed");
         };
         let unsigned = signed.unsign();
+        let charts = unsigned
+            .batch([chart(), chart()], litchi_ops::BatchMode::Atomic)
+            .expect("unsigned charts");
+        assert!(charts.file().get("/Data/chart[2]").is_ok());
         let edited = unsigned
             .set(
                 "/Data/A1",

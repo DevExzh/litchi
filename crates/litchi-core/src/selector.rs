@@ -44,6 +44,7 @@ pub mod limits;
 mod path;
 mod predicate;
 mod query;
+mod sheet_name;
 mod store;
 mod text;
 
@@ -57,6 +58,7 @@ pub use error::{ErrorCode, ErrorKind, Expected, Found, Grammar, Limit, ParseErro
 pub use path::{Path, Step};
 pub use predicate::{CompareOp, Condition, Expr, Key, Predicate, Value};
 pub use query::{Combinator, Complex, Compound, Element, Pseudo, Query, Scope};
+pub use sheet_name::{quoted_sheet_name, sheet_name_needs_quotes};
 
 /// A checked collection position.
 ///

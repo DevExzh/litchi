@@ -55,7 +55,11 @@ impl Footprint {
             } => Self::Attribute(object.clone(), *attribute),
             Change::SetPictureAlt { object, .. } => Self::Alt(object.clone()),
             Change::SetShapeClick { object, .. } => Self::Click(object.clone()),
-            Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
+            // A connector label can expand a self-closing start tag, so a
+            // later style or label edit must see it before planning.
+            Change::SetConnector { object, .. } | Change::SetGraphicProperties { object, .. } => {
+                Self::Graphic(object.clone())
+            },
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
             Change::SetPageSettings { page, .. } | Change::SetPageName { page, .. } => {
                 Self::PageName(*page)
@@ -93,10 +97,20 @@ struct Index {
     pages: HashSet<usize>,
     names: HashSet<String>,
     linked: bool,
+    /// Objects with a new coordinate or extent, and whether they also have a
+    /// new turn or mirror.
+    placed: HashMap<ObjectRef, bool>,
     /// Paragraphs with pending formatting, or a whole table cell.
     formats: HashMap<StoryRef, StoryWrites>,
     /// Positions of replaceable text and derived graphic styles.
     positions: HashMap<Footprint, usize>,
+}
+
+fn turns(attribute: Attribute) -> bool {
+    matches!(
+        attribute,
+        Attribute::Transform | Attribute::MirrorHorizontal | Attribute::MirrorVertical
+    )
 }
 
 impl Index {
@@ -129,7 +143,13 @@ impl Index {
                         .get(story)
                         .is_some_and(|writes| writes.whole || writes.paragraphs.contains(paragraph))
             },
-            Footprint::Attribute(..) => false,
+            Footprint::Attribute(object, attribute) => {
+                !matches!(attribute, Attribute::Name | Attribute::ZIndex)
+                    && self
+                        .placed
+                        .get(object)
+                        .is_some_and(|turned| *turned || turns(*attribute))
+            },
             // A second edit of the same object reads its new graphic style.
             Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {
                 self.positions.contains_key(footprint)
@@ -162,10 +182,12 @@ impl Index {
                     .runs
                     .insert(*paragraph);
             },
-            Footprint::Attribute(..)
-            | Footprint::Alt(_)
-            | Footprint::Click(_)
-            | Footprint::Graphic(_) => {},
+            Footprint::Attribute(object, attribute) => {
+                if !matches!(attribute, Attribute::Name | Attribute::ZIndex) {
+                    *self.placed.entry(object.clone()).or_default() |= turns(*attribute);
+                }
+            },
+            Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {},
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
@@ -184,6 +206,8 @@ impl Index {
 /// A pending run of coalesced sets on one base snapshot.
 pub(crate) struct Run {
     base: Odp,
+    // Consecutive appends share the page, kind and next ordinal.
+    append: Option<(usize, super::Kind, usize)>,
     changes: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
@@ -234,11 +258,114 @@ impl Run {
     pub(crate) fn new(base: &Odp) -> Self {
         Self {
             base: base.clone(),
+            append: None,
             changes: Vec::new(),
             index: Index::default(),
             first_index: None,
             staged: 0,
         }
+    }
+
+    /// Append consecutive text boxes or connectors to an already open slide.
+    /// A different kind goes through ordinary dispatch so new endpoints can
+    /// resolve the shapes in the preceding run. Any refusal also takes that
+    /// path, including the original property spelling in warning mode.
+    #[inline(never)]
+    pub(crate) fn append(
+        &mut self,
+        parent: &crate::path::PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        limits: &SemanticLimits,
+        index: usize,
+        replay: bool,
+    ) -> Option<crate::path::Path<'static>> {
+        use super::{Item, Kind, Nav, object_kind};
+        let kind = match node.kind_name() {
+            "connector" => Kind::Connector,
+            "shape"
+                if node.props().iter().all(|(key, _)| {
+                    matches!(
+                        key.as_str(),
+                        "name" | "x" | "y" | "width" | "height" | "text" | "rotation"
+                    ) || super::super::graphic::OUTLINE
+                        .iter()
+                        .any(|(_, s)| key.eq_ignore_ascii_case(s.name))
+                        || key.eq_ignore_ascii_case("lineColor")
+                }) =>
+            {
+                Kind::Shape
+            },
+            _ => return None,
+        };
+        if !matches!(node.placement(), None | Some(crate::Placement::End))
+            || self.append.is_none() && !self.changes.is_empty()
+        {
+            return None;
+        }
+        let slide = crate::path::resolve::get(&Nav::new(&self.base), parent).ok()?;
+        let Item::Slide(page) = *slide.item() else {
+            return None;
+        };
+        let ordinal = match self.append {
+            Some((p, k, n)) if page == p && kind == k => n,
+            Some(_) => return None,
+            None => {
+                let objects = slide.scene().page(page)?.objects();
+                // A self-closing page needs one expansion first.
+                if objects.is_empty() {
+                    return None;
+                }
+                objects.iter().filter(|o| object_kind(o) == kind).count()
+            },
+        };
+        let change = if kind == Kind::Connector {
+            super::connector::insertion(&self.base, page, node, limits, replay).ok()?
+        } else {
+            let v = super::admit(&self.base, None, kind, node.props(), limits).ok()?;
+            let text_box =
+                super::new_text_box(v.geometry, v.name, v.text.unwrap_or_default()).ok()?;
+            // The planner publishes styled boxes after plain boxes. Once it
+            // defers one insertion, defer subsequent boxes in the same run.
+            let transform = match v.placement {
+                Some(placement) => placement.of_new(&text_box.geometry).ok()?,
+                None => None,
+            };
+            if v.graphic.is_empty()
+                && transform.is_none()
+                && !matches!(
+                    self.changes.last(),
+                    Some(Change::InsertStyledTextBox { .. })
+                )
+            {
+                Change::InsertTextBox { page, text_box }
+            } else {
+                Change::InsertStyledTextBox {
+                    page,
+                    text_box: Box::new(text_box),
+                    properties: v.graphic,
+                    format: v.format,
+                    z_index: None,
+                    transform,
+                }
+            }
+        };
+        let bytes = match &change {
+            Change::InsertTextBox { text_box, .. } => text_box.text.len(),
+            Change::InsertStyledTextBox { text_box, .. } => text_box.text.len(),
+            Change::InsertConnector { connector, .. } => {
+                connector.text.as_ref().map_or(0, String::len)
+            },
+            _ => return None,
+        };
+        let staged = self.staged.checked_add(bytes)?;
+        if staged > limits.max_staged_bytes() {
+            return None;
+        }
+        self.first_index.get_or_insert(index);
+        self.staged = staged;
+        self.changes.push(change);
+        self.append = Some((page, kind, ordinal + 1));
+        Some(super::drawing_path(&slide, kind, ordinal))
     }
 
     /// The snapshot the run's sets resolve against.
@@ -254,7 +381,8 @@ impl Run {
     /// Whether `plan` must see the published result of the pending run, or
     /// would exceed its staging bound.
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-        if self.changes.len() + plan.changes.len() > limits.max_expanded_targets()
+        if self.append.is_some()
+            || self.changes.len() + plan.changes.len() > limits.max_expanded_targets()
             || self.staged.saturating_add(plan.staged) > limits.max_staged_bytes()
         {
             return !self.changes.is_empty();
@@ -274,6 +402,12 @@ impl Run {
                     .index
                     .positions
                     .contains_key(&Footprint::Graphic(story.object.clone())))
+        {
+            return true;
+        }
+        // A placement is worked out from the one before.
+        if let Some(object) = &plan.placement_read
+            && self.index.placed.get(object) == Some(&true)
         {
             return true;
         }

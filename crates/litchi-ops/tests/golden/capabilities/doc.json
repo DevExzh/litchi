@@ -457,6 +457,10 @@
           "pathSegment": "tab"
         },
         {
+          "element": "break",
+          "pathSegment": "break"
+        },
+        {
           "element": "equation",
           "pathSegment": "equation"
         },
@@ -622,22 +626,23 @@
           "type": "enum",
           "values": [
             "bullet",
-            "ordered"
+            "ordered",
+            "none"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "start": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "numLevel": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "lineSpacing": {
@@ -901,6 +906,30 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "numId": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "ilvl": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "listLevel": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "level": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "charSpacing": {
           "type": "length",
@@ -1493,6 +1522,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1980,11 +2015,11 @@
       "element": "header",
       "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2000,8 +2035,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
@@ -2011,9 +2046,108 @@
             "even",
             "first"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "field": {
+          "type": "enum",
+          "values": [
+            "page",
+            "numpages",
+            "date",
+            "author",
+            "title",
+            "time",
+            "filename"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2029,11 +2163,11 @@
       "element": "footer",
       "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2049,8 +2183,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
@@ -2060,9 +2194,108 @@
             "even",
             "first"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "field": {
+          "type": "enum",
+          "values": [
+            "page",
+            "numpages",
+            "date",
+            "author",
+            "title",
+            "time",
+            "filename"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2078,11 +2311,11 @@
       "element": "footnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2098,8 +2331,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "number": {
@@ -2110,25 +2343,25 @@
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2166,37 +2399,65 @@
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.cs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "italic.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "size.cs": {
           "type": "font-size",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
           "set": true,
           "get": false
         }
@@ -2214,11 +2475,11 @@
       "element": "endnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2234,8 +2495,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "number": {
@@ -2246,25 +2507,25 @@
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2302,37 +2563,65 @@
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.cs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "italic.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "size.cs": {
           "type": "font-size",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
           "set": true,
           "get": false
         }
@@ -2481,11 +2770,11 @@
       "element": "style",
       "parent": "styles",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2495,14 +2784,14 @@
       "properties": {
         "id": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
@@ -2513,7 +2802,7 @@
             "table",
             "numbering"
           ],
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -2525,20 +2814,20 @@
         },
         "basedOn": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "next": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "linked": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "autoRedefine": {
@@ -2591,62 +2880,80 @@
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font.ea": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font.cs": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "size.cs": {
           "type": "font-size",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "bold.cs": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "italic.cs": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "underline": {
@@ -2671,38 +2978,38 @@
             "wavyHeavy",
             "wavyDouble"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "dstrike": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "caps": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "smallCaps": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "vanish": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "highlight": {
@@ -2744,8 +3051,26 @@
         },
         "charSpacing": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "align": {
@@ -2762,62 +3087,73 @@
             "lowKashida",
             "thaiDistribute"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "firstLineIndent": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "leftIndent": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "rightIndent": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "outlineLvl": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "keepNext": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "keepLines": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "pageBreakBefore": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineRule": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "basedOn.path": {
@@ -2828,74 +3164,74 @@
         },
         "widowControl": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "contextualSpacing": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBeforeAuto": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceAfterAuto": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "suppressLineNumbers": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "suppressAutoHyphens": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "kinsoku": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "wordWrap": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "overflowPunct": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "topLinePunct": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "autoSpaceDE": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "autoSpaceDN": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -2960,8 +3296,8 @@
       "element": "abstractNum",
       "parent": "numbering",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -2985,15 +3321,795 @@
             "multilevel",
             "singleLevel"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3009,8 +4125,8 @@
       "element": "num",
       "parent": "numbering",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3023,63 +4139,866 @@
       "properties": {
         "abstractNumId": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "startOverride.0": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.1": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.2": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.3": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.4": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.5": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.6": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.7": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.8": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "continue": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "hybridMultilevel",
+            "multilevel",
+            "singleLevel"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.hanging": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.size": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.color": {
+          "type": "color",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3098,8 +5017,8 @@
         "lvl"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3112,20 +5031,20 @@
       "properties": {
         "start": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "format": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "lvlText": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "justification": {
@@ -3135,8 +5054,8 @@
             "center",
             "right"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "suff": {
@@ -3146,62 +5065,62 @@
             "space",
             "nothing"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "lvlRestart": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "isLgl": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hanging": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3256,31 +5175,31 @@
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -3306,7 +5225,7 @@
             "wavyHeavy",
             "wavyDouble"
           ],
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -3318,7 +5237,7 @@
         },
         "rStyle": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -3383,11 +5302,11 @@
       "element": "field",
       "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3397,19 +5316,19 @@
       "properties": {
         "fieldType": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "instruction": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "fldLock": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -3418,6 +5337,77 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "id": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "format": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "hyperlink": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "expression": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "trueText": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "falseText": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3436,11 +5426,11 @@
         "tableofcontents"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3450,21 +5440,27 @@
       "properties": {
         "levels": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hyperlinks": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "pageNumbers": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -4010,6 +6006,60 @@
           "add": true,
           "set": true,
           "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "doc",
+      "element": "break",
+      "parent": "paragraph",
+      "elementAliases": [
+        "br",
+        "pagebreak"
+      ],
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/break[M]"
+        ]
+      },
+      "properties": {
+        "breakType": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
