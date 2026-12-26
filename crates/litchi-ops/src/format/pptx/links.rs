@@ -224,7 +224,7 @@ pub(super) fn children(file: &Pptx, parent: &Item) -> Result<Vec<Item>> {
 }
 
 /// Parse OfficeCLI's `link` input; `None` removes.
-fn parse_link(value: &str, slides: usize) -> Result<Option<Target>> {
+pub(super) fn parse_link(value: &str, slides: usize) -> Result<Option<Target>> {
     let value = value.trim();
     if value.is_empty() || value.eq_ignore_ascii_case("none") {
         return Ok(None);

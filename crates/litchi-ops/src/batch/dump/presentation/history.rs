@@ -41,7 +41,18 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         for item in items {
             let growth = growth(item);
             size = size.saturating_add(growth);
-            table |= item.kind.as_deref() == Some("table");
+            table |= matches!(item.kind.as_deref(), Some("table" | "picture"));
+            if item.kind.as_deref() == Some("picture") {
+                // Media parts enter history once and do not grow the slide.
+                if let Some(src) = item
+                    .props
+                    .as_ref()
+                    .and_then(|p| p.get(crate::Key::wire("src")))
+                    .and_then(|v| v.as_text())
+                {
+                    bytes = bytes.saturating_add(src.len() + 1024);
+                }
+            }
             let add = item.kind.as_deref() == Some("shape");
             // Consecutive shapes and disjoint cell assignments share a
             // commit. Merges and paragraph edits change the addressed tree.
@@ -83,6 +94,10 @@ fn growth(item: &BatchItem<'_>) -> usize {
     let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
     let mut bytes = if item.kind.is_some() { 180 } else { 0 };
     for (key, value) in props {
+        if key.as_str() == "src" {
+            bytes += 600;
+            continue;
+        }
         let text = value.as_text().unwrap_or_default();
         bytes += 33 + text.len();
         let data = key.as_str() == "data";

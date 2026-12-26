@@ -73,6 +73,7 @@ mod node;
 mod order;
 mod owner;
 mod picture;
+pub(crate) use picture::Pictures;
 mod properties;
 mod publish;
 mod remove;

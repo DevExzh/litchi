@@ -21,6 +21,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let mut slides = 0_usize;
     let mut skipped = [false; ElementKind::ALL.len()];
     #[cfg(feature = "pptx")]
+    let mut slide_numbers = Vec::new();
+    #[cfg(feature = "pptx")]
+    let mut pictures = crate::format::pptx::Pictures::default();
+    #[cfg(feature = "pptx")]
+    let mut have_pictures = false;
+    #[cfg(feature = "pptx")]
     let mut tables = false;
     #[cfg(feature = "pptx")]
     let mut lost_table = false;
@@ -35,6 +41,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             continue;
         }
         slides += 1;
+        #[cfg(feature = "pptx")]
+        slide_numbers.push(slides);
         let layout = child
             .view()
             .format()?
@@ -52,6 +60,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 ) else {
                     out.skip(&child);
                     slides -= 1;
+                    #[cfg(feature = "pptx")]
+                    if let Some(index) = slide_numbers.last_mut() {
+                        *index = 0;
+                    }
                     continue;
                 };
                 let slide = added.file.get(&added.path)?;
@@ -263,7 +275,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 },
                 ElementKind::Shape => added.push(shape),
                 #[cfg(feature = "pptx")]
-                ElementKind::Table if shape.as_pptx().is_some() => added.push(shape),
+                ElementKind::Picture | ElementKind::Table if shape.as_pptx().is_some() => {
+                    added.push(shape)
+                },
                 kind => {
                     if !std::mem::replace(&mut skipped[kind as usize], true) {
                         out.skip(&shape);
@@ -288,8 +302,34 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
         }
         #[cfg(feature = "pptx")]
+        let mut picture_count = 0;
+        #[cfg(feature = "pptx")]
         let mut table_count = 0;
         for shape in added {
+            #[cfg(feature = "pptx")]
+            if shape.kind() == ElementKind::Picture {
+                let address = format!("{path}/picture[{}]", picture_count + 1);
+                let picture = shape.as_pptx();
+                let props = out.props(
+                    &shape,
+                    ElementKind::Picture,
+                    Command::Add,
+                    &["zorder", "cropLeft", "cropTop", "cropRight", "cropBottom"],
+                );
+                if let Ok(mut props) = props
+                    && let Some(source) =
+                        picture.and_then(|node| node.picture_source(&mut pictures, &address))
+                {
+                    pictures.frame(address, &mut props);
+                    props.push(crate::Key::wire("src"), source);
+                    out.add(&path, ElementKind::Picture, props);
+                    picture_count += 1;
+                    have_pictures = true;
+                } else if !std::mem::replace(&mut skipped[ElementKind::Picture as usize], true) {
+                    out.skip(&shape);
+                }
+                continue;
+            }
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
                 tables = true;
@@ -400,19 +440,41 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
     }
     #[cfg(feature = "pptx")]
-    if tables {
+    if have_pictures {
+        pictures.jumps(&slide_numbers, &mut |path, props| out.set(path, props));
+        if pictures.omitted {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "dump omitted picture descriptions, names or links that cannot be replayed",
+                )
+                .with_property_wire("picture"),
+            );
+        }
+    }
+    #[cfg(feature = "pptx")]
+    if tables || have_pictures {
         if out.items.len() + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes)
         {
-            lost_table = true;
+            lost_table |= tables;
+            if have_pictures {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "dump omitted pictures to fit the batch limits",
+                    )
+                    .with_property_wire("picture"),
+                );
+            }
             out.items.retain(|item| {
-                item.kind.as_deref() != Some("table")
+                !matches!(item.kind.as_deref(), Some("table" | "picture"))
                     && !item
                         .path
                         .as_ref()
                         .or(item.parent.as_ref())
-                        .is_some_and(|p| p.contains("/table["))
+                        .is_some_and(|p| p.contains("/table[") || p.contains("/picture["))
             });
             let mut slides = sizes.iter_mut();
             for (i, item) in out.items.iter().enumerate() {

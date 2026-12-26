@@ -133,14 +133,26 @@ impl Pptx {
             error(Code::MissingProperty, "pictures require a src").with_property_wire("src")
         })?;
         let balance = request.limits(super::write::request::Owner::Payload, limits);
-        let data = read_source(&src, balance.max_staged_bytes())?;
-        let (content_type, extension) = classify(&data).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-            )
-            .with_property_wire("src")
-        })?;
+        let shared = src
+            .strip_prefix("cid:")
+            .filter(|path| path.starts_with("/slide["));
+        let resource = if shared.is_none() {
+            let data = read_source(&src, balance.max_staged_bytes())?;
+            let (content_type, extension) = classify(&data).ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
+                )
+                .with_property_wire("src")
+            })?;
+            Some(litchi_pptx::media_parts::Resource::new(
+                format!("/ppt/media/image1.{extension}"),
+                content_type,
+                data,
+            ))
+        } else {
+            None
+        };
         let bounds = (
             geometry[0].unwrap_or(0),
             geometry[1].unwrap_or(0),
@@ -156,11 +168,6 @@ impl Pptx {
             .filter(|shape| steps::tree_kind(shape) == Some(Kind::Picture))
             .count();
         let name = name.unwrap_or_else(|| format!("Picture {}", ordinal + 1));
-        let resource = litchi_pptx::media_parts::Resource::new(
-            format!("/ppt/media/image1.{extension}"),
-            content_type,
-            data,
-        );
         let source = self.editable_owner()?;
         let base = match &source {
             Editable::Eager(package) => Arc::clone(package),
@@ -172,7 +179,25 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let id = edit.add_picture(slide, &name, &resource, bounds)?;
+        let id = if let Some(resource) = resource {
+            edit.add_picture(slide, &name, &resource, bounds)?
+        } else {
+            use crate::path::IntoPath;
+            let image = shared
+                .and_then(|path| {
+                    let node =
+                        crate::path::resolve::get(&Nav::new(self), &path.into_path().ok()?).ok()?;
+                    node.picture_part()
+                })
+                .ok_or_else(|| {
+                    error(
+                        Code::InvalidValue,
+                        "a picture reference must name an existing embedded picture",
+                    )
+                    .with_property_wire("src")
+                })?;
+            edit.add_picture_from_part(slide, &name, &image, bounds)?
+        };
         let (position, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Picture)?;
         set_drawing(&mut edit, slide, position.get(), drawing, &effects.value)
@@ -383,4 +408,135 @@ fn set_drawing(
         )],
     )
     .map_err(super::write::shape_error)
+}
+
+impl super::Node<'_> {
+    fn picture_part(&self) -> Option<litchi_opc::PackURI> {
+        use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        if tree.kind != Kind::Picture {
+            return None;
+        }
+        let payload = litchi_pptx::shape::raw::payload(tree.handle.view()).ok()??;
+        let id = payload.relationship_id().ok()?;
+        let rel = self.file().slide_relationships(self.slide()?)?.get(&id)?;
+        if rel.is_external() || !matches!(rel.reltype(), IMAGE | STRICT_IMAGE) {
+            return None;
+        }
+        rel.target_partname().ok()
+    }
+
+    pub(crate) fn picture_source(&self, pictures: &mut Pictures, path: &str) -> Option<String> {
+        use std::collections::hash_map::Entry;
+        let part = self.picture_part()?;
+        let slot = match pictures.parts.entry(part.clone()) {
+            Entry::Occupied(entry) => return entry.get().clone(),
+            Entry::Vacant(entry) => entry.insert(None),
+        };
+        let data;
+        let bytes = match &self.file().0.owner {
+            super::PptxOwner::Eager(package) => {
+                let part = package.opc().ok()?.get_part(&part).ok()?;
+                if part.payload_len().ok()? > MAX_IMAGE_BYTES {
+                    return None;
+                }
+                part.ensure_payload().ok()?;
+                part.blob()
+            },
+            super::PptxOwner::Source(presentation) => {
+                let part = presentation.source_backed_package().part(&part).ok()?;
+                if part.declared_uncompressed_size().ok()? > MAX_IMAGE_BYTES as u64 {
+                    return None;
+                }
+                data = part.data().ok()?;
+                data.as_bytes()
+            },
+        };
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use sha2::{Digest, Sha256};
+        let (mime, _) = classify(bytes)?;
+        let hash: [u8; 32] = Sha256::digest(bytes).into();
+        let src = if let Some(shared) = pictures.sources.get(&hash) {
+            *slot = Some(shared.clone());
+            shared.clone()
+        } else {
+            if bytes.len() + pictures.bytes > MAX_IMAGE_BYTES {
+                return None;
+            }
+            pictures.bytes += bytes.len();
+            let mut src = format!("data:{mime};base64,");
+            STANDARD.encode_string(bytes, &mut src);
+            let reference = format!("cid:{path}");
+            pictures.sources.insert(hash, reference.clone());
+            *slot = Some(reference);
+            src
+        };
+        Some(src)
+    }
+}
+
+// Leave room for frame properties when base64 expands the bytes by a third.
+const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024 - 8192;
+
+/// Resolve each part once, even when several slides share it. Different
+/// parts containing the same bytes also share one picture on replay.
+#[derive(Default)]
+pub(crate) struct Pictures {
+    parts: std::collections::HashMap<litchi_opc::PackURI, Option<String>>,
+    sources: std::collections::HashMap<[u8; 32], String>,
+    bytes: usize,
+    jumps: Vec<(String, usize, crate::Props<'static>)>,
+    pub(crate) omitted: bool,
+}
+
+impl Pictures {
+    // Internal jumps may point forward. Set those only once all slides exist.
+    pub(crate) fn frame(&mut self, path: String, props: &mut crate::Props<'static>) {
+        use crate::Key;
+        let link = props.get(Key::wire("link")).and_then(|v| v.as_text());
+        let mut keep = true;
+        if let Some(link) = link {
+            match super::links::parse_link(link, usize::MAX) {
+                Ok(Some(litchi_pptx::hyperlinks::Target::Slide(position))) => {
+                    let mut jump = crate::Props::new();
+                    if let Some(tip) = props.get(Key::wire("tooltip")) {
+                        jump.push(Key::wire("tooltip"), tip.clone());
+                    }
+                    self.jumps.push((path, position.get(), jump));
+                    keep = false;
+                },
+                Ok(Some(_)) => {},
+                _ => {
+                    self.omitted = true;
+                    keep = false;
+                },
+            }
+        }
+        props.retain(&mut |key, value| {
+            if matches!(key, "link" | "tooltip") {
+                return keep;
+            }
+            let too_long =
+                matches!(key, "alt" | "name") && value.as_text().is_some_and(|v| v.len() > 65536);
+            self.omitted |= too_long;
+            !too_long
+        });
+    }
+
+    pub(crate) fn jumps(
+        &mut self,
+        slides: &[usize],
+        emit: &mut dyn FnMut(&str, crate::Props<'static>),
+    ) {
+        for (path, target, mut props) in self.jumps.drain(..) {
+            if let Some(&index) = slides.get(target).filter(|v| **v != 0) {
+                props.push(crate::Key::wire("link"), format!("slide[{index}]"));
+                emit(&path, props);
+            } else {
+                self.omitted = true;
+            }
+        }
+    }
 }

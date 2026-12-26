@@ -236,3 +236,61 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
         }
     }
 }
+
+#[test]
+fn dump_shares_picture_data_across_slides_and_restores_each_frame() {
+    use litchi_ops::{BatchMode, Key};
+    let second = "/slide[2]/picture[1]";
+    for eager in [false, true] {
+        let source = with_picture(eager)
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+            )
+            .unwrap()
+            .file
+            .add(
+                "/slide[2]",
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), png(b"first"))
+                    .prop(Key::wire("alt"), "second image")
+                    .prop(Key::wire("x"), "2in")
+                    .prop(Key::wire("crop"), "5,10,15,20")
+                    .prop(Key::wire("opacity"), "0.8")
+                    .prop(Key::wire("brightness"), "25")
+                    .prop(Key::wire("link"), "https://example.org")
+                    .prop(Key::wire("tooltip"), "click"),
+            )
+            .unwrap()
+            .file;
+        let source = source
+            .set(
+                PICTURE,
+                props! {Key::wire("link")=>"slide[2]",Key::wire("tooltip")=>"go"},
+            )
+            .unwrap();
+        let source = reopen(&source, eager);
+        let dump = source.dump().unwrap();
+        let json = serde_json::to_string(&dump).unwrap();
+        assert_eq!(json.matches("base64,").count(), 1);
+        let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+        let output = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+        let restored = reopen(output.file(), eager);
+        assert_eq!(media(&restored), vec![media(&source)[0].clone()]);
+        for (path, keys) in [
+            (PICTURE, "alt name link tooltip"),
+            (
+                second,
+                "alt x y width height crop opacity brightness link tooltip",
+            ),
+        ] {
+            for key in keys.split_whitespace() {
+                assert_eq!(
+                    prop(&restored, path, key),
+                    Some(prop(&source, path, key).unwrap()),
+                    "{path} {key}"
+                );
+            }
+        }
+    }
+}
