@@ -1,7 +1,7 @@
 //! Workbook-wide flags, theme values and defined-name comments.
 
 use super::{Edit, Error, Result, record_with_limits};
-use crate::raw::{Records, kind};
+use crate::raw::{Limits, Records, kind};
 use crate::workbook::Flags;
 use litchi_drawingml::theme::direct;
 
@@ -102,7 +102,13 @@ impl Edit {
             return Ok(());
         };
         let before = direct::read(xml).fonts;
+        let book = self.staged.opc().main_document_part()?;
+        let main = book.partname().clone();
+        let own = own_theme(book.blob(), self.staged.raw_limits())?;
         self.staged.replace_blob(&uri, updated)?;
+        if let Some(own) = own {
+            self.staged.replace_blob(&main, own)?;
+        }
         if fonts.iter().any(Option::is_some)
             && let Some(uri) = crate::conditional_formatting::edit::styles_part(self.staged.opc())?
         {
@@ -111,30 +117,57 @@ impl Edit {
             let updated = crate::cell_values::rename_theme_fonts(styles, &before, fonts, limits)?;
             self.staged.replace_blob(&uri, updated)?;
         }
-        self.use_own_theme()
-    }
-
-    /// Clear the version of the default theme in `BrtWbProp` ([MS-XLSB]
-    /// 2.4.868). Excel shows its built-in theme of that version instead of
-    /// the theme part, and writes it back when it saves the workbook.
-    fn use_own_theme(&mut self) -> Result<()> {
-        let book = self.staged.opc().main_document_part()?;
-        let uri = book.partname().clone();
-        let mut records = Records::new(book.blob(), self.staged.raw_limits());
-        while let Some(record) = records.step() {
-            let record = record?;
-            if record.kind() != kind::WORKBOOK_PROP {
-                continue;
-            }
-            let start = records.offset() - record.payload().len() + 4;
-            let mut updated = book.blob().to_vec();
-            updated
-                .get_mut(start..start + 4)
-                .ok_or(Error::InvalidFormat("truncated workbook flags"))?
-                .fill(0);
-            self.staged.replace_blob(&uri, updated)?;
-            break;
-        }
         Ok(())
+    }
+}
+
+/// The workbook stream with a cleared version of the default theme in
+/// `BrtWbProp` ([MS-XLSB] 2.4.868); `None` without that record. Excel shows
+/// its built-in theme of that version instead of the theme part, and writes
+/// it back when it saves the workbook.
+fn own_theme(book: &[u8], limits: Limits) -> Result<Option<Vec<u8>>> {
+    let mut records = Records::new(book, limits);
+    while let Some(record) = records.step() {
+        let record = record?;
+        if record.kind() != kind::WORKBOOK_PROP {
+            continue;
+        }
+        // The next record follows a payload that is too short.
+        if record.payload().len() < 8 {
+            return Err(Error::InvalidFormat("truncated workbook flags"));
+        }
+        let start = records.offset() - record.payload().len() + 4;
+        let mut updated = book.to_vec();
+        updated[start..start + 4].fill(0);
+        return Ok(Some(updated));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_theme_version_is_cleared_only_inside_its_record() {
+        let limits = Limits::DEFAULT;
+        for length in 0..=12 {
+            let mut book =
+                record_with_limits(kind::WORKBOOK_PROP, &vec![7; length], limits).unwrap();
+            let start = book.len() - length;
+            book.extend(record_with_limits(kind::NAME, &[9; 16], limits).unwrap());
+            let updated = own_theme(&book, limits);
+            if length < 8 {
+                assert!(
+                    matches!(updated, Err(Error::InvalidFormat(_))),
+                    "{length} bytes"
+                );
+            } else {
+                book[start + 4..start + 8].fill(0);
+                assert_eq!(updated.unwrap(), Some(book), "{length} bytes");
+            }
+        }
+        let other = record_with_limits(kind::NAME, &[9; 16], limits).unwrap();
+        assert_eq!(own_theme(&other, limits).unwrap(), None);
     }
 }

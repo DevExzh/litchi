@@ -213,39 +213,72 @@ pub(super) fn own_theme(xml: &[u8]) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     let mut reader = NsReader::from_reader(xml);
-    let origin = ReaderOrigin::of(xml);
     let mut depth = 0usize;
+    // The depth of the outermost open `AlternateContent`.
+    let mut branch = None;
+    let mut hidden = false;
     loop {
-        let at = origin
-            .offset(reader.buffer_position())
-            .ok_or_else(ambiguous)?;
         let (binding, event) = reader.read_resolved_event().map_err(|_| ambiguous())?;
-        let main = main_namespace(bound(binding)).is_some();
+        let namespace = bound(binding);
         match &event {
             Event::Start(tag) | Event::Empty(tag)
-                if depth == 1 && main && tag.local_name().as_ref() == b"workbookPr" =>
+                if tag.local_name().as_ref() == b"workbookPr"
+                    && main_namespace(namespace).is_some() =>
             {
-                let span = attribute(xml, at, tag, KEY)?;
-                if span.is_empty() {
-                    return Ok(None);
+                let version = version_attribute(xml, tag, KEY)?;
+                if depth == 1 {
+                    return version
+                        .map(|span| super::splice(xml, vec![(span, String::new())]))
+                        .transpose();
                 }
-                // Up to the closing quote, with the space before the name.
-                let name =
-                    memchr::memmem::rfind(&xml[at..span.start], KEY).ok_or_else(ambiguous)?;
-                let start = at + xml[at..at + name].trim_ascii_end().len();
-                let whole = start..span.end + 1;
-                return super::splice(xml, vec![(whole, String::new())]).map(Some);
+                hidden |= branch.is_some() && version.is_some();
             },
-            // The attribute stands in a place that Excel may or may not read.
-            Event::Eof => return Err(ambiguous()),
+            Event::Start(tag)
+                if branch.is_none()
+                    && namespace == MC
+                    && tag.local_name().as_ref() == b"AlternateContent" =>
+            {
+                branch = Some(depth);
+            },
+            Event::Eof if hidden => {
+                return Err(unsupported(
+                    "the workbook states `defaultThemeVersion` in a compatibility branch, so Excel may ignore a changed theme; save the workbook in Excel first",
+                ));
+            },
+            Event::Eof => return Ok(None),
             _ => {},
         }
         match event {
             Event::Start(_) => depth += 1,
-            Event::End(_) => depth = depth.checked_sub(1).ok_or_else(ambiguous)?,
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or_else(ambiguous)?;
+                if branch == Some(depth) {
+                    branch = None;
+                }
+            },
             _ => {},
         }
     }
+}
+
+/// The unqualified attribute `key` up to its closing quote, with the space
+/// before its name. The value may be empty.
+fn version_attribute(xml: &[u8], tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<Range<usize>>> {
+    let offset = |bytes: &[u8]| (bytes.as_ptr() as usize).checked_sub(xml.as_ptr() as usize);
+    for attr in tag.checked_attributes() {
+        let attr = attr.map_err(|_| ambiguous())?;
+        if attr.key.as_ref() != key {
+            continue;
+        }
+        let name = offset(attr.key.as_ref()).ok_or_else(ambiguous)?;
+        let end = offset(&attr.value).ok_or_else(ambiguous)? + attr.value.len();
+        let before = xml.get(..name).ok_or_else(ambiguous)?;
+        if !matches!(xml.get(end), Some(b'"' | b'\'')) {
+            return Err(ambiguous());
+        }
+        return Ok(Some(before.trim_ascii_end().len()..end + 1));
+    }
+    Ok(None)
 }
 
 // CT_Workbook sequence. Require one physical slot per kind. Even an insertion
@@ -620,6 +653,19 @@ mod tests {
                 "<x:workbookPr date1904=\"1\"\n defaultThemeVersion = \"202300\" codeName=\"A\"></x:workbookPr>",
                 Some("<x:workbookPr date1904=\"1\" codeName=\"A\"></x:workbookPr>"),
             ),
+            (
+                "<x:workbookPr defaultThemeVersion=\"\" codeName='A'/>",
+                Some("<x:workbookPr codeName='A'/>"),
+            ),
+            (
+                "<x:workbookPr xmlns:q='urn:q' q:defaultThemeVersion='1'/>",
+                None,
+            ),
+            (
+                "<x:workbookPr xmlns:q='urn:q' q:defaultThemeVersion='1' defaultThemeVersion='2'/>",
+                Some("<x:workbookPr xmlns:q='urn:q' q:defaultThemeVersion='1'/>"),
+            ),
+            ("<!-- defaultThemeVersion='1' -->", None),
             ("<x:workbookPr codeName='defaultThemeVersion'/>", None),
             ("<x:workbookPr/>", None),
         ] {
