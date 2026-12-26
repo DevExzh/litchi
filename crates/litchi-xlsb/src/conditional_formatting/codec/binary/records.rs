@@ -947,9 +947,27 @@ impl Rule {
         payload.extend_from_slice(&metadata.unused.to_le_bytes());
         payload.extend_from_slice(&metadata.guid);
         payload.extend_from_slice(&u32::from(metadata.guid_present).to_le_bytes());
-        write_nullable_string(&mut payload, self.text.as_deref(), limits)?;
+        // Excel leaves out the unused text of a data bar's extension.
+        if metadata.priority != -1 {
+            write_nullable_string(&mut payload, self.text.as_deref(), limits)?;
+        }
         admit_payload(payload.len(), limits)?;
         Ok(payload)
+    }
+
+    /// Whether `payload` is the `BrtBeginCFRule14` that `guid` links to a
+    /// classic rule.
+    pub(crate) fn is_extension14(
+        payload: &[u8],
+        guid: &[u8; 16],
+        limits: crate::raw::Limits,
+    ) -> bool {
+        // The identifier and its flag follow 46 bytes of fixed fields.
+        const IDENTIFIER: usize = 46;
+        parse_formula_header(payload, "BrtBeginCFRule14", 2, limits)
+            .ok()
+            .and_then(|(_, header)| payload.get(header + IDENTIFIER..)?.split_first_chunk())
+            .is_some_and(|(id, flag): (&[u8; 16], _)| id == guid && flag.starts_with(&[1, 0, 0, 0]))
     }
 }
 

@@ -33,6 +33,7 @@ fuzz/fuzz_targets/numbers_table_model.rs fuzz
 fuzz/fuzz_targets/numbers_table_sort_order_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_title_codec.rs fuzz
 fuzz/fuzz_targets/numbers_tile_storage.rs fuzz
+fuzz/fuzz_targets/package_metadata_media_codec.rs fuzz
 fuzz/fuzz_targets/pages_body_footnote_codec.rs fuzz
 fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
 fuzz/fuzz_targets/pages_footnote_codec.rs fuzz
@@ -45,6 +46,7 @@ fuzz/fuzz_targets/table_appearance.rs fuzz
 fuzz/fuzz_targets/table_dimension.rs fuzz
 fuzz/fuzz_targets/table_info_codec.rs fuzz
 fuzz/fuzz_targets/table_model_discovery_codec.rs fuzz
+src/archive.rs lazy+bounded buffa_archive_header_generated
 src/chart/arrangement.rs wire
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
 src/chart/arrangement/rewrite.rs wire
@@ -226,6 +228,53 @@ src/numbers/mod.rs structural
 src/numbers/names.rs lazy buffa_numbers_names_generated
 src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
 src/numbers/sheet_order/tests.rs test
+src/package/media.rs raw
+src/package/media/batch.rs raw
+src/package/media/content_replacement_tests.rs test
+src/package/media/encoding.rs raw
+src/package/media/execution.rs raw
+src/package/media/identities.rs raw
+src/package/media/limits.rs wire
+src/package/media/lookup.rs raw
+src/package/media/metadata_map.rs lazy buffa_package_metadata_media_generated
+src/package/media/records.rs lazy buffa_package_metadata_media_generated
+src/package/media/rewrite.rs raw
+src/package/media/scan.rs raw
+src/package/media/snapshots.rs raw
+src/package/media/tests.rs test
+src/package/media/validation.rs raw
+src/package/media/wire.rs raw
+src/package/metadata.rs raw
+src/package/metadata/addition_tokens.rs lazy buffa_package_metadata_generated
+src/package/metadata/additions.rs lazy buffa_package_metadata_generated
+src/package/metadata/batches.rs raw
+src/package/metadata/combined_additions.rs lazy buffa_package_metadata_generated
+src/package/metadata/combined_validation.rs raw
+src/package/metadata/component_removal.rs lazy buffa_package_metadata_generated
+src/package/metadata/component_removal/tests.rs test
+src/package/metadata/execution.rs raw
+src/package/metadata/inspection.rs lazy buffa_package_metadata_generated
+src/package/metadata/limits.rs wire
+src/package/metadata/prepare_tokens.rs raw
+src/package/metadata/prepared.rs raw
+src/package/metadata/references.rs lazy buffa_package_metadata_generated
+src/package/metadata/removal_rewrite.rs raw
+src/package/metadata/removal_scan.rs lazy buffa_package_metadata_generated
+src/package/metadata/removal_tokens.rs raw
+src/package/metadata/removals.rs raw
+src/package/metadata/save_tokens.rs lazy buffa_package_metadata_generated
+src/package/metadata/tests.rs test
+src/package/metadata/tests/addition_tokens_tests.rs test
+src/package/metadata/tests/additions_tests.rs test
+src/package/metadata/tests/combined_tests.rs test
+src/package/metadata/tests/data_map_tests.rs test
+src/package/metadata/tests/inspection_tests.rs test
+src/package/metadata/tests/removal_tokens_tests.rs test
+src/package/metadata/tests/removals_tests.rs test
+src/package/metadata/tests/save_tokens_tests.rs test
+src/package/metadata/tests/watermark_tests.rs test
+src/package/metadata/wire.rs raw
+src/package/mod.rs structural
 src/pages/body.rs wire
 src/pages/body/read.rs lazy buffa_pages_body_generated
 src/pages/body/tests.rs test
@@ -454,13 +503,18 @@ src/theme/presets/wire.rs raw
 tests/keynote_table_physical_sort_codec.rs test
 tests/numbers_table_cell_fraction_format_codec.rs test
 tests/numbers_table_physical_sort_codec.rs test
+tests/package_metadata_media_codec.rs test
+tests/package_metadata_media_codec/inspection.rs test
+tests/package_metadata_media_codec/rewrite.rs test
 tests/pages_hidden_state_limits.rs test
 tests/source_rules.rs test
+tests/source_rules/archive.rs test
 tests/source_rules/cells.rs test
 tests/source_rules/chart.rs test
 tests/source_rules/hidden_state.rs test
 tests/source_rules/keynote.rs test
 tests/source_rules/numbers.rs test
+tests/source_rules/package.rs test
 tests/source_rules/pages.rs test
 tests/source_rules/projections.rs test
 tests/source_rules/table.rs test
