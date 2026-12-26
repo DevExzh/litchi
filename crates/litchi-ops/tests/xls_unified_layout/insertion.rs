@@ -158,3 +158,23 @@ fn blanks_keep_the_sheet_default_height() {
         assert_eq!(property(&added.file, row, "customHeight"), None);
     }
 }
+
+#[test]
+fn append_ignores_the_default_column_sentinel() {
+    let file = open_owner(
+        include_bytes!(
+            "../../../../test-data/libreoffice-core/chart2/qa/extras/data/xls/chart.xls"
+        ),
+        true,
+    );
+    let column = || NewNode::wire("column").prop(Key::wire("width"), 20);
+    let appended = file.add("/sheet[1]", column()).unwrap();
+    assert_eq!(appended.path.to_string(), "/sheet[1]/col[D]");
+    let explicit = file
+        .add(
+            "/sheet[1]",
+            column().at(Placement::Position(litchi_core::Position::new(3))),
+        )
+        .unwrap();
+    assert!(appended.file.to_bytes().unwrap() == explicit.file.to_bytes().unwrap());
+}

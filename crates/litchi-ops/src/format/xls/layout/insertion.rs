@@ -96,6 +96,7 @@ pub(super) fn tail(parent: &Item<'_>, axis: Axis) -> Result<usize> {
         Axis::Column => ws
             .column_layouts()
             .iter()
+            .filter(|c| !c.includes_default_column_formatting())
             .map(|c| usize::from(c.last_column()) + 1)
             .max()
             .unwrap_or(0)
