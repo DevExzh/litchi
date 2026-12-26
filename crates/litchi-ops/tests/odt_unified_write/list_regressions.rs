@@ -670,3 +670,15 @@ fn switching_a_single_level_paragraph_detaches_its_counter() {
     assert!(!xml.contains("text:continue-list="));
     assert_eq!(prop(&edited, "/body/p[2]", "numId").as_deref(), Some("1"));
 }
+
+#[test]
+fn public_master_ids_do_not_move_with_body_only_bindings() {
+    let src = with_master_lists();
+    let result = src.add("/numbering", NewNode::wire("abstractNum")).unwrap();
+    for path in ["/numbering/num[2]", "/numbering/num[3]"] {
+        assert_eq!(
+            prop(&result.file, path, "abstractNumId"),
+            prop(&src, path, "abstractNumId")
+        );
+    }
+}

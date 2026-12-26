@@ -478,7 +478,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
         (Kind::AbstractNum, Part::List(list)) => {
             let style = view.definitions().nth(list as usize)?;
             match index {
-                0 => Some(int(style.index())),
+                0 => Some(int(list as usize)),
                 1 => Some(Value::Token(if style.levels().len() > 1 {
                     "multilevel"
                 } else {
@@ -490,7 +490,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             }
         },
         (Kind::Num, Part::List(list)) => match index {
-            0 | 1 => Some(int(view.definitions().nth(list as usize)?.index())),
+            0 | 1 => Some(int(list as usize)),
             _ => None,
         },
         (Kind::Level, Part::Level(list, level)) => {
