@@ -462,3 +462,13 @@ fn comment_dump_preserves_a_full_link_and_warns_for_an_inner_endpoint() {
         );
     }
 }
+
+#[test]
+fn heading_omissions_name_comments_and_breaks() {
+    let file = super::regressions::document(
+        r#"<style:style style:name="WithBreak" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style>"#,
+        r#"<text:h text:style-name="WithBreak" text:outline-level="1">Title<office:annotation><text:p>note</text:p></office:annotation></text:h>"#,
+    );
+    let dump = file.dump().unwrap();
+    assert!(warned(&dump, "comment") && warned(&dump, "break"));
+}

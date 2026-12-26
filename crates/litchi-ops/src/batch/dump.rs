@@ -529,6 +529,13 @@ impl Out {
     // Many callers share one copy.
     #[inline(never)]
     fn skip(&mut self, node: &Node<'_>) {
+        #[cfg(feature = "odt")]
+        if self.format == FileFormat::Odt
+            && node.kind() == ElementKind::Heading
+            && odt::marks::heading(self, node)
+        {
+            return;
+        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(

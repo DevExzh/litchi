@@ -552,7 +552,9 @@ a comment under `/body/p[1]` with `runStart=1`, `endParagraph=2` and
 `runEnd=3` covers the rest of the first paragraph after its first run and
 the first three runs of the second. Removing the comment removes both
 markers and keeps the text they enclose. A dump keeps one unformatted
-paragraph per comment and warns about ranges it cannot reproduce.
+paragraph per comment. When a range cannot be represented exactly, replay
+keeps a point comment and the dump warns. Dumps omit headings, including
+their comments and breaks, with a warning.
 
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.

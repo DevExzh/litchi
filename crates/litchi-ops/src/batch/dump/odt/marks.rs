@@ -338,3 +338,27 @@ fn comment(
     out.marks.comments.push((path.to_owned(), props));
     Ok(())
 }
+
+/// Name the inline content lost with a heading, once per dump.
+pub(in crate::batch::dump) fn heading(out: &mut Out, node: &Node<'_>) -> bool {
+    let Some(leaf) = node.as_odt().and_then(|n| n.leaf()) else {
+        return false;
+    };
+    if !leaf.xml().contains(":annotation")
+        && !leaf
+            .style_name()
+            .and_then(|name| leaf.formatting_style(&name))
+            .is_some_and(|s| {
+                let p = s.resolved_properties().0;
+                p.has_hard_break(false) || p.has_hard_break(true)
+            })
+    {
+        return false;
+    }
+    warn(
+        out,
+        4096,
+        "dump skipped ODT headings and their comments and breaks",
+    );
+    true
+}
