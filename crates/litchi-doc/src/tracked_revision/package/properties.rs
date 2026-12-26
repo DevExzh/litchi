@@ -474,6 +474,10 @@ impl RevisionEditor {
         slice(&self.table, offset, length, "DOP")
     }
 
+    pub(crate) fn dop_pointers(&self) -> Result<usize> {
+        Ok(usize::from(u16_at(&self.word, 152)?))
+    }
+
     pub(crate) fn document_wide_notes(&self) -> Result<bool> {
         Ok(crate::section::dop::document_notes(usize::from(u16_at(
             &self.word, 152,
