@@ -17,6 +17,36 @@ use quick_xml::{NsReader, events::Event, name::ResolveResult};
 use soapberry_zip::RegeneratedEntry;
 use std::collections::HashSet;
 
+impl OwnedPackage {
+    /// Find identical picture bytes or allocate an unused member name.
+    /// The flag is true when the picture is already in the package.
+    ///
+    /// # Errors
+    /// Returns an error if a candidate member cannot be read or the names are exhausted.
+    pub fn picture_path(
+        &self,
+        bytes: &[u8],
+        format: crate::media::authoring::Format,
+    ) -> Result<(String, bool)> {
+        use crate::media::authoring::allocate_picture_path;
+        let archive = self.package()?;
+        let manifest = archive.manifest();
+        for (path, entry) in &manifest.entries {
+            if path.starts_with("Pictures/")
+                && entry.media_type == format.media_type()
+                && archive.member_materialized_size(path)? == Some(bytes.len() as u64)
+                && archive.get_file(path)? == bytes
+            {
+                return Ok((path.clone(), true));
+            }
+        }
+        let path = allocate_picture_path(format.extension(), |path| {
+            archive.has_file(path) || manifest.entries.contains_key(path)
+        })?;
+        Ok((path, false))
+    }
+}
+
 /// Append raster images and their manifest entries to an ODF package.
 ///
 /// # Errors
