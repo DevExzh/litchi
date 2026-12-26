@@ -27,13 +27,22 @@ impl View {
         limits: &crate::transaction::SemanticLimits,
     ) -> Result<super::super::write::WriteCommit> {
         use super::super::{feature_write::native, write};
-        if index != 0
-            || self.report.settings.layout.is_none()
-            || self.report.table.location_ref.is_empty()
-        {
+        if index != 0 {
             return Err(Error::new(
                 crate::Code::UnsupportedCapability,
-                "pivot removal needs one complete report",
+                format!(
+                    "worksheet {:?} has more than one pivot. Remove the pivot in Excel",
+                    self.report.table.sheet_name
+                ),
+            ));
+        }
+        if self.report.settings.layout.is_none() || self.report.table.location_ref.is_empty() {
+            return Err(Error::new(
+                crate::Code::UnsupportedCapability,
+                format!(
+                    "cannot read all details of pivot {:?} on {:?}. Refresh it in Excel before removal",
+                    self.report.table.name, self.report.table.sheet_name
+                ),
             ));
         }
         let path = format!("/sheet[{}]/{}", sheet + 1, self.report.table.location_ref);
@@ -43,7 +52,14 @@ impl View {
                 .max_snapshot_bytes()
                 .saturating_sub(cells.snapshot_bytes),
         )?;
-        edit.remove_pivot_definition(sheet).map_err(native)?;
+        edit.remove_pivot_definition(sheet)
+            .map_err(|cause| match cause {
+                litchi_xls::sheet_features::edit::Error::Records(
+                    litchi_xls::Error::UnsupportedFeature(message),
+                ) => Error::new(crate::Code::UnsupportedCapability, message)
+                    .with_format(litchi_core::FileFormat::Xls),
+                other => native(other),
+            })?;
         cells.operations = 1;
         cells.with_features(edit, limits)
     }
