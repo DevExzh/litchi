@@ -500,3 +500,67 @@ fn missing_invalid_records_are_reported_on_a_strict_package_open() {
     package.write_to(&mut saved).unwrap();
     assert_eq!(saved, bytes);
 }
+
+#[test]
+fn damaged_view_and_cache_keep_their_places_between_readable_reports() {
+    let mut bytes = change_stream(&generated_bytes(&[5]), &["Workbook"], |stream| {
+        let mut pos = 0;
+        let mut view = 0;
+        while pos + 4 <= stream.len() {
+            let kind = u16::from_le_bytes(stream[pos..pos + 2].try_into().unwrap());
+            let len = u16::from_le_bytes(stream[pos + 2..pos + 4].try_into().unwrap());
+            if kind == SXVIEW {
+                view += 1;
+            }
+            if kind == 0xb1 && view == 2 {
+                stream[pos + 4] = 3; // Invalid field axis.
+            }
+            if kind == SXVIEW && view == 4 {
+                stream[pos + 4 + 42..pos + 4 + 44].fill(255); // Truncated caption.
+                break;
+            }
+            pos += 4 + usize::from(len);
+        }
+    });
+    let pos = cache_header_offset(&bytes, 3);
+    bytes[pos + 8..pos + 10].fill(0);
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 5);
+    for (i, view) in views.iter().enumerate() {
+        assert_eq!(view.table.name, format!("Pivot{}", i + 1));
+        assert_eq!(view.table.cache_id as usize, i + 1);
+        assert_eq!(
+            view.table.location_ref,
+            format!("A{}:B{}", i * 4 + 5, i * 4 + 6)
+        );
+        assert_eq!(view.settings.layout.is_some(), matches!(i, 0 | 4));
+    }
+    assert_eq!(views[4].table.data_fields[0].field_name, "Value");
+    assert_eq!(reader.worksheet_pivot_tables(0).unwrap().len(), 2);
+}
+
+#[test]
+fn a_direct_read_skips_earlier_views_and_a_walk_shares_one_allowance_across_tabs() {
+    let reader = Reader::new(Cursor::new(generated_bytes(&[2, 1]))).unwrap();
+    let labels = litchi_sheet::pivot::read::LabelBudget::new();
+    // Leave space for one report after earlier views in a large workbook.
+    assert!(labels.admit(
+        &[],
+        &mut std::iter::empty(),
+        &mut std::iter::once(32 * 1024 * 1024 - 300)
+    ));
+    let mut views = reader.iter_pivot_reports(reader.xls_worksheet(0).unwrap(), labels.clone());
+    let (second, _) = views.nth(1).unwrap().unwrap();
+    assert_eq!(second.table.name, "Pivot2");
+    assert_eq!(second.table.field_names, ["Value"]);
+    let (third, _) = reader
+        .iter_pivot_reports(reader.xls_worksheet(1).unwrap(), labels)
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(third.table.name, "Pivot3");
+    assert_eq!(third.table.location_ref, "A5:B6");
+    assert!(third.settings.layout.is_none());
+    assert!(third.table.field_names.is_empty());
+}

@@ -62,7 +62,8 @@ pub struct Worksheet {
     /// Whether the sheet data was filtered (FILTERMODE record present)
     filter_mode: bool,
     /// Pivot tables (aggregated SX* records)
-    pivot_tables: Vec<PivotTable>,
+    pub(crate) pivot_tables: Vec<PivotTable>,
+    pub(crate) pivot_order: Vec<crate::pivot_table::ViewSlot>,
     pub(crate) source_pivot_table_count: usize,
     unreadable_pivot_cache_links: usize,
     /// Sheet protection state (PROTECT/OBJECTPROTECT/SCENPROTECT/PASSWORD)
@@ -123,6 +124,7 @@ impl Worksheet {
             sort_data: None,
             filter_mode: false,
             pivot_tables: Vec::new(),
+            pivot_order: Vec::new(),
             source_pivot_table_count: 0,
             unreadable_pivot_cache_links: 0,
             protection: SheetProtection::default(),
@@ -176,6 +178,7 @@ impl Worksheet {
             sort_data: None,
             filter_mode: false,
             pivot_tables: Vec::new(),
+            pivot_order: Vec::new(),
             source_pivot_table_count: 0,
             unreadable_pivot_cache_links: 0,
             protection: SheetProtection::default(),

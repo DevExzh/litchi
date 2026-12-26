@@ -1,16 +1,17 @@
 //! Worksheet pivot views and their cache links.
 
 use super::{PivotTable, Result, Worksheet};
+use crate::pivot_table::ViewSlot;
 
 impl Worksheet {
-    // -- Pivot tables --
-
     /// Add a fully assembled pivot table.
     /// # Errors
     ///
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
     pub fn add_pivot_table(&mut self, pt: PivotTable) -> Result<()> {
         self.ensure_authored("add_pivot_table")?;
+        self.pivot_order
+            .push(ViewSlot::Table(self.pivot_tables.len()));
         self.pivot_tables.push(pt);
         Ok(())
     }
@@ -19,10 +20,16 @@ impl Worksheet {
         &mut self,
         mut keep: impl FnMut(&PivotTable) -> Result<bool>,
     ) -> Result<()> {
-        for table in std::mem::take(&mut self.pivot_tables) {
+        let slots = self
+            .pivot_order
+            .iter_mut()
+            .filter(|s| matches!(s, ViewSlot::Table(_)));
+        for (slot, table) in slots.zip(std::mem::take(&mut self.pivot_tables)) {
             if keep(&table)? {
+                *slot = ViewSlot::Table(self.pivot_tables.len());
                 self.pivot_tables.push(table);
             } else {
+                *slot = ViewSlot::Binding(Box::new(table.view));
                 self.unreadable_pivot_cache_links += 1;
             }
         }

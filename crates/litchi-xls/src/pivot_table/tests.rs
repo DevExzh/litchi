@@ -113,7 +113,8 @@ mod worksheet_view_record_tests {
         collector.feed_record(SXEX_TYPE, &sxex_payload()).unwrap();
         let payload = [0x64, 0x08, 0, 0, 0, 2, 0xAA, 0xBB, 0xCC];
         collector.feed_record(SXADDL_TYPE, &payload).unwrap();
-        let tables = collector.finish().unwrap();
+        collector.push_current().unwrap();
+        let tables = collector.completed;
         assert_eq!(
             tables[0].additional_extensions[0].payload,
             [0xAA, 0xBB, 0xCC]
