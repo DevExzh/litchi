@@ -2025,8 +2025,8 @@ pub(crate) fn copy_sheet(
     if !mapped {
         return splice_content(source, insertion..insertion, replacement, max_output);
     }
-    // Both anchors and titles are relative to the original table. Apply
-    // them together so neither replacement shifts the other's offsets.
+    // Titles and end markers use offsets in the original table. Apply
+    // them together, before either replacement changes the fragment length.
     if let Some(title) = grid.copied_title(destination_name)? {
         let at = edits.partition_point(|(range, _)| range.start < title.0.start);
         edits.insert(at, title);

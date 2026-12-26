@@ -299,7 +299,25 @@ fn anchored_shape_follows_the_grid() {
     item.parent = Some("/".into());
     item.from = Some("/Sheet1".into());
     item.props = Some(litchi_ops::Props::from_props(props! {Key::wire("name")=>"Copy"}).must());
-    assert!(part(file.apply(item).must().file(), "content.xml").contains("Copy.F7"));
+    let titled = file
+        .set(
+            "/Sheet1",
+            props! {Key::wire("printTitleRows")=>"1:2", Key::wire("printTitleCols")=>"A:B"},
+        )
+        .must();
+    let copy = titled.apply(item).must().into_file();
+    let xml = part(&copy, "content.xml");
+    for name in ["Sheet1", "Copy"] {
+        assert!(xml.contains(&format!("{name}.F7")));
+        assert_eq!(
+            prop(&copy, &format!("/{name}"), "printTitleRows").as_deref(),
+            Some("1:2")
+        );
+        assert_eq!(
+            prop(&copy, &format!("/{name}"), "printTitleCols").as_deref(),
+            Some("A:B")
+        );
+    }
 }
 
 #[test]
