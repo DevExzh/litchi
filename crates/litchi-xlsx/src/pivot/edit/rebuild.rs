@@ -138,12 +138,16 @@ impl Package {
             }
             cells.insert(at, action);
         }
-        let xml = rewrite(stage.blob(&owner)?, target.name(), cells)?;
+        // A repeated label can occupy a cell covered by an old merge.
+        let xml = stage.blob(&owner)?;
+        let unmerged;
         let xml = if let Some(area) = merged {
-            super::remove::without_merges(&xml, &target, &[area])?
+            unmerged = super::remove::without_merges(xml, &target, &[area])?;
+            &unmerged[..]
         } else {
             xml
         };
+        let xml = rewrite(xml, target.name(), cells)?;
         stage.replace_blob(
             &owner,
             crate::pivot::create::add_merges(xml, target.name(), grid.merges)?,

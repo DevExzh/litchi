@@ -164,6 +164,11 @@ fn tabular_groups_repeat_merge_or_leave_a_blank_line() {
         );
         let xml = part(&file, "/xl/worksheets/sheet2.xml");
         assert_eq!(xml.contains(r#"ref="B5:B6""#), name == "mergeLabels");
+        if name == "mergeLabels" {
+            let repeat = set(&file, r#""repeatLabels":true,"mergeLabels":false"#);
+            assert_eq!(cells(&repeat, "B5:B6"), [["East"], ["East"]]);
+            assert!(!part(&repeat, "/xl/worksheets/sheet2.xml").contains("mergeCell"));
+        }
         let kept = set(&file, &format!(r#""{name}":true,"blankRows":true"#));
         assert!(kept.to_bytes().unwrap() == file.to_bytes().unwrap());
         let changed = set(&file, r#""sort":"desc""#);
