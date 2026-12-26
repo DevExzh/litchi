@@ -161,11 +161,10 @@ fn merged_cells_are_named_only_when_the_dump_leaves_one_out() {
         let props = Props::new().with(Key::wire("value"), "x");
         file = file.set("/Sheet1/A1", props).unwrap();
         file = merge(file, "/Sheet1/A1:B2");
-        let written = format != FileFormat::Xlsb;
-        assert_eq!(!messages(&file).contains(&SKIPPED.to_owned()), written);
+        assert!(!messages(&file).contains(&SKIPPED.to_owned()));
         // The first cell of this one is blank.
         file = merge(file, "/Sheet1/D4:E5");
-        let written = format == FileFormat::Xls;
+        let written = format != FileFormat::Xlsx;
         assert_eq!(!messages(&file).contains(&SKIPPED.to_owned()), written);
     }
 }

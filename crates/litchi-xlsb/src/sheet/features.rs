@@ -105,7 +105,6 @@ fn note_content(kind: crate::raw::Kind, content: &mut litchi_sheet::content::Con
         },
         kind::SHEET_PROTECTION | kind::SHEET_PROTECTION_ISO => &mut content.protection,
         kind::H_LINK => &mut content.hyperlinks,
-        kind::BEGIN_MERGE_CELLS => &mut content.merges,
         kind::BEGIN_D_VALS | kind::BEGIN_D_VALS14 => &mut content.validation,
         kind::BEGIN_COND_FORMATTING | kind::BEGIN_COND_FORMATTING14 => {
             &mut content.conditional_formatting

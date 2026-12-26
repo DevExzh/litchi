@@ -23,8 +23,6 @@ pub struct Content {
     pub validation: bool,
     /// Hyperlinks.
     pub hyperlinks: bool,
-    /// Merged cells.
-    pub merges: bool,
     /// Sheet protection.
     pub protection: bool,
     /// Page settings other than Excel's default margins.

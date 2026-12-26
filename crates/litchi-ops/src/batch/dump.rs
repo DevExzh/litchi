@@ -2338,10 +2338,8 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     };
     #[cfg(feature = "xlsx")]
     if let Node::Xlsx(node) = sheet
-        && let Some(mut content) = node.dump_content_kinds()
+        && let Some(content) = node.dump_content_kinds()
     {
-        // The cells carry them.
-        content.merges = false;
         omissions::warn(out, &format!("/sheet[{index}]"), &content);
     }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]

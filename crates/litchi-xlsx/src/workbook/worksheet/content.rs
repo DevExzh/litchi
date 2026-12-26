@@ -54,7 +54,6 @@ pub(crate) fn probe(xml: &[u8], rels: &Relationships) -> Content {
             },
             b"dataValidation" => content.validation = true,
             b"hyperlink" => content.hyperlinks = true,
-            b"mergeCell" => content.merges = true,
             b"sheetProtection" => content.protection |= flag(attributes, b"sheet") == Some(true),
             b"brk" => content.breaks = true,
             b"pageSetup" | b"printOptions" | b"headerFooter" => content.page = true,
@@ -121,7 +120,7 @@ mod tests {
     #[test]
     fn every_kind_is_found_by_its_tag() {
         type Flag = fn(&Content) -> bool;
-        let cases: [(&str, Flag); 13] = [
+        let cases: [(&str, Flag); 12] = [
             ("<x:pane ySplit='1'/>", |c| c.panes),
             (r#"<sheetView showGridLines="0">"#, |c| c.view),
             (r#"<sheetView zoomScale="80"/>"#, |c| c.view),
@@ -130,7 +129,6 @@ mod tests {
             }),
             ("<x14:dataValidation\n type=\"list\">", |c| c.validation),
             (r#"<hyperlink ref="A1"/>"#, |c| c.hyperlinks),
-            (r#"<mergeCell ref="A1:B1"/>"#, |c| c.merges),
             (r#"<sheetProtection password="CC1A" sheet="1"/>"#, |c| {
                 c.protection
             }),

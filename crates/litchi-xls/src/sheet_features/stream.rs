@@ -58,7 +58,6 @@ pub(super) const EXTERN_SHEET: u16 = 0x0017;
 pub(super) const SUP_BOOK: u16 = 0x01ae;
 const PANE: u16 = 0x0041;
 const SCL: u16 = 0x00a0;
-const MERGE_CELLS: u16 = 0x00e5;
 const PROTECT: u16 = 0x0012;
 pub(super) const PALETTE: u16 = 0x0092;
 
@@ -223,7 +222,6 @@ pub(super) fn note_content(
         HLINK => content.hyperlinks = true,
         COND_FMT | COND_FMT12 => content.conditional_formatting = true,
         DV => content.validation = true,
-        MERGE_CELLS => content.merges = true,
         PROTECT => content.protection |= record.payload(stream).first() == Some(&1),
         HORIZONTAL_PAGE_BREAKS | VERTICAL_PAGE_BREAKS => {
             content.breaks |= record.payload(stream).iter().take(2).any(|b| *b != 0);

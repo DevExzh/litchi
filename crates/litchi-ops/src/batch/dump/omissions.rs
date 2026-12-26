@@ -59,7 +59,6 @@ pub(super) fn warn(out: &mut Out, path: &str, content: &Content) {
     for (present, what) in [
         (content.panes, "frozen or split panes"),
         (content.view && !xls && !xlsb, "view settings"),
-        (content.merges && !xls, "merged cells"),
         (content.notes, "notes"),
         (content.threads, "threaded comments"),
         (content.conditional_formatting, "conditional formatting"),
