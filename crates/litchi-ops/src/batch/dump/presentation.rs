@@ -499,7 +499,7 @@ fn slides_by_layout(
                 Error::new(
                     Code::UnsupportedProperty,
                     format!(
-                        "dump omitted custom shape geometry on {}",
+                        "dump omitted unsupported shape geometry on {}",
                         child.positional_path()
                     ),
                 )
@@ -679,7 +679,7 @@ fn add_shape(
     if props
         .get(crate::Key::wire("geometry"))
         .and_then(|v| v.as_text())
-        == Some("custom")
+        .is_some_and(|name| name.parse::<litchi_drawingml::geom::Preset>().is_err())
     {
         // The shape writer accepts only a preset and its adjustments.
         props.retain(&mut |k, _| !matches!(k, "geometry" | "adjustments"));
