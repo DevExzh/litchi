@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLS users can read and query pivot table sources, fields, filters, aggregates, layouts, totals and styles. Dumps and conversions warn when they omit pivot tables.
+- XLS users can read and query pivot table sources, fields, filters, aggregates, layouts, totals and styles, and remove a standalone range-backed pivot with its result cells and cache. Dumps and conversions warn when they omit pivot tables.
 - PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
 - XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
