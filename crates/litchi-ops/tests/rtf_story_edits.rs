@@ -264,7 +264,7 @@ fn a_dump_rebuilds_headers_and_footers() {
 #[test]
 fn long_headers_replay_without_deep_groups() {
     let mut json = String::from(
-        r#"[{"command":"meta","dumpVersion":2},{"command":"add","parent":"/","type":"header","props":{"type":"default"}}"#,
+        r#"[{"command":"meta","dumpVersion":2},{"command":"add","parent":"/","type":"header","props":{"type":"default"}},{"command":"add","parent":"/header[1]","type":"paragraph","props":{"align":"right"}}"#,
     );
     for i in 0..600 {
         json.push_str(&format!(
@@ -276,4 +276,49 @@ fn long_headers_replay_without_deep_groups() {
     let blank = create(FileFormat::Rtf).unwrap();
     let result = blank.batch(&commands(&json), BatchMode::Atomic).unwrap();
     assert!(text(result.file(), "/header[1]").ends_with("r598r599"));
+}
+
+#[test]
+fn stories_of_a_source_with_raw_bytes_keep_their_places() {
+    let bytes = b"{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0 Arial;}}\\sectd{\\header caf\xe9 top\\par}\\pard \xe9\xe9 one{\\super\\chftn}{\\footnote\\pard\\plain {\\super\\chftn} r\xe9sum\xe9} two\\par{\\cs1\\super \\chftn{\\footnote\\ftnalt\\pard last \xe9}}\\par}";
+    let file = open(bytes);
+    let change = |json: &str| {
+        let result = file.batch(&commands(json), BatchMode::Atomic).unwrap();
+        result.file().to_bytes().unwrap()
+    };
+    let removed = change(
+        r#"[{"command":"remove","path":"/endnote[1]"},{"command":"remove","path":"/footnote[1]"},{"command":"remove","path":"/header[1]"}]"#,
+    );
+    let left = b"{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0 Arial;}}\\sectd\\pard \xe9\xe9 one{\\super} two\\par\\par}";
+    assert_eq!(removed, left);
+    let edited = change(
+        r#"[{"command":"set","path":"/footnote[1]/p[1]/r[1]","props":{"bold":true}},{"command":"add","parent":"/","type":"header","props":{"type":"first","text":"new"}},{"command":"set","path":"/header[1]","props":{"text":"changed"}}]"#,
+    );
+    let edited = open_bytes(edited).unwrap();
+    assert_eq!(text(&edited, "/header[1]"), "changed");
+    assert_eq!(text(&edited, "/header[2]"), "new");
+    assert_eq!(text(&edited, "/body/p[1]"), "\u{e9}\u{e9} one two");
+    assert_eq!(text(&edited, "/endnote[1]"), "last \u{e9}");
+}
+
+#[test]
+fn notes_of_the_document_are_edited_and_removed() {
+    let source = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd\pard One{\super\chftn{\footnote\pard\plain {\super\chftn} old}} two\par Three{\super\chftn{\footnote\ftnalt\pard\plain {\super\chftn} end}}\par}";
+    let file = open(source);
+    let change = |json: &str| {
+        let result = file.batch(&commands(json), BatchMode::Atomic).unwrap();
+        let undone = result.patch().inverse().apply(result.file()).unwrap();
+        assert_eq!(bytes(&undone), source);
+        open(&bytes(result.file()))
+    };
+    let edited = change(
+        r#"[{"command":"set","path":"/footnote[1]","props":{"text":"new שלום 😀 {x}","italic":true,"align":"right"}},{"command":"add","parent":"/footnote[1]","type":"paragraph","props":{"text":"more"}}]"#,
+    );
+    assert_eq!(text(&edited, "/footnote[1]"), "new שלום 😀 {x}\nmore");
+    assert_eq!(text(&edited, "/endnote[1]").trim(), "end");
+    let removed = change(
+        r#"[{"command":"remove","path":"/endnote[1]"},{"command":"remove","path":"/footnote[1]"}]"#,
+    );
+    let left = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd\pard One two\par Three\par}";
+    assert_eq!(bytes(&removed), left);
 }

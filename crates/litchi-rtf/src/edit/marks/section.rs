@@ -430,7 +430,7 @@ pub(super) struct Region {
 }
 
 /// Where the content of each section starts, behind its section break.
-pub(super) fn starts(package: &Package, source: &Source<'_>) -> Result<Vec<Option<usize>>, Error> {
+pub(super) fn starts(package: &Package, source: &Source<'_>) -> Vec<Option<usize>> {
     let breaks = section_breaks(source);
     let mut result = vec![None; package.sections().len()];
     for (range, boundary) in breaks.iter().zip(package.raw().section_breaks()) {
@@ -438,7 +438,7 @@ pub(super) fn starts(package: &Package, source: &Source<'_>) -> Result<Vec<Optio
             *slot = Some(range.end);
         }
     }
-    Ok(result)
+    result
 }
 
 /// Group root control tokens by retained section once per transaction.

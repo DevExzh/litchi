@@ -181,24 +181,6 @@ impl Appends {
         }
     }
 
-    /// Replace the layout of the only paragraph while it has no run.
-    pub(super) fn relayout(&mut self, props: &super::Props<'_>) -> Result<bool> {
-        let node = NewNode::wire("paragraph").with_props(props.clone())?;
-        let body = PathArg::from(Path::from_steps([crate::path::Step::new("body")]).into_owned());
-        if self.paragraphs.len() != 1 || !self.runs.is_empty() || !paragraph(&body, &node) {
-            return Ok(false);
-        }
-        let fields = super::paragraph_properties(node.props())?;
-        let mut overrides = Vec::new();
-        if !fields.appearance.is_empty() {
-            let patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
-            overrides.push((0, patch));
-        }
-        self.overrides = overrides;
-        self.paragraphs = vec![(fields.alignment, fields.layout.unwrap_or_default())];
-        Ok(true)
-    }
-
     pub(crate) fn push(
         &mut self,
         parent: &PathArg<'_>,

@@ -141,9 +141,9 @@ mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use marks::{
     SectionValue,
-    inline::{InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces},
+    inline::{InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces, StoryText},
     picture::PicturePatch,
-    story::{StoryId, StoryPlaces, StoryUpdate},
+    story::{StoryContent, StoryId, StoryPlaces, StoryUpdate},
 };
 
 /// Exact bytes inserted for a raw ordinary-paragraph split.

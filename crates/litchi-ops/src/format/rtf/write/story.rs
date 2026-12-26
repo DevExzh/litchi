@@ -7,16 +7,13 @@ use super::super::node::Item;
 use super::append::Appends;
 use super::{
     Code, Commit, Error, FileFormat, LimitKind, NewNode, Path, PathArg, Placement, Position, Props,
-    Result, Rtf, RunFormatPatch, RunTables, SemanticLimits, Step, bound, coalesce,
-    coalesce::name_is, formatting, update::unsupported,
+    Result, Rtf, RunFormatPatch, RunTables, SemanticLimits, Step, bound, coalesce::name_is,
+    formatting, update::unsupported,
 };
 use crate::format::field_code::{STORY_FIELD, story_instruction};
-use crate::target::TargetArg;
-use crate::value::{Scalar, ValueType};
+use crate::target::{IntoTarget, TargetArg};
 use litchi_core::selector::Predicate;
-use litchi_rtf::edit::{
-    InlineChange, InlineObject, InlinePlaces, StoryId, StoryPlaces, StoryUpdate,
-};
+use litchi_rtf::edit::{InlineObject, StoryId, StoryPlaces, StoryText, StoryUpdate};
 use litchi_rtf::{HeaderFooterType as Type, Package};
 
 #[cold]
@@ -65,11 +62,30 @@ struct Entry {
     native: Type,
     retyped: bool,
     changed: bool,
+    /// The content and the text of a new header or footer.
+    fresh: Option<(Vec<u8>, String)>,
     document: Option<Rtf>,
     /// The state of the header tables that the document has.
     tables: usize,
     /// The last command that changed the story.
     command: usize,
+}
+
+impl Entry {
+    const fn new(kind: usize, section: usize, id: Option<StoryId>, native: Type) -> Self {
+        Self {
+            kind,
+            section,
+            id,
+            native,
+            retyped: false,
+            changed: false,
+            fresh: None,
+            document: None,
+            tables: 0,
+            command: 0,
+        }
+    }
 }
 
 /// Pending changes of stories against one handle.
@@ -155,8 +171,15 @@ pub(super) fn removes(target: &TargetArg<'_>) -> bool {
 
 /// `path` with its story step replaced by the body.
 fn inner(path: &PathArg<'_>) -> Path<'static> {
-    let steps = path.path().steps().iter().skip(1).cloned();
-    Path::from_steps(std::iter::once(Step::new("body")).chain(steps)).into_owned()
+    rooted(Step::new("body"), path.path())
+}
+
+/// `path` with another first step.
+#[inline(never)]
+fn rooted(first: Step<'_>, path: &Path<'_>) -> Path<'static> {
+    let mut steps = vec![first];
+    steps.extend(path.steps().iter().skip(1).cloned());
+    Path::from_steps(steps).into_owned()
 }
 
 impl Stories {
@@ -165,30 +188,20 @@ impl Stories {
         let package = &base.0.package;
         let places = StoryPlaces::new(package)?;
         let mut entries = Vec::new();
-        let entry = |kind, section, id, native| Entry {
-            kind,
-            section,
-            id: Some(id),
-            native,
-            retyped: false,
-            changed: false,
-            document: None,
-            tables: 0,
-            command: 0,
-        };
         for (section, value) in package.sections().iter().enumerate() {
             for (story, value) in value.headers_footers.iter().enumerate() {
-                entries.push(entry(
+                entries.push(Entry::new(
                     usize::from(!super::super::stories::is_header(value.header_type)),
                     section,
-                    StoryId::HeaderFooter(section, story),
+                    Some(StoryId::HeaderFooter(section, story)),
                     value.header_type,
                 ));
             }
         }
         for (index, note) in package.notes().iter().enumerate() {
             let kind = if note.is_footnote { 2 } else { 3 };
-            entries.push(entry(kind, usize::MAX, StoryId::Note(index), Type::Header));
+            let id = Some(StoryId::Note(index));
+            entries.push(Entry::new(kind, usize::MAX, id, Type::Header));
         }
         Ok(Self {
             base: base.clone(),
@@ -223,7 +236,7 @@ impl Stories {
                 .filter(|(_, e)| e.kind == kind);
             return list.nth(index.get()).map(|(i, _)| i).ok_or_else(missing);
         } else {
-            let mut story = PathArg::from(Path::from_steps([step.clone()]).into_owned());
+            let mut story = PathArg::from(Path::from_steps(vec![step.clone()]).into_owned());
             story.raw = path.raw;
             match super::resolve_exact(&self.base, &story)?.item {
                 Item::Story { section, story, .. } => StoryId::HeaderFooter(section, story),
@@ -240,13 +253,18 @@ impl Stories {
     /// The document of an entry, with the newest header tables.
     fn document(&mut self, index: usize) -> Result<Rtf> {
         let entry = &mut self.entries[index];
-        let package = match &entry.document {
-            Some(document) if entry.tables == self.generation => return Ok(document.clone()),
-            Some(document) => {
-                let tables = self.tables.as_ref().unwrap_or(&self.base.0.package);
-                StoryPlaces::retable(&document.0.package, tables)?
+        let tables = self.tables.as_ref();
+        let package = match (&entry.document, &entry.fresh, entry.id) {
+            (Some(document), ..) if entry.tables == self.generation => return Ok(document.clone()),
+            (Some(document), ..) => {
+                let content = StoryPlaces::content(&document.0.package)?.0;
+                self.places.assemble(content, tables)?
             },
-            None => self.places.document(entry.id, self.tables.as_ref())?,
+            (_, None, Some(id)) => self.places.document(id, tables)?,
+            (_, fresh, _) => {
+                let content = fresh.as_ref().map_or(&[][..], |(content, _)| content);
+                self.places.assemble(content, tables)?
+            },
         };
         let document = self.base.with_package(package);
         entry.tables = self.generation;
@@ -291,8 +309,10 @@ impl Stories {
             .filter(|e| e.kind == kind)
             .count();
         let story = Step::new(NAMES[kind]).with(Predicate::Index(Position::new(earlier)));
-        let rest = rest.map_or(&[][..], |path| path.steps()).iter().skip(1);
-        Path::from_steps(std::iter::once(story).chain(rest.cloned())).into_owned()
+        match rest {
+            Some(path) => rooted(story, path),
+            None => Path::from_steps(vec![story]).into_owned(),
+        }
     }
 
     /// Apply the joined additions.
@@ -417,17 +437,6 @@ impl Stories {
         command: usize,
     ) -> Result<Option<Path<'static>>> {
         let target = PathArg::from(inner(path));
-        if let Change::Set(props) = &change
-            && let Some((held, draft)) = &mut self.draft
-            && *held == index
-            && matches!(coalesce::direct_target(target.path()), Some(coalesce::Target::Paragraph(p)) if p.get() == 0)
-            && draft.relayout(props)?
-        {
-            self.count(limits)?;
-            self.altered = true;
-            self.entries[index].command = command;
-            return Ok(None);
-        }
         let joins =
             matches!((&change, &self.draft), (Change::Add(..), Some((held, _))) if *held == index);
         if joins {
@@ -482,12 +491,12 @@ impl Stories {
             },
             Change::Set(props) => {
                 let document = self.document(index)?;
-                let target = crate::target::IntoTarget::into_target(target)?;
+                let target = IntoTarget::into_target(target)?;
                 super::set_properties(&document, target, props.clone(), limits)?
             },
             Change::Remove => {
                 let document = self.document(index)?;
-                let target = crate::target::IntoTarget::into_target(target)?;
+                let target = IntoTarget::into_target(target)?;
                 super::remove_with_limits(&document, target, limits)?
             },
         };
@@ -548,105 +557,54 @@ impl Stories {
             Type::Footer
         });
         self.admit(section, native, None)?;
-        let at = self
-            .entries
-            .iter()
-            .take_while(|e| e.section <= section)
-            .count();
-        self.entries.insert(
-            at,
-            Entry {
-                kind,
-                section,
-                id: None,
-                native,
-                retyped: false,
-                changed: true,
-                document: None,
-                tables: 0,
-                command,
-            },
-        );
-        let filled = if replay && rest.is_empty() && field.is_none() {
-            self.open(at, limits, command)
-        } else {
-            self.fill(at, &rest, field, limits)
-        };
-        if filled.is_err() {
-            self.entries.remove(at);
+        let at = self.entries.partition_point(|e| e.section <= section);
+        let mut entry = Entry::new(kind, section, None, native);
+        entry.changed = true;
+        entry.command = command;
+        if replay && rest.is_empty() && field.is_none() {
+            // A dump adds every paragraph.
+            entry.fresh = Some(Default::default());
+            self.entries.insert(at, entry);
+            return Ok(self.path(at, None));
         }
-        filled?;
-        Ok(self.path(at, None))
-    }
-
-    /// Start a header or footer whose content a dump adds.
-    fn open(&mut self, index: usize, limits: &SemanticLimits, command: usize) -> Result<()> {
-        let document = self.document(index)?;
-        let body = PathArg::from(Path::from_steps([Step::new("body")]).into_owned());
-        let paragraph = NewNode::wire("paragraph")
-            .with_props(Props::new().with(crate::Key::wire("align"), "left"))?;
-        let draft = Appends::start(&document, &body, &paragraph, command, true)?;
-        let Some(mut draft) = draft else {
-            return self.fill(index, &Props::new(), None, limits);
-        };
-        draft.push(&body, &paragraph, limits, command)?;
-        self.draft = Some((index, Box::new(draft)));
-        Ok(())
-    }
-
-    /// Give a new header or footer its paragraph.
-    fn fill(
-        &mut self,
-        index: usize,
-        props: &Props<'_>,
-        field: Option<&'static str>,
-        limits: &SemanticLimits,
-    ) -> Result<()> {
-        let mut document = self.document(index)?;
-        let mut run = RunFormatPatch::new();
-        let mut tables = RunTables::new(&document.0.package);
-        let fields = formatting::paragraph_fields(props, Some((&document, &mut run, &mut tables)))?;
-        let paragraph = NewNode::wire("p");
-        let paragraph = if field.is_some() && fields.text.is_none_or(str::is_empty) {
-            // The field alone has the character formatting.
-            let mut layout = Props::new();
-            for (key, value) in props.iter() {
-                if super::appearance::field(key.as_str()).is_some_and(|(_, spec)| spec.access.set) {
-                    layout.push(key.clone(), value.reborrow());
-                }
-            }
-            paragraph.with_props(layout)?
-        } else {
-            paragraph.with_props(props.clone())?
-        };
-        let body = || PathArg::from(Path::from_steps([Step::new("body")]).into_owned());
-        let (commit, _) = super::add_command(&document, body(), paragraph, limits, false)?;
-        self.keep(index, commit, limits)?;
+        let newest = self.tables.as_ref();
+        let file = newest.map(|tables| self.base.with_package(tables.clone()));
+        let file = file.as_ref().unwrap_or(&self.base);
+        let mut tables = RunTables::new(&file.0.package);
+        let mut text = text(file, &rest, &mut tables)?;
+        if text.text.is_empty() && field.is_none() && !text.format.is_empty() {
+            return Err(refuse(
+                Code::MissingProperty,
+                "a new header or footer with character formatting needs its text or field",
+            )
+            .with_property_wire("text"));
+        }
         if let Some(name) = field {
-            document = self.document(index)?;
-            // The first command can have added the font and the color.
-            let mut run = RunFormatPatch::new();
-            let mut tables = RunTables::new(&document.0.package);
-            formatting::paragraph_fields(props, Some((&document, &mut run, &mut tables)))?;
             let cached = if matches!(name, "page" | "numpages") {
                 "1"
             } else {
                 ""
             };
-            let object = InlineObject::field(story_instruction(name).trim(), cached.to_owned())?;
-            let object = object.with_format(run)?;
-            let places = InlinePlaces::new(&document.0.package)?;
-            let place = places
-                .end(0)
-                .ok_or_else(|| refuse(Code::InternalError, "a new RTF header has no paragraph"))?;
-            let edit = super::native_edit(&document, limits)?;
-            let native = tables.commit(edit, |edit| {
-                edit.commit_inline(InlineChange::Insert(&places, vec![(place, object)]))
-            })?;
-            let commit = super::publish_format(&document, native, limits)?;
-            self.keep(index, commit, limits)?;
+            text.field = Some(InlineObject::field(
+                story_instruction(name).trim(),
+                cached.to_owned(),
+            )?);
         }
-        Ok(())
+        let content = text.header(&file.0.package)?;
+        let encoded = content.len() + tables.staged_bytes();
+        self.bytes = self.bytes.saturating_add(encoded);
+        bound(
+            LimitKind::StagedBytes,
+            self.bytes,
+            limits.max_staged_bytes(),
+        )?;
+        entry.fresh = Some((content, text.text.to_owned()));
+        if tables.staged_bytes() > 0 {
+            self.tables = Some(tables.extend()?);
+            self.generation += 1;
+        }
+        self.entries.insert(at, entry);
+        Ok(self.path(at, None))
     }
 
     /// Set the type, the text and the formatting of a whole story.
@@ -664,72 +622,41 @@ impl Stories {
             self.admit(self.entries[index].section, native, Some(index))?;
         }
         if !rest.is_empty() {
-            let mut layout = Props::new();
-            let mut look = Props::new();
-            for (key, value) in rest.iter() {
-                let paragraph =
-                    super::appearance::field(key.as_str()).is_some_and(|(_, spec)| spec.access.set);
-                let list = if paragraph { &mut layout } else { &mut look };
-                list.push(key.clone(), value.reborrow());
+            let paragraph =
+                |key: &str| super::appearance::field(key).is_some_and(|(_, spec)| spec.access.set);
+            let mut layout = rest.clone();
+            layout.retain(&mut |key, _| paragraph(key));
+            let mut look = rest;
+            look.retain(&mut |key, _| !paragraph(key));
+            let current = self.document(index)?;
+            let mut paragraphs = current.0.package.body().paragraphs();
+            if layout.get(crate::Key::wire("text")).is_some()
+                && paragraphs
+                    .by_ref()
+                    .filter(|p| !p.is_empty())
+                    .nth(1)
+                    .is_some()
+            {
+                return Err(unsupported(
+                    "text",
+                    "the RTF header, footer or note has text in several paragraphs; set the text of one of them",
+                ));
             }
-            if rest.iter().any(|(key, _)| key.eq_ignore_ascii_case("text")) {
-                let document = self.document(index)?;
-                let body = document.0.package.body();
-                if body.paragraphs().filter(|p| !p.is_empty()).count() > 1 {
+            let mut altered = false;
+            for target in ["/body/p[1]", "/body > p > run"] {
+                let props = std::mem::replace(&mut layout, std::mem::take(&mut look));
+                let Some((key, _)) = props.iter().next() else {
+                    continue;
+                };
+                let current = self.document(index)?;
+                if target.ends_with("run") && current.0.package.body().runs().next().is_none() {
                     return Err(unsupported(
-                        "text",
-                        "the RTF header, footer or note has text in several paragraphs; set the text of one of them",
-                    ));
-                }
-            }
-            let document = self.document(index)?;
-            let mut commits = Vec::new();
-            let mut current = document;
-            if !layout.is_empty() {
-                let first = Path::from_steps([
-                    Step::new("body"),
-                    Step::new("p").with(Predicate::Index(Position::new(0))),
-                ]);
-                let target = crate::target::IntoTarget::into_target(first)?;
-                let commit = super::set_properties(&current, target, layout, limits)?;
-                current = commit.after.clone();
-                commits.push(commit);
-            }
-            if !look.is_empty() {
-                let package = &current.0.package;
-                let mut runs = Vec::new();
-                let mut shared: Option<formatting::Resources<'_>> = None;
-                for (p, paragraph) in package.body().paragraphs().enumerate() {
-                    for (r, run) in paragraph.runs().enumerate() {
-                        runs.push((Position::new(p), Position::new(r)));
-                        let next =
-                            formatting::Resources::of(&current, RunFormatPatch::from_run(run));
-                        shared = Some(shared.map_or(next, |held| held.common(next)));
-                    }
-                }
-                let mut tables = RunTables::new(package);
-                let patch = formatting::run_format_patch(
-                    &current,
-                    &look,
-                    shared.unwrap_or_default(),
-                    &mut tables,
-                )?;
-                if runs.is_empty() && package.fields().is_empty() {
-                    let key = look.iter().next().map_or("text", |(key, _)| key.as_str());
-                    return Err(unsupported(
-                        key,
+                        key.as_str(),
                         "the RTF header, footer or note has no text to format",
                     ));
                 }
-                if !runs.is_empty() {
-                    let commit =
-                        super::publish_run_updates(&current, &runs, patch, tables, None, 0, limits)
-                            .map_err(|e| super::scripts::refusal(&look, e))?;
-                    commits.push(commit);
-                }
-            }
-            let mut altered = false;
-            for commit in commits {
+                let target = IntoTarget::into_target(target)?;
+                let commit = super::set_properties(&current, target, props, limits)?;
                 self.keep(index, commit, limits)?;
                 altered |= self.altered;
             }
@@ -749,15 +676,17 @@ impl Stories {
         let mut updates = Vec::new();
         let mut commands = Vec::new();
         for entry in &self.entries {
-            let document = entry
-                .document
-                .as_ref()
-                .filter(|_| entry.changed)
-                .map(|document| &document.0.package);
-            updates.push(match (entry.id, document) {
-                (None, Some(document)) => StoryUpdate::Add(entry.section, entry.native, document),
-                (Some(id), document) if document.is_some() || entry.retyped => {
-                    StoryUpdate::Set(id, entry.retyped.then_some(entry.native), document)
+            let content = match (&entry.document, &entry.fresh) {
+                (Some(document), _) if entry.changed => {
+                    Some(StoryPlaces::content(&document.0.package)?)
+                },
+                (_, Some((content, text))) => Some((content.as_slice(), text.as_str())),
+                _ => None,
+            };
+            updates.push(match (entry.id, content) {
+                (None, Some(content)) => StoryUpdate::Add(entry.section, entry.native, content),
+                (Some(id), content) if content.is_some() || entry.retyped => {
+                    StoryUpdate::Set(id, entry.retyped.then_some(entry.native), content)
                 },
                 _ => continue,
             });
@@ -790,45 +719,73 @@ fn split<'a>(
     } else {
         super::super::spec::NOTE_PROPS
     };
-    let (mut rest, mut native, mut field) = (Props::new(), None, None);
+    let (mut native, mut field) = (None, None);
     for (key, value) in props.iter() {
         let name = key.as_str();
-        let spec = table.iter().find(|spec| {
-            key.eq_ignore_ascii_case(spec.name)
-                && (if add {
-                    spec.access.add
-                } else {
-                    spec.access.set
-                })
+        let spec = table
+            .iter()
+            .find(|spec| key.eq_ignore_ascii_case(spec.name));
+        let allowed = spec.is_some_and(|spec| {
+            if add {
+                spec.access.add
+            } else {
+                spec.access.set
+            }
         });
-        let spec = spec.ok_or_else(|| {
-            unsupported(
+        let Some(spec) = spec.filter(|_| allowed) else {
+            return Err(unsupported(
                 name,
                 "RTF headers, footers and notes do not have this property",
-            )
-        })?;
-        let invalid =
-            |message| refuse(Code::InvalidValue, message).with_property_wire(name.to_owned());
-        match spec.name {
+            ));
+        };
+        let text = value.as_text().unwrap_or_default();
+        let message = match spec.name {
             "type" => {
-                let text = value.as_text().unwrap_or_default().to_ascii_lowercase();
-                native = Some(
-                    native_type(kind == 0, &text)
-                        .ok_or_else(|| invalid("a header type is default, first, even or odd"))?,
-                );
+                native = native_type(kind == 0, &text.to_ascii_lowercase());
+                (native.is_none()).then_some("a header type is default, first, even or odd")
             },
             "field" => {
-                let token = value.with_coerced(ValueType::Token(&STORY_FIELD), |value| match value {
-                    Some(Scalar::Token(token)) => Ok(token),
-                    _ => Err(invalid("a header field is page, numpages, date, author, title, time or filename")),
-                });
-                field = Some(token.map_err(|e| {
-                    e.with_property_wire(name.to_owned())
-                        .with_format(FileFormat::Rtf)
-                })?);
+                field = STORY_FIELD.get(text);
+                (field.is_none()).then_some(
+                    "a header field is page, numpages, date, author, title, time or filename",
+                )
             },
-            _ => rest.push(key.clone(), value.reborrow()),
+            _ => None,
+        };
+        if let Some(message) = message {
+            return Err(refuse(Code::InvalidValue, message).with_property_wire(name.to_owned()));
         }
     }
+    let mut rest = props.clone();
+    rest.retain(&mut |key, _| {
+        !["type", "field"]
+            .iter()
+            .any(|own| key.eq_ignore_ascii_case(own))
+    });
     Ok((rest, native, field))
+}
+
+/// The text of a new header, footer or note with its formatting.
+fn text<'a>(file: &Rtf, props: &'a Props<'_>, tables: &mut RunTables) -> Result<StoryText<'a>> {
+    let mut format = RunFormatPatch::new();
+    let fields = formatting::paragraph_fields(props, Some((file, &mut format, tables)))?;
+    let mut right_to_left = None;
+    for (_, key, value) in fields.appearance {
+        let value = value.as_text().unwrap_or_default();
+        right_to_left = Some(if value.eq_ignore_ascii_case("rtl") {
+            true
+        } else if value.eq_ignore_ascii_case("ltr") {
+            false
+        } else {
+            return Err(refuse(Code::InvalidValue, "the direction is ltr or rtl")
+                .with_property_wire(key.to_owned()));
+        });
+    }
+    Ok(StoryText {
+        text: fields.text.unwrap_or_default(),
+        format,
+        alignment: fields.alignment,
+        right_to_left,
+        field: None,
+    })
 }

@@ -264,9 +264,7 @@ impl<'f> Node<'f> {
         else {
             return None;
         };
-        let doc = self
-            .doc
-            .story(litchi_rtf::edit::StoryId::HeaderFooter(section, story))?;
+        let doc = self.doc.story(section, story)?;
         Some((doc, doc.0.package.body().paragraphs().nth(index)?))
     }
 

@@ -82,7 +82,7 @@ struct RtfState {
     package: Package,
     style_names: std::sync::OnceLock<Vec<usize>>,
     /// The documents of the headers, footers and notes that were read.
-    stories: std::sync::OnceLock<stories::Documents>,
+    stories: Arc<std::sync::OnceLock<stories::Documents>>,
 }
 
 const fn assert_handle<T: Send + Sync + Clone>() {}

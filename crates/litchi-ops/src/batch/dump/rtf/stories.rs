@@ -1,9 +1,8 @@
-//! Headers and footers: each replays as the element with its first
-//! paragraph, then its other paragraphs, runs and fields.
+//! Headers and footers: each replays as the element without a paragraph, then
+//! its paragraphs, runs and fields.
 
 use super::super::{Doc, ElementKind, Error, File, Out, Props, body};
-use crate::{Code, Key, Result, format::rtf::Rtf, transaction::SemanticLimits};
-use litchi_rtf::edit::StoryId;
+use crate::{BatchItem, Code, Key, Result, format::rtf::Rtf, transaction::SemanticLimits};
 
 pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Result<()> {
     let sections = file.package().sections();
@@ -21,14 +20,17 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
         let kind = usize::from(!crate::format::rtf::is_header(native));
         let element = [ElementKind::Header, ElementKind::Footer][kind];
         let path = format!("/{}[{}]", element.as_str(), counts[kind] + 1);
-        let copied = match file.story(StoryId::HeaderFooter(0, index)) {
+        let copied = match file.read_story(0, index) {
             Some(story) if !types.contains(&native) && story.package().tables().is_empty() => {
-                copy(out, story, &path, doc)?
+                let file = File::Rtf(story.clone());
+                body(out, &file.get("/body")?, &path, doc, false)?;
+                super::objects::append(out, story.package(), &path);
+                true
             },
             _ => false,
         };
         let items = out.items.len();
-        if !copied || items > SemanticLimits::default().max_operations() {
+        if !copied || items >= SemanticLimits::default().max_operations() {
             out.items.truncate(first);
             out.warnings.truncate(warnings);
             exact = false;
@@ -36,20 +38,12 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
         }
         types.push(native);
         counts[kind] += 1;
-        // The new header or footer has the first paragraph.
-        let layout = out.items.get_mut(first).and_then(|item| {
-            item.parent = Some("/".into());
-            item.kind = Some(element.as_str().into());
-            let kind = crate::format::rtf::story_type(native);
-            item.props
-                .replace(Props::new().with(Key::wire("type"), kind))
-        });
-        if let Some(layout) = layout.filter(|layout| !layout.is_empty()) {
-            out.set(&format!("{path}/p[1]"), layout);
-            if let Some(item) = out.items.pop() {
-                out.items.insert(first + 1, item);
-            }
-        }
+        let kind = crate::format::rtf::story_type(native);
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/".into());
+        item.kind = Some(element.as_str().into());
+        item.props = Some(Props::new().with(Key::wire("type"), kind));
+        out.items.insert(first, item);
     }
     if !exact {
         out.warnings.push(Error::new(
@@ -58,14 +52,4 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
         ));
     }
     Ok(())
-}
-
-/// Write the paragraphs of a story below `path`.
-fn copy(out: &mut Out, story: &Rtf, path: &str, doc: &Doc) -> Result<bool> {
-    let first = out.items.len();
-    let file = File::Rtf(story.clone());
-    body(out, &file.get("/body")?, path, doc, false)?;
-    super::objects::append(out, story.package(), path);
-    let item = out.items.get(first);
-    Ok(item.is_some_and(|item| item.kind.as_deref() == Some("paragraph")))
 }
