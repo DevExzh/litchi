@@ -103,6 +103,15 @@ impl<'a> TextProperties<'a> {
         fields.push((slot, store(raw)));
     }
 
+    /// Slots with literal families or no local setting have no face to look up.
+    pub(crate) fn resolved_faces(&self) -> [bool; 3] {
+        [
+            self.fields[6].is_none(),
+            self.raw(0).is_none(),
+            self.raw(2).is_none(),
+        ]
+    }
+
     /// Resolve the font-face identifier to its family before exposing a
     /// default as a font assignment on a document with a different catalog.
     pub(crate) fn resolve_default_face(
@@ -122,17 +131,21 @@ impl<'a> TextProperties<'a> {
             return;
         };
         let family = unquote(&raw);
-        if family.is_empty() || family == id {
+        if family.is_empty() {
             return;
         }
         if !resolved[0] && self.fields[6].as_deref() == Some(id.as_ref()) {
             resolved[0] = true;
-            self.fields.to_mut()[6] = Some(Field::Shared(family.into()));
+            if family != id {
+                self.fields.to_mut()[6] = Some(Field::Shared(family.into()));
+            }
         }
         for (slot, name) in self.extra.to_mut() {
             if matches!(*slot, 0 | 2) && !resolved[1 + *slot / 2] && &**name == id.as_ref() {
                 resolved[1 + *slot / 2] = true;
-                *name = Field::Shared(family.into());
+                if family != id {
+                    *name = Field::Shared(family.into());
+                }
             }
         }
     }

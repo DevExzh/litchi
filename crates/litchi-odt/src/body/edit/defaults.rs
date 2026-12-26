@@ -190,17 +190,22 @@ fn face(
     if let Some(id) = reserved {
         reserve(id);
     }
-    for &at in &index.faces {
-        let tag = opening(xml, at as usize)?;
+    let mut found = None;
+    index.visit_faces(xml, &mut |tag, catalog| {
         let Some(id) = super::xml::face_name(tag, catalog, p) else {
-            continue;
+            return true;
         };
         if let Some(family) = super::xml::font_family(tag, catalog, p)
             && super::super::properties::scripts::unquote(&family) == font
         {
-            return Ok(id.into_owned());
+            found = Some(id.into_owned());
+            return false;
         }
         reserve(&id);
+        true
+    });
+    if let Some(id) = found {
+        return Ok(id);
     }
     let id = if suffix == 0 {
         font.to_owned()

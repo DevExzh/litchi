@@ -110,7 +110,7 @@ impl Index {
         tag: &quick_xml::events::BytesStart<'_>,
         xml: &str,
     ) {
-        if (1..=3).contains(&depth) {
+        if self.defaults.needs_tag(depth) {
             self.defaults.record(
                 depth,
                 tag.local_name().as_ref(),

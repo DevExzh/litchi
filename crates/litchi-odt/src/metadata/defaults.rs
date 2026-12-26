@@ -6,9 +6,7 @@ use crate::body::{ParagraphProperties, TextProperties};
 /// Opening tags captured during the existing styles registry pass.
 #[derive(Default)]
 pub(crate) struct Index {
-    pub(crate) faces: Vec<u32>,
     pub(crate) declarations: Option<usize>,
-    in_faces: bool,
     pub(crate) common: usize,
     in_common: bool,
     style: usize,
@@ -23,8 +21,7 @@ impl Index {
     pub(crate) fn record(&mut self, depth: usize, local: &[u8], at: usize, xml: &str) {
         if depth == 1 {
             self.in_common = local == b"styles";
-            self.in_faces = local == b"font-face-decls";
-            if self.in_faces {
+            if local == b"font-face-decls" {
                 self.declarations = Some(at);
             }
             if self.in_common {
@@ -33,12 +30,6 @@ impl Index {
             }
             self.inside = false;
         } else if depth == 2 {
-            if self.in_faces
-                && local == b"font-face"
-                && let Ok(offset) = u32::try_from(at)
-            {
-                self.faces.push(offset);
-            }
             self.inside = self.in_common
                 && local == b"default-style"
                 && opening(xml, at).is_some_and(|tag| {
@@ -57,6 +48,47 @@ impl Index {
             };
             self.invalid |= std::mem::replace(slot, at) != 0;
         }
+    }
+
+    /// Visit direct font faces only until the caller has found its references.
+    pub(crate) fn visit_faces(&self, xml: &str, visit: &mut dyn FnMut(&str, &str) -> bool) {
+        use quick_xml::{Reader, events::Event};
+        let Some(at) = self.declarations else { return };
+        let Some(catalog) = opening(xml, at) else {
+            return;
+        };
+        if catalog.ends_with("/>") {
+            return;
+        }
+        let mut reader = Reader::from_str(&xml[at..]);
+        let Ok(Event::Start(_)) = reader.read_event() else {
+            return;
+        };
+        loop {
+            let start = at + reader.buffer_position() as usize;
+            let Ok(event) = reader.read_event() else {
+                return;
+            };
+            match &event {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    if tag.local_name().as_ref() == b"font-face"
+                        && !visit(&xml[start..at + reader.buffer_position() as usize], catalog)
+                    {
+                        return;
+                    }
+                    if matches!(event, Event::Start(_)) && reader.read_to_end(tag.name()).is_err() {
+                        return;
+                    }
+                },
+                Event::Eof | Event::End(_) => return,
+                _ => {},
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn needs_tag(&self, depth: usize) -> bool {
+        depth == 1 || depth == 2 && self.in_common || depth == 3 && self.inside
     }
 
     pub(crate) fn resolve<'a>(&self, xml: &'a str, root: &str) -> Option<Defaults<'a>> {
@@ -108,16 +140,14 @@ impl Index {
                 .find_map(|(k, v)| p.is(k.as_bytes(), ns, name).then(|| xml::unescape(v)))
         };
         let mut properties = TextProperties::read(text, &p);
-        let mut resolved = [false; 3];
-        let catalog = self
-            .declarations
-            .and_then(|at| opening(xml, at))
-            .unwrap_or_default();
-        for &at in &self.faces {
-            let Some(face) = opening(xml, at as usize) else {
-                continue;
-            };
-            properties.resolve_default_face(face, catalog, &p, &mut resolved);
+        let mut resolved = properties.resolved_faces();
+        if resolved != [true; 3] {
+            self.visit_faces(xml, &mut |face, catalog| {
+                #[cfg(test)]
+                VISITS.set(VISITS.get() + 1);
+                properties.resolve_default_face(face, catalog, &p, &mut resolved);
+                resolved != [true; 3]
+            });
         }
         Some(Defaults {
             tags: [style, paragraph, text],
@@ -256,5 +286,40 @@ impl super::Edit {
         self.inner.set_defaults(update)?;
         self.fields += 1;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+std::thread_local!(static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+#[cfg(test)]
+#[test]
+fn resolves_only_referenced_faces_and_stops_at_identity_matches() {
+    for (attrs, count) in [
+        ("", 0),
+        (r#"fo:font-family="Western""#, 0),
+        (r#"style:font-name="First""#, 1),
+        (
+            r#"style:font-name="First" style:font-name-asian="Second" style:font-name-complex="First""#,
+            2,
+        ),
+    ] {
+        let xml = format!(
+            r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+            <office:font-face-decls>
+            <style:font-face style:name="First" svg:font-family="First"/>
+            <style:font-face style:name="Second" svg:font-family="Asian"/>
+            <style:font-face style:name="Other" svg:font-family="Other"/>
+            </office:font-face-decls>
+            <office:styles><style:default-style style:family="paragraph"><style:text-properties {attrs}/></style:default-style></office:styles></office:document-styles>"#
+        );
+        let mut index = crate::page_layout::geometry::Index::default();
+        crate::elements::style::StyleRegistry::read(&xml, &mut index).unwrap();
+        VISITS.set(0);
+        let defaults = index.defaults(Some(&xml)).unwrap();
+        assert_eq!(VISITS.get(), count, "{attrs}");
+        if count == 2 {
+            assert_eq!(defaults.text.script_fonts(), [Some("Asian"), Some("First")]);
+        }
     }
 }
