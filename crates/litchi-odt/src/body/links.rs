@@ -21,7 +21,7 @@ struct Scope {
 pub(super) struct Bindings(Vec<Scope>);
 
 impl Bindings {
-    fn read(xml: &str) -> Self {
+    pub(super) fn read(xml: &str, namespace: Ns) -> Self {
         let mut reader = Reader::from_str(xml);
         let offsets = crate::core::private::XmlOffsets::new(xml);
         let mut scopes = Vec::<Scope>::new();
@@ -42,7 +42,7 @@ impl Bindings {
                             let Some(prefix) = key.strip_prefix("xmlns:") else {
                                 continue;
                             };
-                            let bound = xml::unescape(value) == Ns::Xlink.uri();
+                            let bound = xml::unescape(value) == namespace.uri();
                             if !bound && !visible(xml, &scopes, active, prefix) {
                                 continue;
                             }
@@ -85,6 +85,10 @@ impl Bindings {
         Self(scopes)
     }
 
+    pub(super) fn bound(&self, xml: &str, start: u32, prefix: &str) -> bool {
+        visible(xml, &self.0, self.at(start), prefix)
+    }
+
     fn at(&self, start: u32) -> Option<usize> {
         let mut i = self
             .0
@@ -114,7 +118,7 @@ impl<'a> Node<'a> {
             .body
             .tree
             .links
-            .get_or_init(|| Bindings::read(self.body.content));
+            .get_or_init(|| Bindings::read(self.body.content, Ns::Xlink));
         (&bindings.0, bindings.at(self.body.data(self.id).start))
     }
 

@@ -126,6 +126,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         comments: Default::default(),
         comment_ends: builder.comment_ends,
         links: Default::default(),
+        annotation_bindings: Default::default(),
         styles: styles_out,
         automatic_names,
         common_names,

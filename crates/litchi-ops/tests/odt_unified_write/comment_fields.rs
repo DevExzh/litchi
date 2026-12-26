@@ -19,6 +19,30 @@ fn comment(attributes: &str, header: &str) -> File {
 }
 
 #[test]
+fn state_updates_the_bound_attribute() {
+    for attr in [
+        format!(r#"xmlns:l="{EXT}" l:resolved="false""#),
+        r#"office:resolved="false""#.to_string(),
+        format!(r#"xmlns:loext="{EXT}" loext:resolved="1""#),
+    ] {
+        let file = comment(&attr, "");
+        let edited = apply(&file, &[set(C, &[("resolved", "true")])]);
+        let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+        if attr.contains("xmlns:l=") {
+            assert!(xml.contains(r#"l:resolved="true""#));
+            assert_eq!(xml.matches(":resolved=").count(), 1);
+        } else {
+            assert!(xml.contains(r#"loext:resolved="true""#));
+        }
+        check(&edited, C, &[("done", "true")]);
+        let same = apply(&edited, &[set(C, &[("resolved", "true")])]);
+        assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+        let off = apply(&edited, &[set(C, &[("done", "false")])]);
+        check(&off, C, &[("done", "false")]);
+    }
+}
+
+#[test]
 fn whitespace_in_modified_tags_is_valid() {
     let file = comment(
         r#"office:display = "true" "#,
@@ -65,4 +89,15 @@ fn cdata_and_empty_initials_are_lossless() {
             file.to_bytes().unwrap()
         );
     }
+}
+
+#[test]
+fn state_ignores_rebound_foreign_attributes() {
+    let file = comment(r#"xmlns:loext="urn:foreign" loext:resolved="true""#, "");
+    check(&file, C, &[("done", "false")]);
+    let changed = apply(&file, &[set(C, &[("done", "true")])]);
+    check(&changed, C, &[("done", "true")]);
+    let raw = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert!(raw.contains(r#"loext:resolved="true""#));
+    assert!(raw.contains(r#"loext_:resolved="true""#));
 }

@@ -125,33 +125,47 @@ impl<'a> Node<'a> {
             .find_map(|(ns, local)| self.child_element_text(ns, local))
     }
 
-    /// Whether a comment is marked as resolved. Prefer Writer's
-    /// `loext:resolved` if the two spellings disagree.
+    fn bound(self, ns: Ns, prefix: &str) -> bool {
+        let xml = self.body().content();
+        self.body().tree().annotation_bindings[usize::from(ns == Ns::Loext)]
+            .get_or_init(|| crate::body::links::Bindings::read(xml, ns))
+            .bound(xml, self.range().start as u32, prefix)
+    }
+
+    fn field(self, ns: Ns, local: &str) -> Option<(&'a str, &'a str)> {
+        let tag = self.start_tag();
+        if !tag.contains(local) {
+            return None;
+        }
+        xml::attributes(tag).find(|(key, _)| {
+            key.split_once(':')
+                .is_some_and(|(prefix, attr)| attr == local && self.bound(ns, prefix))
+        })
+    }
+
+    /// Writer only treats the literal true in its extension as resolved.
     #[must_use]
     pub fn resolved(self) -> bool {
-        [Ns::Loext, Ns::Office]
-            .into_iter()
-            .find_map(|ns| self.raw_attribute(ns, "resolved"))
-            .is_some_and(|v| matches!(v.as_ref(), "true" | "1"))
+        self.field(Ns::Loext, "resolved")
+            .is_some_and(|(_, raw)| xml::unescape(raw) == "true")
     }
 
     /// The native name of the comment that this one answers.
     #[must_use]
     pub fn answered_comment(self) -> Option<std::borrow::Cow<'a, str>> {
-        self.raw_attribute(Ns::Loext, "parent-name")
-            .or_else(|| self.raw_attribute(Ns::Office, "parent-name"))
+        [Ns::Loext, Ns::Office]
+            .into_iter()
+            .find_map(|ns| self.field(ns, "parent-name"))
+            .map(|(_, v)| xml::unescape(v))
     }
 
     /// Whether all native spellings agree with the new state and initials.
     #[must_use]
     pub fn comment_fields_agree(self, fields: &CommentUpdate) -> bool {
         if let Some(done) = fields.done {
-            for ns in [Ns::Office, Ns::Loext] {
-                if let Some(v) = self.raw_attribute(ns, "resolved")
-                    && !matches!(
-                        (done, v.as_ref()),
-                        (true, "true" | "1") | (false, "false" | "0")
-                    )
+            for ns in [Ns::Loext, Ns::Office] {
+                if let Some((_, v)) = self.field(ns, "resolved")
+                    && xml::unescape(v) != if done { "true" } else { "false" }
                 {
                     return false;
                 }
@@ -328,22 +342,32 @@ pub(super) fn tag(target: Node<'_>, done: Option<bool>) -> String {
         return tag;
     };
     let value = if done { "true" } else { "false" };
-    let mut found = false;
     for ns in [Ns::Office, Ns::Loext] {
-        let mut name = String::new();
-        prefixes.push_name(&mut name, ns, "resolved");
-        if let Some((_, span)) = xml::attribute_span(&tag, &name) {
-            tag.replace_range(span, value);
-            found = true;
+        if let Some((key, _)) = target.field(ns, "resolved") {
+            if let Some((_, span)) = xml::attribute_span(&tag, key) {
+                tag.replace_range(span, value);
+            }
+        } else if ns == Ns::Loext {
+            let mut pair = String::new();
+            let prefix = prefixes.prefix(ns);
+            if target.bound(ns, prefix) {
+                push_attribute(&mut pair, prefixes, ns, "resolved", value);
+            } else {
+                // Do not shadow a foreign attribute or a declaration on
+                // this annotation when introducing the extension.
+                let mut fresh = prefix.to_owned();
+                while tag.contains(&format!("xmlns:{fresh}="))
+                    || tag.contains(&format!(" {fresh}:"))
+                {
+                    fresh.push('_');
+                }
+                pair = format!(
+                    " xmlns:{fresh}=\"{}\" {fresh}:resolved=\"{value}\"",
+                    ns.uri()
+                );
+            }
+            tag.insert_str(1 + xml::tag_name(&tag).len(), &pair);
         }
-    }
-    if !found {
-        let mut pair = String::new();
-        if !tag.contains(Ns::Loext.uri()) {
-            declare(&mut pair, prefixes, &[Ns::Loext]);
-        }
-        push_attribute(&mut pair, prefixes, Ns::Loext, "resolved", value);
-        tag.insert_str(1 + xml::tag_name(&tag).len(), &pair);
     }
     tag
 }
