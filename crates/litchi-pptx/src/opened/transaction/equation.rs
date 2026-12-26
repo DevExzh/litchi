@@ -83,6 +83,26 @@ fn prepare(
     })
 }
 
+// PowerPoint reads the size of a native equation from its runs, even
+// when the preview and endParaRPr already use the requested size. Keep
+// caller-formatted runs and equations in pre-existing shapes untouched.
+fn size_bare_math(
+    prepared: &mut Prepared,
+    source: EquationSource<'_>,
+    run: &HostRun,
+    dml: &str,
+    bound: &Bindings,
+) -> Result<()> {
+    if matches!(source, EquationSource::Omml(_))
+        && run.font_size_pt().is_some()
+        && !prepared.omml.contains(":rPr")
+    {
+        let sized = litchi_drawingml::math::apply_host_runs(&prepared.omml, run)?;
+        prepared.omml = litchi_drawingml::math::admit_omml(&sized, dml, bound)?;
+    }
+    Ok(())
+}
+
 /// What a placeholder inherits; see [`Edit::placeholder_inheritance`].
 #[derive(Debug, Default)]
 struct Inherited {
@@ -504,14 +524,16 @@ impl Edit {
             None => None,
         };
         let run = HostRun::native(size);
-        let prepared = prepare(
+        let bindings = root_bindings(xml)?;
+        let mut prepared = prepare(
             source,
             Form::Display(Some(Justification::CenterGroup)),
             &run,
             dml,
-            &root_bindings(xml)?,
+            &bindings,
             max_patch_bytes,
         )?;
+        size_bare_math(&mut prepared, source, &run, dml, &bindings)?;
         let picture = render(&prepared.omml, font_size_pt.unwrap_or(DEFAULT_FONT_SIZE_PT))?;
         let (width, height) = fitted(&picture, DEFAULT_INSETS)?;
         let png = fallback_picture(&picture, (width, height), DEFAULT_INSETS, (0.5, 0.0))?;
@@ -751,14 +773,19 @@ impl Edit {
         let old = std::str::from_utf8(&xml[site.content.clone()])
             .map_err(|error| Error::Xml(error.to_string()))?;
         let run = HostRun::of(old)?.unwrap_or_else(|| HostRun::native(None));
-        let prepared = prepare(
+        let bindings = root_bindings(&xml)?;
+        let mut prepared = prepare(
             source,
             Form::of(old)?,
             &run,
             dml,
-            &root_bindings(&xml)?,
+            &bindings,
             max_patch_bytes,
         )?;
+        if xml[block.range.clone()].ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        {
+            size_bare_math(&mut prepared, source, &run, dml, &bindings)?;
+        }
         if prepared.omml == old.trim() {
             return Ok(None);
         }

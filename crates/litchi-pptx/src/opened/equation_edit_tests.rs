@@ -848,3 +848,29 @@ fn an_equation_is_not_added_to_a_shape_without_text() -> Result<()> {
     assert!(edit.commit()?.patch().is_noop());
     Ok(())
 }
+
+#[test]
+fn bare_omml_uses_the_requested_size_across_replacements() -> Result<()> {
+    let mut edit = Package::from_bytes(HANDOUT)?.edit()?;
+    let first = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+    edit.add_equation(0usize, EquationSource::Omml(first), (0, 0), Some(44.0))?;
+    let deck = reopen(&edit.commit()?.into_package());
+    let xml = blob(&deck, "/ppt/slides/slide1.xml");
+    assert!(equations(&xml)?[0].omml().contains(r#"sz="4400""#));
+    let mut edit = deck.edit()?;
+    let second = "<m:oMath><m:r><m:t>y</m:t></m:r></m:oMath>";
+    edit.set_equation(0usize, 0, EquationSource::Omml(second))?;
+    let deck = reopen(&edit.commit()?.into_package());
+    let xml = blob(&deck, "/ppt/slides/slide1.xml");
+    assert!(equations(&xml)?[0].omml().contains(r#"sz="4400""#));
+    let mut edit = deck.edit()?;
+    let styled = r#"<m:oMath><m:r><a:rPr sz="1200" b="1"/><m:t>z</m:t></m:r></m:oMath>"#;
+    edit.set_equation(0usize, 0, EquationSource::Omml(styled))?;
+    let xml = blob(&edit.commit()?.into_package(), "/ppt/slides/slide1.xml");
+    assert!(
+        equations(&xml)?[0]
+            .omml()
+            .contains(r#"<a:rPr sz="1200" b="1"/>"#)
+    );
+    Ok(())
+}
