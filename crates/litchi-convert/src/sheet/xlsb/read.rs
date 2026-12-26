@@ -271,6 +271,7 @@ pub(crate) fn read(
     #[cfg(feature = "ods")]
     let mut storage = Vec::new();
     let mut objects = litchi_xlsx::authoring::ObjectParts::default();
+    let mut differentials = None;
     use litchi_xlsx::calculation_properties::Mode;
     objects.set_calculation_mode(match source.calc().mode() {
         litchi_xlsb::calc::Mode::Manual => Mode::Manual,
@@ -740,9 +741,25 @@ pub(crate) fn read(
                 visible: false,
             });
         }
+        if !sheet.comments.is_empty() {
+            crate::sheet::model::place_notes(
+                &mut sheet,
+                index,
+                source.note_boxes(index),
+                &mut objects,
+            );
+        }
         let location = Location::Sheet { sheet: index };
         if projection.is_some() {
-            super::rules::read(worksheet, index, target, &mut objects, &mut sheet, recorder)?;
+            super::rules::read(
+                worksheet,
+                index,
+                target,
+                &mut objects,
+                &mut sheet,
+                (source, &mut differentials),
+                recorder,
+            )?;
         } else {
             if !worksheet.data_validations().is_empty() {
                 recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;

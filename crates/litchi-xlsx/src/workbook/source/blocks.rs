@@ -272,6 +272,22 @@ impl SourceWorksheet {
         )
     }
 
+    /// The kinds of content this worksheet stores besides its cells, from
+    /// its tags and relationships alone.
+    ///
+    /// # Errors
+    /// Returns an error on a source failure.
+    pub fn content(&self) -> Result<litchi_sheet::content::Content> {
+        let result = self.blocks().and_then(|blocks| {
+            let part = self.owner.package.part(&self.data.part_uri)?;
+            Ok(crate::workbook::worksheet::content::probe(
+                blocks.xml(),
+                part.rels(),
+            ))
+        });
+        self.finish_result(result)
+    }
+
     /// Inspect the drawing's relationships and check small parts for an empty drawing root.
     ///
     /// # Errors

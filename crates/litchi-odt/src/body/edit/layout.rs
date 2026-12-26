@@ -47,8 +47,13 @@ impl crate::body::Body<'_> {
 // Minimal documents can omit style and formatting prefixes on the root.
 // Bind missing names only on the declaration that uses them.
 pub(super) fn declare(style: &mut String, p: &super::Prefixes) {
-    use super::{Ns, xml};
-    for ns in [Ns::Style, Ns::Fo] {
+    use super::Ns;
+    bind(style, p, &[Ns::Style, Ns::Fo]);
+}
+
+pub(super) fn bind(style: &mut String, p: &super::Prefixes, names: &[super::Ns]) {
+    use super::xml;
+    for &ns in names {
         if !p.is_bound(ns)
             && let Some(end) = xml::tag_end(style.as_bytes(), 0)
         {

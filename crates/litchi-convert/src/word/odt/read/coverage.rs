@@ -155,16 +155,15 @@ impl<'a> Element<'a> {
     pub(super) fn parent(self) -> Option<Self> {
         self.raw.parent().map(|n| self.wrap(n))
     }
-    pub(super) fn attribute<'n, 'm>(
-        self,
-        name: impl Into<roxmltree::ExpandedName<'n, 'm>>,
-    ) -> Option<&'a str> {
-        let name = name.into();
+    /// The attribute `name` of a namespace, "" being none. Out of line because
+    /// it has many callers.
+    #[inline(never)]
+    pub(super) fn attribute(self, (namespace, name): (&str, &str)) -> Option<&'a str> {
         let (i, a) = self
             .raw
             .attributes()
             .enumerate()
-            .find(|(_, a)| a.namespace() == name.namespace() && a.name() == name.name())?;
+            .find(|(_, a)| a.namespace().unwrap_or("") == namespace && a.name() == name)?;
         if fidelity::mapped_value(self.raw, a) {
             self.coverage.mark(self.bit() + 1 + i);
         }
@@ -190,7 +189,7 @@ mod tests {
     fn reading_one_attribute_does_not_cover_a_sibling_or_an_unvisited_child() {
         let d = parse("<r a='x' b='y'><ignored/></r>").unwrap();
         let root = d.root_element().consume();
-        assert_eq!(root.attribute("a"), Some("x"));
+        assert_eq!(root.attribute(("", "a")), Some("x"));
         let options = crate::Options::new();
         let mut rec = Recorder::new(&options);
         d.finish(&mut rec, &mut Rendering::default()).unwrap();

@@ -60,7 +60,7 @@ impl Writer<'_, '_, '_> {
         if let Some(n) = numbering {
             let mut a = String::new();
             attr(&mut a, "text:increment", &n.count_by.max(1).to_string());
-            attr(&mut a, "text:offset", &twips_to_cm(n.distance.into()));
+            attr_string(&mut a, "text:offset", twips_to_cm(n.distance.into()));
             attr(
                 &mut a,
                 "text:restart-on-page",
@@ -106,7 +106,7 @@ impl Writer<'_, '_, '_> {
                     },
                 ),
             ] {
-                attr(&mut a, key, &twips_to_cm(v));
+                attr_string(&mut a, key, twips_to_cm(v));
             }
             attr(
                 &mut a,
@@ -122,7 +122,7 @@ impl Writer<'_, '_, '_> {
                 if let Some(f) = number_format(n) {
                     attr(&mut a, "style:num-format", f);
                 } else {
-                    self.loss(Category::Sections, loc)?;
+                    self.lost.note(Category::Sections, "page number format");
                 }
             }
             // Word keeps the line pitch of a section without a grid; only a
@@ -131,19 +131,19 @@ impl Writer<'_, '_, '_> {
             match (p.document_grid, p.line_pitch) {
                 (DocumentGrid::None, _) => {},
                 (DocumentGrid::Lines | DocumentGrid::LinesAndCharacters, Some(v)) => {
-                    attr(
+                    attr_string(
                         &mut a,
                         "style:layout-grid-base-height",
-                        &twips_to_cm(v.into()),
+                        twips_to_cm(v.into()),
                     );
                     attr(&mut a, "style:layout-grid-mode", "line");
                     if p.document_grid == DocumentGrid::LinesAndCharacters {
-                        self.loss(Category::Sections, loc)?;
+                        self.lost.note(Category::Sections, "document grid");
                     }
                 },
                 (DocumentGrid::Lines | DocumentGrid::LinesAndCharacters, None)
                 | (DocumentGrid::SnapToCharacters, _) => {
-                    self.loss(Category::Sections, loc)?;
+                    self.lost.note(Category::Sections, "document grid");
                 },
             }
             let mut children = element("style:page-layout-properties", &a, "");
@@ -218,16 +218,28 @@ impl Writer<'_, '_, '_> {
             }
             shell.master_styles.push_str("</style:master-page>");
             self.check_part_size(shell.master_styles.len() + shell.automatic_styles.len())?;
-            if p.vertical_align != SectionVerticalAlign::Top
-                || p.text_direction.is_some()
-                || p.margin_top < 0
-                || p.margin_bottom < 0
-                || p.line_numbering != numbering
-                || p.line_numbering
-                    .is_some_and(|n| n.start > 0 || n.restart == LineNumberRestart::EachSection)
-            {
-                self.loss(Category::Sections, loc)?;
-            }
+            self.lost.note_all(
+                Category::Sections,
+                &[
+                    (p.gutter > 0, "page gutter"),
+                    (
+                        p.vertical_align != SectionVerticalAlign::Top,
+                        "vertical page alignment",
+                    ),
+                    (p.text_direction.is_some(), "section text direction"),
+                    (
+                        p.margin_top < 0 || p.margin_bottom < 0,
+                        "exact page margins",
+                    ),
+                    (
+                        p.line_numbering != numbering
+                            || p.line_numbering.is_some_and(|n| {
+                                n.start > 1 || n.restart == LineNumberRestart::EachSection
+                            }),
+                        "line numbering",
+                    ),
+                ],
+            );
         }
         Ok(())
     }
@@ -241,7 +253,7 @@ impl Writer<'_, '_, '_> {
         let mut a = String::new();
         attr(&mut a, "fo:column-count", &c.count.max(1).to_string());
         if c.explicit.is_empty() {
-            attr(&mut a, "fo:column-gap", &twips_to_cm(c.space.into()));
+            attr_string(&mut a, "fo:column-gap", twips_to_cm(c.space.into()));
         }
         let mut children = String::new();
         if c.separator {
@@ -287,7 +299,7 @@ impl Writer<'_, '_, '_> {
                 .is_some_and(|next| next.props.start == SectionStart::Continuous);
             let style = self.section_columns(&p.columns, balance);
             styled(out, "text:section", "text:style-name", &style);
-            attr(out, "text:name", &format!("Section{}", i + 1));
+            attr_format(out, "text:name", format_args!("Section{}", i + 1));
             out.push('>');
             let mut master = Some(self.masters[i].clone());
             let before = match (i, p.start) {

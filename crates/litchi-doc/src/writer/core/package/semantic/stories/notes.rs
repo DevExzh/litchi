@@ -73,7 +73,7 @@ impl Builder {
                     ..Default::default()
                 },
                 font_builder,
-            );
+            )?;
             chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
 
             // 2) Note body runs. A legacy plain entry remains one default run.
@@ -101,7 +101,7 @@ impl Builder {
                 chpx_entries.push((
                     fc_text_start,
                     fc_text_end,
-                    codec::build_chpx_grpprl(&formatting, font_builder),
+                    codec::build_chpx_grpprl(&formatting, font_builder)?,
                 ));
             }
 
