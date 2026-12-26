@@ -121,6 +121,18 @@ impl Fonts {
         self.needed = self.names.len();
     }
 
+    pub(super) fn font_index(&self, name: &str, current: Option<u16>) -> Result<u16> {
+        current
+            .filter(|&i| self.names.get(usize::from(i)).is_some_and(|s| s == name))
+            .or_else(|| {
+                self.names
+                    .iter()
+                    .position(|s| s == name)
+                    .and_then(|n| u16::try_from(n).ok())
+            })
+            .ok_or(Error::Refused(Refusal::FontNotFound))
+    }
+
     /// The modifiers that store `value`, or none where `group` shows the
     /// same color in another stored form.
     pub(super) fn fragment(

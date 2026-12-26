@@ -1,5 +1,5 @@
 //! OLE summary properties projected at the document root.
-use super::{PropSpec, READ_SET, ValueType, prop, read};
+use super::*;
 
 pub(in crate::format::doc) static DOCUMENT_PROPS: &[PropSpec] = &[
     prop("title", ValueType::Text, READ_SET),
@@ -31,4 +31,37 @@ pub(in crate::format::doc) static DOCUMENT_PROPS: &[PropSpec] = &[
     ),
     prop("docGrid.linePitch", ValueType::Int, READ_SET),
     prop("docGrid.charSpace", ValueType::Int, READ_SET),
+    prop("docDefaults.font", ValueType::Text, READ_SET),
+    prop("docDefaults.font.eastAsia", ValueType::Text, READ_SET),
+    prop("docDefaults.font.hAnsi", ValueType::Text, READ_SET),
+    prop("docDefaults.font.complexScript", ValueType::Text, READ_SET),
+    prop(
+        "docDefaults.fontSize",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        READ_SET,
+    ),
+    prop(
+        "docDefaults.color",
+        ValueType::Color(ColorContext::Word),
+        READ_SET,
+    ),
+    prop("docDefaults.bold", ValueType::Bool, READ_SET),
+    prop("docDefaults.italic", ValueType::Bool, READ_SET),
+    prop("docDefaults.rtl", ValueType::Bool, READ_SET),
+    prop(
+        "docDefaults.alignment",
+        ValueType::Token(&ALIGNMENT),
+        READ_SET,
+    ),
+    prop(
+        "docDefaults.spaceBefore",
+        ValueType::Length(SPACING),
+        READ_SET,
+    ),
+    prop(
+        "docDefaults.spaceAfter",
+        ValueType::Length(SPACING),
+        READ_SET,
+    ),
+    prop("docDefaults.lineSpacing", ValueType::Text, READ_SET),
 ];

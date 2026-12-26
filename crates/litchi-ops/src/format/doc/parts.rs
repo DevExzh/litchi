@@ -364,6 +364,36 @@ fn style_id(doc: &Doc, istd: u16) -> Option<Value<'_>> {
 }
 
 /// The value at `index` of the style table for style `istd`.
+pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
+    let sheet = doc.parsed().stylesheet()?;
+    let style = sheet.get(0)?;
+    let view = doc
+        .0
+        .defaults
+        .get_or_init(|| Box::new(StyleView::of(sheet, style)));
+    let key = match i {
+        0..=7 => [
+            S_ASCII, S_FONT_EA, S_ANSI, S_FONT_CS, S_SIZE, S_COLOR, S_BOLD, S_ITALIC,
+        ][i],
+        8 => {
+            let flag = litchi_doc::parts::pap::ParagraphFlag::RightToLeft;
+            return view
+                .flags
+                .get_or_init(|| {
+                    litchi_doc::parts::pap::ParagraphFlags::from_sprm(
+                        style.paragraph_sprms().unwrap_or_default(),
+                    )
+                })
+                .get(flag, view.paragraph.as_ref()?)
+                .map(Value::Bool);
+        },
+        9..=11 => [S_ALIGN, S_SPACE_BEFORE, S_SPACE_AFTER][i - 9],
+        12 => return paragraph_layout(view.paragraph.as_ref()?, 23),
+        _ => return None,
+    };
+    style_value(doc, 0, view, key).or_else(|| font(doc, *sheet.default_fonts().get(i)?))
+}
+
 pub(super) fn style_value<'a>(
     doc: &'a Doc,
     istd: u16,

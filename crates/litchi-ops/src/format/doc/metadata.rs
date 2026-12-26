@@ -5,6 +5,7 @@ use std::mem::size_of;
 
 use super::{Doc, StepPatch, WriteCommit};
 use litchi_ole_common::property_set::SummaryProperties;
+pub(super) mod defaults;
 mod group;
 use crate::Props;
 use crate::error::{Code, Error, Result};
@@ -143,6 +144,9 @@ use std::borrow::Cow;
 /// stream must not prevent inspecting the document body.
 #[inline(never)]
 pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
+    if index >= 25 {
+        return super::parts::default_value(doc, index - 25);
+    }
     if index >= 22 {
         let grid = &doc.parsed().sections().last()?.page_grid;
         return Some(match index {
@@ -217,6 +221,7 @@ pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
     let mut target = SummaryProperties::new();
     let mut props = Props::new();
     let mut skipped = false;
+    let mut default_face = false;
     for (i, spec) in DOCUMENT_PROPS.iter().enumerate() {
         if !spec.access.set {
             continue;
@@ -237,6 +242,25 @@ pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
             }
         }
         let Some(v) = value(doc, i) else { continue };
+        // The empty template already uses Times New Roman. Keep script
+        // overrides when a different base face will set all four slots.
+        if let (25..=28, Value::Text(face)) = (i, &v) {
+            if face.trim().is_empty() {
+                skipped = true;
+                continue;
+            }
+            if !default_face && face == "Times New Roman" {
+                continue;
+            }
+            default_face |= i == 25;
+        }
+        if i == 37
+            && let Value::Text(s) = &v
+            && defaults::spacing(&crate::PropValue::from(s.as_ref()), spec.name).is_err()
+        {
+            skipped = true;
+            continue;
+        }
         match (i, &v) {
             (10, Value::Text(app)) if app == litchi_core::producer::NAME => continue,
             (18..=20, Value::Bool(false))
@@ -353,6 +377,7 @@ impl Doc {
 use litchi_doc::{body_text::SectionValue as V, package::edit::DocumentSettings};
 
 struct Root<'a> {
+    defaults: Props<'a>,
     settings: DocumentSettings,
     grid: Vec<V>,
     mapped: Props<'a>,
@@ -365,6 +390,7 @@ impl<'a> Root<'a> {
         use super::marks_write::{boolean, int, invalid, token, unsigned_twips};
         use litchi_doc::section::PageGridMode as Grid;
         let mut settings = DocumentSettings::default();
+        let mut defaults = Props::new();
         let mut grid = Vec::new();
         let mut first = [None; DOCUMENT_PROPS.len()];
         let mut mapped = Props::new();
@@ -379,6 +405,11 @@ impl<'a> Root<'a> {
             else {
                 return Err(refused(name, "unknown or read-only DOC document property"));
             };
+            if (25..38).contains(&index) {
+                defaults.push(key.reborrow(), v.reborrow());
+                layout_key.get_or_insert(name);
+                continue;
+            }
             if repeated(&mut first[index], name, v, spec.ty)? {
                 continue;
             }
@@ -453,6 +484,7 @@ impl<'a> Root<'a> {
         }
 
         Ok(Self {
+            defaults,
             settings,
             grid,
             mapped,

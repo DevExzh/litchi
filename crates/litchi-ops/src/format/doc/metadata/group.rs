@@ -64,7 +64,18 @@ impl<'a> Settings<'a> {
             } else {
                 None
             };
-            changed = self
+            if let Some((name, _)) = root.defaults.iter().next() {
+                let key = name.as_str();
+                let mut edit = self
+                    .doc
+                    .native_edit(&self.limits)
+                    .map_err(|e| state_error(e, key))?;
+                let mut styles = edit.styles().map_err(|e| state_error(e.into(), key))?;
+                changed = super::defaults::stage(&mut styles, &root.defaults)?;
+                styles.finish().map_err(|e| state_error(e.into(), key))?;
+                self.layout = Some(SectionLayouts::new(edit));
+            }
+            changed |= self
                 .layout()
                 .map_err(|e| state_error(e, key))?
                 .set(root.settings, section)
