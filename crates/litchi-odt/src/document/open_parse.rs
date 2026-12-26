@@ -132,6 +132,8 @@ pub(crate) struct OpenParse {
     /// Child elements of the `office:text` body (the projection's top-level
     /// semantic units), counted for the caller's semantic limits.
     units: u64,
+    /// Start tag of the body tracking declaration. Zero marks ambiguity.
+    pub(super) tracking: Option<usize>,
 }
 
 impl OpenParse {
@@ -169,6 +171,7 @@ impl OpenParse {
         let mut depth = 0_usize;
         let mut body_depth = 0_usize;
         let mut units = 0_u64;
+        let mut tracking = None;
         loop {
             let is_eof = reader
                 .visit_event(|resolver, event| -> Result<bool> {
@@ -183,6 +186,9 @@ impl OpenParse {
                         },
                         _ => false,
                     };
+                    if depth == 3 && body_depth == 3 {
+                        crate::metadata::record_tracking(&mut tracking, resolver, event, content_xml);
+                    }
                     match event {
                         Event::Start(element) => {
                             depth += 1;
@@ -238,6 +244,7 @@ impl OpenParse {
             registry: styles.registry,
             style_error,
             units,
+            tracking,
         })
     }
 
@@ -405,6 +412,7 @@ mod tests {
 
         Ok(OpenParse {
             units: 0,
+            tracking: None,
             registry: styles.registry,
             style_error,
         })

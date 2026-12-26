@@ -16,6 +16,28 @@ impl BodyEdits {
         update.text.validate()?;
         update.paragraph.validate()?;
         let mut paragraph = update.paragraph.attributes();
+        let mut text_attrs = update.text.attributes();
+        if let Some(v) = update.hyphenate {
+            text_attrs.push((Ns::Fo, "hyphenate", v.to_string()));
+        }
+        if let Some(v) = update.tab_stop {
+            super::super::properties::check_length(v, "default tab stop", false)?;
+            paragraph.push((Ns::Style, "tab-stop-distance", v.to_string()));
+        }
+        if let Some(v) = update.strict {
+            paragraph.push((
+                Ns::Style,
+                "line-break",
+                if v { "strict" } else { "normal" }.into(),
+            ));
+        }
+        if let Some(v) = update.hanging {
+            paragraph.push((
+                Ns::Style,
+                "punctuation-wrap",
+                if v { "hanging" } else { "simple" }.into(),
+            ));
+        }
         if let Some(rtl) = update.rtl {
             paragraph.push((
                 Ns::Style,
@@ -35,7 +57,7 @@ impl BodyEdits {
         let mut insert = String::new();
         for (local, tag, attrs) in [
             ("paragraph-properties", para, paragraph),
-            ("text-properties", text, update.text.attributes()),
+            ("text-properties", text, text_attrs),
         ] {
             if attrs.is_empty() {
                 continue;

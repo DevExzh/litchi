@@ -203,7 +203,7 @@ impl BodyEdits {
                 if body.content.get(target.clone()) != Some(&body.styles[splice.range.clone()]) {
                     return Err(error());
                 }
-                self.flat_page.push(Splice {
+                self.document_splices.push(Splice {
                     range: target,
                     bytes: splice.bytes.clone(),
                     start_tag: splice.start_tag,

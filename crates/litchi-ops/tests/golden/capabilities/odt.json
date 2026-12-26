@@ -439,6 +439,36 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "defaultTabStop": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoHyphenation": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "kinsoku": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "overflowPunct": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "trackRevisions": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },

@@ -17,6 +17,16 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 impl Document {
+    pub(crate) fn tracking_offset(&self) -> Option<usize> {
+        self.state.tracking
+    }
+
+    /// The explicit revision tracking switch, when present.
+    #[must_use]
+    pub fn track_revisions(&self) -> Option<bool> {
+        crate::metadata::tracking(self.transaction_content_xml(), self.state.tracking)
+    }
+
     /// Paragraph family defaults, or none if the declarations are ambiguous.
     #[must_use]
     pub fn document_defaults(&self) -> Option<crate::metadata::Defaults<'_>> {
@@ -195,6 +205,7 @@ impl Document {
         // the fused pass above; its recorded error surfaces at this point,
         // after the styles.xml parse.
         // Merge content styles into main registry (content styles take precedence)
+        let tracking = content_styles.tracking;
         style_registry.try_extend(content_styles.finish()?)?;
 
         Ok(Self {
@@ -204,6 +215,7 @@ impl Document {
                 styles,
                 meta,
                 pages,
+                tracking,
                 style_registry,
                 tolerance,
                 xml_limits,
@@ -405,6 +417,7 @@ mod tests {
                 content,
                 styles,
                 meta,
+                tracking: None,
                 pages: Default::default(),
                 style_registry,
                 tolerance,

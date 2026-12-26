@@ -29,7 +29,7 @@ static ALIGN: Tokens = Tokens::new(
 );
 
 use spec::write;
-pub(in crate::format::odt) static PROPS: [PropSpec; 12] = [
+pub(in crate::format::odt) static PROPS: [PropSpec; 17] = [
     write("docDefaults.font", ValueType::Text),
     write("docDefaults.font.eastAsia", ValueType::Text),
     write("docDefaults.font.complexScript", ValueType::Text),
@@ -42,6 +42,11 @@ pub(in crate::format::odt) static PROPS: [PropSpec; 12] = [
     write("docDefaults.spaceBefore", ValueType::Length(spec::SPACING)),
     write("docDefaults.spaceAfter", ValueType::Length(spec::SPACING)),
     write("docDefaults.lineSpacing", ValueType::Text),
+    write("defaultTabStop", ValueType::Text),
+    write("autoHyphenation", ValueType::Bool),
+    write("kinsoku", ValueType::Bool),
+    write("overflowPunct", ValueType::Bool),
+    write("trackRevisions", ValueType::Bool),
 ];
 
 fn valid_font(name: &str) -> bool {
@@ -72,6 +77,21 @@ fn equal_length(old: Option<Value<'_>>, new: Option<litchi_odf_common::value::Le
     old == new || old.display(LengthStyle::Points) == new.display(LengthStyle::Points)
 }
 
+fn tab_stop(s: &str) -> Option<Length> {
+    let s = s.trim();
+    let bare = s
+        .strip_suffix("dxa")
+        .or_else(|| s.strip_suffix("DXA"))
+        .unwrap_or(s)
+        .trim();
+    let n = if let Ok(v) = bare.parse::<u32>() {
+        i64::from(v)
+    } else {
+        Length::parse_in(s, LengthContext::WordSpacing).ok()?.emu() / 635
+    };
+    (0..=32767).contains(&n).then(|| Length::from_emu(n * 635))
+}
+
 fn value(d: &Defaults<'_>, i: usize) -> Option<Value<'static>> {
     let t = &d.text;
     match i {
@@ -92,6 +112,16 @@ fn value(d: &Defaults<'_>, i: usize) -> Option<Value<'static>> {
             .filter(|v| !matches!(v,Value::Length(l) if !(0..=i32::MAX as i64).contains(&l.emu())))
             .map(Value::into_owned),
         11 => line_value(d.paragraph.line_height()?).map(Value::from),
+        12 => {
+            let v = Length::parse(&d.tab_stop?.to_string()).ok()?;
+            let twips = (v.emu() as f64 / 635.).round() as i64;
+            (1..=32767)
+                .contains(&twips)
+                .then(|| Value::from(super::odf_length(Length::from_emu(twips * 635))))
+        },
+        13 => d.hyphenate.map(Value::Bool),
+        14 => d.strict.map(Value::Bool),
+        15 => d.hanging.map(Value::Bool),
         _ => None,
     }
 }
@@ -112,14 +142,19 @@ impl Odt {
             return Ok(v.as_deref());
         }
         let defaults = self.defaults()?;
+        let tracking = match self.owner() {
+            OdtOwner::Eager(doc) => doc.track_revisions(),
+            #[cfg(any(unix, windows))]
+            OdtOwner::Source(doc) => self.owner().finish(doc.track_revisions())?,
+        };
         Ok(self
             .0
             .defaults
             .get_or_init(|| {
-                defaults.and_then(|d| {
-                    let values = std::array::from_fn(|i| value(&d, i));
-                    values.iter().any(Option::is_some).then(|| Box::new(values))
-                })
+                let mut values =
+                    std::array::from_fn(|i| defaults.as_ref().and_then(|d| value(d, i)));
+                values[16] = tracking.map(Value::Bool);
+                values.iter().any(Option::is_some).then(|| Box::new(values))
             })
             .as_deref())
     }
@@ -168,11 +203,20 @@ fn spacing(s: &str) -> Result<LineHeight> {
 pub(super) struct Assignments<'a> {
     names: [Option<&'a str>; PROPS.len()],
     change: DefaultsUpdate,
+    tracking: Option<bool>,
 }
 
 impl<'a> Assignments<'a> {
     pub(super) fn accept(&mut self, name: &'a str, v: &PropValue<'_>) -> Result<bool> {
-        let Some(i) = PROPS.iter().position(|p| p.name.eq_ignore_ascii_case(name)) else {
+        let canonical = if name.eq_ignore_ascii_case("trackChanges") {
+            "trackRevisions"
+        } else {
+            name
+        };
+        let Some(i) = PROPS
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(canonical))
+        else {
             return Ok(false);
         };
         self.assign(i, name, v)
@@ -201,6 +245,22 @@ impl<'a> Assignments<'a> {
                     d.text.scripts.get_or_insert_default().fonts[i - 1] = Some(font);
                 }
             },
+            (12, Coerced::Text(s)) => {
+                let n = tab_stop(&s).ok_or_else(|| {
+                    refusal(
+                        Code::InvalidValue,
+                        "expected a tab interval from 0 to 32767 twips",
+                    )
+                })?;
+                if n.emu() == 0 {
+                    return Err(unsupported());
+                }
+                d.tab_stop = Some(super::typed(&super::odf_length(n), key)?);
+            },
+            (13, Coerced::Bool(v)) => d.hyphenate = Some(v),
+            (14, Coerced::Bool(v)) => d.strict = Some(v),
+            (15, Coerced::Bool(v)) => d.hanging = Some(v),
+            (16, Coerced::Bool(v)) => self.tracking = Some(v),
             (7, Coerced::Bool(rtl)) => d.rtl = Some(rtl),
             (8, Coerced::Token(align)) => {
                 d.paragraph.align = Some(align.parse().map_err(|_| unsupported())?)
@@ -221,6 +281,18 @@ impl<'a> Assignments<'a> {
     }
 
     pub(super) fn stage(mut self, file: &Odt, edit: &mut Edit) -> Result<()> {
+        if let Some(enabled) = self.tracking
+            && let Some(key) = self.names[16].take()
+        {
+            edit.set_track_revisions(enabled).map_err(|e| match e {
+                litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_)) => refusal(
+                    Code::UnsupportedProperty,
+                    "cannot edit protected or ambiguous ODT tracking settings",
+                )
+                .with_property_wire(key.to_owned()),
+                _ => super::odf_error(e),
+            })?;
+        }
         let Some(first) = self.names.iter().flatten().next() else {
             return Ok(());
         };
@@ -280,7 +352,28 @@ impl<'a> Assignments<'a> {
         {
             p.line_height = None;
         }
-        if d.rtl.is_none() && d.text.is_empty() && p.is_empty() {
+        if d.hyphenate == held.hyphenate {
+            d.hyphenate = None;
+        }
+        if d.strict == held.strict {
+            d.strict = None;
+        }
+        if d.hanging == held.hanging {
+            d.hanging = None;
+        }
+        if let Some(n) = d.tab_stop
+            && value(&held, 12) == Some(Value::from(n.to_string()))
+        {
+            d.tab_stop = None;
+        }
+        if d.tab_stop.is_none()
+            && d.hyphenate.is_none()
+            && d.strict.is_none()
+            && d.hanging.is_none()
+            && d.rtl.is_none()
+            && d.text.is_empty()
+            && p.is_empty()
+        {
             return Ok(());
         }
         edit.set_defaults(d).map_err(|e| match e {

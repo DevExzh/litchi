@@ -55,6 +55,7 @@ pub struct SourceBackedDocument {
     content: Content,
     styles: Option<Styles>,
     meta: Option<Meta>,
+    tracking: Option<usize>,
     pages: crate::page_layout::geometry::Index,
     style_registry: StyleRegistry,
     text_queries: AtomicUsize,
@@ -292,13 +293,22 @@ impl SourceBackedDocument {
             if let Some(styles_part) = styles.as_ref() {
                 style_registry = StyleRegistry::read(styles_part.xml_content(), &mut pages)?;
             }
+            let tracking = content_styles.tracking;
             style_registry.try_extend(content_styles.finish()?)?;
 
-            Ok((content, styles, meta, style_registry, pages, tolerance))
+            Ok((
+                content,
+                styles,
+                meta,
+                style_registry,
+                pages,
+                tolerance,
+                tracking,
+            ))
         })();
         let observed = source.version()?;
         ensure_current(source_version, observed)?;
-        let (content, styles, meta, style_registry, pages, tolerance) = parsed?;
+        let (content, styles, meta, style_registry, pages, tolerance, tracking) = parsed?;
 
         Ok(Self {
             package,
@@ -308,6 +318,7 @@ impl SourceBackedDocument {
             styles,
             meta,
             pages,
+            tracking,
             style_registry,
             text_queries: AtomicUsize::new(0),
             text_cache: OnceLock::new(),
@@ -362,6 +373,17 @@ impl SourceBackedDocument {
         let value = self.content.xml_content();
         self.check_source()?;
         Ok(value)
+    }
+
+    /// The explicit revision tracking switch, when present.
+    ///
+    /// # Errors
+    /// Returns an error if the underlying source changed.
+    pub fn track_revisions(&self) -> Result<Option<bool>> {
+        Ok(crate::metadata::tracking(
+            self.content_xml()?,
+            self.tracking,
+        ))
     }
 
     /// Paragraph family defaults, or none if the declarations are ambiguous.

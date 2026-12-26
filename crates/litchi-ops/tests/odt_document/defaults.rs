@@ -16,6 +16,11 @@ static DEFAULTS: &[(&str, &str, &str)] = &[
     ("docDefaults.spaceBefore", "8pt", "0pt"),
     ("docDefaults.spaceAfter", "2pt", "11pt"),
     ("docDefaults.lineSpacing", "1.15x", "16pt"),
+    ("defaultTabStop", "36pt", "21pt"),
+    ("autoHyphenation", "true", "false"),
+    ("kinsoku", "true", "false"),
+    ("overflowPunct", "false", "true"),
+    ("trackRevisions", "true", "false"),
 ];
 
 fn set(props: Props<'static>) -> BatchItem<'static> {
@@ -162,4 +167,39 @@ fn warning_mode_skips_only_unrepresentable_defaults() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn tracking_keeps_the_table_and_protected_tracking_names_the_requested_alias() {
+    let keep = r#"<t:changed-region t:id="keep"><t:insertion><o:change-info/></t:insertion></t:changed-region>"#;
+    for protection in ["", r#"t:protection-key="AQID""#] {
+        let file = super::with_body(
+            "",
+            &format!(
+                r#"<t:tracked-changes t:track-changes="false" {protection}>{keep}</t:tracked-changes><t:p>Still here</t:p>"#
+            ),
+        );
+        let props = Props::from_wire([("title", "Kept"), ("TrackChanges", "true")]);
+        let result = file
+            .batch_with(
+                &[set(props)],
+                &Options::new().unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        let saved = result.file();
+        assert_eq!(property(saved, "title").as_deref(), Some("Kept"));
+        assert_eq!(
+            property(saved, "trackRevisions").as_deref(),
+            Some(if protection.is_empty() {
+                "true"
+            } else {
+                "false"
+            })
+        );
+        assert!(
+            String::from_utf8(saved.to_bytes().unwrap())
+                .unwrap()
+                .contains(keep)
+        );
+    }
 }

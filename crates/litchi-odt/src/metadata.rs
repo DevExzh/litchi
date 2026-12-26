@@ -28,6 +28,44 @@
 pub(crate) mod defaults;
 pub use defaults::{Defaults, DefaultsUpdate};
 
+#[inline]
+pub(crate) fn record_tracking(
+    at: &mut Option<usize>,
+    resolver: &quick_xml::name::NamespaceResolver,
+    event: &quick_xml::events::Event<'_>,
+    content: &str,
+) {
+    use quick_xml::{
+        events::Event,
+        name::{Namespace, ResolveResult},
+    };
+    if let Event::Start(tag) | Event::Empty(tag) = event
+        && tag.name().as_ref().ends_with(b"tracked-changes")
+        && tag.local_name().as_ref() == b"tracked-changes"
+        && matches!(resolver.resolve_element(tag.name()).0,ResolveResult::Bound(Namespace(uri)) if uri==litchi_odf_common::namespace::TEXTNS.as_bytes())
+    {
+        *at = Some(if at.is_some() {
+            0
+        } else {
+            tag.as_ptr() as usize - content.as_ptr() as usize - 1
+        });
+    }
+}
+
+pub(crate) fn tracking(content: &str, at: Option<usize>) -> Option<bool> {
+    use crate::body::xml;
+    let at = at.filter(|&at| at != 0)?;
+    let tag = &content[at..xml::tag_end(content.as_bytes(), at)?];
+    let prefix = xml::tag_name(tag).split_once(':')?.0;
+    let (_, raw) =
+        xml::attributes(tag).find(|(k, _)| k.split_once(':') == Some((prefix, "track-changes")))?;
+    match xml::unescape(raw).as_ref() {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
 /// The family error: typed limits plus the common-core payload.
 pub use litchi_odf_common::Error;
 /// The dimension named by [`Error::Limit`] and [`Error::InvalidLimit`].
@@ -59,6 +97,16 @@ impl Edit {
             inner: package.edit_flat_projection(),
             fields: 0,
         }
+    }
+
+    /// Set the revision tracking switch without replacing recorded changes.
+    ///
+    /// # Errors
+    /// Refuses protected or ambiguous tracking declarations.
+    pub fn set_track_revisions(&mut self, enabled: bool) -> Result<(), Error> {
+        self.inner.set_track_revisions(enabled)?;
+        self.fields += 1;
+        Ok(())
     }
 
     /// Change the first master page's layout using ODF attribute values.

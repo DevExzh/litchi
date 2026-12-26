@@ -95,6 +95,27 @@ impl Index {
         };
         Some(Defaults {
             tags: [style, paragraph, text],
+            tab_stop: attr(Ns::Style, "tab-stop-distance").and_then(|s| s.parse().ok()),
+            hyphenate: xml::attributes(text).find_map(|(k, v)| {
+                if !p.is(k.as_bytes(), Ns::Fo, "hyphenate") {
+                    return None;
+                }
+                match xml::unescape(v).as_ref() {
+                    "true" | "1" => Some(true),
+                    "false" | "0" => Some(false),
+                    _ => None,
+                }
+            }),
+            strict: match attr(Ns::Style, "line-break").as_deref() {
+                Some("strict") => Some(true),
+                Some("normal") => Some(false),
+                _ => None,
+            },
+            hanging: match attr(Ns::Style, "punctuation-wrap").as_deref() {
+                Some("hanging") => Some(true),
+                Some("simple") => Some(false),
+                _ => None,
+            },
             paragraph: ParagraphProperties::read(paragraph, &p),
             text: TextProperties::read(text, &p),
             rtl: match attr(Ns::Style, "writing-mode").as_deref() {
@@ -122,6 +143,14 @@ fn opening(xml: &str, at: usize) -> Option<&str> {
 #[derive(Default, Debug)]
 #[non_exhaustive]
 pub struct Defaults<'a> {
+    /// Distance between default tab stops.
+    pub tab_stop: Option<litchi_odf_common::value::Length>,
+    /// Automatic word hyphenation.
+    pub hyphenate: Option<bool>,
+    /// Apply strict line breaking rules.
+    pub strict: Option<bool>,
+    /// Allow punctuation to hang beyond the end of a line.
+    pub hanging: Option<bool>,
     pub(crate) prefixes: Option<Prefixes>,
     pub(crate) tags: [&'a str; 3],
     /// Character declarations, independent of named styles.
@@ -142,6 +171,14 @@ pub struct Defaults<'a> {
 #[derive(Default, Debug)]
 #[non_exhaustive]
 pub struct DefaultsUpdate {
+    /// Distance between default tab stops.
+    pub tab_stop: Option<litchi_odf_common::value::Length>,
+    /// Automatic word hyphenation.
+    pub hyphenate: Option<bool>,
+    /// Apply strict line breaking rules.
+    pub strict: Option<bool>,
+    /// Allow punctuation to hang beyond the end of a line.
+    pub hanging: Option<bool>,
     /// Character properties.
     pub text: crate::body::TextPropertyUpdate,
     /// Paragraph properties.

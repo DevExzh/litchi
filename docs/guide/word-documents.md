@@ -434,6 +434,27 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## ODT and FODT document defaults
+
+Use `/` to set the default paragraph and character formatting. A paragraph
+or style with its own value keeps it, even when it repeated the previous
+default. Changing `docDefaults.font` supplies the Western, East Asian and
+complex script families. Set `docDefaults.font.eastAsia` or
+`docDefaults.font.complexScript` in the same edit to choose a different
+family for that script. ODT has one Western family for ASCII and high ANSI.
+
+The other keys are `docDefaults.fontSize`, `docDefaults.color`,
+`docDefaults.bold`, `docDefaults.italic`, `docDefaults.rtl`,
+`docDefaults.alignment`, `docDefaults.spaceBefore`,
+`docDefaults.spaceAfter` and `docDefaults.lineSpacing`. Use an opaque
+RGB color. Line spacing accepts a multiple such as `1.15x`, a percentage
+or a fixed length such as `14pt`.
+
+`defaultTabStop` accepts a positive interval in twips or a length such as
+`36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
+breaking and `overflowPunct` for hanging punctuation. `trackRevisions`
+controls the tracking switch. Existing changes stay in the document.
+
 ## ODT and FODT page layout
 
 At `/`, read or set `pageWidth`, `pageHeight`, `orientation`, `marginTop`,
@@ -445,6 +466,11 @@ the edited layout change together.
 
 With a header, `marginTop` measures the distance from the page edge to
 the header. Without a header it measures the distance to the body text.
+Use `marginHeader` when a header is active and `marginFooter` when a footer
+is active. These are the same distances as `marginTop` and `marginBottom`
+respectively. Set each distance once. `mirrorMargins` enables facing pages
+and `marginGutter` sets the binding offset within the margin in LibreOffice.
+
 LibreOffice can save individual column widths. Those layouts keep their
 column count and gap. A single column can store a gap for later use.
 
