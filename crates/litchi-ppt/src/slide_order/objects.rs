@@ -121,14 +121,18 @@ impl Transaction {
     pub(crate) fn release_objects(&mut self) -> Result<()> {
         let doc = &self.working.document;
         if self.working.has_signature
-            || !doc
-                .record()
-                .children
-                .iter()
-                .any(|r| matches!(r.record_type, T::ExObjList | T::SoundCollection))
             || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
         {
             return Ok(());
+        }
+        let notes = self.without_orphaned_notes()?;
+        if !doc
+            .record()
+            .children
+            .iter()
+            .any(|r| matches!(r.record_type, T::ExObjList | T::SoundCollection))
+        {
+            return self.publish_cleanup(notes);
         }
         let mut live = Uses::default();
         let mut gone = Uses::default();
@@ -145,7 +149,7 @@ impl Transaction {
         if let Some(info) = doc.record().extract_document_info() {
             kept.insert(info.notes_master_persist_id_ref);
         }
-        for list in wire::children(doc.bytes())? {
+        for list in wire::children(notes.as_deref().unwrap_or(doc.bytes()))? {
             let list = list?;
             if wire::record_type(list)? == T::SlideListWithText.as_u16()
                 && wire::record_instance(list)? == 2
@@ -240,13 +244,13 @@ impl Transaction {
         let mut sounds = gone.sounds;
         sounds.remove(&0);
         if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
-            return Ok(());
+            return self.publish_cleanup(notes);
         }
         let mut removed = BTreeSet::new();
         let mut retained = HashSet::new();
         let mut tips = HashSet::new();
         let before = doc.bytes();
-        let mut after = filter(before, &mut |r| {
+        let mut after = filter(notes.as_deref().unwrap_or(before), &mut |r| {
             if wire::record_type(r)? != T::ExObjList.as_u16() {
                 return Ok(None);
             }
@@ -274,6 +278,7 @@ impl Transaction {
             })?;
             Ok(list.map(|list| if list.len() == 20 { Vec::new() } else { list }))
         })?;
+        after = after.or(notes);
         sounds.retain(|id| !live.sounds.contains(id));
         if (!tips.is_empty() || !sounds.is_empty())
             && let Some(cleaned) =
@@ -314,6 +319,17 @@ impl Transaction {
         // Release the objects separately, with the matching hyperlink cache.
         self.publish_pages(rewrites)?;
         self.live_document_changed = true;
+        Ok(())
+    }
+    fn publish_cleanup(&mut self, document: Option<Vec<u8>>) -> Result<()> {
+        if let Some(after) = document {
+            self.publish_pages(vec![Rewrite {
+                owner: Owner::Document,
+                before: self.working.document.bytes().into(),
+                after: after.into(),
+            }])?;
+            self.live_document_changed = true;
+        }
         Ok(())
     }
 }

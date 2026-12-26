@@ -119,13 +119,10 @@ impl Transaction {
     /// A notes list entry makes its page live even after the slide goes
     /// away. `PowerPoint` rejects the dangling `NotesAtom.slideIdRef`. Leave
     /// both persisted pages intact for undo and detach just the list entry.
-    pub(crate) fn release_notes(&mut self) -> Result<()> {
+    pub(super) fn without_orphaned_notes(&self) -> Result<Option<Vec<u8>>> {
         let doc = &self.working.document;
-        if doc.structure().notes_list_child_index().is_none()
-            || self.working.has_signature
-            || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
-        {
-            return Ok(());
+        if doc.structure().notes_list_child_index().is_none() {
+            return Ok(None);
         }
         // Resolve the projected order once, including earlier deletions.
         // A newly inserted slide can reuse the number of a deleted slide,
@@ -151,18 +148,18 @@ impl Transaction {
             // SlideAtom.notesIdRef is the forward link. An old NotesAtom
             // can still name a slide ID since reused by a different page.
             let Ok(record) = reader.record_bytes_in_snapshot(slide.persist_id()) else {
-                return Ok(());
+                return Ok(None);
             };
             let Ok(Some(atom)) = blank::find_nested(record, &[T::SlideAtom.as_u16()]) else {
-                return Ok(());
+                return Ok(None);
             };
             if atom.len() != 32 {
-                return Ok(());
+                return Ok(None);
             }
             kept.insert(super::read_payload_u32(atom, 24)?);
         }
         let before = doc.bytes();
-        let after = super::objects::filter(before, &mut |list| {
+        super::objects::filter(before, &mut |list| {
             if wire::record_type(list)? != T::SlideListWithText.as_u16()
                 || wire::record_instance(list)? != 2
             {
@@ -184,16 +181,7 @@ impl Transaction {
                     r
                 }
             }))
-        })?;
-        if let Some(after) = after {
-            self.publish_pages(vec![Rewrite {
-                owner: Owner::Document,
-                before: before.into(),
-                after: after.into(),
-            }])?;
-            self.live_document_changed = true;
-        }
-        Ok(())
+        })
     }
 
     pub(crate) fn change_notes_page(

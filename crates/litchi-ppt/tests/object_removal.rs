@@ -358,3 +358,40 @@ fn opaque_slide_tags_survive_without_hiding_object_deletions() {
 
 #[path = "object_removal/sounds.rs"]
 mod sounds;
+
+#[test]
+fn notes_and_object_cleanup_share_one_publication() {
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/45543.ppt"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(FIRST).unwrap();
+    let commit = edit.commit().unwrap();
+    let limits = PatchLimits::new(
+        BlobLimits::new(100, 1 << 24, 1 << 26),
+        1 << 20,
+        64,
+        16,
+        4096,
+        8 << 20,
+    );
+    let patch = commit.patch().to_durable(limits).unwrap();
+    assert_eq!(patch.operations().len(), 2);
+    let replay = source.apply_durable(&patch).unwrap();
+    assert!(replay.package().to_bytes().unwrap() == commit.package().to_bytes().unwrap());
+    let undo = replay.package().apply_durable(&patch.inverse()).unwrap();
+    assert_eq!(
+        undo.package()
+            .presentation()
+            .unwrap()
+            .slide_at(0)
+            .unwrap()
+            .unwrap()
+            .speaker_notes()
+            .unwrap()
+            .unwrap()
+            .notes_id(),
+        256
+    );
+}
