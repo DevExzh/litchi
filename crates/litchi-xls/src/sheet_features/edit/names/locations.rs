@@ -6,8 +6,8 @@ use crate::hyperlinks::parse_hlink_record;
 use crate::sheet_features::encode::hyperlink_string;
 use std::collections::BTreeSet;
 
-/// Receives the one-based tab holding a link, if known, and its destination.
-type Replacement<'a> = &'a mut dyn FnMut(Option<u16>, &str) -> Result<Option<String>>;
+/// Receives the name of the sheet holding a link, if known, and its destination.
+type Replacement<'a> = &'a mut dyn FnMut(Option<&str>, &str) -> Result<Option<String>>;
 
 fn captured(location: &str, other: &str) -> super::Error {
     crate::Error::UnsupportedFeature(format!(
@@ -70,14 +70,11 @@ pub(super) fn update(
         return Ok(());
     }
 
-    let tabs: Vec<_> = (1..=globals.bounds.len() as u16).map(tab_name).collect();
     rewrite(bytes, globals, limits, &mut |holder, location| {
         let (prefix, name) = location.split_at(location.rfind('!').map_or(0, |i| i + 1));
         let sheet = prefix.strip_suffix('!').map(unquote);
         // Without a qualifier, the names of the link's own sheet come first.
-        let home = sheet
-            .as_deref()
-            .or_else(|| tabs.get(usize::from(holder?).checked_sub(1)?)?.as_deref());
+        let home = sheet.as_deref().or(holder);
         let matches = |sheet: Option<&str>, tab: &Option<String>| {
             sheet.is_none_or(|s| {
                 tab.as_ref()
@@ -245,14 +242,24 @@ fn rewrite(
     }
     // BoundSheet order can differ from the physical sheet order.
     let mut sheets = Vec::new();
-    for (sheet, tab) in globals.bounds.iter().zip(1u16..) {
+    for sheet in &globals.bounds {
         if matches!(sheet.kind, 0 | 1) {
-            sheets.push((sheet.position, tab));
+            sheets.push(sheet.position);
         }
     }
     sheets.sort_unstable();
-    let mut links = Vec::new();
-    for (position, tab) in sheets {
+    // Rebuild all matching records together so every INDEX and BoundSheet
+    // pointer is relocated once. Preserve display, frame, GUID and time.
+    let mut spans = Vec::new();
+    let mut delta = 0i64;
+    for position in sheets {
+        let tab = globals
+            .bounds
+            .iter()
+            .find(|b| b.position == position)
+            .and_then(|b| crate::sheet_features::read::sheet_name(b.record.payload(bytes)));
+        let tab = tab.as_deref();
+        let mut links = Vec::new();
         let mut drawing = Vec::new();
         let mut continuation = false;
         let mut check = Ok(());
@@ -262,50 +269,39 @@ fn rewrite(
             if continuation {
                 drawing.extend_from_slice(r.payload(bytes));
             } else if r.kind == stream::HLINK {
-                links.push((r, tab));
+                links.push(r);
             } else if check.is_ok()
                 && let Some((tokens, extra)) = formula_parts(r, bytes)
             {
-                check = formula_link(Some(tab), tokens, extra, replacement);
+                check = formula_link(tab, tokens, extra, replacement);
             }
         })?;
         check?;
-        drawing_links(Some(tab), &drawing, limits, replacement)?;
-    }
-    if links.is_empty() {
-        return Ok(());
-    }
-    // Rebuild all matching records together so every INDEX and BoundSheet
-    // pointer is relocated once. Preserve display, frame, GUID and time.
-    let mut spans = Vec::new();
-    let mut delta = 0i64;
-    for (r, tab) in links {
-        let p = r.payload(bytes);
-        if crate::hyperlinks::target_less_flags(p).is_some() || stream::u32_at(p, 28) & 9 != 8 {
-            continue;
+        drawing_links(tab, &drawing, limits, replacement)?;
+        for r in links {
+            let p = r.payload(bytes);
+            if crate::hyperlinks::target_less_flags(p).is_some() || stream::u32_at(p, 28) & 9 != 8 {
+                continue;
+            }
+            let Some((location, tail)) = stored_location(p, limits)? else {
+                continue;
+            };
+            let Some(new) = replacement(tab, &location)? else {
+                continue;
+            };
+            let end = p.len() - tail;
+            let units = location.encode_utf16().count();
+            let start = end
+                .checked_sub(6 + 2 * units)
+                .filter(|at| stream::u32_at(p, *at) as usize == units + 1)
+                .ok_or_else(|| invalid("invalid hyperlink location length"))?;
+            let mut data = p[..start].to_vec();
+            hyperlink_string(&mut data, &new)?;
+            data.extend_from_slice(&p[end..]);
+            let record = stream::record(r.kind, &data)?;
+            delta += record.len() as i64 - (r.end - r.start) as i64;
+            spans.push((r, record, delta));
         }
-        let link = parse_hlink_record(p, limits)?;
-        let Some(location) = link.location() else {
-            continue;
-        };
-        let Some(new) = replacement(Some(tab), location)? else {
-            continue;
-        };
-        let end = p.len()
-            - 16 * usize::from(link.hyperlink_guid().is_some())
-            - 8 * usize::from(link.creation_time().is_some());
-        let start = end
-            .checked_sub(6 + 2 * location.encode_utf16().count())
-            .ok_or_else(|| invalid("invalid hyperlink location length"))?;
-        let mut data = p[..start].to_vec();
-        if stream::u32_at(p, start) as usize != location.encode_utf16().count() + 1 {
-            return Err(invalid("invalid hyperlink location length"));
-        }
-        hyperlink_string(&mut data, &new)?;
-        data.extend_from_slice(&p[end..]);
-        let record = stream::record(r.kind, &data)?;
-        delta += record.len() as i64 - (r.end - r.start) as i64;
-        spans.push((r, record, delta));
     }
     let Some((first, _, _)) = spans.first() else {
         return Ok(());
@@ -335,6 +331,18 @@ fn rewrite(
     Ok(())
 }
 
+/// The internal destination of a link and the length of the fields after it.
+#[inline(never)]
+fn stored_location(
+    payload: &[u8],
+    limits: &crate::SourceLimits,
+) -> Result<Option<(String, usize)>> {
+    let link = parse_hlink_record(payload, limits)?;
+    let tail = 16 * usize::from(link.hyperlink_guid().is_some())
+        + 8 * usize::from(link.creation_time().is_some());
+    Ok(link.location().map(|text| (text.to_owned(), tail)))
+}
+
 // Keep references opaque. We need the argument tree, not the value or
 // rendered spelling of a link's label, which may itself be a name.
 struct LinkOperands;
@@ -356,7 +364,7 @@ impl crate::formula_expr::DecodeContext for LinkOperands {
 }
 
 fn formula_link(
-    tab: Option<u16>,
+    tab: Option<&str>,
     tokens: &[u8],
     extra: &[u8],
     replacement: Replacement<'_>,
@@ -407,7 +415,7 @@ fn formula_link(
 // Shape links are OfficeArt IHlink properties, including in nested
 // groups. Reading them does not give permission to rebuild the drawing.
 fn drawing_links(
-    tab: Option<u16>,
+    tab: Option<&str>,
     mut data: &[u8],
     limits: &crate::SourceLimits,
     replacement: Replacement<'_>,
@@ -424,8 +432,8 @@ fn drawing_links(
         {
             let mut payload = vec![0; 8];
             payload.extend_from_slice(link);
-            if let Some(location) = parse_hlink_record(&payload, limits)?.location()
-                && replacement(tab, location)?.is_some()
+            if let Some((location, _)) = stored_location(&payload, limits)?
+                && replacement(tab, &location)?.is_some()
             {
                 return Err(field_refusal(
                     "name",
