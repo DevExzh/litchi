@@ -1349,6 +1349,7 @@ impl Edit {
             ))
         })?;
         inner.drop_slide_grids()?;
+        inner.release_notes()?;
         inner.release_objects()?;
         let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();

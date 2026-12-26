@@ -116,6 +116,86 @@ fn update_list(document: &[u8], id: u32, persist: u32, insert: bool) -> Result<V
 }
 
 impl Transaction {
+    /// A notes list entry makes its page live even after the slide goes
+    /// away. `PowerPoint` rejects the dangling `NotesAtom.slideIdRef`. Leave
+    /// both persisted pages intact for undo and detach just the list entry.
+    pub(crate) fn release_notes(&mut self) -> Result<()> {
+        let doc = &self.working.document;
+        if doc.structure().notes_list_child_index().is_none()
+            || self.working.has_signature
+            || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
+        {
+            return Ok(());
+        }
+        // Resolve the projected order once, including earlier deletions.
+        // A newly inserted slide can reuse the number of a deleted slide,
+        // but cannot own its notes.
+        let projected;
+        let slides = if self.structural.is_empty() {
+            doc.slides()
+        } else {
+            projected = self.document.slides()?;
+            &projected
+        };
+        // A text or drawing edit leaves page ownership intact. Reuse the
+        // opened stream unless the transaction also edited the live lists.
+        let reader = match &self.opened {
+            Some(source) if !self.live_document_changed => &source.0,
+            _ => &self.working_presentation()?,
+        };
+        let mut kept = std::collections::HashSet::new();
+        for slide in slides {
+            if self.inserted_records.contains_key(&slide.persist_id()) {
+                continue;
+            }
+            // SlideAtom.notesIdRef is the forward link. An old NotesAtom
+            // can still name a slide ID since reused by a different page.
+            let Ok(record) = reader.record_bytes_in_snapshot(slide.persist_id()) else {
+                return Ok(());
+            };
+            let Ok(Some(atom)) = blank::find_nested(record, &[T::SlideAtom.as_u16()]) else {
+                return Ok(());
+            };
+            if atom.len() != 32 {
+                return Ok(());
+            }
+            kept.insert(super::read_payload_u32(atom, 24)?);
+        }
+        let before = doc.bytes();
+        let after = super::objects::filter(before, &mut |list| {
+            if wire::record_type(list)? != T::SlideListWithText.as_u16()
+                || wire::record_instance(list)? != 2
+            {
+                return Ok(None);
+            }
+            let filtered = super::objects::filter(list, &mut |entry| {
+                if wire::record_type(entry)? == T::SlidePersistAtom.as_u16()
+                    && entry.len() == 28
+                    && !kept.contains(&super::read_payload_u32(entry, 20)?)
+                {
+                    return Ok(Some(Vec::new()));
+                }
+                Ok(None)
+            })?;
+            Ok(filtered.map(|r| {
+                if r.len() == wire::HEADER_LEN {
+                    Vec::new()
+                } else {
+                    r
+                }
+            }))
+        })?;
+        if let Some(after) = after {
+            self.publish_pages(vec![Rewrite {
+                owner: Owner::Document,
+                before: before.into(),
+                after: after.into(),
+            }])?;
+            self.live_document_changed = true;
+        }
+        Ok(())
+    }
+
     pub(crate) fn change_notes_page(
         &mut self,
         position: Position,
@@ -236,5 +316,104 @@ impl Transaction {
                 rewrites: changes,
             }));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Snapshot;
+    use crate::{Package, RecordType};
+    use litchi_core::Position;
+    use litchi_core::patch::{BlobLimits, PatchLimits};
+
+    const DECK: &[u8] = include_bytes!("../../../../test-data/poi/test-data/slideshow/45543.ppt");
+
+    fn entries(package: &Package) -> Vec<crate::Record> {
+        let snapshot = Snapshot::from_bytes(package.to_bytes().unwrap()).unwrap();
+        let document = snapshot.document;
+        let Some(i) = document.structure().notes_list_child_index() else {
+            return vec![];
+        };
+        let list = &document.record().children[i];
+        assert!(!list.children.is_empty());
+        assert_eq!(list.record_type, RecordType::SlideListWithText);
+        list.children.clone()
+    }
+
+    #[test]
+    fn removing_slides_detaches_only_their_notes_and_replays_in_both_directions() {
+        let source = Package::from_bytes(DECK).unwrap();
+        let mut kept = entries(&source);
+        let mut edit = source.edit().unwrap();
+        for index in [9, 1] {
+            edit.remove_slide(Position::new(index)).unwrap();
+            kept.remove(index);
+        }
+        let commit = edit.commit().unwrap();
+        assert_eq!(entries(commit.package()), kept);
+        let view = commit.package().presentation().unwrap();
+        for slide in view.slides().unwrap() {
+            let page = slide.speaker_notes().unwrap().unwrap();
+            assert_eq!(page.slide_id_ref(), slide.slide_id());
+        }
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), DECK);
+        let limits = PatchLimits::new(
+            BlobLimits::new(100, 1 << 24, 1 << 26),
+            1 << 20,
+            64,
+            8,
+            4096,
+            8 << 20,
+        );
+        let patch = commit.patch().to_durable(limits).unwrap();
+        let replay = source.apply_durable(&patch).unwrap();
+        assert_eq!(
+            replay.package().to_bytes().unwrap(),
+            commit.package().to_bytes().unwrap()
+        );
+        let restored = replay.package().apply_durable(&patch.inverse()).unwrap();
+        assert_eq!(entries(restored.package()), entries(&source));
+    }
+
+    #[test]
+    fn an_old_deletion_can_leave_a_notes_page_named_after_a_reused_slide_id() {
+        let mut raw = Snapshot::from_bytes(DECK.to_vec()).unwrap().edit().unwrap();
+        let index = Position::new(8);
+        raw.remove_slide(index).unwrap();
+        raw.insert_slide(index).unwrap();
+        let old = raw.commit().unwrap();
+        assert_eq!(old.snapshot().document.slides()[8].slide_id(), 551);
+        let source = Package::from_bytes(old.snapshot().bytes()).unwrap();
+        let mut kept = entries(&source);
+        kept.remove(8);
+        let mut edit = source.edit().unwrap();
+        edit.set_slide_hidden(index, true).unwrap();
+        let repaired = edit.commit().unwrap();
+        assert_eq!(entries(repaired.package()), kept);
+    }
+
+    #[test]
+    fn last_slide_removes_the_notes_list_even_after_an_old_deletion() {
+        // The older writer published only the presentation slide list.
+        let mut raw = Snapshot::from_bytes(DECK.to_vec()).unwrap().edit().unwrap();
+        for _ in 1..11 {
+            raw.remove_slide(Position::new(0)).unwrap();
+        }
+        let old = raw.commit().unwrap();
+        let source = Package::from_bytes(old.snapshot().bytes()).unwrap();
+        assert_eq!(entries(&source).len(), 11);
+        let mut edit = source.edit().unwrap();
+        edit.set_slide_hidden(Position::new(0), true).unwrap();
+        let repaired = edit.commit().unwrap();
+        assert_eq!(entries(repaired.package()), entries(&source)[10..]);
+        let undo = repaired
+            .package()
+            .apply(&repaired.patch().inverse())
+            .unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), old.snapshot().bytes());
+        let mut edit = repaired.package().edit().unwrap();
+        edit.remove_slide(Position::new(0)).unwrap();
+        assert!(entries(edit.commit().unwrap().package()).is_empty());
     }
 }
