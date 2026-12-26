@@ -219,7 +219,8 @@ pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowSta
     Ok((
         RowState {
             present: false,
-            height: (defaults >> 16) as u16 & 0x7fff,
+            // DefaultRowHeight permits zero and one twip. ROW starts at two.
+            height: ((defaults >> 16) as u16 & 0x7fff).max(2),
             custom: defaults & 1 != 0,
             hidden: defaults & 2 != 0,
             outline: Outline::default(),

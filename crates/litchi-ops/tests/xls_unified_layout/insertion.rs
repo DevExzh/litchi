@@ -320,3 +320,39 @@ fn inserted_rows_inherit_custom_height_and_visibility() {
         }
     }
 }
+
+#[test]
+fn tiny_default_heights_never_create_an_illegal_row() {
+    for height in [0, 1] {
+        let book = layout_book(height, true);
+        for hidden in [None, Some(true), Some(false)] {
+            let mut row = NewNode::wire("row").prop(Key::wire("cols"), 3);
+            if let Some(flag) = hidden {
+                row = row.prop(Key::wire("hidden"), flag);
+            }
+            let saved = book.add("/Data", row).unwrap().file.to_bytes().unwrap();
+            let reopened = open_owner(&saved, false);
+            assert_eq!(
+                property(&reopened, "/Data/row[1]", "hidden").is_some(),
+                hidden.unwrap_or(true)
+            );
+            assert_eq!(
+                property(&reopened, "/Data/row[1]", "height").as_deref(),
+                Some("0.1pt")
+            );
+        }
+    }
+}
+
+#[test]
+fn one_twip_is_rejected_at_admission() {
+    let book = open_owner(&fixture(), true);
+    let err = book
+        .add(
+            "/Data",
+            NewNode::wire("row").prop(Key::wire("HeiGhT"), "0.05pt"),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert_eq!(err.property_wire(), Some("HeiGhT"));
+}

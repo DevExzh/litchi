@@ -390,10 +390,10 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                 match (setter, value) {
                     (LayoutSetter::Size, Some(Scalar::Length(length))) => {
                         let twips = (length.points() * 20.0).round();
-                        if !(1.0..=8_180.0).contains(&twips) {
+                        if !(2.0..=8_180.0).contains(&twips) {
                             return Err(refusal(
                                 Code::InvalidValue,
-                                "an XLS row height must be greater than zero and at most 409 points",
+                                "an XLS row height must be between 0.1 and 409 points",
                             ));
                         }
                         assignments.size = Some(twips as u16);
@@ -401,7 +401,9 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                     (LayoutSetter::Size, Some(Scalar::Number(width))) => {
                         assignments.size = Some((width * 256.0).round() as u16);
                     },
-                    (LayoutSetter::Size, Some(Scalar::Int(width))) if (0..=255).contains(&width) => {
+                    (LayoutSetter::Size, Some(Scalar::Int(width)))
+                        if (0..=255).contains(&width) =>
+                    {
                         assignments.size = Some((width * 256) as u16);
                     },
                     (LayoutSetter::Hidden, Some(Scalar::Bool(hidden))) => {
@@ -677,7 +679,7 @@ impl super::Node<'_> {
                     .filter(|row| {
                         row.first_cell_column() == row.last_cell_column_exclusive()
                             && row.height_twips() != default_height
-                            && (1..=8180).contains(&row.height_twips())
+                            && (2..=8180).contains(&row.height_twips())
                             && row.outline_level() == 0
                             && !row.is_collapsed()
                             && !row.is_hidden()
@@ -694,7 +696,7 @@ impl super::Node<'_> {
                 if !populated && skip_heights && props.is_empty() {
                     continue;
                 }
-                if (populated || height != default_height) && (1..=8180).contains(&height) {
+                if (populated || height != default_height) && (2..=8180).contains(&height) {
                     let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
                     props.push(Key::wire("height"), length.to_string());
                 }

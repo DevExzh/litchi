@@ -178,9 +178,9 @@ impl Edit {
             layout::Outline::validate(level)?;
             self.require_editable_outline()?;
         }
-        if height.is_some_and(|twips| twips == 0 || twips > layout::MAX_ROW_TWIPS) {
+        if height.is_some_and(|twips| !(2..=layout::MAX_ROW_TWIPS).contains(&twips)) {
             return Err(Error::InvalidData(
-                "row height must be 1 through 8,180 twips (409 pt)".into(),
+                "row height must be 2 through 8,180 twips (409 pt)".into(),
             ));
         }
         let mut changed = false;
