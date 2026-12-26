@@ -53,7 +53,7 @@ fn explicit_shading_pattern_word(
     Ok(word)
 }
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     /// Write one inert generated list-marker destination.
     ///
     /// # Errors
