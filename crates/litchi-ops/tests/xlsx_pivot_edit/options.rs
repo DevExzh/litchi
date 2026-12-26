@@ -144,3 +144,30 @@ fn an_empty_label_selection_retains_the_grand_total() {
     let file = set(&file, r#""labelFilter":"""#);
     assert_eq!(cells(&file, "B8:C8"), [["Grand Total", "100"]]);
 }
+
+#[test]
+fn tabular_groups_repeat_merge_or_leave_a_blank_line() {
+    for (name, option, second) in [
+        ("repeatLabels", "fillDownLabels", "East"),
+        ("mergeLabels", "mergeLabels", ""),
+    ] {
+        let request = PIVOT.replace(
+            r#""rows":"Region","cols":"Year""#,
+            &format!(r#""rows":"Region,Year","layout":"tabular","blankLine":true,"{option}":true"#),
+        );
+        let file = run(&sales(), &format!("[{request}]"));
+        assert_eq!(prop(&file, PATH, name).as_deref(), Some("true"));
+        assert_eq!(prop(&file, PATH, "blankRows").as_deref(), Some("true"));
+        assert_eq!(
+            cells(&file, "B5:B9"),
+            [["East"], [second], ["East Total"], [""], ["North"]]
+        );
+        let xml = part(&file, "/xl/worksheets/sheet2.xml");
+        assert_eq!(xml.contains(r#"ref="B5:B6""#), name == "mergeLabels");
+        let kept = set(&file, &format!(r#""{name}":true,"blankRows":true"#));
+        assert!(kept.to_bytes().unwrap() == file.to_bytes().unwrap());
+        let changed = set(&file, r#""sort":"desc""#);
+        assert_eq!(prop(&changed, PATH, name).as_deref(), Some("true"));
+        assert_eq!(prop(&changed, PATH, "blankRows").as_deref(), Some("true"));
+    }
+}

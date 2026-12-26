@@ -24,7 +24,7 @@ use litchi_opc::constants::content_type as ct;
 static KNOWN: &[(&str, &str)] = &[
     (
         "pivotTableDefinition",
-        "* dataOnRows=0 dataPosition= gridDropZones=0 mergeItem=0 showDrill=1 showHeaders=1 \
+        "* dataOnRows=0 dataPosition= gridDropZones=0 mergeItem showDrill=1 showHeaders=1 \
          showError=0 showMissing=1 missingCaption= showEmptyRow=0 showEmptyCol=0 \
          subtotalHiddenItems=0 showMultipleLabel=1 pageWrap=0 pageOverThenDown=0 \
          asteriskTotals=0 visualTotals=1 <location <pivotFields <rowFields <rowItems \
@@ -37,7 +37,7 @@ static KNOWN: &[(&str, &str)] = &[
         "name axis dataField compact outline subtotalTop showAll defaultSubtotal numFmtId \
          includeNewItemsInFilter sortType showDropDowns=1 dragToRow=1 dragToCol=1 \
          dragToPage=1 dragToData=1 dragOff=1 topAutoShow=1 itemPageCount=10 measureFilter \
-         multipleItemSelectionAllowed=0 insertBlankRow=0 insertPageBreak=0 hideNewItems=0 <items <autoSortScope",
+         multipleItemSelectionAllowed=0 insertBlankRow insertPageBreak=0 hideNewItems=0 <items <autoSortScope <extLst",
     ),
     ("autoSortScope", "<pivotArea"),
     (
@@ -337,6 +337,32 @@ impl Existing {
             return Err(unavailable("mixed sortType settings"));
         }
         let layout = layout_of(root, report.settings.layout);
+        for (i, field) in fields.iter().enumerate() {
+            if field.flag("insertBlankRow", false) && Some(&table.field_names[i]) != first {
+                return Err(unavailable("inner blank rows"));
+            }
+            if let Some(list) = field.child("extLst") {
+                let [ext] = list.children.as_slice() else {
+                    return Err(unavailable("field extensions"));
+                };
+                if ext.attr("uri") != Some("{2946ED86-A175-432a-8AC1-64E0C546D7DE}")
+                    || ext.children.len() != 1
+                    || &*ext.children[0].name != "pivotField"
+                    || !ext.children[0].attrs.iter().any(|(name, value)| {
+                        name.starts_with("xmlns:")
+                            && &**value
+                                == "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+                    })
+                    || ext.children[0]
+                        .attrs
+                        .iter()
+                        .any(|(key, _)| !key.starts_with("xmlns") && &**key != "fillDownLabels")
+                    || !ext.children[0].children.is_empty()
+                {
+                    return Err(unavailable("field extensions"));
+                }
+            }
+        }
         let names: Vec<_> = table.field_names.iter().map(|name| key(name)).collect();
         let mut kept = HashMap::new();
         for ((element, column), name) in fields.iter().zip(columns).zip(&names) {
@@ -460,6 +486,7 @@ impl Existing {
         let outer = table.row_fields.first().or(table.column_fields.first());
         let mut settings = Settings {
             layout: Some(layout),
+            repeat_labels: Some(report.repeat_labels),
             ..report.settings.clone()
         };
         let total = || {

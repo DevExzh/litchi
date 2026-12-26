@@ -1242,6 +1242,9 @@ pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 /// `mergeCount` (int, read only): table in numbers.
 pub const MERGE_COUNT: PropKey<i64> = PropKey::new("mergeCount");
 
+/// `mergeLabels` (bool): pivottable in xlsx.
+pub const MERGE_LABELS: PropKey<bool> = PropKey::new("mergeLabels");
+
 /// `midColor` (color): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const MID_COLOR: PropKey<Color> = PropKey::new("midColor");
 
@@ -8418,6 +8421,10 @@ pub mod pivottable {
     /// `location` (string, read only), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const LOCATION: PropKey<Text> = PropKey::new("location");
+
+    /// `mergeLabels` (bool), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const MERGE_LABELS: PropKey<bool> = PropKey::new("mergeLabels");
 
     /// `name` (string), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.

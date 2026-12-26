@@ -22,6 +22,7 @@ pub(in crate::pivot) struct Grid {
     pub areas: Vec<Rect>,
     pub cells: BTreeMap<Address, Action>,
     pub view: View,
+    pub merges: Vec<Rect>,
 }
 
 pub(super) fn datum<'a>(
@@ -161,6 +162,19 @@ impl Grid {
         let nr = view.rows.len();
         let nc = view.cols.len();
         let np = view.pages.len();
+        if s.blank_rows == Some(true) {
+            let row = view
+                .rows
+                .first()
+                .ok_or_else(|| unsupported("blankRows", "blank rows need a row field"))?;
+            view.fields[row.x as usize].insert_blank_row = Some(true);
+        }
+        if s.repeat_labels == Some(true) && nr + nc == 0 {
+            return Err(unsupported(
+                "repeatLabels",
+                "repeated labels need an axis field",
+            ));
+        }
         let measures = view.data.len();
         let multi = measures > 1;
         // A hidden grand total is still the denominator of a percentage.
@@ -221,7 +235,15 @@ impl Grid {
         let headless = keep.headless && multi && nc == 0;
         let dy = 1 + nc + usize::from(multi && !headless);
         let width = dx + col_ids.len() * measures;
-        let height = dy + row_ids.len();
+        let blank_after = |i: usize| {
+            nr > 1
+                && s.blank_rows == Some(true)
+                && row_ids[i] != 0
+                && row_ids.get(i + 1).and_then(|&id| rows.path(id).first())
+                    != rows.path(row_ids[i]).first()
+        };
+        let blanks = (0..row_ids.len()).filter(|&i| blank_after(i)).count();
+        let height = dy + row_ids.len() + blanks;
         if !compact && nc > width - dx {
             return Err(unsupported(
                 "cols",
@@ -255,6 +277,20 @@ impl Grid {
             col_page_count: (np > 0).then_some(1),
         };
         view.row_items = items(&rows, &row_ids, nr, outline, 1);
+        if blanks > 0 {
+            let mut items = Vec::with_capacity(row_ids.len() + blanks);
+            for (i, item) in view.row_items.drain(..).enumerate() {
+                items.push(item);
+                if blank_after(i) {
+                    items.push(crate::pivot::fields::AxisItem {
+                        item_type: crate::pivot::ItemType::Blank,
+                        x: vec![rows.path(row_ids[i])[0]],
+                        ..Default::default()
+                    });
+                }
+            }
+            view.row_items = items;
+        }
         view.col_items = items(&cols, &col_ids, nc, false, measures);
         let columns = &source.cache.cache_fields;
         let mut summaries = vec![Summary::default(); count * stride];
@@ -415,19 +451,40 @@ impl Grid {
             measures,
             counts,
         };
+        let mut skipped = 0;
+        let mut merges = Vec::new();
+        let mut starts = vec![0; nr];
         let mut running = vec![Datum::Missing; stride];
         for (i, &id) in row_ids.iter().enumerate() {
-            let y = top + dy + i;
+            let y = top + dy + i + skipped;
+            skipped += usize::from(blank_after(i));
             let group = rows.path(id);
             if nr > 0 && id == 0 {
                 cells.put_styled(y, 0, (Value::text(total), plain))?;
             }
             for (d, &v) in group.iter().enumerate() {
+                if !outline && s.merge_labels == Some(true) && d + 1 < group.len() {
+                    if previous.get(..=d) != Some(&group[..=d]) {
+                        starts[d] = y;
+                    }
+                    let next = row_ids.get(i + 1).map_or(&[][..], |&id| rows.path(id));
+                    if y > starts[d] && (next.len() <= d + 1 || next[..=d] != group[..=d]) {
+                        let column = (left + d) as u32;
+                        merges.push(Rect::at(
+                            starts[d] as u32,
+                            column,
+                            y as u32 + 1,
+                            column + 1,
+                        )?);
+                    }
+                }
                 let field = view.rows[d].x;
                 let member = view.member(field, v);
                 if !outline && group.len() < nr && d + 1 == group.len() {
                     cells.put(y, d, total_label(source, field, member, "Total")?)?;
-                } else if previous.get(..=d) != Some(&group[..=d]) {
+                } else if previous.get(..=d) != Some(&group[..=d])
+                    || (d == 0 && !outline && s.repeat_labels == Some(true))
+                {
                     let (value, style) = label(source, field, member)?;
                     let style = keep.label(d, &names[d], style);
                     cells.put_styled(y, if compact { 0 } else { d }, (value, style))?;
@@ -460,6 +517,7 @@ impl Grid {
         }
         Ok(Self {
             areas,
+            merges,
             cells: cells.cells,
             view,
         })

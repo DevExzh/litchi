@@ -17,7 +17,7 @@ use litchi_opc::{OpcPackage, PackURI, Relationships, SourceBackedPackage, Source
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
 
 mod edit;
-pub(crate) use edit::apply;
+pub(crate) use edit::{apply, rewrite};
 
 /// Report form shared by the view and its axis fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,8 @@ pub struct Settings {
     pub col_grand_totals: Option<bool>,
     pub grand_total_caption: Option<String>,
     pub layout: Option<Layout>,
+    /// Merge and center outer item labels.
+    pub merge_labels: Option<bool>,
     /// Insert a blank row after each group of the outermost row field.
     pub blank_rows: Option<bool>,
     /// Default subtotal for the outer row field, or the outer column field
@@ -405,6 +407,7 @@ impl Report {
             match tag {
                 Tag::Root => {
                     custom = flag(b"customListSort").unwrap_or(true);
+                    s.merge_labels = flag(b"mergeItem");
                     s.row_grand_totals = flag(b"rowGrandTotals");
                     s.col_grand_totals = flag(b"colGrandTotals");
                     s.grand_total_caption = text(b"grandTotalCaption");

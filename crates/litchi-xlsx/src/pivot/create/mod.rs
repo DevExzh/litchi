@@ -80,14 +80,6 @@ impl Package {
                 ));
             }
         }
-        for (key, option) in [
-            ("blankRows", request.settings.blank_rows),
-            ("repeatLabels", request.settings.repeat_labels),
-        ] {
-            if option.is_some() {
-                return Err(unsupported(key, "this setting requires an existing report"));
-            }
-        }
         if request.settings.subtotals.is_some() && request.settings.default_subtotal.is_some() {
             return Err(bad("subtotals", "use subtotals or defaultSubtotal"));
         }
@@ -109,13 +101,29 @@ impl Package {
         };
         let name = parts::name(stage.opc(), request.settings.name.as_deref())?;
         let grid = grid::Grid::build(&source, request, &keep::Keep::default(), anchor)?;
-        occupied::ensure_empty(&target, &source, &grid.areas, &[], None)?;
+        occupied::ensure_empty(&target, &source, &grid.areas, &[], None, None)?;
         let xml =
             crate::raw::worksheet::edit::rewrite(stage.blob(&uri)?, target.name(), grid.cells)?;
+        let xml = add_merges(xml, target.name(), grid.merges)?;
         let (id, cache) = parts::cache(&mut stage, book, source)?;
         let table = grid.view.xml(&name, id, request)?;
         stage.replace_blob(&uri, xml)?;
         let index = parts::table(&mut stage, &uri, &cache, table)?;
         Ok((Commit::new(stage.commit()?), index))
     }
+}
+
+pub(super) fn add_merges(xml: Vec<u8>, sheet: &str, add: Vec<crate::Rect>) -> Result<Vec<u8>> {
+    use crate::raw::worksheet::edit::{MergePlan, rewrite_merges};
+    if add.is_empty() {
+        return Ok(xml);
+    }
+    rewrite_merges(
+        &xml,
+        sheet,
+        MergePlan {
+            add,
+            ..Default::default()
+        },
+    )
 }

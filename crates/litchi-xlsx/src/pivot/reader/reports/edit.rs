@@ -359,7 +359,11 @@ fn label_change(xml: &[u8], requested: Option<bool>) -> Result<Option<bool>> {
     Ok((repeats != value).then_some(value))
 }
 
-fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Vec<u8>, bool)> {
+pub(crate) fn rewrite(
+    xml: &[u8],
+    change: &Settings,
+    outer: [Option<u32>; 2],
+) -> Result<(Vec<u8>, bool)> {
     let repeat_labels = label_change(xml, change.repeat_labels)?;
     let mut compact = change.layout.map(|l| l == Layout::Compact);
     let mut outline = change
@@ -496,6 +500,7 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
                     &mut changes,
                     Some(e),
                     &[
+                        ("mergeItem", change.merge_labels, false),
                         ("rowGrandTotals", change.row_grand_totals, true),
                         ("colGrandTotals", change.col_grand_totals, true),
                         (

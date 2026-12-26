@@ -77,6 +77,10 @@ impl Package {
         }
         if (request.displays.is_empty()
             || (report.displays_known && request.displays == report.displays))
+            && request
+                .settings
+                .merge_labels
+                .is_none_or(|value| value == report.settings.merge_labels.unwrap_or(false))
             && selection == report.selection
             && request.source.is_empty()
             && request.position.is_none_or(|at| at == before.start())
@@ -121,7 +125,11 @@ impl Package {
         occupied::ensure_apart(&target, &source, &old)?;
         let anchor = request.position.unwrap_or(pivot.start());
         let grid = Grid::build(&source, new, &stored.keep, anchor)?;
-        occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index))?;
+        let merged = before
+            .definition
+            .flag("mergeItem", false)
+            .then_some(before.table);
+        occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index), merged)?;
         let mut cells = vacated(&target, &old)?;
         for (at, mut action) in grid.cells {
             // A cell of the old report must not pass its format on.
@@ -131,7 +139,15 @@ impl Package {
             cells.insert(at, action);
         }
         let xml = rewrite(stage.blob(&owner)?, target.name(), cells)?;
-        stage.replace_blob(&owner, xml)?;
+        let xml = if let Some(area) = merged {
+            super::remove::without_merges(&xml, &target, &[area])?
+        } else {
+            xml
+        };
+        stage.replace_blob(
+            &owner,
+            crate::pivot::create::add_merges(xml, target.name(), grid.merges)?,
+        )?;
         deselect(&mut stage, &owner, &pivot.uri)?;
 
         let cache = &mut source.cache;

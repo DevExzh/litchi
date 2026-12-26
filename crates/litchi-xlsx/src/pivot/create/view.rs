@@ -308,11 +308,19 @@ impl View {
             row_grand_totals: s.row_grand_totals.unwrap_or(true),
             col_grand_totals: s.col_grand_totals.unwrap_or(true),
             grand_total_caption: s.grand_total_caption.as_deref(),
+            merge_item: s.merge_labels.unwrap_or(false),
             grid_drop_zones: false,
             custom_list_sort: request.selection.order.unwrap_or_default().custom(),
             show_drill: request.show_drill.unwrap_or(true),
             ..Default::default()
         };
+        let outer = [
+            self.rows.first().map(|f| f.x),
+            self.cols
+                .first()
+                .filter(|_| !request.cols.is_empty())
+                .map(|f| f.x),
+        ];
         let mut style = s.style.clone();
         style.name.get_or_insert_with(|| "PivotStyleLight16".into());
         // Absent flags mean false to Excel, which stores all five and turns
@@ -343,6 +351,15 @@ impl View {
         let mut xml = write_pivot_table_with_layout(&definition, &layout, None)?;
         if !self.filters.is_empty() {
             xml.insert_str(xml.len() - "</pivotTableDefinition>".len(), &self.filters);
+        }
+        if s.repeat_labels == Some(true) {
+            let change = crate::pivot::Settings {
+                repeat_labels: Some(true),
+                ..Default::default()
+            };
+            let (bytes, _) =
+                crate::pivot::reader::reports::rewrite(xml.as_bytes(), &change, outer)?;
+            return String::from_utf8(bytes).map_err(crate::error::malformed);
         }
         Ok(xml)
     }

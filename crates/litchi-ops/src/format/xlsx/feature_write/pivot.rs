@@ -77,11 +77,7 @@ pub(crate) static PROPS: &[PropSpec] = &[
     set("grandTotalCaption", Text),
     set("layout", Token(&LAYOUT)),
     set("subtotals", Token(&SUBTOTALS)),
-    {
-        let mut spec = set("blankRows", Bool);
-        spec.access.add = false;
-        spec
-    },
+    set("blankRows", Bool),
     set("grandTotals", Token(&TOTALS)),
     PropSpec::new("cacheId", Int),
     PropSpec::new("ref", Text),
@@ -96,11 +92,7 @@ pub(crate) static PROPS: &[PropSpec] = &[
     PropSpec::new("refreshOnLoad", Bool),
     PropSpec::new("dataOnRows", Bool),
     PropSpec::new("dataCaption", Text),
-    {
-        let mut spec = set("repeatLabels", Bool);
-        spec.access.add = false;
-        spec
-    },
+    set("repeatLabels", Bool),
     PropSpec::new("axisAsDataField", Bool),
     PropSpec::new("sortByField", Text),
     PropSpec::new("collapsedFields", Text),
@@ -117,6 +109,7 @@ pub(crate) static PROPS: &[PropSpec] = &[
     set("topN", Text),
     set("labelFilter", Text),
     set("showDataAs", Text),
+    set("mergeLabels", Bool),
 ];
 
 static ORDERS: &[(&str, Order)] = &[
@@ -265,11 +258,20 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
             }
             Value::Text(display_name(mode).into())
         },
+        40 => Value::Bool(s.merge_labels.unwrap_or(false)),
         _ => return None,
     })
 }
 
 static ALIASES: &[(&str, usize)] = &[
+    ("insertBlankRow", 12),
+    ("insertBlankRows", 12),
+    ("blankRow", 12),
+    ("blankLine", 12),
+    ("blankLines", 12),
+    ("repeatItemLabels", 27),
+    ("repeatAllLabels", 27),
+    ("fillDownLabels", 27),
     ("src", 17),
     ("pos", 33),
     ("row", 18),
@@ -404,7 +406,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>, Option<Display>)> {
 
 /// Whether a key needs the report to be written again.
 const fn rebuilds(i: usize) -> bool {
-    matches!(i, 17..=21 | 33 | 34 | 36..=39)
+    matches!(i, 17..=21 | 33 | 34 | 36..=40)
 }
 
 /// The fields and measures of a report as a request.
@@ -545,6 +547,7 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
                     })?);
                 },
                 (35, Some(Bool(v))) => request.show_drill = Some(v),
+                (40, Some(Bool(v))) => change.merge_labels = Some(v),
                 (27, Some(Bool(v))) => change.repeat_labels = Some(v),
                 (32, Some(Bool(v))) => change.default_subtotal = Some(v),
                 _ => return Err(invalid(spec.name, "the property cannot be cleared")),
@@ -552,6 +555,12 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
             Ok(())
         })
         .map_err(|e| e.with_property_wire(key.as_str()))?;
+    }
+    if change.merge_labels == Some(true) && change.repeat_labels == Some(true) {
+        return Err(
+            error(Code::UnsupportedProperty, "use merged or repeated labels")
+                .with_property_wire("mergeLabels"),
+        );
     }
     if seen[13] && (seen[7] || seen[8]) {
         return Err(invalid(

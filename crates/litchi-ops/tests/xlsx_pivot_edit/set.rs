@@ -428,7 +428,11 @@ fn what_a_new_report_would_lose_is_named_and_stays() {
             r#"axis="axisRow""#,
             r#"axis="axisRow" sortType="descending""#,
         ),
-        (TABLE, r#"mergeItem="0""#, r#"mergeItem="1""#),
+        (
+            TABLE,
+            r#"showItems="1""#,
+            r#"showItems="1" showEmptyRow="1""#,
+        ),
         (TABLE, r#" fld="3""#, r#" fld="3" showDataAs="percent""#),
         (
             TABLE,
@@ -458,7 +462,7 @@ fn what_a_new_report_would_lose_is_named_and_stays() {
         );
         let name = [
             "sortType",
-            "mergeItem",
+            "showEmptyRow",
             "showDataAs",
             "filters",
             "h=",
