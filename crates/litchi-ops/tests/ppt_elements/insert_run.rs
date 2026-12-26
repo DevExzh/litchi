@@ -177,6 +177,9 @@ fn unsupported_run_values_warn_and_invalid_values_fail() {
         ("UNDERLINE", "wavyDbl"),
         ("LaNg", "en"),
         ("LANG", "eo-001"),
+        ("FoNt", "A typeface name of more than thirty-one units"),
+        ("BAseline", "10.5%"),
+        ("BaSeLiNe", "super"),
     ] {
         let json = format!(
             r#"[{{"command":"add","type":"run","parent":"{BODY}","props":{{"text":"Check","bold":true,"{key}":"{val}"}}}}]"#

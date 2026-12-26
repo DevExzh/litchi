@@ -840,6 +840,9 @@ fn admit_run(
                         })?);
                     },
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
+                        if name.len() <= 1024 && !name.contains(char::is_control) && name.encode_utf16().count() > 31 {
+                            return Err(unsupported("PPT typefaces are limited to 31 UTF-16 units"));
+                        }
                         let index = fonts.index(file, name)?;
                         let slot = if entry.spec.name == "font.ea" {
                             &mut style.east_asian_font
@@ -855,14 +858,16 @@ fn admit_run(
                             return Err(unsupported("conflicting PowerPoint property assignments"));
                         }
                         let n = match value {
-                            Scalar::Text(s) => crate::value::parse_integer(
-                                s.strip_suffix('%').unwrap_or(s),
-                            )
-                            .ok()
-                            .filter(|n| (-100..=100).contains(n))
-                            .ok_or_else(|| {
-                                invalid("baseline is an integral percentage between -100 and 100")
-                            })? as i16,
+                            Scalar::Text(s) => {
+                                let number = s.strip_suffix('%').unwrap_or(s);
+                                if matches!(s.trim(), "super" | "sub" | "none" | "false") ||
+                                    crate::value::parse_number(number).is_ok_and(|n| n.fract() != 0.0 && n.abs() <= 100.0) {
+                                    return Err(unsupported("PPT baseline requires a whole percentage"));
+                                }
+                                crate::value::parse_integer(number).ok()
+                                    .filter(|n| (-100..=100).contains(n))
+                                    .ok_or_else(|| invalid("baseline is an integral percentage between -100 and 100"))? as i16
+                            },
                             Scalar::Bool(enabled) => {
                                 script = Some(Script {
                                     subscript: entry.spec.name == "subscript",
