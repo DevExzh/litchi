@@ -932,6 +932,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "rtf",
+        element: "section",
+        fixture: "seed",
+        parent: "/",
+        props: &[("columns", "2")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
         element: "break",
         fixture: "seed",
         parent: "/body/p[1]",

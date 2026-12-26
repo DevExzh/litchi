@@ -23,6 +23,7 @@ pub(crate) struct Appends {
     bytes: usize,
     objects: Option<super::objects::Objects>,
     stories: Option<Box<super::story::Stories>>,
+    sections: Option<super::sections::Sections>,
     rows: Option<(usize, Vec<usize>)>,
     plain: Option<String>,
 }
@@ -93,6 +94,13 @@ impl Appends {
         first: usize,
         replay: bool,
     ) -> Result<Option<Self>> {
+        if super::sections::accepts(parent, node) {
+            base.admit_edit()?;
+            return Ok(Some(Self {
+                sections: Some(Default::default()),
+                ..Self::new(base, first, replay)
+            }));
+        }
         let objects = super::objects::target(parent, node)
             .map(|_| super::objects::Objects::new(base))
             .transpose()?;
@@ -132,6 +140,7 @@ impl Appends {
             replay,
             objects: None,
             stories: None,
+            sections: None,
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
             grids: Default::default(),
@@ -160,6 +169,7 @@ impl Appends {
     pub(crate) fn yields(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         self.stories.is_none()
             && (super::story::joins(parent, node)
+                || self.sections.is_none() && super::sections::accepts(parent, node)
                 || self.replay
                     && self.objects.is_none()
                     && super::objects::target(parent, node).is_some())
@@ -194,6 +204,12 @@ impl Appends {
         limits: &SemanticLimits,
         item: usize,
     ) -> Result<Option<Path<'static>>> {
+        if let Some(sections) = &mut self.sections {
+            if !super::sections::accepts(parent, node) {
+                return Ok(None);
+            }
+            return sections.push(&self.base, node, limits).map(Some);
+        }
         if let Some(stories) = &mut self.stories {
             if !super::story::joins(parent, node) {
                 return Ok(None);
@@ -323,6 +339,10 @@ impl Appends {
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
+        if let Some(sections) = self.sections {
+            let commit = sections.commit(&self.base, limits, self.first)?;
+            return Ok((self.base, commit));
+        }
         if let Some(stories) = self.stories {
             let commit = stories.commit(limits, true)?;
             return Ok((self.base, commit));

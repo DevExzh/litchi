@@ -2915,7 +2915,7 @@
       "element": "section",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2936,21 +2936,21 @@
             "evenPage",
             "oddPage"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageWidth": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageHeight": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2960,69 +2960,69 @@
             "portrait",
             "landscape"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginTop": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginBottom": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginHeader": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginFooter": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginGutter": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columnSpace": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3034,19 +3034,19 @@
         },
         "titlePage": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageNumFmt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageStart": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3056,7 +3056,7 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3068,7 +3068,7 @@
             "both",
             "bottom"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3083,31 +3083,31 @@
             "page": "restartPage",
             "section": "restartSection"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineNumberCountBy": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineNumberDistance": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "paperSrc.first": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "paperSrc.other": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }

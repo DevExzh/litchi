@@ -32,12 +32,16 @@ fn resolve(name: &str) -> Option<usize> {
         })
 }
 
-pub(super) fn section_values(
+pub(in crate::format::rtf::write) fn section_values(
     props: &Props<'_>,
     package: &litchi_rtf::Package,
     index: usize,
 ) -> Result<Vec<SectionValue>> {
-    let old = &package.sections()[index].properties;
+    let defaults = litchi_rtf::SectionProperties::default();
+    let old = package
+        .sections()
+        .get(index)
+        .map_or(&defaults, |section| &section.properties);
     let specs = spec::SECTION_PROPS;
     let mut values = Vec::new();
     let mut seen = 0u32;
@@ -216,6 +220,9 @@ pub(super) fn section_values(
                 name.as_str(),
                 "conflicting RTF section assignments",
             ));
+        }
+        if index >= package.sections().len() {
+            setting.validate().map_err(|_| bad())?;
         }
         setting
             .check_inheritance(package, index)

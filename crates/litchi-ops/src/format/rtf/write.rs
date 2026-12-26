@@ -41,6 +41,7 @@ mod objects;
 mod picture;
 pub(crate) mod removal;
 mod scripts;
+mod sections;
 mod story;
 pub(super) mod table;
 mod update;
@@ -183,6 +184,11 @@ pub(crate) fn add_command(
     replay: bool,
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
+    if sections::accepts(&parent, &node) {
+        let mut sections = sections::Sections::default();
+        let path = sections.push(file, &node, limits)?;
+        return Ok((sections.commit(file, limits, 0)?, path));
+    }
     if story::adds(&parent, &node) {
         let mut stories = story::Stories::new(file)?;
         let path = stories.add(&parent, &node, limits, replay, 0)?;

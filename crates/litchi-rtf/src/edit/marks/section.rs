@@ -1,4 +1,5 @@
 //! Section page setup and its RTF source controls.
+mod insert;
 use super::{Error, Mark, Package, Range, Source, Splice, Token, control_name};
 use crate::{
     PageNumberFormat, PageNumberRestart, PageOrientation, SectionBreakType,
@@ -106,7 +107,11 @@ impl SectionValue {
         }
     }
 
-    pub(super) fn validate(self) -> Result<(), Error> {
+    /// Check the range of this page setting.
+    ///
+    /// # Errors
+    /// Returns an error for invalid page geometry or numbering.
+    pub fn validate(self) -> Result<(), Error> {
         let twips = |value: i32, nonnegative: bool| {
             if (nonnegative && value < 0) || !(-31_680 * 5..=31_680 * 5).contains(&value) {
                 Err(Error::unsupported_source(
