@@ -21,7 +21,14 @@ pub(crate) fn slide_style_name(slide: &Slide, index: usize) -> String {
 
 pub(crate) fn generate_transition_styles(slides: &[Slide]) -> String {
     let mut output = String::from(DEFAULT_DRAWING_PAGE_STYLE);
-    add_placeholder_styles(&mut output, slides.iter(), |_| false);
+    // A new deck shares its fixed style prelude with the one-pass slide writer.
+    output.push_str(r#"<style:style style:name="Default-title" style:family="presentation"/><style:style style:name="Default-outline1" style:family="presentation"/>"#);
+    if slides
+        .iter()
+        .any(|slide| slide.notes.as_deref().is_some_and(|s| !s.is_empty()))
+    {
+        output.push_str(r#"<style:style style:name="Default-notes" style:family="presentation"/>"#);
+    }
     for (index, slide) in slides.iter().enumerate() {
         push_transition_style(&mut output, slide, index);
     }
