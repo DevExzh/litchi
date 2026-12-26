@@ -4147,9 +4147,9 @@ impl Patch {
 
     /// Converts this patch to the common bounded deterministic-JSON envelope.
     ///
-    /// Operations use only semantic zero-based positions, exact artifact
-    /// SHA-256, and a content-free order fingerprint; native slide and persist
-    /// identifiers are never serialized.
+    /// Structural operations use zero-based positions and exact artifact
+    /// and order fingerprints. A restoration payload may retain slide and
+    /// persist identifiers so the next operation can verify the document.
     ///
     /// Structural operations bind the SHA-256 of the exact artifacts they
     /// start from and end at. Commit does not compute those digests: the
