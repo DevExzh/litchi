@@ -228,6 +228,10 @@ fn long_row_batches_cross_native_and_storage_boundaries() {
         Some(Props::from_props(props! {Key::wire("cols")=>3,Key::wire("height")=>"24pt"}).unwrap());
     let grouped = book.batch(vec![item; 1536], BatchMode::Atomic).unwrap();
     assert_eq!(grouped.value().len(), 1536);
+    // One-at-a-time insertion places the second FAT sector immediately
+    // after the data sector that first exceeds the header's initial FAT.
+    let saved = grouped.file().to_bytes().unwrap();
+    assert_eq!(u32::from_le_bytes(saved[80..84].try_into().unwrap()), 129);
     let last = "/Sheet1/row[1536]";
     assert_eq!(
         property(grouped.file(), last, "height").as_deref(),

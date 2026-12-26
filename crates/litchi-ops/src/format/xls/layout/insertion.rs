@@ -246,7 +246,11 @@ impl Xls {
         let commit = apply(&lines, shift, Axis::Row, sheet, start, limits)?;
         // A switch from mini sectors to regular sectors leaves the last
         // mini-stream image in the compound file. Isolate that insertion.
-        if small_stream(commit.patch.before()) && !small_stream(commit.patch.after()) {
+        // FAT sectors also have to be allocated at the same point as a
+        // single insertion. The CFB header stores their count at byte 44.
+        let before = commit.patch.before();
+        let after = commit.patch.after();
+        if before.get(44..48) != after.get(44..48) || small_stream(before) && !small_stream(after) {
             return Err(bad());
         }
         Ok((commit, paths))
