@@ -7,7 +7,7 @@ mod styles;
 
 use super::{
     Archive, CALCEXT, Format, OFFICE, Rect, Result, STYLE, Span, Splice, TABLE, address,
-    after_rows, attribute, bind, cell_runs, cf, children, escape_xml, format_spans, is_element,
+    after_rows, attribute, cell_runs, cf, children, escape_xml, format_spans, is_element,
     parse_address, parse_format, row_runs, scan, splice_sheet, spreadsheet,
 };
 use std::borrow::Cow;
@@ -242,6 +242,22 @@ pub(super) fn imported(
     Ok(out)
 }
 
+fn promote(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    container: Option<usize>,
+    formats: &[Format],
+    max: usize,
+) -> Result<Splice> {
+    let mut markup = String::new();
+    cf::validate_conditional_formats(formats)?;
+    for format in formats {
+        cf::write_format(&mut markup, format, None);
+    }
+    super::insert_formats(xml, spans, table, container, markup, max)
+}
+
 #[cold]
 pub(crate) fn source<'a>(
     package: &Archive,
@@ -253,7 +269,7 @@ pub(crate) fn source<'a>(
     let xml = package.content_xml();
     if xml.contains(":map") {
         let spans = scan(xml)?;
-        let (table, container, _) = format_spans(xml, &spans, sheet)?;
+        let (table, container, catalog) = format_spans(xml, &spans, sheet)?;
         // Make space for an insertion by shortening only the repeated
         // blank tail added for a map that reaches the last row.
         if insertions > 0
@@ -287,13 +303,10 @@ pub(crate) fn source<'a>(
                 )?));
             }
         }
-        if container.is_none() {
+        if catalog.is_empty() {
             let formats = imported(xml, &spans, table, sheet)?;
             if !formats.is_empty() {
-                let mut markup = String::new();
-                cf::write_conditional_formats(&mut markup, &formats)?;
-                let at = after_rows(&spans, table);
-                let edit = (at..at, bind(markup, xml, "calcext", CALCEXT).into_bytes());
+                let edit = promote(xml, &spans, table, container, &formats, max)?;
                 return Ok(Cow::Owned(splice_sheet(bytes, vec![edit], max)?));
             }
         }
@@ -428,7 +441,7 @@ pub(crate) fn refresh(
     let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
     let mut originals = BTreeMap::new();
     let previous = if matches!(update, Update::Changed)
-        && (tables.len() > 1 || old.contains(":map") && !old.contains(":conditional-format"))
+        && (tables.len() > 1 || old.contains(":map") && !old.contains(":conditional-format "))
     {
         let prev = scan(old)?;
         for i in children(&prev, spreadsheet(&prev)?, TABLE, "table") {
@@ -460,28 +473,38 @@ pub(crate) fn refresh(
         }
         let mut rules = Rules::default();
         let containers = super::drawing::direct(&spans, table, CALCEXT, "conditional-formats");
-        if containers.is_empty() && !matches!(update, Update::Sheet(_)) {
-            let Some((prev, index)) = existing else {
-                continue;
-            };
-            if !super::drawing::direct(prev, index, CALCEXT, "conditional-formats").is_empty() {
-                continue;
-            }
-            let formats = imported(old, prev, index, &sheet)?;
-            if formats.is_empty() {
-                continue;
-            }
-            let mut markup = String::new();
-            cf::write_conditional_formats(&mut markup, &formats)?;
-            let at = after_rows(&spans, table);
-            edits.push((at..at, bind(markup, xml, "calcext", CALCEXT).into_bytes()));
-            for format in &formats {
-                rules.push(format, &names);
+        let mut declared = false;
+        for &container in &containers {
+            for i in super::drawing::direct(&spans, container, CALCEXT, "conditional-format") {
+                declared = true;
+                rules.push(&parse_format(xml, &spans, i)?, &names);
             }
         }
-        for container in containers {
-            for i in super::drawing::direct(&spans, container, CALCEXT, "conditional-format") {
-                rules.push(&parse_format(xml, &spans, i)?, &names);
+        if !declared && !matches!(update, Update::Sheet(_)) {
+            let Some((prev, index)) = existing else {
+                styles.retain(xml, &spans, table)?;
+                continue;
+            };
+            if super::drawing::direct(prev, index, CALCEXT, "conditional-formats")
+                .iter()
+                .all(|&c| super::drawing::direct(prev, c, CALCEXT, "conditional-format").is_empty())
+            {
+                let formats = imported(old, prev, index, &sheet)?;
+                if formats.is_empty() {
+                    styles.retain(xml, &spans, table)?;
+                    continue;
+                }
+                edits.push(promote(
+                    xml,
+                    &spans,
+                    table,
+                    containers.first().copied(),
+                    &formats,
+                    max,
+                )?);
+                for format in &formats {
+                    rules.push(format, &names);
+                }
             }
         }
         grid::project(xml, &spans, table, &rules, &mut styles, &mut edits)?;

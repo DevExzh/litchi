@@ -911,7 +911,7 @@ pub(crate) fn styled_markup(format: &Format, style: &str) -> Result<String> {
 }
 
 #[inline(never)]
-fn write_format(out: &mut String, format: &Format, style: Option<&str>) {
+pub(crate) fn write_format(out: &mut String, format: &Format, style: Option<&str>) {
     out.push_str("<calcext:conditional-format");
     write_attribute(
         out,

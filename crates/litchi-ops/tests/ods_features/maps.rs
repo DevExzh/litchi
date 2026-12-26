@@ -417,3 +417,29 @@ fn import_obeys_each_list_even_when_first_seen_in_reverse_order() {
     assert!(content.contains(&format!("{MAP}{other}")));
     assert!(content.contains(&format!("{other}{MAP}")));
 }
+
+#[test]
+fn empty_catalog_preserves_standalone_maps_during_edits() {
+    let rows = r#"<table:table-row><table:table-cell table:style-name="a"/></table:table-row>"#;
+    for container in [
+        "<calcext:conditional-formats/>",
+        "<calcext:conditional-formats></calcext:conditional-formats>",
+    ] {
+        let file = input(&mapped("a", MAP), "", rows, container, "");
+        let changed = file
+            .set("/S/cf[1]", props! {Key::wire("value")=>"5"})
+            .must();
+        assert_eq!(xml(&changed).matches("&gt;5").count(), 2);
+        let ordinary = file
+            .set("/S/A1", props! {Key::wire("font.bold")=>true})
+            .must();
+        assert_eq!(ordinary.query("cf").must().count(), 1);
+        assert_eq!(xml(&ordinary).matches("&gt;1").count(), 2);
+        assert_eq!(
+            xml(&ordinary)
+                .matches("<calcext:conditional-formats")
+                .count(),
+            1
+        );
+    }
+}
