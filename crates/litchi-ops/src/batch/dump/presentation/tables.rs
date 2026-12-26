@@ -1,6 +1,7 @@
 //! Track table omissions by source path, independent of replay ordinals.
 use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, history};
 use crate::{Key, Props};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 
 #[derive(Default)]
@@ -161,9 +162,9 @@ impl Entry {
             && add.get(Key::wire("style")).is_none();
         self.loss.heights =
             add.get(Key::wire("rowHeight")).is_none() && index.row_count().ok()? > 1;
-        self.loss.inspect(index.xml().ok()?);
+        self.loss.inspect(index.frame_reader().ok()?);
         let frame = pptx.shape()?.view();
-        self.loss.frame = frame.name().is_none_or(str::is_empty)
+        self.loss.frame |= frame.name().is_none_or(str::is_empty)
             || frame.transform().ok()?.is_some_and(|t| {
                 t.flip_horizontal() || t.flip_vertical() || t.rotation().value() != 0
             });
@@ -199,45 +200,139 @@ fn fits_attribute(value: &str) -> bool {
 }
 
 impl Loss {
-    // Look only for authored marks. Empty property tags and paragraph
-    // terminators are also present in a plain table produced by add.
-    fn inspect(&mut self, xml: &[u8]) {
-        let mut reader = quick_xml::Reader::from_reader(xml);
-        let mut properties = false;
-        while let Ok(event) = reader.read_event() {
+    // Inspect the entire graphic frame. A table's visibility and click
+    // actions live outside the grid. Keep looking for merges after the
+    // first formatting loss, and for frame properties after the table.
+    fn inspect(&mut self, mut reader: quick_xml::NsReader<&[u8]>) {
+        let mut stack: Vec<quick_xml::events::BytesStart<'_>> = Vec::new();
+        let mut grid = None;
+        loop {
+            let Ok((namespace, event)) = reader.read_resolved_event() else {
+                self.frame = true;
+                break;
+            };
+            let open = matches!(event, Event::Start(_));
             let tag = match event {
-                Event::Start(ref tag) | Event::Empty(ref tag) => tag,
-                Event::Eof => break,
+                Event::Start(tag) | Event::Empty(tag) => tag,
                 Event::End(_) => {
-                    properties = false;
+                    stack.pop();
+                    if grid == Some(stack.len()) {
+                        grid = None;
+                    }
                     continue;
                 },
+                Event::Eof => break,
                 _ => continue,
             };
-            self.formatting |= properties;
-            properties = false;
-            match tag.local_name().as_ref() {
-                b"tc" => {
-                    for a in tag.attributes().flatten() {
-                        self.merges |= match a.key.as_ref() {
-                            b"gridSpan" | b"rowSpan" => a.value.as_ref() != b"1",
-                            b"hMerge" | b"vMerge" => matches!(a.value.as_ref(), b"true" | b"1"),
-                            _ => false,
-                        };
-                    }
-                },
-                b"rPr" | b"pPr" | b"tcPr" | b"bodyPr" | b"endParaRPr" | b"defRPr" => {
-                    properties = matches!(event, Event::Start(_));
-                    self.formatting |= tag
-                        .attributes()
-                        .flatten()
-                        .any(|a| !a.key.as_ref().starts_with(b"xmlns"));
-                },
-                _ => {},
+            let name = tag.local_name();
+            if name.as_ref() == b"tbl" && open {
+                grid.get_or_insert(stack.len());
             }
-            if self.formatting && self.merges {
-                break;
+            let parent = stack.last().map(|t| t.local_name());
+            let allowed = attributes(
+                namespace,
+                parent.as_ref().map_or(b"", |n| n.as_ref()),
+                name.as_ref(),
+            );
+            let mut lost = allowed.is_none();
+            for attr in tag.checked_attributes() {
+                let Ok(attr) = attr else {
+                    lost = true;
+                    continue;
+                };
+                let key = attr.key.as_ref();
+                if key == b"xmlns" || key.starts_with(b"xmlns:") {
+                    continue;
+                }
+                match (name.as_ref(), key) {
+                    (b"tc", b"gridSpan" | b"rowSpan") => self.merges |= attr.value.as_ref() != b"1",
+                    (b"tc", b"hMerge" | b"vMerge") => {
+                        self.merges |= !matches!(attr.value.as_ref(), b"0" | b"false" | b"off");
+                    },
+                    _ => lost |= !allowed.unwrap_or_default().contains(&key),
+                }
+            }
+            if grid.is_some() {
+                self.formatting |= lost;
+            } else {
+                self.frame |= lost;
+            }
+            if open {
+                stack.push(tag);
             }
         }
     }
+}
+
+// Only the structure emitted by table add, its description and style edits,
+// and inert producer metadata can pass without an omission warning. Check the
+// parent too, e.g. a text run in a field is not an ordinary paragraph run.
+fn attributes(
+    namespace: quick_xml::name::ResolveResult<'_>,
+    parent: &[u8],
+    name: &[u8],
+) -> Option<&'static [&'static [u8]]> {
+    use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
+    let quick_xml::name::ResolveResult::Bound(ns) = namespace else {
+        return None;
+    };
+    Some(match ns.as_ref() {
+        DRAWINGML_NAMESPACE | STRICT_DRAWINGML_NAMESPACE => match (parent, name) {
+            (b"graphicFrame", b"graphic")
+            | (b"graphicData", b"tbl")
+            | (b"tbl", b"tblGrid")
+            | (b"tblPr", b"tableStyleId")
+            | (b"tr", b"tc")
+            | (b"tc", b"txBody" | b"tcPr")
+            | (b"txBody", b"bodyPr" | b"lstStyle" | b"p")
+            | (b"p", b"pPr" | b"r")
+            | (b"pPr", b"tabLst")
+            | (b"cNvPr" | b"gridCol" | b"tr", b"extLst") => &[],
+            (b"graphic", b"graphicData") | (b"extLst", b"ext") => &[b"uri"],
+            (b"xfrm", b"off") => &[b"x", b"y"],
+            (b"xfrm", b"ext") => &[b"cx", b"cy"],
+            (b"cNvGraphicFramePr", b"graphicFrameLocks") => &[b"noGrp"],
+            (b"tbl", b"tblPr") => &[
+                b"firstRow",
+                b"lastRow",
+                b"firstCol",
+                b"lastCol",
+                b"bandRow",
+                b"bandCol",
+            ],
+            (b"tblGrid", b"gridCol") => &[b"w"],
+            (b"tbl", b"tr") => &[b"h"],
+            (b"r", b"t") => &[b"xml:space"],
+            (b"r", b"rPr") | (b"p", b"endParaRPr") | (b"pPr", b"defRPr") => {
+                &[b"lang", b"dirty", b"err", b"smtClean"]
+            },
+            _ => return None,
+        },
+        b"http://schemas.openxmlformats.org/presentationml/2006/main"
+        | b"http://purl.oclc.org/ooxml/presentationml/main" => match (parent, name) {
+            (b"", b"graphicFrame")
+            | (b"graphicFrame", b"nvGraphicFramePr")
+            | (b"nvGraphicFramePr", b"cNvGraphicFramePr" | b"nvPr")
+            | (b"nvPr", b"extLst") => &[],
+            (b"nvGraphicFramePr", b"cNvPr") => &[b"id", b"name", b"descr"],
+            (b"graphicFrame", b"xfrm") => &[b"rot", b"flipH", b"flipV"],
+            (b"nvPr", b"ph") => &[b"idx"],
+            (b"extLst", b"ext") => &[b"uri"],
+            _ => return None,
+        },
+        // PowerPoint assigns these identities to plain tables when saving.
+        b"http://schemas.microsoft.com/office/drawing/2014/main" if parent == b"ext" => {
+            match name {
+                b"creationId" => &[b"id"],
+                b"rowId" | b"colId" => &[b"val"],
+                _ => return None,
+            }
+        },
+        b"http://schemas.microsoft.com/office/powerpoint/2010/main"
+            if parent == b"ext" && name == b"modId" =>
+        {
+            &[b"val"]
+        },
+        _ => return None,
+    })
 }

@@ -435,3 +435,110 @@ fn table_name_and_description_must_fit_after_xml_escaping() {
         }
     }
 }
+
+#[test]
+fn table_losses_include_frame_and_grid_markup_the_writer_cannot_emit() {
+    let plain = deck();
+    let mut missed = Vec::new();
+    for (old, new, warning) in [
+        ("<a:tblPr ", r#"<a:tblPr rtl="1" "#, "cell formatting"),
+        ("<a:tblPr ", r#"<a:tblPr future="1" "#, "cell formatting"),
+        (
+            "<a:tbl>",
+            r#"<a:tbl xmlns:v="urn:vendor" v:bandRow="1">"#,
+            "cell formatting",
+        ),
+        ("<a:tblGrid>", "<a:tblGrid><a:future/>", "cell formatting"),
+        (
+            r#"bandRow="1"/>"#,
+            r#"bandRow="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:tblPr>"#,
+            "cell formatting",
+        ),
+        (
+            r#"bandRow="1"/>"#,
+            r#"bandRow="1"><a:effectLst><a:glow rad="10"/></a:effectLst></a:tblPr>"#,
+            "cell formatting",
+        ),
+        (
+            "<a:lstStyle/>",
+            r#"<a:lstStyle><a:lvl1pPr algn="ctr"/></a:lstStyle>"#,
+            "cell formatting",
+        ),
+        (
+            "<a:r><a:t>b</a:t></a:r>",
+            r#"<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:t>1</a:t></a:fld>"#,
+            "cell formatting",
+        ),
+        (
+            "<a:r>",
+            r#"<a:r><a:rPr dirty="0" lang="fr" b="1"/>"#,
+            "cell formatting",
+        ),
+        (
+            "<a:r>",
+            r#"<a:r><v:rPr xmlns:v="urn:vendor" lang="fr"/>"#,
+            "cell formatting",
+        ),
+        (
+            "<a:tcPr/>",
+            r#"<a:tcPr><v:t xmlns:v="urn:unknown">extra</v:t></a:tcPr>"#,
+            "cell formatting",
+        ),
+        (
+            r#"name="Table 1""#,
+            r#"name="Table 1" hidden="1""#,
+            "frame properties",
+        ),
+        (
+            r#"name="Table 1""#,
+            r#"name="Table 1" title="caption""#,
+            "frame properties",
+        ),
+        (
+            r#"name="Table 1"/>"#,
+            r#"name="Table 1"><a:hlinkClick action="ppaction://hlinkshowjump?jump=nextslide"/></p:cNvPr>"#,
+            "frame properties",
+        ),
+        (
+            r#"name="Table 1"/>"#,
+            r#"name="Table 1"><a:hlinkHover action="ppaction://hlinkshowjump?jump=nextslide"/></p:cNvPr>"#,
+            "frame properties",
+        ),
+        (
+            "<p:nvPr/>",
+            "<p:nvPr><p:future/></p:nvPr>",
+            "frame properties",
+        ),
+    ] {
+        let source = rewrite(&plain, |xml| {
+            let frame = xml.find("<p:graphicFrame ").unwrap();
+            format!("{}{}", &xml[..frame], xml[frame..].replacen(old, new, 1))
+        });
+        let warnings = table_warnings(&source);
+        if warnings.len() != 1 || !warnings[0].contains(warning) || !warnings[0].contains(TABLE) {
+            missed.push((new, warnings));
+        }
+        assert!(replay(&source).get(TABLE).is_ok(), "{new}");
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn proofing_metadata_and_empty_properties_are_not_table_losses() {
+    let plain = rewrite(&deck(), |xml| {
+        xml.replace(
+            "<a:r>",
+            r#"<a:r><a:rPr lang="en-US" dirty="0" err="1" smtClean="0"/>"#,
+        )
+        .replace("</a:p>", r#"<a:endParaRPr lang="en-US"/></a:p>"#)
+        .replace("<a:tcPr/>", "<a:tcPr></a:tcPr>")
+    });
+    assert!(table_warnings(&plain).is_empty());
+    let office = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx")
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(table_warnings(&office).is_empty());
+    assert!(replay(&office).get("/slide[3]/table[1]").is_ok());
+}
