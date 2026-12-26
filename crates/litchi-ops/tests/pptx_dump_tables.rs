@@ -57,3 +57,22 @@ fn total_height_must_fit_the_frame() {
         assert_eq!(replay(&file).get(TABLE).is_ok(), height == limit);
     }
 }
+
+#[test]
+fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
+    let mut file = deck();
+    for _ in 0..3 {
+        file = file.add(SLIDE, NewNode::wire("connector")).unwrap().file;
+    }
+    let dump = file.dump().unwrap();
+    let warnings: Vec<_> = dump
+        .warnings()
+        .iter()
+        .filter(|e| e.message().contains("connector"))
+        .collect();
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].message().contains("/slide[1]/connector[1]")
+            && warnings[0].message().contains("and 2 more")
+    );
+}

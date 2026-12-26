@@ -17,7 +17,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
     let mut slides = 0_usize;
-    let mut skipped = [false; ElementKind::ALL.len()];
+    let mut skipped = Vec::new();
     #[cfg(feature = "pptx")]
     let mut tables = false;
     #[cfg(feature = "pptx")]
@@ -46,7 +46,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         Props::new().with(crate::Key::wire("layout"), layout.as_str()),
                     )?,
                 ) else {
-                    out.skip(&child);
+                    skip(&mut skipped, &child);
                     slides -= 1;
                     continue;
                 };
@@ -164,7 +164,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         .iter()
                         .position(|(existing, used)| !*used && *existing == kind);
                     let Some(slot) = slot else {
-                        out.skip(&shape);
+                        skip(&mut skipped, &shape);
                         continue;
                     };
                     placeholders[slot].1 = true;
@@ -260,11 +260,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 ElementKind::Shape => added.push(shape),
                 #[cfg(feature = "pptx")]
                 ElementKind::Table if shape.as_pptx().is_some() => added.push(shape),
-                kind => {
-                    if !std::mem::replace(&mut skipped[kind as usize], true) {
-                        out.skip(&shape);
-                    }
-                },
+                _ => skip(&mut skipped, &shape),
             }
         }
         // The created slide's placeholders the source slide lacks.
@@ -402,6 +398,14 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             );
         }
     }
+    for (kind, path, count) in skipped {
+        let mut message = format!("dump skipped the {kind} at {path}");
+        if count > 1 {
+            message.push_str(&format!(" and {} more", count - 1));
+        }
+        out.warnings
+            .push(Error::new(Code::UnsupportedElement, message));
+    }
     #[cfg(feature = "pptx")]
     if tables {
         if out.items.len() + animations.len()
@@ -451,6 +455,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         );
     }
     Ok(())
+}
+
+fn skip(skipped: &mut Vec<(ElementKind, String, usize)>, node: &Node<'_>) {
+    let kind = node.kind();
+    if let Some((_, _, count)) = skipped.iter_mut().find(|e| e.0 == kind) {
+        *count += 1;
+    } else {
+        skipped.push((kind, node.positional_path().to_string(), 1));
+    }
 }
 
 fn shape_text(shape: &Node<'_>) -> Result<String> {
