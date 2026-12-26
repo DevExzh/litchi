@@ -112,15 +112,21 @@ two measures of the same field.
 Use `sort=asc` or `sort=desc` on axis labels. The `locale` and `locale-desc`
 orders enable Excel's custom lists. The saved grid recognizes English month
 and weekday names. Use `value-asc` or `value-desc` to sort the outer row
-labels by the first measure, or `none` to clear automatic sorting.
+labels by the first measure, or `none` to clear automatic sorting. Excel can
+reorder labels with equal measures on refresh. For example, three cities
+with the same average can change from `a1, c3, zz` to `a1, zz, c3`.
+Avoid relying on the position of a tied item for a running calculation.
 
 `topN=5` keeps the five largest outer row groups by the first measure,
-including ties. `labelFilter=Region:beginsWith:N` selects matching row labels.
+including ties. A top filter keeps column headings even when all their
+values fall outside the selected rows. `labelFilter=Region:beginsWith:N`
+selects matching row labels.
 The comparisons are `equals`, `notEquals`, `beginsWith`, `endsWith`, `contains`,
 `notContains`, `greaterThan`, `greaterThanEqual`, `lessThan`, `lessThanEqual`,
 `between` and `notBetween`. Give two bounds as in `Region:between:East:North`.
-The label comparison uses literal text. Date filters and wildcard patterns
-are unsupported. Use an empty string to clear either filter.
+The bounds cannot contain a comma or colon. The label comparison uses
+literal text. Date filters, wildcard patterns and numeric operands on mixed
+label types are unsupported. Use an empty string to clear either filter.
 
 `showDataAs` sets the default calculation for all measures. Choose `normal`,
 `percentOfTotal`, `percentOfRow`, `percentOfCol` or `index`. With a single row
@@ -138,7 +144,8 @@ Leave room for headings,
 subtotals and grand totals. Output cannot overlap populated cells, merged
 ranges, tables or another report. Choose `layout` from `compact`,
 `outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
-Use `repeatLabels` to fill down outer labels in tabular or outline layout.
+Use `repeatLabels` to fill down outer row labels in tabular or outline layout
+and repeat outer column labels across each group's data columns.
 Use `mergeLabels` to merge the labels of a group in tabular layout.
 Use `blankRows` to separate outer row groups.
 
@@ -149,8 +156,9 @@ omitted the pivot.
 ## Changing or removing an XLSX pivot table
 
 Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `position`,
-`sort`, `topN`, `labelFilter`, `mergeLabels` or `showDataAs` writes the report
-again from the present source cells. Unchanged fields retain their captions
+`sort`, `topN`, `labelFilter`, `mergeLabels`, `blankRows`, `repeatLabels` or
+`showDataAs` writes a supported report again from the present source cells.
+Unchanged fields retain their captions
 and number formats. This also works on pivots that Excel saved.
 
 ```rust
