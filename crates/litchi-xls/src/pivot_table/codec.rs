@@ -595,7 +595,7 @@ pub(crate) const fn is_worksheet_view_record(record_type: u16) -> bool {
 ///
 /// Returns an error if validation, decoding, encoding, or the requested operation fails.
 pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
-    let (mut view, mut offset) = view_header(data)?;
+    let (mut view, mut offset) = view_header(data, false)?;
     view.data_axis = PivotAxis::from_sxview_data_axis(binary::read_u16_le_at(data, 18)?)?;
     if view.first_header_row < view.first_row
         || view.first_header_row > view.last_row
@@ -618,7 +618,7 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
 }
 
 // The table name and range are independent of the data axis and caption.
-pub(super) fn view_header(data: &[u8]) -> Result<(PivotViewDef, usize)> {
+pub(super) fn view_header(data: &[u8], partial: bool) -> Result<(PivotViewDef, usize)> {
     if data.len() < 44 {
         return Err(Error::InvalidLength {
             expected: 44,
@@ -653,15 +653,12 @@ pub(super) fn view_header(data: &[u8]) -> Result<(PivotViewDef, usize)> {
             limit: MAX_PIVOT_FIELDS,
         });
     }
-    if first_row > last_row || first_col > last_col {
-        return Err(cache_invalid(
-            SXVIEW_TYPE,
-            "invalid or reversed PivotTable output range",
-        ));
-    }
-
     let mut offset = 44;
-    let name = read_xl_string_no_cch(data, &mut offset, cch_name)?;
+    let name = match read_xl_string_no_cch(data, &mut offset, cch_name) {
+        Ok(name) => name,
+        Err(_) if partial && first_row <= last_row && first_col <= last_col => String::new(),
+        Err(error) => return Err(error),
+    };
     Ok((
         PivotViewDef {
             first_row,

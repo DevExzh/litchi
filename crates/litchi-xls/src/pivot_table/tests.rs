@@ -83,6 +83,25 @@ mod worksheet_view_record_tests {
     }
 
     #[test]
+    fn damaged_headers_retain_the_readable_name_or_location() {
+        for field in [0, 40] {
+            let mut bytes = view_payload();
+            bytes[field..field + 2].fill(255);
+            let mut views = PivotTableCollector::new();
+            assert!(views.feed_record(SXVIEW_TYPE, &bytes).is_err());
+            let [ViewSlot::Binding(view)] = views.order.as_slice() else {
+                panic!("expected the readable part of the view");
+            };
+            if field == 0 {
+                assert_eq!(view.name, "P");
+            } else {
+                assert_eq!((view.first_row, view.last_row), (0, 1));
+                assert!(view.name.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn a_query_tables_sxaddl_is_not_a_pivottable_record() {
         let mut collector = PivotTableCollector::new();
         for class in [0x05, 0x06] {

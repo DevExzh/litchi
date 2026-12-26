@@ -488,7 +488,7 @@ impl PivotTableCollector {
         if record_type == SXVIEW_TYPE {
             self.abandoned = false;
             let view = parse_sxview(data).inspect_err(|_| {
-                if let Ok((header, _)) = super::codec::view_header(data) {
+                if let Ok((header, _)) = super::codec::view_header(data, true) {
                     self.order.push(ViewSlot::Binding(Box::new(header)));
                 }
             })?;

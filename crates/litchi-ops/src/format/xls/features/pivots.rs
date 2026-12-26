@@ -22,6 +22,8 @@ impl View {
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
         let table = &self.report.table;
         Some(match index {
+            0 if table.name.is_empty() && self.report.settings.layout.is_none() => return None,
+            15 | 16 if table.location_ref.is_empty() => return None,
             32 => int(table.cache_id - 1),
             33 => int(self.cache?.0),
             34 => Value::Bool(self.cache?.1),
