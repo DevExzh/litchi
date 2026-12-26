@@ -97,47 +97,64 @@ impl PivotTable {
         if fields.len() != self.fields.len() {
             return false;
         }
-        let indexes = self
+        // Count references against borrowed cache names. One repeated heading
+        // can cost much more than the entire view on disk.
+        let mut bytes = 0usize;
+        let mut charge = |len: usize| {
+            bytes = bytes.saturating_add(len.max(size_of::<String>()));
+        };
+        for (heading, field) in fields.iter().zip(&self.fields) {
+            let len = heading.name().len();
+            charge(len);
+            if field
+                .extension
+                .as_ref()
+                .is_some_and(|e| e.flags & (1 << 9) != 0)
+            {
+                charge(len);
+            }
+            if field.items.iter().any(|item| item.flags & 2 != 0) {
+                charge(len);
+            }
+        }
+        let heading = |i: u16| {
+            fields
+                .get(usize::from(i))
+                .map_or(usize::MAX, |f| f.name().len())
+        };
+        for i in self
             .row_fields
             .iter()
             .chain(&self.column_fields)
             .filter_map(field)
-            .chain(self.page_entries.iter().map(|e| e.field_index))
-            .chain(self.data_items.iter().map(|d| d.source_field_index));
-        // Sorted and collapsed axes each retain a separate copy of the label.
-        // Charge for both before allocating any headings from a shared cache.
-        let mut lengths = fields
-            .iter()
-            .zip(&self.fields)
-            .map(|(heading, field)| {
-                let sorted = field
-                    .extension
-                    .as_ref()
-                    .is_some_and(|e| e.flags & (1 << 9) != 0);
-                let collapsed = field.items.iter().any(|item| item.flags & 2 != 0);
-                heading.name().len().max(size_of::<String>())
-                    * (1 + usize::from(sorted) + usize::from(collapsed))
-            })
-            .chain(indexes.map(|i| {
-                fields
-                    .get(usize::from(i))
-                    .map_or(usize::MAX, |f| f.name().len())
-            }))
-            .chain(self.data_items.iter().map(|d| d.name.len()))
-            .chain([self.view.data_field_name.len(), self.view.name.len()])
-            .chain(self.view_ex9.iter().map(|e| e.grand_total_name.len()))
-            .chain(
-                self.additional_extensions
-                    .iter()
-                    .filter(|e| (e.class, e.kind) == (0, 0x1e))
-                    .map(|e| e.payload.len() * 2),
-            )
-            .chain(source.and_then(|s| s.reference.as_ref()).map(|s| match s {
+        {
+            charge(heading(i));
+        }
+        for page in &self.page_entries {
+            charge(heading(page.field_index));
+        }
+        for data in &self.data_items {
+            charge(heading(data.source_field_index));
+            charge(data.name.len());
+        }
+        charge(self.view.data_field_name.len());
+        charge(self.view.name.len());
+        if let Some(ex) = &self.view_ex9 {
+            charge(ex.grand_total_name.len());
+        }
+        for e in &self.additional_extensions {
+            if (e.class, e.kind) == (0, 0x1e) {
+                charge(e.payload.len() * 2);
+            }
+        }
+        if let Some(reference) = source.and_then(|s| s.reference.as_ref()) {
+            charge(match reference {
                 ConsolidationSource::CellRange { file, .. } => file.encoded_path().len(),
                 ConsolidationSource::DefinedName { name, .. } => name.len(),
                 ConsolidationSource::BuiltInName { .. } => 32,
-            }));
-        labels.admit(&[], &mut std::iter::empty(), &mut lengths)
+            });
+        }
+        labels.admit(&[], &mut std::iter::empty(), &mut std::iter::once(bytes))
     }
 
     fn details(&self, r: &mut Report, cache: &PivotCache, source: Option<&PivotCacheSource>) {
@@ -299,9 +316,12 @@ impl PivotAdditionalExtension {
         if !tail.is_empty() || pairs.len() != usize::from(u16::from_le_bytes([c, d])) {
             return None;
         }
-        let name = char::decode_utf16(pairs.iter().copied().map(u16::from_le_bytes))
-            .collect::<std::result::Result<String, _>>()
-            .ok()?;
+        let units = pairs
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect::<Vec<_>>();
+        let name = String::from_utf16(&units).ok()?;
         Some(Style {
             name: (!name.is_empty()).then_some(name),
             show_last_column: Some(flags & 2 != 0),
