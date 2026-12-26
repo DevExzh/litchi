@@ -1,7 +1,9 @@
 //! Formula text that refers to nothing outside its own worksheet, as cells
 //! and worksheet rules of an edited workbook take it.
 
-use super::{EncodeContext, EncodeError, FormulaLimit, NameToken, Root, encode_any_length, rule};
+use super::{
+    EncodeContext, EncodeError, FormulaLimit, NameToken, Place, Root, encode_any_length, rule,
+};
 use crate::error::{Error, Result};
 use litchi_sheet::formula::{
     BinaryOp, Expr, Function, NameRef, Reference, SheetScope, Target, functions, functions::Class,
@@ -29,7 +31,12 @@ impl EncodeContext for SameSheet {
 /// which stores its relative references as offsets from each cell.
 pub(crate) fn compile_cell(formula: &str, origin: Option<(u32, u32)>) -> Result<Vec<u8>> {
     let expr = parse(formula)?;
-    plain(encode_any_length(&expr, Root::Cell, &mut SameSheet, origin))
+    plain(encode_any_length(
+        &expr,
+        Root::Cell,
+        &mut SameSheet,
+        Place::Cell(origin),
+    ))
 }
 
 /// The tokens of a conditional-format or validation formula whose relative

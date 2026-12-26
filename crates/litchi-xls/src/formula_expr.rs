@@ -915,14 +915,23 @@ pub fn encode(
     root: Root,
     context: &mut dyn EncodeContext,
 ) -> Result<Encoded, EncodeError> {
-    encode_with_origin(expr, root, context, None)
+    encode_limited(expr, root, context, Place::Cell(None))
 }
 
-pub(crate) fn encode_with_origin(
+/// What holds the formula.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    /// A cell or a name, or cells that share a formula from this anchor.
+    Cell(Option<(u32, u32)>),
+    /// A conditional format or validation from this cell.
+    Rule(Option<(u32, u32)>),
+}
+
+fn encode_limited(
     expr: &Expr,
     root: Root,
     context: &mut dyn EncodeContext,
-    rule_origin: Option<(u32, u32)>,
+    place: Place,
 ) -> Result<Encoded, EncodeError> {
     let depth = expr.call_depth();
     if depth > MAX_NESTING {
@@ -940,7 +949,7 @@ pub(crate) fn encode_with_origin(
             maximum: MAX_FORMULA_CHARS as u64,
         });
     }
-    let encoded = encode_any_length(expr, root, context, rule_origin)?;
+    let encoded = encode_any_length(expr, root, context, place)?;
     if encoded.rgce.len() > MAX_TOKEN_BYTES {
         return Err(EncodeError::Limit {
             limit: FormulaLimit::TokenBytes,
@@ -957,12 +966,14 @@ fn encode_any_length(
     expr: &Expr,
     root: Root,
     context: &mut dyn EncodeContext,
-    rule_origin: Option<(u32, u32)>,
+    place: Place,
 ) -> Result<Encoded, EncodeError> {
+    let (Place::Cell(origin) | Place::Rule(origin)) = place;
     let mut encoder = Encoder {
         out: Encoded::default(),
         context,
-        rule_origin,
+        rule_origin: origin,
+        rule: matches!(place, Place::Rule(_)),
     };
     let volatile = is_volatile(expr);
     if volatile {
@@ -994,6 +1005,7 @@ fn is_volatile(expr: &Expr) -> bool {
 
 struct Encoder<'a> {
     rule_origin: Option<(u32, u32)>,
+    rule: bool,
     out: Encoded,
     context: &'a mut dyn EncodeContext,
 }
@@ -1892,7 +1904,8 @@ mod tests {
         for ptg in [0x44, 0x4c] {
             let expr = decode_rule(&[ptg, 1, 0, 2, 0x80], (1, 4), &book).unwrap();
             assert_eq!(text::print(&expr), "$C3");
-            let encoded = encode_with_origin(&expr, Root::Cell, &mut book, Some((1, 4))).unwrap();
+            let encoded =
+                encode_limited(&expr, Root::Cell, &mut book, Place::Rule(Some((1, 4)))).unwrap();
             assert_eq!(encoded.rgce, [0x4c, 1, 0, 2, 0x80]);
         }
     }

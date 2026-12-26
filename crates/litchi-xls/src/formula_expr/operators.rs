@@ -55,11 +55,16 @@ impl Encoder<'_> {
             let memory = matches!(expr, Expr::Binary(operator, ..)
                 if reference_operator(*operator) && consumed != Class::Reference)
             .then(|| {
+                if self.rule {
+                    // Excel does not open a rule with PtgMemFunc.
+                    return Err(EncodeError::Reference);
+                }
                 self.out
                     .rgce
                     .extend_from_slice(&[0x09 | class_bits(consumed), 0, 0]);
-                self.out.rgce.len()
-            });
+                Ok(self.out.rgce.len())
+            })
+            .transpose()?;
             open.push(Open {
                 operator: expr,
                 desired,

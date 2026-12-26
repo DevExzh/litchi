@@ -104,11 +104,18 @@ mod tests {
             "(A1:B2 B1:B3)>0",
             "A1:B2 B1:B3",
             "SUM(($A$1,$B$1))>0",
+            "$A$1:($A$5)>0",
             "SUM({1,2})>0",
         ] {
             assert!(compile_rule_value(formula, AREA).is_err(), "{formula}");
             assert!(compile_rule_formula(formula, AREA).is_err(), "{formula}");
         }
+    }
+
+    #[test]
+    fn a_range_operator_can_give_a_function_its_cells() {
+        assert!(compile_rule_value("SUM($A$1:($A$5))", AREA).is_ok());
+        assert!(compile_rule_value("$A$1:($A$5)", AREA).is_err());
     }
 
     #[test]
