@@ -275,7 +275,7 @@ fn an_autofit_text_box_takes_the_new_size_in_both_branches() -> Result<()> {
 }
 
 #[test]
-fn a_powerpoint_equation_shape_is_removed_with_its_picture() -> Result<()> {
+fn removing_a_powerpoint_equation_keeps_the_placeholder_and_drops_the_picture() -> Result<()> {
     let package = Package::from_bytes(HANDOUT)?;
     let before = blob(&package, "/ppt/slides/slide3.xml");
     let mut edit = package.edit()?;
@@ -284,7 +284,10 @@ fn a_powerpoint_equation_shape_is_removed_with_its_picture() -> Result<()> {
     let xml = blob(&after, "/ppt/slides/slide3.xml");
     let start = find(&before, b"<mc:AlternateContent").unwrap();
     let end = find(&before, b"</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();
-    assert_eq!(root(&xml), root(&spliced(&before, start..end, b"")));
+    let after_root = root(&xml);
+    assert!(after_root.starts_with(root(&before[..start])));
+    assert!(after_root.ends_with(&before[end..]));
+    assert!(find(&xml, br#"<p:ph idx="1"/>"#).is_some());
     assert!(equations(&xml)?.is_empty());
     assert!(image_targets(&after, "/ppt/slides/slide3.xml").is_empty());
     assert!(!has_part(&after, "/ppt/media/image2.png"));
@@ -382,6 +385,8 @@ fn a_new_equation_is_added_in_powerpoints_form_and_round_trips() -> Result<()> {
     let after = reopen(&edit.commit()?.into_package());
     assert!(equations(&blob(&after, "/ppt/slides/slide1.xml"))?.is_empty());
     assert!(image_targets(&after, "/ppt/slides/slide1.xml").is_empty());
+    let xml = blob(&after, "/ppt/slides/slide1.xml");
+    assert!(find(&xml, b"TextBox ").is_none());
     let media: Vec<_> = parts(&after)
         .into_iter()
         .map(|(name, _)| name)

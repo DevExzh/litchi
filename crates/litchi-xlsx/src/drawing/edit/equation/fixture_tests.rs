@@ -568,6 +568,7 @@ fn a_picture_fallback_keeps_its_kind() -> Result<()> {
     assert!(images(&removed, "/xl/drawings/drawing1.xml").is_empty());
     assert!(!has_part(&removed, &related[0].1));
     assert_eq!(latex_of(&removed, 0), ["x"]);
+    assert!(text(&removed, "/xl/drawings/drawing1.xml").contains(r#"id="2" name="TextBox 1""#));
     Ok(())
 }
 

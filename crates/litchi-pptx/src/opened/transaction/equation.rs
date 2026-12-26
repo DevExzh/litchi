@@ -8,7 +8,7 @@
 //! with locked text, filled with a picture of the equation, for readers
 //! without Office Math. [`Edit::add_equation`] writes that form for a new
 //! text box, [`Edit::set_equation`] replaces the OMML and the picture of an
-//! existing one, and [`Edit::remove_equation`] removes the whole block.
+//! existing one, and [`Edit::remove_equation`] preserves existing shapes.
 //! Every other byte of the slide stays as it was.
 //!
 //! Only a shape whose text is exactly one equation is rewritten: the
@@ -539,8 +539,9 @@ impl Edit {
                 r#"<p:txBody><a:bodyPr wrap="none" rtlCol="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p><a14:m>{omml}</a14:m><a:endParaRPr lang="en-US"{end_size} dirty="0"/></a:p></p:txBody></p:sp></mc:Choice>"#,
                 r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/><p:cNvSpPr txBox="1">{locks}</p:cNvSpPr><p:nvPr/></p:nvSpPr>"#,
                 r#"<p:spPr>{geometry}<a:blipFill rotWithShape="1"><a:blip r:embed="{relationship}"/>{fill}</a:blipFill></p:spPr>"#,
-                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"><a:noFill/></a:rPr><a:t>\u{a0}</a:t></a:r></a:p></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>",
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"><a:noFill/></a:rPr><a:t>\u{a0}</a:t></a:r></a:p></p:txBody></p:sp></mc:Fallback>{end}",
             ),
+            end = litchi_drawingml::math::EQUATION_FRAME_END,
             mce = MCE,
             a14 = A14,
             pml = pml,
@@ -839,10 +840,9 @@ impl Edit {
     }
 
     /// Remove the slide's equation at `equation` (its position among
-    /// [`Slide::equations`](crate::slide::Slide::equations)). A shape whose
-    /// text is only this equation leaves with it: the whole
-    /// markup-compatibility block, with or without a picture Fallback. In a
-    /// shape whose text holds more, only the equation leaves: the Fallback
+    /// [`Slide::equations`](crate::slide::Slide::equations)).
+    /// Only a dedicated frame created by [`Self::add_equation`] can
+    /// leave with its last equation. For an existing drawing, the Fallback
     /// becomes a copy of the shape with every remaining equation as a run of
     /// its linear form, and a shape left without equations is unwrapped to
     /// its plain Choice shape. Pictures and relationships nothing else uses
@@ -869,7 +869,10 @@ impl Edit {
         let shape_id = cnvpr_id(&xml[block.range.clone()])?
             .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
-        if equation_only(block) {
+        if equation_only(block)
+            && xml[block.range.clone()]
+                .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        {
             splice.replace(block.range.clone(), String::new());
             let next = splice.apply(&xml, shape_limits.output_bytes())?;
             let candidate = self.working.clone();

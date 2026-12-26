@@ -23,7 +23,7 @@
 //! x, y, size})` adds a MathType OLE object with a PNG preview. `set`
 //! replaces an equation's `latex` or `omml`, or an OLE object's `latex`,
 //! `omml` or `mtef` keeping its kind, and `remove` deletes it (an Office
-//! Math equation with its shape when it was the shape's whole text; an OLE
+//! Math equation with its dedicated frame, preserving other shapes, or an OLE
 //! object with its embedding, preview and legacy VML shape), through
 //! `opened::Edit`'s equation verbs. A shape whose text mixes equations with
 //! other text gets a text fallback with each equation in linear form. A

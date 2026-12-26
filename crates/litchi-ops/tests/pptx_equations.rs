@@ -664,3 +664,49 @@ fn props_node(props: &[(&'static str, &'static str)]) -> NewNode<'static> {
             node.prop(litchi_ops::Key::wire(key), value)
         })
 }
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn removing_math_keeps_an_existing_empty_shape() {
+    let slide = "/slide[1]";
+    let shape = "/slide[1]/shape[1]";
+    for text in [None, Some(""), Some("   ")] {
+        let file = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+            )
+            .unwrap()
+            .file;
+        let mut logo = NewNode::wire("shape")
+            .prop(litchi_ops::Key::wire("name"), "Logo")
+            .prop(litchi_ops::Key::wire("geometry"), "ellipse")
+            .prop(litchi_ops::Key::wire("fill"), "ABC123")
+            .prop(litchi_ops::Key::wire("width"), "5cm")
+            .prop(litchi_ops::Key::wire("height"), "5cm");
+        if let Some(text) = text {
+            logo = logo.prop(litchi_ops::Key::wire("text"), text);
+        }
+        let original = file.add(slide, logo).unwrap().file;
+        let added = original
+            .add(
+                shape,
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
+            .unwrap()
+            .file;
+        for path in ["/slide[1]/equation[1]", "/slide[1]/shape[1]/equation[1]"] {
+            let removed = reopen(&reopen(&added).remove(path).unwrap());
+            assert!(removed.get(shape).is_ok(), "{path} {text:?}");
+            for key in ["name", "id", "geometry", "fill", "width"] {
+                assert_eq!(
+                    prop(&removed, shape, key),
+                    prop(&original, shape, key),
+                    "{key}"
+                );
+            }
+            assert!(equation_paths(&removed).is_empty());
+        }
+    }
+}

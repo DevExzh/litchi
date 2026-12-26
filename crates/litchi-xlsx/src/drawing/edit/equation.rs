@@ -1003,7 +1003,7 @@ impl Edit {
                 r#"<xdr:twoCellAnchor xmlns:xdr="{xdr}" xmlns:a="{dml}">"#,
                 "<xdr:from><xdr:col>{from_col}</xdr:col><xdr:colOff>{from_col_offset}</xdr:colOff><xdr:row>{from_row}</xdr:row><xdr:rowOff>{from_row_offset}</xdr:rowOff></xdr:from>",
                 "<xdr:to><xdr:col>{to_col}</xdr:col><xdr:colOff>{to_col_offset}</xdr:colOff><xdr:row>{to_row}</xdr:row><xdr:rowOff>{to_row_offset}</xdr:rowOff></xdr:to>",
-                r#"<mc:AlternateContent xmlns:mc="{mce}"><mc:Choice xmlns:a14="{a14}" Requires="a14">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#,
+                r#"<mc:AlternateContent xmlns:mc="{mce}"><mc:Choice xmlns:a14="{a14}" Requires="a14">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback>{end}"#,
                 "<xdr:clientData/></xdr:twoCellAnchor>",
             ),
             xdr = spaces.xdr,
@@ -1016,6 +1016,7 @@ impl Edit {
             to_col_offset = to.col_offset,
             to_row = to.row,
             to_row_offset = to.row_offset,
+            end = litchi_drawingml::math::EQUATION_FRAME_END,
             mce = MCE,
             a14 = A14,
             choice = choice,
@@ -1204,10 +1205,9 @@ impl Edit {
     }
 
     /// Remove the worksheet's equation at `equation` (its position among
-    /// [`crate::Package::equations`]). A text box whose text is only this
-    /// equation leaves with it: the whole block, or for a block inside an
-    /// anchor the whole anchor. In a text box whose text holds more, only the
-    /// equation leaves: the Fallback becomes a copy of the Choice branch
+    /// [`crate::Package::equations`]).
+    /// Only a dedicated frame created by [`Self::add_equation`] can
+    /// leave with its last equation. For an existing drawing, the Fallback becomes a copy of the Choice branch
     /// with every remaining equation as a run of its linear form, and a
     /// block left without equations is unwrapped to its Choice branch.
     /// Pictures and relationships nothing else uses are removed; the drawing
@@ -1234,7 +1234,10 @@ impl Edit {
         )?
         .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
-        if equation_only(block) {
+        if equation_only(block)
+            && xml[block.range.clone()]
+                .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        {
             let range = match block.level {
                 Level::Anchor => block
                     .outer_anchor
