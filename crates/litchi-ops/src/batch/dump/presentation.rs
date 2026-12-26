@@ -374,14 +374,11 @@ fn slides_by_layout(
                 skip(&mut skipped, &shape);
                 continue;
             }
+            // Text boxes are appended above the placeholders. Only drawings
+            // already placed below them contribute to this insertion position.
             #[cfg(feature = "pptx")]
             let order = (_before < placeholders_kept).then_some(
-                (_before + count - placeholders_kept
-                    + picture_count
-                    + table_count
-                    + chart_count
-                    + layer.drawings()
-                    + 1) as i64,
+                (_before + picture_count + table_count + chart_count + layer.drawings() + 1) as i64,
             );
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Chart {

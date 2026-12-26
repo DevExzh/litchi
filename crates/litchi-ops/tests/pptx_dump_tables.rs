@@ -417,3 +417,46 @@ fn a_slide_full_of_tables_keeps_the_grids_that_fit() {
             .contains(&format!("omitted {} tables", 700 - kept))
     }));
 }
+
+#[test]
+fn table_behind_a_placeholder_ignores_boxes_appended_above_it() {
+    let file = litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Title and Content"),
+        )
+        .unwrap()
+        .file
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "Box")
+                .prop(Key::wire("width"), "3in")
+                .prop(Key::wire("height"), "1in")
+                .prop(Key::wire("zorder"), "back"),
+        )
+        .unwrap()
+        .file
+        .add(
+            SLIDE,
+            NewNode::wire("table")
+                .prop(Key::wire("data"), "a,b")
+                .prop(Key::wire("zorder"), "2"),
+        )
+        .unwrap()
+        .file;
+    let result = replay(&file);
+    let slide = result.get(SLIDE).unwrap();
+    let mut children = slide
+        .view_with(litchi_ops::node::ViewOptions::DEFAULT.depth(2))
+        .children();
+    assert_eq!(
+        children.next().unwrap().unwrap().kind(),
+        litchi_ops::ElementKind::Table
+    );
+    assert_eq!(
+        children.next().unwrap().unwrap().kind(),
+        litchi_ops::ElementKind::Title
+    );
+}
