@@ -116,7 +116,7 @@ pub(super) fn imported(
                 index
             } else {
                 let index = rules.len();
-                rules.push((rule, Vec::new()));
+                rules.push(rule);
                 keys.insert(key, index);
                 index
             };
@@ -124,7 +124,7 @@ pub(super) fn imported(
         }
         if !list.is_empty() {
             by_name.insert(name, assignments.len());
-            assignments.push(list);
+            assignments.push((list, Vec::new()));
         }
     }
     let mut out = Vec::new();
@@ -146,26 +146,19 @@ pub(super) fn imported(
             let Some(&slot) = by_name.get(name) else {
                 return;
             };
-            let list = &assignments[slot];
-            for (position, &index) in list.iter().enumerate() {
-                let rects = &mut rules[index].1;
-                if rects.is_empty() {
-                    let at = order
-                        .iter()
-                        .position(|j| list[position + 1..].contains(j))
-                        .unwrap_or(order.len());
-                    order.insert(at, index);
-                }
-                merge_rect(
-                    rects,
-                    (
-                        row.first,
-                        first,
-                        row.first.saturating_add(row.repeat) - 1,
-                        end - 1,
-                    ),
-                );
+            let rects = &mut assignments[slot].1;
+            if rects.is_empty() {
+                order.push(slot);
             }
+            merge_rect(
+                rects,
+                (
+                    row.first,
+                    first,
+                    row.first.saturating_add(row.repeat) - 1,
+                    end - 1,
+                ),
+            );
         };
         for cell in cell_runs(xml, spans, row.span)? {
             let end = cell.first.saturating_add(cell.repeat);
@@ -185,8 +178,39 @@ pub(super) fn imported(
             }
         }
     }
-    for i in order {
-        let (condition, rects) = &mut rules[i];
+    // Each used list contributes precedence edges, even when its members
+    // were already seen separately. Only combine ranges after ordering.
+    let mut edges = vec![Vec::new(); rules.len()];
+    let mut incoming = vec![0usize; rules.len()];
+    for &slot in &order {
+        for pair in assignments[slot].0.windows(2) {
+            edges[pair[0]].push(pair[1]);
+            incoming[pair[1]] += 1;
+        }
+    }
+    let mut sorted = Vec::new();
+    let mut ranges = vec![Vec::new(); rules.len()];
+    for &slot in &order {
+        let (list, areas) = &assignments[slot];
+        for &i in list {
+            if ranges[i].is_empty() && incoming[i] == 0 {
+                sorted.push(i);
+            }
+            ranges[i].extend_from_slice(areas);
+        }
+    }
+    let mut pos = 0;
+    while pos < sorted.len() {
+        for &next in &edges[sorted[pos]] {
+            incoming[next] -= 1;
+            if incoming[next] == 0 {
+                sorted.push(next);
+            }
+        }
+        pos += 1;
+    }
+    let mut emit = |i: usize, rects: &mut Vec<Rect>| {
+        let condition = &rules[i];
         // Sort in column order to join a disjoint rule's vertical strips.
         for r in rects.iter_mut() {
             *r = (r.1, r.3, r.0, r.2);
@@ -201,6 +225,19 @@ pub(super) fn imported(
             target_range_addresses: areas.into_iter().map(|r| address(sheet, r)).collect(),
             rules: vec![cf::Rule::Condition(condition.clone())],
         });
+    };
+    for i in sorted {
+        emit(i, &mut ranges[i]);
+    }
+    // Cyclic priorities have no single sheet order. Preserve their
+    // suffixes separately on the disjoint ranges of each style.
+    for slot in order {
+        let (list, areas) = &assignments[slot];
+        for &i in list {
+            if incoming[i] != 0 {
+                emit(i, &mut areas.clone());
+            }
+        }
     }
     Ok(out)
 }

@@ -388,3 +388,32 @@ fn blank_sheet_and_empty_catalog_own_their_first_rule() {
         assert!(xml(&reopened).contains("<style:map "));
     }
 }
+
+const MAP: &str = r#"<style:map style:condition="of:cell-content()&gt;1" style:apply-style-name="Good" style:base-cell-address="S.A1"/>"#;
+const EXT: &str = r#"<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="S.A1:S.A3"><calcext:condition calcext:apply-style-name="Good" calcext:value="&gt;1" calcext:base-cell-address="S.A1"/></calcext:conditional-format></calcext:conditional-formats>"#;
+
+fn mapped(name: &str, maps: &str) -> String {
+    format!(r#"<style:style style:name="{name}" style:family="table-cell">{maps}</style:style>"#)
+}
+
+#[test]
+fn import_obeys_each_list_even_when_first_seen_in_reverse_order() {
+    let other = MAP.replace("&gt;1", "&lt;10");
+    let styles = mapped("a", &other) + &mapped("b", MAP) + &mapped("c", &format!("{MAP}{other}"));
+    let row = r#"<table:table-row><table:table-cell table:style-name="a"/><table:table-cell table:style-name="b"/><table:table-cell table:style-name="c"/></table:table-row>"#;
+    let file = input(&styles, "", row, "", "");
+    assert_eq!(file.query("cf").must().count(), 2);
+    assert_eq!(prop(&file, "/S/cf[1]", "ref").as_deref(), Some("B1:C1"));
+
+    let both = styles + &mapped("d", &format!("{other}{MAP}"));
+    let rows = row.replace(
+        "</table:table-row>",
+        r#"<table:table-cell table:style-name="d"/></table:table-row>"#,
+    );
+    let changed = input(&both, "", &rows, "", "")
+        .set("/S/E1", props! {Key::wire("value")=>1})
+        .must();
+    let content = xml(&changed);
+    assert!(content.contains(&format!("{MAP}{other}")));
+    assert!(content.contains(&format!("{other}{MAP}")));
+}
