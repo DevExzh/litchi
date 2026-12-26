@@ -551,3 +551,60 @@ fn excel_sparkline_identifier_is_preserved_when_the_destination_moves() {
             .any(|b| b == id)
     );
 }
+
+#[test]
+fn incompatible_insertions_preserve_both_adjacent_runs() {
+    for kind in ["row", "column"] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            for indices in [[0, 1, 2, 7, 8, 9], [0, 0, 0, 1, 1, 1]] {
+                let items = indices.map(|i| add(kind, Some(i), Props::new()));
+                let batch = new().batch(items, mode).unwrap();
+                assert_eq!(batch.diagnostics().commits(), 2, "{kind} {indices:?}");
+            }
+            let items = (0..7).map(|i| {
+                add(
+                    kind,
+                    Some(i),
+                    if i == 3 {
+                        Props::from_wire([("eXtra", 1)])
+                    } else {
+                        Props::new()
+                    },
+                )
+            });
+            let batch = new()
+                .batch_with(
+                    items,
+                    &Options::new().unsupported(Unsupported::Warn).mode(mode),
+                )
+                .unwrap();
+            assert_eq!(batch.diagnostics().commits(), 3);
+            assert!(
+                matches!(&batch.value()[3],ItemResult::Applied(a) if a.warnings[0].property_wire()==Some("eXtra"))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_grid_overflow_keeps_the_valid_prefix_grouped() {
+    let seed = new()
+        .set("/Sheet1/XFB1", props! {Key::wire("value")=>"edge"})
+        .unwrap();
+    let items =
+        [15, 16, 17].map(|width| add("column", Some(0), props! {Key::wire("width")=>width}));
+    assert_eq!(
+        seed.batch(items.clone(), BatchMode::Atomic)
+            .unwrap_err()
+            .item(),
+        Some(2)
+    );
+    let best = seed.batch(items, BatchMode::BestEffort).unwrap();
+    assert!(matches!(&best.value()[2], ItemResult::Failed(_)));
+    assert_eq!(best.diagnostics().commits(), 1);
+    assert_eq!(
+        read(best.file(), "/Sheet1/col[A]", "width").as_deref(),
+        Some("16")
+    );
+    assert_eq!(text(best.file(), "/Sheet1/XFD1").as_deref(), Some("edge"));
+}

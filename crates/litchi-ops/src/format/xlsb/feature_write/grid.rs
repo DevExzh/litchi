@@ -205,67 +205,112 @@ impl Xlsb {
     }
 }
 
+/// Positions in a single native edit either advance by one or repeat
+/// the first index. An append run has no explicit position.
+#[derive(Default)]
+pub(crate) struct Insertions {
+    rows: bool,
+    start: Option<u32>,
+    reverse: bool,
+    cells: usize,
+    lines: Vec<Line>,
+}
+
+impl Insertions {
+    pub(crate) fn push(&mut self, item: &crate::BatchItem<'_>, limits: &SemanticLimits) -> bool {
+        let Ok(crate::batch::BatchOp::Add { node, .. }) = crate::batch::BatchOp::try_from(item)
+        else {
+            return false;
+        };
+        let rows = node.kind_name().eq_ignore_ascii_case("row");
+        let Ok((n, line)) = plan(&node, rows) else {
+            return false;
+        };
+        let cells = self.cells.saturating_add(line.cells.max(1) as usize);
+        if write::check_remove_limits(cells, limits).is_err() {
+            return false;
+        }
+        let len = self.lines.len();
+        if len == 0 {
+            self.start = n;
+            self.rows = rows;
+        } else {
+            let reverse = if len == 1 {
+                n.is_some() && n == self.start
+            } else {
+                self.reverse
+            };
+            let next = self.start.map(|at| at.saturating_add(len as u32));
+            if n != if reverse { self.start } else { next }
+                || next.is_some_and(|p| p >= if rows { ROWS } else { COLUMNS })
+            {
+                return false;
+            }
+            self.reverse = reverse;
+        }
+        self.cells = cells;
+        self.lines.push(line);
+        true
+    }
+}
+
 impl Xlsb {
     pub(crate) fn insert_group(
         &self,
-        items: &[(usize, crate::BatchItem<'_>)],
+        first: &crate::BatchItem<'_>,
+        run: &mut Insertions,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Vec<Path<'static>>)> {
-        let bad = || {
-            Error::new(
-                Code::InvalidArgument,
-                "expected consecutive worksheet insertions",
-            )
-        };
         self.admit_edit()?;
-        let mut lines = Vec::new();
-        let mut paths = Vec::new();
-        let mut reverse = false;
-        let mut append = false;
-        let mut sheet = 0;
-        let mut start = 0;
-        let rows = items[0]
-            .1
-            .kind
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case("row"));
-        for (i, (_, item)) in items.iter().enumerate() {
-            let crate::batch::BatchOp::Add { parent, node } =
-                crate::batch::BatchOp::try_from(item)?
-            else {
-                return Err(bad());
+        let bad = || Error::new(Code::UnsupportedType, "select a worksheet");
+        let crate::batch::BatchOp::Add { parent, .. } = crate::batch::BatchOp::try_from(first)?
+        else {
+            return Err(bad());
+        };
+        let parent = resolve::get(&Nav::new(self), &parent)?;
+        if !matches!(parent.item(), Item::Sheet(_)) {
+            return Err(bad());
+        }
+        let start = match run.start {
+            Some(n) => n,
+            None => tail(&parent, run.rows)?,
+        };
+        let sheet = parent.sheet_position();
+        if run.reverse {
+            run.lines.reverse();
+        }
+        let len = run.lines.len();
+        let stage = |n| {
+            let lines = if run.reverse {
+                &run.lines[len - n..]
+            } else {
+                &run.lines[..n]
             };
-            let (n, line) = plan(&node, rows)?;
-            if i == 0 {
-                let parent = resolve::get(&Nav::new(self), &parent)?;
-                if !matches!(parent.item(), Item::Sheet(_)) {
-                    return Err(bad());
+            self.insert_lines(sheet, run.rows, start, lines, limits)
+        };
+        // A stored cell can reach the grid edge before the run ends. Find
+        // the last editable prefix before falling back to single commands.
+        let (commit, accepted) = match stage(len) {
+            Ok(commit) => (commit, len),
+            Err(error) => {
+                let (mut low, mut high) = (1, len);
+                let mut best = None;
+                while low + 1 < high {
+                    let mid = low + (high - low) / 2;
+                    if let Ok(commit) = stage(mid) {
+                        best = Some(commit);
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
                 }
-                sheet = parent.sheet_position();
-                append = n.is_none();
-                start = match n {
-                    Some(n) => n,
-                    None => tail(&parent, rows)?,
-                };
-            }
-            let next = start.checked_add(i as u32).ok_or_else(bad)?;
-            let at = n.unwrap_or(next);
-            if i == 1 {
-                reverse = at == start;
-            }
-            if at != if reverse { start } else { next } || n.is_none() != append {
-                return Err(bad());
-            }
-            lines.push(line);
-            paths.push(path(sheet, rows, at));
-        }
-        if reverse {
-            lines.reverse();
-        }
-        Ok((
-            self.insert_lines(sheet, rows, start, &lines, limits)?,
-            paths,
-        ))
+                (best.ok_or(error)?, low)
+            },
+        };
+        let paths = (0..accepted as u32)
+            .map(|i| path(sheet, run.rows, if run.reverse { start } else { start + i }))
+            .collect();
+        Ok((commit, paths))
     }
 }
 

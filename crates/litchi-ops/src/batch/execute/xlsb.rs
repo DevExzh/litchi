@@ -106,6 +106,12 @@ impl<'i> Groups<'i> {
                         )
                     })
                 {
+                    // Validate before consuming lookahead. A bad assignment or
+                    // a jump in position leaves the next command on the stream.
+                    let mut run = crate::format::xlsb::Insertions::default();
+                    if !run.push(&first.1, &limits) {
+                        return Ok(Some(first));
+                    }
                     let mut group = Vec::new();
                     let mut budget = limits.max_staged_bytes();
                     while let Some((i, item)) = source.peek() {
@@ -128,7 +134,7 @@ impl<'i> Groups<'i> {
                                     })
                                     .sum()
                             });
-                        if bytes > budget {
+                        if bytes > budget || !run.push(item, &limits) {
                             break;
                         }
                         budget -= bytes;
@@ -139,7 +145,11 @@ impl<'i> Groups<'i> {
                     }
                     group.insert(0, first);
                     edit.flush_pending()?;
-                    if let Ok((paths, _)) = edit.isolated(|e| e.xlsb_insertions(&group)) {
+                    if let Ok((paths, _)) = edit.isolated(|e| e.xlsb_insertions(&group, &mut run)) {
+                        if paths.len() < group.len() {
+                            self.items = group.into_iter();
+                            self.items.nth(paths.len() - 1);
+                        }
                         results.extend(paths.into_iter().map(|path| {
                             ItemResult::Applied(Applied {
                                 changed: true,
