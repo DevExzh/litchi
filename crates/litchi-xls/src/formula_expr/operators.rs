@@ -50,13 +50,14 @@ impl Encoder<'_> {
             };
             // PtgRange, PtgUnion and PtgIsect have no class bits. A
             // PtgMemFunc owns the reference expression and supplies the
-            // array class when the consumer needs its values.
+            // class when the consumer needs its values.
+            let consumed = super::operand_class(Class::Reference, desired, force_array);
             let memory = matches!(expr, Expr::Binary(operator, ..)
-                if reference_operator(*operator) && desired == Class::Array)
+                if reference_operator(*operator) && consumed != Class::Reference)
             .then(|| {
                 self.out
                     .rgce
-                    .extend_from_slice(&[0x09 | class_bits(Class::Array), 0, 0]);
+                    .extend_from_slice(&[0x09 | class_bits(consumed), 0, 0]);
                 self.out.rgce.len()
             });
             open.push(Open {

@@ -501,3 +501,47 @@ fn zero_depth_sheet_counts_distinct_rows_including_uncalculated_formulas() {
         assert_eq!(view.child_count().unwrap(), Some(3));
     }
 }
+
+/// `find` once in the file, replaced in place.
+fn patched(mut bytes: Vec<u8>, find: &[u8], replace: &[u8]) -> Vec<u8> {
+    let at: Vec<_> = bytes
+        .windows(find.len())
+        .enumerate()
+        .filter(|(_, window)| *window == find)
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(at.len(), 1);
+    bytes[at[0]..][..replace.len()].copy_from_slice(replace);
+    bytes
+}
+
+#[test]
+fn setting_the_formula_again_repairs_what_earlier_versions_wrote() {
+    // `A1+B1` with its operands by value, and by reference, from which
+    // Excel calculates `#VALUE!`.
+    let by_value = [0x44, 0, 0, 0, 0xc0, 0x44, 0, 0, 1, 0xc0, 0x03];
+    let by_reference = [0x24, 0, 0, 0, 0xc0, 0x24, 0, 0, 1, 0xc0, 0x03];
+    let set = |file: &File, path: &str| {
+        let props = props! {litchi_ops::Key::wire("formula") => "A1+B1"};
+        let file = file.set(path, props).unwrap();
+        file.to_bytes().unwrap().to_vec()
+    };
+    let current = set(
+        &litchi_ops::create(litchi_core::FileFormat::Xls).unwrap(),
+        "/Sheet1/C1",
+    );
+    let earlier = patched(current.clone(), &by_value, &by_reference);
+    for path in ["/Sheet1/C1", "/Sheet1/C1:C1"] {
+        let same = set(&litchi_ops::open_bytes(current.clone()).unwrap(), path);
+        assert!(same == current, "{path}");
+        let file = litchi_ops::open_bytes(earlier.clone()).unwrap();
+        let repaired = set(&file, path);
+        let find = |tokens: &[u8]| repaired.windows(tokens.len()).any(|w| w == tokens);
+        assert!(find(&by_value) && !find(&by_reference), "{path}");
+        // Another edit leaves the formula as it is.
+        let props = props! {litchi_ops::Key::wire("value") => 1.0};
+        let other = file.set("/Sheet1/E5", props).unwrap();
+        let other = other.to_bytes().unwrap().to_vec();
+        assert!(other.windows(by_reference.len()).any(|w| w == by_reference));
+    }
+}

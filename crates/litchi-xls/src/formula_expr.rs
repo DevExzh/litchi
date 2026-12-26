@@ -274,6 +274,8 @@ fn decode_with_origin(
 
 pub(crate) mod legacy;
 mod operators;
+pub(crate) mod rule;
+pub(crate) mod same_sheet;
 
 /// Decode the scalar grammar of a PivotParsedFormula ([MS-XLS] 2.5.198.24).
 /// PtgSxName addresses the following SxName records, not workbook NAMEs.
@@ -938,6 +940,25 @@ pub(crate) fn encode_with_origin(
             maximum: MAX_FORMULA_CHARS as u64,
         });
     }
+    let encoded = encode_any_length(expr, root, context, rule_origin)?;
+    if encoded.rgce.len() > MAX_TOKEN_BYTES {
+        return Err(EncodeError::Limit {
+            limit: FormulaLimit::TokenBytes,
+            value: encoded.rgce.len() as u64,
+            maximum: MAX_TOKEN_BYTES as u64,
+        });
+    }
+    Ok(encoded)
+}
+
+/// Encodes without the length and nesting limits of Excel 97-2003, which
+/// later versions do not apply to the files they open.
+fn encode_any_length(
+    expr: &Expr,
+    root: Root,
+    context: &mut dyn EncodeContext,
+    rule_origin: Option<(u32, u32)>,
+) -> Result<Encoded, EncodeError> {
     let mut encoder = Encoder {
         out: Encoded::default(),
         context,
@@ -956,13 +977,6 @@ pub(crate) fn encode_with_origin(
         Root::Name => Class::Reference,
     };
     encoder.emit(expr, class, false)?;
-    if encoder.out.rgce.len() > MAX_TOKEN_BYTES {
-        return Err(EncodeError::Limit {
-            limit: FormulaLimit::TokenBytes,
-            value: encoder.out.rgce.len() as u64,
-            maximum: MAX_TOKEN_BYTES as u64,
-        });
-    }
     Ok(encoder.out)
 }
 

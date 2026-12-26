@@ -1358,7 +1358,6 @@ fn cf12_priority(payload: &[u8]) -> Option<u16> {
 
 mod rule_formula;
 
-pub(crate) use rule_formula::compile_cell;
 pub use rule_formula::{compile_formula, compile_rule_formula, compile_rule_value};
 
 #[cfg(test)]

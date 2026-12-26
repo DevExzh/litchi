@@ -1226,15 +1226,13 @@ impl<'a> Writer<'a> {
         root: Root,
         origin: Option<(u32, u32)>,
     ) -> Result<Vec<u8>, EncodeError> {
-        formula_expr::encode_with_origin(formula, root, &mut self.links, origin).and_then(
-            |encoded| {
-                if encoded.extra.is_empty() {
-                    Ok(encoded.rgce)
-                } else {
-                    Err(EncodeError::Reference)
-                }
-            },
-        )
+        formula_expr::rule::encode(formula, root, &mut self.links, origin).and_then(|encoded| {
+            if encoded.extra.is_empty() {
+                Ok(encoded.rgce)
+            } else {
+                Err(EncodeError::Reference)
+            }
+        })
     }
 
     /// Encodes the validations and conditional formats of every sheet.
