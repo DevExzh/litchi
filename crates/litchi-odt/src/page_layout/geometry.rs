@@ -79,7 +79,7 @@ struct Layout {
 #[derive(Default)]
 pub(crate) struct Index {
     root: Range<usize>,
-    defaults: crate::metadata::defaults::Index,
+    pub(crate) defaults: crate::metadata::defaults::Index,
     automatic: Option<usize>,
     masters: Option<usize>,
     container: usize,

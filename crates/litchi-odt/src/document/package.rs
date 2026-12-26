@@ -23,6 +23,10 @@ impl Document {
         self.state.tracking
     }
 
+    pub(crate) fn default_index(&self) -> &crate::metadata::defaults::Index {
+        &self.state.pages.defaults
+    }
+
     /// Paragraph family defaults, or none if the declarations are ambiguous.
     #[must_use]
     pub fn document_defaults(&self) -> Option<crate::metadata::Defaults<'_>> {

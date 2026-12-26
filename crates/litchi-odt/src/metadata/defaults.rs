@@ -6,9 +6,10 @@ use crate::body::{ParagraphProperties, TextProperties};
 /// Opening tags captured during the existing styles registry pass.
 #[derive(Default)]
 pub(crate) struct Index {
-    faces: Vec<u32>,
+    pub(crate) faces: Vec<u32>,
+    pub(crate) declarations: Option<usize>,
     in_faces: bool,
-    common: usize,
+    pub(crate) common: usize,
     in_common: bool,
     style: usize,
     paragraph: usize,
@@ -23,6 +24,9 @@ impl Index {
         if depth == 1 {
             self.in_common = local == b"styles";
             self.in_faces = local == b"font-face-decls";
+            if self.in_faces {
+                self.declarations = Some(at);
+            }
             if self.in_common {
                 self.invalid |= self.common != 0;
                 self.common = at;

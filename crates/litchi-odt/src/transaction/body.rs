@@ -52,7 +52,7 @@ impl Edit {
             let held = doc
                 .document_defaults()
                 .ok_or_else(|| litchi_core::Error::Unsupported("ambiguous ODT defaults".into()))?;
-            edits.set_defaults(body, held, update)
+            edits.set_defaults(body, held, doc.default_index(), update)
         })
     }
 

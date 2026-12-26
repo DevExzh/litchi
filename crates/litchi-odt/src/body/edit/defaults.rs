@@ -12,6 +12,7 @@ impl BodyEdits {
         &mut self,
         body: Body<'_>,
         held: Defaults<'_>,
+        index: &crate::metadata::defaults::Index,
         update: &DefaultsUpdate,
     ) -> Result<()> {
         let p = held.prefixes.as_ref().unwrap_or(&body.tree.style_prefixes);
@@ -19,6 +20,29 @@ impl BodyEdits {
         update.paragraph.validate()?;
         let mut paragraph = update.paragraph.attributes();
         let mut text_attrs = update.text.attributes();
+        let mut declarations = String::new();
+        if !self.styles.shared
+            && let Some(scripts) = &update.text.scripts
+        {
+            let root = &body.tree.style_prefixes;
+            let mut previous: Option<(&str, String)> = None;
+            for (font, key) in scripts
+                .fonts
+                .iter()
+                .zip(["font-name-asian", "font-name-complex"])
+            {
+                let Some(font) = font else { continue };
+                let id = if let Some((old, id)) = &previous
+                    && *old == font.as_str()
+                {
+                    String::clone(id)
+                } else {
+                    face(body.styles, root, index, font, &mut declarations)?
+                };
+                previous = Some((font.as_str(), id.clone()));
+                text_attrs.push((Ns::Style, key, id));
+            }
+        }
         if let Some(v) = update.hyphenate {
             text_attrs.push((Ns::Fo, "hyphenate", v.to_string()));
         }
@@ -91,6 +115,88 @@ impl BodyEdits {
                 (!insert.is_empty()).then_some(insert),
             );
         }
+        if !declarations.is_empty() {
+            if let Some(at) = index.declarations {
+                let tag = opening(body.styles, at)?;
+                page::replace(
+                    body.styles,
+                    &mut self.named_splices,
+                    tag,
+                    tag.to_owned(),
+                    Some(declarations),
+                );
+            } else {
+                let office = body.tree.style_prefixes.prefix(Ns::Office);
+                let xml =
+                    format!("<{office}:font-face-decls>{declarations}</{office}:font-face-decls>");
+                if index.common == 0 {
+                    let mut splice = named::insert(body, std::mem::take(&mut self.named_inserts))?;
+                    splice.bytes.insert_str(0, &xml);
+                    self.named_splices.push(splice);
+                } else {
+                    self.named_splices.push(super::Splice {
+                        range: index.common..index.common,
+                        bytes: xml,
+                        start_tag: false,
+                    });
+                }
+            }
+        }
         Ok(())
     }
+}
+
+fn opening(xml: &str, at: usize) -> Result<&str> {
+    let end = super::xml::tag_end(xml.as_bytes(), at)
+        .ok_or_else(|| invalid("invalid font face declaration"))?;
+    Ok(&xml[at..end])
+}
+
+// Word resolves the Asian and complex script references only when a
+// corresponding face declaration exists in the styles part.
+#[cold]
+fn face(
+    xml: &str,
+    p: &super::Prefixes,
+    index: &crate::metadata::defaults::Index,
+    font: &str,
+    insert: &mut String,
+) -> Result<String> {
+    use super::xml::attribute;
+    let mut suffix = 0;
+    for &at in &index.faces {
+        let tag = opening(xml, at as usize)?;
+        let Some(id) = attribute(tag, p, Ns::Style, "name") else {
+            continue;
+        };
+        if let Some(family) = attribute(tag, p, Ns::Svg, "font-family")
+            && super::super::properties::scripts::unquote(&family) == font
+        {
+            return Ok(id.into_owned());
+        }
+        if id == font {
+            suffix = suffix.max(1);
+        } else if let Some(n) = id
+            .strip_prefix(font)
+            .and_then(|v| v.strip_prefix('-'))
+            .and_then(|v| v.parse::<u32>().ok())
+        {
+            suffix = suffix.max(u64::from(n) + 1);
+        }
+    }
+    let id = if suffix == 0 {
+        font.to_owned()
+    } else {
+        format!("{font}-{suffix}")
+    };
+    p.tag(insert, "<", Ns::Style, "font-face", "");
+    for ns in [Ns::Style, Ns::Svg] {
+        if !p.is_bound(ns) {
+            insert.push_str(&format!(r#" xmlns:{}="{}""#, p.prefix(ns), ns.uri()));
+        }
+    }
+    super::push_attribute(insert, p, Ns::Style, "name", &id);
+    super::push_attribute(insert, p, Ns::Svg, "font-family", font);
+    insert.push_str("/>");
+    Ok(id)
 }

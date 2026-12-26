@@ -301,3 +301,40 @@ fn conflicting_script_size_does_not_also_replace_the_font_reference() {
     assert!(xml.contains(r#"f:line-height="0.2777in""#));
     assert_eq!(saved.set("/", values).unwrap().to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn script_faces_are_declared_and_reused_without_changing_the_body() {
+    let file = create(FileFormat::Odt).unwrap();
+    let props = Props::from_wire([
+        ("docDefaults.font", "Courier New"),
+        ("docDefaults.font.eastAsia", "SimSun"),
+        ("docDefaults.font.complexScript", "Arial"),
+    ]);
+    let first = file.set("/", props.clone()).unwrap();
+    let second = first
+        .set(
+            "/",
+            Props::from_wire([("docDefaults.font.complexScript", "SimSun")]),
+        )
+        .unwrap();
+    let third = second.set("/", props).unwrap();
+    let document = |file: &File| {
+        litchi_odt::Package::from_bytes(&file.to_bytes().unwrap())
+            .unwrap()
+            .document()
+            .unwrap()
+    };
+    let before = document(&file);
+    for saved in [first, second, third] {
+        let doc = document(&saved);
+        let styles = String::from_utf8(doc.get_file("styles.xml").unwrap()).unwrap();
+        assert_eq!(styles.matches("svg:font-family=\"SimSun\"").count(), 1);
+        assert_eq!(styles.matches("svg:font-family=\"Arial\"").count(), 1);
+        assert!(styles.contains(r#"style:font-name-asian="SimSun""#));
+        assert!(styles.contains(r#"style:font-name-complex="#));
+        assert_eq!(
+            doc.get_file("content.xml").unwrap(),
+            before.get_file("content.xml").unwrap()
+        );
+    }
+}
