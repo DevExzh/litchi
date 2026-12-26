@@ -144,16 +144,25 @@ fn overlaps_duplicates_and_insertions_keep_priority_and_ordinary_styles() {
 }
 
 #[test]
-fn whole_column_rules_use_one_tail_run() {
+fn whole_column_rules_share_the_column_default() {
     let file = workbook()
         .add(
             "/Sheet1",
-            comparison("B1:B1048576", "greaterThan", "1", "#FFFF00"),
+            comparison("B1:F1048576", "greaterThan", "1", "#FFFF00"),
         )
         .must()
         .file;
     let content = xml(&file);
-    assert!(content.contains(r#"table:number-rows-repeated="1048573""#));
+    assert!(content.contains(r#"table:default-cell-style-name="LitchiMap"#));
+    assert!(content.contains(r#"table:number-columns-repeated="5""#));
+    let inserted = file
+        .add("/Sheet1", NewNode::wire("row").at(position(1)))
+        .must()
+        .file;
+    assert_eq!(
+        prop(&inserted, "/Sheet1/cf[1]", "ref").as_deref(),
+        Some("B1:F1048576")
+    );
     assert_eq!(content.matches("<style:map ").count(), 1);
     assert!(content.len() < 5000);
     assert_eq!(file.query("cell").must().count(), 3);
@@ -226,7 +235,10 @@ fn calc_display_names_survive_threshold_changes_and_fill_replacement() {
     let file = litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must();
     assert_eq!(prop(&file, "/S/cf[1]", "fill").as_deref(), Some("#FFFF00"));
     let equal = file
-        .set("/S/cf[1]", props! {Key::wire("value")=>"22"})
+        .set(
+            "/S/cf[1]",
+            props! {Key::wire("value")=>"22",Key::wire("fill")=>"#FFFF00"},
+        )
         .must();
     assert_eq!(file.to_bytes().must(), equal.to_bytes().must());
     let next = file
@@ -268,4 +280,28 @@ fn a_calc_default_does_not_reactivate_a_removed_rule() {
             .must();
         assert!(!xml(&fixed).contains("&gt;10"));
     }
+}
+
+#[test]
+fn deleting_one_area_preserves_the_others_and_deleting_the_last_removes_the_rule() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("cf")
+                .prop(Key::wire("type"), "cellIs")
+                .prop(Key::wire("operator"), "greaterThan")
+                .prop(Key::wire("value"), "1")
+                .prop(Key::wire("ref"), "A1:A2 C1:C2"),
+        )
+        .must()
+        .file;
+    assert!(xml(&file).contains("<style:map "));
+    let file = file.remove("/Sheet1/col[C]").must();
+    assert_eq!(
+        prop(&file, "/Sheet1/cf[1]", "ref").as_deref(),
+        Some("A1:A2")
+    );
+    let file = file.remove("/Sheet1/col[A]").must();
+    assert_eq!(file.query("cf").must().count(), 0);
+    assert!(!xml(&file).contains("<style:map "));
 }

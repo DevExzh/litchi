@@ -656,6 +656,13 @@ impl CellFormats {
     /// Test whether direct cell styles differ only in their conditional maps.
     /// The same ordinary formatting can be changed as a single range.
     pub fn same_base(&self, xml: &str, a: Option<&str>, b: Option<&str>) -> bool {
+        if ![a, b]
+            .into_iter()
+            .flatten()
+            .any(|name| self.resolve(name).is_some_and(CellFormatRef::has_maps))
+        {
+            return false;
+        }
         let ordinary = |name: Option<&str>| {
             let Some(name) = name else {
                 return Some(String::new());

@@ -1138,10 +1138,11 @@ fn format_markup(format: &Format) -> Result<String> {
 /// `styles.xml` when it differs from every existing one this editor wrote.
 fn put_format_style(
     source: &[u8],
+    format: &Format,
     style: &FormatStyle,
     max_output: usize,
 ) -> Result<(Vec<u8>, String)> {
-    if style.is_empty() {
+    if style.is_empty() && format.conditions().next().is_none() {
         return Ok((source.to_vec(), "Default".to_owned()));
     }
     let Some(styles) = part_xml(source, "styles.xml")? else {
@@ -1149,7 +1150,7 @@ fn put_format_style(
             r#"<office:document-styles xmlns:office="{OFFICE}" office:version="1.3"><office:styles></office:styles></office:document-styles>"#
         );
         let package = Archive::from_bytes(source.to_vec())?.replace_styles_xml(Some(&xml))?;
-        return put_format_style(&package.shared_bytes_owner(), style, max_output);
+        return put_format_style(&package.shared_bytes_owner(), format, style, max_output);
     };
     let spans = scan(&styles)?;
     let office_styles = spans
@@ -1217,6 +1218,12 @@ fn put_format_style(
         let Some(name) = attribute(&styles, &spans[index], b"style:name")? else {
             continue;
         };
+        if style.is_empty()
+            && name == "Default"
+            && attribute(&styles, &spans[index], b"style:family")?.as_deref() == Some("table-cell")
+        {
+            return Ok((source.to_vec(), name));
+        }
         // Calc uses an encoded style:name and the old display name in
         // calcext. A newly assigned display name must not alias either.
         if let Some(n) = attribute(&styles, &spans[index], b"style:display-name")?
@@ -1303,7 +1310,7 @@ pub fn format_styles(package: &[u8]) -> Result<BTreeMap<String, FormatStyle>> {
             .into_iter()
             .flatten()
         {
-            color.make_ascii_uppercase();
+            color.make_ascii_lowercase();
         }
         if let Some(display) = attribute(&styles, span, b"style:display-name")? {
             out.insert(display, style.clone());
@@ -1339,7 +1346,7 @@ pub(crate) fn add_format(
     style: &FormatStyle,
     max_output: usize,
 ) -> Result<(Vec<u8>, usize)> {
-    let (source, style_name) = put_format_style(source, style, max_output)?;
+    let (source, style_name) = put_format_style(source, format, style, max_output)?;
     let format = styled(format, &style_name);
     let (xml, spans) = content(&source)?;
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
@@ -1440,7 +1447,7 @@ pub(crate) fn set_format(
     {
         (source.to_vec(), name.clone())
     } else {
-        put_format_style(source, style, max_output)?
+        put_format_style(source, format, style, max_output)?
     };
     let format = styled(format, &style_name);
     let previous: Vec<String> = editor_styles(&xml, &spans, at)

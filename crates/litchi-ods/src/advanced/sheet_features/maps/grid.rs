@@ -1,7 +1,7 @@
 //! Intersect physical row and cell runs with rule boundaries. Missing runs
-//! are represented by a single empty tail, even for a full column.
+//! are represented by a single empty tail. Full columns use the column default.
 
-use super::super::{RowRun, TABLE, column_runs, layout::compact, set_attr};
+use super::super::{MAX_ROWS, RowRun, TABLE, column_runs, layout::compact, set_attr};
 use super::{
     Result, Rules, Span, Splice, after_rows, attribute, cell_runs, row_runs, styles::Styles,
 };
@@ -21,6 +21,98 @@ fn cuts(runs: &[RowRun], boundaries: &mut Vec<u32>) {
     boundaries.dedup();
 }
 
+/// A map on the column default also covers cells outside the stored grid.
+/// It leaves room for later row insertions, even on a million-row range.
+fn defaults(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    rules: &Rules,
+    styles: &mut Styles,
+    edits: &mut Vec<Splice>,
+) -> Result<Vec<(u32, u32, String)>> {
+    let columns = column_runs(xml, spans, table)?;
+    let mut breaks = Vec::new();
+    let mut full = Vec::new();
+    for &((a, b, c, d), i) in &rules.ranges {
+        if a == 0 && c + 1 == MAX_ROWS {
+            breaks.extend([b, d + 1]);
+            full.push((b, d, i));
+        }
+    }
+    cuts(&columns, &mut breaks);
+    let mut defaults = Vec::new();
+    let mut index = 0;
+    let mut text = String::new();
+    for pair in breaks.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        let col = columns.get(index);
+        let span = col.map(|c| &spans[c.span]);
+        let current = span
+            .map(|s| attribute(xml, s, DEFAULT))
+            .transpose()?
+            .flatten()
+            .unwrap_or_default();
+        let maps = covering(rules, &full, left);
+        let name = styles.select(&current, "", &maps)?;
+        if !current.is_empty() {
+            defaults.push((left, right, current.clone()));
+        }
+        let tag = span.map_or("<table:table-column/>", |s| &xml[s.start..s.tag_end]);
+        let tag = if current != name {
+            set_attr(
+                tag,
+                "table:default-cell-style-name",
+                (!name.is_empty()).then_some(&name),
+            )?
+        } else {
+            tag.to_owned()
+        };
+        let count = right - left;
+        if count != col.map_or(1, |r| r.repeat) {
+            text.push_str(&repeated(&tag, COLS, count)?);
+        } else {
+            text.push_str(&tag);
+        }
+        if let (Some(c), Some(s)) = (col, span) {
+            text.push_str(&xml[s.tag_end..s.end]);
+            if right == c.first.saturating_add(c.repeat) {
+                if text != xml[s.start..s.end] {
+                    edits.push((s.start..s.end, compact(std::mem::take(&mut text))?));
+                }
+                text.clear();
+                index += 1;
+            }
+        }
+    }
+    if !text.is_empty() {
+        let at = spans[table + 1..]
+            .iter()
+            .find(|s| {
+                s.parent == Some(table)
+                    && matches!(
+                        s.local.as_str(),
+                        "table-row" | "table-rows" | "table-header-rows" | "table-row-group"
+                    )
+            })
+            .map_or_else(|| after_rows(spans, table), |s| s.start);
+        edits.push((at..at, text.into_bytes()));
+    }
+    Ok(defaults)
+}
+
+fn covering(rules: &Rules, active: &[(u32, u32, usize)], col: u32) -> String {
+    let mut maps = String::new();
+    let mut prev = None;
+    for &(lo, hi, i) in active {
+        if lo <= col && col <= hi && prev != Some(i) {
+            maps.push_str(&rules.maps[i]);
+            prev = Some(i);
+        }
+    }
+    maps
+}
+
 pub(super) fn project(
     xml: &str,
     spans: &[Span],
@@ -32,22 +124,12 @@ pub(super) fn project(
     let rows = row_runs(xml, spans, table)?;
     let mut breaks = Vec::new();
     for &((top, _, bottom, _), _) in &rules.ranges {
-        breaks.extend([top, bottom + 1]);
-    }
-    cuts(&rows, &mut breaks);
-    let mut defaults = Vec::new();
-    for c in column_runs(xml, spans, table)? {
-        if let Some(name) = attribute(xml, &spans[c.span], DEFAULT)? {
-            if styles.mapped(&name) {
-                let span = &spans[c.span];
-                let tag = styles.default_tag(&xml[span.start..span.tag_end], &name)?;
-                let mut text = tag;
-                text.push_str(&xml[span.tag_end..span.end]);
-                edits.push((span.start..span.end, compact(text)?));
-            }
-            defaults.push((c.first, c.first.saturating_add(c.repeat), name));
+        if top != 0 || bottom + 1 != MAX_ROWS {
+            breaks.extend([top, bottom + 1]);
         }
     }
+    cuts(&rows, &mut breaks);
+    let defaults = defaults(xml, spans, table, rules, styles, edits)?;
     let mut extra = String::new();
     let mut replacement = String::new();
     let mut idx = 0;
@@ -66,7 +148,12 @@ pub(super) fn project(
         let mut active = Vec::new();
         for &((a, b, c, d), i) in &rules.ranges {
             if a <= first && first <= c {
-                boundaries.extend([b, d + 1]);
+                if a != 0 || c + 1 != MAX_ROWS {
+                    boundaries.extend([b, d + 1]);
+                } else if let Some(last) = cells.last() {
+                    let end = last.first.saturating_add(last.repeat);
+                    boundaries.extend([b.min(end), (d + 1).min(end)]);
+                }
                 active.push((b, d, i));
             }
         }
@@ -93,14 +180,7 @@ pub(super) fn project(
         let mut ci = 0;
         for part in boundaries.windows(2) {
             let (col, next) = (part[0], part[1]);
-            let mut maps = String::new();
-            let mut prev = None;
-            for &(lo, hi, i) in &active {
-                if lo <= col && col <= hi && prev != Some(i) {
-                    maps.push_str(&rules.maps[i]);
-                    prev = Some(i);
-                }
-            }
+            let maps = covering(rules, &active, col);
             let cell = cells.get(ci);
             let s = cell.map(|r| &spans[r.span]);
             let default = parent

@@ -26,8 +26,7 @@ impl Edit {
                 &self.package,
                 &self.before.package,
                 self.before.limits.package_bytes,
-                &|_| false,
-                Some(sheet),
+                maps::Update::Reconcile(sheet),
             )?
         {
             self.stage_spliced("conditional-format.edit", sheet, bytes)?;
@@ -62,16 +61,17 @@ impl Edit {
             &self.package,
             &self.before.package,
             self.before.limits.package_bytes,
-            &|name| {
-                self.steps.iter().any(|step| {
-                    step.target == name
-                        && matches!(
-                            step.op.as_str(),
-                            "conditional-format.remove" | "conditional-format.edit"
-                        )
-                })
+            match self.steps.last() {
+                Some(step)
+                    if matches!(
+                        step.op.as_str(),
+                        "conditional-format.add" | "conditional-format.edit"
+                    ) =>
+                {
+                    maps::Update::Sheet(&step.target)
+                },
+                _ => maps::Update::Changed,
             },
-            None,
         )? {
             self.stage_spliced("conditional-format.edit", "cells", bytes)?;
         }

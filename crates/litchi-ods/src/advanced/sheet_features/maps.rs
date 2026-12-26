@@ -272,16 +272,22 @@ impl Rules {
 // it and dropping its extension leave identical sheet markup.
 pub(super) fn edited(bytes: Vec<u8>, sheet: &str, max: usize) -> Result<Vec<u8>> {
     let package = Archive::from_bytes(bytes)?;
-    Ok(refresh(&package, &package, max, &|s| s == sheet, None)?
+    Ok(refresh(&package, &package, max, Update::Sheet(sheet))?
         .unwrap_or_else(|| package.into_bytes()))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Update<'a> {
+    Changed,
+    Sheet(&'a str),
+    Reconcile(&'a str),
 }
 
 pub(crate) fn refresh(
     package: &Archive,
     before: &Archive,
     max: usize,
-    removed: &dyn Fn(&str) -> bool,
-    reconcile: Option<&str>,
+    update: Update<'_>,
 ) -> Result<Option<Vec<u8>>> {
     let xml = package.content_xml();
     let old = before.content_xml();
@@ -310,55 +316,68 @@ pub(crate) fn refresh(
     }
     let mut styles = styles::Styles::read(xml, &spans, &names)?;
     let mut edits = Vec::new();
-    let mut previous = None;
-    let had_maps = old.contains(":map");
-    for table in children(&spans, spreadsheet(&spans)?, TABLE, "table") {
-        let mut rules = Rules::default();
-        let containers = children(&spans, table, CALCEXT, "conditional-formats");
-        if let Some(sheet) = reconcile
-            && (containers.is_empty()
-                || attribute(xml, &spans[table], b"table:name")?.as_deref() != Some(sheet))
-        {
+    let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
+    let mut originals = BTreeMap::new();
+    let previous = if matches!(update, Update::Changed)
+        && (tables.len() > 1 || old.contains(":map") && !old.contains(":conditional-format"))
+    {
+        let prev = scan(old)?;
+        for i in children(&prev, spreadsheet(&prev)?, TABLE, "table") {
+            if let Some(name) = attribute(old, &prev[i], b"table:name")? {
+                originals.insert(name, i);
+            }
+        }
+        Some(prev)
+    } else {
+        None
+    };
+    for table in tables {
+        let Some(sheet) = attribute(xml, &spans[table], b"table:name")? else {
+            continue;
+        };
+        let existing = previous.as_deref().and_then(|prev| {
+            let index = *originals.get(&sheet)?;
+            Some((prev, index))
+        });
+        let ignore = match update {
+            Update::Sheet(name) | Update::Reconcile(name) => name != sheet,
+            Update::Changed => existing.is_some_and(|(prev, i)| {
+                old[prev[i].start..prev[i].end] == xml[spans[table].start..spans[table].end]
+            }),
+        };
+        if ignore {
+            styles.retain(xml, &spans, table)?;
             continue;
         }
-        if containers.is_empty() {
-            let Some(sheet) = attribute(xml, &spans[table], b"table:name")? else {
+        let mut rules = Rules::default();
+        let containers = super::drawing::direct(&spans, table, CALCEXT, "conditional-formats");
+        if containers.is_empty() && !matches!(update, Update::Sheet(_)) {
+            let Some((prev, index)) = existing else {
                 continue;
             };
-            if !removed(&sheet) {
-                if !had_maps {
-                    continue;
-                }
-                if previous.is_none() {
-                    previous = Some(scan(old)?);
-                }
-                let Some(prev) = previous.as_deref() else {
-                    continue;
-                };
-                let Ok((original, None, _)) = format_spans(old, prev, &sheet) else {
-                    continue;
-                };
-                let formats = imported(old, prev, original, &sheet)?;
-                if formats.is_empty() {
-                    continue;
-                }
-                let mut markup = String::new();
-                cf::write_conditional_formats(&mut markup, &formats)?;
-                let at = after_rows(&spans, table);
-                edits.push((at..at, bind(markup, xml, "calcext", CALCEXT).into_bytes()));
-                for format in &formats {
-                    rules.push(format, &names);
-                }
+            if !super::drawing::direct(prev, index, CALCEXT, "conditional-formats").is_empty() {
+                continue;
+            }
+            let formats = imported(old, prev, index, &sheet)?;
+            if formats.is_empty() {
+                continue;
+            }
+            let mut markup = String::new();
+            cf::write_conditional_formats(&mut markup, &formats)?;
+            let at = after_rows(&spans, table);
+            edits.push((at..at, bind(markup, xml, "calcext", CALCEXT).into_bytes()));
+            for format in &formats {
+                rules.push(format, &names);
             }
         }
         for container in containers {
-            for i in children(&spans, container, CALCEXT, "conditional-format") {
+            for i in super::drawing::direct(&spans, container, CALCEXT, "conditional-format") {
                 rules.push(&parse_format(xml, &spans, i)?, &names);
             }
         }
         grid::project(xml, &spans, table, &rules, &mut styles, &mut edits)?;
     }
-    if reconcile.is_some() && !styles.inconsistent {
+    if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);
     }
     styles.finish(xml, old, &spans, &mut edits)?;

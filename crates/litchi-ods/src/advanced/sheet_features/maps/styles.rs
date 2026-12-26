@@ -76,6 +76,12 @@ impl Styles {
             base.push_str(&maps);
             styles.names.entry(base).or_insert(name);
         }
+        for name in names.values() {
+            styles
+                .names
+                .entry(plain(name)?)
+                .or_insert_with(|| name.clone());
+        }
         Ok(styles)
     }
 
@@ -137,6 +143,29 @@ impl Styles {
         };
         self.used.insert(selected.clone());
         Ok(selected)
+    }
+
+    /// A shared automatic style may still be in use on an untouched sheet.
+    pub(super) fn retain(&mut self, xml: &str, spans: &[Span], table: usize) -> Result<()> {
+        if self.mapped.is_empty() {
+            return Ok(());
+        }
+        for s in &spans[table + 1..] {
+            if s.start >= spans[table].end {
+                break;
+            }
+            let key: &[u8] = match s.local.as_str() {
+                "table-cell" | "covered-table-cell" => b"table:style-name",
+                "table-row" | "table-column" => b"table:default-cell-style-name",
+                _ => continue,
+            };
+            if let Some(name) = attribute(xml, s, key)?
+                && self.mapped(&name)
+            {
+                self.used.insert(name);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn finish(
