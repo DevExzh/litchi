@@ -262,10 +262,24 @@ impl<'a> Planner<'a> {
                     );
                 },
                 Pointer::Link => {
-                    self.links
+                    let run = self.links[&format.range.start].run;
+                    let mut inner = Vec::new();
+                    for old in &run.nested_styles {
+                        let definition = self.derive_format(
+                            styles.get("text", old),
+                            "text",
+                            Some(old),
+                            &format.properties.changes(style, fo),
+                            style,
+                        )?;
+                        inner.push(derived.intern(style, "text", definition, &targets)?);
+                    }
+                    let edit = self
+                        .links
                         .get_mut(&format.range.start)
-                        .expect("staged link")
-                        .style = Some(name);
+                        .expect("staged link");
+                    edit.style = Some(name);
+                    edit.inner_styles = inner;
                 },
                 Pointer::Wrap => {
                     // A text set of the same run in this plan is folded

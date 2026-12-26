@@ -678,6 +678,7 @@ fn plan_node(
                     .story(story)
                     .and_then(|s| s.paragraphs().get(*paragraph))
                     .and_then(|p| p.runs().get(*run))
+                    && item.kind() != litchi_odp::scene::RunKind::Link
                     && item.has_nested_styles()
                     && node.file().automatic_styles()?.nested_override(
                         node.file().common_styles()?,

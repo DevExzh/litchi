@@ -90,7 +90,7 @@ pub(super) fn format_story(
         for (run, item) in paragraph.runs().iter().enumerate() {
             let link = item.kind() == litchi_odp::scene::RunKind::Link;
             if (link && !item.accepts_link_edit())
-                || styles.nested_override(common, item, &character)
+                || (!link && styles.nested_override(common, item, &character))
             {
                 return Err(nested_error(node, item, props, limits)?);
             }

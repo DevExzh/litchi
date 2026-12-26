@@ -285,3 +285,34 @@ fn removing_a_bare_link_keeps_plain_text() {
         assert_eq!(prop(&unlinked, FIRST, "link"), None);
     }
 }
+
+#[test]
+fn format_all_styled_pieces_of_a_link_without_touching_a_neighbour() {
+    let f = deck(
+        r#"<text:a xlink:href="https://example.org">Read <text:span text:style-name="T1">docs</text:span></text:a><text:span text:style-name="T1">Neighbour</text:span>"#,
+    );
+    let changed = f
+        .set(
+            FIRST,
+            props! {Key::wire("size")=>"23pt",Key::wire("bold")=>false},
+        )
+        .unwrap();
+    assert_eq!(prop(&changed, FIRST, "size").as_deref(), Some("23pt"));
+    assert_eq!(prop(&changed, FIRST, "bold").as_deref(), Some("false"));
+    assert_eq!(
+        prop(&changed, "/slide[1]/shape[1]/p[1]/r[2]", "size").as_deref(),
+        Some("26pt")
+    );
+    visible(&changed, "Read docs", URL);
+    assert_eq!(
+        changed
+            .set(
+                FIRST,
+                props! {Key::wire("bold")=>false,Key::wire("size")=>"23pt"}
+            )
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        changed.to_bytes().unwrap()
+    );
+}

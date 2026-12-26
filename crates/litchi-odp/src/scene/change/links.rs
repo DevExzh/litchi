@@ -18,7 +18,8 @@ impl Run {
 }
 
 pub(super) struct Edit<'a> {
-    run: &'a Run,
+    pub(super) run: &'a Run,
+    pub(super) inner_styles: Vec<String>,
     href: Option<&'a str>,
     title: Option<Option<&'a str>>,
     pub(super) replacement: Option<&'a str>,
@@ -32,6 +33,7 @@ impl<'a> Planner<'a> {
         }
         Ok(self.links.entry(run.range.start).or_insert(Edit {
             run,
+            inner_styles: Vec::new(),
             href: run.href(),
             title: None,
             replacement: None,
@@ -123,6 +125,7 @@ impl<'a> Planner<'a> {
             let fresh = format!("<{text}:a>");
             let tag = link.unwrap_or(StartTag::parse(&fresh)?);
             let mut writer = Pieces::new(&tag, &updates, edit.href.is_some());
+            writer.styles = edit.inner_styles.into_iter();
             let mut body = &self.xml[run.content.clone()];
             let mut outer = if run.kind == RunKind::Span || run.wrapped.is_some() {
                 Some(StartTag::parse(&self.xml[run.start_tag.clone()])?)
@@ -197,6 +200,7 @@ struct Pieces {
     more: String,
     close: String,
     first: bool,
+    styles: std::vec::IntoIter<String>,
 }
 impl Pieces {
     fn new(tag: &StartTag<'_>, attrs: &[(String, Option<String>)], linked: bool) -> Self {
@@ -206,6 +210,7 @@ impl Pieces {
                 more: String::new(),
                 close: String::new(),
                 first: true,
+                styles: Default::default(),
             };
         }
         Self {
@@ -213,6 +218,7 @@ impl Pieces {
             more: tag.write(attrs, false, true),
             close: format!("</{}>", tag.name),
             first: true,
+            styles: Default::default(),
         }
     }
     fn text(&mut self, out: &mut String, text: &str) {
@@ -247,7 +253,14 @@ impl Pieces {
                         && (!replacing || e.local_name().as_ref() == b"span")
                     {
                         let tag = StartTag::parse(&body[start..cursor])?;
-                        out.push_str(&tag.write(&[], matches!(event, Event::Empty(_)), false));
+                        let update = tag.key_of_local("style-name").and_then(|key| {
+                            self.styles.next().map(|name| (key.to_owned(), Some(name)))
+                        });
+                        out.push_str(&tag.write(
+                            update.as_slice(),
+                            matches!(event, Event::Empty(_)),
+                            false,
+                        ));
                     }
                 },
                 Event::End(ref e)
