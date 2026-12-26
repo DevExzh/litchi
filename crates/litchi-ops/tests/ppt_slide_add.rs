@@ -13,6 +13,8 @@ mod bulk;
 mod drawings;
 #[path = "ppt_slide_add/dump.rs"]
 mod dump;
+#[path = "ppt_slide_add/hidden.rs"]
+mod hidden;
 #[path = "ppt_slide_add/placement.rs"]
 mod placement;
 

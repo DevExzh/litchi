@@ -587,6 +587,7 @@ PropertyKey: TypeAlias = Literal[
     "chartBuild",
     "chartFill",
     "chartType",
+    "chartarea.border",
     "chartareafill",
     "chartborder",
     "checked",
@@ -907,6 +908,7 @@ PropertyKey: TypeAlias = Literal[
     "customHeight",
     "customStyle",
     "customWidth",
+    "dash",
     "data",
     "dataCaption",
     "dataFieldCount",
@@ -1212,6 +1214,7 @@ PropertyKey: TypeAlias = Literal[
     "instruction",
     "intervalClosed",
     "invertIfNeg",
+    "invertifnegative",
     "isLgl",
     "isTemplate",
     "isTitle",
@@ -1612,8 +1615,10 @@ PropertyKey: TypeAlias = Literal[
     "placeholderText",
     "placeholderType",
     "plotFill",
+    "plotarea.border",
     "plotareafill",
     "plotborder",
+    "plotvisibleonly",
     "plotvisonly",
     "pointCount",
     "pos",
@@ -1814,6 +1819,7 @@ PropertyKey: TypeAlias = Literal[
     "shapeCount",
     "shapeId",
     "shapeType",
+    "shapes",
     "shd",
     "sheetCount",
     "show.animation",
@@ -2009,6 +2015,7 @@ PropertyKey: TypeAlias = Literal[
     "underflowBin",
     "underline",
     "underline.color",
+    "ungroup",
     "unhideWhenUsed",
     "updateFields",
     "updateFieldsOnOpen",
@@ -3216,12 +3223,14 @@ EquationProps = TypedDict(
     "EquationProps",
     {
         "anchor": str,
+        "height": Union[int, float, str, Length],
         "latex": str,
         "mode": Literal["display", "inline"],
         "mtef": str,
         "omml": str,
         "progId": str,
         "size": Union[int, float, str, Length],
+        "width": Union[int, float, str, Length],
         "x": Union[int, float, str, Length],
         "y": Union[int, float, str, Length],
     },
@@ -3273,8 +3282,8 @@ FooterProps = TypedDict(
         "italic": bool,
         "size": Union[int, float, str, Length],
         "text": str,
-        "type": Literal["default", "even", "first"],
-        "underline": Literal["0", "1", "dash", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doublewave", "false", "longdash", "longdashheavy", "none", "single", "thick", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
+        "type": Literal["default", "even", "first", "odd"],
+        "underline": Literal["0", "1", "dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doubleWave", "doublewave", "false", "hairline", "heavyWave", "longDash", "longdash", "longdashheavy", "none", "single", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
     },
     total=False,
 )
@@ -3326,7 +3335,26 @@ FormfieldProps = TypedDict(
 FrameProps = TypedDict("FrameProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Frame``."""
 
-GroupProps = TypedDict("GroupProps", {}, total=False)
+GroupProps = TypedDict(
+    "GroupProps",
+    {
+        "alt": str,
+        "flipH": bool,
+        "flipV": bool,
+        "height": Union[int, float, str, Length],
+        "keepAspect": bool,
+        "link": str,
+        "name": str,
+        "rotation": Union[int, float],
+        "shapes": Union[str, Sequence[str]],
+        "tooltip": str,
+        "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
+        "zorder": int,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Group``."""
 
 HeaderProps = TypedDict(
@@ -3341,8 +3369,8 @@ HeaderProps = TypedDict(
         "italic": bool,
         "size": Union[int, float, str, Length],
         "text": str,
-        "type": Literal["default", "even", "first"],
-        "underline": Literal["0", "1", "dash", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doublewave", "false", "longdash", "longdashheavy", "none", "single", "thick", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
+        "type": Literal["default", "even", "first", "odd"],
+        "underline": Literal["0", "1", "dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doubleWave", "doublewave", "false", "hairline", "heavyWave", "longDash", "longdash", "longdashheavy", "none", "single", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
     },
     total=False,
 )
