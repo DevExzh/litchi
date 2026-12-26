@@ -1453,6 +1453,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.items.truncate(first_item);
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
+        out.marks = Default::default();
         return self::body(out, body, path, doc, false);
     }
     Ok(())

@@ -113,6 +113,7 @@ pub(super) fn list(
     paragraphs: &mut usize,
     depth: u8,
 ) -> Result<()> {
+    let before = *paragraphs;
     for child in super::children(node) {
         let item = child?;
         for block in super::children(&item) {
@@ -133,6 +134,12 @@ pub(super) fn list(
                 _ => out.skip(&block),
             }
         }
+    }
+    if depth == 0 && *paragraphs != before {
+        let expanded = out.marks.lists.last().map_or(0, |pair| pair.1);
+        out.marks
+            .lists
+            .push((before - expanded, expanded + *paragraphs - before));
     }
     Ok(())
 }
@@ -173,10 +180,13 @@ pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
 }
 
 fn body_inline(item: &BatchItem<'_>) -> bool {
-    item.parent
-        .as_deref()
-        .or(item.path.as_deref())
-        .is_some_and(|path| path.starts_with("/body/p["))
+    // Comments are emitted after all runs, including those in tables.
+    item.kind.as_deref() == Some("comment")
+        || item
+            .parent
+            .as_deref()
+            .or(item.path.as_deref())
+            .is_some_and(|path| path.starts_with("/body/p["))
 }
 
 /// One literal space between words needs no expansion. Encoded references,

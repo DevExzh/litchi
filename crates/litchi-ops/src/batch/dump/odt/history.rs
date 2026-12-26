@@ -14,6 +14,7 @@ const EMPTY: usize = 4096;
 enum Group {
     Paragraphs,
     Runs,
+    Comments,
     CellFormat,
     Single,
 }
@@ -34,6 +35,7 @@ impl Charge {
     ) -> Self {
         let props = item.props.as_ref().map_or(&[][..], |p| p.as_slice());
         let mut group = match item.kind.as_deref() {
+            Some("comment") => Group::Comments,
             Some("paragraph") if item.parent.as_deref() == Some("/body") => Group::Paragraphs,
             Some(
                 "run" | "picture" | "textbox" | "footnote" | "endnote" | "hyperlink" | "bookmark",

@@ -11,10 +11,15 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
     pub(super) emitted: bool,
-    warned: u8,
+    warned: u16,
+    // Place comments after the text so both endpoints and reply IDs resolve.
+    comments: Vec<super::BatchItem<'static>>,
+    names: std::collections::HashMap<u32, i64>,
+    /// Original body paragraph count and cumulative list paragraphs.
+    pub(super) lists: Vec<(usize, usize)>,
 }
 
-fn warn(out: &mut Out, bit: u8, message: &'static str) {
+fn warn(out: &mut Out, bit: u16, message: &'static str) {
     if out.marks.warned & bit == 0 {
         out.marks.warned |= bit;
         super::metadata::warn(out, message, None);
@@ -43,7 +48,7 @@ pub(super) fn remove(out: &mut Out) {
 pub(in crate::batch::dump) fn is_mark(kind: ElementKind) -> bool {
     matches!(
         kind,
-        ElementKind::Footnote | ElementKind::Endnote | ElementKind::Bookmark
+        ElementKind::Footnote | ElementKind::Endnote | ElementKind::Bookmark | ElementKind::Comment
     )
 }
 
@@ -61,6 +66,9 @@ pub(in crate::batch::dump) fn mark(
         out.skip(node);
         return Ok(());
     };
+    if kind == ElementKind::Comment {
+        return comment(out, node, leaf, path, run);
+    }
     let mut props = out.props(node, kind, Command::Add, &["text", "font.latin"])?;
     if kind == ElementKind::Bookmark {
         if leaf
@@ -156,4 +164,144 @@ pub(in crate::batch::dump) fn link(
             "dump keeps the look of ODT hyperlinks without the character style they name",
         );
     }
+}
+
+/// Comments form a separate append run. Do not retain that run if replay
+/// would lose another object or exceed a transaction limit.
+pub(super) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
+    if out.marks.comments.is_empty() {
+        return Ok(());
+    }
+    // A flattened native list inserts paragraphs in the replay. Shift
+    // absolute range endpoints past all list paragraphs preceding them.
+    let lists = &out.marks.lists;
+    if !lists.is_empty() {
+        for item in &mut out.marks.comments {
+            if let Some(props) = &mut item.props {
+                props.retain(&mut |key, value| {
+                    if let ("endParagraph", crate::PropValue::Int(end)) = (key, value) {
+                        let n = lists.partition_point(|(before, _)| *before < *end as usize);
+                        if n != 0 {
+                            *end += lists[n - 1].1 as i64;
+                        }
+                    }
+                    true
+                });
+            }
+        }
+    }
+    let before = out.items.len();
+    out.items.append(&mut out.marks.comments);
+    let limits = crate::transaction::SemanticLimits::default();
+    if out.items.len() >= limits.max_operations()
+        || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?
+    {
+        out.items.truncate(before);
+        warn(
+            out,
+            64,
+            "dump skipped ODT comments to stay within the replay limits",
+        );
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn comment(
+    out: &mut Out,
+    node: &Node<'_>,
+    leaf: litchi_odt::body::Node<'_>,
+    path: &str,
+    run: usize,
+) -> Result<()> {
+    let mut props = Props::new();
+    let text = super::super::text(node)?;
+    if text.len() > MAX_TEXT {
+        warn(out, 128, "dump skipped oversized ODT comments");
+        return Ok(());
+    }
+    props.push(crate::Key::wire("text"), super::super::break_lines(&text));
+    for (key, value) in [
+        ("author", leaf.author()),
+        ("date", leaf.date()),
+        ("initials", leaf.initials()),
+    ] {
+        if let Some(value) = value {
+            if value.len() > MAX_TEXT
+                || key == "date" && litchi_odf_common::value::parse_date_time(&value).is_err()
+                || key == "initials" && value.is_empty()
+            {
+                warn(out, 256, "dump skipped unsupported ODT comment fields");
+            } else {
+                props.push(crate::Key::wire(key), value.into_owned());
+            }
+        }
+    }
+    if leaf.resolved() {
+        props.push(crate::Key::wire("done"), true);
+    }
+    if leaf.answered_comment().is_some() {
+        if let Some(&id) = leaf
+            .parent_comment_id()
+            .and_then(|id| out.marks.names.get(&id))
+        {
+            props.push(crate::Key::wire("parentId"), id);
+        } else {
+            warn(
+                out,
+                512,
+                "dump skipped ODT reply links to missing or later comments",
+            );
+        }
+    }
+    if leaf.children().count() > 1
+        || leaf.children().any(|n| n.style_name().is_some())
+        || leaf.text_nodes().any(|n| n.style_name().is_some())
+    {
+        warn(
+            out,
+            1024,
+            "dump keeps ODT comment text as a single unformatted paragraph",
+        );
+    }
+    let start = leaf.comment_start_run().unwrap_or_default();
+    let end = leaf.comment_range_end();
+    if leaf.range().end < run {
+        warn(
+            out,
+            2048,
+            "dump moved an ODT comment to the end of its enclosing run",
+        );
+    }
+    if start <= 1 << 20
+        && end.is_none_or(|(n, p)| {
+            n <= 1 << 20 && p.is_none_or(|i| i > 0 && i <= 1 << 20 && path.starts_with("/body/p["))
+        })
+    {
+        props.push(crate::Key::wire("runStart"), start as i64);
+        props.push(crate::Key::wire("range"), end.is_some());
+        if let Some((n, p)) = end {
+            props.push(crate::Key::wire("runEnd"), n as i64);
+            if let Some(i) = p {
+                props.push(crate::Key::wire("endParagraph"), i as i64);
+            }
+        }
+    } else {
+        warn(
+            out,
+            4096,
+            "dump kept ODT comments without unsupported ranges",
+        );
+    }
+    if let Some(id) = leaf.comment_id() {
+        out.marks
+            .names
+            .insert(id, out.marks.comments.len() as i64 + 1);
+    }
+    let mut item = super::BatchItem::new("add");
+    item.parent = Some(path.to_owned().into());
+    item.kind = Some("comment".into());
+    item.props = Some(props);
+    out.marks.comments.push(item);
+    Ok(())
 }

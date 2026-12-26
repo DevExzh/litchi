@@ -13,7 +13,7 @@ pub(super) fn add_text_props<'a>(
     if matches!(
         format,
         Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
-    ) && ["textbox", "footnote", "endnote", "hyperlink"]
+    ) && ["textbox", "footnote", "endnote", "hyperlink", "comment"]
         .iter()
         .any(|name| kind.eq_ignore_ascii_case(name))
     {

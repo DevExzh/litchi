@@ -789,6 +789,10 @@ fn comments_cross_paragraphs_without_changing_their_text() {
         ],
     );
     check(&file, "/body/p[2]/comment[1]", &[("parentId", "1")]);
+    let (copy, warnings) = replayed(&file);
+    assert_eq!(warnings, 0);
+    check(&copy, path, &[("endParagraph", "2"), ("runEnd", "1")]);
+    check(&copy, "/body/p[2]/comment[1]", &[("parentId", "1")]);
     assert_eq!(text(&file, "/body/p[1]"), "onetwo");
     let before = file.to_bytes().unwrap();
     let commit = file
@@ -918,9 +922,29 @@ fn comments_in_one_paragraph_share_a_batch() {
     ];
     let batch = apply(&base, &items);
     assert_eq!(batch.query("comment").unwrap().count(), 1000);
+    let (copy, warnings) = replayed(&batch);
+    assert_eq!(warnings, 0);
     check(
-        &batch,
+        &copy,
         "/body/p[1]/comment[1000]",
         &[("id", "1000"), ("runStart", "1"), ("runEnd", "2")],
     );
+}
+
+#[test]
+fn comment_range_follows_a_flattened_list() {
+    let file = document(
+        "",
+        r#"<text:p><office:annotation office:name="r"><text:p>Question</text:p></office:annotation>A</text:p><text:list><text:list-item><text:p>B</text:p></text:list-item></text:list><text:p>C<office:annotation-end office:name="r"/>D</text:p>"#,
+    );
+    let copy = apply(
+        &create(FileFormat::Odt).unwrap(),
+        file.dump().unwrap().items(),
+    );
+    check(
+        &copy,
+        "/body/p[1]/comment[1]",
+        &[("endParagraph", "3"), ("runEnd", "1")],
+    );
+    assert_eq!(text(&copy, "/body/p[3]"), "CD");
 }
