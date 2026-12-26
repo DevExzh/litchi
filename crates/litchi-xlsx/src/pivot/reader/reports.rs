@@ -59,6 +59,9 @@ pub struct Report {
     pub displays: Vec<Display>,
     /// Whether all data-field calculations are recognized.
     pub displays_known: bool,
+    /// Whether the report has item selections, groups or a page layout
+    /// that cannot be expressed by a new worksheet report.
+    pub custom_items: bool,
     pub selection: Selection,
     pub settings: Settings,
     /// Refresh policy if the table has a readable cache.
@@ -171,6 +174,7 @@ fn read(
         parser.field_names = std::mem::take(&mut c.fields);
     }
     let mut table = parser.build()?;
+    let custom_items = cache.as_ref().is_none_or(|c| c.groups);
     let refresh_on_load = cache.map(|c| {
         if c.worksheet && !c.linked {
             table.source_ref = c.source_ref;
@@ -185,6 +189,7 @@ fn read(
         selection: Selection::default(),
         displays: Vec::new(),
         displays_known: true,
+        custom_items,
         refresh_on_load,
         data_on_rows: false,
         data_caption: String::new(),
@@ -211,6 +216,10 @@ enum Tag {
     WorksheetSource,
     CacheFields,
     CacheField,
+    Group,
+    Pages,
+    Page,
+    Location,
     Root,
     Style,
     Fields,
@@ -258,7 +267,11 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                         (Some(CacheSource), b"worksheetSource") => WorksheetSource,
                         (Some(Cache), b"cacheFields") => CacheFields,
                         (Some(CacheFields), b"cacheField") => CacheField,
+                        (Some(CacheField), b"fieldGroup") => Group,
                         (None, b"pivotTableDefinition") => Root,
+                        (Some(Root), b"location") => Location,
+                        (Some(Root), b"pageFields") => Pages,
+                        (Some(Pages), b"pageField") => Page,
                         (Some(Root), b"pivotTableStyleInfo") => Style,
                         (Some(Root), b"pivotFields") => Fields,
                         (Some(Fields), b"pivotField") => Field,
@@ -320,6 +333,7 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
 // materializes every shared item, which a report never needs.
 #[derive(Default)]
 struct Cache {
+    groups: bool,
     root: usize,
     fields: Vec<String>,
     refresh_on_load: bool,
@@ -368,6 +382,7 @@ fn cache_metadata(xml: &[u8]) -> Result<Cache> {
                 cache.source_name = optional_xstring(e, b"name", decoder)?;
                 cache.source_worksheet = optional_xstring(e, b"sheet", decoder)?;
             },
+            Tag::Group => cache.groups = true,
             Tag::CacheField => cache.fields.push(
                 optional_xstring(e, b"name", decoder)?
                     .ok_or_else(|| invalid("missing cache field name"))?,
@@ -394,6 +409,8 @@ impl Report {
         let mut custom = true;
         let mut count = false;
         let mut by_value = false;
+        let mut subtotal = None;
+        let mut filters = 0;
         visit(xml, &mut |tag, e, _| {
             let Some(e) = e else { return Ok(()) };
             let decoder = e.decoder();
@@ -406,6 +423,9 @@ impl Report {
             let text = |key: &[u8]| optional_xstring(e, key, decoder).ok().flatten();
             match tag {
                 Tag::Root => {
+                    self.custom_items |= flag(b"pageOverThenDown") == Some(true)
+                        || attr(b"pageWrap").is_some_and(|v| v != "0")
+                        || flag(b"showDrill") == Some(false);
                     custom = flag(b"customListSort").unwrap_or(true);
                     s.merge_labels = flag(b"mergeItem");
                     s.row_grand_totals = flag(b"rowGrandTotals");
@@ -443,9 +463,12 @@ impl Report {
                     collapsed = false;
                     axis = matches!(attr(b"axis").as_deref(), Some("axisRow" | "axisCol"));
                     if axis {
+                        let current = flag(b"defaultSubtotal").unwrap_or(true);
+                        self.custom_items |=
+                            subtotal.replace(current).is_some_and(|old| old != current);
                         self.axis_as_data_field |= flag(b"dataField") == Some(true);
                         if outer == Some(index as u32) {
-                            s.subtotals = Some(flag(b"defaultSubtotal").unwrap_or(true));
+                            s.subtotals = Some(current);
                         }
                         if row == Some(index as u32) {
                             s.blank_rows = flag(b"insertBlankRow");
@@ -458,8 +481,13 @@ impl Report {
                         }
                     }
                 },
+                Tag::Page => self.custom_items |= attr(b"item").is_some(),
+                Tag::Location => {
+                    self.custom_items |= attr(b"colPageCount").is_some_and(|v| v != "1")
+                },
                 Tag::SortScope if axis => by_value = true,
                 Tag::Filter => {
+                    filters += 1;
                     let fld = attr(b"fld").and_then(|v| v.parse::<u32>().ok());
                     let kind = attr(b"type").unwrap_or_default();
                     count = kind == "count"
@@ -489,6 +517,13 @@ impl Report {
                     }
                     collapsed = true;
                 },
+                Tag::Item
+                    if !self.custom_items
+                        && (e.attributes_raw().contains(&b'h')
+                            || e.attributes_raw().contains(&b's')) =>
+                {
+                    self.custom_items = flag(b"h") == Some(true) || flag(b"s") == Some(true);
+                },
                 // [MS-XLSX] 2.6.31 places fillDownLabels on x14:pivotField.
                 Tag::Labels if axis => self.repeat_labels |= flag(b"fillDownLabels") == Some(true),
                 Tag::DataField => {
@@ -503,6 +538,9 @@ impl Report {
             }
             Ok(())
         })?;
+        self.custom_items |= filters
+            != usize::from(self.selection.top_n.is_some())
+                + usize::from(self.selection.label_filter.is_some());
         if let Some((_, direction)) = self.sorted_fields.first() {
             self.selection.order = Some(
                 match (by_value, custom, *direction == SortType::Ascending) {

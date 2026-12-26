@@ -37,7 +37,8 @@ impl super::Node<'_> {
             return None;
         };
         let t = &r.table;
-        if r.data_on_rows
+        if r.custom_items
+            || r.data_on_rows
             || !r.collapsed_fields.is_empty()
             || !r.displays_known
             || t.source_ref.is_none()

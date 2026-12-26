@@ -596,3 +596,29 @@ fn unrecognized_calculations_are_not_a_normal_display() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("SHOWdataAS"));
 }
+
+#[test]
+fn dump_leaves_the_grid_for_hidden_items_and_nonstandard_pages() {
+    let file = set(&pivot(), r#""sort":"desc""#);
+    for (a, b) in [
+        (r#"<item x="0""#, r#"<item h="1" x="0""#),
+        (r#"pageOverThenDown="0""#, r#"pageOverThenDown="1""#),
+        (r#"showDrill="1""#, r#"showDrill="0""#),
+    ] {
+        let input = changed(&file, "/xl/pivotTables/pivotTable1.xml", a, b);
+        let dump = input.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("pivot tables"))
+                .count(),
+            1
+        );
+        assert!(
+            !dump
+                .items()
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("pivottable"))
+        );
+    }
+}
