@@ -363,14 +363,20 @@ fn style_id(doc: &Doc, istd: u16) -> Option<Value<'_>> {
         .map(|id| Value::Text(Cow::Borrowed(id)))
 }
 
-/// Normal supplies direct defaults, with the four STSHI faces as fallbacks.
+/// Word stores the defaults on a paragraph root and the four STSHI faces.
 pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
     let sheet = doc.parsed().stylesheet()?;
-    let style = sheet.get(0)?;
-    let view = doc
-        .0
-        .defaults
-        .get_or_init(|| Box::new(StyleView::of(sheet, style)));
+    let (index, view) = doc.0.defaults.get_or_init(|| {
+        let index = sheet.default_paragraph_style();
+        (
+            index,
+            sheet
+                .get(index)
+                .map(|style| Box::new(StyleView::of(sheet, style))),
+        )
+    });
+    let style = sheet.get(*index)?;
+    let view = view.as_deref()?;
     let key = match i {
         0..=7 => [
             S_ASCII, S_FONT_EA, S_ANSI, S_FONT_CS, S_SIZE, S_COLOR, S_BOLD, S_ITALIC,
@@ -393,7 +399,7 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
         _ => return None,
     };
     let meaningful = |v: &Value<'_>| !matches!(v,Value::Text(s) if s.trim().is_empty());
-    style_value(doc, 0, view, key)
+    style_value(doc, *index, view, key)
         .filter(meaningful)
         .or_else(|| font(doc, *sheet.default_fonts().get(i)?).filter(meaningful))
 }

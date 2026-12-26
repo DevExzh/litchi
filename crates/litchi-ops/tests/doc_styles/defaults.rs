@@ -544,3 +544,36 @@ fn reassigning_ascii_does_not_broadcast_over_other_faces() {
         assert!(after.patch().is_noop());
     }
 }
+
+#[test]
+fn word_root_styles_distinguish_normal_overrides() {
+    let source =
+        open_bytes(include_bytes!("../../../../test-data/word/defaults/override.doc").to_vec())
+            .unwrap();
+    check(&source, "/", "docDefaults.fontSize", "11pt");
+    let item = set(
+        "/",
+        &[
+            ("docDefaults.fontSize", "16pt"),
+            ("docDefaults.font", "Georgia"),
+            ("docDefaults.spaceAfter", "8pt"),
+            ("docDefaults.color", "#336699"),
+            ("docDefaults.alignment", "center"),
+        ],
+    );
+    let after = source.apply(&item).unwrap();
+    let saved = open_bytes(after.file().to_bytes().unwrap()).unwrap();
+    for (key, own, inherited) in [
+        ("size", "14pt", "16pt"),
+        ("spaceAfter", "7pt", "8pt"),
+        ("color", "#990011", "#336699"),
+        ("align", "right", "center"),
+    ] {
+        check(&saved, NORMAL, key, own);
+        check(&saved, "/styles/Independent", key, inherited);
+    }
+    check(&saved, NORMAL, "font", "Verdana");
+    check(&saved, "/", "docDefaults.font", "Georgia");
+    check(&saved, "/styles/Repeat", "size", "11pt");
+    assert!(saved.apply(&item).unwrap().patch().is_noop());
+}
