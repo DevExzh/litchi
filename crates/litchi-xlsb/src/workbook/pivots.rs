@@ -5,7 +5,7 @@ use super::Workbook;
 use crate::package::error::{Error, Result};
 use crate::package::formula::View;
 use crate::package::pivot::PivotCacheWorksheetSource;
-use crate::raw::{Cursor, Limits, Record, kind};
+use crate::raw::{Cursor, Kind, Limits, Record, kind};
 use litchi_opc::{PackURI, Relationships, constants::relationship_type as rt};
 use litchi_sheet::pivot::read::{LabelBudget, Reports};
 use litchi_sheet::pivot::{
@@ -78,7 +78,8 @@ struct Field {
 #[derive(Default)]
 pub(super) struct Details {
     report: Report,
-    incomplete: bool,
+    pub(super) incomplete: bool,
+    ends: Vec<Kind>,
     in_field: bool,
     fields: Vec<Field>,
     rows: Vec<u32>,
@@ -113,19 +114,21 @@ pub(super) fn read(
     let view = Workbook::parse_pivot_view(bytes, 0, limits, Some(&mut details))?;
     let mut r = details.report;
     let t = &mut r.table;
-    if details.incomplete {
+    if details.incomplete || !details.ends.is_empty() {
         return Ok(binding(&view, sheet));
     }
     set_binding(t, &view, sheet);
     let s = &mut r.settings;
     s.name = Some(t.name.clone());
-    if let Some((refresh, source, names)) =
-        cache.and_then(|bytes| crate::package::pivot::headings(bytes, limits).ok())
-    {
-        r.refresh_on_load = Some(refresh);
-        if names.len() == details.fields.len() {
-            t.field_names = names;
+    if let Some(bytes) = cache {
+        let Ok((refresh, source, names)) = crate::package::pivot::headings(bytes, limits) else {
+            return Ok(binding(&view, sheet));
+        };
+        if names.len() != details.fields.len() {
+            return Ok(binding(&view, sheet));
         }
+        r.refresh_on_load = Some(refresh);
+        t.field_names = names;
         if let Some(PivotCacheWorksheetSource {
             named_range,
             sheet_name,
@@ -229,9 +232,68 @@ pub(super) fn read(
 impl Details {
     // An unreadable optional field must not hide the original view binding.
     pub(super) fn observe(&mut self, record: Record<'_>, limits: Limits) {
-        if !self.incomplete && self.decode(record, limits).is_err() {
+        if !self.incomplete
+            && (!self.balanced(record.kind()) || self.decode(record, limits).is_err())
+        {
             self.incomplete = true;
         }
+    }
+
+    // A missing collection can otherwise look like an empty axis, or a
+    // doubled field can shift every heading that follows. Check nesting
+    // only when the caller wants details, never during formula discovery.
+    fn balanced(&mut self, k: Kind) -> bool {
+        use kind::*;
+        static GROUPS: &[(Kind, Kind)] = &[
+            (BEGIN_SXVI, END_SXVI),
+            (BEGIN_SXVIS, END_SXVIS),
+            (BEGIN_SXVD, END_SXVD),
+            (BEGIN_SXVDS, END_SXVDS),
+            (BEGIN_SXLI, END_SXLI),
+            (BEGIN_ISXVIS, END_ISXVIS),
+            (BEGIN_SX_VIEW, END_SX_VIEW),
+            (BEGIN_SX_LOCATION, END_SX_LOCATION),
+            (BEGIN_ISXVD_RWS, END_ISXVD_RWS),
+            (BEGIN_ISXVD_COLS, END_ISXVD_COLS),
+            (BEGIN_SXLI_RWS, END_SXLI_RWS),
+            (BEGIN_SXLI_COLS, END_SXLI_COLS),
+            (BEGIN_SXPI, END_SXPI),
+            (BEGIN_SXPIS, END_SXPIS),
+            (BEGIN_SXDI, END_SXDI),
+            (BEGIN_SXDIS, END_SXDIS),
+            (BEGIN_SX_FORMAT, END_SX_FORMAT),
+            (BEGIN_SX_FORMATS, END_SX_FORMATS),
+            (BEGIN_SX_CRT_FORMAT, END_SX_CRT_FORMAT),
+            (BEGIN_SX_CRT_FORMATS, END_SX_CRT_FORMATS),
+            (BEGIN_SX_COND_FMT, END_SX_COND_FMT),
+            (BEGIN_SX_COND_FMTS, END_SX_COND_FMTS),
+            (BEGIN_PRULE, END_PRULE),
+            (BEGIN_PR_FILTERS, END_PR_FILTERS),
+            (BEGIN_PR_FILTER, END_PR_FILTER),
+            (BEGIN_PRF_ITEM, END_PRF_ITEM),
+            (BEGIN_SX_FILTERS, END_SX_FILTERS),
+            (BEGIN_SX_FILTER, END_SX_FILTER),
+            (BEGIN_A_FILTER, END_A_FILTER),
+            (BEGIN_FILTER_COLUMN, END_FILTER_COLUMN),
+            (BEGIN_FILTERS, END_FILTERS),
+            (BEGIN_CUSTOM_FILTERS, END_CUSTOM_FILTERS),
+            (BEGIN_SX_VIEW14, END_SX_VIEW14),
+            (BEGIN_SX_VIEW16, END_SX_VIEW16),
+            (AC_BEGIN, AC_END),
+            (FRT_BEGIN, FRT_END),
+        ];
+        if self.ends.last() == Some(&k) {
+            self.ends.pop();
+        } else if let Some(&(begin, end)) = GROUPS.iter().find(|&&(a, b)| a == k || b == k) {
+            if k != begin
+                || self.ends.len() == 64
+                || (!matches!(k, AC_BEGIN | FRT_BEGIN) && self.ends.contains(&end))
+            {
+                return false;
+            }
+            self.ends.push(end);
+        }
+        true
     }
 
     fn decode(&mut self, record: Record<'_>, limits: Limits) -> Result<()> {
@@ -400,8 +462,9 @@ mod tests {
             .write_wide_string("Date")
             .unwrap();
         cache.write_record(kind::BEGIN_PCD_FIELD, &heading).unwrap();
+        let bytes = out.finish();
         let report = read(
-            &out.finish(),
+            &bytes,
             Some(&cache.finish()),
             "Report",
             Limits::DEFAULT,
@@ -412,6 +475,25 @@ mod tests {
         assert!(report.repeat_labels);
         assert!(report.table.location_ref.is_empty());
         assert_eq!(report.table.field_names, ["Date"]);
+
+        // Recovering the view inside an unclosed outer wrapper must not
+        // expose the fake location in the closed inner wrapper.
+        let mut damaged = Vec::new();
+        Encoder::new(&mut damaged, Limits::DEFAULT)
+            .write_record(kind::AC_BEGIN, &[0; 6])
+            .unwrap();
+        damaged.extend_from_slice(&bytes);
+        let report = read(
+            &damaged,
+            None,
+            "Report",
+            Limits::DEFAULT,
+            &LabelBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(report.table.name, "Sales");
+        assert!(report.table.location_ref.is_empty());
+        assert!(report.settings.layout.is_none());
     }
 
     #[test]
@@ -469,10 +551,12 @@ mod tests {
             rows.extend_from_slice(&index.to_le_bytes());
         }
         out.write_record(kind::BEGIN_ISXVD_RWS, &rows).unwrap();
+        out.write_record(kind::END_ISXVD_RWS, &[]).unwrap();
         let mut measure = [0; 25];
         measure[4] = 6;
         measure[20] = 14;
         out.write_record(kind::BEGIN_SXDI, &measure).unwrap();
+        out.write_record(kind::END_SXDI, &[]).unwrap();
         out.write_record(kind::TABLE_STYLE_CLIENT, &[0x33, 0, 0, 0, 0, 0])
             .unwrap();
         out.write_record(kind::END_SX_VIEW, &[]).unwrap();

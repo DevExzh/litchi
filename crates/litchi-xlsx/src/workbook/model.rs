@@ -1704,7 +1704,7 @@ impl Worksheet {
         worksheet::parse_sparklines(worksheet::xml(self)?)
     }
 
-    fn read_related<T>(
+    pub(super) fn read_related<T>(
         &self,
         types: &[&str],
         content_type: &str,

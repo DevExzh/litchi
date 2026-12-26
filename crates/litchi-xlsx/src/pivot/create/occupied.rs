@@ -42,18 +42,11 @@ pub(in crate::pivot) fn ensure_empty(
     for table in target.tables()? {
         shared(table.table().range()?)?;
     }
-    for (i, report) in target.pivot_reports()?.iter().enumerate() {
+    for (i, (location, filters)) in target.pivot_extents()?.into_iter().enumerate() {
         if index == Some(i) {
             continue;
         }
-        if report.settings.layout.is_none() {
-            return Err(unsupported(
-                "position",
-                "cannot determine pivot filter area",
-            ));
-        }
-        let rect = Rect::from_a1(&report.table.location_ref)?;
-        let filters = report.table.filter_fields.len() as u32;
+        let rect = Rect::from_a1(&location)?;
         let first =
             rect.start()
                 .row()

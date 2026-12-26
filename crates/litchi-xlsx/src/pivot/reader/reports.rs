@@ -165,6 +165,13 @@ fn read(
     Ok(report)
 }
 
+// Occupancy depends only on the view. Expanding its labels or opening the
+// cache can turn a large neighbour into an obstacle anywhere on the sheet.
+pub(crate) fn extent(xml: &[u8]) -> Result<(String, u32)> {
+    let view = parse(xml, "")?;
+    Ok((view.location_ref, view.filter_indexes.len() as u32))
+}
+
 fn parse(xml: &[u8], sheet: &str) -> Result<PivotTableParser> {
     PivotTableParser::parse(std::str::from_utf8(xml).map_err(malformed)?, sheet)?
         .ok_or_else(|| invalid("missing pivotTableDefinition"))
