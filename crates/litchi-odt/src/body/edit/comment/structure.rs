@@ -168,7 +168,9 @@ impl Moves {
     /// Translate edits inside a moved subtree into that copy's coordinates.
     /// Assemble each copy once, including when many comments cross its edge.
     fn publish(self, changes: Vec<Splice>, out: &mut Vec<Splice>) -> Result<()> {
-        let mut nested = BTreeMap::<usize, Vec<Splice>>::new();
+        // Destination numbers already index the output splices. Allocate
+        // the lists only for moves that require a change inside a copy.
+        let mut nested = Vec::<Vec<Splice>>::new();
         for mut change in changes {
             let at = change.range.start;
             let i = self.blocks.partition_point(|b| b.0 <= at);
@@ -178,14 +180,20 @@ impl Moves {
                     if dest != 0 {
                         let pos = base + at - start;
                         change.range = pos..pos + change.range.len();
-                        nested.entry(dest - 1).or_default().push(change);
+                        if nested.len() < dest {
+                            nested.resize_with(dest, Vec::new);
+                        }
+                        nested[dest - 1].push(change);
                     }
                     continue;
                 }
             }
             out.push(change);
         }
-        for (i, mut list) in nested {
+        for (i, mut list) in nested.into_iter().enumerate() {
+            if list.is_empty() {
+                continue;
+            }
             super::super::named::sort_splices(&mut list);
             let mut last = 0;
             for edit in &list {
