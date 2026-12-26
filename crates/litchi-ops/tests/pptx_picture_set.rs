@@ -275,6 +275,8 @@ fn dump_shares_picture_data_across_slides_and_restores_each_frame() {
         assert_eq!(json.matches("base64,").count(), 1);
         let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
         let output = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+        let original = output.patch().inverse().apply(output.file()).unwrap();
+        assert_eq!(original.to_bytes().unwrap(), blank.to_bytes().unwrap());
         let restored = reopen(output.file(), eager);
         assert_eq!(media(&restored), vec![media(&source)[0].clone()]);
         for (path, keys) in [

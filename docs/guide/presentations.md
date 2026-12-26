@@ -134,6 +134,18 @@ it `/slide[1]/shape[1]`. Each batch item uses the order left by the previous
 item. The drawing's read-only `id` stays the same. A dump emits the shapes
 it can recreate in drawing order.
 
+PPTX dumps match layouts by name and then by type. A table can keep separate
+row heights, merges, cell margins, fills, borders and formatted text. Cell
+text may include commas, semicolons, outer spaces and line breaks. Nested
+groups of shapes and connectors can be rebuilt. A connector uses the paths
+of the restored drawings to reconnect its ends.
+
+A PPTX dump embeds a shared picture once. Later pictures can use a source
+such as `src=cid:/slide[1]/picture[1]` to refer to an earlier picture while
+keeping their own placement, crop, effects, description and link. The dump
+warns when images exceed the shared replay budget. Charts use their cached
+series. Replay creates a new workbook and can lose formulas and styling.
+
 On a connector, set `from` and `to` to drawing paths on the same slide.
 Use `fromSide` or `toSide` to choose `top`, `bottom`, `left`, `right` or
 `center`. For a specific zero-based connection site, use `fromIdx` or
