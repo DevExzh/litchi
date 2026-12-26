@@ -76,7 +76,7 @@ impl Pictures {
                     + d.title.as_ref().map_or(0, String::len)
                     + d.description.as_ref().map_or(0, String::len);
                 let mut props = Props::new();
-                if text > 65536 || !frame.usable() || slots == 0 {
+                if text > 65536 || !frame.usable(&file) || slots == 0 {
                     skip = true;
                     continue;
                 }
@@ -86,7 +86,7 @@ impl Pictures {
                             key.name,
                             "src" | "cropBottom" | "cropLeft" | "cropRight" | "cropTop"
                         )
-                        && let Some(v) = feature.value(i)
+                        && let Some(v) = feature.value(&file, i)
                     {
                         let value = v.to_string();
                         if key.name == "shadow"
@@ -198,7 +198,7 @@ impl super::Frame {
             .any(|(k, n)| (raw(k).and_then(cm).unwrap_or_default() - n).abs() > 0.00001)
     }
 
-    fn usable(&self) -> bool {
+    fn usable(&self, file: &Ods) -> bool {
         let d = &self.drawing;
         if d.frame
             .iter()
@@ -223,14 +223,15 @@ impl super::Frame {
         {
             return false;
         }
-        if self.image.crop.is_some_and(|[l, t, r, b]| {
+        let crop = self.image.crop(file, d, &self.format);
+        if crop.is_some_and(|[l, t, r, b]| {
             l + r >= 100. || t + b >= 100. || [l, t, r, b].iter().any(|v| v.abs() > 100.)
         }) {
             return false;
         }
         !self.format.iter().any(|(k, v)| match k {
             super::A::Transform => self.image.rotation.is_none(),
-            super::A::Clip => self.image.crop.is_none(),
+            super::A::Clip => crop.is_none(),
             super::A::Link => true,
             super::A::Brightness | super::A::Contrast => !v
                 .trim_end_matches('%')

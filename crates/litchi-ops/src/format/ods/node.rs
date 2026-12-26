@@ -503,7 +503,7 @@ impl<'f> Node<'f> {
             Item::Run { run, .. } => (super::runs::RUN_PROPS, Props::Run(run)),
             Item::Feature(feature) => (
                 feature.table(),
-                Props::Feature(std::sync::Arc::clone(feature)),
+                Props::Feature(self.file, std::sync::Arc::clone(feature)),
             ),
         };
         Ok(Format::new(table, Source::Ods(props)))
@@ -658,7 +658,7 @@ pub(crate) enum Props<'a> {
     Merge(Label),
     Run(&'a super::runs::Run),
     /// A worksheet feature; its values are owned.
-    Feature(std::sync::Arc<super::features::Feature>),
+    Feature(&'a Ods, std::sync::Arc<super::features::Feature>),
 }
 
 impl fmt::Debug for Props<'_> {
@@ -672,7 +672,7 @@ impl fmt::Debug for Props<'_> {
             Self::Comment { .. } => "Comment",
             Self::Merge(_) => "Merge",
             Self::Run(_) => "Run",
-            Self::Feature(_) => "Feature",
+            Self::Feature(..) => "Feature",
         };
         formatter.debug_tuple("Props").field(&name).finish()
     }
@@ -740,7 +740,7 @@ impl<'a> Props<'a> {
                 (index == 0).then(|| Value::Text(Cow::Owned(label.as_str().to_owned())))
             },
             Self::Run(run) => super::runs::value(run, index),
-            Self::Feature(feature) => feature.value(index).map(Value::into_owned),
+            Self::Feature(file, feature) => feature.value(file, index).map(Value::into_owned),
         }
     }
 }

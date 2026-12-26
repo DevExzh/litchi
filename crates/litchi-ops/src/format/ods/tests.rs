@@ -439,3 +439,39 @@ fn plain_cells_do_not_build_the_run_index() {
     }
     assert!(ods.cache().runs.get().is_some());
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn crop_does_not_materialize_the_source_package() {
+    let image = fixture("officecli/examples/word/pictures-logo.png");
+    let file = crate::create(FileFormat::Ods)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            crate::NewNode::wire("picture")
+                .prop(crate::Key::wire("src"), image.to_str().unwrap())
+                .prop(crate::Key::wire("cropLeft"), 10),
+        )
+        .unwrap()
+        .file;
+    let path = tempfile::Builder::new().suffix(".ods").tempfile().unwrap();
+    std::fs::write(path.path(), file.to_bytes().unwrap()).unwrap();
+    let file = crate::open(path.path()).unwrap();
+    let crate::File::Ods(handle) = &file else {
+        panic!()
+    };
+    let OdsOwner::Source { package, .. } = handle.owner() else {
+        panic!()
+    };
+    assert_eq!(file.query("shape").unwrap().count(), 0);
+    assert!(package.get().is_none());
+    let pic = file.get("/Sheet1/picture[1]").unwrap();
+    let edge = pic
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "cropLeft")
+        .unwrap();
+    assert_eq!(edge.value().to_string(), "10");
+    assert!(package.get().is_none());
+}

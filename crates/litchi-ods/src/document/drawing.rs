@@ -38,6 +38,26 @@ impl super::Package {
 }
 
 impl crate::SourceBackedSpreadsheet {
+    /// Read at most the requested prefix for image geometry. A prefix is
+    /// not proof of the integrity of the remaining image bytes.
+    #[must_use]
+    pub fn picture_prefix<'a>(&self, path: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+        use litchi_odf_common::core::SourceMemberReaderError;
+        let package = &self.effective().ok()?.package;
+        let path = litchi_odf_common::package::resolve_package_path(path).ok()?;
+        let size = package.member_materialized_size(&path).ok()??;
+        let n = buffer.len().min(usize::try_from(size).ok()?);
+        let read = package.with_verified_member_reader_abortable(&path, |reader| {
+            reader.read_exact(&mut buffer[..n]).map_err(|_| false)?;
+            // A full sink stops decompression of a large member immediately.
+            if size > n as u64 { Err(true) } else { Ok(()) }
+        });
+        match read {
+            Ok(()) | Err(SourceMemberReaderError::Callback(true)) => Some(&buffer[..n]),
+            _ => None,
+        }
+    }
+
     /// Size in bytes of an embedded picture without reading its payload.
     ///
     /// # Errors

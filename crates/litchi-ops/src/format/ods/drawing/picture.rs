@@ -7,17 +7,19 @@ use crate::{
     value::Length,
 };
 use litchi_ods::advanced::sheet_features::Drawing;
+use std::sync::{Arc, OnceLock};
+type Extent = Arc<OnceLock<Option<[i64; 2]>>>;
 
 const EMU: f64 = 360_000.;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default)]
 pub(crate) struct Image {
     pub size: Option<i64>,
     pub rotation: Option<f64>,
-    pub crop: Option<[f64; 4]>,
+    extent: Option<Extent>,
 }
 
-fn extent(bytes: &[u8]) -> Option<[i64; 2]> {
+pub(in crate::format::ods) fn extent(bytes: &[u8]) -> Option<[i64; 2]> {
     Some(odf_picture::natural(
         bytes,
         litchi_imgconv::frame::dimensions(bytes)?,
@@ -29,7 +31,7 @@ fn extent(bytes: &[u8]) -> Option<[i64; 2]> {
 pub(in crate::format::ods) struct Source {
     path: String,
     size: Option<i64>,
-    extent: Option<[i64; 2]>,
+    extent: Option<Extent>,
 }
 
 impl Image {
@@ -61,23 +63,41 @@ impl Image {
             source.extent = None;
         }
         image.size = source.size;
-        if let Some(edges) = get(A::Clip).and_then(odf_picture::rectangle) {
-            if source.extent.is_none()
-                && let Ok(package) = file.materialized()
-                && let Some(bytes) = package.picture_prefix(path, &mut vec![0; 96 * 1024])
-            {
-                source.extent = extent(bytes);
-            }
-            let Some(size) = source.extent else {
-                return image;
-            };
-            image.crop = Some(std::array::from_fn(|i| {
-                let emu = odf_picture::emu(edges[i]).unwrap_or_default();
-                (emu * 100_000. / size[i % 2] as f64).round() / 1000.
-            }));
+        if get(A::Clip).is_some() {
+            image.extent = Some(Arc::clone(
+                source.extent.get_or_insert_with(Default::default),
+            ));
         }
         image
     }
+
+    pub(in crate::format::ods) fn crop(
+        &self,
+        file: &Ods,
+        drawing: &Drawing,
+        attrs: &Format,
+    ) -> Option<[f64; 4]> {
+        let cache = self.extent.as_ref()?;
+        let raw = &attrs.iter().find(|p| p.0 == A::Clip)?.1;
+        let edges = odf_picture::rectangle(raw)?;
+        let size = (*cache.get_or_init(|| source_extent(file, drawing)))?;
+        Some(std::array::from_fn(|i| {
+            let emu = odf_picture::emu(edges[i]).unwrap_or_default();
+            (emu * 100_000. / size[i % 2] as f64).round() / 1000.
+        }))
+    }
+}
+
+fn source_extent(file: &Ods, drawing: &Drawing) -> Option<[i64; 2]> {
+    use crate::format::ods::OdsOwner;
+    let path = drawing.image.as_deref()?;
+    let mut header = vec![0; 96 * 1024];
+    extent(match file.owner() {
+        OdsOwner::Eager { package, .. } => package.picture_prefix(path, &mut header)?,
+        #[cfg(any(unix, windows))]
+        OdsOwner::Source { spreadsheet, .. } => spreadsheet.picture_prefix(path, &mut header)?,
+        OdsOwner::Flat(_) => return None,
+    })
 }
 
 impl PictureKey {
@@ -161,8 +181,8 @@ impl Effects {
         self,
         format: &mut Format,
         frame: [f64; 4],
-        bytes: Option<&[u8]>,
-        original: Option<Image>,
+        size: Option<[i64; 2]>,
+        old: Option<[f64; 4]>,
     ) -> Result<()> {
         if let Some(rotation) = self.rotation {
             if !rotation.is_finite() || frame.iter().any(|v| !(v * EMU).is_finite()) {
@@ -178,14 +198,13 @@ impl Effects {
         let Some(key) = self.crop_key else {
             return Ok(());
         };
-        let size = bytes.and_then(extent).ok_or_else(|| {
+        let size = size.ok_or_else(|| {
             Error::new(
                 Code::UnsupportedProperty,
                 "crop needs the original image size",
             )
             .with_property_wire(key)
         })?;
-        let old = original.and_then(|o| o.crop);
         let edges: [f64; 4] =
             std::array::from_fn(|i| self.crop[i].unwrap_or_else(|| old.map_or(0., |v| v[i])));
         if old == Some(edges) {
@@ -213,7 +232,7 @@ impl Effects {
         file: &Ods,
         drawing: &Drawing,
         attrs: &Format,
-        image: Image,
+        image: &Image,
         format: &mut Format,
         change: &mut litchi_ods::advanced::sheet_features::DrawingChange,
         replacement: Option<&litchi_ods::document::Resource>,
@@ -237,26 +256,28 @@ impl Effects {
                 self.rotation = self.rotation.or(image.rotation);
             }
         }
-        let package;
-        let mut header = Vec::new();
-        let bytes = if let Some(new) = replacement {
-            if let Some(old) = image.crop {
+        let old = if replacement.is_some() || self.crop_key.is_some() {
+            image.crop(file, drawing, attrs)
+        } else {
+            None
+        };
+        let size = if let Some(new) = replacement {
+            if let Some(old) = old {
                 self.crop_key.get_or_insert("src");
                 for (new, v) in self.crop.iter_mut().zip(old) {
                     new.get_or_insert(v);
                 }
             }
-            Some(new.as_bytes())
+            extent(new.as_bytes())
         } else if self.crop_key.is_some() {
-            package = file.materialized()?;
-            header.resize(96 * 1024, 0);
-            drawing
-                .image
-                .as_deref()
-                .and_then(|p| package.picture_prefix(p, &mut header))
+            if let Some(cache) = &image.extent {
+                *cache.get_or_init(|| source_extent(file, drawing))
+            } else {
+                source_extent(file, drawing)
+            }
         } else {
             None
         };
-        self.apply(format, frame, bytes, replacement.is_none().then_some(image))
+        self.apply(format, frame, size, old.filter(|_| replacement.is_none()))
     }
 }

@@ -189,14 +189,15 @@ impl Feature {
     }
 
     /// The value at `index` of the feature's property table.
-    pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
+    pub(super) fn value(&self, file: &Ods, index: usize) -> Option<Value<'_>> {
         match &self.data {
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
             Data::Drawing(frame) => match self.kind {
                 Kind::Picture => picture_value(
                     &frame.drawing,
                     &frame.format,
-                    frame.image,
+                    file,
+                    &frame.image,
                     *PICTURE_KEYS.get(index)?,
                 ),
                 _ => shape_value(
@@ -1217,7 +1218,8 @@ pub(super) fn media_type(path: &str) -> Option<&'static str> {
 fn picture_value<'a>(
     drawing: &'a sf::Drawing,
     format: &'a sf::drawing::Format,
-    image: super::drawing::Image,
+    file: &Ods,
+    image: &super::drawing::Image,
     key: PictureKey,
 ) -> Option<Value<'a>> {
     match key {
@@ -1235,8 +1237,13 @@ fn picture_value<'a>(
             .and_then(media_type)
             .map(Value::Token),
         PictureKey::Rotation => Value::number(image.rotation?),
-        PictureKey::Crop => Some(owned(image.crop?.map(|v| v.to_string()).join(","))),
-        _ if key.side().is_some() => Value::number(image.crop?[key.side()?]),
+        PictureKey::Crop => Some(owned(
+            image
+                .crop(file, drawing, format)?
+                .map(|v| v.to_string())
+                .join(","),
+        )),
+        _ if key.side().is_some() => Value::number(image.crop(file, drawing, format)?[key.side()?]),
         PictureKey::FileSize => image.size.map(int),
         PictureKey::Src => drawing
             .image

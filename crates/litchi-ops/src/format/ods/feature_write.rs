@@ -939,7 +939,9 @@ fn add_drawing(
     effects.apply(
         &mut format,
         spec.frame,
-        resource.as_ref().map(|(image, _)| image.as_bytes()),
+        resource
+            .as_ref()
+            .and_then(|(image, _)| super::drawing::extent(image.as_bytes())),
         None,
     )?;
     let name = sheet_name(file, parent.sheet)?;
@@ -1122,7 +1124,7 @@ fn set_drawing(
         file,
         drawing,
         original,
-        *info,
+        info,
         &mut format,
         &mut change,
         update.resource.as_ref(),
