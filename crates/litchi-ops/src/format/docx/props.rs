@@ -182,6 +182,22 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 
 /// The node's `format` entries.
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
+    entries(node, true)
+}
+
+impl Node<'_> {
+    /// The entries a dump reads: the runs of a paragraph are written with
+    /// their own formatting, so what they have in common is not looked for.
+    pub(crate) fn dump_format(&self) -> Result<Format<'_>> {
+        let owner = self.document().owner();
+        owner.check_source()?;
+        owner.finish(entries(self, false))
+    }
+}
+
+/// The node's `format` entries, with what the runs of a paragraph have in
+/// common only when `runs` asks for it.
+fn entries<'n>(node: &'n Node<'_>, runs: bool) -> Result<Format<'n>> {
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
             docx: node.docx,
@@ -194,7 +210,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
             props: Box::new(paragraph.direct_properties()?),
-            text: super::paragraph_text::Text::new(paragraph),
+            text: super::paragraph_text::Text::new(runs.then_some(paragraph)),
             id: litchi_docx::document::raw::paragraph_ids(paragraph)?
                 .para_id()
                 .map(|id| format!("{:08X}", id.get())),

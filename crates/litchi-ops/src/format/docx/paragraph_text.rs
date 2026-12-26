@@ -42,12 +42,13 @@ type Values = [Option<Value<'static>>; KEYS.len()];
 
 /// Read when a value is asked for.
 pub(crate) struct Text<'a> {
-    paragraph: &'a Paragraph,
+    paragraph: Option<&'a Paragraph>,
     values: OnceCell<Option<Box<Values>>>,
 }
 
 impl<'a> Text<'a> {
-    pub(super) const fn new(paragraph: &'a Paragraph) -> Self {
+    /// Without a paragraph no key has a value.
+    pub(super) const fn new(paragraph: Option<&'a Paragraph>) -> Self {
         Self {
             paragraph,
             values: OnceCell::new(),
@@ -80,7 +81,7 @@ impl<'a> Text<'a> {
                 }
             },
         };
-        self.paragraph
+        self.paragraph?
             .visit_text_properties(&stated, &mut visit)
             .ok()?;
         // A selected compatibility branch can hide other runs.

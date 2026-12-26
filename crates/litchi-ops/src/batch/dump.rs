@@ -648,7 +648,7 @@ impl Out {
         };
         let format = match format {
             Some(format) => format,
-            None => node.view().format()?,
+            None => own_format(node)?,
         };
         #[cfg(feature = "rtf")]
         let format = if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
@@ -1231,6 +1231,16 @@ fn style_id(style: &Node<'_>) -> Result<String> {
         .unwrap_or_default())
 }
 
+/// The properties of `node`, without those a DOCX paragraph only repeats from
+/// its runs.
+fn own_format<'n>(node: &'n Node<'_>) -> Result<crate::node::Format<'n>> {
+    match node {
+        #[cfg(feature = "docx")]
+        Node::Docx(node) => node.dump_format(),
+        _ => node.view().format(),
+    }
+}
+
 /// Paragraph keys the dump does not write: the text (runs carry it) and
 /// the two other spellings of the style reference (`styleId` carries it,
 /// or `style` where the format has no `styleId`).
@@ -1678,7 +1688,7 @@ fn paragraph(
             false
         },
         _ => {
-            plain_docx = plain_docx && node.view().format()?.next().is_none();
+            plain_docx = plain_docx && own_format(node)?.next().is_none();
             false
         },
     };
