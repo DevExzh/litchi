@@ -132,3 +132,29 @@ fn append_includes_layout_only_lines_and_checks_position() {
         assert_eq!(error.code(), code, "{key}={value}: {error}");
     }
 }
+
+#[test]
+fn blanks_keep_the_sheet_default_height() {
+    let file = open_owner(
+        include_bytes!(
+            "../../../../test-data/microsoft-office/excel/excel-conditional-drawings.xls"
+        ),
+        true,
+    );
+    for count in [0, 1, 3] {
+        let added = file
+            .add(
+                "/sheet[1]",
+                NewNode::wire("row")
+                    .at(Placement::Start)
+                    .prop(Key::wire("cols"), count),
+            )
+            .unwrap();
+        let row = "/sheet[1]/row[1]";
+        assert_eq!(
+            property(&added.file, row, "height").as_deref(),
+            Some("16pt")
+        );
+        assert_eq!(property(&added.file, row, "customHeight"), None);
+    }
+}

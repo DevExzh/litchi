@@ -123,16 +123,15 @@ impl Line {
         match axis {
             Axis::Row => {
                 let row = index as u16;
-                if self.cells == 0 && self.layout.size.is_none() && self.layout.hidden != Some(true)
-                {
+                if self.layout.size.is_none() && self.layout.hidden != Some(true) {
                     edit.ensure_row(sheet, row).map_err(native_edit_error)?;
                 } else {
                     self.layout.apply_row(&mut edit, sheet, row)?;
-                    for col in 0..self.cells {
-                        let cell = Reference::new(index as u32, col as u32)?;
-                        edit.insert_cell(sheet, cell, Value::Blank)
-                            .map_err(native_edit_error)?;
-                    }
+                }
+                for col in 0..self.cells {
+                    let cell = Reference::new(index as u32, col as u32)?;
+                    edit.insert_cell(sheet, cell, Value::Blank)
+                        .map_err(native_edit_error)?;
                 }
             },
             Axis::Column => {
