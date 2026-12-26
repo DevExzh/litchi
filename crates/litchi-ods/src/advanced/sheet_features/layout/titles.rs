@@ -38,6 +38,16 @@ pub(crate) fn set(
             }
         }
     }
+    if let Some(span) = existing {
+        let value = if span.local == "named-expression" {
+            attribute(&xml, span, b"table:expression")?
+        } else {
+            attribute(&xml, span, b"table:cell-range-address")?.map(|r| format!("of:=[{r}]"))
+        };
+        if value.as_deref().and_then(|v| read(sheet, v)).is_none() {
+            return invalid("the local Print_Titles name is not a whole row or column range");
+        }
+    }
     let quoted = quoted_sheet(sheet);
     let mut parts = Vec::new();
     if let Some(cols) = cols {
@@ -104,8 +114,16 @@ pub(crate) fn read(sheet: &str, formula: &str) -> Option<[Option<Range<u32>>; 2]
     let mut axes = [None, None];
     for part in super::super::split_unquoted(formula.strip_prefix("of:=")?, '~') {
         let inner = part.strip_prefix('[')?.strip_suffix(']')?;
-        let band = inner.strip_prefix(&quoted)?.strip_prefix(".$")?;
-        let (a, b) = band.split_once(":.$")?;
+        fn line<'a>(part: &'a str, quoted: &str) -> Option<&'a str> {
+            let (owner, line) = part.rsplit_once('.')?;
+            let owner = owner.trim_start_matches('$');
+            (owner.is_empty() || owner == quoted).then(|| line.trim_start_matches('$'))
+        }
+        let endpoints = super::super::split_unquoted(inner, ':');
+        let [a, b] = endpoints.as_slice() else {
+            return None;
+        };
+        let (a, b) = (line(a, &quoted)?, line(b, &quoted)?);
         let row = |n: &str| {
             n.parse::<u32>()
                 .ok()?

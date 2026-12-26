@@ -1609,7 +1609,7 @@ impl WorksheetHandler {
         decoder: Decoder,
         open: bool,
     ) {
-        if local == b"named-expression"
+        if matches!(local, b"named-expression" | b"named-range")
             && matches!(self.stack.as_slice(), [.., Kind::Table, Kind::Other])
         {
             self.print_titles(tag, resolver, decoder);

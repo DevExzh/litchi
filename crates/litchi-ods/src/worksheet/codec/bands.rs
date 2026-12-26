@@ -54,6 +54,7 @@ impl WorksheetHandler {
         if let Some(sheet) = &self.current_sheet
             && attr(b"name").is_some_and(|n| n.eq_ignore_ascii_case("Print_Titles"))
             && let Some(formula) = attr(b"expression")
+                .or_else(|| attr(b"cell-range-address").map(|range| format!("of:=[{range}]")))
             && let Some(titles) =
                 crate::advanced::sheet_features::layout::titles::read(&sheet.name, &formula)
             && let Some(layout) = self.columns.layout.sheets.last_mut()

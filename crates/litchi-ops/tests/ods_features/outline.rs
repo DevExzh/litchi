@@ -298,7 +298,7 @@ fn titles_from_excel_survive_a_change_to_the_other_axis() {
 fn a_local_print_range_can_be_replaced_without_moving_other_names() {
     let row = "<table:table-row><table:table-cell/></table:table-row>";
     let range =
-        r#"<table:named-range table:name="Print_Titles" table:cell-range-address="S.A1:S.B2"/>"#;
+        r#"<table:named-range table:name="Print_Titles" table:cell-range-address="$S.$2:.$3"/>"#;
     let names = format!("<table:named-expressions>{range}</table:named-expressions>");
     let file = super::structure::input("", "", &format!("{names}{row}"), "", &names);
     let file = file
@@ -307,5 +307,7 @@ fn a_local_print_range_can_be_replaced_without_moving_other_names() {
     let xml = part(&file, "content.xml");
     assert!(xml.contains(&names));
     assert_eq!(xml.matches("Print_Titles").count(), 2);
-    assert!(xml.find("</table:table-row>").unwrap() < xml.find("of:=[S.$A:.$B]").unwrap());
+    assert!(
+        xml.find("</table:table-row>").unwrap() < xml.find("of:=[S.$A:.$B]~[S.$2:.$3]").unwrap()
+    );
 }
