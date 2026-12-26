@@ -43,8 +43,11 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             size = size.saturating_add(growth);
             drawing |= matches!(
                 item.kind.as_deref(),
-                Some("table" | "picture" | "connector" | "group")
+                Some("table" | "picture" | "connector" | "group" | "chart")
             );
+            if item.kind.as_deref() == Some("chart") {
+                bytes = bytes.saturating_add(16384 + growth.saturating_mul(2));
+            }
             if item.kind.as_deref() == Some("picture") {
                 // Media parts enter history once and do not grow the slide.
                 if let Some(src) = item

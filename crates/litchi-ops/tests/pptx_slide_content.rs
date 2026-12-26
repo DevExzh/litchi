@@ -351,3 +351,48 @@ fn comments_are_added_and_set() {
     assert_eq!(error.code(), Code::InvalidValue, "{error:?}");
     assert_eq!(error.property_wire(), Some("date"));
 }
+
+#[test]
+fn dump_rebuilds_chart_series_and_warns_about_the_workbook() {
+    use litchi_ops::{BatchMode, Key};
+    let chart = "/slide[1]/chart[1]";
+    for eager in [false, true] {
+        let source = open(&fixture(), eager)
+            .add(
+                "/slide[1]",
+                NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), "line")
+                    .prop(Key::wire("title"), "Sales")
+                    .prop(Key::wire("categories"), "East,West")
+                    .prop(Key::wire("data"), "One:5,6;Two:3,7")
+                    .prop(Key::wire("legend"), "right"),
+            )
+            .unwrap()
+            .file;
+        let dump = source.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("workbook"))
+        );
+        let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+        let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+        let target = reopen(replay.file());
+        for (path, keys) in [
+            (
+                chart,
+                "name x y width height title chartType legend categories",
+            ),
+            ("/slide[1]/chart[1]/series[1]", "name values"),
+            ("/slide[1]/chart[1]/series[2]", "name values"),
+        ] {
+            for key in keys.split_whitespace() {
+                assert_eq!(
+                    prop(&target, path, key),
+                    Some(prop(&source, path, key).unwrap()),
+                    "{path} {key}"
+                );
+            }
+        }
+    }
+}

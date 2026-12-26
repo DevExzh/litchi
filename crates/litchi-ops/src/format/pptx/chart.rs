@@ -562,3 +562,89 @@ pub(super) fn children(file: &Pptx, tree: &TreeItem) -> Result<Vec<Item>> {
     });
     Ok(series.chain(axes).collect())
 }
+
+impl super::Node<'_> {
+    /// Encode the cached series with the same grammar the add command accepts.
+    pub(crate) fn replay_chart(&self, budget: &mut usize) -> Option<Props<'static>> {
+        use crate::Key;
+        use crate::node::Project;
+        use std::fmt::Write;
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let chart = tree.chart(self.file()).ok()??;
+        let kind = chart.chart_type()?;
+        let mut props = Props::new();
+        for prop in self.format().ok()? {
+            match prop.key() {
+                "name" | "x" | "y" | "width" | "height" => {
+                    props.push(Key::wire(prop.key()), prop.to_string())
+                },
+                "chartType" => break,
+                _ => {},
+            }
+        }
+        let mut input = AddProps {
+            variant: Some(shared::parse_variant(&kind).ok()?),
+            legend: Some(chart.legend),
+            title: chart.title.clone(),
+            category_axis_title: chart.axis(Role::Category).and_then(|a| a.title.clone()),
+            value_axis_title: chart.axis(Role::Value).and_then(|a| a.title.clone()),
+            ..Default::default()
+        };
+        props.push(Key::wire("chartType"), kind);
+        props.push(Key::wire("legend"), shared::legend_name(chart.legend));
+        for (key, title) in [
+            ("title", &input.title),
+            ("catTitle", &input.category_axis_title),
+            ("axisTitle", &input.value_axis_title),
+        ] {
+            if let Some(title) = title.as_ref().filter(|s| !s.is_empty()) {
+                props.push(Key::wire(key), title.clone());
+            }
+        }
+        let mut cost = 8192;
+        if let Some(labels) = chart.categories() {
+            let text = labels.join(",");
+            let parsed = shared::parse_list(&text, "categories").ok()?;
+            if parsed != labels {
+                return None;
+            }
+            cost += text.len();
+            input.categories = Some(parsed);
+            props.push(Key::wire("categories"), text);
+        }
+        let mut data = String::new();
+        for series in &chart.series {
+            // Each point also occupies a worksheet cell and chart cache entry.
+            cost += 256 * series.values.len();
+            if cost > *budget
+                || (!series.categories.is_empty() && chart.categories() != Some(&series.categories))
+            {
+                return None;
+            }
+            if !data.is_empty() {
+                data.push(';');
+            }
+            if let Some(name) = &series.name {
+                if name.contains(';') || name.trim() != name {
+                    return None;
+                }
+                data.push_str(name);
+                data.push(':');
+            }
+            for (i, value) in series.values.iter().enumerate() {
+                if i != 0 {
+                    data.push(',');
+                }
+                write!(&mut data, "{value}").ok()?;
+            }
+        }
+        let remaining = budget.checked_sub(cost + data.len())?;
+        input.data = Some(shared::parse_data(&data).ok()?);
+        input.into_chart().ok()?;
+        props.push(Key::wire("data"), data);
+        *budget = remaining;
+        Some(props)
+    }
+}

@@ -44,6 +44,10 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let mut groups = Vec::new();
     #[cfg(feature = "pptx")]
+    let mut chart_budget = litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes;
+    #[cfg(feature = "pptx")]
+    let mut charts = false;
+    #[cfg(feature = "pptx")]
     let mut tables = false;
     #[cfg(feature = "pptx")]
     let mut lost_table = false;
@@ -319,7 +323,8 @@ fn slides_by_layout(
                 },
                 ElementKind::Shape => added.push(shape),
                 #[cfg(feature = "pptx")]
-                ElementKind::Connector
+                ElementKind::Chart
+                | ElementKind::Connector
                 | ElementKind::Group
                 | ElementKind::Picture
                 | ElementKind::Table
@@ -354,10 +359,33 @@ fn slides_by_layout(
         #[cfg(feature = "pptx")]
         let mut picture_count = 0;
         #[cfg(feature = "pptx")]
+        let mut chart_count = 0;
+        #[cfg(feature = "pptx")]
         let mut table_count = 0;
         #[cfg(feature = "pptx")]
         let placeholders_kept = count;
         for shape in added {
+            #[cfg(feature = "pptx")]
+            if shape.kind() == ElementKind::Chart {
+                if let Some(props) = shape
+                    .as_pptx()
+                    .and_then(|chart| chart.replay_chart(&mut chart_budget))
+                {
+                    out.add(&path, ElementKind::Chart, props);
+                    chart_count += 1;
+                    charts = true;
+                    layer.record(&shape, chart_count);
+                } else if !std::mem::replace(&mut skipped[ElementKind::Chart as usize], true) {
+                    out.warnings.push(
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "dump omitted charts with unsupported types, data, or sizes",
+                        )
+                        .with_property_wire("chart"),
+                    );
+                }
+                continue;
+            }
             #[cfg(feature = "pptx")]
             if matches!(shape.kind(), ElementKind::Group | ElementKind::Connector) {
                 let start = out.items.len();
@@ -368,7 +396,7 @@ fn slides_by_layout(
                             &shape,
                             &path,
                             count,
-                            count - placeholders_kept + picture_count + table_count,
+                            count - placeholders_kept + picture_count + table_count + chart_count,
                             &mut omitted,
                         )
                         .unwrap_or(false)
@@ -521,12 +549,22 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
-    if tables || have_pictures || !groups.is_empty() {
+    if tables || have_pictures || !groups.is_empty() || charts {
         if out.items.len() + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes)
         {
             lost_table |= tables;
+            if charts {
+                charts = false;
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "dump omitted charts to fit the batch limits",
+                    )
+                    .with_property_wire("chart"),
+                );
+            }
             if have_pictures {
                 out.warnings.push(
                     Error::new(
@@ -548,7 +586,7 @@ fn slides_by_layout(
                 ranges.next_if(|range| range.end == index);
                 let keep = ranges.peek().is_none_or(|range| index < range.start);
                 index += 1;
-                keep && !matches!(item.kind.as_deref(), Some("table" | "picture"))
+                keep && !matches!(item.kind.as_deref(), Some("table" | "picture" | "chart"))
                     && !item
                         .path
                         .as_ref()
@@ -573,6 +611,10 @@ fn slides_by_layout(
                 .with_property_wire("table"),
             );
         }
+    }
+    #[cfg(feature = "pptx")]
+    if charts {
+        out.warnings.push(Error::new(Code::UnsupportedProperty,"dump rebuilds charts from cached values and omits original workbooks, formulas, plot settings and custom styling").with_property_wire("chart"));
     }
     // Additional slides also grow the presentation relationships on each
     // subsequent edit. Keep the name matches if the larger deck cannot fit.
