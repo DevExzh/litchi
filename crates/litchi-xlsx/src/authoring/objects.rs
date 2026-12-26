@@ -265,6 +265,26 @@ impl ObjectParts {
     pub fn add_drawing(&mut self, sheet: usize, drawing: Drawing) {
         self.sheets.entry(sheet).or_default().drawings.push(drawing);
     }
+    /// The visual rules of a sheet in priority order: the number of classic
+    /// rules before each one, its ranges, the rule and whether it stops.
+    pub fn visual_rules(
+        &self,
+        sheet: usize,
+    ) -> impl Iterator<Item = (usize, &[Range], &VisualRule, bool)> {
+        self.sheets
+            .get(&sheet)
+            .into_iter()
+            .flat_map(|objects| &objects.visuals)
+            .flat_map(|(at, formats)| formats.iter().map(move |format| (*at, format)))
+            .map(|(at, format)| {
+                (
+                    at,
+                    format.ranges.as_slice(),
+                    &format.rule,
+                    format.stop_if_true,
+                )
+            })
+    }
     /// Insert a visual rule after the specified number of classic rules.
     /// Visual rules at the same position retain insertion order.
     pub fn add_visual_rule(
