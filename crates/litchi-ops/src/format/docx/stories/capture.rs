@@ -124,23 +124,21 @@ impl Stories {
         }
         if stories.notes.contains(&true) {
             use litchi_docx::document::substitute::StoryKind as Kind;
-            let wanted = stories.notes;
-            let mut missing = wanted;
+            // Relationship storage is unordered. A fixed order also makes
+            // the names assigned to shared media stable across dumps.
             let parts = parts::source_or(doc, |p| p.story_parts(), |p| p.story_parts())?;
-            for part in parts {
-                let i = match part.kind() {
-                    Kind::Footnotes => 0,
-                    Kind::Endnotes => 1,
-                    Kind::Comments => 2,
-                    _ => continue,
-                };
-                if !wanted[i] {
+            for (i, kind) in [Kind::Footnotes, Kind::Endnotes, Kind::Comments]
+                .into_iter()
+                .enumerate()
+            {
+                if !stories.notes[i] {
                     continue;
                 }
-                if !missing[i] {
+                let mut matches = parts.iter().filter(|p| p.kind() == kind);
+                let part = matches.next().ok_or_else(invalid)?;
+                if matches.next().is_some() {
                     return Err(invalid());
                 }
-                missing[i] = false;
                 let kind = PARTS[i + 2].0;
                 let xml = parts::source_or(
                     doc,
@@ -152,9 +150,6 @@ impl Stories {
                 stories.xml(key, &xml, false, number)?;
                 let name = PackURI::new(part.name().to_owned()).map_err(|_| invalid())?;
                 stories.attachments(doc, topology.as_ref(), kind, Some(&name))?;
-            }
-            if missing.contains(&true) {
-                return Err(invalid());
             }
         }
         if !stories.references.is_empty()
