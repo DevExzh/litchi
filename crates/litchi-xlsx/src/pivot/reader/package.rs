@@ -85,6 +85,7 @@ pub(crate) fn read_pivot_tables_limited(
         return Ok(Vec::new());
     }
     let mut tables = Vec::new();
+    let labels = litchi_sheet::pivot::read::LabelBudget::new();
 
     for ws_info in workbook.sheets {
         // Sheets skipped above (chartsheets and other non-worksheet kinds)
@@ -126,6 +127,7 @@ pub(crate) fn read_pivot_tables_limited(
                 xml,
                 &ws_info.name,
                 Some(&cache.definition.cache_fields),
+                &labels,
             )?
             .ok_or_else(|| {
                 invalid(format!(
