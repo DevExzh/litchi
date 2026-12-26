@@ -5,17 +5,17 @@ use std::{fmt, mem::size_of};
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
-use litchi_iwa_common::{
-    WireLimits,
-    wire::{WireView, append_length_delimited_field},
-};
-use litchi_iwa_core::{Archive, ArchiveObject, FieldType, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     ComponentDescriptor, ComponentSelector, DataReferenceOwnerDescriptor,
     DataReferenceOwnerRemoval, ExternalReferenceDescriptor, ExternalReferenceRemoval,
     ObjectUuidDescriptor, ObjectUuidRemoval, PackageMetadataVisitor, RemovalBatch, RewriteError,
     RewriteOptions, UuidBits, inspect_package_metadata_with_visitor, remove_package_metadata,
 };
+use litchi_iwa_common::{
+    WireLimits,
+    wire::{WireView, append_length_delimited_field},
+};
+use litchi_iwa_core::{Archive, ArchiveObject, FieldType, RawMessage, SnappyStream};
 use thiserror::Error as ThisError;
 
 use super::{
@@ -711,7 +711,7 @@ impl Budget {
     }
     fn merge_metadata_report(
         &mut self,
-        report: litchi_iwa_protos::package_metadata_codec::RewriteReport,
+        report: litchi_iwa_codecs::package::metadata::RewriteReport,
     ) -> Result<(), Error> {
         self.charge_work(report.work_bytes(), Path::PackageMetadata)?;
         self.report.references_scanned = self
@@ -1877,7 +1877,7 @@ fn map_wire_error(error: litchi_iwa_common::Error) -> Error {
 
 fn map_metadata_error(error: RewriteError) -> Error {
     if let Some(limit) = error.resource_limit() {
-        use litchi_iwa_protos::package_metadata_codec::RewriteLimit;
+        use litchi_iwa_codecs::package::metadata::RewriteLimit;
         let (kind, observed, maximum) = match limit {
             RewriteLimit::InputBytes { observed, maximum } => {
                 (LimitKind::WireBytes, observed as u64, maximum as u64)

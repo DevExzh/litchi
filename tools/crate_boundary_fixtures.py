@@ -2034,13 +2034,15 @@ def add_keynote_slide_media_data_canonical_scaffold(root: Path) -> None:
         "pub struct RewriteExecutionRequirements;\n"
         "fn from_source() { scan_data_metadata_map(payload, options); }\n"
         "fn scan_data_metadata_map(payload: &[u8], options: DecodeOptions, state: &mut State) { reserve_identity_slot; finish_u64_identities; options.max_fields; let _ = (payload, state); }\n"
-        "fn validate_batch(source: &[u8], batch: MediaRewriteBatch, report: DecodeReport) {\n"
+        "mod validation {\n"
+        "pub(super) fn validate_batch(source: &[u8], batch: MediaRewriteBatch, report: DecodeReport) {\n"
         "    if report.data_metadata_map_present { DataInfoMetadataMapDependency; }\n"
         "    for (index, removal) in batch.data_removals.iter().copied().enumerate() {\n"
         "        let map_source = batch.data_metadata_map_source; count_data_owners(source, removal.identifier); owner_removals;\n"
         "        let _ = (index, map_source);\n"
         "    }\n"
         "    for (index, replacement) in batch.data_replacements.iter().copied().enumerate() { let _ = (index, replacement); }\n"
+        "}\n"
         "}\n"
         "fn verify_postconditions() { data_removals; owner_removals; }\n"
         "pub fn visit_package_metadata_media() {}\n"
@@ -2052,11 +2054,9 @@ def add_keynote_slide_media_data_canonical_scaffold(root: Path) -> None:
         "fn bounded_resources() { max_message_bytes; max_fields; max_work_bytes; try_reserve; }\n",
         encoding="utf-8",
     )
-    proto_lib = root / boundaries.KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE
-    proto_lib.parent.mkdir(parents=True, exist_ok=True)
-    proto_lib.write_text(
-        "pub mod package_metadata_media_codec;\n", encoding="utf-8"
-    )
+    package = root / boundaries.KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE
+    package.parent.mkdir(parents=True, exist_ok=True)
+    package.write_text("#[doc(hidden)]\npub mod media;\n", encoding="utf-8")
     (keynote_codec.parent / "mod.rs").write_text(
         "#[doc(hidden)]\npub mod media;\n",
         encoding="utf-8",
