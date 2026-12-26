@@ -581,6 +581,9 @@ the same page when the layout allows it.
 Selectors visit each section once, in document order. Only the final section
 is a child of `body`, so `body > section` selects it. DOC accepts
 `/body/section[1]` for that section and returns its `/section[N]` path.
+Wildcards such as `/body/*` include it too, and a section takes no paragraph
+properties or text. To edit paragraphs, select them by type, for example with
+`/body/p:contains(Total)`.
 
 ## DOCX final section settings
 
