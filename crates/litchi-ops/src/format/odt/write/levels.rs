@@ -1,9 +1,9 @@
 //! Translate a complete level assignment before touching the source declaration.
 
-use super::super::{node::Part, parts};
+use super::super::parts;
 use super::{
-    Code, Coerced, Edit, Error, Kind, Odt, Props, Result, coerce, formatting, paragraph, refusal,
-    spec, staging_error,
+    Code, Coerced, Edit, Error, Odt, Props, Result, coerce, formatting, paragraph, refusal, spec,
+    staging_error,
 };
 use crate::node::Value;
 use litchi_odt::body::{ListLevelUpdate, parts::ListLevelKind};
@@ -23,22 +23,22 @@ pub(super) fn invalid(key: &str) -> Error {
 }
 
 pub(super) fn format(value: &str, key: &str) -> Result<&'static str> {
-    static FORMATS: &[(&str, &str)] = &[
-        ("decimal", "1"),
-        ("upperLetter", "A"),
-        ("lowerLetter", "a"),
-        ("upperRoman", "I"),
-        ("lowerRoman", "i"),
-        ("bullet", "bullet"),
-        ("ul", "bullet"),
-        ("unordered", "bullet"),
-        ("none", ""),
-    ];
-    if let Some((_, token)) = FORMATS
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(value))
-    {
-        return Ok(token);
+    static NAMES: crate::value::Tokens = crate::value::Tokens::new(
+        "list format",
+        &[
+            "decimal",
+            "upperLetter",
+            "lowerLetter",
+            "upperRoman",
+            "lowerRoman",
+            "bullet",
+            "none",
+        ],
+        &[("ul", 5), ("unordered", 5)],
+    );
+    static ODF: [&str; 7] = ["1", "A", "a", "I", "i", "bullet", ""];
+    if let Some(i) = NAMES.index(value) {
+        return Ok(ODF[i]);
     }
     if paragraph::matches_any(
         value,
@@ -58,6 +58,8 @@ pub(super) fn format(value: &str, key: &str) -> Result<&'static str> {
     Err(invalid(key))
 }
 
+static MARKERS: [&str; 10] = ["%1", "%2", "%3", "%4", "%5", "%6", "%7", "%8", "%9", "%10"];
+
 // ODF shows consecutive levels separated by dots, ending at the level itself.
 fn label(text: &str, level: u16, raw: &str) -> Result<(String, u16, String)> {
     let first = text
@@ -71,15 +73,16 @@ fn label(text: &str, level: u16, raw: &str) -> Result<(String, u16, String)> {
     let digits = tail[1..].bytes().take_while(u8::is_ascii_digit).count();
     let start = tail[1..1 + digits]
         .parse::<u16>()
-        .ok()
-        .filter(|n| *n > 0 && *n <= level && level <= 10)
-        .ok_or_else(|| unsupported(raw))?;
+        .map_err(|_| unsupported(raw))?;
+    if start == 0 || start > level || level > 10 {
+        return Err(unsupported(raw));
+    }
     for i in start..=level {
         if i != start {
             tail = tail.strip_prefix('.').ok_or_else(|| unsupported(raw))?;
         }
         tail = tail
-            .strip_prefix(&format!("%{i}"))
+            .strip_prefix(MARKERS[usize::from(i) - 1])
             .ok_or_else(|| unsupported(raw))?;
     }
     let shown = level - start + 1;
@@ -102,7 +105,7 @@ pub(super) fn stage(
     props: &Props<'_>,
 ) -> Result<()> {
     let level = parts::list_level(file, list, at)?;
-    let update = parse(file, Some((list, at)), level.level(), props, None)?;
+    let update = parse(file, Some(level), level.level(), props, None)?;
     edit.set_list_level(list as usize, at as usize, &update)
         .map_err(staging_error)?;
     Ok(())
@@ -111,18 +114,12 @@ pub(super) fn stage(
 #[inline(never)]
 pub(super) fn parse(
     file: &Odt,
-    source: Option<(u32, u32)>,
+    level: Option<litchi_odt::body::parts::ListLevel<'_>>,
     number: u16,
     props: &Props<'_>,
     default_format: Option<&'static str>,
 ) -> Result<ListLevelUpdate> {
-    let level = source
-        .map(|(list, at)| parts::list_level(file, list, at))
-        .transpose()?;
-    let current = |i| {
-        let (list, at) = source?;
-        parts::value(file, Kind::Level, Part::Level(list, at), i)
-    };
+    let current = |i| parts::level_value(level?, i);
     let mut update = ListLevelUpdate::default();
     update.format = default_format;
     let kind = level.map_or(ListLevelKind::Number, |l| l.kind());
@@ -133,7 +130,7 @@ pub(super) fn parse(
         && level.is_some_and(|l| l.num_format().as_deref() == Some(""));
     for (key, v) in props {
         let raw = key.as_str();
-        let alias = if source.is_none() {
+        let alias = if level.is_none() {
             let field = raw.split_once('.').map_or(raw, |(_, f)| f);
             if field.eq_ignore_ascii_case("text") {
                 "lvlText"

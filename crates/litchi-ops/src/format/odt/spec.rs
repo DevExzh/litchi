@@ -592,7 +592,7 @@ static STORY_FIELD: Tokens = Tokens::new(
 );
 
 /// `/numbering`: the numbers of list definitions and instances.
-pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
+pub(crate) static NUMBERING_PROPS: &[PropSpec] = &[
     read("abstractNumCount", ValueType::Int),
     read("numCount", ValueType::Int),
 ];
@@ -618,7 +618,7 @@ pub(crate) static ABSTRACT_NUM_PROPS: &[PropSpec] = &[
 
 /// A list style as a list instance: ODF lists name their style directly,
 /// so every style is one instance of itself.
-pub(crate) const NUM_PROPS: &[PropSpec] = &[
+pub(crate) static NUM_PROPS: &[PropSpec] = &[
     raw("id", ValueType::Int),
     read("abstractNumId", ValueType::Int),
 ];

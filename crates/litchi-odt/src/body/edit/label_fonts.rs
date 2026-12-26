@@ -20,8 +20,6 @@ impl BodyEdits {
         if self.list_fonts.is_empty() {
             return Ok(());
         }
-        self.list_fonts.sort_unstable();
-        self.list_fonts.dedup();
         let insert = |source: &str, p: &Prefixes, edits: &mut Vec<Splice>| {
             declarations(source, p, &self.list_fonts, self.styles.shared, edits)
         };
@@ -44,7 +42,7 @@ fn declarations(
 ) -> Result<()> {
     let mut reader = Reader::from_str(source);
     let offsets = crate::core::private::XmlOffsets::new(source);
-    let mut present = vec![false; fonts.len()];
+    let mut present = super::HashSet::new();
     let mut depth = 0usize;
     let mut header = None;
     let at = loop {
@@ -71,10 +69,8 @@ fn declarations(
                         )),
                     ) => break at,
                     (2, Some((Ns::Style, b"font-face"))) if header.is_some() => {
-                        if let Some(name) = xml::attribute(&source[at..end], p, Ns::Style, "name")
-                            && let Ok(i) = fonts.binary_search_by(|s| s.as_str().cmp(&name))
-                        {
-                            present[i] = true;
+                        if let Some(name) = xml::attribute(&source[at..end], p, Ns::Style, "name") {
+                            present.insert(name.into_owned());
                         }
                     },
                     _ => {},
@@ -93,12 +89,12 @@ fn declarations(
             _ => {},
         }
     };
-    if present.iter().all(|b| *b) || (flat && header.is_none()) {
+    if flat && header.is_none() {
         return Ok(());
     }
     let mut out = String::new();
-    for (name, defined) in fonts.iter().zip(present) {
-        if defined {
+    for name in fonts {
+        if !present.insert(name.clone()) {
             continue;
         }
         let mut tag = String::new();
@@ -120,6 +116,9 @@ fn declarations(
         tag.push_str("/>");
         layout::bind(&mut tag, p, &[Ns::Style, Ns::Svg]);
         out.push_str(&tag);
+    }
+    if out.is_empty() {
+        return Ok(());
     }
     let range = match header {
         Some(old) if old.ends_with("/>") => {

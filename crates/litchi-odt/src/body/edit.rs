@@ -1534,38 +1534,37 @@ fn apply_attributes(
     prefixes: &Prefixes,
     changes: &[(Ns, &str, Option<String>)],
 ) -> String {
-    for (ns, local, value) in changes {
-        let found = xml::attributes(&out)
-            .find(|(name, _)| prefixes.is(name.as_bytes(), *ns, local))
-            .map(|(name, _)| name.to_owned());
-        match (found, value) {
-            (Some(name), Some(value)) => {
-                if let Some((_, value_range)) = xml::attribute_span(&out, &name) {
-                    let mut escaped = String::new();
-                    xml::escape_into(&mut escaped, value);
-                    out.replace_range(value_range, &escaped);
-                }
-            },
-            (Some(name), None) => {
-                if let Some((whole, _)) = xml::attribute_span(&out, &name) {
-                    // Remove the pair with the space before it.
-                    out.replace_range(whole.start - 1..whole.end, "");
-                }
-            },
-            (None, Some(value)) => {
-                let close = if out.ends_with("/>") {
-                    out.len() - 2
-                } else {
-                    out.len() - 1
-                };
-                let mut pair = String::new();
-                push_attribute(&mut pair, prefixes, *ns, local, value);
-                out.insert_str(close, &pair);
-            },
-            (None, None) => {},
-        }
+    for &(ns, local, ref value) in changes {
+        apply_attribute(&mut out, prefixes, ns, local, value.as_deref());
     }
     out
+}
+
+#[inline(never)]
+fn apply_attribute(
+    out: &mut String,
+    prefixes: &Prefixes,
+    ns: Ns,
+    local: &str,
+    value: Option<&str>,
+) {
+    let mut name = String::new();
+    prefixes.push_name(&mut name, ns, local);
+    match (xml::attribute_span(out, &name), value) {
+        (Some((_, range)), Some(value)) => {
+            let mut escaped = String::new();
+            xml::escape_into(&mut escaped, value);
+            out.replace_range(range, &escaped);
+        },
+        (Some((whole, _)), None) => out.replace_range(whole.start - 1..whole.end, ""),
+        (None, Some(value)) => {
+            let close = out.len() - if out.ends_with("/>") { 2 } else { 1 };
+            let mut pair = String::new();
+            push_attribute(&mut pair, prefixes, ns, local, value);
+            out.insert_str(close, &pair);
+        },
+        (None, None) => {},
+    }
 }
 
 /// The open form of a start tag (`<x a="b">` for `<x a="b"/>`).
