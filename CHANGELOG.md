@@ -885,6 +885,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel shows `chartFill` and `plotFill` on XLS charts from Excel 2007, and opens XLS and PPT charts after a bound was set to `-0`.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
 - Excel opens XLSX files with a pivot table whose source column holds both dates and numbers. Files that earlier versions wrote with such a column did not open.
 - XLSX pivot tables show the same results as Excel after a refresh when the source has logical values, errors or text among its numbers.
