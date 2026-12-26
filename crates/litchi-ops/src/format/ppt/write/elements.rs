@@ -842,7 +842,11 @@ fn admit_run(
                         })?);
                     },
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
-                        if name.len() <= 1024 && !name.contains(char::is_control) && name.encode_utf16().count() > 31 {
+                        if matches!(op, Operation::Add)
+                            && name.len() <= 1024
+                            && !name.contains(char::is_control)
+                            && name.encode_utf16().count() > 31
+                        {
                             return Err(unsupported("PPT typefaces are limited to 31 UTF-16 units"));
                         }
                         let index = fonts.index(file, name)?;

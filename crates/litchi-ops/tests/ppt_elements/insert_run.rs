@@ -266,7 +266,21 @@ fn insert_beside_a_break_checks_the_utf16_position_and_parent() {
         .unwrap();
         let added = src.add(BODY, node().at(placement)).unwrap();
         let out = reopen(&added.file);
-        assert_eq!(text(&out, BODY), expected);
+        assert_eq!(text(&out, BODY), expected.trim_start());
+        assert_eq!(super::paths(&out, "linebreak").len(), 4);
+        let native = litchi_ppt::Package::from_bytes(&out.to_bytes().unwrap()).unwrap();
+        let presentation = native.presentation().unwrap();
+        let slide = presentation.slide_at(0).unwrap().unwrap();
+        assert_eq!(
+            slide
+                .shape_text_runs(slide.shapes().unwrap()[2].id())
+                .unwrap()
+                .unwrap()
+                .text()
+                .split('\r')
+                .next(),
+            Some(expected)
+        );
         assert_eq!(text(&out, &added.path.to_string()), "X");
         assert_eq!(text(&out, "/slide[1]/shape[3]/paragraph[2]"), "C\u{b}D");
     }

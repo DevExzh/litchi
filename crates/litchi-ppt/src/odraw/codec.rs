@@ -898,13 +898,10 @@ pub(crate) fn shape_text_from_payload(
     })?;
     if let Some(mut original) = first {
         let start = original.len() - original.trim_start().len();
-        let end = original.trim_end().len();
-        // A manual line break is an addressable sibling even when it lies
-        // outside the trimmed display text.
-        if original[..start].contains(['\r', '\u{b}']) || original[end..].contains('\u{b}') {
+        if original[..start].contains('\r') {
             return Ok(ShapeText::Leading(original));
         }
-        original.truncate(end);
+        original.truncate(original.trim_end().len());
         original.drain(..start.min(original.len()));
         display = original;
     }

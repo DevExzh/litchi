@@ -231,8 +231,7 @@ impl<'f> Nav<'f> {
                 })
             },
             (Item::Paragraph(paragraph), Kind::LineBreak) => {
-                let text = parent.text_member()?.unwrap_or_default();
-                let count = super::elements::line_breaks(&text);
+                let count = super::elements::paragraph_breaks(parent, paragraph)?;
                 Ok(match ordinal(step.select, count) {
                     Some(Some(index)) => Lookup::Found(Node::element_node(
                         parent.file(),
