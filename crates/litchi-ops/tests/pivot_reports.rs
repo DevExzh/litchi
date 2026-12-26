@@ -98,3 +98,60 @@ fn unreadable_cache_keeps_the_binding() {
     bytes[usize::try_from(offset).unwrap() + 32] ^= 1;
     assert_binding(bytes, SourceMode::Auto);
 }
+
+fn expanded_views(ext: &str, count: usize, more_sheets: bool, width: usize) -> Vec<u8> {
+    workbook(ext, |name, data| {
+        if name.ends_with(".bin") {
+            expand_binary(name, data, width, 6000);
+        } else if name.ends_with("pivotCacheDefinition1.xml") {
+            *data = String::from_utf8_lossy(data)
+                .replace(
+                    "name=\"Region\"",
+                    &format!("name=\"{}\"", "X".repeat(width)),
+                )
+                .into_bytes();
+        } else if name.ends_with("pivotTable1.xml") {
+            *data = String::from_utf8_lossy(data)
+                .replace(
+                    "<pivotField axis=\"axisRow\"",
+                    &format!(
+                        "<pivotField name=\"{}\" axis=\"axisRow\"",
+                        "X".repeat(width)
+                    ),
+                )
+                .replace(
+                    "<rowFields count=\"1\"><field x=\"1\"/></rowFields>",
+                    &format!(
+                        "<rowFields count=\"6000\">{}</rowFields>",
+                        "<field x=\"1\"/>".repeat(6000)
+                    ),
+                )
+                .into_bytes();
+        } else if name.starts_with("xl/worksheets/_rels/sheet1.")
+            || (more_sheets && name.starts_with("xl/worksheets/_rels/sheet2."))
+        {
+            let suffix = if ext == "xlsb" { "bin" } else { "xml" };
+            let start = if name.contains("sheet1.") { 1 } else { 0 };
+            let mut extra = String::new();
+            for i in start..count {
+                use std::fmt::Write;
+                write!(extra, r#"<Relationship Id="pivot{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.{suffix}"/>"#).unwrap();
+            }
+            *data = String::from_utf8_lossy(data)
+                .replace("</Relationships>", &format!("{extra}</Relationships>"))
+                .into_bytes();
+        }
+    })
+}
+
+#[test]
+fn definition_reads_share_the_worksheet_label_budget() {
+    let bytes = expanded_views("xlsx", 4, false, 2048);
+    let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+    let sheet = package.workbook().sheet("Sheet2").unwrap().unwrap();
+    let tables = sheet.pivot_tables().unwrap();
+    assert_eq!(tables.len(), 4);
+    assert_eq!(tables[0].row_fields.len(), 6000);
+    assert!(tables[3].row_fields.is_empty());
+    assert_eq!(tables[3].location_ref, "A3:C6");
+}

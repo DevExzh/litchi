@@ -13,6 +13,7 @@ mod validation;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use codec::parse_pivot_table_definition;
 pub use codec::{
     read_pivot_cache_definition, read_pivot_cache_records, read_pivot_table_definition,
 };

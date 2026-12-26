@@ -370,8 +370,15 @@ pub(crate) fn related_names(rels: &Relationships, types: &[&str]) -> Result<Vec<
 }
 
 pub(crate) fn parse_pivot(xml: &[u8]) -> Result<crate::pivot::PivotTable> {
+    parse_pivot_with(xml, &Default::default())
+}
+
+pub(super) fn parse_pivot_with(
+    xml: &[u8],
+    labels: &litchi_sheet::pivot::read::LabelBudget,
+) -> Result<crate::pivot::PivotTable> {
     let xml = std::str::from_utf8(xml).map_err(crate::error::malformed)?;
-    crate::pivot::read_pivot_table_definition(xml)?
+    crate::pivot::reader::parse_pivot_table_definition(xml, labels)?
         .ok_or_else(|| invalid("missing pivotTableDefinition"))
 }
 

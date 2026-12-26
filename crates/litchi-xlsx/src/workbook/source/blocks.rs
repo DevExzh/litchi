@@ -462,10 +462,11 @@ impl SourceWorksheet {
     /// PivotTable definitions belonging to this worksheet, in relationship order.
     pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
         use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+        let labels = litchi_sheet::pivot::read::LabelBudget::new();
         self.read_related(
             &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
             ct::SML_PIVOT_TABLE,
-            super::super::worksheet::parse_pivot,
+            |xml| super::super::worksheet::parse_pivot_with(xml, &labels),
         )
     }
 
@@ -502,7 +503,7 @@ impl SourceWorksheet {
         &self,
         types: &[&str],
         content_type: &str,
-        parse: fn(&[u8]) -> Result<T>,
+        parse: impl Fn(&[u8]) -> Result<T>,
     ) -> Result<Vec<T>> {
         self.owner.execution_check()?;
         let result = (|| {
