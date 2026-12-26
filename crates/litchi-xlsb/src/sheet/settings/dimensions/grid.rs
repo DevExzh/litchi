@@ -1,6 +1,8 @@
 //! Edit whole lines in BIFF12 streams without serializing the cell values.
 
 mod formulas;
+mod policy;
+use policy::Stream;
 mod records;
 mod reorder;
 
@@ -269,7 +271,14 @@ impl Shift<'_> {
         let mut strings = 0;
         for (uri, ws, local) in parts {
             let data = staged.blob(&uri)?;
-            let mut out = self.rewrite(data, local, &mut strings, lines)?;
+            let stream = if ws {
+                Stream::Sheet
+            } else if uri == main {
+                Stream::Book
+            } else {
+                Stream::Table
+            };
+            let mut out = self.rewrite(data, local, &mut strings, lines, stream, uri.as_str())?;
             if ws && local {
                 match self.action {
                     Action::Insert => out = self.insert(&out, lines)?,

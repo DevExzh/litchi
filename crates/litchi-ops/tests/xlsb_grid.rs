@@ -466,3 +466,88 @@ fn manual_calculation_does_not_publish_unreliable_results() {
     assert!(err.message().contains("automatic calculation"), "{err}");
     assert_eq!(seed.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn opaque_records_are_refused_in_every_grid_stream() {
+    use litchi_xlsb::raw::{Encoder, Kind, Limits, Records, kind};
+    let file = new()
+        .set("/Sheet1/B2", props! {Key::wire("value")=>"kept"})
+        .unwrap();
+    let sheet = "/xl/worksheets/sheet1.bin";
+    for (part, before, wrap) in [
+        (sheet, kind::END_SHEET_DATA, None),
+        (sheet, kind::END_SHEET, Some((kind::AC_BEGIN, kind::AC_END))),
+        ("/xl/workbook.bin", kind::END_BOOK, None),
+    ] {
+        let file = patch_part(&file.to_bytes().unwrap(), part, |data| {
+            let cut = Records::new(data, Limits::DEFAULT)
+                .flatten()
+                .find(|r| r.kind() == before)
+                .unwrap()
+                .offset();
+            let mut out = data[..cut].to_vec();
+            let mut writer = Encoder::new(&mut out, Limits::DEFAULT);
+            if let Some((start, _)) = wrap {
+                writer.write_record(start, &[1, 0, 2, 16, 0, 128]).unwrap();
+            }
+            writer
+                .write_record(Kind::new(7000).unwrap(), &[2, 0, 0, 0, 1, 0, 0, 0])
+                .unwrap();
+            if let Some((_, end)) = wrap {
+                writer.write_record(end, &[]).unwrap();
+            }
+            out.extend_from_slice(&data[cut..]);
+            out
+        });
+        let error = file.apply(add("row", Some(0), Props::new())).unwrap_err();
+        assert!(
+            error.message().contains("7000") && error.message().contains(part),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn excel_sparkline_identifier_is_preserved_when_the_destination_moves() {
+    use litchi_xlsb::raw::{Encoder, Kind, Limits, Records, kind};
+    let sheet = "/xl/worksheets/sheet1.bin";
+    let file = new()
+        .apply(add(
+            "sparkline",
+            None,
+            props! {Key::wire("location")=>"D2",Key::wire("dataRange")=>"B2:B4"},
+        ))
+        .unwrap();
+    let mut id = Vec::new();
+    let mut writer = Encoder::new(&mut id, Limits::DEFAULT);
+    writer
+        .write_record(kind::AC_BEGIN, &[1, 0, 2, 16, 0, 128])
+        .unwrap();
+    writer
+        .write_record(Kind::new(3072).unwrap(), &[7; 16])
+        .unwrap();
+    writer.write_record(kind::AC_END, &[]).unwrap();
+    let seed = patch_part(&file.file().to_bytes().unwrap(), sheet, |data| {
+        let at = Records::new(data, Limits::DEFAULT)
+            .flatten()
+            .find(|r| r.kind() == kind::BEGIN_SPARKLINE_GROUP)
+            .unwrap()
+            .offset();
+        [&data[..at], &id, &data[at..]].concat()
+    });
+    let after = seed.apply(add("row", Some(0), Props::new())).unwrap();
+    assert_eq!(
+        read(after.file(), "/Sheet1/sparkline[1]", "location").as_deref(),
+        Some("D3")
+    );
+    let opc =
+        litchi_opc::OpcPackage::from_bytes(&after.file().to_bytes().unwrap(), Default::default())
+            .unwrap();
+    assert!(
+        opc.get_part(&litchi_opc::PackURI::new(sheet).unwrap())
+            .unwrap()
+            .blob()
+            .windows(id.len())
+            .any(|b| b == id)
+    );
+}

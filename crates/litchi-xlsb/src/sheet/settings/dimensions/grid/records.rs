@@ -1,9 +1,15 @@
 //! Shift addresses in worksheet records while preserving the original framing.
 
+use super::policy::{Role, Stream, role};
 use super::{Action, Line};
 use super::{Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused};
 use crate::cell_values::worksheet::append_spans;
 use crate::raw::Kind;
+
+#[cold]
+fn unhandled(part: &str, k: Kind) -> super::Error {
+    super::blocked(part, &format!("cannot shift BIFF12 record {}", k.get()))
+}
 
 impl Shift<'_> {
     fn range(&self, p: &mut [u8], offset: usize, rigid: bool) -> Result<()> {
@@ -123,6 +129,7 @@ impl Shift<'_> {
             kind::BEGIN_USER_SH_VIEWS
             | kind::BEGIN_SCEN_MAN
             | kind::BEGIN_SORT_STATE
+            | kind::BEGIN_SORT_COND
             | kind::BEGIN_CELL_IGNORE_ECS
             | kind::BEGIN_CELL_IGNORE_ECS14
             | kind::BEGIN_SMART_TAGS
@@ -143,6 +150,8 @@ impl Shift<'_> {
         local: bool,
         strings: &mut i64,
         lines: &[Line],
+        stream: Stream,
+        part: &str,
     ) -> Result<Vec<u8>> {
         // BrtWsDim uses A1 for an empty sheet. Derive the new extent
         // from the surviving cells, so that placeholder never moves.
@@ -159,7 +168,7 @@ impl Shift<'_> {
         let mut out = Vec::with_capacity(data.len());
         let mut row_break = false;
         let mut in_data = false;
-        let mut future = false;
+        let mut alternate = false;
         let mut deleted_row = false;
         let mut prefix = None;
         let mut columns = None;
@@ -169,17 +178,19 @@ impl Shift<'_> {
             let k = r.kind();
             let p = r.payload();
             let end = records.offset();
+            let context = if in_data { Stream::Data } else { stream };
+            match role(context, k) {
+                Role::Unknown | Role::Unsupported => return Err(unhandled(part, k)),
+                Role::Metadata if k.get() == 3072 && (!alternate || p.len() != 16) => {
+                    return Err(unhandled(part, k));
+                },
+                Role::Metadata | Role::Address => {},
+            }
             match k {
-                kind::FRT_BEGIN => future = true,
-                kind::FRT_END => future = false,
+                kind::AC_BEGIN => alternate = true,
+                kind::AC_END => alternate = false,
                 kind::BEGIN_SHEET_DATA => in_data = true,
                 kind::END_SHEET_DATA => in_data = false,
-                _ if in_data && (0x0c..=0x12).contains(&k.get()) => {
-                    return Err(refused("cannot shift an unrecognized cell type"));
-                },
-                kind::BEGIN_D_CON => {
-                    return Err(refused("cannot shift consolidation source ranges"));
-                },
                 kind::BEGIN_RW_BRK | kind::BEGIN_COL_BRK => row_break = k == kind::BEGIN_RW_BRK,
                 kind::H_LINK
                     if crate::hyperlinks::Hyperlink::parse(p, self.limits)?
@@ -195,23 +206,6 @@ impl Shift<'_> {
                 },
                 kind::BEGIN_SPARKLINE_GROUP if !matches!(get(p, 0)?, 0 | 4) => {
                     return Err(refused("cannot shift this sparkline group"));
-                },
-                // Unmodeled future records can carry ranges or formulas
-                // in their FRTHeader. Leave opaque payloads in place only
-                // when they do not declare any of those dependencies.
-                _ if future
-                    && p.len() >= 4
-                    && get(p, 0)? & 7 != 0
-                    && !matches!(k, kind::BEGIN_SPARKLINE_GROUP | kind::SPARKLINE) =>
-                {
-                    return Err(refused("cannot shift references in a worksheet extension"));
-                },
-                kind::TABLE
-                | kind::D_VAL14
-                | kind::BEGIN_COND_FORMATTING14
-                | kind::BEGIN_CF_RULE14
-                | kind::CFVO14 => {
-                    return Err(refused("cannot shift data tables or extended rules"));
                 },
                 _ => {},
             }
@@ -391,7 +385,7 @@ mod tests {
         writer.write_record(kind::BEGIN_WS_VIEW, &view).unwrap();
         writer.write_record(kind::FRT_BEGIN, &[0; 4]).unwrap();
         writer
-            .write_record(Kind::new(7000).unwrap(), &[0, 0, 0, 0, 127])
+            .write_record(kind::BEGIN_SPARKLINE_GROUPS, &[])
             .unwrap();
         writer.write_record(kind::FRT_END, &[]).unwrap();
         let context = Context::default();
@@ -405,13 +399,20 @@ mod tests {
                 limits,
                 context: &context,
             };
-            assert_eq!(shift.rewrite(&source, true, &mut 0, &[]).unwrap(), source);
+            assert_eq!(
+                shift
+                    .rewrite(&source, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                    .unwrap(),
+                source
+            );
             let delete = Shift {
                 action: Action::Delete,
                 at: 1,
                 ..shift
             };
-            let updated = delete.rewrite(&source, true, &mut 0, &[]).unwrap();
+            let updated = delete
+                .rewrite(&source, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                .unwrap();
             let view = Records::new(&updated, limits).next().unwrap().unwrap();
             assert_eq!(get(view.payload(), if rows { 6 } else { 10 }).unwrap(), 2);
             let mut opaque = Vec::new();
@@ -419,11 +420,20 @@ mod tests {
             writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
             writer.write_record(kind::ROW_HDR, &[0; 17]).unwrap();
             writer.write_record(Kind::new(7000).unwrap(), &[1]).unwrap();
-            assert!(delete.rewrite(&opaque, true, &mut 0, &[]).is_err());
-            let mut bad = source.clone();
-            let field = Records::new(&source, limits).nth(2).unwrap().unwrap();
-            bad[field.offset() + 3] = 2;
-            assert!(shift.rewrite(&bad, true, &mut 0, &[]).is_err());
+            assert!(
+                delete
+                    .rewrite(&opaque, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                    .is_err()
+            );
+            let mut bad = Vec::new();
+            Encoder::new(&mut bad, limits)
+                .write_record(Kind::new(7000).unwrap(), &[0; 4])
+                .unwrap();
+            assert!(
+                shift
+                    .rewrite(&bad, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                    .is_err()
+            );
         }
     }
 }
