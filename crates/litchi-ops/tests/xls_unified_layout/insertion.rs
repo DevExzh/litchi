@@ -202,7 +202,8 @@ fn row_run_is_compact_and_reversible() {
     }
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let grouped = book.batch(&items, mode).unwrap();
-        assert!(grouped.file().to_bytes().unwrap() == single.to_bytes().unwrap());
+        assert_eq!(grouped.diagnostics().commits(), 1);
+        same_streams(grouped.file(), &single);
         assert!(
             grouped.diagnostics().snapshot_bytes() < 600_000,
             "{}",
@@ -212,7 +213,7 @@ fn row_run_is_compact_and_reversible() {
         assert!(undone.to_bytes().unwrap() == book.to_bytes().unwrap());
         assert!(
             grouped.patch().apply(&undone).unwrap().to_bytes().unwrap()
-                == single.to_bytes().unwrap()
+                == grouped.file().to_bytes().unwrap()
         );
     }
 }
@@ -230,10 +231,6 @@ fn long_row_batches_cross_native_and_storage_boundaries() {
     assert_eq!(grouped.value().len(), 1536);
     let retained = grouped.diagnostics().snapshot_bytes();
     assert!(retained < 11 * 1024 * 1024, "{retained}");
-    // One-at-a-time insertion places the second FAT sector immediately
-    // after the data sector that first exceeds the header's initial FAT.
-    let saved = grouped.file().to_bytes().unwrap();
-    assert_eq!(u32::from_le_bytes(saved[80..84].try_into().unwrap()), 129);
     let last = "/Sheet1/row[1536]";
     assert_eq!(
         property(grouped.file(), last, "height").as_deref(),
@@ -375,4 +372,66 @@ fn grouped_rows_respect_intermediate_anchor_positions() {
     assert_eq!(error.item(), Some(1));
     let best = book.batch(&items, BatchMode::BestEffort).unwrap();
     assert!(best.file().to_bytes().unwrap() == single.file().to_bytes().unwrap());
+}
+
+fn same_streams(left: &litchi_ops::File, right: &litchi_ops::File) {
+    let bytes = |file: &litchi_ops::File| {
+        let mut ole = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(file.to_bytes().unwrap()),
+            Default::default(),
+        )
+        .unwrap();
+        ole.list_streams()
+            .into_iter()
+            .map(|path| {
+                let names: Vec<_> = path.iter().map(String::as_str).collect();
+                let bytes = ole.open_stream(&names).unwrap();
+                (path, bytes)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert!(bytes(left) == bytes(right));
+}
+
+#[test]
+fn mini_stream_rows_match_individual_insertions() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let original =
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/1900DateWindowing.xls");
+    let book = open_owner(original, true);
+    let mut single = book.file.clone();
+    let mut items = Vec::new();
+    for height in ["23pt", "18pt"] {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/sheet[1]".into());
+        item.index = Some(0);
+        item.kind = Some("row".into());
+        let props = Props::new()
+            .with(Key::wire("height"), height)
+            .with(Key::wire("cols"), 1);
+        item.props = Some(props.clone());
+        items.push(item);
+        single = single
+            .add(
+                "/sheet[1]",
+                NewNode::wire("row")
+                    .at(Placement::Start)
+                    .with_props(props)
+                    .unwrap(),
+            )
+            .unwrap()
+            .file;
+    }
+    let grouped = book.batch(items, BatchMode::Atomic).unwrap();
+    same_streams(grouped.file(), &single);
+    assert!(
+        grouped
+            .patch()
+            .inverse()
+            .apply(grouped.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == original
+    );
 }

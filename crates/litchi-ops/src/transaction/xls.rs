@@ -7,7 +7,6 @@ impl Edit {
     pub(crate) fn insert_xls_rows(
         &mut self,
         items: &[BatchItem<'_>],
-        split: &mut usize,
     ) -> Result<Vec<Path<'static>>> {
         let File::Xls(file) = &self.current else {
             return Err(pending());
@@ -20,7 +19,7 @@ impl Edit {
             .max_snapshot_bytes()
             .saturating_sub(self.snapshot_bytes);
         let (commit, paths) =
-            file.insert_row_run(items, &self.limits.with_snapshot_budget(budget), split)?;
+            file.insert_row_run(items, &self.limits.with_snapshot_budget(budget))?;
         let (step, ()) = wrap_xls(file, commit, ())?;
         self.admit_published(step, Vec::new())?;
         self.operations += items.len();

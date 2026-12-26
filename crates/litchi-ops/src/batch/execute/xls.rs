@@ -87,8 +87,7 @@ fn apply(
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     if items.len() > 1 {
-        let mut split = items.len() / 2;
-        if let Ok(paths) = edit.insert_xls_rows(items, &mut split) {
+        if let Ok(paths) = edit.insert_xls_rows(items) {
             results.extend(paths.into_iter().map(|path| {
                 ItemResult::Applied(Applied {
                     changed: true,
@@ -99,7 +98,7 @@ fn apply(
             }));
             return Ok(());
         }
-        let (a, b) = items.split_at(split);
+        let (a, b) = items.split_at(items.len() / 2);
         apply(a, edit, options, results)?;
         return apply(b, edit, options, results);
     }

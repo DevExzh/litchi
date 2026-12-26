@@ -190,7 +190,6 @@ impl Xls {
         &self,
         items: &[BatchItem<'_>],
         limits: &SemanticLimits,
-        split: &mut usize,
     ) -> Result<(WriteCommit, Vec<Path<'static>>)> {
         self.admit_edit_for_write()?;
         let bad = || refusal(Code::InvalidArgument, "expected consecutive XLS rows");
@@ -244,36 +243,6 @@ impl Xls {
         self.preflight_snapshot_bytes(limits.max_snapshot_bytes(), lines.len() * 16)?;
         let shift = self.insert_span(Axis::Row, sheet, start, lines.len(), limits)?;
         let commit = apply(&lines, shift, Axis::Row, sheet, start, limits)?;
-        // A switch from mini sectors to regular sectors leaves the last
-        // mini-stream image in the compound file. Isolate that insertion.
-        let before = commit.patch.before();
-        let after = commit.patch.after();
-        if commit.before.owner().cell_values()?.workbook_stream().len() < 4096
-            && commit.after.owner().cell_values()?.workbook_stream().len() >= 4096
-        {
-            return Err(bad());
-        }
-        // A FAT sector is appended after the first data sector exceeding
-        // the old FAT capacity. If this group wrote more than that, retry
-        // near that boundary instead of bisecting the whole workbook.
-        if before.get(44..48) != after.get(44..48) {
-            let header = before.get(..48).ok_or_else(bad)?;
-            let sector = if header[30] == 9 { 512 } else { 4096 };
-            let fat = u32::from_le_bytes(header[44..].try_into().map_err(|_| bad())?);
-            // Include the header, the extra data sector and its FAT sector.
-            let end = (u64::from(fat) * (sector / 4) + 3) * sector;
-            let (start, total) = (before.len() as u64, after.len() as u64);
-            if total != end {
-                if start < end && end < total {
-                    // Use the observed growth only as a hint. Verify both
-                    // halves independently, keeping recursion bounded.
-                    let n = (end - start) * items.len() as u64 / (total - start);
-                    let margin = 1 + items.len() / 16;
-                    *split = (n as usize).clamp(margin, items.len() - margin);
-                }
-                return Err(bad());
-            }
-        }
         Ok((commit, paths))
     }
 }

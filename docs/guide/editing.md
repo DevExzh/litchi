@@ -370,6 +370,10 @@ a document out as such a batch: replaying it onto
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
+A batch of consecutive XLS row insertions can store the same workbook
+streams in different compound-file sectors than individual commands.
+Undo restores the exact original file.
+
 Atomic DOCX batches and `File::edit` check affected headers and footers
 when the group finishes. A later command can correct an earlier value
 if the target is still addressable. A failed final check discards the
