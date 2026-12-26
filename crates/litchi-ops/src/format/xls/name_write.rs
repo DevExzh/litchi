@@ -59,19 +59,25 @@ fn wire_key<'a>(props: &'a Props<'_>, key: &'static str) -> &'a str {
 
 impl Xls {
     fn name_scope(&self, props: &Props<'_>, scope: Option<&str>) -> Result<Option<usize>> {
-        scope
-            .filter(|s| !s.eq_ignore_ascii_case("workbook"))
-            .map(|s| {
-                self.owner()
-                    .sheet_catalog()?
-                    .iter()
-                    .position(|tab| litchi_xls::sheet_name::equivalent(tab.name(), s))
-                    .ok_or_else(|| {
-                        error(Code::InvalidValue, "invalid defined-name scope")
-                            .with_property_wire(wire_key(props, "scope"))
-                    })
+        let Some(text) = scope else { return Ok(None) };
+        // The lowercase token always selects the workbook. A quoted name
+        // explicitly selects the tab, even if its spelling is identical.
+        if text == "workbook" {
+            return Ok(None);
+        }
+        let quoted = text.strip_prefix('\'').and_then(|t| t.strip_suffix('\''));
+        let tabs = self.owner().sheet_catalog()?;
+        if quoted.is_none() && text.eq_ignore_ascii_case("workbook") {
+            return Ok(tabs.iter().position(|t| t.name() == text));
+        }
+        let tab = quoted.unwrap_or(text);
+        tabs.iter()
+            .position(|t| litchi_xls::sheet_name::equivalent(t.name(), tab))
+            .map(Some)
+            .ok_or_else(|| {
+                error(Code::InvalidValue, "invalid defined-name scope")
+                    .with_property_wire(wire_key(props, "scope"))
             })
-            .transpose()
     }
 
     pub(in super::super) fn remove_name(

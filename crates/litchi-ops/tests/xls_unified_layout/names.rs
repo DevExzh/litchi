@@ -178,3 +178,41 @@ fn missing_scope_preserves_wire_spelling() {
         .unwrap_err();
     assert_eq!(err.property_wire(), Some("ScOpE"));
 }
+
+#[test]
+fn local_workbook_scope_is_not_the_global_token() {
+    for tab in ["Workbook", "workbook"] {
+        let file = open_owner(&fixture(), true);
+        let local = file
+            .add(
+                "/",
+                NewNode::wire("namedrange")
+                    .prop(Key::wire("name"), "Budget")
+                    .prop(Key::wire("ref"), "Data!$B$3")
+                    .prop(Key::wire("scope"), "Data"),
+            )
+            .unwrap();
+        let file = local
+            .file
+            .set("/Data", props! {Key::wire("name")=>tab})
+            .unwrap();
+        let path = "/namedrange[Budget]";
+        let scope = property(&file, path, "scope").unwrap();
+        let same = file.set(path, props! {Key::wire("scope")=>scope}).unwrap();
+        assert!(file.to_bytes().unwrap() == same.to_bytes().unwrap());
+        let global = file
+            .set(path, props! {Key::wire("scope")=>"workbook"})
+            .unwrap();
+        assert_eq!(
+            property(&global, path, "scope").as_deref(),
+            Some("workbook")
+        );
+        let local = global
+            .set(path, props! {Key::wire("scope")=>format!("'{tab}'")})
+            .unwrap();
+        assert_ne!(
+            property(&local, path, "scope"),
+            property(&global, path, "scope")
+        );
+    }
+}

@@ -543,8 +543,10 @@ impl<'f> Node<'f> {
                 let scope = match name.scope {
                     litchi_xls::NameScope::Workbook => None,
                     litchi_xls::NameScope::Worksheet(position) => {
-                        SheetHandle::at(self.file, position)?
-                            .map(|handle| Cow::Owned(handle.name().to_owned()))
+                        SheetHandle::at(self.file, position)?.map(|handle| match handle.name() {
+                            "workbook" => Cow::Borrowed("'workbook'"),
+                            other => Cow::Owned(other.to_owned()),
+                        })
                     },
                 };
                 (NAMED_RANGE_PROPS, Props::NamedRange { name, scope })
