@@ -908,3 +908,16 @@ fn typed_tables_have_a_frame_matching_the_grid() {
         );
     }
 }
+
+#[test]
+fn slides_created_with_the_typed_edit_use_presentation_roles() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.add("My title", "My text").unwrap();
+    let saved = edit.commit().unwrap().into_package();
+    let presentation = saved.presentation().unwrap();
+    let xml = presentation.content_xml();
+    assert!(xml.contains(r#"presentation:class="outline""#));
+    assert!(xml.contains(r#"presentation:style-name="Default-title""#));
+    assert!(xml.contains(r#"presentation:style-name="Default-outline1""#));
+}
