@@ -76,8 +76,17 @@ pub(in crate::format::ods) fn geometry(
     sheet: u32,
     [x, y, w, h]: [u32; 4],
 ) -> Result<[f64; 4]> {
-    // Calc's standard grid is 22.58 by 4.52 mm. Explicit line sizes and
-    // hidden rows or columns change the corresponding page coordinates.
+    let extents = grid_geometry(file, sheet, [x, y, w, h], [2.258, 0.452])?;
+    Ok(extents.map(|v| (v * 1000.).round() / 1000. + 0.))
+}
+
+#[inline(never)]
+pub(in crate::format::ods) fn grid_geometry(
+    file: &Ods,
+    sheet: u32,
+    [x, y, w, h]: [u32; 4],
+    [column_cm, row_cm]: [f64; 2],
+) -> Result<[f64; 4]> {
     let size = |line: Target, default: f64| {
         if matches!(file.layout_value(sheet, line, 1), Some(Value::Bool(true))) {
             0.
@@ -87,7 +96,7 @@ pub(in crate::format::ods) fn geometry(
             default
         }
     };
-    let columns = |from: u32, to: u32| (from..to).map(|n| size(Target::Column(n), 2.258)).sum();
+    let columns = |from: u32, to: u32| (from..to).map(|n| size(Target::Column(n), column_cm)).sum();
     let runs = file
         .worksheets()?
         .get(sheet as usize)
@@ -99,18 +108,16 @@ pub(in crate::format::ods) fn geometry(
             let end = at.saturating_add(u32::try_from(run.repeat()).unwrap_or(u32::MAX));
             let first = at.max(from);
             if first < end.min(to) {
-                sum += f64::from(end.min(to) - first) * size(Target::Row(first), 0.452);
+                sum += f64::from(end.min(to) - first) * size(Target::Row(first), row_cm);
             }
             at = end;
             if at >= to {
                 break;
             }
         }
-        sum + f64::from(to - at.clamp(from, to)) * 0.452
+        sum + f64::from(to - at.clamp(from, to)) * row_cm
     };
-    let extents: [f64; 4] = [columns(0, x), rows(0, y), columns(x, x + w), rows(y, y + h)];
-    // Calc places drawings on a grid of 0.01 mm.
-    Ok(extents.map(|v| (v * 1000.).round() / 1000. + 0.))
+    Ok([columns(0, x), rows(0, y), columns(x, x + w), rows(y, y + h)])
 }
 
 /// Check a cell rectangle against the sheet, naming the size as Excel does.

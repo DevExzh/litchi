@@ -126,7 +126,9 @@ pub(in crate::advanced::sheet_features) fn insert(
         let edit = if let Some(c) = containing(&cells, col) {
             let cell = &spans[c.span];
             if cell.local != "table-cell" {
-                return invalid("the anchor is a covered cell");
+                return Err(litchi_core::Error::Unsupported(
+                    "the anchor is a covered cell".into(),
+                ));
             }
             let change = super::insert(xml, cell, cell.close_start, element)?;
             within(xml, spans, c, col, row == r.first, change)?

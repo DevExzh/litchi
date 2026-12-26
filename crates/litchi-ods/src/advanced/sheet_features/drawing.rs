@@ -3,6 +3,10 @@
 pub(crate) mod anchor;
 mod references;
 
+/// Width of an unstyled column and height of an unstyled row when
+/// Excel imports an ODS drawing. Both lengths are in centimetres.
+pub const EXCEL_GRID_CM: [f64; 2] = [48. * 2.54 / 72., 15. * 2.54 / 72.];
+
 /// Additional placement information for a worksheet drawing.
 #[derive(Debug, Default)]
 pub struct Placement {
@@ -94,7 +98,7 @@ const GROUPS: [&str; 3] = [
     "text-properties",
 ];
 
-fn descendants(spans: &[Span], i: usize) -> impl Iterator<Item = (usize, &Span)> {
+pub(super) fn descendants(spans: &[Span], i: usize) -> impl Iterator<Item = (usize, &Span)> {
     let end = spans[i].end;
     spans[i + 1..]
         .iter()
@@ -412,6 +416,36 @@ struct Editor<'a> {
 
 type Property = (String, Option<String>);
 
+// Calc measures a rotated two-cell frame from the translated corner
+// to the end marker. Move both by the same delta, keeping any inset.
+fn turn_offsets(xml: &str, span: &Span, value: &str, changes: &mut Vec<Property>) -> Result<()> {
+    use litchi_odf_common::drawing::transform::Motion;
+    let offset = |s: &str| Motion::parse(s, super::length_cm).map(|m| m.offset);
+    let length = |k: &str| {
+        attribute(xml, span, k.as_bytes())
+            .ok()
+            .flatten()
+            .as_deref()
+            .and_then(super::length_cm)
+            .unwrap_or_default()
+    };
+    let initial = [length("svg:x"), length("svg:y")];
+    let old = attribute(xml, span, b"draw:transform")?
+        .as_deref()
+        .and_then(offset)
+        .unwrap_or(initial);
+    let new = if value.is_empty() {
+        initial
+    } else {
+        offset(value).ok_or_else(|| invalid_error("invalid drawing transform"))?
+    };
+    for (axis, key) in ["table:end-x", "table:end-y"].into_iter().enumerate() {
+        let end = length(key);
+        changes.push((key.into(), Some(super::cm(end + new[axis] - old[axis]))));
+    }
+    Ok(())
+}
+
 impl Editor<'_> {
     fn derive(
         &mut self,
@@ -476,6 +510,13 @@ impl Editor<'_> {
         let mut groups: [Vec<Property>; 3] = Default::default();
         for (key, value) in format {
             if *key == Attr::Transform {
+                if attribute(xml, &spans[i], b"table:end-cell-address")?.is_some() {
+                    turn_offsets(xml, &spans[i], value, &mut changes)?;
+                    if spans[i].local == "custom-shape" {
+                        groups[0].push(("draw:auto-grow-height".into(), Some("false".into())));
+                        groups[0].push(("draw:auto-grow-width".into(), Some("false".into())));
+                    }
+                }
                 if !value.is_empty() {
                     changes.push(("svg:x".into(), None));
                     changes.push(("svg:y".into(), None));

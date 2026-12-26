@@ -2946,28 +2946,29 @@ pub(crate) fn set_drawing(
 }
 
 /// Remove a drawing (and the shapes container with its last child) and the
-/// graphic style this editor wrote for it; a picture returns its image path
-/// when no other drawing references it.
+/// graphic style this editor wrote for it; return every representation for
+/// the package-wide reference check.
 pub(crate) fn remove_drawing(
     source: &[u8],
     sheet: &str,
     kind: DrawingKind,
     index: usize,
     max_output: usize,
-) -> Result<(Vec<u8>, Option<String>)> {
+) -> Result<(Vec<u8>, Vec<String>)> {
     let (xml, spans) = content(source)?;
     let drawings = drawing_spans(&xml, &spans, sheet, kind)?;
     let at = *drawings
         .get(index)
         .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
     let span = &spans[at];
-    let image = children(&spans, at, DRAW, "image")
-        .first()
-        .and_then(|image| {
-            attribute(&xml, &spans[*image], b"xlink:href")
-                .ok()
-                .flatten()
-        });
+    let mut images = Vec::new();
+    for (index, child) in drawing::descendants(&spans, at) {
+        if is_element(child, DRAW, "image")
+            && let Some(href) = super::resolved_attribute(&xml, &spans, index, XLINK, "href")?
+        {
+            images.push(href);
+        }
+    }
     let parent = span
         .parent
         .ok_or_else(|| invalid_error("ODS drawing has no parent"))?;
@@ -2982,15 +2983,7 @@ pub(crate) fn remove_drawing(
     };
     let mut edits = vec![(range, Vec::new())];
     drawing::release_styles(&xml, &spans, at, &mut edits);
-    let shared = image.as_ref().is_some_and(|image| {
-        xml.matches(&format!("xlink:href=\"{}\"", escape_xml(image)))
-            .count()
-            > 1
-    });
-    Ok((
-        splice_sheet(source, edits, max_output)?,
-        image.filter(|_| !shared),
-    ))
+    Ok((splice_sheet(source, edits, max_output)?, images))
 }
 
 #[cfg(test)]

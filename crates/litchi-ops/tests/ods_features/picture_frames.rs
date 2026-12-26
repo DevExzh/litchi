@@ -288,3 +288,175 @@ fn anchored_shape_follows_the_grid() {
     item.props = Some(litchi_ops::Props::from_props(props! {Key::wire("name")=>"Copy"}).must());
     assert!(part(file.apply(item).must().file(), "content.xml").contains("Copy.F7"));
 }
+
+#[test]
+fn rotation_moves_both_markers_together() {
+    for kind in ["picture", "shape"] {
+        for angle in [30, 90] {
+            let node = if kind == "picture" {
+                picture()
+            } else {
+                NewNode::wire("shape").prop(Key::wire("text"), "Hello")
+            };
+            let file = workbook()
+                .add(
+                    "/Sheet1",
+                    node.prop(Key::wire("anchor"), "C3:E6")
+                        .prop(Key::wire("rotation"), angle),
+                )
+                .must()
+                .file;
+            let path = if kind == "picture" { PIC } else { SHAPE };
+            for book in [
+                &file,
+                &file
+                    .set(
+                        path,
+                        props! {Key::wire("width")=>4,Key::wire("rotation")=>45},
+                    )
+                    .must(),
+            ] {
+                let xml = part(book, "content.xml");
+                let attr = |k: &str| {
+                    xml.split_once(&format!("{k}=\""))
+                        .unwrap()
+                        .1
+                        .split('"')
+                        .next()
+                        .unwrap()
+                };
+                let (x, y) = attr("draw:transform")
+                    .split_once("translate (")
+                    .unwrap()
+                    .1
+                    .trim_end_matches(')')
+                    .split_once(' ')
+                    .unwrap();
+                assert_eq!(attr("table:end-x"), x);
+                assert_eq!(attr("table:end-y"), y);
+                if kind == "shape" {
+                    assert!(xml.contains(r#"draw:auto-grow-height="false""#));
+                }
+                let flat = book.set(path, props! {Key::wire("rotation")=>0}).must();
+                assert!(
+                    part(&flat, "content.xml").contains(r#"table:end-x="0cm" table:end-y="0cm""#)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn two_cell_physical_size_tracks_excel_grid() {
+    let file = anchored();
+    let xml = part(&file, "content.xml");
+    assert!(
+        xml.contains(r#"svg:width="5.08cm""#) && xml.contains(r#"svg:height="2.116667cm""#),
+        "{xml}"
+    );
+    let resized = file
+        .set(PIC, props! {Key::wire("height")=>2,Key::wire("width")=>4})
+        .must();
+    let xml = part(&resized, "content.xml");
+    assert!(
+        xml.contains(r#"svg:width="6.773333cm""#) && xml.contains(r#"svg:height="1.058333cm""#),
+        "{xml}"
+    );
+}
+use super::Code;
+
+#[test]
+fn invalid_target_and_value_name_the_spelling() {
+    let file = anchored();
+    for (k, v) in [
+        ("Y", "1048576"),
+        ("HEigHT", "0"),
+        ("PaTh", "cid:Pictures/../../bad.png"),
+    ] {
+        let e = file.set(PIC, props! {Key::wire(k)=>v}).unwrap_err();
+        assert_eq!(e.property_wire(), Some(k), "{e}");
+    }
+    let shape = modify(
+        &workbook()
+            .add("/Sheet1", NewNode::wire("shape"))
+            .must()
+            .file,
+        |x| x.replace("draw:name=", r#"draw:transform="skewX(0.3)" draw:name="#),
+    );
+    let covered = workbook()
+        .set("/Sheet1/D3:E3", props! {Key::wire("merge")=>true})
+        .must()
+        .add("/Sheet1", picture().prop(Key::wire("anchor"), "B3:C5"))
+        .must()
+        .file;
+    for (book, path, key, val) in [
+        (&shape, SHAPE, "rot", "45"),
+        (&shape, SHAPE, "WiDtH", "5cm"),
+        (&covered, PIC, "X", "4"),
+    ] {
+        for props in [
+            props! {Key::wire(key)=>val,Key::wire("name")=>"After"},
+            props! {Key::wire("name")=>"After",Key::wire(key)=>val},
+        ] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(litchi_ops::Props::from_props(props).must());
+            let error = book.apply(&item).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(key));
+            let commit = book
+                .apply_with(
+                    &item,
+                    &litchi_ops::batch::Options::new()
+                        .unsupported(litchi_ops::batch::Unsupported::Warn),
+                )
+                .must();
+            assert_eq!(prop(commit.file(), path, "name").as_deref(), Some("After"));
+        }
+    }
+}
+
+#[test]
+fn remove_all_image_representations_only_at_last_use() {
+    let file = anchored()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(
+                    Key::wire("src"),
+                    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+                )
+                .prop(Key::wire("anchor"), "H8:J10"),
+        )
+        .must()
+        .file;
+    let file = modify(&file, |s| {
+        s.replacen(
+            "</draw:frame>",
+            r#"<draw:image xlink:href="./Pictures/image1.gif"/></draw:frame>"#,
+            1,
+        )
+    });
+    let kept = file.remove("/Sheet1/picture[2]").must();
+    assert!(part(&kept, "META-INF/manifest.xml").contains("image/gif"));
+    let gone = kept.remove(PIC).must();
+    assert!(!part(&gone, "META-INF/manifest.xml").contains("image/"));
+}
+
+#[test]
+fn large_finite_angles_never_emit_nan() {
+    let rotated = anchored()
+        .set(PIC, props! {Key::wire("RoTation")=>1e308})
+        .must();
+    assert!(!part(&rotated, "content.xml").contains("NaN"));
+    assert_eq!(prop(&rotated, PIC, "rotation").as_deref(), Some("296"));
+}
+
+#[test]
+fn relative_path_survives_equal_bytes() {
+    let file = modify(&anchored(), |s| {
+        s.replace("Pictures/image1.png", "./Pictures/image1.png")
+    });
+    let same = file.set(PIC, props! {Key::wire("src")=>PNG}).must();
+    assert_eq!(file.to_bytes().must(), same.to_bytes().must());
+}

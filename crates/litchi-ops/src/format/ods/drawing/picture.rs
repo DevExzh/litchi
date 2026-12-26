@@ -165,6 +165,9 @@ impl Effects {
         original: Option<Image>,
     ) -> Result<()> {
         if let Some(rotation) = self.rotation {
+            if !rotation.is_finite() || frame.iter().any(|v| !(v * EMU).is_finite()) {
+                return Err(invalid("rotation", "rotation requires finite geometry"));
+            }
             let transform = if rotation == 0. {
                 String::new()
             } else {
