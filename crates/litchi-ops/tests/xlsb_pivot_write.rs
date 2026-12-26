@@ -250,3 +250,24 @@ fn empty_column_axis_has_no_member_index() {
     assert_eq!(line.payload(), [0; 12]);
     assert_eq!(axis.next().unwrap().kind(), kind::END_SXLI);
 }
+#[test]
+fn dump_recreates_reports_after_their_sources() {
+    let original = reports().to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(original.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        let dump = file.dump().unwrap();
+        assert!(
+            !dump
+                .warnings()
+                .iter()
+                .any(|w| w.message().contains("pivot tables"))
+        );
+        let blank = litchi_ops::create(FileFormat::Xlsb).unwrap();
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert_eq!(prop(replay.file(), FIRST, "filters"), "Channel");
+        assert_eq!(prop(replay.file(), SECOND, "values"), "Amount:avg");
+        assert_eq!(prop(replay.file(), "/Sheet1/I7", "display"), "70");
+    }
+}

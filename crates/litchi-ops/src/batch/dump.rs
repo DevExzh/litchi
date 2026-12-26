@@ -1987,6 +1987,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let workbook_start = out.items.len();
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
+    #[cfg(feature = "xlsb")]
+    let mut reports = xlsb::pivots::Reports::default();
     #[cfg(feature = "xlsx")]
     let mut sorted = false;
     #[cfg(feature = "xlsx")]
@@ -2063,6 +2065,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             bands.collect(out, node, sheets);
         }
         sheet(out, &child, sheets, separate)?;
+        #[cfg(feature = "xlsb")]
+        if let Node::Xlsb(node) = &child {
+            reports.collect(sheets, node);
+        }
         #[cfg(feature = "xlsx")]
         {
             bars.collect(&child, sheets);
@@ -2130,6 +2136,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         xlsb_settings(out, root, workbook_start)?;
         std::mem::take(&mut out.xlsb_styles).emit(out);
         std::mem::take(&mut out.xlsb_charts).emit(out);
+        reports.emit(out);
     }
     #[cfg(feature = "xls")]
     if let File::Xls(book) = file {
@@ -2360,15 +2367,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
-        ));
-    }
-    #[cfg(feature = "xlsb")]
-    if let Node::Xlsb(node) = sheet
-        && node.dump_omits_pivots()
-    {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped XLSB pivot tables on /sheet[{index}]"),
         ));
     }
     #[cfg(feature = "xlsb")]
