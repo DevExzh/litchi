@@ -322,3 +322,29 @@ fn notes_of_the_document_are_edited_and_removed() {
     let left = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd\pard One two\par Three\par}";
     assert_eq!(bytes(&removed), left);
 }
+
+#[test]
+fn a_header_with_an_empty_last_paragraph_is_edited_and_dumped() {
+    let source = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd{\header \pard\plain {Top}{\par \par }}\pard One\par}
+";
+    let file = open(source);
+    assert_eq!(text(&file, "/header[1]"), "Top\n");
+    assert_eq!(text(&file, "/header[1]/p[1]/r[1]"), "Top");
+    let same = run(
+        &file,
+        r#"[{"command":"set","path":"/header[1]/p[1]/r[1]","props":{"text":"Top"}}]"#,
+    );
+    assert!(bytes(&same) == source);
+    let edited = run(
+        &file,
+        r#"[{"command":"set","path":"/header[1]/p[1]/r[1]","props":{"text":"New","bold":true}}]"#,
+    );
+    assert_eq!(text(&edited, "/header[1]"), "New\n");
+    let removed = run(&file, r#"[{"command":"remove","path":"/header[1]/p[2]"}]"#);
+    assert_eq!(text(&removed, "/header[1]"), "Top");
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    let replayed = create(FileFormat::Rtf).unwrap();
+    let replayed = replayed.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(text(replayed.file(), "/header[1]"), "Top\n");
+}

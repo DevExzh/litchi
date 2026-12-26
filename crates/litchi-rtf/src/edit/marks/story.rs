@@ -290,7 +290,7 @@ impl StoryPlaces {
                 && a.italic == b.italic
                 && a.color_ref == b.color_ref
         });
-        if same && same_text(story.text(), &text) {
+        if same && same_text(&text, story.text()) {
             Ok(story)
         } else {
             Err(refused())
@@ -319,18 +319,20 @@ impl StoryPlaces {
     }
 }
 
-/// Whether two texts are the same. The paragraph mark at the end of a story
-/// is not part of the text.
-fn same_text(a: &str, b: &str) -> bool {
-    let end = |text| str::strip_suffix(text, '\n').unwrap_or(text).len();
-    a.get(..end(a)) == b.get(..end(b))
+/// Whether a text of the model is this text of a document. The document can
+/// have one more paragraph mark, which ends the last paragraph.
+fn same_text(model: &str, document: &str) -> bool {
+    let end = document.strip_prefix(model);
+    end.is_some_and(|end| matches!(end, "" | "\n"))
 }
 
 /// The content of the document of a story.
 fn body(story: &Package) -> Result<(&[u8], &[u8]), Error> {
     let bytes = source_bytes(story)?;
     let head = header::layout(bytes)?.insertion;
-    let bytes = bytes.strip_suffix(b"}").ok_or_else(refused)?;
+    // Line ends can follow the last brace of a source.
+    let end = bytes.iter().rposition(|b| *b == b'}').ok_or_else(refused)?;
+    let bytes = bytes.get(..end).unwrap_or_default();
     let (head, body) = bytes.split_at_checked(head).ok_or_else(refused)?;
     let kept = body
         .starts_with(KEPT)
