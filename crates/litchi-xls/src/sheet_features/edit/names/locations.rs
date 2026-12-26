@@ -281,13 +281,26 @@ fn formula_link(
     let Ok(expr) = crate::formula_expr::decode(tokens, extra, (0, 0), &LinkOperands) else {
         return Ok(());
     };
+    fn destination(expr: &Expr) -> Option<&str> {
+        let Expr::Call(Function::Named(name), args) = expr else {
+            return None;
+        };
+        if name != "HYPERLINK" {
+            return None;
+        }
+        let mut target = args.first()?;
+        while let Expr::Paren(inner) = target {
+            target = inner;
+        }
+        let Expr::Text(text) = target else {
+            return None;
+        };
+        text.strip_prefix('#')
+    }
     let mut check = Ok(());
     expr.walk(&mut |node| {
-        if let Expr::Call(Function::Named(name), args) = node
-            && name == "HYPERLINK"
-            && let Some(Expr::Text(text)) = args.first()
-            && let Some(location) = text.strip_prefix('#')
-            && check.is_ok()
+        if check.is_ok()
+            && let Some(location) = destination(node)
         {
             check = match replacement(location) {
                 Ok(None) => Ok(()),

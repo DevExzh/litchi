@@ -522,3 +522,62 @@ fn quoted_scope_decodes_doubled_apostrophes() {
         .unwrap();
     assert!(same.to_bytes().unwrap() == added.to_bytes().unwrap());
 }
+
+fn defined(label: &str, scope: &str) -> NewNode<'static> {
+    NewNode::wire("namedrange")
+        .prop(Key::wire("NaMe"), label.to_owned())
+        .prop(Key::wire("scope"), scope.to_owned())
+        .prop(Key::wire("ref"), "Data!$A$1")
+}
+
+#[test]
+fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
+    for in_name in [false, true] {
+        for (dest, path) in [("#Data!B2", "/Data"), ("#Budget", "/namedrange[1]")] {
+            let book = two_sheets()
+                .add("/", defined("Budget", "workbook"))
+                .unwrap()
+                .file;
+            let formula = format!(r#"SUM((("{dest}")),"Go")"#);
+            let source = if in_name {
+                book.add(
+                    "/",
+                    NewNode::wire("namedrange")
+                        .prop(Key::wire("name"), "Jump")
+                        .prop(Key::wire("ref"), formula),
+                )
+            } else {
+                book.add(
+                    "/Other",
+                    NewNode::wire("cell").prop(Key::wire("formula"), formula),
+                )
+            }
+            .unwrap()
+            .file;
+            let mut workbook = litchi_xls::Package::from_bytes(&source.to_bytes().unwrap())
+                .unwrap()
+                .cell_values()
+                .unwrap()
+                .workbook_stream()
+                .to_vec();
+            // The authoring route cannot emit HYPERLINK. Keep both arguments
+            // and replace the variable-argument function index in the test input.
+            let i = workbook
+                .windows(6)
+                .position(|b| b == b"Go\x42\x02\x04\x00")
+                .unwrap()
+                + 4;
+            workbook[i..i + 2].copy_from_slice(&359u16.to_le_bytes());
+            let mut ole = litchi_cfb::OleWriter::new();
+            ole.create_stream_owned(&["Workbook"], workbook).unwrap();
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            ole.write_to(&mut bytes).unwrap();
+            let file = open_owner(&bytes.into_inner(), true);
+            let err = file
+                .set(path, props! {Key::wire("NaMe")=>"Renamed"})
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some("NaMe"));
+            assert!(file.remove(path).is_err());
+        }
+    }
+}
