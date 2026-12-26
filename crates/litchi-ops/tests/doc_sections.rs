@@ -103,14 +103,23 @@ fn section_queries_scope_the_final_layout_without_duplicate_matches() {
     );
     for query in [
         "body > section",
+        "[type=body] > section",
+        "body[type=body] > section",
         "body section",
         "body > section[columns=3]",
         "/body/sectPr[1]",
         body,
     ] {
-        assert_eq!(paths(&file, query), [body], "{query}");
+        assert_eq!(paths(&file, query), ["/section[2]"], "{query}");
     }
-    assert_eq!(file.get(body).unwrap().view().path().to_string(), body);
+    for path in [body, "/body/sectPr[last()]", "/section[last()]"] {
+        let section = "/section[2]";
+        assert_eq!(file.get(path).unwrap().view().path().to_string(), section);
+        assert_eq!(
+            file.find(path).unwrap().unwrap().view().path().to_string(),
+            section
+        );
+    }
     for alias in ["/body/sectPr[1]", "/body/sectionbreak[1]"] {
         let updated = file
             .set(alias, Props::from_wire([("marginLeft", "61pt")]))
@@ -269,11 +278,11 @@ fn invalid_or_misplaced_breaks_do_not_join_the_successful_prefix() {
 }
 
 #[test]
-fn body_section_predicates_do_not_expand_the_wildcard_view() {
+fn body_section_is_the_last_wildcard_child() {
     let doc = create(FileFormat::Doc).unwrap();
     let query = "body:has(section)";
     assert_eq!(paths(&doc, query), ["/body"]);
-    assert_eq!(paths(&doc, "body > *"), ["/body/p[1]"]);
+    assert_eq!(paths(&doc, "body > *"), ["/body/p[1]", "/section[1]"]);
 }
 
 fn paragraphs(file: &File) -> Vec<String> {
@@ -371,63 +380,16 @@ fn section_predicates_select_the_same_text_for_reads_and_edits() {
     }
 }
 
-#[test]
-fn section_selector_unions_match_each_alternative_once() {
-    use std::collections::BTreeSet;
-    let file = open_bytes(
-        include_bytes!("../../../test-data/poi/test-data/document/Bug53453Section.doc").to_vec(),
-    )
-    .unwrap();
-    let queries = [
-        "body > section",
-        "body > section[columns=3]",
-        "body:has(section)",
-        "body:has(section) > p",
-        "body:not(:has(section))",
-        "body:has(sectPr[columns=3]) > p",
-        "body:has(section) > *",
-        "body > p",
-        "section[columns=1]",
-        "section[columns=3]",
-        "section",
-        "section:has(p)",
-        "body > *",
-        "*",
-        "body:has(p)",
-        "body:not(:has(section[columns=1]))",
-    ];
-    let logical = |q: &str| {
-        let paths = paths(&file, q);
-        let unique = paths
-            .iter()
-            .map(|p| p.replace("/body/section[1]", "/section[2]"))
-            .collect::<BTreeSet<_>>();
-        assert_eq!(paths.len(), unique.len(), "duplicate match in {q}");
-        unique
-    };
-    let singles = queries.map(logical);
-    for (i, a) in queries.iter().enumerate() {
-        for (j, b) in queries.iter().enumerate() {
-            if i != j {
-                let query = format!("{a}, {b}");
-                assert_eq!(logical(&query), &singles[i] | &singles[j], "{query}");
-            }
-        }
-    }
-    assert_eq!(
-        paths(&file, "body:has(section) > *"),
-        paths(&file, "body > *")
-    );
-}
+#[path = "doc_sections/selectors.rs"]
+mod selectors;
 
 #[test]
-fn section_filters_keep_alias_matches_local_to_their_own_branch() {
+fn section_filters_keep_matches_local_to_their_own_branch() {
     let file = open_bytes(
         include_bytes!("../../../test-data/poi/test-data/document/Bug53453Section.doc").to_vec(),
     )
     .unwrap();
-    // A nonmatching section step cannot make another branch's wildcard
-    // or positional counter see the alias.
+    // A nonmatching alternative must not affect wildcard or positional matches.
     for other in ["*", "body > *", "body:has(p) > *", "section[1]"] {
         let q = format!("body > section[columns=1], {other}");
         assert_eq!(paths(&file, &q), paths(&file, other), "{q}");
@@ -441,6 +403,6 @@ fn section_filters_keep_alias_matches_local_to_their_own_branch() {
     }
     let q = "body > section[columns=3], section[columns=3], body > p";
     let hits = paths(&file, q);
-    assert_eq!(hits, ["/body/p[1]", "/body/p[2]", "/body/section[1]"]);
+    assert_eq!(hits, ["/body/p[1]", "/body/p[2]", "/section[2]"]);
     assert_eq!(file.query(q).unwrap().limit(4).count(), 3);
 }

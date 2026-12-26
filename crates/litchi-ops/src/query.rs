@@ -114,8 +114,6 @@ pub use build::Selector;
 pub use litchi_core::selector::Query;
 pub use matches::Matches;
 pub use plan::{Diagnostic, DiagnosticKind, Plan};
-#[cfg(feature = "doc")]
-pub(crate) use plan::{ScopePlan, Shortcut};
 
 use crate::Result;
 use inspect::Inspect;
@@ -123,13 +121,12 @@ use walk::Walk;
 
 /// Runs `selector` over the document the adapter `nav` reads: the entry
 /// point `File::query` dispatches to.
-pub(crate) fn run<'q, 'f, N>(mut nav: N, selector: impl IntoQuery<'q>) -> Result<Walk<'q, 'f, N>>
+pub(crate) fn run<'q, 'f, N>(nav: N, selector: impl IntoQuery<'q>) -> Result<Walk<'q, 'f, N>>
 where
     N: Inspect<'f>,
     N::Node: Clone,
 {
     let plan = selector.into_query()?.into_plan::<N>()?;
-    nav.prepare_query(&plan);
     Walk::new(nav, plan)
 }
 

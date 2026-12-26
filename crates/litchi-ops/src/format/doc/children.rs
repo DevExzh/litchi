@@ -21,7 +21,7 @@ use crate::path::navigate::KindSet;
 pub(crate) struct Children<'f> {
     doc: &'f Doc,
     state: State<'f>,
-    /// Nodes listed after the streamed body: its text boxes and shapes.
+    /// Text boxes, shapes and the final section follow the streamed blocks.
     tail: Option<std::vec::IntoIter<Node<'f>>>,
 }
 
@@ -42,22 +42,15 @@ enum State<'f> {
 impl<'f> Children<'f> {
     /// Every child of `parent`.
     pub(super) fn of(parent: &Node<'f>) -> Self {
-        Self::filtered(parent, None, false)
+        Self::filtered(parent, None)
     }
 
     /// The children of `parent` of the kinds in `kinds` (and the containers
     /// that lead to them); `None` lists every child.
     /// Views (`kinds` is `None`) list the structural kinds only; the parts
     /// and marks are listed when a query asks for them.
-    pub(super) fn filtered(
-        parent: &Node<'f>,
-        kinds: Option<KindSet<Kind>>,
-        body_section: bool,
-    ) -> Self {
-        let wants = |kind: Kind| {
-            kinds.map_or(kind.is_structural(), |kinds| kinds.contains(kind))
-                && (kind != Kind::Section || parent.kind != Kind::Body || body_section)
-        };
+    pub(super) fn filtered(parent: &Node<'f>, kinds: Option<KindSet<Kind>>) -> Self {
+        let wants = |kind: Kind| kinds.map_or(kind.is_structural(), |kinds| kinds.contains(kind));
         let doc = parent.doc;
         let (state, tail) = match Self::state(parent, &wants) {
             Ok(state) => match super::nav::tail(parent, &wants) {
@@ -195,12 +188,7 @@ fn root_children<'f>(doc: &'f Doc, wants: &dyn Fn(Kind) -> bool) -> Result<Vec<N
         && let Some((_, earlier)) = reader.sections().split_last()
     {
         for (index, section) in earlier.iter().enumerate() {
-            nodes.push(Node::top(
-                doc,
-                Kind::Section,
-                Item::Section(section),
-                Position::new(index),
-            ));
+            nodes.push(super::nav::section_node(doc, index, section));
         }
     }
     if wants(Kind::Body) {

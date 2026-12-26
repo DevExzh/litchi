@@ -578,6 +578,10 @@ section number. For example, after adding the first break, set
 `type=continuous` on `/section[2]` to let the following content continue on
 the same page when the layout allows it.
 
+Selectors visit each section once, in document order. Only the final section
+is a child of `body`, so `body > section` selects it. DOC accepts
+`/body/section[1]` for that section and returns its `/section[N]` path.
+
 ## DOCX final section settings
 
 You can also edit the **final section** by setting these properties on
