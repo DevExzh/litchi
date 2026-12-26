@@ -107,8 +107,7 @@ pub(super) fn stage(
     let mut keys = [None; spec::LEVEL_PROPS.len()];
     let mut text = None;
     let original_bullet = level.kind() == ListLevelKind::Bullet;
-    let empty = level.kind() == ListLevelKind::Number
-        && level.num_format().is_none_or(|fmt| fmt.is_empty());
+    let empty = level.kind() == ListLevelKind::Number && level.num_format().as_deref() == Some("");
     for (key, v) in props {
         let raw = key.as_str();
         let alias = if raw.eq_ignore_ascii_case("font.latin") {
@@ -170,7 +169,7 @@ pub(super) fn stage(
                 })?;
                 if same
                     && !level.conflicting_character(&field)
-                    && parts::level_value(level, i)
+                    && parts::label_style_value(level, i)
                         .is_none_or(|old| paragraph::equal(v, s.ty, &old).unwrap_or(false))
                 {
                     continue;

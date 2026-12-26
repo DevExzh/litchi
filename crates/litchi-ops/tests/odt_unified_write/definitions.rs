@@ -172,6 +172,7 @@ fn alternate_declarations_and_shared_character_styles() {
       <style:text-properties fo:font-weight="normal" style:font-weight-complex="normal"/>
     </text:list-level-style-number><text:list-level-style-number text:level="2" style:num-format="1" text:style-name="B"/></text:list-style>"#;
     let file = document(style, "");
+    assert_eq!(prop(&file, LEVEL, "bold").as_deref(), Some("false"));
     let first = file
         .set(LEVEL, Props::from_wire([("bold", "true")]))
         .unwrap();
@@ -206,4 +207,58 @@ fn a_referenced_automatic_character_style_is_not_discarded() {
         .set(AUTO, Props::from_wire([("indent", "360")]))
         .unwrap();
     assert_eq!(prop(&changed, AUTO, "size").as_deref(), Some("16pt"));
+}
+
+#[test]
+fn a_bullet_template_uses_a_number_placeholder() {
+    let xml=String::from_utf8(lists().to_bytes().unwrap()).unwrap().replace(
+        "text:bullet-char=",
+        r#"xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" loext:num-list-format="%1%." style:num-suffix="." text:bullet-char="#,
+    );
+    let file = open_bytes(xml.as_bytes().to_vec()).unwrap();
+    let text = prop(&file, AUTO, "lvlText").unwrap();
+    assert_eq!(text, "•.");
+    let same = file
+        .set(AUTO, Props::from_wire([("lvlText", text)]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), xml.as_bytes());
+}
+
+#[test]
+fn staged_level_labels_count_towards_the_edit_limit() {
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_staged_bytes(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let error = lists()
+        .edit_with_options(
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+            |edit| edit.set(LEVEL, Props::from_wire([("lvlText", "Step %1")])),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded);
+}
+
+#[test]
+fn a_matching_multilevel_template_is_preserved() {
+    let source = document(
+        r#"<text:list-style style:name="A">
+        <text:list-level-style-number xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" text:level="2" style:num-format="a" text:display-levels="2" style:num-suffix="." loext:num-list-format="%1%.%2%."/>
+        </text:list-style>"#,
+        "",
+    );
+    let same = source
+        .set(LEVEL, Props::from_wire([("lvlText", "%1.%2.")]))
+        .unwrap();
+    assert_eq!(source.to_bytes().unwrap(), same.to_bytes().unwrap());
+    let changed = source
+        .set(LEVEL, Props::from_wire([("lvlText", "%2.")]))
+        .unwrap();
+    assert_eq!(prop(&changed, LEVEL, "lvlText").as_deref(), Some("%2."));
+    assert!(
+        !String::from_utf8(changed.to_bytes().unwrap())
+            .unwrap()
+            .contains("num-list-format")
+    );
 }

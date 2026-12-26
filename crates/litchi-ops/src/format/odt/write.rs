@@ -870,7 +870,7 @@ fn set_parts(
     let mut edit = file.body_edit()?;
     let mut operations = 0usize;
     let mut lists: Vec<(NodeId, TabList, TabList)> = Vec::new();
-    let mut ruby_bytes = 0usize;
+    let mut staged_bytes = 0usize;
     for node in nodes {
         match (node.element_kind(), node.part()) {
             (Kind::Header | Kind::Footer, Some(Part::Region(index))) => {
@@ -881,18 +881,29 @@ fn set_parts(
                 operations += 1;
             },
             (Kind::Level, Some(Part::Level(list, at))) => {
+                staged_bytes =
+                    staged_bytes.saturating_add(size_of::<litchi_odt::body::ListLevelUpdate>());
+                for (_, value) in props.iter() {
+                    staged_bytes = staged_bytes
+                        .saturating_add(value.as_text().map_or(0, str::len).saturating_mul(6));
+                }
+                bound(
+                    LimitKind::StagedBytes,
+                    staged_bytes,
+                    limits.max_staged_bytes(),
+                )?;
                 levels::stage(file, &mut edit, list, at, props)?;
                 operations += props.iter().len();
             },
             (Kind::Ruby, Some(Part::Ruby(index))) => {
                 let update = ruby_update(props)?;
-                ruby_bytes = ruby_bytes.saturating_add(size_of_val(&update));
+                staged_bytes = staged_bytes.saturating_add(size_of_val(&update));
                 for (_, value) in props.iter() {
-                    ruby_bytes = ruby_bytes.saturating_add(value.as_text().map_or(0, str::len));
+                    staged_bytes = staged_bytes.saturating_add(value.as_text().map_or(0, str::len));
                 }
                 bound(
                     LimitKind::StagedBytes,
-                    ruby_bytes,
+                    staged_bytes,
                     limits.max_staged_bytes(),
                 )?;
                 edit.set_ruby(Position::new(index as usize), &update)

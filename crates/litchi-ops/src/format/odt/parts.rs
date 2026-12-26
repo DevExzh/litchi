@@ -488,15 +488,6 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
         (Kind::Level, Part::Level(list, level)) => {
             let style = view.list_styles().nth(list as usize)?;
             let entry = style.levels().nth(level as usize)?;
-            if (8..=12).contains(&index)
-                && let Some(label) = entry.character_style()
-                && let Some(value) = super::props::character(
-                    label.resolved_properties().1,
-                    [6, 4, 5, 0, 1][index - 8],
-                )
-            {
-                return Some(value);
-            }
             level_value(entry, index)
         },
         (Kind::Ruby, Part::Ruby(i)) => {
@@ -585,7 +576,19 @@ fn num_format(format: &str) -> Cow<'static, str> {
     })
 }
 
-pub(super) fn level_value<'a>(level: ListLevel<'a>, index: usize) -> Option<Value<'a>> {
+pub(super) fn label_style_value(level: ListLevel<'_>, index: usize) -> Option<Value<'_>> {
+    if !(8..=12).contains(&index) {
+        return None;
+    }
+    let style = level.character_style()?;
+    super::props::character(style.resolved_properties().1, [6, 4, 5, 0, 1][index - 8])
+}
+
+pub(super) fn level_value(level: ListLevel<'_>, index: usize) -> Option<Value<'_>> {
+    direct_level_value(level, index).or_else(|| label_style_value(level, index))
+}
+
+fn direct_level_value<'a>(level: ListLevel<'a>, index: usize) -> Option<Value<'a>> {
     let number = level.kind() == ListLevelKind::Number;
     match index {
         0 => Some(int(usize::from(level.level().saturating_sub(1)))),
@@ -658,7 +661,7 @@ fn level_text(level: ListLevel<'_>) -> Option<String> {
     }
     match level.kind() {
         ListLevelKind::Number => {
-            if level.num_format().is_some_and(|fmt| !fmt.is_empty()) {
+            if level.num_format().as_deref() != Some("") {
                 let own = level.level().max(1);
                 let shown = level.display_levels().unwrap_or(1).clamp(1, own);
                 for (position, number) in (own - shown + 1..=own).enumerate() {

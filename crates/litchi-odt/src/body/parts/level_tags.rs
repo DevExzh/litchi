@@ -30,6 +30,17 @@ impl<'a> ListLevel<'a> {
         else {
             return false;
         };
+        // A bullet uses the same placeholder as a number in the template.
+        if self.kind() == super::ListLevelKind::Bullet {
+            return template != label
+                && template
+                    != format!(
+                        "{}%{}%{}",
+                        self.prefix().unwrap_or_default(),
+                        self.level(),
+                        self.suffix().unwrap_or_default()
+                    );
+        }
         // LibreOffice uses %1% where Word uses %1.
         let mut tail = label;
         for chunk in template.split_inclusive('%') {
