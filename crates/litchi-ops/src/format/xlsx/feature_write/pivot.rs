@@ -746,19 +746,27 @@ impl Xlsx {
         let mut keys = props.iter().map(|(key, _)| key.as_str());
         let first = keys.find(|key| self::index(key, false).is_some_and(rebuilds));
         let mut reports = Vec::new();
-        if (first.is_some()
-            || spelled("repeatLabels", props).is_some()
-            || spelled("blankRows", props).is_some())
+        let labels = spelled("repeatLabels", props).or_else(|| spelled("blankRows", props));
+        if (first.is_some() || labels.is_some())
             && let Some(sheet) = base.workbook_ref().sheet(sheet).map_err(authored)?
         {
             reports = sheet.pivot_reports().map_err(authored)?;
         }
         let request = parse(props, false, reports.get(index)).map_err(|e| named(e, props))?;
         let options = part_edit_options(&base, maximum);
-        let commit = match first {
-            Some(first) => base
-                .change_pivot(sheet, index, &request, options)
-                .map_err(|e| refusal(e, props, Some(first)))?,
+        let commit = match first.or(labels) {
+            Some(key) => match base.change_pivot(sheet, index, &request, options) {
+                Ok(commit) => commit,
+                // The existing settings editor can request a refresh even for
+                // reports with layouts or extensions we cannot regenerate.
+                Err(litchi_xlsx::Error::PivotContent(_) | litchi_xlsx::Error::Refused(_))
+                    if first.is_none() =>
+                {
+                    base.set_pivot_settings(sheet, index, &request.settings, options)
+                        .map_err(authored)?
+                },
+                Err(e) => return Err(refusal(e, props, Some(key))),
+            },
             None => base
                 .set_pivot_settings(sheet, index, &request.settings, options)
                 .map_err(authored)?,

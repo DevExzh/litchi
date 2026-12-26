@@ -78,8 +78,17 @@ impl Package {
             selection.saved = None;
             selection.label_filter = (!filter.is_empty()).then(|| filter.clone());
         }
-        if (request.displays.is_empty()
-            || (report.displays_known && request.displays == report.displays))
+        let labels_changed = request
+            .settings
+            .repeat_labels
+            .is_some_and(|on| on != report.repeat_labels)
+            || request
+                .settings
+                .blank_rows
+                .is_some_and(|on| on != report.settings.blank_rows.unwrap_or(false));
+        if !labels_changed
+            && (request.displays.is_empty()
+                || (report.displays_known && request.displays == report.displays))
             && request
                 .settings
                 .merge_labels
@@ -158,7 +167,7 @@ impl Package {
         deselect(&mut stage, &owner, &pivot.uri)?;
 
         let cache = &mut source.cache;
-        cache.refresh_on_load = stored.refresh_on_load;
+        cache.refresh_on_load = stored.refresh_on_load || labels_changed;
         [
             cache.created_version,
             cache.refreshed_version,

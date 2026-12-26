@@ -316,3 +316,17 @@ fn sparse_data_fields_calculate_missing_intersections() {
         assert_eq!(cells(&multi, "E8:F8"), [[expected, ""]], "{mode}");
     }
 }
+
+#[test]
+fn layout_only_changes_rewrite_the_saved_groups() {
+    let file = set(
+        &add(r#""layout":"tabular""#),
+        r#""rows":"Region,Year","cols":"""#,
+    );
+    let repeated = set(&file, r#""repeatLabels":true"#);
+    assert_eq!(cells(&repeated, "B5:B6"), [["East"], ["East"]]);
+    let spaced = set(&repeated, r#""blankRows":true"#);
+    assert_eq!(cells(&spaced, "B8:B9"), [[""], ["North"]]);
+    let reset = set(&spaced, r#""blankRows":false,"repeatLabels":false"#);
+    assert_eq!(cells(&reset, "B5:D12"), cells(&file, "B5:D12"));
+}
