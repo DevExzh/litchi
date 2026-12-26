@@ -1,5 +1,7 @@
 //! Resolve source coordinates after the paragraph's direction is known.
-use super::model::{Alignment, ParaProps, RunProps};
+#[cfg(feature = "rtf")]
+use super::model::RunProps;
+use super::model::{Alignment, ParaProps};
 
 pub(super) enum Source {
     #[cfg(feature = "odt")]

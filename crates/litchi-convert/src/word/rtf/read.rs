@@ -290,7 +290,9 @@ fn page_paragraphs(
                 mark: std::mem::take(&mut para.mark),
                 ..Default::default()
             };
-            continued.props.numbering = None;
+            if let Some(list) = &mut continued.props.numbering {
+                list.instance = None;
+            }
             continued.props.page_break_before = binary.then_some(true);
             body.push(Block::Paragraph(para));
             para = continued;
@@ -1433,9 +1435,10 @@ fn resources(
     }
     for (i, s) in source.styles().iter().enumerate() {
         if let Some(paragraph) = &s.paragraph {
-            let borders = styles.paragraph(paragraph, source.raw()).borders;
-            if borders != ParagraphBorders::default() {
-                budget.insert(&mut styles.borders, i, borders)?;
+            let props = styles.paragraph(paragraph, source.raw());
+            let listed = props.numbering.is_some();
+            if listed || props.borders != ParagraphBorders::default() {
+                budget.insert(&mut styles.decorated, i, (props.borders, listed))?;
             }
         }
     }
@@ -1486,7 +1489,7 @@ fn resources(
                 .unwrap_or_default(),
             table: None,
         };
-        styles.switch_off_borders(&mut style.paragraph, style.based_on);
+        styles.switch_off(&mut style.paragraph, style.based_on);
         budget.reserve(&mut doc.styles, 1)?;
         budget.charge(retained::style_bytes(&style) - size_of::<Style>())?;
         doc.styles.push(style);

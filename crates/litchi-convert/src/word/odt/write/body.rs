@@ -230,7 +230,14 @@ impl Writer<'_, '_, '_> {
         transition: &Transition<'_>,
         loc: Location,
     ) -> Result<()> {
-        let (a, props) = transition.attrs();
+        let (mut a, props) = transition.attrs();
+        if p.props
+            .numbering
+            .is_some_and(|list| list.instance.is_none())
+        {
+            // Switches off the list of the paragraph's style.
+            attr(&mut a, "style:list-style-name", "");
+        }
         let mut children = self.para_properties(&p.props, props);
         children.push_str(&self.run_properties(&p.mark));
         if p.mark.style.is_some() || p.mark.revision.is_some() {

@@ -424,9 +424,8 @@ fn see_numbers(document: &Document) -> String {
         .collect()
 }
 
-fn list_overrides() -> Scenario {
-    let mut document = Document::default();
-    document.numbering.definitions = vec![ListDefinition {
+fn list_definition() -> ListDefinition {
+    ListDefinition {
         id: 1,
         template: None,
         kind: ListKind::Multi,
@@ -445,7 +444,12 @@ fn list_overrides() -> Scenario {
                 run: RunProps::default(),
             })
             .collect(),
-    }];
+    }
+}
+
+fn list_overrides() -> Scenario {
+    let mut document = Document::default();
+    document.numbering.definitions = vec![list_definition()];
     let instance = |start_overrides| ListInstance {
         definition: 0,
         start_overrides,
@@ -470,6 +474,62 @@ fn list_overrides() -> Scenario {
         document,
         see: see_numbers,
         expected: "1 2 5 6 ",
+        formats: FORMATS,
+    }
+}
+
+fn see_levels(document: &Document) -> String {
+    let lists = &document.numbering;
+    paragraphs(document)
+        .filter(|paragraph| !words(paragraph).is_empty())
+        .map(|paragraph| {
+            let level = inherited(document, paragraph, |props, _| props.numbering)
+                .and_then(|numbering| {
+                    let instance = &lists.instances[numbering.instance?];
+                    let levels = &lists.definitions[instance.definition].levels;
+                    levels.get(usize::from(numbering.level))
+                })
+                .filter(|level| !level.text.is_empty());
+            let indent = paragraph
+                .props
+                .indent_left
+                .or(level.and_then(|level| level.paragraph.indent_left));
+            format!("{} {}; ", words(paragraph), indent.unwrap_or(0))
+        })
+        .collect()
+}
+
+fn list_of_a_style() -> Scenario {
+    let mut document = Document::default();
+    let mut definition = list_definition();
+    definition.levels[0].paragraph.indent_left = Some(720);
+    definition.levels[0].legal = true;
+    document.numbering.definitions = vec![definition];
+    document.numbering.instances = vec![ListInstance {
+        definition: 0,
+        start_overrides: Vec::new(),
+    }];
+    let list = |instance| Some(NumberingRef { instance, level: 0 });
+    let mut listed = style("Listed", StyleKind::Paragraph);
+    listed.paragraph.numbering = list(Some(0));
+    document.styles = vec![listed];
+    let styled = ParaProps {
+        style: Some(0),
+        ..ParaProps::default()
+    };
+    let off = ParaProps {
+        numbering: list(None),
+        ..styled.clone()
+    };
+    document.body = vec![
+        text("listed", styled, RunProps::default()),
+        text("off", off, RunProps::default()),
+    ];
+    Scenario {
+        name: "the list of a style, and switched off",
+        document,
+        see: see_levels,
+        expected: "listed 720; off 0; ",
         formats: FORMATS,
     }
 }
@@ -502,6 +562,7 @@ fn a_pair_of_formats_shows_the_same() {
         merged_cells("merged cells", false, "false: wide=2 / a=1 b=1 / "),
         merged_cells("a right-to-left table", true, "true: wide=2 / a=1 b=1 / "),
         list_overrides(),
+        list_of_a_style(),
     ] {
         let docx = write(&scenario.document)
             .unwrap()
@@ -619,4 +680,7 @@ fn rtf_uses_the_forms_that_word_reads() {
         lists
             .contains("\\listoverridecount1{\\lfolevel\\listoverridestartat\\levelstartat5}\\ls2}")
     );
+    assert!(rtf(list_of_a_style()).contains("\\levellegal1"));
+    let borders = rtf(cell_borders());
+    assert!(borders.contains("\\clbrdrt\\brdrnone"));
 }

@@ -669,6 +669,14 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                     lvl.format.0,
                     lvl.start
                 );
+                if lvl.legal {
+                    self.raw("\\levellegal1")?;
+                }
+                match lvl.restart_after {
+                    None => {},
+                    Some(0) => self.raw("\\levelnorestart1")?,
+                    Some(_) => self.lost.note(Category::Numbering, "list level restart"),
+                }
                 let mut number = String::new();
                 let mut offsets = Vec::new();
                 let mut len = 0usize;

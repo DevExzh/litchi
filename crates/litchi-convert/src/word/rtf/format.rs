@@ -28,8 +28,9 @@ pub(super) struct Styles {
     pub(super) paragraphs: HashMap<u16, usize>,
     pub(super) characters: HashMap<u16, usize>,
     pub(super) lists: HashMap<i32, usize>,
-    /// The borders of the paragraph styles that have some, by model index.
-    pub(super) borders: HashMap<usize, ParagraphBorders>,
+    /// The paragraph styles with borders or a list, by model index: the
+    /// borders, and whether there is a list.
+    pub(super) decorated: HashMap<usize, (ParagraphBorders, bool)>,
 }
 
 // A neutral language control such as lang9 inherits the matching
@@ -57,12 +58,18 @@ pub(super) fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<RGBColor> {
 }
 
 impl Styles {
-    /// Switches off the lines of `style` that a paragraph does not have: RTF
-    /// states all lines of a paragraph beside its style.
-    pub(super) fn switch_off_borders(&self, props: &mut ParaProps, style: Option<usize>) {
-        let Some(style) = style.and_then(|style| self.borders.get(&style)) else {
+    /// Switches off the list and the lines of `style` that a paragraph does
+    /// not have: RTF states those of a paragraph beside its style.
+    pub(super) fn switch_off(&self, props: &mut ParaProps, style: Option<usize>) {
+        let Some((style, listed)) = style.and_then(|style| self.decorated.get(&style)) else {
             return;
         };
+        if *listed {
+            props.numbering.get_or_insert(NumberingRef {
+                instance: None,
+                level: 0,
+            });
+        }
         let own = &mut props.borders;
         for (line, of_style) in [
             (&mut own.top, style.top),
@@ -308,7 +315,7 @@ impl Styles {
             },
         );
         let style = props.style;
-        self.switch_off_borders(&mut props, style);
+        self.switch_off(&mut props, style);
         props
     }
 }

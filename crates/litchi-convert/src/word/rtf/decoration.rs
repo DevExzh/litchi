@@ -50,7 +50,7 @@ pub(super) fn border_control(style: BorderStyle) -> &'static str {
     BORDERS
         .iter()
         .find_map(|&(kind, _, control)| (kind == style).then_some(control))
-        .unwrap_or("brdrnil")
+        .unwrap_or("brdrnone")
 }
 
 pub(super) fn is_border_style(control: &str) -> bool {

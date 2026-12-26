@@ -142,14 +142,11 @@ impl Writer<'_, '_, '_> {
                 if column >= grid.columns() {
                     break;
                 }
-                // Readers paint each part of a merged cell on its own.
+                // Word takes the borders of a merged cell from its first
+                // part.
                 let mut doc_cell = self.cell_properties(&grid.table, cell);
-                let inside = tap_border(NO_BORDER);
                 if part > 0 {
-                    doc_cell.borders.left = Some(inside);
-                }
-                if part + 1 < span(cell) {
-                    doc_cell.borders.right = Some(inside);
+                    doc_cell.borders.left = Some(tap_border(NO_BORDER));
                 }
                 doc_cell.width = grid.widths[column];
                 doc_cell.merged = part > 0;
