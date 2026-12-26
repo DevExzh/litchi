@@ -348,3 +348,42 @@ fn a_header_with_an_empty_last_paragraph_is_edited_and_dumped() {
     let replayed = replayed.batch(dump.items(), BatchMode::Atomic).unwrap();
     assert_eq!(text(replayed.file(), "/header[1]"), "Top\n");
 }
+
+#[test]
+fn new_headers_share_resources_until_a_nested_edit_needs_them() {
+    let file = run(
+        &open(SECTIONS),
+        r##"[
+        {"command":"add","parent":"/section[1]","type":"header","props":{"text":"One","font":"Georgia","color":"#010203"}},
+        {"command":"add","parent":"/section[2]","type":"header","props":{"text":"Two","font":"Tahoma","color":"#040506"}},
+        {"command":"add","parent":"/header[1]/p[1]","type":"run","props":{"text":"Three","font":"Tahoma","color":"#040506"}},
+        {"command":"add","parent":"/section[1]","type":"footer","props":{"text":"Four","font":"Georgia","color":"#010203"}}
+        ]"##,
+    );
+    for (path, font, color) in [
+        ("/header[1]/p[1]/r[1]", "Georgia", "#010203"),
+        ("/header[1]/p[1]/r[2]", "Tahoma", "#040506"),
+        ("/header[2]", "Tahoma", "#040506"),
+        ("/footer[1]", "Georgia", "#010203"),
+    ] {
+        assert_eq!(prop(&file, path, "font").as_deref(), Some(font));
+        assert_eq!(prop(&file, path, "color").as_deref(), Some(color));
+        assert_eq!(source(&file).matches(font).count(), 1);
+    }
+}
+
+#[test]
+fn long_header_runs_keep_their_paragraph_positions() {
+    let mut input = String::from(r"{\rtf1\ansi{\header ");
+    for i in 1..=65 {
+        input.push_str(&format!(r"\pard P{i}{{\b end}}\par "));
+    }
+    input.push_str("}Body}");
+    let file = open(input.as_bytes());
+    for i in [65, 16, 17, 18, 1, 32, 33] {
+        assert_eq!(
+            text(&file, &format!("/header[1]/p[{i}]/r[1]")),
+            format!("P{i}")
+        );
+    }
+}

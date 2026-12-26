@@ -11,6 +11,7 @@ struct Inner {
     model: Tree<'static>,
     options: OpenOptions,
     text: OnceLock<Box<str>>,
+    paragraphs: OnceLock<super::story::Index>,
     /// The package whose header tables this one refers to.
     tables: Option<Package>,
 }
@@ -254,6 +255,7 @@ impl Package {
                 model,
                 options,
                 text: OnceLock::new(),
+                paragraphs: OnceLock::new(),
                 tables,
             }),
         }
@@ -338,6 +340,14 @@ impl Package {
             self.fonts(),
             self.colors(),
         )
+    }
+
+    /// Look up a paragraph by zero-based position, indexing repeated lookups
+    /// on long stories. Use [`Story::paragraphs`](crate::text::Story::paragraphs)
+    /// to visit a story only once.
+    #[must_use]
+    pub fn paragraph_at(&self, position: usize) -> Option<crate::text::Paragraph<'_>> {
+        super::story::Index::get(&self.inner.paragraphs, self.body(), position)
     }
 
     /// Borrow the document font resources.

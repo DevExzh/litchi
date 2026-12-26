@@ -1,5 +1,8 @@
 //! Borrowed semantic text-story views.
 
+mod index;
+pub(super) use index::Index;
+
 use crate::types::{
     Alignment, Formatting as RawFormat, Paragraph as RawParagraph, ParagraphFrame, StyleBlock,
     TextDirection, UnderlineStyle,

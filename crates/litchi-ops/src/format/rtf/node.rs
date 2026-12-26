@@ -266,7 +266,7 @@ impl<'f> Node<'f> {
             return None;
         };
         let doc = self.doc.story(section, story)?;
-        Some((doc, doc.0.package.body().paragraphs().nth(index)?))
+        Some((doc, doc.0.package.paragraph_at(index)?))
     }
 
     /// A top-level node (`/header[N]`, `/footnote[N]`) for `item`.

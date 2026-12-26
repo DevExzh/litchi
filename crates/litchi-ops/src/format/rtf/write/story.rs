@@ -101,6 +101,9 @@ pub(super) struct Stories {
     /// The document with the newest header tables, and their number.
     tables: Option<Package>,
     generation: usize,
+    /// One set of resource additions across consecutive new headers and footers.
+    pending: Option<(Box<RunTables>, usize)>,
+    counts: [usize; 4],
     /// Whether the current command changed a document.
     altered: bool,
     operations: usize,
@@ -205,7 +208,13 @@ impl Stories {
             let id = Some(StoryId::Note(index));
             entries.push(Entry::new(kind, usize::MAX, id, Type::Header));
         }
+        let mut counts = [0; 4];
+        for entry in &entries {
+            counts[entry.kind] += 1;
+        }
         Ok(Self {
+            counts,
+            pending: None,
             base: base.clone(),
             places,
             entries,
@@ -265,8 +274,24 @@ impl Stories {
         Ok(())
     }
 
+    /// Only a nested edit needs to see the new tables before publication.
+    fn flush_tables(&mut self) -> Result<()> {
+        if let Some((tables, command)) = self.pending.take()
+            && !tables.is_empty()
+        {
+            self.tables = Some(
+                tables
+                    .extend()
+                    .map_err(|e| Error::from(e).with_item(command))?,
+            );
+            self.generation += 1;
+        }
+        Ok(())
+    }
+
     /// The document of an entry, with the newest header tables.
     fn document(&mut self, index: usize) -> Result<Rtf> {
+        self.flush_tables()?;
         if self.open != Some(index) {
             self.close()?;
             self.open = Some(index);
@@ -326,12 +351,15 @@ impl Stories {
     /// The path of an entry, followed by the steps of `rest` after its first.
     fn path(&self, index: usize, rest: Option<&Path<'_>>) -> Path<'static> {
         let kind = self.entries[index].kind;
-        let earlier = self
-            .entries
-            .iter()
-            .take(index)
-            .filter(|e| e.kind == kind)
-            .count();
+        let earlier = if index + 1 == self.entries.len() {
+            self.counts[kind] - 1
+        } else {
+            self.entries
+                .iter()
+                .take(index)
+                .filter(|e| e.kind == kind)
+                .count()
+        };
         let story = Step::new(NAMES[kind]).with(Predicate::Index(Position::new(earlier)));
         match rest {
             Some(path) => rooted(story, path),
@@ -370,22 +398,6 @@ impl Stories {
     }
 
     pub(super) fn add(
-        &mut self,
-        parent: &PathArg<'_>,
-        node: &NewNode<'_>,
-        limits: &SemanticLimits,
-        replay: bool,
-        command: usize,
-    ) -> Result<Path<'static>> {
-        let tables = (self.tables.clone(), self.generation);
-        let path = self.insert(parent, node, limits, replay, command);
-        if path.is_err() {
-            (self.tables, self.generation) = tables;
-        }
-        path
-    }
-
-    fn insert(
         &mut self,
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
@@ -447,6 +459,7 @@ impl Stories {
         } else {
             self.begin(limits)?;
             self.close()?;
+            self.counts[self.entries[index].kind] -= 1;
             self.removed.extend(self.entries.remove(index).id);
         }
         Ok(())
@@ -534,17 +547,18 @@ impl Stories {
     /// Refuse a second header or footer of one type in a section.
     fn admit(&self, section: usize, native: Type, except: Option<usize>) -> Result<()> {
         let slot = super::super::slot;
-        let mut entries = self.entries.iter().enumerate();
-        let held = entries.position(|(i, e)| {
-            e.kind < 2
-                && e.section == section
-                && slot(e.native) == slot(native)
-                && Some(i) != except
-        });
-        let Some(held) = held else {
+        let start = self.entries.partition_point(|e| e.section < section);
+        let mut entries = self
+            .entries
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take_while(|(_, e)| e.section == section);
+        let held = entries
+            .find(|(i, e)| e.kind < 2 && slot(e.native) == slot(native) && Some(*i) != except);
+        let Some((held, entry)) = held else {
             return Ok(());
         };
-        let entry = &self.entries[held];
         let shared = if entry.native == native {
             ""
         } else {
@@ -605,45 +619,47 @@ impl Stories {
         if replay && rest.is_empty() && field.is_none() {
             // A dump adds every paragraph.
             entry.fresh = Some(Default::default());
+            self.counts[kind] += 1;
             self.entries.insert(at, entry);
             return Ok(self.path(at, None));
         }
-        let newest = self.tables.as_ref();
-        let file = newest.map(|tables| self.base.with_package(tables.clone()));
-        let file = file.as_ref().unwrap_or(&self.base);
-        let mut tables = RunTables::new(&file.0.package);
-        let mut text = text(file, &rest, &mut tables)?;
-        if text.text.is_empty() && field.is_none() && !text.format.is_empty() {
-            return Err(refuse(
-                Code::MissingProperty,
-                "a new header or footer with character formatting needs its text or field",
-            )
-            .with_property_wire("text"));
+        let file = &self.base;
+        let (tables, last) = self.pending.get_or_insert_with(|| {
+            let source = self.tables.as_ref().unwrap_or(&file.0.package);
+            (Box::new(RunTables::new(source)), command)
+        });
+        let before = tables.staged_bytes();
+        entry.fresh = tables.try_stage(|tables| {
+            let mut text = text(file, &rest, tables)?;
+            if text.text.is_empty() && field.is_none() && !text.format.is_empty() {
+                return Err(refuse(
+                    Code::MissingProperty,
+                    "a new header or footer with character formatting needs its text or field",
+                )
+                .with_property_wire("text"));
+            }
+            if let Some(name) = field {
+                let cached = if matches!(name, "page" | "numpages") {
+                    "1"
+                } else {
+                    ""
+                };
+                text.field = Some(InlineObject::field(
+                    story_instruction(name).trim(),
+                    cached.to_owned(),
+                )?);
+            }
+            let content = text.header(&file.0.package)?;
+            let encoded = content.len() + (tables.staged_bytes() - before);
+            let bytes = self.bytes.saturating_add(encoded);
+            bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+            self.bytes = bytes;
+            Ok::<_, Error>(Some((content, text.text.to_owned())))
+        })?;
+        if tables.staged_bytes() > before {
+            *last = command;
         }
-        if let Some(name) = field {
-            let cached = if matches!(name, "page" | "numpages") {
-                "1"
-            } else {
-                ""
-            };
-            text.field = Some(InlineObject::field(
-                story_instruction(name).trim(),
-                cached.to_owned(),
-            )?);
-        }
-        let content = text.header(&file.0.package)?;
-        let encoded = content.len() + tables.staged_bytes();
-        self.bytes = self.bytes.saturating_add(encoded);
-        bound(
-            LimitKind::StagedBytes,
-            self.bytes,
-            limits.max_staged_bytes(),
-        )?;
-        entry.fresh = Some((content, text.text.to_owned()));
-        if tables.staged_bytes() > 0 {
-            self.tables = Some(tables.extend()?);
-            self.generation += 1;
-        }
+        self.counts[kind] += 1;
         self.entries.insert(at, entry);
         Ok(self.path(at, None))
     }
@@ -720,6 +736,7 @@ impl Stories {
 
     pub(super) fn commit(mut self, limits: &SemanticLimits, batch: bool) -> Result<Commit> {
         self.settle(limits)?;
+        self.flush_tables()?;
         let mut updates = Vec::new();
         let mut commands = Vec::new();
         for entry in &self.entries {
