@@ -51,7 +51,7 @@ impl Package {
         let source = source::read(book, &target, request.source.trim(), &request.values)?;
         let anchor = request.anchor(sheet, &source)?;
         let name = parts::name(stage.opc(), request.settings.name.as_deref())?;
-        let grid = grid::Grid::build(&source, request, &keep::Keep::default(), anchor)?;
+        let grid = grid::Grid::new(&source, request, anchor)?;
         occupied::ensure_empty(&target, &source, &grid.areas, &[], None)?;
         let xml = crate::raw::worksheet::edit::rewrite(
             stage.blob(&uri)?,
@@ -62,7 +62,7 @@ impl Package {
                 .collect::<Result<std::collections::BTreeMap<_, _>>>()?,
         )?;
         let (id, cache) = parts::cache(&mut stage, book, source)?;
-        let table = view::xml(grid.view, &name, id, request)?;
+        let table = view::xml(&grid.view, &name, id, request)?;
         stage.replace_blob(&uri, xml)?;
         let index = parts::table(&mut stage, &uri, &cache, table)?;
         Ok((Commit::new(stage.commit()?), index))

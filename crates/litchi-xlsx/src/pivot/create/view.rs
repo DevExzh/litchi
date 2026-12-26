@@ -2,21 +2,17 @@
 use crate::Result;
 use crate::pivot::{
     Create,
-    fields::AxisField,
     styles::TableLayout,
     writer::{TableDefinition, write_pivot_table_with_layout},
 };
 use litchi_sheet::pivot::View;
 
 pub(in crate::pivot) fn xml(
-    mut view: View,
+    view: &View,
     name: &str,
     cache_id: u32,
     request: &Create,
 ) -> Result<String> {
-    if view.data.len() > 1 {
-        view.cols.push(AxisField::DATA_LAYOUT);
-    }
     let s = &request.settings;
     let layout = TableLayout {
         compact: view.fields[0].compact,

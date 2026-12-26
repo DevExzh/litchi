@@ -132,7 +132,7 @@ impl Package {
             parts::link(&mut stage, &pivot.uri, &uri, rt::PIVOT_CACHE_DEFINITION)?;
             drop_cache(&mut stage, &stored.cache)?;
         }
-        let body = view::xml(grid.view, &pivot.name, id, new)?;
+        let body = view::xml(&grid.view, &pivot.name, id, new)?;
         let xml = joined(stage.blob(&pivot.uri)?, &pivot.definition, &body, id)?;
         crate::source_limits::validate_xml_limits(&xml, stage.opc().read_limits())?;
         stage.replace_blob(&pivot.uri, xml)?;

@@ -119,6 +119,12 @@ impl Output {
 }
 
 impl Grid {
+    /// Calculate a new report with the standard initial field order.
+    #[inline(never)]
+    pub fn new(source: &Source, request: &Create, anchor: Address) -> Result<Self> {
+        Self::build(source, request, &Keep::default(), anchor)
+    }
+
     pub fn build(source: &Source, request: &Create, keep: &Keep, anchor: Address) -> Result<Self> {
         let s = &request.settings;
         let layout = s.layout.unwrap_or(Layout::Compact);
@@ -415,6 +421,9 @@ impl Grid {
                     cells.put_styled(y, dx + j * measures + m, (value, view.styles[m]))?;
                 }
             }
+        }
+        if multi {
+            view.cols.push(AxisField::DATA_LAYOUT);
         }
         Ok(Self {
             areas,

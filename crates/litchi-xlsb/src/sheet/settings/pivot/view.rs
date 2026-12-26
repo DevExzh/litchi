@@ -1,5 +1,5 @@
 //! Encode a calculated report as a BIFF12 PivotTable view.
-use super::Result;
+use crate::raw::Result;
 use crate::raw::{Encoder, Kind, Limits, kind::*};
 use litchi_sheet::{
     Rect,
@@ -11,8 +11,9 @@ use litchi_sheet::{
 type Writer = Encoder<Vec<u8>>;
 
 fn add(out: &mut Writer, k: Kind, payload: &[u8]) -> Result<()> {
-    Ok(out.write_record(k, payload)?)
+    out.write_record(k, payload)
 }
+#[inline(never)]
 fn word(out: &mut Vec<u8>, n: u32) {
     out.extend_from_slice(&n.to_le_bytes());
 }
@@ -24,10 +25,10 @@ fn header(out: &mut Writer, k: Kind, n: usize) -> Result<()> {
     add(out, k, &(n as u32).to_le_bytes())
 }
 fn wide(out: &mut Vec<u8>, text: &str) -> Result<()> {
-    Ok(Encoder::new(out, Limits::DEFAULT).write_wide_string(text)?)
+    Encoder::new(out, Limits::DEFAULT).write_wide_string(text)
 }
 fn axis(out: &mut Writer, fields: &[AxisField], items: &[AxisItem], row: bool) -> Result<()> {
-    let (a, b, c, d) = if row {
+    let (field_begin, field_end, item_begin, item_end) = if row {
         (BEGIN_ISXVD_RWS, END_ISXVD_RWS, BEGIN_SXLI_RWS, END_SXLI_RWS)
     } else {
         (
@@ -43,10 +44,10 @@ fn axis(out: &mut Writer, fields: &[AxisField], items: &[AxisItem], row: bool) -
         for f in fields {
             word(&mut payload, f.x);
         }
-        pair(out, a, &payload, b)?;
+        pair(out, field_begin, &payload, field_end)?;
     }
     if !items.is_empty() {
-        header(out, c, items.len())?;
+        header(out, item_begin, items.len())?;
         for it in items {
             payload.clear();
             // BrtBeginSXLI packs the repeated prefix and line type into a word each.
@@ -55,21 +56,17 @@ fn axis(out: &mut Writer, fields: &[AxisField], items: &[AxisItem], row: bool) -
                 ItemType::Grand => 13,
                 ItemType::Blank => 14,
                 ItemType::Data => 0,
-                ItemType::Sum
-                | ItemType::CountA
-                | ItemType::Avg
-                | ItemType::Max
-                | ItemType::Min
-                | ItemType::Product
-                | ItemType::Count
-                | ItemType::StdDev
-                | ItemType::StdDevP
-                | ItemType::Var
-                | ItemType::VarP => {
-                    return Err(crate::package::error::Error::InvalidFormat(
-                        "unexpected custom pivot subtotal",
-                    ));
-                },
+                ItemType::Sum => 2,
+                ItemType::CountA => 3,
+                ItemType::Avg => 4,
+                ItemType::Max => 5,
+                ItemType::Min => 6,
+                ItemType::Product => 7,
+                ItemType::Count => 8,
+                ItemType::StdDev => 9,
+                ItemType::StdDevP => 10,
+                ItemType::Var => 11,
+                ItemType::VarP => 12,
             };
             word(&mut payload, it.r | k << 16);
             // Excel writes a zero-length line with no BrtBeginISXVis
@@ -93,25 +90,23 @@ fn axis(out: &mut Writer, fields: &[AxisField], items: &[AxisItem], row: bool) -
             }
             add(out, END_SXLI, &[])?;
         }
-        add(out, d, &[])?;
+        add(out, item_end, &[])?;
     }
     Ok(())
 }
 pub(super) fn encode(
     name: &str,
     id: u32,
-    mut view: View,
+    view: &View,
     request: &Create,
     area: Rect,
+    limits: Limits,
 ) -> Result<Vec<u8>> {
     let settings = &request.settings;
     let range = super::bounds(area);
-    if view.data.len() > 1 {
-        view.cols.push(AxisField::DATA_LAYOUT);
-    }
     // BrtBeginSXView. Excel uses version 3 with data on columns,
     // a default data position, a single page field per line and indent 1.
-    let mut out = Writer::new(vec![], Limits::DEFAULT);
+    let mut out = Writer::new(vec![], limits);
     let mut payload = vec![
         3, 81, 64, 0, 240, 5, 11, 0, 208, 0, 0, 0, 2, 0, 8, 3, 255, 255, 255, 255, 1, 0, 0, 0, 0,
         0, 0, 0,
@@ -132,7 +127,7 @@ pub(super) fn encode(
     for n in range {
         word(&mut payload, n);
     }
-    let a = view.location;
+    let a = &view.location;
     for n in [
         a.first_header_row + range[0],
         a.first_data_row + range[0],
@@ -144,7 +139,7 @@ pub(super) fn encode(
     }
     pair(&mut out, BEGIN_SX_LOCATION, &payload, END_SX_LOCATION)?;
     header(&mut out, BEGIN_SXVDS, view.fields.len())?;
-    for f in view.fields {
+    for f in &view.fields {
         payload.clear();
         payload.push(
             match f.axis {
@@ -181,7 +176,7 @@ pub(super) fn encode(
     axis(&mut out, &view.cols, &view.col_items, false)?;
     if !view.pages.is_empty() {
         header(&mut out, BEGIN_SXPIS, view.pages.len())?;
-        for f in view.pages {
+        for f in &view.pages {
             payload.clear(); // A report filter initially selects all items.
             for n in [f.fld, 0x10_00fe, 0] {
                 word(&mut payload, n);
@@ -192,7 +187,7 @@ pub(super) fn encode(
         add(&mut out, END_SXPIS, &[])?;
     }
     header(&mut out, BEGIN_SXDIS, view.data.len())?;
-    for f in view.data {
+    for f in &view.data {
         use Subtotal::{
             Average, Count, CountNums, Max, Min, Product, StdDev, StdDevP, Sum, Var, VarP,
         };

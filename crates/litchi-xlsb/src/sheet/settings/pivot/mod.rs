@@ -14,7 +14,7 @@ use litchi_core::edit::RefusalKind;
 use litchi_ooxml_common::excel_key;
 use litchi_sheet::{
     Cell, Rect,
-    pivot::{self, Create, Grid, Source, keep::Keep},
+    pivot::{self, Create, Grid, Source},
 };
 
 impl From<pivot::Error> for Error {
@@ -74,7 +74,7 @@ impl Package {
             .map(|p| excel_key(p.name()))
             .collect();
         let name = pivot::name(&names, request.settings.name.as_deref(), excel_key)?;
-        let grid = Grid::build(&source, request, &Keep::default(), anchor)?;
+        let grid = Grid::new(&source, request, anchor)?;
         let ordinal = book
             .worksheet_for_catalog_position(sheet)
             .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
@@ -82,7 +82,14 @@ impl Package {
         let data = cells(&book, ordinal, &grid.areas, grid.cells)?;
         stage.replace_worksheet(&uri, data)?;
         let (id, cache) = parts::cache(&mut stage, &source)?;
-        let table = view::encode(&name, id, grid.view, request, grid.areas[0])?;
+        let table = view::encode(
+            &name,
+            id,
+            &grid.view,
+            request,
+            grid.areas[0],
+            stage.raw_limits(),
+        )?;
         let index = parts::table(&mut stage, &uri, &cache, table)?;
         Ok((
             Commit::new(stage.commit_with_snapshot_limit(options.max_snapshot_bytes_value())?),
