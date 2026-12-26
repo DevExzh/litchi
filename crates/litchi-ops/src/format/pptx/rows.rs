@@ -809,12 +809,17 @@ impl super::Node<'_> {
         let table = tree.handle.table().ok()?;
         let options = TableOptions::parse(add, Operation::Add, &SemanticLimits::default()).ok()?;
         let cols = options.cols? as usize;
-        if options.widths.is_some_and(|w| {
-            w.len() != cols
-                || w.iter().any(|&v| v <= 0)
-                || w.iter().map(|&n| i128::from(n)).sum::<i128>()
-                    > i128::from(litchi_drawingml::coordinate::MAX_EMU)
-        }) || tree.table_grid().ok()??.iter().any(|&n| n as usize != cols)
+        let rows = options.rows?;
+        let max = i128::from(litchi_drawingml::coordinate::MAX_EMU);
+        if options
+            .row_height
+            .is_some_and(|h| h <= 0 || i128::from(h) * i128::from(rows) > max)
+            || options.widths.is_some_and(|w| {
+                w.len() != cols
+                    || w.iter().any(|&v| v <= 0)
+                    || w.iter().map(|&n| i128::from(n)).sum::<i128>() > max
+            })
+            || tree.table_grid().ok()??.iter().any(|&n| n as usize != cols)
         {
             return None;
         }
