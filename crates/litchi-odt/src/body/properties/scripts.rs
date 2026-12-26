@@ -163,6 +163,22 @@ impl<'a> TextProperties<'a> {
         [0, 2].map(|i| self.raw(i).or_else(|| self.raw(i + 1).map(unquote)))
     }
 
+    /// Explicit Western, Asian and complex-script values for default style replay.
+    #[doc(hidden)]
+    pub fn default_slots(&self, group: usize) -> [&str; 3] {
+        let (western, asian, complex) = match group {
+            0 => (4, 10, 6),
+            1 => (0, 8, 4),
+            _ => (1, 9, 5),
+        };
+        [
+            self.fields[western].as_deref(),
+            self.raw(asian),
+            self.raw(complex),
+        ]
+        .map(Option::unwrap_or_default)
+    }
+
     /// Western, Asian or complex script language, in that order.
     #[must_use]
     pub fn language(&self, index: usize) -> Option<String> {

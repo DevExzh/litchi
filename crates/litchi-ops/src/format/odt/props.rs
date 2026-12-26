@@ -319,6 +319,7 @@ impl<'a> Props<'a> {
                 } else if index >= super::document::DEFAULT_START {
                     odt.default_values()
                         .ok()??
+                        .visible
                         .get(index - super::document::DEFAULT_START)?
                         .clone()
                 } else {

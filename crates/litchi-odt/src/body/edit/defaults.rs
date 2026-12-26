@@ -20,6 +20,7 @@ impl BodyEdits {
         update.paragraph.validate()?;
         let mut paragraph = update.paragraph.attributes();
         let mut text_attrs = update.text.attributes();
+        text_attrs.extend_from_slice(&update.slots);
         let mut declarations = String::new();
         if !self.styles.shared
             && let Some(scripts) = &update.text.scripts

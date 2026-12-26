@@ -135,7 +135,29 @@ fn value(d: &Defaults<'_>, i: usize) -> Option<Value<'static>> {
     }
 }
 
-pub(in crate::format::odt) type Values = [Option<Value<'static>>; FIELDS.len()];
+const SCRIPT_KEYS: [usize; 3] = [3, 5, 6];
+pub(in crate::format::odt) struct Values {
+    pub(in crate::format::odt) visible: [Option<Value<'static>>; FIELDS.len()],
+    // Preserve the individual declarations that a scalar would overwrite.
+    omitted: bool,
+    scripts: Vec<(usize, Vec<String>)>,
+}
+
+impl super::Node<'_> {
+    pub(crate) fn dump_default_scripts(&self, props: &mut crate::Props<'static>) -> Result<bool> {
+        let Some(d) = self.odt.default_values()? else {
+            return Ok(false);
+        };
+        for (i, slots) in &d.scripts {
+            let key = PROPS[*i].name;
+            props.retain(&mut |name, _| name != key);
+            if !slots.is_empty() {
+                props.push(crate::Key::wire(key), slots.clone());
+            }
+        }
+        Ok(d.omitted)
+    }
+}
 
 impl Odt {
     fn defaults(&self) -> Result<Option<Defaults<'_>>> {
@@ -155,8 +177,43 @@ impl Odt {
             .0
             .defaults
             .get_or_init(|| {
-                let values = std::array::from_fn(|i| defaults.as_ref().and_then(|d| value(d, i)));
-                values.iter().any(Option::is_some).then(|| Box::new(values))
+                let d = defaults?;
+                let visible = std::array::from_fn(|i| value(&d, i));
+                let mut scripts = Vec::new();
+                let mut omitted = false;
+                for (group, key) in SCRIPT_KEYS.into_iter().enumerate() {
+                    let mut slots = d.text.default_slots(group);
+                    if slots == [""; 3] {
+                        continue;
+                    }
+                    for v in &mut slots {
+                        if !DefaultsUpdate::valid_slot(group, v) {
+                            omitted = true;
+                            *v = "";
+                        }
+                    }
+                    if visible[key].is_some()
+                        && slots == [slots[0]; 3]
+                        && (group == 0 || matches!(slots[0], "bold" | "italic" | "normal"))
+                    {
+                        continue;
+                    }
+                    scripts.push((
+                        key,
+                        if slots != [""; 3] {
+                            slots.iter().map(|s| s.to_string()).collect()
+                        } else {
+                            Vec::new()
+                        },
+                    ));
+                }
+                (!scripts.is_empty() || visible.iter().any(Option::is_some)).then(|| {
+                    Box::new(Values {
+                        visible,
+                        scripts,
+                        omitted,
+                    })
+                })
             })
             .as_deref())
     }
@@ -211,9 +268,16 @@ fn spacing(s: &str) -> Result<LineHeight> {
 pub(super) struct Assignments<'a> {
     names: [Option<&'a str>; FIELDS.len()],
     change: DefaultsUpdate,
+    replay: bool,
 }
 
 impl<'a> Assignments<'a> {
+    pub(super) fn new(replay: bool) -> Self {
+        Self {
+            replay,
+            ..Default::default()
+        }
+    }
     pub(super) fn accept(&mut self, name: &'a str, v: &PropValue<'_>) -> Result<bool> {
         let Some(i) = PROPS.iter().position(|p| p.name.eq_ignore_ascii_case(name)) else {
             return Ok(false);
@@ -229,6 +293,16 @@ impl<'a> Assignments<'a> {
             return Err(refusal(Code::InvalidArgument, "repeated document default"));
         }
         let key = PROPS[i].name;
+        if self.replay
+            && let PropValue::List(slots) = v
+            && let Some(group) = SCRIPT_KEYS.iter().position(|k| *k == i)
+        {
+            return self
+                .change
+                .replay_slots(group, slots)
+                .then_some(())
+                .ok_or_else(|| wrong(key));
+        }
         let c = coerce(v, PROPS[i].ty, key)?.ok_or_else(unsupported)?;
         let d = &mut self.change;
         match (i, c) {
@@ -288,7 +362,8 @@ impl<'a> Assignments<'a> {
         let unavailable = || unsupported().with_property_wire((*first).to_owned());
         let held = file.defaults()?.ok_or_else(unavailable)?;
         let d = &mut self.change;
-        if let Some(font) = &d.text.font
+        if !self.replay
+            && let Some(font) = &d.text.font
             && held.text.font() != Some(font)
         {
             for slot in &mut d.text.scripts.get_or_insert_default().fonts {
@@ -365,13 +440,14 @@ impl<'a> Assignments<'a> {
         {
             d.tab_stop = None;
         }
-        if d.tab_stop.is_none()
+        if !d.has_slots()
+            && d.tab_stop.is_none()
             && d.hyphenate.is_none()
             && d.strict.is_none()
             && d.hanging.is_none()
             && d.rtl.is_none()
             && d.text.is_empty()
-            && p.is_empty()
+            && d.paragraph.is_empty()
         {
             return Ok(());
         }

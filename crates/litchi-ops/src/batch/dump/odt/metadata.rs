@@ -90,7 +90,13 @@ pub(in crate::batch::dump) fn document_properties(
                 };
                 props.retain(&mut |k, _| k != skip);
             }
-            if props.is_empty() {
+            if odt.dump_default_scripts(&mut props)? {
+                warn(
+                    out,
+                    "dump skipped unsupported ODT script size, weight or posture declarations",
+                    Some("docDefaults"),
+                );
+            } else if props.is_empty() {
                 warning = Some("dump skipped unreadable ODT document properties");
             }
             if matches!(props.get(crate::keys::KEYWORDS), Some(PropValue::List(words)) if words.iter().any(String::is_empty))

@@ -227,6 +227,7 @@ pub struct Defaults<'a> {
 #[derive(Default, Debug)]
 #[non_exhaustive]
 pub struct DefaultsUpdate {
+    pub(crate) slots: Vec<(Ns, &'static str, String)>,
     /// Distance between default tab stops.
     pub tab_stop: Option<litchi_odf_common::value::Length>,
     /// Automatic word hyphenation.
@@ -241,6 +242,68 @@ pub struct DefaultsUpdate {
     pub paragraph: crate::body::ParagraphPropertyUpdate,
     /// Horizontal writing direction.
     pub rtl: Option<bool>,
+}
+
+// An empty position means the source has no declaration for this script.
+static SLOTS: [[&str; 3]; 3] = [
+    ["font-size", "font-size-asian", "font-size-complex"],
+    ["font-weight", "font-weight-asian", "font-weight-complex"],
+    ["font-style", "font-style-asian", "font-style-complex"],
+];
+
+impl DefaultsUpdate {
+    /// Check one script slot without accepting arbitrary XML values.
+    #[doc(hidden)]
+    pub fn valid_slot(group: usize, s: &str) -> bool {
+        if s.is_empty() {
+            return true;
+        }
+        if s.len() > 64 {
+            return false;
+        }
+        match group {
+            0 => {
+                use litchi_odf_common::value::LengthOrPercent;
+                match s.parse() {
+                    Ok(LengthOrPercent::Length(v)) => v.value() > 0.,
+                    Ok(LengthOrPercent::Percent(v)) => v.value() > 0.,
+                    _ => false,
+                }
+            },
+            1 => {
+                matches!(s, "bold" | "normal") || matches!(s.as_bytes(), [b'1'..=b'9', b'0', b'0'])
+            },
+            2 => matches!(s, "italic" | "normal" | "oblique"),
+            _ => false,
+        }
+    }
+
+    /// Stage one independently declared group from a v2 dump.
+    #[doc(hidden)]
+    pub fn replay_slots(&mut self, group: usize, slots: &[String]) -> bool {
+        let Some(keys) = SLOTS.get(group) else {
+            return false;
+        };
+        if slots.len() != 3
+            || slots.iter().all(String::is_empty)
+            || !slots.iter().all(|s| Self::valid_slot(group, s))
+        {
+            return false;
+        }
+        for (i, v) in slots.iter().enumerate() {
+            if !v.is_empty() {
+                self.slots
+                    .push((if i == 0 { Ns::Fo } else { Ns::Style }, keys[i], v.clone()));
+            }
+        }
+        true
+    }
+
+    /// Whether the update includes script declarations from a v2 dump.
+    #[doc(hidden)]
+    pub fn has_slots(&self) -> bool {
+        !self.slots.is_empty()
+    }
 }
 
 impl crate::Package {

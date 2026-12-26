@@ -377,3 +377,59 @@ fn font_catalog_inherits_scoped_names_for_read_reuse_and_replay() {
     assert!(styles.contains(r#"style:font-name-asian="Asian""#));
     assert!(styles.contains(r#"style:font-name-complex="CT""#));
 }
+
+#[test]
+fn replay_preserves_partial_and_distinct_script_defaults() {
+    let sets = [
+        r#"fo:font-family="Courier" fo:font-size="16pt" style:font-size-asian="10.5pt" style:font-size-complex="11pt""#,
+        r#"fo:font-weight="bold" style:font-weight-asian="normal" style:font-weight-complex="normal" fo:font-style="italic" style:font-style-asian="normal" style:font-style-complex="normal""#,
+        r#"fo:font-size="12pt" fo:font-style="normal" fo:font-weight="normal""#,
+        r#"style:font-size-asian="14pt" style:font-weight-complex="bold" style:font-style-asian="italic""#,
+    ];
+    for attrs in sets {
+        let file = packaged_styles("", attrs);
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let styles = styles_xml(replay.file());
+        let text = styles
+            .split("<style:text-properties ")
+            .nth(1)
+            .unwrap()
+            .split("/>")
+            .next()
+            .unwrap();
+        let mut actual: Vec<_> = text.split_whitespace().collect();
+        let mut expected: Vec<_> = attrs.split_whitespace().collect();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn unsupported_script_values_warn_without_blocking_replay() {
+    let file = packaged_styles(
+        "",
+        r#"fo:font-weight="bold" style:font-weight-asian="unknown" fo:font-style="italic""#,
+    );
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("docDefaults"))
+    );
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        property(replay.file(), "docDefaults.italic").as_deref(),
+        Some("true")
+    );
+    let xml = styles_xml(replay.file());
+    assert!(xml.contains(r#"fo:font-weight="bold""#));
+    assert!(!xml.contains("font-weight-asian"));
+}
