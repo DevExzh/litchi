@@ -35,7 +35,9 @@ pub struct InlinePlaces {
     head: usize,
     /// Where the switch for footnotes goes, if the document has none.
     pub(super) switch: Option<usize>,
-    /// Where the text of every run starts, located when it is needed.
+    /// Groups written by previous insertions at a run boundary.
+    peers: Vec<Range<usize>>,
+    /// Source boundaries following each run, located only when needed.
     runs: Option<Vec<((usize, usize), InlinePlace)>>,
 }
 
@@ -113,7 +115,37 @@ impl InlinePlaces {
             .filter(|g| matches!(g.word.as_slice(), b"annotation" | b"atn"))
             .map(|g| g.range.end)
             .collect();
+        let peers = source
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(i, g)| {
+                let raw = source.bytes().get(g.range.clone())?;
+                let child = match g.word.as_slice() {
+                    b"page" | b"column" if matches!(raw, br"{\page}" | br"{\column}") => {
+                        return Some(g.range.clone());
+                    },
+                    b"cs"
+                        if source
+                            .bytes()
+                            .get(g.word_span.end..)?
+                            .starts_with(br"\super\chftn{\footnote") =>
+                    {
+                        i + 1
+                    },
+                    b"uc" if raw.starts_with(br"{\uc1{\*\atnid ") => i + 3,
+                    _ => return None,
+                };
+                // Never skip an enclosing group with another destination after
+                // the reference. Only complete peer groups belong to this anchor.
+                let last = source.groups.get(child)?;
+                (last.close + 1 == g.close
+                    && matches!(last.word.as_slice(), b"footnote" | b"annotation"))
+                .then_some(g.range.clone())
+            })
+            .collect();
         Ok(Self {
+            peers,
             package: package.clone(),
             paragraphs,
             ends: [
@@ -142,49 +174,51 @@ impl InlinePlaces {
         same.then_some(grown)
     }
 
-    /// The place before a run of a paragraph. The number of its runs gives
-    /// the end of the paragraph.
+    /// Place an object after the given number of runs. A field or bookmark
+    /// between runs belongs to neither run, even at an identical text offset.
     pub fn run(&mut self, paragraph: usize, run: usize) -> Option<InlinePlace> {
+        if run == 0 {
+            return self.leading(paragraph, 0);
+        }
         if self.runs.is_none() {
-            let mut sources = mapped_run_sources(&self.package, true).ok()?;
-            // The run editor returns transport bytes. Inline places, like
-            // lexer spans, are in the Latin-1 view until the final splice.
+            let sources = mapped_run_sources(&self.package, true).ok()?;
             let bytes = self.package.source_bytes()?;
-            if !bytes.is_ascii() {
-                let mut previous = 0;
-                let mut extra = 0;
-                for run in &mut sources {
-                    let start = run.source.start;
-                    extra += bytes
-                        .get(previous..start)?
-                        .iter()
-                        .filter(|b| !b.is_ascii())
-                        .count();
-                    previous = start;
-                    run.source.start += extra;
-                }
-            }
+            let ascii = bytes.is_ascii();
+            let (mut previous, mut extra) = (0, 0);
             let mut places = Vec::with_capacity(sources.len());
             let mut sources = sources.iter();
             for (i, p) in self.package.body().paragraphs().enumerate() {
                 let mut position = p.text_range().start;
-                let mut count = 0;
                 for (j, r) in p.runs().enumerate() {
                     let source = sources.next()?;
                     if (source.paragraph, source.run) != (i, j) {
                         return None;
                     }
-                    places.push((
-                        (i, j),
-                        InlinePlace {
-                            at: source.source.start,
-                            position,
-                        },
-                    ));
                     position += r.text().len();
-                    count += 1;
+                    if source.detached_result {
+                        continue;
+                    }
+                    let end = source.source.end;
+                    // Run spans count transport bytes. The inline map counts
+                    // UTF-8 offsets in the Latin-1 view of the same source.
+                    if !ascii {
+                        extra += bytes
+                            .get(previous..end)?
+                            .iter()
+                            .filter(|b| !b.is_ascii())
+                            .count();
+                        previous = end;
+                    }
+                    let closed = bytes.get(end..)?.iter().take_while(|&&b| b == b'}').count();
+                    let limit = self.paragraphs.get(i)?.end;
+                    let mut at = (end + extra + closed).min(limit);
+                    while let Ok(n) = self.peers.binary_search_by_key(&at, |g| g.start) {
+                        at = self.peers.get(n)?.end;
+                    }
+                    if at <= limit && end + extra <= limit {
+                        places.push(((i, j + 1), InlinePlace { at, position }));
+                    }
                 }
-                places.push(((i, count), self.end(i)?));
             }
             self.runs = Some(places);
         }
