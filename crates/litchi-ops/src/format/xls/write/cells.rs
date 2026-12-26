@@ -63,12 +63,54 @@ pub(super) fn set_cells_with_limits(
             };
             group.push(key.reborrow(), value.reborrow());
         }
+        let label = if rest.iter().all(|(k, _)| is_format_field(k.as_str())) {
+            super::super::feature_write::visible_label(
+                file,
+                cell.sheet,
+                cell.reference,
+                &mut links,
+            )?
+        } else {
+            None
+        };
         let prior = if rest.is_empty() {
             None
         } else {
             Some(set_cells_with_limits(file, target, &rest, limits)?)
         };
-        return file.apply_cell_link(cell.sheet, cell.reference, &links, prior, limits);
+        let commit = file.apply_cell_link(cell.sheet, cell.reference, &links, prior, limits)?;
+        let Some(text) = label else { return Ok(commit) };
+        let budget = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(commit.snapshot_bytes),
+        );
+        let mut edit = commit
+            .after
+            .editable_package_with_snapshot_limit(budget.max_snapshot_bytes())?
+            .edit()
+            .map_err(native_edit_error)?;
+        let value = NativeValue::Text(text);
+        if edit
+            .source_cell(cell.sheet, cell.reference)
+            .map_err(native_edit_error)?
+            .is_some()
+        {
+            edit.set_value(cell.sheet, cell.reference, value)
+        } else {
+            edit.insert_cell(cell.sheet, cell.reference, value)
+        }
+        .map_err(native_edit_error)?;
+        let mut result = finish_commit(
+            &commit.after,
+            edit.commit().map_err(native_edit_error)?,
+            1,
+            &budget,
+        )?;
+        result.patch = super::StepPatch::Sequence(Box::new((commit.patch, result.patch)));
+        result.before = commit.before;
+        result.snapshot_bytes += commit.snapshot_bytes;
+        return Ok(result);
     }
     let range_path = target
         .path()

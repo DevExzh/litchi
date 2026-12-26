@@ -167,6 +167,16 @@ pub(crate) fn add_cell(
     if let Some((key, value)) = fill {
         format.push(key.reborrow(), value.reborrow());
     }
+    // Excel renders the cell value, even when the HLink has a display
+    // string. An explicit payload wins, as it does in SpreadsheetML.
+    if payload.is_empty()
+        && let Some(label) = links
+            .get(crate::Key::wire("display"))
+            .and_then(|v| v.as_text())
+            .filter(|s| !s.is_empty())
+    {
+        payload.push(crate::Key::wire("value"), label.to_owned());
+    }
     if payload.is_empty()
         && format.is_empty()
         && merges.is_none()

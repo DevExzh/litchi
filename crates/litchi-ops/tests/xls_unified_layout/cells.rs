@@ -183,3 +183,27 @@ fn file_targets_name_the_link_and_malformed_targets_stay_invalid() {
         assert_eq!(err.property_wire(), Some("UrL"));
     }
 }
+
+#[test]
+fn link_display_is_visible_and_round_trips() {
+    let book = open_owner(&fixture(), true);
+    let linked = NewNode::wire("cell")
+        .prop(Key::wire("ref"), "C2")
+        .prop(Key::wire("link"), "https://example.org/home")
+        .prop(Key::wire("display"), "Visit");
+    for (node, visible) in [
+        (linked.clone(), "Visit"),
+        (linked.prop(Key::wire("value"), "001"), "001"),
+    ] {
+        let file = book.add("/Data", node).unwrap().file;
+        let at = "/Data/C2";
+        let display = property(&file, at, "display").unwrap();
+        assert_eq!(display, visible);
+        let same = file
+            .set(at, props! {Key::wire("display")=>display})
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+        let changed = file.set(at, props! {Key::wire("display")=>"Next"}).unwrap();
+        assert_eq!(property(&changed, at, "display").as_deref(), Some("Next"));
+    }
+}

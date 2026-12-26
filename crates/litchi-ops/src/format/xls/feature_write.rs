@@ -196,6 +196,7 @@ macro_rules! publish {
 }
 
 mod cell_link;
+pub(super) use cell_link::visible_label;
 mod dropdown;
 pub(super) mod filter;
 #[path = "name_write.rs"]

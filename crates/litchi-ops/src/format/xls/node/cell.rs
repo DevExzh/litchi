@@ -86,7 +86,7 @@ impl<'a> CellProps<'a> {
         Format::new(CELL_PROPS, Source::Xls(Props::Cell(self)))
     }
 
-    pub(super) fn get(&self, key: CellKey) -> Option<Value<'a>> {
+    pub(in crate::format::xls) fn get(&self, key: CellKey) -> Option<Value<'a>> {
         if self.dumping
             && matches!(
                 key,

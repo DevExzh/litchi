@@ -99,3 +99,78 @@ impl Xls {
         self.publish_features(edit.commit().map_err(native)?, limits)
     }
 }
+
+/// Compare both representations before staging any other changes. Writing
+/// back the formatted cell value must not replace an independent HLink label.
+pub(in crate::format::xls) fn visible_label(
+    file: &Xls,
+    sheet: usize,
+    at: Reference,
+    props: &mut Props<'_>,
+) -> Result<Option<String>> {
+    let (key, value) = {
+        let mut fields = props
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("display"));
+        let Some((key, value)) = fields.next() else {
+            return Ok(None);
+        };
+        if fields.next().is_some() {
+            return Err(error(Code::InvalidArgument, "duplicate hyperlink display")
+                .with_property_wire(key.as_str()));
+        }
+        (key, value)
+    };
+    let Some(text) = value.as_text().filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    super::super::write::validate_cell_text(text)?;
+    let Some(handle) = super::super::owner::SheetHandle::at(file, sheet)? else {
+        return Ok(None);
+    };
+    let ws = handle.eager_worksheet()?;
+    if let Some(cell) = ws.get_cell(at.row().into(), at.column().into()) {
+        let node = super::Node::eager_cell(
+            file,
+            sheet,
+            litchi_xls::worksheet::StoredCellView::Cell(cell),
+        );
+        let original = node.dump_cell()?;
+        let visible = original.get(CellKey::Display);
+        if visible
+            .as_ref()
+            .is_some_and(|value| value.to_string() == text)
+        {
+            let link = original.get(CellKey::Link);
+            if !props.iter().any(|(k, v)| {
+                LINK_TABLE.lookup(k.as_str()).is_some_and(|(i, _)| i == 0)
+                    && link
+                        .as_ref()
+                        .is_none_or(|old| v.as_text() != Some(old.to_string().as_str()))
+            }) {
+                *props = std::mem::take(props)
+                    .into_iter()
+                    .filter(|(k, _)| !k.eq_ignore_ascii_case("display"))
+                    .collect();
+            }
+            return Ok(None);
+        }
+        if visible.is_some_and(|v| !v.to_string().is_empty())
+            && ws.hyperlinks().iter().any(|h| {
+                h.range().first_row() == at.row()
+                    && h.range().first_column() == at.column()
+                    && h.display_name() == Some(text)
+            })
+        {
+            return Ok(None);
+        }
+        if litchi_core::sheet::Cell::is_formula(cell) {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "display cannot replace a formula",
+            )
+            .with_property_wire(key.as_str()));
+        }
+    }
+    Ok(Some(text.to_owned()))
+}
