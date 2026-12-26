@@ -81,6 +81,7 @@ impl<'a> GraphicProperties<'a> {
         });
         match explicit {
             Some(current) => equal(key, &current, value),
+            None if key == Attr::FillHatchSolid => value == "false",
             None => key == Attr::Fill && value == "solid" && self.get(Attr::FillColor).is_some(),
         }
     }

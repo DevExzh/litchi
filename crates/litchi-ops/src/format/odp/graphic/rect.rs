@@ -92,8 +92,15 @@ pub(in crate::format::odp) fn read(
         let pct = if let Some(s) = raw.strip_suffix('%') {
             s.parse::<f64>().ok()?
         } else {
-            100. * Length::parse(&raw).ok()?.emu() as f64
-                / Length::parse(extent?).ok()?.emu() as f64
+            // Impress rounds shape and image extents independently
+            // to hundredths of a millimetre.
+            let size = Length::parse(&raw).ok()?.emu() as f64;
+            let shape = Length::parse(extent?).ok()?.emu() as f64;
+            let percent = (100. * size / shape).round();
+            if (shape * percent / 100. - size).abs() > 360. {
+                return None;
+            }
+            percent
         };
         if !(1.0..=100.).contains(&pct) || (pct - pct.round()).abs() > 0.00001 {
             return None;

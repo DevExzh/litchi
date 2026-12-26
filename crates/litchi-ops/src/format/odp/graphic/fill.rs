@@ -160,6 +160,7 @@ pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
             "ODP gradients need two opaque endpoint colors",
         )
     };
+    let text = text.strip_prefix("gradient:").unwrap_or(text);
     let (input, default) = if let Some(s) = text.strip_prefix("radial:") {
         (s, Geometry::Radial)
     } else if let Some(s) = text.strip_prefix("path:") {
@@ -233,7 +234,13 @@ pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
             },
         };
         let n = if k == 0 {
-            angle(v).map_err(|e| if color(v).is_ok() { unsupported() } else { e })?
+            angle(v).map_err(|e| {
+                if v.len() >= 6 && color(v).is_ok() {
+                    unsupported()
+                } else {
+                    e
+                }
+            })?
         } else {
             v.trim_end_matches('%')
                 .parse::<u16>()
