@@ -9,7 +9,7 @@ use super::super::{
     invalid_story_reference, io,
 };
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     /// Write a control word
     ///
     /// # Errors
