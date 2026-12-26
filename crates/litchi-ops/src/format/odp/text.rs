@@ -133,13 +133,20 @@ pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
         } else {
             Length::parse(raw?).ok()?.points()
         }),
-        // PowerPoint imports the ODF switch as a twelve-point threshold.
-        Attr::Kerning if key == "kern" => matches!(raw?, "true" | "1").then_some(Value::Int(1200)),
-        Attr::Kerning => Some(Value::Bool(match raw? {
-            "true" | "1" => true,
-            "false" | "0" => false,
-            _ => return None,
-        })),
+        // PowerPoint reads the switch as zero or twelve points. PPTX
+        // reports its kerning threshold in hundredths of a point.
+        Attr::Kerning => {
+            let on = match raw? {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return None,
+            };
+            Some(if key == "kern" {
+                Value::Int(if on { 1200 } else { 0 })
+            } else {
+                Value::Bool(on)
+            })
+        },
         Attr::Asian | Attr::Complex => {
             let face = if attr == Attr::Asian {
                 Attr::AsianName
@@ -210,7 +217,8 @@ pub(super) fn stage(
             put(attr, &raw);
         },
         (Attr::Kerning, Scalar::Int(1200)) => put(attr, "true"),
-        (Attr::Kerning, Scalar::Int(0..=400_000)) => {
+        (Attr::Kerning, Scalar::Int(0)) => put(attr, "false"),
+        (Attr::Kerning, Scalar::Int(1..=400_000)) => {
             return Err(Error::new(
                 Code::UnsupportedProperty,
                 "ODP cannot store this kerning threshold",

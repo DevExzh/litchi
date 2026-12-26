@@ -250,3 +250,22 @@ fn powerpoint_underline_type_must_agree_with_the_style() {
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), repaired.to_bytes().unwrap());
 }
+
+#[test]
+fn kerning_switch_round_trips_powerpoint_thresholds() {
+    let file = super::styled_run(r#"style:letter-kerning="false""#);
+    assert_eq!(prop(&file, FIRST, "kern").as_deref(), Some("0"));
+    let same = file.set(FIRST, props! {Key::wire("kern")=>0}).unwrap();
+    assert_eq!(file.to_bytes().unwrap(), same.to_bytes().unwrap());
+    let changed = file
+        .edit(|tx| {
+            tx.set(FIRST, props! {Key::wire("kern")=>1200})?;
+            tx.set(FIRST, props! {Key::wire("kern")=>0})?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        prop(changed.file(), FIRST, "kerning").as_deref(),
+        Some("false")
+    );
+}
