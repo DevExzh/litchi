@@ -257,10 +257,15 @@ impl Xlsx {
                 &source,
                 limits.max_snapshot_bytes(),
             ))?;
-            let written = edit
-                .set_equation(sheet, feature.index as usize, self::source(content))
-                .map_err(|failure| leaf(failure, content_key(content)))?;
-            if let Some(written) = &written {
+            // Converting the reported LaTeX back to OMML can introduce
+            // explicit run formatting that the original equation omitted.
+            let unchanged = content.0 == EquationKey::Latex
+                && matches!(&feature.data, Data::Equation(eq) if eq.latex().is_ok_and(|v| v == content.1));
+            if !unchanged
+                && let Some(written) = edit
+                    .set_equation(sheet, feature.index as usize, self::source(content))
+                    .map_err(|failure| leaf(failure, content_key(content)))?
+            {
                 refuse_losses(&written.losses)?;
             }
             let commit = edit.commit()?;
