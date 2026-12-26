@@ -688,6 +688,7 @@ mod duplicate;
 pub(crate) mod effective;
 mod elements;
 mod fonts;
+mod grids;
 mod insert;
 mod layout;
 mod notes;
@@ -705,6 +706,7 @@ pub use drawing::{
 };
 pub use elements::Preferences;
 pub(crate) mod records;
+pub(crate) use grids::holds_grid;
 
 // Snapshots memoize their artifact digest through interior mutability
 // (`OnceLock`). Keep every shareable slide-order value `Send + Sync`; this
@@ -729,6 +731,8 @@ pub struct Snapshot {
     #[cfg(feature = "vba-inspection")]
     vba_project_limits: crate::VbaProjectLimits,
     chain_repaired: bool,
+    /// Whether a slide holds a grid spacing atom.
+    has_slide_grid: bool,
     has_review_history: bool,
     has_signature: bool,
 }
@@ -878,6 +882,16 @@ impl Snapshot {
             },
             Err(error) => return Err(error.into()),
         };
+        let has_slide_grid = document.slides().iter().any(|slide| {
+            let offset = presentation
+                .inner
+                .persist_mapping
+                .get_offset(slide.persist_id())
+                .and_then(|offset| usize::try_from(offset).ok());
+            offset
+                .and_then(|offset| document_stream.get(offset..))
+                .is_some_and(holds_grid)
+        });
         let chain_repaired = presentation
             .tolerance_report()
             .defects()
@@ -894,6 +908,7 @@ impl Snapshot {
             #[cfg(feature = "vba-inspection")]
             vba_project_limits: options.vba_project_limits_value(),
             chain_repaired,
+            has_slide_grid,
             has_review_history,
             has_signature,
         })
@@ -947,6 +962,7 @@ impl Snapshot {
             #[cfg(feature = "vba-inspection")]
             vba_project_limits: self.vba_project_limits,
             chain_repaired: self.chain_repaired,
+            has_slide_grid: self.has_slide_grid,
             has_review_history: self.has_review_history,
             has_signature: self.has_signature,
         })
@@ -989,6 +1005,7 @@ impl Snapshot {
             #[cfg(feature = "vba-inspection")]
             vba_project_limits: self.vba_project_limits,
             chain_repaired: self.chain_repaired,
+            has_slide_grid: self.has_slide_grid,
             has_review_history: self.has_review_history,
             has_signature: self.has_signature,
         })
@@ -1073,6 +1090,7 @@ impl Snapshot {
                 #[cfg(feature = "vba-inspection")]
                 vba_project_limits: self.vba_project_limits,
                 chain_repaired: self.chain_repaired,
+                has_slide_grid: self.has_slide_grid,
                 has_review_history: self.has_review_history,
                 has_signature: self.has_signature,
             },
@@ -8384,6 +8402,7 @@ mod tests {
         assert_eq!(admitted.document, reparsed.document);
         assert_eq!(admitted.document_persist_id, reparsed.document_persist_id);
         assert_eq!(admitted.chain_repaired, reparsed.chain_repaired);
+        assert_eq!(admitted.has_slide_grid, reparsed.has_slide_grid);
         assert_eq!(admitted.has_review_history, reparsed.has_review_history);
         assert_eq!(admitted.has_signature, reparsed.has_signature);
         assert!(Arc::ptr_eq(admitted.artifact.shared(), &artifact));

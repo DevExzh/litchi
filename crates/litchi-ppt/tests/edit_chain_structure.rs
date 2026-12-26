@@ -2,6 +2,7 @@
 //! refuses a file whose persist directories name the offset of one object more
 //! than once, and one with a slide that holds a grid spacing atom.
 
+use litchi_core::patch::{BlobLimits, PatchLimits};
 use litchi_ppt::Package;
 use litchi_ppt::package::edit::{Position, Target};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,8 +100,33 @@ fn fixtures() -> Vec<(String, Vec<u8>)> {
     found
 }
 
+/// How many slides of a presentation hold a grid spacing atom, which has
+/// eight zero bytes when Litchi wrote it.
+fn grids(bytes: &[u8]) -> usize {
+    const GRID: [u8; 16] = [0, 0, 13, 4, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    chain(bytes)
+        .live
+        .keys()
+        .map(|&id| live_record(bytes, id))
+        .filter(|record| record[2..4] == 1006_u16.to_le_bytes())
+        .filter(|record| record.windows(16).any(|window| window == GRID))
+        .count()
+}
+
+/// The faults that `validate` reports for `PowerPoint`.
+fn faults(bytes: &[u8]) -> Vec<String> {
+    let source = std::sync::Arc::new(litchi_core::OwnedSource::new(bytes.to_vec()));
+    litchi_ppt::validation::validate_source(source, litchi_ppt::validation::Limits::default())
+        .unwrap()
+        .issues()
+        .iter()
+        .map(|issue| issue.code().to_string())
+        .filter(|code| code.ends_with("listed_twice") || code.ends_with("grid_spacing"))
+        .collect()
+}
+
 /// One edit of each kind that rewrites or adds persist objects.
-fn edited(bytes: &[u8], kind: usize) -> Option<Vec<u8>> {
+fn commit(bytes: &[u8], kind: usize) -> Option<litchi_ppt::package::edit::Commit> {
     let package = Package::from_bytes(bytes).ok()?;
     let mut edit = package.edit().ok()?;
     match kind {
@@ -112,15 +138,20 @@ fn edited(bytes: &[u8], kind: usize) -> Option<Vec<u8>> {
             .duplicate_slide(Position::new(0), Position::new(1))
             .ok()?,
         3 => edit.set_slide_hidden(Position::new(0), true).ok()?,
+        4 => edit.move_slide(Position::new(0), Position::new(1)).ok()?,
         _ => edit.remove_slide(Position::new(0)).ok()?,
     }
     let commit = edit.commit().ok()?;
-    (!commit.patch().is_noop()).then(|| commit.package().to_bytes().unwrap())
+    (!commit.patch().is_noop()).then_some(commit)
+}
+
+fn edited(bytes: &[u8], kind: usize) -> Option<Vec<u8>> {
+    commit(bytes, kind).map(|commit| commit.package().to_bytes().unwrap())
 }
 
 #[test]
 fn every_edit_names_each_object_offset_once() {
-    let mut edits = [0; 5];
+    let mut edits = [0; 6];
     for (name, source) in fixtures() {
         let mut current = source;
         for (kind, count) in edits.iter_mut().enumerate() {
@@ -144,6 +175,13 @@ fn a_file_with_repeated_offsets_is_read_as_before_and_repaired_by_an_edit() {
     let source = std::fs::read(path).unwrap();
     let before = chain(&source);
     assert!(before.repeated_offsets > 0 && before.edits > 1);
+    assert_eq!(
+        faults(&source),
+        [
+            "ppt.record.slide_grid_spacing",
+            "ppt.record.object_listed_twice"
+        ]
+    );
     let after = chain(&edited(&source, 3).expect("the fixture can be edited"));
     assert_eq!(after.repeated_offsets, 0);
     assert!(before.live.keys().eq(after.live.keys()));
@@ -153,6 +191,66 @@ fn a_file_with_repeated_offsets_is_read_as_before_and_repaired_by_an_edit() {
         .filter(|(id, offset)| after.live[*id] != **offset)
         .count();
     assert_eq!(changed, 1, "only the edited slide moves");
+}
+
+#[test]
+fn an_edit_takes_the_grid_spacing_out_of_every_slide() {
+    let mut kinds = BTreeSet::new();
+    for name in ["photo-album", "table-gradient", "table-options"] {
+        let path = test_data().join(format!("ole/ppt/{name}.ppt"));
+        let source = std::fs::read(path).unwrap();
+        assert!(grids(&source) > 0, "{name}");
+        let twice = chain(&source).repeated_offsets > 0;
+        assert_eq!(faults(&source).len(), 1 + usize::from(twice), "{name}");
+        let package = Package::from_bytes(&source).unwrap();
+        for kind in 0..6 {
+            let Some(commit) = commit(&source, kind) else {
+                continue;
+            };
+            kinds.insert(kind);
+            let after = commit.package().to_bytes().unwrap();
+            // A removed slide is not in the slide list, where it would matter.
+            let removed = usize::from(kind == 5);
+            assert_eq!(grids(&after), removed, "{name}: edit {kind}");
+            assert_eq!(faults(&after), [""; 0], "{name}: edit {kind}");
+            // Undo brings the source back, and a stored patch does the same.
+            let undone = commit
+                .package()
+                .apply(&commit.patch().inverse())
+                .unwrap_or_else(|error| panic!("{name}: undo {kind}: {error}"));
+            assert_eq!(undone.package().to_bytes().unwrap(), source);
+            let blobs = BlobLimits::new(1_000, 1 << 24, 1 << 26);
+            let stored = commit
+                .patch()
+                .to_durable(PatchLimits::new(blobs, 1 << 20, 64, 8, 4_096, 8 << 20))
+                .unwrap_or_else(|error| panic!("{name}: store {kind}: {error}"));
+            let replayed = package
+                .apply_durable(&stored)
+                .unwrap_or_else(|error| panic!("{name}: replay {kind}: {error}"));
+            assert_eq!(replayed.package().to_bytes().unwrap(), after);
+            let undone = replayed
+                .package()
+                .apply_durable(&stored.inverse())
+                .unwrap_or_else(|error| panic!("{name}: stored undo {kind}: {error}"));
+            let slides = |package: &Package| package.presentation().unwrap().slide_count();
+            assert_eq!(slides(undone.package()), slides(&package), "{name}");
+            let undone = undone.package().to_bytes().unwrap();
+            let grid = ["ppt.record.slide_grid_spacing"];
+            assert_eq!(faults(&undone), grid, "{name}: stored undo {kind}");
+        }
+        // An edit that changes nothing leaves the file as it is.
+        let mut edit = package.edit().unwrap();
+        edit.set_slide_hidden(Position::new(0), false).unwrap();
+        if package.presentation().unwrap().slide_count() > 1 {
+            edit.move_slide(Position::new(0), Position::new(1)).unwrap();
+            edit.move_slide(Position::new(1), Position::new(0)).unwrap();
+        }
+        let commit = edit.commit().unwrap();
+        assert!(commit.patch().is_noop());
+        assert_eq!(commit.package().to_bytes().unwrap(), source);
+    }
+    // These presentations have one slide, so none is moved.
+    assert_eq!(kinds.len(), 5);
 }
 
 #[test]

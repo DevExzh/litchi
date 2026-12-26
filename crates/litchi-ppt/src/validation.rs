@@ -16,6 +16,8 @@ use litchi_core::{
 use litchi_ole_common::protection::is_protected_component;
 use std::{collections::HashMap, error::Error as StdError, fmt, sync::Arc};
 
+mod refused;
+
 const CFB: &str = "ppt.cfb.ingress";
 const HIERARCHY: &str = "ppt.storage.hierarchy";
 const DOCUMENT: &str = "ppt.document.stream";
@@ -1037,6 +1039,7 @@ pub fn validate_source(source: Arc<dyn ReadAt>, limits: Limits) -> Result<Valida
             } else {
                 match Record::parse_strict_with_limits(data, offset, limits.record) {
                     Ok((record, _consumed)) if is_valid_user_edit_atom(&record, current_offset) => {
+                        refused::report(&mut issues, data, current_offset, limits.report)?;
                     },
                     Ok((_record, _consumed)) => {
                         push_issue(

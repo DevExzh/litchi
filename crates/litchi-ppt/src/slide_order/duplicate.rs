@@ -132,6 +132,7 @@ impl Transaction {
         let empty = BTreeMap::new();
         super::rewrite_officeart_records(&mut bytes, &empty, &empty, &empty, &empty, &ids)?;
         let record = blank::replace_nested(&source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
+        let record = super::grids::without_grid_spacing(record)?;
         let group = self.working.document.edit().slide_group(index)?;
         self.insert_payloads(
             destination,

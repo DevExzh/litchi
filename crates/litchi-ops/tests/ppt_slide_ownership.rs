@@ -747,7 +747,7 @@ fn blank_insertion_ignores_unrelated_record_order() {
     for (input, expected) in [
         (
             lazy.to_vec(),
-            "5eda5ab3b97bf58b7fa05074ab4b82eb1ec1fb8c78395f997263fb0ddbfcb195",
+            "e9b003cf64f04496689554acefc5fb42e46fca0c8c77f18605820de0de680daf",
         ),
         (
             swapped(MASTERS, 508, 700, 756),
