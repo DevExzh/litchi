@@ -244,6 +244,37 @@ impl Document {
         (run.start_cp == at && !run.direct_grpprl.is_empty()).then_some(&run.properties)
     }
 
+    /// Resolve relative mark toggles against the paragraph
+    /// and character styles. Use the result only for directly present toggles.
+    #[must_use]
+    pub fn paragraph_mark_toggles(
+        &self,
+        paragraph: &Paragraph,
+    ) -> Option<crate::parts::chp::CharacterProperties> {
+        use crate::parts::paragraph_extractor::cascade_character_properties_with_table;
+        let at = paragraph.content_cp_range()?.end();
+        let run = self
+            .0
+            .chp_bin_table
+            .as_ref()?
+            .stored_runs_in_range(at, paragraph.cp_range()?.end())
+            .first()?;
+        if run.start_cp != at || !run.direct_grpprl.iter().any(|b| matches!(b, 0x80 | 0x81)) {
+            return None;
+        }
+        let sheet = self.stylesheet()?;
+        let style = paragraph.properties().style_index.unwrap_or(0);
+        let baseline = sheet.resolve_paragraph_style_sprms(style).ok()?.2;
+        cascade_character_properties_with_table(
+            Some(sheet),
+            &[],
+            &baseline,
+            &run.properties,
+            &run.direct_grpprl,
+        )
+        .ok()
+    }
+
     /// The start CP and text span of every ordinary body paragraph, built
     /// once so that each edit lookup is a binary search.
     fn body_paragraph_spans(&self) -> Result<&[(u32, std::ops::Range<usize>)]> {

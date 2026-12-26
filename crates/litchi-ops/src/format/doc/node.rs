@@ -788,7 +788,7 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
-                    75.. => paragraph::mark(doc, mark?, index - 75),
+                    75.. => paragraph::mark(doc, paragraph, mark?, index - 75),
                     66 => doc
                         .parsed()
                         .paragraph_list_binding(paragraph)

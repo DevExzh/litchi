@@ -158,6 +158,7 @@ pub(super) fn skip(index: usize, mask: u8) -> bool {
 
 pub(super) fn mark<'a>(
     doc: &'a super::Doc,
+    paragraph: &litchi_doc::Paragraph,
     p: &litchi_doc::parts::chp::CharacterProperties,
     index: usize,
 ) -> Option<crate::node::Value<'a>> {
@@ -170,10 +171,17 @@ pub(super) fn mark<'a>(
             .contains(&n)
             .then(|| Value::Length(Length::from_half_points(n.into())))
     };
+    let toggle = |get: fn(&litchi_doc::parts::chp::CharacterProperties) -> Option<bool>| {
+        let direct = get(p)?;
+        let effective = doc.parsed().paragraph_mark_toggles(paragraph);
+        Some(Value::Bool(
+            effective.as_ref().and_then(get).unwrap_or(direct),
+        ))
+    };
     Some(match index {
-        0 => Value::Bool(p.is_bold?),
-        1 => Value::Bool(p.is_italic?),
-        2 => Value::Bool(p.is_strikethrough?),
+        0 => return toggle(|p| p.is_bold),
+        1 => return toggle(|p| p.is_italic),
+        2 => return toggle(|p| p.is_strikethrough),
         3 => return size(p.font_size?),
         4 => {
             let (r, g, b) = p.color?;
@@ -183,10 +191,10 @@ pub(super) fn mark<'a>(
             Value::Token(spec::underline_name(p.underline))
         },
         6 => Value::Token(super::super::parts::highlight(p.highlight?)),
-        7 => Value::Bool(p.is_bidi?),
+        7 => return toggle(|p| p.is_bidi),
         8 => Value::Int(p.kerning.filter(|v| *v <= 3276)?.into()),
-        9 => Value::Bool(p.is_bold_bidi?),
-        10 => Value::Bool(p.is_italic_bidi?),
+        9 => return toggle(|p| p.is_bold_bidi),
+        10 => return toggle(|p| p.is_italic_bidi),
         11 => return size(p.font_size_bidi?),
         12 => Value::Length(Length::from_twips(p.char_spacing?.into())),
         13..=16 => Value::Text(

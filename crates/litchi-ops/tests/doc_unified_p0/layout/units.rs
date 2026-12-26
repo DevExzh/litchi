@@ -501,3 +501,45 @@ fn equivalent_word_mark_colors_and_font_indices_keep_the_source_bytes() {
         assert!(bytes == saved.to_bytes().unwrap(), "{key}");
     }
 }
+#[test]
+fn word_mark_toggles_use_the_character_style_without_adding_inherited_keys() {
+    let doc = character_style()
+        .set(
+            PATH,
+            Props::from_wire([
+                ("text", "Alpha"),
+                ("markRPr.rStyle", "Firefly"),
+                ("markRPr.bold", "false"),
+            ]),
+        )
+        .unwrap();
+    let mut bytes = doc.to_bytes().unwrap();
+    let at = bytes
+        .windows(7)
+        .rposition(|w| w[..2] == [0x30, 0x4a] && w[4..] == [0x35, 8, 0])
+        .unwrap();
+    bytes[at + 6] = 0x81;
+    let source = crate::open_bytes(bytes.clone()).unwrap();
+    assert_eq!(
+        prop(&source, PATH, "markRPr.bold").as_deref(),
+        Some("false")
+    );
+    assert_eq!(source.query("p[markRPr.bold=true]").unwrap().count(), 0);
+    assert!(
+        source
+            .set(PATH, Props::from_wire([("markRPr.bold", "false")]))
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+    let dump = source.dump().unwrap();
+    let replay = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        prop(replay.file(), PATH, "markRPr.bold").as_deref(),
+        Some("false")
+    );
+}
