@@ -570,9 +570,9 @@ impl Grid<'_> {
             band = first.first..last.first.saturating_add(last.repeat);
         }
         let offset = |bound: u32| match change {
-            Change::InsertRows(at) => {
-                bound.saturating_add(at.partition_point(|&n| n < bound) as u32)
-            },
+            Change::InsertRows(at) => bound.saturating_add(
+                u32::try_from(at.partition_point(|&n| n < bound)).unwrap_or(u32::MAX),
+            ),
             Change::Line {
                 action: Action::Insert(at),
                 ..
