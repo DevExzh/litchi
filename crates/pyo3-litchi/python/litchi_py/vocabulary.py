@@ -3273,8 +3273,8 @@ FooterProps = TypedDict(
         "italic": bool,
         "size": Union[int, float, str, Length],
         "text": str,
-        "type": Literal["default", "even", "first"],
-        "underline": Literal["0", "1", "dash", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doublewave", "false", "longdash", "longdashheavy", "none", "single", "thick", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
+        "type": Literal["default", "even", "first", "odd"],
+        "underline": Literal["0", "1", "dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doubleWave", "doublewave", "false", "hairline", "heavyWave", "longDash", "longdash", "longdashheavy", "none", "single", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
     },
     total=False,
 )
@@ -3341,8 +3341,8 @@ HeaderProps = TypedDict(
         "italic": bool,
         "size": Union[int, float, str, Length],
         "text": str,
-        "type": Literal["default", "even", "first"],
-        "underline": Literal["0", "1", "dash", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doublewave", "false", "longdash", "longdashheavy", "none", "single", "thick", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
+        "type": Literal["default", "even", "first", "odd"],
+        "underline": Literal["0", "1", "dash", "dashDot", "dashDotDot", "dashDotDotHeavy", "dashDotHeavy", "dashLong", "dashLongHeavy", "dashdot", "dashdotdot", "dashed", "dashedHeavy", "dashheavy", "dotDash", "dotDotDash", "dotdashheavy", "dotdotdashheavy", "dotted", "dotted-heavy", "dottedHeavy", "dotted_heavy", "double", "doubleWave", "doublewave", "false", "hairline", "heavyWave", "longDash", "longdash", "longdashheavy", "none", "single", "thick", "thickDashDot", "thickDashDotDot", "thickDashed", "thickDotted", "thickLongDash", "true", "wave", "wavedouble", "waveheavy", "wavy", "wavyDouble", "wavyHeavy", "word", "words"],
     },
     total=False,
 )
