@@ -259,10 +259,7 @@ pub(crate) fn add_command(
     let count = file.0.package.paragraph_count();
     let position = add_position(file, count, node.placement())?;
     if lists::requested(&properties) {
-        let previous = position
-            .checked_sub(1)
-            .and_then(|i| file.package().body().paragraphs().nth(i))
-            .and_then(|p| lists::binding(p.format()));
+        let previous = lists::previous(file, position, &properties);
         lists::Planner::default().plan(
             file,
             &mut tables,

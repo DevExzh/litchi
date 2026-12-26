@@ -96,3 +96,38 @@ fn setting_a_list_does_not_affect_a_neighbor() {
     assert_eq!(prop(&file, 2, "start").as_deref(), Some("3"));
     assert_eq!(prop(&file, 3, "numId"), None);
 }
+
+#[test]
+fn nested_bullets_do_not_restart_the_outer_counter() {
+    let file = edit(
+        &create(FileFormat::Rtf).unwrap(),
+        r#"[
+        {"command":"add","parent":"/body","type":"p","props":{"text":"First","listStyle":"ordered"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Detail","listStyle":"bullet","numLevel":1}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Next","listStyle":"ordered"}}
+    ]"#,
+    );
+    assert_eq!(prop(&file, 1, "numId"), prop(&file, 3, "numId"));
+    assert_ne!(prop(&file, 1, "numId"), prop(&file, 2, "numId"));
+}
+
+#[test]
+fn original_level_is_retained_when_the_style_changes_in_either_order() {
+    let original = edit(
+        &create(FileFormat::Rtf).unwrap(),
+        r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"Level","listStyle":"bullet","numLevel":2}}]"#,
+    );
+    for props in [
+        r#""listStyle":"ordered","numLevel":2"#,
+        r#""numLevel":2,"listStyle":"ordered""#,
+    ] {
+        let json = format!(r#"[{{"command":"set","path":"/body/p[1]","props":{{{props}}}}}]"#);
+        let changed = edit(&original, &json);
+        assert_eq!(prop(&changed, 1, "numLevel").as_deref(), Some("2"));
+        assert_eq!(prop(&changed, 1, "listStyle").as_deref(), Some("ordered"));
+        assert_eq!(
+            changed.to_bytes().unwrap(),
+            edit(&changed, &json).to_bytes().unwrap()
+        );
+    }
+}

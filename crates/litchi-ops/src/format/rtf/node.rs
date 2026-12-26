@@ -997,6 +997,7 @@ fn paragraph_value<'a>(
         11 => format.list_override().map(|id| Value::Int(i64::from(id))),
         12 => format
             .list_level()
+            .or_else(|| format.list_override().filter(|&id| id > 0).map(|_| 0))
             .map(|level| Value::Int(i64::from(level))),
         13 => format
             .outline_level()
@@ -1037,6 +1038,10 @@ pub(crate) fn look<'a>(
         5 => Some(Value::Bool(format.italic())),
         6 => paint(format.foreground()?),
         7 => Some(Value::Token(super::underline_name(format.underline()))),
+        10..=15 => {
+            let offset = if index == 10 { 0 } else { index - 8 };
+            super::scripts::read(doc, Some(format), None, super::scripts::START + offset)
+        },
         _ => None,
     }
 }

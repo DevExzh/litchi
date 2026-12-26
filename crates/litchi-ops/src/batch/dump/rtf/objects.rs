@@ -362,7 +362,16 @@ fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<I
             let mut runs = body.runs();
             let first = runs.next();
             *exact &= runs.all(|run| first.is_some_and(|first| run.same_format(first)));
-            let layout = body.paragraphs().next().map(|p| p.format().alignment());
+            let first = body.paragraphs().next().map(|p| p.format());
+            let layout = first.map(|f| f.alignment());
+            if let Some(d) = first.and_then(|f| f.direction()) {
+                let name = if d == litchi_rtf::text::Direction::RightToLeft {
+                    "rtl"
+                } else {
+                    "ltr"
+                };
+                push(&mut props, "direction", Some(name));
+            }
             align = crate::format::rtf::alignment_name(layout.unwrap_or_default());
             *exact &= story.fields().is_empty()
                 && story.tables().is_empty()
@@ -370,7 +379,9 @@ fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<I
                 && story.raw().bookmarks().bookmarks().is_empty()
                 && story.revisions().is_empty()
                 && body.paragraphs().all(|p| {
-                    p.format().style().is_none() && Some(p.format().alignment()) == layout
+                    p.format().style().is_none()
+                        && Some(p.format().alignment()) == layout
+                        && p.format().direction() == first.and_then(|f| f.direction())
                 })
                 && litchi_rtf::edit::BreakKind::in_body(&story).is_empty();
         },
@@ -378,13 +389,17 @@ fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<I
     }
     push(&mut props, "text", Some(text));
     push(&mut props, "align", Some(align));
+    let latin = crate::format::rtf::look(file, &native.formatting, 10).is_some();
     for (index, spec) in crate::format::rtf::NOTE_PROPS.iter().enumerate() {
         if spec.access.add
-            && spec.access.get
+            && (spec.access.get || index >= 10)
+            && !(latin && spec.name == "font")
             && let Some(value) = crate::format::rtf::look(file, &native.formatting, index)
         {
             let value = value.to_string();
-            if spec.name != "font" || litchi_rtf::edit::RunTables::can_append_font(&value) {
+            if !spec.name.starts_with("font")
+                || litchi_rtf::edit::RunTables::can_append_font(&value)
+            {
                 push(&mut props, spec.name, Some(&value));
             } else {
                 *exact = false;

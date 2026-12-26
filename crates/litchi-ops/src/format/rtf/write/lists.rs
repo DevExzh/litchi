@@ -71,6 +71,29 @@ pub(super) fn requested(fields: &ParagraphProperties<'_>) -> bool {
         .any(|f| matches!(f.0, 11 | 12 | 31 | 32))
 }
 
+/// An addition at a shallower level continues the previous outer list.
+/// An unnumbered paragraph ends the search, even across more deeply nested items.
+pub(super) fn previous(
+    file: &Rtf,
+    position: usize,
+    fields: &ParagraphProperties<'_>,
+) -> Option<Binding> {
+    let level = fields
+        .appearance
+        .iter()
+        .find(|f| f.0 == 12)
+        .and_then(|f| f.2.to_string().parse::<u8>().ok())
+        .unwrap_or(0);
+    let mut previous = None;
+    for paragraph in file.package().body().paragraphs().take(position) {
+        let current = binding(paragraph.format());
+        if current.is_none_or(|b| b.1 <= level) {
+            previous = current;
+        }
+    }
+    previous
+}
+
 #[derive(Default)]
 pub(super) struct Planner {
     added: HashMap<i32, [Option<Level>; 9]>,
@@ -89,6 +112,7 @@ impl Planner {
     ) -> Result<()> {
         let (mut id, mut level, mut style, mut start) = (None, None, None, None);
         let mut wire = "listStyle";
+        let mut id_key = None;
         for &(i, key, value) in &fields.appearance {
             if !matches!(i, 11 | 12 | 31 | 32) {
                 continue;
@@ -119,7 +143,10 @@ impl Planner {
                     })
                     .map_err(|e| e.with_property_wire(key))?;
                 match i {
-                    11 => id = Some(n),
+                    11 => {
+                        id = Some(n);
+                        id_key = Some(key);
+                    },
                     12 if n <= 8 => level = Some(n as u8),
                     32 => start = Some(n),
                     _ => return Err(bad()),
@@ -157,7 +184,7 @@ impl Planner {
             }
             if lookup(&n).is_some() || style.is_none() {
                 return Err(appearance::unsupported(
-                    wire,
+                    id_key.unwrap_or(wire),
                     "the requested list must define this style, start and level",
                 ));
             }
