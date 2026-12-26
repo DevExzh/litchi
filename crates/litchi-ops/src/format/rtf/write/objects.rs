@@ -148,12 +148,64 @@ struct Staged {
     /// Sorts the objects into source order: the offset, doubled to put the
     /// objects at the end of a paragraph behind others, and the order there.
     key: (usize, usize),
-    paragraph: usize,
-    kind: Kind,
-    /// Whether a field is a link.
-    is_link: bool,
+    /// Breaks, links and pictures count from the start of each paragraph.
+    parent: usize,
+    axis: Axis,
     place: InlinePlace,
     object: InlineObject,
+}
+
+/// Each insertion counts on one axis, except links, which also count as fields.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Axis {
+    Footnote,
+    Endnote,
+    Comment,
+    Break,
+    Picture,
+    Bookmark,
+    Field,
+    Link,
+}
+
+/// Dumps arrive in source order. Keep the count at the last anchor so a
+/// replay does not need to revisit the preceding commands for each path.
+#[derive(Default)]
+struct Ordinals {
+    parent: usize,
+    anchor: usize,
+    before: usize,
+    total: usize,
+}
+
+impl Ordinals {
+    fn insert(&mut self, parent: usize, anchor: usize) -> Option<usize> {
+        if parent < self.parent {
+            return None;
+        }
+        if parent > self.parent {
+            *self = Self {
+                parent,
+                ..Self::default()
+            };
+        }
+        let count = self.total;
+        self.total += 1;
+        if anchor < self.anchor {
+            self.before += 1;
+            return None;
+        }
+        if anchor > self.anchor {
+            self.anchor = anchor;
+            self.before = count;
+        }
+        // Start and run insertions precede their peers. Appends follow them.
+        Some(if anchor.is_multiple_of(2) {
+            self.before
+        } else {
+            count
+        })
+    }
 }
 
 pub(super) struct Objects {
@@ -162,8 +214,7 @@ pub(super) struct Objects {
     tables: RunTables,
     names: HashSet<String>,
     footnotes: Vec<usize>,
-    // Dump order is source order. Keep ranks separately for the two kinds.
-    notes: [Vec<usize>; 2],
+    ordinals: [Ordinals; 8],
     bytes: usize,
     items: Vec<Staged>,
 }
@@ -186,7 +237,7 @@ impl Objects {
             .collect();
         Ok(Self {
             footnotes,
-            notes: Default::default(),
+            ordinals: Default::default(),
             file: file.clone(),
             places,
             tables: RunTables::new(&file.0.package),
@@ -306,37 +357,38 @@ impl Objects {
             _ => (place.offset() * 2, !i),
         };
         let under = matches!(kind, Kind::Picture | Kind::Hyperlink | Kind::Break);
-        // The number of items in a batch is limited. An object at the start
-        // precedes what others have put there.
-        let staged = self.items.iter().filter(|item| {
-            item.key < key
-                && (!under || item.paragraph == p)
-                && match kind {
-                    Kind::Hyperlink => item.is_link && item.kind == kind,
-                    Kind::Field => matches!(item.kind, Kind::Field | Kind::Hyperlink),
-                    _ => item.kind == kind,
-                }
-        });
-        let rank = if kind == Kind::Note {
-            let notes = &mut self.notes[usize::from(footnote)];
-            let rank = notes
-                .partition_point(|&offset| offset < key.0 || offset == key.0 && key.0 % 2 == 1);
-            notes.insert(rank, key.0);
-            rank
-        } else {
-            staged.count()
+        let (axis, name) = match kind {
+            Kind::Comment => (Axis::Comment, "comment"),
+            Kind::Break => (Axis::Break, "break"),
+            Kind::Picture => (Axis::Picture, "picture"),
+            Kind::Hyperlink => (Axis::Link, "hyperlink"),
+            Kind::Field => (Axis::Field, "field"),
+            Kind::Bookmark => (Axis::Bookmark, "bookmark"),
+            Kind::Note if footnote => (Axis::Footnote, "footnote"),
+            Kind::Note => (Axis::Endnote, "endnote"),
         };
+        let parent = if under { p } else { 0 };
+        if axis == Axis::Link {
+            self.ordinals[Axis::Field as usize].insert(0, key.0);
+        } else if is_link {
+            // A raw HYPERLINK instruction is addressed as a field here
+            // but still precedes a later link in the same paragraph.
+            self.ordinals[Axis::Link as usize].insert(p, key.0);
+        }
+        let rank = self.ordinals[axis as usize]
+            .insert(parent, key.0)
+            .unwrap_or_else(|| {
+                // A caller can revisit an earlier paragraph or anchor.
+                self.items
+                    .iter()
+                    .filter(|item| {
+                        item.key < key
+                            && (item.axis == axis && item.parent == parent
+                                || axis == Axis::Field && item.axis == Axis::Link)
+                    })
+                    .count()
+            });
         let position = count + rank + 1;
-        let name = match kind {
-            Kind::Comment => "comment",
-            Kind::Break => "break",
-            Kind::Picture => "picture",
-            Kind::Hyperlink => "hyperlink",
-            Kind::Field => "field",
-            Kind::Bookmark => "bookmark",
-            Kind::Note if footnote => "footnote",
-            Kind::Note => "endnote",
-        };
         let path = if kind == Kind::Comment {
             format!("/comments/comment[{position}]")
         } else if under {
@@ -348,9 +400,8 @@ impl Objects {
         let path = path.map_err(|_| refusal(Code::PathNotFound, "no path to the RTF object"))?;
         self.items.push(Staged {
             key,
-            paragraph: p,
-            kind,
-            is_link,
+            parent: if is_link { p } else { parent },
+            axis: if is_link { Axis::Link } else { axis },
             place,
             object,
         });

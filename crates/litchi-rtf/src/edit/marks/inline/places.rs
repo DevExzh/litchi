@@ -265,7 +265,14 @@ impl InlinePlaces {
 fn is_object(word: &[u8]) -> bool {
     matches!(
         word,
-        b"field" | b"pict" | b"shppict" | b"bkmkstart" | b"shp" | b"object"
+        b"field"
+            | b"pict"
+            | b"shppict"
+            | b"bkmkstart"
+            | b"shp"
+            | b"object"
+            | b"atnid"
+            | b"atnauthor"
     )
 }
 
@@ -314,7 +321,7 @@ fn paragraphs(
                 scopes.push(scope);
                 scope.destination |= holds_no_text(source.bytes().get(span.end..));
                 if groups.next().is_some_and(|group| is_object(&group.word)) && body {
-                    // The scope that the encoder writes belongs to its picture.
+                    // Keep a picture or comment inside its Unicode scope.
                     let outside = source.bytes().get(..span.start).unwrap_or_default();
                     let outside = outside.strip_suffix(SCOPE).unwrap_or(outside);
                     _ = start.get_or_insert(outside.len());
@@ -345,6 +352,9 @@ fn paragraphs(
                 scope.level = level.unwrap_or(1)
             },
             _ if !body => {},
+            Token::Control(ControlWord::AnnotationMark) => {
+                _ = start.get_or_insert(span.start);
+            },
             Token::Control(ControlWord::Par) => {
                 opened = None;
                 found.push((start.take(), text.take(), span.start));
