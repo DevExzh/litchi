@@ -460,3 +460,23 @@ fn automatic_date_labels_follow_text_and_keep_date_order() {
         asc.into_iter().rev().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn top_filter_keeps_empty_groups_tied_at_zero() {
+    let source = run(
+        &sales(),
+        r#"[
+        {"command":"set","path":"/Sheet1/D2","props":{"value":-2}},
+        {"command":"set","path":"/Sheet1/D4","props":{"value":-3}},
+        {"command":"set","path":"/Sheet1/D5","props":{"value":null}},
+        {"command":"set","path":"/Sheet1/D3","props":{"value":0}},
+        {"command":"set","path":"/Sheet1/D6","props":{"value":0}}
+    ]"#,
+    );
+    let file = run(&source, &format!("[{PIVOT}]"));
+    let top = set(&file, r#""cols":"","topN":"1""#);
+    assert_eq!(
+        cells(&top, "B5:C7"),
+        [["East", "0"], ["North", ""], ["Grand Total", "0"]]
+    );
+}

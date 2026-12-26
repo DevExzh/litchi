@@ -300,18 +300,23 @@ impl Selection {
             let ranks = &mut view.ranks[field];
             let items = &mut view.fields[field];
             let data = &view.data[0];
+            // An empty measure contributes a zero to the top filter. An
+            // item excluded by the label filter must not participate at all.
+            let mut present = vec![false; ranks.len()];
             let mut scores = vec![Summary::default(); ranks.len()];
             for (line, record) in records.iter().enumerate() {
                 if !visible.is_empty() && visible[line] == Inclusion::Neither {
                     continue;
                 }
                 let i = member(&record.values, row.x) as usize;
+                present[i] = true;
                 scores[i].add(0, datum(source, line, data)?);
             }
             let mut values = Vec::new();
-            for summary in scores {
+            for (summary, included) in scores.into_iter().zip(present) {
                 values.push(match summary.result(data.subtotal.as_str(), false) {
                     Datum::Number(n) => n,
+                    Datum::Missing if included && top.is_some() => 0.0,
                     Datum::Missing => f64::NEG_INFINITY,
                     _ => return Err(unsupported(key, "cannot rank pivot errors")),
                 });
