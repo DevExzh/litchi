@@ -489,7 +489,7 @@ pub(crate) fn kept_styles(docx: &Docx, blank: &Docx) -> Result<Vec<KeptStyle>> {
         kept.push(KeptStyle {
             id: entry.id().to_owned(),
             num: own.id,
-            level: own.level,
+            level: style_level(docx, entry.id()),
             same,
         });
     }
@@ -510,6 +510,28 @@ fn same_list(left: &Catalog, right: &Catalog, num: u32) -> bool {
             left.level_paragraph_properties(a).ok() == right.level_paragraph_properties(b).ok()
                 && left.level_run_properties(a).ok() == right.level_run_properties(b).ok()
         })
+}
+
+/// The level that the style `id` has in its list. A style without a level of
+/// its own has the one that is linked to it.
+pub(crate) fn style_level(docx: &Docx, id: &str) -> Option<u8> {
+    let styles = super::styles(docx).ok()??;
+    let own = styles.paragraph_properties(styles.get(id)?).ok()?;
+    let own = own.numbering?;
+    own.level.or_else(|| {
+        let catalog = super::numbering(docx).ok()??;
+        let definition = catalog.num(own.id?)?.abstract_num_id()?;
+        let place = catalog
+            .abstract_nums()
+            .iter()
+            .position(|other| other.id() == definition)?;
+        let mut levels = catalog.abstract_nums()[linked(catalog, place)]
+            .levels()
+            .iter();
+        levels
+            .find(|level| level.paragraph_style() == Some(id))
+            .map(|level| level.ilvl())
+    })
 }
 
 /// The definitions that the instances `nums` belong to.

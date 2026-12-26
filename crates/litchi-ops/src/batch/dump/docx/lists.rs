@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::{Code, Error, Out, Result, warn};
+use crate::batch::BatchItem;
 use crate::format::docx::replay::{self, FIRST, KeptStyle};
 use crate::format::docx::{Docx, Node};
 use crate::transaction::SemanticLimits;
@@ -77,7 +78,12 @@ impl Lists {
             );
             return Ok(());
         };
-        let body = out.items.split_off(1);
+        let mut body = out.items.split_off(1);
+        for item in &mut body {
+            if item.parent.as_deref() == Some("/styles") {
+                linked_level(item, docx);
+            }
+        }
         for (parent, kind, props) in written.items {
             out.add(&parent, kind, props);
         }
@@ -129,6 +135,23 @@ impl Lists {
         }
         Ok(())
     }
+}
+
+/// Name the level of a new style that only the list definition states.
+fn linked_level(item: &mut BatchItem<'static>, docx: &Docx) {
+    let Some(props) = item.props.as_mut() else {
+        return;
+    };
+    let id = props.get(Key::wire("id")).and_then(PropValue::as_text);
+    let Some(level @ 1..) = id.and_then(|id| replay::style_level(docx, id)) else {
+        return;
+    };
+    props.retain(&mut |key, value| {
+        if key == "numLevel" {
+            *value = PropValue::from(level.to_string());
+        }
+        true
+    });
 }
 
 /// Leave out every reference to a list.

@@ -367,3 +367,28 @@ fn a_new_level_keeps_its_restart_and_legal_numbering() {
     assert_eq!(property(&file, level, "lvlRestart").as_deref(), Some("0"));
     assert_eq!(property(&file, level, "isLgl").as_deref(), Some("true"));
 }
+
+/// A style without a level has the one that the definition links to it.
+#[test]
+fn a_style_takes_the_level_that_is_linked_to_it() {
+    let style = |id: &str| {
+        format!(
+            r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{id}"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>"#
+        )
+    };
+    let link = |id: &str| format!(r#"<w:pStyle w:val="{id}"/>"#);
+    let levels = [
+        level(0, "decimal", "%1", ""),
+        level(1, "decimal", "%1.%2", &link("Part")),
+        level(2, "decimal", "%1.%2.%3", &link("Heading3")),
+    ];
+    let file = document(
+        "<w:p/>",
+        &(definition(1, &levels.concat()) + &instance(1, 1, "")),
+        &(style("Part") + &style("Heading3")),
+    );
+    let (copy, _) = round_trip(&file);
+    for (path, level) in [("/styles/Part", "1"), ("/styles/Heading3", "2")] {
+        assert_eq!(property(&copy, path, "numLevel").as_deref(), Some(level));
+    }
+}
