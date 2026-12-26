@@ -40,7 +40,11 @@ fn date(key: &str, value: &str) -> Result<String> {
     Ok(packed.to_string())
 }
 
-fn parse<'a>(props: &'a Props<'_>, packed: &'a mut String) -> Result<CommentPatch<'a>> {
+fn parse<'a>(
+    props: &'a Props<'_>,
+    packed: &'a mut String,
+    unchanged: Option<&str>,
+) -> Result<CommentPatch<'a>> {
     let mut patch = CommentPatch::default();
     let mut has_date = false;
     for (key, value) in props.iter() {
@@ -62,7 +66,9 @@ fn parse<'a>(props: &'a Props<'_>, packed: &'a mut String) -> Result<CommentPatc
             1 => patch.author.replace(text).is_some(),
             2 => patch.initials.replace(text).is_some(),
             _ => {
-                *packed = date(key, text)?;
+                if unchanged != Some(text) {
+                    *packed = date(key, text)?;
+                }
                 std::mem::replace(&mut has_date, true)
             },
         };
@@ -73,7 +79,7 @@ fn parse<'a>(props: &'a Props<'_>, packed: &'a mut String) -> Result<CommentPatc
             ));
         }
     }
-    if has_date {
+    if !packed.is_empty() {
         patch.date = Some(packed);
     }
     Ok(patch)
@@ -81,7 +87,7 @@ fn parse<'a>(props: &'a Props<'_>, packed: &'a mut String) -> Result<CommentPatc
 
 pub(super) fn create(props: &Props<'_>) -> Result<InlineObject> {
     let mut packed = String::new();
-    let patch = parse(props, &mut packed)?;
+    let patch = parse(props, &mut packed, None)?;
     if patch.text.is_none_or(str::is_empty) {
         return Err(
             Error::new(Code::MissingProperty, "a new comment needs text")
@@ -98,7 +104,6 @@ pub(super) fn change(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let mut packed = String::new();
-    let patch = props.map(|p| parse(p, &mut packed)).transpose()?;
     let indices = targets
         .iter()
         .map(|t| match t {
@@ -109,6 +114,18 @@ pub(super) fn change(
             )),
         })
         .collect::<Result<Vec<_>>>()?;
+    let dates = file.package().annotations();
+    let unchanged = indices
+        .first()
+        .and_then(|&i| dates.get(i)?.date.as_deref())
+        .filter(|d| {
+            indices
+                .iter()
+                .all(|&i| dates.get(i).and_then(|a| a.date.as_deref()) == Some(*d))
+        });
+    let patch = props
+        .map(|p| parse(p, &mut packed, unchanged))
+        .transpose()?;
     bound(
         LimitKind::Operations,
         indices.len(),

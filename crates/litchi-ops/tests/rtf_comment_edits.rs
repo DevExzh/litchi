@@ -103,3 +103,27 @@ fn multiline_comment_replays_in_place() {
     let node = result.file().get("/comments/comment[1]").unwrap();
     assert_eq!(node.view().text().unwrap().unwrap(), "hi\nthere");
 }
+
+#[test]
+fn a_zero_source_date_survives_an_independent_author_edit() {
+    let input = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/fdo38244.rtf"
+    );
+    let file = open_bytes(input.to_vec()).unwrap();
+    for props in [
+        r#""date":"0""#,
+        r#""date":"0","author":"New""#,
+        r#""author":"New","date":"0""#,
+    ] {
+        let command =
+            format!(r#"[{{"command":"set","path":"/comments/comment[1]","props":{{{props}}}}}]"#);
+        let result = edit(&file, &command);
+        if props.contains("author") {
+            let doc = litchi_rtf::Package::from_bytes(&result.to_bytes().unwrap()).unwrap();
+            assert_eq!(doc.annotations()[0].author, "New");
+            assert_eq!(doc.annotations()[0].date.as_deref(), Some("0"));
+        } else {
+            assert_eq!(result.to_bytes().unwrap(), input);
+        }
+    }
+}
