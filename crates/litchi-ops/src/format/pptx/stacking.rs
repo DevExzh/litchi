@@ -65,6 +65,16 @@ fn destination(value: &PropValue<'_>, current: usize, count: usize) -> Result<us
     n.checked_sub(1).filter(|&n| n < count).ok_or_else(invalid)
 }
 
+/// `name[ordinal]`, counted from zero here.
+pub(super) fn numbered(name: &'static str, ordinal: usize) -> Step<'static> {
+    Step::new(name).with(Predicate::Index(Position::new(ordinal)))
+}
+
+pub(super) fn push(path: &mut Path<'static>, step: Step<'static>) -> Result<()> {
+    path.push(step)
+        .map_err(|_| error(Code::OutOfRange, "the path of the drawing is too deep"))
+}
+
 fn arrange(
     original: &Pptx,
     first: Option<Commit>,
@@ -103,10 +113,16 @@ fn arrange(
         .take(dest)
         .filter(|h| tree_kind(h) == Some(tree.kind))
         .count();
-    let to = drawings
+    let anchor = drawings
         .next()
-        .ok_or_else(|| error(Code::InvalidPath, "drawing position is missing"))?
-        .position();
+        .ok_or_else(|| error(Code::InvalidPath, "drawing position is missing"))?;
+    // A drawing that moves up leaves its old place and passes the anchor.
+    let ordinal = if dest > current {
+        ordinal + usize::from(tree_kind(&anchor) == Some(tree.kind)) - 1
+    } else {
+        ordinal
+    };
+    let to = anchor.position();
     let file = first.as_ref().map_or(original, |c| &c.after);
     let source = file.editable_owner_for_write()?;
     let budget = limits
@@ -245,10 +261,12 @@ impl Pptx {
         drop(item);
         let (commit, ordinal) = arrange(self, Some(first), &tree, order, limits)
             .map_err(|e| super::write::request::spelled(node.props(), e))?;
-        let path = Path::from_steps([
-            path.steps()[0].clone(),
-            Step::new(tree.kind.name()).with(Predicate::Index(Position::new(ordinal))),
-        ]);
-        Ok((commit, path))
+        let mut moved = Path::root();
+        let steps = path.steps();
+        for step in &steps[..steps.len() - 1] {
+            push(&mut moved, step.clone())?;
+        }
+        push(&mut moved, numbered(tree.kind.name(), ordinal))?;
+        Ok((commit, moved))
     }
 }
