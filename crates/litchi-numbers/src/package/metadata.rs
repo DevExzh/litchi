@@ -1,6 +1,6 @@
 use super::Package;
 
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     ComponentDescriptor, ComponentSelector, DataReferenceOwnerDescriptor,
     ExternalReferenceDescriptor, ObjectUuidDescriptor, PackageMetadataVisitor, RewriteError,
 };

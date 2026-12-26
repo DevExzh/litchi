@@ -9,6 +9,7 @@ use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
 use litchi_iwa_archive::ComponentCatalog;
+use litchi_iwa_codecs::package::metadata::RewriteOptions as MetadataRewriteOptions;
 use litchi_iwa_codecs::table::cells::control as control_codec;
 use litchi_iwa_codecs::table::cells::currency_format as currency_format_codec;
 use litchi_iwa_codecs::table::cells::duration_format as duration_format_codec;
@@ -20,7 +21,6 @@ use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence,
     ArchiveReferencePolicy, ArchiveReferenceVisitor, Limits as ArchiveLimits, SnappyStream,
 };
-use litchi_iwa_protos::package_metadata_codec::RewriteOptions as MetadataRewriteOptions;
 use litchi_numbers_wire::{BncCell, BncCellView, CellDataFormatKind, InferredFormat};
 
 use super::pop_up_menu_native::NativePopUpError;

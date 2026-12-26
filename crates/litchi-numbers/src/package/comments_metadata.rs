@@ -8,8 +8,7 @@
 use core::mem::size_of;
 use std::collections::HashSet;
 
-use litchi_iwa_core::{ArchiveReferencePolicy, ArchiveReferenceVisitor, Limits as ArchiveLimits};
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     AdditionSaveTokenBatch, CombinedBatch, CombinedSaveTokenBatch, ComponentDescriptor,
     ComponentSelector, DataReferenceOwnerDescriptor, ExternalReferenceAddition,
     ExternalReferenceDescriptor, ExternalReferenceRemoval, InvalidReason, ObjectUuidAddition,
@@ -23,6 +22,7 @@ use litchi_iwa_protos::package_metadata_codec::{
     prepare_package_metadata_combined_additions_and_removals_and_save_tokens,
     prepare_package_metadata_removals_and_save_tokens, prepare_package_metadata_save_tokens,
 };
+use litchi_iwa_core::{ArchiveReferencePolicy, ArchiveReferenceVisitor, Limits as ArchiveLimits};
 
 use super::{Package, metadata};
 
@@ -1261,7 +1261,7 @@ mod tests {
         PhysicalLocatorEntry, PhysicalLocatorIndex, RewriteOptions, UuidFact,
         find_physical_descriptor, inspect_package_metadata_with_visitor, metadata,
     };
-    use litchi_iwa_protos::package_metadata_codec::UuidBits;
+    use litchi_iwa_codecs::package::metadata::UuidBits;
 
     fn registry(uuids: Vec<UuidFact>) -> MetadataRegistry<'static> {
         struct Noop;
