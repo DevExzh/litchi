@@ -19,6 +19,9 @@ impl Layout {
         {
             self.pending.push((index, props));
         }
+        if node.dump_omits_conditional_formats() {
+            out.skip_sheet_format(index, "ODS conditional formatting");
+        }
         if omitted_filter {
             out.skip_sheet_format(index, "ODS auto-filter conditions or multiple ranges");
         }

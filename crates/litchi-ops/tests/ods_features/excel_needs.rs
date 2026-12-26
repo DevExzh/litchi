@@ -170,6 +170,13 @@ fn cell_conditions_have_a_standard_map_and_a_calc_rule() {
     assert!(xml.contains(r#"calcext:value="&gt;1""#));
     assert_eq!(xml.matches(r#"table:style-name="Litchi_Map_"#).count(), 2);
     assert_eq!(added.file.query("cf").must().count(), 1);
+    let dump = added.file.dump().must();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(
+        dump.warnings()[0]
+            .message()
+            .contains("conditional formatting on /sheet[1]")
+    );
     let set = props! {Key::wire("value")=>"2",Key::wire("ref")=>"A2:A3"};
     let changed = added.file.set("/Sheet1/cf[1]", set.clone()).must();
     let xml = part(&changed, "content.xml");

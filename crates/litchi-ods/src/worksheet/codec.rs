@@ -1469,6 +1469,7 @@ struct SheetLayout {
     rich_cells: Vec<(u32, u32)>,
     objects: Vec<Option<String>>,
     drawings: bool,
+    conditional_formats: bool,
 }
 
 impl LayoutIndex {
@@ -1538,6 +1539,7 @@ impl LayoutIndex {
             rich_cells: Vec::new(),
             objects: Vec::new(),
             drawings: false,
+            conditional_formats: false,
         });
     }
 }

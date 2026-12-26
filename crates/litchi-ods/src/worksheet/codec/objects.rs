@@ -18,6 +18,18 @@ impl WorksheetHandler {
     ) {
         let local = tag.local_name();
         let (uri, name): (&str, &[u8]) = match local.as_ref() {
+            b"conditional-format" => {
+                if self.current_sheet.is_some()
+                    && let Some(sheet) = self.columns.layout.sheets.last_mut()
+                    && !sheet.conditional_formats
+                    && let (ResolveResult::Bound(Namespace(uri)), _) =
+                        resolver.resolve_element(tag.name())
+                    && uri == crate::model::conditional_format::CALCEXT_NAMESPACE_URI.as_bytes()
+                {
+                    sheet.conditional_formats = true;
+                }
+                return;
+            },
             b"custom-shape" | b"rect" | b"ellipse" | b"image" => {
                 if self.current_sheet.is_some()
                     && let Some(sheet) = self.columns.layout.sheets.last_mut()
@@ -62,6 +74,14 @@ impl WorksheetHandler {
 }
 
 impl LayoutIndex {
+    /// Whether the worksheet declares Calc conditional formatting.
+    #[must_use]
+    pub fn has_conditional_formats(&self, sheet: usize) -> bool {
+        self.sheets
+            .get(sheet)
+            .is_some_and(|s| s.conditional_formats)
+    }
+
     /// Whether the worksheet contains a drawing shape or image.
     #[must_use]
     pub fn has_drawings(&self, sheet: usize) -> bool {
