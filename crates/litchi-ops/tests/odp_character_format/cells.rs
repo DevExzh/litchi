@@ -112,3 +112,15 @@ fn rectangular_merge_preserves_covered_contents() {
         file.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn covered_cell_accepts_its_reported_spans_only() {
+    let file = open("odf/odp/cellspan.odp");
+    let covered = "/slide[1]/table[1]/tr[1]/tc[3]";
+    for key in ["colSpan", "rowSpan"] {
+        let n = prop(&file, covered, key).unwrap();
+        let same = file.set(covered, props! {Key::wire(key)=>n}).unwrap();
+        assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+        assert!(file.set(covered, props! {Key::wire(key)=>2}).is_err());
+    }
+}
