@@ -298,7 +298,11 @@ impl Edit {
                 &mut bytes,
                 read_u32_le_at(&original, 12)?,
                 code,
-                limits,
+                (
+                    staged.opc(),
+                    limits,
+                    &crate::cell_values::ThemeFonts::default(),
+                ),
             )?;
             changed[12..16].copy_from_slice(&xf.to_le_bytes());
             staged.replace_blob(&styles, bytes)?;
