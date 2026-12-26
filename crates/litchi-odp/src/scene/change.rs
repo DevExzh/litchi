@@ -301,7 +301,7 @@ pub enum Change {
         /// Presentation attributes and their XML lexical values.
         properties: Vec<(super::ShowAttribute, String)>,
     },
-    /// Replace a picture's accessible title or its description when no title exists.
+    /// Replace a picture's alternative text, preserving its separate title.
     SetPictureAlt {
         /// The picture frame.
         object: ObjectRef,
@@ -340,7 +340,7 @@ pub enum Change {
         /// A `draw:transform` that states the position in place of `svg:x`
         /// and `svg:y`.
         transform: Option<String>,
-        /// Accessible title.
+        /// Accessible description.
         alt: Option<String>,
         /// Package reference or inline binary data.
         source: PictureSource,
@@ -783,8 +783,7 @@ impl<'a> Planner<'a> {
                         "picture alt text requires an image and no outer whitespace",
                     ));
                 }
-                let desc = frame.title().is_none() && frame.description().is_some();
-                self.frame_title(frame, alt, desc)
+                self.frame_title(frame, alt, true)
             },
             Change::SetPageName { page, name } => self.set_page_name(*page, name),
             Change::InsertPicture {

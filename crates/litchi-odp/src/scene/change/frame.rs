@@ -130,10 +130,10 @@ impl Planner<'_> {
                 ));
             },
         }
-        if let Some(title) = alt {
+        if let Some(alt) = alt {
             markup.push_str(&format!(
-                "<{svg}:title>{}</{svg}:title>",
-                escape_attribute(title)
+                "<{svg}:desc>{}</{svg}:desc>",
+                escape_attribute(alt)
             ));
         }
         markup.push_str(&format!("</{draw}:frame>"));

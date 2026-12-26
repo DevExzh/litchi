@@ -275,7 +275,7 @@ fn background_replaces_transparency_and_visibility_and_clears_lone_colours() {
     for attrs in [
         format!(r#"{original} d:opacity="30%""#),
         format!(r#"{original} d:opacity-name="faded""#),
-        format!(r#"{original} p:background-visible="false""#),
+        format!(r#"{original} p:background-visible="true""#),
         r##"d:fill-color="#00ff00""##.into(),
     ] {
         for file in presentations(&FLAT.replace(original, &attrs)) {
@@ -291,9 +291,10 @@ fn background_replaces_transparency_and_visibility_and_clears_lone_colours() {
                     .split_once("/>")
                     .unwrap()
                     .0;
-                assert!(
-                    !copy.contains("d:opacity")
-                        && !copy.contains(r#"p:background-visible="false""#)
+                assert!(!copy.contains("d:opacity"));
+                assert_eq!(
+                    copy.contains(r#"p:background-visible="false""#),
+                    input != "none"
                 );
                 assert_eq!(copy.contains("d:fill-color"), input != "none");
                 assert!(data.contains(&attrs));

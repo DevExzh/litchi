@@ -1083,6 +1083,9 @@ fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a>> {
     match key {
         "name" => text(object.name()),
         "id" => text(object.id()),
+        "alt" if object.content() == FrameContent::Image => {
+            text(object.description().or(object.title()))
+        },
         "alt" => text(object.title().or(object.description())),
         "shapeType" => Some(Value::Text(Cow::Borrowed(shape_type(object)))),
         "placeholderType" => text(object.class()),

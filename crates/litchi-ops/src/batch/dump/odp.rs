@@ -116,6 +116,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
         let mut lost = [false; 7];
+        let mut styled_text = false;
+        let mut styled_shape = false;
         let mut omitted = page.notes().is_some() || page.style_name().is_some();
         let mut props = Props::new();
         if let Some(name) = page
@@ -150,6 +152,20 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         let boxes = objects.iter().filter(|o| !is_connector(o));
         let lines = objects.iter().filter(|o| is_connector(o));
         for object in boxes.chain(lines) {
+            // The scene already indexes these references. Reading the style
+            // definitions here would make plain text dumps pay for formatting.
+            styled_text = styled_text
+                || object.text_style_name().is_some()
+                || object.story().is_some_and(|story| {
+                    story.paragraphs().iter().any(|p| {
+                        p.style_name().is_some()
+                            || p.runs().iter().any(|r| {
+                                r.style_name().is_some()
+                                    || r.link_text_style_name().is_some()
+                                    || r.has_nested_styles()
+                            })
+                    })
+                });
             let line = is_connector(object);
             let mut ends = [None; 2];
             let mut shape = None;
@@ -238,7 +254,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 if let (Some(id), Some(rect)) = (object.id(), points) {
                     targets.insert(id, number, rect);
                 }
-                omitted |= object.kind() != ObjectKind::Frame || object.style_name().is_some();
+                omitted |= object.kind() != ObjectKind::Frame;
+                styled_shape |= object.style_name().is_some() || object.text_style_name().is_some();
                 out.add(&path, ElementKind::Shape, props);
                 continue;
             }
@@ -280,6 +297,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             if skip {
                 warn(out, what, &path);
             }
+        }
+        if styled_text {
+            warn(out, "text formatting", &path);
+        }
+        if styled_shape {
+            warn(out, "shape styles including fills", &path);
         }
         if omitted {
             warn(out, "unsupported content or formatting", &path);
