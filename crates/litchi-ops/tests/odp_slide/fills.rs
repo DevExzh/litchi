@@ -1,0 +1,178 @@
+//! Shared drawing resources in packaged and flat presentations.
+use super::{FIRST, FLAT, check, pictures::PNG, presentations, xml};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, Key, NewNode, Props,
+    batch::{Options, Unsupported},
+    props,
+};
+
+const A: &str = "/slide[1]/shape[1]";
+const B: &str = "/slide[1]/shape[2]";
+const LINEAR: &str = "linear;FF0000;0000FF;0";
+const HATCH: &str = "diagCross:#FF0000:#0000FF";
+
+fn source() -> String {
+    FLAT.replace("<office:automatic-styles>",r##"<office:styles><d:gradient d:name="Shared" d:style="linear" d:angle="90deg" d:start-color="#ff0000" d:end-color="#0000ff"/></office:styles>
+    <office:automatic-styles><style:style style:name="Paint" style:family="graphic"><style:graphic-properties d:fill="gradient" d:fill-gradient-name="Shared" d:opacity="60%" d:shadow="hidden"/></style:style>"##)
+    .replace(r#"<d:frame p:class="title">"#,r#"<d:rect d:style-name="Paint"/><d:frame d:style-name="Paint">"#)
+}
+
+fn styles(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    if bytes.starts_with(b"PK") {
+        litchi_odp::Package::from_bytes(&bytes)
+            .unwrap()
+            .presentation()
+            .unwrap()
+            .styles_xml()
+            .unwrap()
+            .to_owned()
+    } else {
+        xml(file)
+    }
+}
+
+#[test]
+fn replace_only_the_last_reference_and_undo() {
+    for file in presentations(&source()) {
+        check(&file, A, "gradient", LINEAR);
+        let same = file.set(A, props! {Key::wire("gradient")=>LINEAR}).unwrap();
+        assert_eq!(file.to_bytes().unwrap(), same.to_bytes().unwrap());
+        let first = file
+            .set(
+                A,
+                props! {Key::wire("pattern")=>HATCH,Key::wire("opacity")=>0.6},
+            )
+            .unwrap();
+        check(&first, A, "pattern", HATCH);
+        check(&first, B, "gradient", LINEAR);
+        check(&first, A, "opacity", "0.6");
+        assert_eq!(styles(&first).matches(":hatch ").count(), 1);
+        let changed = first
+            .edit(|tx| {
+                tx.set(
+                    B,
+                    props! {Key::wire("opacity")=>0.6,Key::wire("pattern")=>HATCH},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let after = changed.file();
+        check(after, B, "pattern", HATCH);
+        assert!(!styles(after).contains(":gradient "));
+        assert_eq!(styles(after).matches(":hatch ").count(), 1);
+        assert_eq!(xml(after).matches("d:shadow=\"hidden\"").count(), 2);
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            first.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn gradient_geometries_and_reversals() {
+    for file in presentations(&source()) {
+        for kind in [
+            "linear",
+            "axial",
+            "radial",
+            "ellipsoid",
+            "square",
+            "rectangular",
+        ] {
+            let a = if kind == "radial" { 0 } else { 45 };
+            let center = if matches!(kind, "linear" | "axial") {
+                ""
+            } else {
+                ";cx=25;cy=75"
+            };
+            let text = format!("{kind};AABBCC;334455;{a};border=20{center}");
+            let changed = file
+                .set(A, props! {Key::wire("gradient")=>text.as_str()})
+                .unwrap();
+            check(&changed, A, "gradient", &text);
+            let commands = [LINEAR, &text].map(|value| {
+                let mut item = BatchItem::new("set");
+                item.path = Some(A.into());
+                item.props = Some(Props::from_wire([("gradient", value)]));
+                item
+            });
+            let applied = changed.batch(&commands, BatchMode::Atomic).unwrap();
+            check(applied.file(), A, "gradient", &text);
+            let again = changed
+                .set(A, props! {Key::wire("gradient")=>text.as_str()})
+                .unwrap();
+            assert_eq!(again.to_bytes().unwrap(), changed.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn pictures_reuse_the_package_member_and_have_no_payload_in_reads() {
+    let [file, _] = presentations(&source());
+    let file = file
+        .add(
+            FIRST,
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "1cm")
+                .prop(Key::wire("height"), "1cm")
+                .prop(Key::wire("imageFill"), PNG),
+        )
+        .unwrap()
+        .file;
+    let file = file
+        .set(
+            A,
+            props! {Key::wire("fillRect")=>"10000,0,10000,30000",Key::wire("image")=>PNG},
+        )
+        .unwrap();
+    check(&file, A, "image", "true");
+    check(&file, A, "fillRect", "10000,0,10000,30000");
+    assert_eq!(styles(&file).matches(":fill-image ").count(), 1);
+    for image in ["true", PNG] {
+        let same = file.set(A, props! {Key::wire("image")=>image}).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn solid_replaces_nested_gradients_and_conflicts_in_both_orders() {
+    let input=source().replace(r##"d:end-color="#0000ff"/>"##,r##"d:end-color="#0000ff" xmlns:e="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">
+    <e:gradient-stop svg:offset="0" e:color-type="rgb" e:color-value="#ff0000"/>
+    <e:gradient-stop svg:offset="1" e:color-type="rgb" e:color-value="#0000ff"/></d:gradient>"##);
+    for file in presentations(&input) {
+        let solid = ("fill", "#123456");
+        let a = file.set(A, Props::from_wire([solid])).unwrap();
+        check(&a, B, "gradient", LINEAR);
+        let b = a.set(B, props! {Key::wire("fill")=>"none"}).unwrap();
+        assert!(!styles(&b).contains(":gradient "));
+        for pair in [[solid, ("Gradient", LINEAR)], [("Gradient", LINEAR), solid]] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(A.into());
+            item.props = Some(Props::from_wire(pair));
+            let error = file.apply(&item).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(pair[1].0));
+            let changed = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            check(
+                changed.file(),
+                A,
+                if pair[0] == solid { "fill" } else { "gradient" },
+                pair[0].1,
+            );
+        }
+        for fill in ["#11223380", "80112233"] {
+            let changed = file.set(A, props! {Key::wire("fill")=>fill}).unwrap();
+            check(&changed, A, "fill", "#112233");
+            assert!(xml(&changed).contains("50.1961%"));
+        }
+    }
+}

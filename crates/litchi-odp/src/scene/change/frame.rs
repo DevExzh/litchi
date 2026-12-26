@@ -195,12 +195,21 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
         {
             resources.include(properties);
         }
-        if let super::Change::InsertPicture {
+        if let super::Change::AreaFill { fill, old, .. } = change {
+            resources.area(fill.as_deref(), old);
+        }
+        if let super::Change::AreaFill {
+            picture: Some(PictureSource::Embedded { path, bytes }),
+            ..
+        }
+        | super::Change::InsertPicture {
             source: PictureSource::Embedded { path, bytes },
             ..
         } = change
         {
-            pictures.push((path.as_str(), bytes.as_slice()));
+            if pictures.last().is_none_or(|&(p, _)| p != path.as_str()) {
+                pictures.push((path.as_str(), bytes.as_slice()));
+            }
         }
     }
     let bytes = resources.publish(bytes)?;
@@ -220,7 +229,10 @@ pub(crate) fn audited_parts(operations: &[crate::content::Operation]) -> &'stati
             && changes.iter().any(|c| {
                 matches!(
                     c,
-                    super::Change::InsertPicture {
+                    super::Change::AreaFill {
+                        picture: Some(PictureSource::Embedded { .. }),
+                        ..
+                    } | super::Change::InsertPicture {
                         source: PictureSource::Embedded { .. },
                         ..
                     }

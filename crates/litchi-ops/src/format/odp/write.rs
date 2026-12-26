@@ -10,6 +10,7 @@
 mod admission;
 mod comments;
 mod connector;
+mod fill;
 mod picture;
 use admission::admit;
 pub(crate) mod coalesce;
@@ -100,6 +101,7 @@ struct Values {
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
     reads_style: bool,
+    area: Option<Box<Change>>,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
     placement: Option<Box<super::placement::Request>>,
@@ -578,6 +580,18 @@ fn plan_node(
                     })?;
                 format_story(node, &story, None, &values.format, plan)?;
             }
+            if let Some(area) = values.area {
+                if matches!(
+                    &*area,
+                    Change::AreaFill {
+                        picture: Some(_),
+                        ..
+                    }
+                ) {
+                    plan.separate = true;
+                }
+                plan.changes.push(*area);
+            }
             if !values.graphic.is_empty() {
                 plan.changes.push(Change::SetGraphicProperties {
                     object: object.clone(),
@@ -947,13 +961,15 @@ pub(crate) fn add_with_limits(
                         .filter(|object| object_kind(object) == Kind::Shape)
                         .count()
                 });
+            let mut changes=vec![change];
+            if let Some(area)=values.area {changes.push(*area);}
             let commit = if let Some(link) = values.link {
                 let count = scene.page(*page).ok_or_else(|| unsupported_target("missing ODP slide"))?.objects().len();
                 let object = litchi_odp::scene::ObjectRef::new(*page, count);
                 let click = shape_click_change(file, &object, &link)?;
-                commit_scene(file, &[change], &[click], limits)?
+                commit_scene(file, &changes, &[click], limits)?
             } else {
-                commit_changes(file, &[change], limits)?
+                commit_changes(file, &changes, limits)?
             };
             Ok((commit, drawing_path(&parent, Kind::Shape, ordinal)))
         },

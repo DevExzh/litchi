@@ -39,6 +39,7 @@ pub(super) fn admit(
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
     let mut crop_key = None;
+    let mut paint = super::fill::Paint::default();
     let mut outline = super::super::graphic::outline::Edit::default();
     let mut clear_time = false;
     let mut seen = 0_u128;
@@ -95,7 +96,33 @@ pub(super) fn admit(
         }
         seen |= bit;
         // Clearing is a distinct request even on a slide timed at zero.
-        let value = if entry.spec.name == "advanceTime" && clears_timer(value) {
+        let opacity;
+        let value = if matches!(kind, Kind::Shape | Kind::Placeholder)
+            && entry.spec.name == "opacity"
+            && percentage(value)
+        {
+            opacity = PropValue::Number(
+                match value {
+                    PropValue::Int(n) => *n as f64,
+                    PropValue::Number(n) => *n,
+                    PropValue::Text(s) => s
+                        .trim()
+                        .trim_end_matches('%')
+                        .parse::<f64>()
+                        .expect("validated percentage"),
+                    _ => unreachable!("numeric opacity"),
+                } / 100.,
+            );
+            &opacity
+        } else if matches!(kind, Kind::Shape | Kind::Placeholder)
+            && value.is_null()
+            && matches!(
+                entry.spec.name,
+                "gradient" | "image" | "pattern" | "fillRect"
+            )
+        {
+            &PropValue::Text(std::borrow::Cow::Borrowed("none"))
+        } else if entry.spec.name == "advanceTime" && clears_timer(value) {
             clear_time = true;
             &PropValue::Int(0)
         } else if kind == Kind::Slide
@@ -334,6 +361,25 @@ pub(super) fn admit(
                     },
                     Setter::Graphic(attr) => {
                         use litchi_odf_common::drawing::GraphicAttribute as Attr;
+                        if matches!(
+                            attr,
+                            Attr::Fill
+                                | Attr::FillGradientName
+                                | Attr::FillHatchName
+                                | Attr::FillImageName
+                                | Attr::Repeat
+                        ) {
+                            let Some(Scalar::Text(s)) = value else {
+                                unreachable!("ODP area paint")
+                            };
+                            paint.stage(file, key, attr, s, &mut values.graphic, limits)?;
+                            if attr != Attr::Fill {
+                                return Ok(());
+                            }
+                        }
+                        if attr == Attr::Opacity {
+                            paint.opacity = Some(key);
+                        }
                         let before = values.graphic.len();
                         let line = kind != Kind::Connector
                             && matches!(
@@ -653,6 +699,7 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
+    paint.finish(file, target, &mut values)?;
     outline.finish(target, &mut values.graphic)?;
     if let Some(key) = crop_key {
         let before = values.graphic.len();

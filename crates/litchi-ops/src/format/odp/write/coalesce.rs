@@ -320,10 +320,12 @@ impl Run {
                 objects.iter().filter(|o| object_kind(o) == kind).count()
             },
         };
+        let mut area = None;
         let change = if kind == Kind::Connector {
             super::connector::insertion(&self.base, page, node, limits, replay).ok()?
         } else {
             let v = super::admit(&self.base, None, kind, node.props(), limits).ok()?;
+            area = v.area;
             let text_box =
                 super::new_text_box(v.geometry, v.name, v.text.unwrap_or_default()).ok()?;
             // The planner publishes styled boxes after plain boxes. Once it
@@ -365,6 +367,9 @@ impl Run {
         }
         self.first_index.get_or_insert(index);
         self.staged = staged;
+        if let Some(definition) = area {
+            self.changes.push(*definition);
+        }
         self.changes.push(change);
         self.append = Some((page, kind, ordinal + 1));
         Some(super::drawing_path(&slide, kind, ordinal))
@@ -422,7 +427,8 @@ impl Run {
             {
                 return true;
             }
-            Footprint::of(change).is_none_or(|footprint| self.index.overlaps(&footprint))
+            !matches!(change, Change::AreaFill { .. })
+                && Footprint::of(change).is_none_or(|footprint| self.index.overlaps(&footprint))
         })
     }
 
@@ -437,6 +443,9 @@ impl Run {
             }
             self.index.linked |= matches!(change, Change::SetShapeClick { .. });
             let Some(footprint) = Footprint::of(&change) else {
+                if matches!(change, Change::AreaFill { .. }) {
+                    self.changes.push(change);
+                }
                 continue;
             };
             let indexed = matches!(

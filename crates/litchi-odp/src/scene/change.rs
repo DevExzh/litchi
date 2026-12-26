@@ -148,6 +148,13 @@ pub struct NewPage {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Change {
+    /// Publish an area fill used by a graphic style in this splice.
+    #[doc(hidden)]
+    AreaFill {
+        fill: Option<Box<litchi_odf_common::drawing::resources::area::Fill>>,
+        old: Vec<(GraphicAttribute, String)>,
+        picture: Option<PictureSource>,
+    },
     /// Append a line or attached connector with a local drawing style.
     InsertConnector {
         /// Zero-based page.
@@ -711,6 +718,7 @@ impl<'a> Planner<'a> {
 
     fn change(&mut self, change: &'a Change) -> Result<()> {
         match change {
+            Change::AreaFill { .. } => Ok(()),
             Change::SetConnector { object, connector } => {
                 let shape = self.object(object)?;
                 if !matches!(shape.kind(), ObjectKind::Line | ObjectKind::Connector) {

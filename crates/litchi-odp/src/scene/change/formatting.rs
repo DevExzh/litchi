@@ -343,6 +343,9 @@ impl Planner<'_> {
                         return Err(invalid("duplicate graphic attribute"));
                     }
                     changes.push((name, Some(value.clone())));
+                    if *key == GraphicAttribute::Fill {
+                        self.clear_fill_names(properties, &mut changes)?;
+                    }
                     if *key == GraphicAttribute::Opacity {
                         changes.push((format!("{prefix}:opacity-name"), None));
                     }
@@ -457,6 +460,31 @@ impl Planner<'_> {
         Ok(())
     }
 
+    // When the area paint changes, a stale reference can keep a resource
+    // alive and override the new name on an Impress paragraph style.
+    fn clear_fill_names(
+        &self,
+        properties: &[(GraphicAttribute, String)],
+        changes: &mut Vec<(String, Option<String>)>,
+    ) -> Result<()> {
+        let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+        for key in litchi_odf_common::drawing::resources::area::REFERENCES {
+            if !properties.iter().any(|(k, _)| *k == key) {
+                changes.push((
+                    format!(
+                        "{draw}:{}",
+                        key.as_str()
+                            .split_once(':')
+                            .expect("qualified drawing name")
+                            .1
+                    ),
+                    None,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     // Copy only the paragraph style attached to the shape. Its text:p
     // children, notes and neighbouring drawings may still need the original.
     fn sync_paint(
@@ -491,6 +519,14 @@ impl Planner<'_> {
                 && !paint::equal(*key, &old, value)
             {
                 changes.push((format!("{prefix}:{local}"), Some(value.clone())));
+            }
+        }
+        if properties.iter().any(|(k, _)| *k == GraphicAttribute::Fill) && source.contains("fill-")
+        {
+            let before = changes.len();
+            self.clear_fill_names(properties, &mut changes)?;
+            if before == 0 && !changes.iter().any(|(key, _)| source.contains(key)) {
+                changes.clear();
             }
         }
         if !changes.is_empty() {

@@ -854,6 +854,9 @@ impl<'a> Props<'a> {
                         object,
                     )
                 });
+                if attr == litchi_odf_common::drawing::GraphicAttribute::Repeat {
+                    return super::graphic::rect::read(style.as_ref()?, object);
+                }
                 super::graphic::outline::read(file, style.as_ref()?, attr)
             },
             PropValues::Connector(object, file, props) => {

@@ -19,6 +19,9 @@ pub(in crate::format::odp) fn read(
     key: Attr,
 ) -> Option<Value<'static>> {
     let tokens = match key {
+        Attr::FillGradientName | Attr::FillHatchName | Attr::FillImageName => {
+            return super::fill::read(file, style, key);
+        },
         Attr::StrokeDash => match style.get(Attr::Stroke)?.as_str() {
             "solid" => return Some(Value::Token("solid")),
             "dash" => &LINE_DASH,

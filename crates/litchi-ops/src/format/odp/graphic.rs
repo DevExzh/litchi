@@ -1,6 +1,8 @@
 //! Direct graphic properties of ODP shapes and text frames.
 
+pub(super) mod fill;
 pub(super) mod outline;
+pub(super) mod rect;
 use super::super::odf_units::odf_length;
 use super::super::outline::{LINE_DASH, LINE_END};
 use crate::node::{Value, spec::PropSpec};
@@ -77,6 +79,16 @@ pub(super) static SHAPE: &[(Attr, PropSpec)] = &[
     ),
     (Attr::WrapOption, PropSpec::new("wrap", ValueType::Bool)),
     (Attr::Padding, PropSpec::new("margin", ValueType::Text)),
+    (
+        Attr::FillGradientName,
+        PropSpec::new("gradient", ValueType::Text),
+    ),
+    (
+        Attr::FillHatchName,
+        PropSpec::new("pattern", ValueType::Text),
+    ),
+    (Attr::FillImageName, PropSpec::new("image", ValueType::Text)),
+    (Attr::Repeat, PropSpec::new("fillRect", ValueType::Text)),
 ];
 
 pub(super) const LINE_START: usize = 2;
@@ -220,7 +232,7 @@ pub(super) fn stage(
                     } else if key == Attr::Fill {
                         Error::new(
                             Code::UnsupportedProperty,
-                            "ODP shape fill requires an opaque colour or none",
+                            "ODP shape fill requires an RGB colour or none",
                         )
                     } else {
                         invalid()
@@ -236,7 +248,9 @@ pub(super) fn stage(
                 let Base::Rgb(rgb) = parsed.base() else {
                     return Err(unsupported());
                 };
-                if !outline && !rgb.is_opaque() || !parsed.transforms().is_empty() {
+                if !outline && key != Attr::Fill && !rgb.is_opaque()
+                    || !parsed.transforms().is_empty()
+                {
                     return Err(unsupported());
                 }
                 if key != Attr::Stroke || !already_painted(target)? {
@@ -247,7 +261,14 @@ pub(super) fn stage(
                         color,
                         &format!("#{:02X}{:02X}{:02X}", rgb.red(), rgb.green(), rgb.blue()),
                     );
-                    put(Attr::StrokeOpacity, &percent(f64::from(rgb.alpha()) / 255.));
+                    put(
+                        if key == Attr::Fill {
+                            Attr::Opacity
+                        } else {
+                            Attr::StrokeOpacity
+                        },
+                        &percent(f64::from(rgb.alpha()) / 255.),
+                    );
                 } else {
                     put(color, &rgb.to_string());
                 }

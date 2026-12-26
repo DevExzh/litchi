@@ -3,6 +3,8 @@
 
 #[path = "odp_slide/connectors.rs"]
 mod connectors;
+#[path = "odp_slide/fills.rs"]
+mod fills;
 #[path = "odp_slide/links.rs"]
 mod links;
 #[path = "odp_slide/outline.rs"]

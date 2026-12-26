@@ -28,7 +28,7 @@ pub enum Style {
 }
 
 impl Style {
-    fn parse(value: &str) -> Result<Self> {
+    pub(super) fn parse(value: &str) -> Result<Self> {
         Ok(match value {
             "single" => Self::Single,
             "double" => Self::Double,

@@ -7,7 +7,20 @@ use crate::scene::{Prefixes, Scene};
 use litchi_odf_common::drawing::GraphicAttribute as Attr;
 
 pub(crate) fn area(key: Attr) -> bool {
-    matches!(key, Attr::Fill | Attr::FillColor | Attr::Opacity)
+    matches!(
+        key,
+        Attr::Fill
+            | Attr::FillColor
+            | Attr::Opacity
+            | Attr::FillGradientName
+            | Attr::FillHatchName
+            | Attr::FillImageName
+            | Attr::FillHatchSolid
+            | Attr::FillImageWidth
+            | Attr::FillImageHeight
+            | Attr::FillImageRefPoint
+            | Attr::Repeat
+    )
 }
 
 pub(crate) fn equal(key: Attr, old: &str, new: &str) -> bool {

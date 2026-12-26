@@ -365,7 +365,7 @@ static SLIDE: Properties<SLIDE_WRITE_COUNT, 0> = {
     entries[6].access = Access::Add(Setter::Slide(6));
     compact(entries, [])
 };
-static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
+static SHAPE: Properties<SHAPE_WRITE_COUNT, 2> = {
     let mut entries = text_entries::<SHAPE_WRITE_COUNT>(
         SHAPE_PROPS,
         SHAPE_WRITABLE,
@@ -398,10 +398,16 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
     place_placement(&mut entries, SHAPE_PROPS.len());
     compact(
         entries,
-        [Alias {
-            name: "lineColor",
-            entry: super::spec::SHAPE_BASE.len() + super::graphic::LINE_START,
-        }],
+        [
+            Alias {
+                name: "lineColor",
+                entry: super::spec::SHAPE_BASE.len() + super::graphic::LINE_START,
+            },
+            Alias {
+                name: "imageFill",
+                entry: SHAPE_PROPS.len() - 2,
+            },
+        ],
     )
 };
 pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;

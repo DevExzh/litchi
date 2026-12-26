@@ -1,0 +1,378 @@
+//! Named area fills in the common drawing style container.
+use super::{gradient::LegacyStyle, hatch::Style, write_attribute};
+use crate::{
+    core::{ResolvedReader, XmlStreamLimits},
+    drawing::GraphicAttribute as Attr,
+    namespace::{DRAWNS, XLINKNS},
+    value::{Angle, RGBColor, parse_color, parse_length},
+};
+use quick_xml::{
+    XmlVersion,
+    events::{BytesStart, Event},
+    name::ResolveResult,
+};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
+};
+
+pub const REFERENCES: [Attr; 3] = [
+    Attr::FillGradientName,
+    Attr::FillHatchName,
+    Attr::FillImageName,
+];
+
+/// Angles are tenths of a degree, spacing is in hundredths of a millimetre.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Fill {
+    Gradient {
+        style: LegacyStyle,
+        start: RGBColor,
+        end: RGBColor,
+        angle: u16,
+        border: u8,
+        center: [u8; 2],
+    },
+    Hatch {
+        style: Style,
+        color: RGBColor,
+        angle: u16,
+        spacing: u32,
+    },
+    Image(String),
+}
+
+impl Fill {
+    pub fn reference(&self) -> Attr {
+        match self {
+            Self::Gradient { .. } => REFERENCES[0],
+            Self::Hatch { .. } => REFERENCES[1],
+            Self::Image(_) => REFERENCES[2],
+        }
+    }
+
+    pub(super) fn write(&self, name: &str, out: &mut String) {
+        use std::fmt::Write as _;
+        let tag = match self {
+            Self::Gradient { .. } => "gradient",
+            Self::Hatch { .. } => "hatch",
+            Self::Image(_) => "fill-image",
+        };
+        let _ = write!(out, r#"<draw:{tag} xmlns:draw="{DRAWNS}""#);
+        write_attribute(out, "draw:name", name);
+        match self {
+            Self::Gradient {
+                style,
+                start,
+                end,
+                angle,
+                border,
+                center: [x, y],
+            } => {
+                let _ = write!(
+                    out,
+                    r#" draw:style="{}" draw:start-color="{}" draw:end-color="{}" draw:start-intensity="100%" draw:end-intensity="100%" draw:border="{border}%""#,
+                    style.as_str(),
+                    start.to_hex_string(),
+                    end.to_hex_string()
+                );
+                if *style != LegacyStyle::Radial {
+                    let _ = write!(out, r#" draw:angle="{}deg""#, f64::from(*angle) / 10.);
+                }
+                if !matches!(style, LegacyStyle::Linear | LegacyStyle::Axial) {
+                    let _ = write!(out, r#" draw:cx="{x}%" draw:cy="{y}%""#);
+                }
+            },
+            Self::Hatch {
+                style,
+                color,
+                angle,
+                spacing,
+            } => {
+                let _ = write!(
+                    out,
+                    r#" draw:style="{}" draw:color="{}" draw:distance="{}mm" draw:rotation="{angle}""#,
+                    style.as_str(),
+                    color.to_hex_string(),
+                    f64::from(*spacing) / 100.
+                );
+            },
+            Self::Image(href) => {
+                let _ = write!(
+                    out,
+                    r#" xmlns:xlink="{XLINKNS}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad""#
+                );
+                write_attribute(out, "xlink:href", href);
+            },
+        }
+        out.push_str("/>");
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Index {
+    items: [HashMap<String, (Option<Fill>, Range<usize>)>; 3],
+    names: HashMap<Fill, String>,
+    pending: Option<Pending>,
+}
+
+#[derive(Debug)]
+struct Pending {
+    name: String,
+    kind: usize,
+    start: usize,
+    fill: Option<Fill>,
+    stops: usize,
+    extended: bool,
+}
+
+impl Index {
+    pub fn get(&self, key: Attr, name: &str) -> Option<&Fill> {
+        self.entry(key, name)?.0.as_ref()
+    }
+
+    pub(super) fn entry(&self, key: Attr, name: &str) -> Option<&(Option<Fill>, Range<usize>)> {
+        self.items[REFERENCES.iter().position(|&a| a == key)?].get(name)
+    }
+
+    pub fn name(&self, fill: &Fill) -> Option<String> {
+        if let Some(name) = self.names.get(fill) {
+            return (self.get(fill.reference(), name) == Some(fill)).then(|| name.clone());
+        }
+        let mut hash = DefaultHasher::new();
+        fill.hash(&mut hash);
+        let name = format!("LitchiFill{:016x}", hash.finish());
+        self.entry(fill.reference(), &name)
+            .is_none()
+            .then_some(name)
+    }
+
+    // Match by resolved names. Producer extensions or a broken definition
+    // elsewhere in the file must not disable every other fill.
+    pub(super) fn record(
+        &mut self,
+        reader: &ResolvedReader<'_>,
+        tag: &BytesStart<'_>,
+        range: Range<usize>,
+        aggregate: &mut usize,
+    ) -> Option<()> {
+        let kind = match tag.local_name().as_ref() {
+            b"gradient" => 0,
+            b"hatch" => 1,
+            b"fill-image" => 2,
+            _ => return Some(()),
+        };
+        if self.items[kind].len() >= 65536 {
+            return None;
+        }
+        let mut fields: [Option<String>; 14] = Default::default();
+        static FIELDS: &[&[u8]] = &[
+            b"name",
+            b"style",
+            b"start-color",
+            b"end-color",
+            b"angle",
+            b"border",
+            b"cx",
+            b"cy",
+            b"color",
+            b"rotation",
+            b"distance",
+            b"start-intensity",
+            b"end-intensity",
+        ];
+        for attr in tag.attributes().flatten() {
+            let (ResolveResult::Bound(ns), local) = reader.resolver().resolve_attribute(attr.key)
+            else {
+                continue;
+            };
+            let i = if ns.as_ref() == XLINKNS.as_bytes() && local.as_ref() == b"href" {
+                13
+            } else if ns.as_ref() == DRAWNS.as_bytes() {
+                let Some(i) = FIELDS.iter().position(|&s| s == local.as_ref()) else {
+                    continue;
+                };
+                i
+            } else {
+                continue;
+            };
+            let s = attr
+                .decoded_and_normalized_value(XmlVersion::Explicit1_0, reader.decoder())
+                .ok()?;
+            *aggregate += s.len();
+            if *aggregate > 16 * 1024 * 1024 {
+                return None;
+            }
+            if s.len() <= 65536 {
+                fields[i] = Some(s.into_owned());
+            }
+        }
+        if let Some(name) = fields[0].take() {
+            self.pending = Some(Pending {
+                name,
+                kind,
+                start: range.start,
+                fill: decode(kind, &fields),
+                stops: 0,
+                extended: false,
+            });
+            if !range.is_empty() {
+                self.end(range.end);
+            }
+        }
+        Some(())
+    }
+
+    // Impress also writes its explicit color stops. Reusing only the two
+    // fallback colors of a multistop gradient would change its appearance.
+    pub(super) fn child(&mut self, reader: &ResolvedReader<'_>, tag: &BytesStart<'_>, stop: bool) {
+        let Some(p) = &mut self.pending else { return };
+        if !stop {
+            p.extended = true;
+            return;
+        }
+        let Some(Fill::Gradient { start, end, .. }) = &p.fill else {
+            return;
+        };
+        let expected = [*start, *end].get(p.stops).copied();
+        let mut color = None;
+        let mut offset = None;
+        for a in tag.attributes().flatten() {
+            let (ResolveResult::Bound(ns), local) = reader.resolver().resolve_attribute(a.key)
+            else {
+                continue;
+            };
+            let Ok(text) = std::str::from_utf8(&a.value) else {
+                continue;
+            };
+            if ns.as_ref() == crate::namespace::LOEXTNS.as_bytes()
+                && local.as_ref() == b"color-value"
+            {
+                color = parse_color(text).ok();
+            } else if ns.as_ref() == crate::namespace::SVGNS.as_bytes()
+                && local.as_ref() == b"offset"
+            {
+                offset = text.parse::<f64>().ok();
+            }
+        }
+        if expected.is_none() || color != expected || offset != Some(p.stops as f64) {
+            p.fill = None;
+        }
+        p.stops += 1;
+    }
+
+    pub(super) fn end(&mut self, end: usize) {
+        let Some(mut p) = self.pending.take() else {
+            return;
+        };
+        if p.stops == 1 {
+            p.fill = None;
+        }
+        if let Some(f) = &p.fill {
+            self.names
+                .entry(f.clone())
+                .or_insert_with(|| p.name.clone());
+        }
+        let range = if p.extended || p.fill.is_none() {
+            0..0
+        } else {
+            p.start..end
+        };
+        self.items[p.kind]
+            .entry(p.name)
+            .and_modify(|e| {
+                e.0 = None;
+                e.1 = 0..0;
+            })
+            .or_insert((p.fill, range));
+    }
+}
+
+fn decode(kind: usize, fields: &[Option<String>]) -> Option<Fill> {
+    let get = |i: usize| fields[i].as_deref();
+    let angle = |i| {
+        let a: Angle = get(i).unwrap_or("0").parse().ok()?;
+        let n = if i == 4 || a.unit().is_some() {
+            a.degrees() * 10.
+        } else {
+            a.value()
+        };
+        n.is_finite().then(|| (n.round().rem_euclid(3600.)) as u16)
+    };
+    let percent = |i, default| {
+        let Some(s) = get(i) else {
+            return Some(default);
+        };
+        let n: f64 = s.strip_suffix('%')?.parse().ok()?;
+        (n.fract() == 0. && (0.0..=100.).contains(&n)).then_some(n as u8)
+    };
+    let color = |i, j| {
+        let rgb = parse_color(get(i)?).ok()?;
+        let scale = u16::from(percent(j, 100)?);
+        let channel = |v| (u16::from(v) * scale / 100) as u8;
+        Some(RGBColor::new(
+            channel(rgb.r),
+            channel(rgb.g),
+            channel(rgb.b),
+        ))
+    };
+    Some(match kind {
+        0 => {
+            let style = LegacyStyle::parse(get(1)?).ok()?;
+            Fill::Gradient {
+                style,
+                start: color(2, 11)?,
+                end: color(3, 12)?,
+                angle: if style == LegacyStyle::Radial {
+                    0
+                } else {
+                    angle(4)?
+                },
+                border: percent(5, 0)?,
+                center: if matches!(style, LegacyStyle::Linear | LegacyStyle::Axial) {
+                    [50, 50]
+                } else {
+                    [percent(6, 50)?, percent(7, 50)?]
+                },
+            }
+        },
+        1 => Fill::Hatch {
+            style: Style::parse(get(1)?).ok()?,
+            color: parse_color(get(8)?).ok()?,
+            angle: angle(9)?,
+            spacing: (parse_length(get(10)?).ok()?.to_centimeters().ok()?.value() * 1000.).round()
+                as u32,
+        },
+        _ => Fill::Image(get(13)?.to_owned()),
+    })
+}
+
+/// Forget a candidate for deletion if any part still refers to it.
+pub(super) fn retain_referenced(
+    xml: &str,
+    candidates: &mut [std::collections::HashSet<String>; 3],
+) -> Option<()> {
+    let mut reader = ResolvedReader::from_xml(xml, XmlStreamLimits::owner_default_value()).ok()?;
+    loop {
+        match reader.read_resolved_event().ok()?.1 {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attr in tag.attributes() {
+                    let attr = attr.ok()?;
+                    let i = match attr.key.local_name().as_ref() {
+                        b"fill-gradient-name" => 0,
+                        b"fill-hatch-name" => 1,
+                        b"fill-image-name" => 2,
+                        _ => continue,
+                    };
+                    let value = attr
+                        .decoded_and_normalized_value(XmlVersion::Explicit1_0, reader.decoder())
+                        .ok()?;
+                    candidates[i].remove(value.as_ref());
+                }
+            },
+            Event::Eof => return Some(()),
+            _ => {},
+        }
+    }
+}

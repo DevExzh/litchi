@@ -72,6 +72,7 @@ struct OdpState {
     /// on first use.
     common_styles: OnceLock<litchi_odp::scene::CommonStyles>,
     outlines: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
+    fills: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
     /// Master pages, layouts and annotations, each parsed on first use.
     masters: OnceLock<Vec<litchi_odp::master::Summary>>,
     layouts: OnceLock<Vec<litchi_odp::layout::Layout>>,
@@ -202,6 +203,7 @@ impl Odp {
             styles: OnceLock::new(),
             common_styles: OnceLock::new(),
             outlines: OnceLock::new(),
+            fills: OnceLock::new(),
             masters: OnceLock::new(),
             layouts: OnceLock::new(),
             annotations: OnceLock::new(),
@@ -244,6 +246,7 @@ impl Odp {
                 styles: OnceLock::new(),
                 common_styles: OnceLock::new(),
                 outlines: OnceLock::new(),
+                fills: OnceLock::new(),
                 masters: OnceLock::new(),
                 layouts: OnceLock::new(),
                 annotations: OnceLock::new(),

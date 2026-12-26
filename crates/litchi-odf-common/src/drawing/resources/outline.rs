@@ -1,6 +1,7 @@
 //! Impress stroke presets. Match the definition, since the resource name
 //! can be localized or refer to a different pattern in another document.
 
+use super::area;
 use crate::core::{
     AuthoredXmlFragment, OwnedPackage, ResolvedReader, XmlSourcePart, XmlSplicePublication,
     XmlStreamLimits, private::XmlOffsets,
@@ -134,6 +135,7 @@ fn identify(
 /// Named line resources and the insertion point in an ODF styles part.
 #[derive(Debug, Default)]
 pub struct Outline {
+    pub fills: area::Index,
     names: [HashMap<String, Option<usize>>; 2],
     insertion: Range<usize>,
     writable: bool,
@@ -144,6 +146,11 @@ impl Outline {
     /// Index only the direct children of the common styles container.
     /// Malformed definitions do not hide other readable presets.
     pub fn read(xml: &str) -> Option<Self> {
+        Self::scan(xml, false)
+    }
+
+    /// Include the names and placements of area fills.
+    pub fn scan(xml: &str, fills: bool) -> Option<Self> {
         let mut reader =
             ResolvedReader::from_xml(xml, XmlStreamLimits::owner_default_value()).ok()?;
         let offsets = XmlOffsets::new(xml);
@@ -160,7 +167,11 @@ impl Outline {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
-                    if depth == 1
+                    if fills && inside && depth == 3 {
+                        let stop = tag.local_name().as_ref() == b"gradient-stop"
+                            && matches!(ns,ResolveResult::Bound(n) if n.as_ref()==crate::namespace::LOEXTNS.as_bytes());
+                        out.fills.child(&reader, &tag, stop);
+                    } else if depth == 1
                         && tag.local_name().as_ref() == b"styles"
                         && ns
                             == ResolveResult::Bound(quick_xml::name::Namespace(OFFICENS.as_bytes()))
@@ -184,6 +195,15 @@ impl Outline {
                             b"stroke-dash" => 0,
                             b"marker" => 1,
                             _ => {
+                                if fills {
+                                    let end = if empty {
+                                        offsets.position(reader.buffer_position()).ok()?
+                                    } else {
+                                        start
+                                    };
+                                    out.fills
+                                        .record(&reader, &tag, start..end, &mut aggregate)?;
+                                }
                                 depth += usize::from(!empty);
                                 continue;
                             },
@@ -207,6 +227,10 @@ impl Outline {
                 },
                 Event::End(_) => {
                     depth = depth.checked_sub(1)?;
+                    if fills && inside && depth == 2 {
+                        out.fills
+                            .end(offsets.position(reader.buffer_position()).ok()?);
+                    }
                     if inside && depth == 1 {
                         out.insertion = start..start;
                         return Some(out);
@@ -243,9 +267,23 @@ impl Outline {
 
 /// Presets referenced by one batch of graphic style edits.
 #[derive(Default)]
-pub struct Required(u16);
+pub struct Required {
+    presets: u16,
+    additions: Vec<area::Fill>,
+    retired: [std::collections::HashSet<String>; 3],
+}
 
 impl Required {
+    /// Publish a new fill and retire only names the edit replaced.
+    pub fn area(&mut self, fill: Option<&area::Fill>, old: &[(Attr, String)]) {
+        self.additions.extend(fill.cloned());
+        for (attr, name) in old {
+            if let Some(i) = area::REFERENCES.iter().position(|key| key == attr) {
+                self.retired[i].insert(name.clone());
+            }
+        }
+    }
+
     /// Remember the built-in presets referenced by these attributes.
     pub fn include(&mut self, properties: &[(Attr, String)]) {
         for (attr, name) in properties {
@@ -258,7 +296,7 @@ impl Required {
                 _ => None,
             };
             if let Some(i) = index {
-                self.0 |= 1 << i;
+                self.presets |= 1 << i;
             }
         }
     }
@@ -267,17 +305,19 @@ impl Required {
     ///
     /// # Errors
     /// Returns an error for a missing styles container or invalid XML splice.
-    pub fn publish(self, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        if self.0 == 0 {
+    pub fn publish(mut self, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let retire = self.retired.iter().any(|s| !s.is_empty());
+        let fills = retire || !self.additions.is_empty();
+        if self.presets == 0 && !fills {
             return Ok(bytes);
         }
         let source = OwnedPackage::from_bytes(bytes)?;
         let part = XmlSourcePart::load(&source, "styles.xml")?;
         let refused = || Error::Unsupported("cannot insert an ODF line resource".into());
         let xml = std::str::from_utf8(part.bytes()).map_err(|_| refused())?;
-        let index = Outline::read(xml).ok_or_else(refused)?;
+        let index = Outline::scan(xml, fills).ok_or_else(refused)?;
         let mut added = String::new();
-        let mut remaining = self.0;
+        let mut remaining = self.presets;
         while remaining != 0 {
             let i = remaining.trailing_zeros() as usize;
             remaining &= remaining - 1;
@@ -316,7 +356,40 @@ impl Required {
                 added.push_str(&format!(r#" draw:distance="{gap}%"/>"#));
             }
         }
+        let mut written = std::collections::HashSet::new();
+        for fill in self.additions {
+            let name = index.fills.name(&fill).ok_or_else(refused)?;
+            if index.fills.get(fill.reference(), &name).is_none() && written.insert(name.clone()) {
+                fill.write(&name, &mut added);
+            }
+        }
+        let mut publication = XmlSplicePublication::new(part.clone());
+        let mut removed = false;
+        if retire {
+            let content = XmlSourcePart::load(&source, "content.xml")?;
+            let text = std::str::from_utf8(content.bytes()).map_err(|_| refused())?;
+            if area::retain_referenced(text, &mut self.retired).is_some()
+                && area::retain_referenced(xml, &mut self.retired).is_some()
+            {
+                for (key, names) in area::REFERENCES.into_iter().zip(self.retired) {
+                    for name in names {
+                        if let Some((_, range)) = index.fills.entry(key, &name)
+                            && !range.is_empty()
+                        {
+                            let proof =
+                                part.checked_range(range.clone(), xml[range.clone()].as_bytes())?;
+                            publication.replace(proof, AuthoredXmlFragment::deletion())?;
+                            removed = true;
+                        }
+                    }
+                }
+            }
+        }
         if added.is_empty() {
+            if removed {
+                return crate::package::edit::replace_styles_xml_spliced(&source, publication);
+            }
+            drop(publication);
             let bytes = source.shared_bytes();
             drop(part);
             drop(source);
@@ -330,7 +403,6 @@ impl Required {
         }
         let proof = part.checked_range(range, raw.as_bytes())?;
         let expand = !raw.is_empty();
-        let mut publication = XmlSplicePublication::new(part);
         if expand {
             publication.expand_empty(proof, added.into_bytes())?;
         } else {
