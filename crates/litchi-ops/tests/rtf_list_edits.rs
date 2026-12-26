@@ -50,6 +50,7 @@ fn ordered_bullet_existing_and_restart() {
         assert_eq!(prop(&file, n, key).as_deref(), Some(value), "{n} {key}");
     }
     let held = file.to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&held).contains(r"\leveltext\'01\u8226 ?;"));
     for fields in [
         r#""start":7,"numId":1,"numLevel":0,"listStyle":"ordered""#,
         r#""listStyle":"ordered","numLevel":0,"numId":1,"start":7"#,

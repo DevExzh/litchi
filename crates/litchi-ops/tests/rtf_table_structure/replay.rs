@@ -186,10 +186,13 @@ fn settings_made_after_adding_a_table_warn() {
         .add("/body", sample())
         .unwrap()
         .file;
+    let indented = file
+        .set(TABLE, Props::new().with(Key::wire("indent"), "500"))
+        .unwrap();
+    assert_eq!(table_warnings(&indented), 0);
     let cell = format!("{ROW}/tc[1]");
     for (path, key, value) in [
         (ROW, "height", "40pt"),
-        (TABLE, "indent", "500"),
         (cell.as_str(), "border.top", "single;12;"),
     ] {
         let changed = file.set(path, Props::new().with(Key::wire(key), value));

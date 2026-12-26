@@ -73,8 +73,8 @@ impl RunTables {
     /// Reuse Word's named styles, allocating the missing definitions once
     /// for the batch. IDs in the source include unresolved references.
     pub(in crate::edit) fn note_styles(&mut self, footnote: bool) -> Result<(u16, u16), Error> {
-        let index = usize::from(footnote);
-        if let Some(ids) = self.note_styles[index] {
+        let [end, foot] = self.note_styles;
+        if let Some(ids) = if footnote { foot } else { end } {
             return Ok(ids);
         }
         let (text, reference) = if footnote {
@@ -105,7 +105,8 @@ impl RunTables {
             r"\*\cs",
             r"\additive\super",
         )?;
-        self.note_styles[index] = Some((body, mark));
+        let [end, foot] = &mut self.note_styles;
+        *if footnote { foot } else { end } = Some((body, mark));
         Ok((body, mark))
     }
 
