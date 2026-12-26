@@ -42,14 +42,14 @@ impl Node<'_> {
                 if let Association::EnhancesCore { priority } = rule.extension_association
                     && let Some(Payload::DataBar(bar)) = rule.payload.take()
                 {
-                    if !rule
+                    if rule
                         .extension_id
                         .as_ref()
                         .is_some_and(|id| same_color.contains(id))
                     {
-                        extensions.insert(priority, (f.ranges.clone(), bar));
+                        skip_bars = true;
                     } else {
-                        skip_bars = true
+                        extensions.insert(priority, (f.ranges.clone(), bar));
                     }
                 } else {
                     skip = true
@@ -75,7 +75,10 @@ impl Node<'_> {
                 let style = match &rule.differential_format {
                     Some(DifferentialRef::StylesIndex(n)) => {
                         let styles = dxfs.get_or_insert_with(|| {
-                            differential_formats(self.file()).unwrap_or_default()
+                            differential_formats(self.file()).unwrap_or_else(|_| {
+                                skip = true;
+                                Vec::new()
+                            })
                         });
                         let Some(style) = styles.get(*n as usize) else {
                             skip = true;

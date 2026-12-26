@@ -22,7 +22,7 @@ impl Bars {
     ) {
         let (rules, skipped_bars, skipped) = node
             .dump_rules(other)
-            .unwrap_or_else(|_| (Vec::new(), true, other));
+            .unwrap_or_else(|_| (Vec::new(), !other, other));
         if skipped || skipped_bars || !rules.is_empty() {
             self.0.push(Sheet {
                 index,
@@ -41,13 +41,17 @@ impl Bars {
             // A linked bar which must precede a classic rule starts as a
             // classic bar and receives its extension after all additions.
             let linked = |p: &Props<'_>| p.get(Key::wire("axisPosition")).is_some();
-            let mixed = sheet.rules.iter().any(|(_, p)| !linked(p));
+            let classic = sheet
+                .rules
+                .iter()
+                .enumerate()
+                .any(|(i, (priority, p))| !linked(p) || *priority != i as i32 + 1);
             let mut extensions = Vec::new();
             let mut priorities = Vec::new();
             let mut first = 0;
             for (i, (priority, mut props)) in sheet.rules.into_iter().enumerate() {
                 let n = i + 1;
-                let split = mixed && linked(&props);
+                let split = classic && linked(&props);
                 if out.items.len() + extensions.len() + usize::from(split) >= limit {
                     sheet.skipped = true;
                     break;
@@ -68,7 +72,7 @@ impl Bars {
                     props = base;
                     extensions.push((n, ext));
                 }
-                if mixed && priority > n as i32 && priority > first {
+                if priority > n as i32 && priority > first {
                     priorities.push((
                         n,
                         Props::new().with(Key::wire("priority"), i64::from(priority)),
