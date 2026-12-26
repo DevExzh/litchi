@@ -465,6 +465,11 @@
             "compressPunctuation",
             "compressPunctuationAndJapaneseKana"
           ],
+          "valueAliases": {
+            "all": "compressPunctuationAndJapaneseKana",
+            "none": "doNotCompress",
+            "punctuation": "compressPunctuation"
+          },
           "add": false,
           "set": true,
           "get": true
