@@ -423,6 +423,21 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
             })
             .map_err(with_key)?;
     }
+    if axis == Axis::Row
+        && assignments.hidden == Some(false)
+        && assignments
+            .size
+            .is_some_and(|n| n < litchi_xls::cell_values::MIN_VISIBLE_ROW_TWIPS)
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("height"))
+    {
+        return Err(refusal(
+            Code::UnsupportedProperty,
+            "Excel hides rows shorter than 0.7 points",
+        )
+        .with_property_wire(key.as_str()));
+    }
     if assignments.autofit == Some(true) && assignments.size.is_some() {
         return Err(refusal(
             Code::InvalidArgument,

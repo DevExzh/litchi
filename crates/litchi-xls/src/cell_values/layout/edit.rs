@@ -183,6 +183,13 @@ impl Edit {
                 "row height must be 2 through 8,180 twips (409 pt)".into(),
             ));
         }
+        if hidden == Some(false) && height.is_some_and(|n| n < layout::MIN_VISIBLE_ROW_TWIPS) {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedProperty,
+                "height",
+                "Excel hides rows shorter than 0.7 points",
+            ));
+        }
         let mut changed = false;
         self.stage_row_layout(selector, row, |state| {
             let before = *state;
@@ -190,6 +197,9 @@ impl Edit {
             if let Some(twips) = height.filter(|&n| !state.present || state.height != n) {
                 state.height = twips;
                 state.custom = true;
+            }
+            if hidden == Some(false) && state.height < layout::MIN_VISIBLE_ROW_TWIPS {
+                state.height = layout::FALLBACK_ROW_HEIGHT;
             }
             state.hidden = hidden.unwrap_or(state.hidden);
             state.present |= height.is_some() || *state != before;

@@ -320,7 +320,7 @@ fn inserted_rows_inherit_custom_height_and_visibility() {
 
 #[test]
 fn tiny_defaults_allow_a_visible_row_in_excel() {
-    for height in [0, 1] {
+    for height in [0, 1, 2, 4, 10, 13] {
         let book = layout_book(height, true);
         for hidden in [None, Some(true), Some(false)] {
             let mut row = NewNode::wire("row").prop(Key::wire("cols"), 3);
@@ -434,4 +434,36 @@ fn mini_stream_rows_match_individual_insertions() {
             .unwrap()
             == original
     );
+}
+
+#[test]
+fn explicitly_visible_rows_require_a_visible_height_in_either_order() {
+    let file = layout_book(255, false);
+    for cols in [0, 3] {
+        let row = NewNode::wire("row").prop(Key::wire("cols"), cols);
+        let visible = file
+            .add(
+                "/Data",
+                row.clone()
+                    .prop(Key::wire("height"), "0.7pt")
+                    .prop(Key::wire("hidden"), false),
+            )
+            .unwrap()
+            .file;
+        let path = "/Data/row[1]";
+        assert_eq!(property(&visible, path, "height").as_deref(), Some("0.7pt"));
+        for p in [
+            props! {Key::wire("HeiGhT")=>"0.65pt",Key::wire("hidden")=>false},
+            props! {Key::wire("hidden")=>false,Key::wire("HeiGhT")=>"0.65pt"},
+        ] {
+            for error in [
+                file.add("/Data", row.clone().with_props(p.clone()).unwrap())
+                    .unwrap_err(),
+                visible.set(path, p).unwrap_err(),
+            ] {
+                assert_eq!(error.code(), Code::UnsupportedProperty);
+                assert_eq!(error.property_wire(), Some("HeiGhT"));
+            }
+        }
+    }
 }

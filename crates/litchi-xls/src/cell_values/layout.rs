@@ -33,6 +33,8 @@ const COLUMN_USER_SET: u16 = 0x0002;
 const COLUMN_BEST_FIT: u16 = 0x0004;
 /// BIFF8 default row height (12.75 pt) when no `DefaultRowHeight` exists.
 const FALLBACK_ROW_HEIGHT: u16 = 0x00ff;
+/// The smallest height, in twips, that Excel displays as a visible XLS row.
+pub const MIN_VISIBLE_ROW_TWIPS: u16 = 14;
 /// The largest row height Excel accepts, 409 pt.
 pub(crate) const MAX_ROW_TWIPS: u16 = 8_180;
 /// The largest column width Excel accepts, 255 characters.
@@ -216,14 +218,13 @@ pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowSta
     // DefaultRowHeight uses bits 0 and 1 for fUnsynced and fDyZero.
     // A materialized ROW needs both flags even if it also gains cells.
     let defaults = defaults.unwrap_or(u32::from(FALLBACK_ROW_HEIGHT) << 16);
-    // ROW cannot store zero or one twip. Excel rounds the minimum
-    // two-twip ROW to hidden even with fDyZero clear, so give those
-    // defaults the usual height and preserve visibility independently.
+    // Excel hides shorter rows even with fDyZero clear. Use the normal
+    // height so a visibility override can show an inherited row.
     let height = (defaults >> 16) as u16 & 0x7fff;
     Ok((
         RowState {
             present: false,
-            height: if height < 2 {
+            height: if height < MIN_VISIBLE_ROW_TWIPS {
                 FALLBACK_ROW_HEIGHT
             } else {
                 height

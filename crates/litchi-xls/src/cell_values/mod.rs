@@ -33,6 +33,7 @@ mod tabs;
 
 pub use format::FormatChange;
 pub(crate) use format::{apply as apply_format, check_xf_capacity};
+pub use layout::MIN_VISIBLE_ROW_TWIPS;
 
 use crate::records::{BoundSheetRecord, Encoding, SheetType};
 use crate::workbook::{KeptCells, ValidationWorkbook};
