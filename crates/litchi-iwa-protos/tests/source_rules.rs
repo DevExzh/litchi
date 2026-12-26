@@ -1,6 +1,5 @@
-//! The build script checks native message routes against the schemas,
-//! in the Pages and Numbers crates. Cargo does
-//! not run it again when only a consumer changes, so apply its rules here too.
+//! The build script checks native message routes in Pages and Numbers.
+//! Run the checks here too because edits in those crates do not rerun this build script.
 
 #[allow(dead_code)]
 #[path = "../build.rs"]

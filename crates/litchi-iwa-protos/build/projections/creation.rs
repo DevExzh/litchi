@@ -33,9 +33,8 @@ pub(super) fn generate(
         &buffa_keynote_media_lifecycle_out_directory,
     )?;
 
-    // Fresh Keynote audio/movie authoring uses a small borrowed Buffa view
-    // closure.  The native MovieArchive graph remains the compatibility
-    // schema; this projection is write-only and cannot widen that ingress.
+    // Keynote media creation and drawable geometry reads share these
+    // scalar fields without pulling in the full MovieArchive graph.
     let buffa_keynote_media_creation_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-keynote-media-creation");
     buffa_build::Config::new()
@@ -146,9 +145,8 @@ fn enforce_keynote_media_creation_projection_budget(
     directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // The write-only closure contains no repeated fields. Keep a finite
-    // generated-size ceiling so a future schema edit cannot pull in the full
-    // MovieArchive graph.
+    // Bound the generated media and geometry types independently of the
+    // native MovieArchive graph.
     const MAX_GENERATED_BYTES: u64 = 384 * 1024;
 
     let mut files = 0usize;

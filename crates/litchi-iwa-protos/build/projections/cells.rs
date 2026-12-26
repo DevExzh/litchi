@@ -13,8 +13,8 @@ pub(super) fn generate(
     restored: bool,
 ) -> Result<(), Box<dyn Error>> {
     // Scalar-cell edits traverse several collection-heavy native archives.
-    // Project only singular envelopes and scalars; the generated-free codec
-    // streams repeated tiles, rows, headers, strings, and dependency records.
+    // The codec streams repeated tiles, rows, headers, strings and dependencies.
+    // Only singular envelopes and scalars need generated views.
     let buffa_table_cell_storage_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-numbers-table-cell-storage");
     buffa_build::Config::new()
