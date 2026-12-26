@@ -70,7 +70,7 @@ impl Xls {
         .map_err(|e| {
             let key = match &e {
                 litchi_xls::sheet_features::edit::Error::Refused(r)
-                    if matches!(r.operation(), "display" | "tooltip") =>
+                    if matches!(r.operation(), "display" | "tooltip" | "link") =>
                 {
                     r.operation()
                 },
@@ -80,8 +80,8 @@ impl Xls {
                 {
                     "tooltip"
                 },
-                _ if display.is_some() => "display",
                 _ if target.is_some() => "link",
+                _ if display.is_some() => "display",
                 _ => "tooltip",
             };
             let e = native(e);

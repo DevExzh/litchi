@@ -160,3 +160,26 @@ fn explicit_rich_text_keeps_one_default_run() {
         assert!(property(&reopened, "/Data/D2", "runs").is_some());
     }
 }
+
+#[test]
+fn file_targets_name_the_link_and_malformed_targets_stay_invalid() {
+    let book = open_owner(&fixture(), true);
+    for (value, code) in [
+        ("../Budget.xls", Code::UnsupportedProperty),
+        (r"C:\Data\Budget.xls", Code::UnsupportedProperty),
+        ("https://", Code::InvalidValue),
+        ("javascript:bad", Code::InvalidValue),
+    ] {
+        let err = book
+            .add(
+                "/Data",
+                NewNode::wire("cell")
+                    .prop(Key::wire("value"), "keep")
+                    .prop(Key::wire("DiSpLaY"), "show")
+                    .prop(Key::wire("UrL"), value),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), code);
+        assert_eq!(err.property_wire(), Some("UrL"));
+    }
+}

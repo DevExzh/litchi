@@ -215,6 +215,21 @@ impl Edit {
             let replacement = if let Some(value) = target.filter(|s| Some(*s) != address.as_deref())
             {
                 validate_link_text(value)?;
+                let file_path = match value.split_once(':') {
+                    Some((drive, rest)) => {
+                        drive.len() == 1
+                            && drive.as_bytes()[0].is_ascii_alphabetic()
+                            && rest.starts_with(['/', '\\'])
+                    },
+                    None => !value.starts_with('#') && !value.contains('!'),
+                };
+                if file_path {
+                    return Err(Error::Refused(litchi_core::edit::Refusal::new(
+                        RefusalKind::UnsupportedProperty,
+                        "link",
+                        "a file path needs a BIFF file moniker",
+                    )));
+                }
                 let (url, location) =
                     if let Some(place) = value.strip_prefix('#').filter(|p| !p.is_empty()) {
                         (None, Some(place))
