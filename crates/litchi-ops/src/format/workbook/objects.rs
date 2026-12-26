@@ -5,7 +5,7 @@ use crate::value::ValueType;
 use std::borrow::Cow;
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
-pub(crate) mod pivot;
+pub(crate) use super::pivot;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod sparkline;
 
@@ -20,17 +20,7 @@ pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'
 
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
-pub(crate) static PIVOT: &[PropSpec] = &{
-    // Keep the same property indexes and types as XLSX, without advertising edits.
-    let mut props = [pivot::PROPS[0]; 32];
-    let mut i = 0;
-    while i < props.len() {
-        let p = &pivot::PROPS[i];
-        props[i] = PropSpec::new(p.name, p.ty);
-        i += 1;
-    }
-    props
-};
+pub(crate) const PIVOT: &[PropSpec] = pivot::BINARY.split_at(32).0;
 pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cache", ValueType::Text),

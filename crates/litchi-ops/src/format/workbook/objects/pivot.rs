@@ -109,6 +109,27 @@ pub(crate) static PROPS: &[PropSpec] = &[
     write("showDrill", Bool, false),
 ];
 
+// Both binary readers project the same read-only prefix. BIFF8 also
+// exposes the original cache and source properties at the end.
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+pub(crate) static BINARY: &[PropSpec] = &{
+    let mut props = [PROPS[0]; 39];
+    let mut i = 0;
+    while i < 32 {
+        let p = &PROPS[i];
+        props[i] = PropSpec::new(p.name, p.ty);
+        i += 1;
+    }
+    props[32] = PropSpec::new("cacheIndex", Int);
+    props[33] = PropSpec::new("cacheRecordCount", Int);
+    props[34] = PropSpec::new("cacheSaved", Bool);
+    props[35] = PropSpec::new("cacheFields", ValueType::List);
+    props[36] = PropSpec::new("sourceSheet", Text);
+    props[37] = PropSpec::new("sourceRange", Text);
+    props[38] = PropSpec::new("sourceName", Text);
+    props
+};
+
 fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
     let mut joined = String::new();
     for i in 0..len {

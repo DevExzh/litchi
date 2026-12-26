@@ -551,10 +551,10 @@ fn a_direct_read_skips_earlier_views_and_a_walk_shares_one_allowance_across_tabs
         &mut std::iter::once(32 * 1024 * 1024 - 300)
     ));
     let mut views = reader.iter_pivot_reports(reader.xls_worksheet(0).unwrap(), labels.clone());
-    let (second, _) = views.nth(1).unwrap().unwrap();
+    let (second, ..) = views.nth(1).unwrap().unwrap();
     assert_eq!(second.table.name, "Pivot2");
     assert_eq!(second.table.field_names, ["Value"]);
-    let (third, _) = reader
+    let (third, ..) = reader
         .iter_pivot_reports(reader.xls_worksheet(1).unwrap(), labels)
         .next()
         .unwrap()

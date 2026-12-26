@@ -18,7 +18,9 @@
 #[path = "summaries.rs"]
 mod summaries;
 pub(super) use super::series::PROPS as SERIES;
-pub(super) use summaries::{MERGE, PIVOT, TABLE};
+pub(super) use summaries::{MERGE, TABLE};
+pub(super) mod pivots;
+pub(super) use crate::format::workbook::pivot::BINARY as PIVOT;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -79,6 +81,7 @@ pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Run(Box<super::runs::Run>),
     Summary(Box<summaries::Summary>),
+    Pivot(Arc<pivots::View>),
     Series(Arc<super::series::Rows>),
     Comment(Note),
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
@@ -160,6 +163,7 @@ impl Feature {
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Series(rows) => Cow::Borrowed(rows.name(self.index)?),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
+            Data::Pivot(view) => Cow::Borrowed(&view.report.table.name),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display_name()
@@ -187,6 +191,7 @@ impl Feature {
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Series(rows) => Cow::Borrowed(rows.name(self.index)?),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
+            Data::Pivot(view) => Cow::Borrowed(&view.report.table.name),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
@@ -232,6 +237,7 @@ impl Feature {
             Data::Run(run) => run.value(index),
             Data::Series(rows) => rows.value(self.index, index).cloned(),
             Data::Summary(summary) => summary.values.get(index)?.clone(),
+            Data::Pivot(view) => view.value(index),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
                     Some(owned(format!("/{sheet}/{}", note.reference.as_str())))
@@ -376,10 +382,7 @@ pub(super) fn list_handle(
     handle: &SheetHandle<'_>,
     kind: Kind,
 ) -> Result<Vec<Feature>> {
-    if matches!(
-        kind,
-        Kind::Chart | Kind::MergeCell | Kind::Table | Kind::PivotTable
-    ) {
+    if matches!(kind, Kind::Chart | Kind::MergeCell | Kind::Table) {
         return summaries::list(file, handle, kind);
     }
     if !handle.is_grid() {

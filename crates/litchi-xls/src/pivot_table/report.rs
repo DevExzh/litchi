@@ -17,6 +17,10 @@ use litchi_sheet::pivot::{
 };
 use std::io::{Read, Seek};
 
+// The raw BIFF source name can refer to another workbook. As in XLSX,
+// the shared source property only identifies an internal range or name.
+type Projection<'a> = (Report, Option<&'a PivotCache>, Option<&'a str>);
+
 impl<R: Read + Seek + Send + Sync> Reader<R> {
     /// Read worksheet views in BIFF order, including headers with damaged details.
     ///
@@ -25,7 +29,7 @@ impl<R: Read + Seek + Send + Sync> Reader<R> {
     /// Returns an error for an absent worksheet.
     pub fn pivot_reports(&self, index: usize) -> Result<Vec<Report>> {
         self.iter_pivot_reports(self.xls_worksheet(index)?, LabelBudget::new())
-            .map(|r| r.map(|(report, _)| report))
+            .map(|r| r.map(|(report, ..)| report))
             .collect()
     }
 
@@ -36,21 +40,27 @@ impl<R: Read + Seek + Send + Sync> Reader<R> {
         &'a self,
         sheet: &'a crate::Worksheet,
         labels: LabelBudget,
-    ) -> Reports<'a, Error, (Report, Option<&'a PivotCache>)> {
+    ) -> Reports<'a, Error, Projection<'a>> {
         Reports::new(sheet.pivot_order.len(), move |index| {
             let table = match &sheet.pivot_order[index] {
-                ViewSlot::Binding(view) => return Ok((binding(view, sheet.name()), None)),
+                ViewSlot::Binding(view) => return Ok((binding(view, sheet.name()), None, None)),
                 ViewSlot::Table(i) => &sheet.pivot_tables()[*i],
             };
             let mut report = binding(&table.view, sheet.name());
             let cache = self.pivot_cache_for_table(table).ok();
+            let mut raw_name = None;
             if let Some(cache) = cache {
                 let source = self.pivot_cache_source(table.cache_index()).ok().flatten();
                 if table.admit(cache, source, &labels) {
                     table.details(&mut report, cache, source);
+                    if let Some(ConsolidationSource::DefinedName { name, .. }) =
+                        source.and_then(|s| s.reference.as_ref())
+                    {
+                        raw_name = Some(name.as_str());
+                    }
                 }
             }
-            Ok((report, cache))
+            Ok((report, cache, raw_name))
         })
     }
 }
