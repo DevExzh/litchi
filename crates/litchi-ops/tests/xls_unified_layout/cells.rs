@@ -167,7 +167,6 @@ fn file_targets_name_the_link_and_malformed_targets_stay_invalid() {
     for (value, code) in [
         ("../Budget.xls", Code::UnsupportedProperty),
         ("../Budget.xls#Data!A1", Code::UnsupportedProperty),
-        ("Data!A1", Code::UnsupportedProperty),
         ("C:Budget.xls", Code::UnsupportedProperty),
         (r"C:\Data\Budget.xls", Code::UnsupportedProperty),
         ("https://", Code::InvalidValue),
@@ -244,4 +243,27 @@ fn empty_visible_value_keeps_the_hyperlink_label() {
             Some("Jump")
         );
     }
+}
+
+#[test]
+fn qualified_cell_link_uses_the_same_internal_target_spelling() {
+    let file = open_owner(&fixture(), true);
+    let added = file
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A2")
+                .prop(Key::wire("link"), "Data!A1")
+                .prop(Key::wire("value"), "Go"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        property(&added, "/Data/A2", "link").as_deref(),
+        Some("#Data!A1")
+    );
+    let same = added
+        .set("/Data/A2", props! {Key::wire("UrL")=>"Data!A1"})
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == added.to_bytes().unwrap());
 }

@@ -1,8 +1,6 @@
 //! Cell hyperlink assignments shared by cell insertion and link changes.
 use super::super::spec::{CellKey, LINK_TABLE};
-use super::{
-    Code, Operation, Props, Result, SemanticLimits, WriteCommit, Xls, admit, error, native,
-};
+use super::{Code, Operation, Props, Result, SemanticLimits, WriteCommit, Xls, error, native};
 use litchi_xls::cell_values::Reference;
 
 impl Xls {
@@ -14,17 +12,42 @@ impl Xls {
         prior: Option<WriteCommit>,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        let mut target = None;
-        let mut tooltip = None;
-        let mut display = None;
+        let mut values = [None, None, None];
+        let mut wires = ["link", "tooltip", "display"];
         let mut staged = 0usize;
         let op = if prior.is_some() {
             Operation::Add
         } else {
             Operation::Set
         };
-        for (key, _, arg) in admit(&LINK_TABLE, op, props)? {
-            let text = arg.text().unwrap_or_default();
+        for (input, value) in props.iter() {
+            let key = input.as_str();
+            let (slot, entry) = LINK_TABLE.resolve(key)?;
+            if values[slot].is_some() {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "a property was assigned more than once",
+                )
+                .with_property_wire(key));
+            }
+            let mut text = entry
+                .prepare(op, value, |_, v| {
+                    Ok(v.map_or_else(String::new, |t| t.to_string()))
+                })
+                .map_err(|e| e.with_property_wire(key))?;
+            if slot == 0 {
+                // Match the worksheet hyperlink form Sheet!A1. A path
+                // with a fragment still needs a file moniker.
+                if text.eq_ignore_ascii_case("none") {
+                    text.clear();
+                } else if !text.contains(['#', ':', '/', '\\'])
+                    && text
+                        .rsplit_once('!')
+                        .is_some_and(|(s, t)| !s.is_empty() && !t.is_empty())
+                {
+                    text.insert(0, '#');
+                }
+            }
             staged = staged.saturating_add(text.len() + size_of::<String>());
             if staged > limits.max_staged_bytes() {
                 return Err(super::super::write::staged_limit(
@@ -32,29 +55,10 @@ impl Xls {
                     limits.max_staged_bytes(),
                 ));
             }
-            match key {
-                CellKey::Link => {
-                    target = Some(if text.eq_ignore_ascii_case("none") {
-                        String::new()
-                    } else {
-                        text
-                    })
-                },
-                CellKey::Tooltip => tooltip = Some(text),
-                CellKey::Display => display = Some(text),
-                _ => unreachable!("only cell link fields are admitted"),
-            }
+            wires[slot] = key;
+            values[slot] = Some(text);
         }
-        let wire = |name: &'static str| {
-            props
-                .iter()
-                .find(|(k, _)| {
-                    LINK_TABLE
-                        .lookup(k.as_str())
-                        .is_some_and(|(_, e)| e.spec.name == name)
-                })
-                .map_or(name, |(k, _)| k.as_str())
-        };
+        let [target, tooltip, display] = values;
         let remaining = limits
             .max_snapshot_bytes()
             .saturating_sub(prior.as_ref().map_or(0, |c| c.snapshot_bytes));
@@ -68,30 +72,35 @@ impl Xls {
             display.as_deref(),
         )
         .map_err(|e| {
-            let key = match &e {
-                litchi_xls::sheet_features::edit::Error::Refused(r)
-                    if matches!(r.operation(), "display" | "tooltip" | "link") =>
-                {
-                    r.operation()
+            let field = match &e {
+                litchi_xls::sheet_features::edit::Error::Refused(r) => {
+                    LINK_TABLE.lookup(r.operation()).map(|(i, _)| i)
                 },
-                _ if tooltip
-                    .as_ref()
-                    .is_some_and(|v| v.contains('\0') || v.encode_utf16().count() > 255) =>
-                {
-                    "tooltip"
-                },
-                _ if target.is_some() => "link",
-                _ if display.is_some() => "display",
-                _ => "tooltip",
+                _ => None,
             };
+            let index = field.unwrap_or_else(|| {
+                if tooltip
+                    .as_ref()
+                    .is_some_and(|v| v.contains('\0') || v.encode_utf16().count() > 255)
+                {
+                    1
+                } else if target.is_some() {
+                    0
+                } else if display.is_some() {
+                    2
+                } else {
+                    1
+                }
+            });
             let e = native(e);
             if matches!(
                 e.code(),
                 Code::UnsupportedCapability | Code::UnsupportedType | Code::DocumentProtected
             ) {
-                return error(Code::UnsupportedProperty, e.message()).with_property_wire(wire(key));
+                return error(Code::UnsupportedProperty, e.message())
+                    .with_property_wire(wires[index]);
             }
-            e.with_property_wire(wire(key))
+            e.with_property_wire(wires[index])
         })?;
         if let Some(commit) = prior {
             return commit.with_features(edit, limits);
