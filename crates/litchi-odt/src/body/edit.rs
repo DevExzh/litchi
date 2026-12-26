@@ -1971,6 +1971,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let ruby_changed = !splices.is_empty();
     splices.append(&mut edits.flat_page);
     edits.expand_cells(body)?;
+    let mut moves = comment::structure::Moves::default();
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -1986,6 +1987,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             expansion.as_deref(),
             &mut edits.styles,
             &mut splices,
+            &mut moves,
         )?;
         if let Some(label) = &edit.numbering {
             numbering::wrap(target, &label.open, &mut splices, first);
@@ -2000,6 +2002,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             Some(&fragments),
             &mut edits.styles,
             &mut splices,
+            &mut moves,
         )?;
     }
     for (offset, fragments) in &edits.inserts {
@@ -2008,7 +2011,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         }
         let mut bytes = String::new();
         for fragment in fragments {
-            push_fragment(&mut bytes, content, fragment);
+            push_fragment(&mut bytes, content, fragment, &mut moves, splices.len());
         }
         splices.push(Splice {
             range: *offset..*offset,
@@ -2016,6 +2019,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             start_tag: false,
         });
     }
+    moves.repair(body, &node_edits, &mut splices)?;
     for marker in &edits.marker_removals {
         splices.push(Splice {
             range: marker.clone(),
@@ -2218,10 +2222,19 @@ fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
     }
 }
 
-fn push_fragment(out: &mut String, content: &str, fragment: &Fragment) {
+fn push_fragment(
+    out: &mut String,
+    content: &str,
+    fragment: &Fragment,
+    moves: &mut comment::structure::Moves,
+    index: usize,
+) {
     match fragment {
         Fragment::Markup(markup) => out.push_str(markup),
-        Fragment::Copy(range) => out.push_str(&content[range.clone()]),
+        Fragment::Copy(range) => {
+            moves.copied(range, index, out.len());
+            out.push_str(&content[range.clone()]);
+        },
     }
 }
 
@@ -2233,11 +2246,13 @@ fn node_splices(
     expansion: Option<&[Fragment]>,
     styles: &mut StyleAllocator,
     out: &mut Vec<Splice>,
+    moves: &mut comment::structure::Moves,
 ) -> Result<()> {
     let content = body.content();
     let prefixes = body.prefixes();
     match &edit.replacement {
         Some(Replacement::Remove) => {
+            moves.removed(target.block_range());
             out.push(Splice {
                 range: target.block_range(),
                 bytes: String::new(),
@@ -2246,6 +2261,7 @@ fn node_splices(
             return Ok(());
         },
         Some(Replacement::Bytes(range)) => {
+            moves.copied(range, out.len(), 0);
             out.push(Splice {
                 range: target.block_range(),
                 bytes: content[range.clone()].to_owned(),
@@ -2406,7 +2422,7 @@ fn node_splices(
         }
     } else if let Some(fragments) = expansion {
         for fragment in fragments {
-            push_fragment(&mut bytes, content, fragment);
+            push_fragment(&mut bytes, content, fragment, moves, out.len());
         }
     }
     bytes.push_str(&end_tag(&tag));

@@ -5,6 +5,7 @@ use super::{
     open_form, push_attribute, render_paragraph, start_tag_range, xml,
 };
 mod anchors;
+pub(super) mod structure;
 pub(in crate::body) use anchors::{Index, RunIndex};
 use std::ops::Range;
 

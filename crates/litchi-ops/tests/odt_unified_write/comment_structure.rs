@@ -1,12 +1,13 @@
 //! Comment threads and ranges across structural edits.
 use super::{
-    File,
+    File, Placement,
     marks::{add, apply, check},
     prop,
     regressions::document,
 };
 
 const P: &str = "/body/p[1]";
+const Q: &str = "/body/p[2]";
 const C: &str = "/body/p[1]/comment[1]";
 
 fn xml(file: &File) -> String {
@@ -23,4 +24,51 @@ fn orphan_names_are_not_reused() {
     assert!(prop(&file, C, "parentId").is_none());
     assert!(xml(&file).contains(r#"loext:parent-name="1""#));
     check(&file, "/body/p[1]/comment[2]", &[("id", "3")]);
+}
+
+#[test]
+fn a_removed_or_reversed_endpoint_leaves_a_point() {
+    let file = document(
+        "",
+        r#"<text:p>A<office:annotation office:name="c"><text:p>note</text:p></office:annotation>B</text:p><text:p>C<office:annotation-end office:name="c"/>D</text:p>"#,
+    );
+    for changed in [
+        file.remove(P).unwrap(),
+        file.remove(Q).unwrap(),
+        file.swap(P, Q).unwrap(),
+        file.move_to(P, Placement::after(Q).unwrap()).unwrap(),
+        file.move_to(Q, Placement::Start).unwrap(),
+    ] {
+        assert_eq!(changed.query("comment").unwrap().count(), 1);
+        assert!(
+            xml(&changed)
+                .contains(r#"</office:annotation><office:annotation-end office:name="c"/>"#)
+        );
+        assert_eq!(xml(&changed).matches("office:annotation-end").count(), 1);
+    }
+    let gone = file.remove(C).unwrap();
+    assert!(!xml(&gone).contains("office:annotation"));
+}
+
+#[test]
+fn a_moved_point_stays_a_point_and_undo_is_exact() {
+    let file = document(
+        "",
+        r#"<text:p>A</text:p><text:p>B<office:annotation office:name="a"><text:p>note</text:p></office:annotation><office:annotation-end office:name="a"/></text:p>"#,
+    );
+    let mut item = litchi_ops::BatchItem::new("move");
+    item.path = Some("/body/p[2]/comment[1]".into());
+    item.to = Some(P.into());
+    let commit = file.batch(&[item], litchi_ops::BatchMode::Atomic).unwrap();
+    check(commit.file(), C, &[("range", "false"), ("text", "note")]);
+    assert_eq!(
+        file.to_bytes().unwrap(),
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+    );
 }
