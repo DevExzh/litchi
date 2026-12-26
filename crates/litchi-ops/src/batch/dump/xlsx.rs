@@ -312,13 +312,16 @@ impl Sheets {
             let mut edits = 0usize;
             let mut scalar = false;
             for item in &out.items {
+                // An import can include references to a later sheet. Its
+                // qualified keys must not hide these from tab ordering.
                 order |= sheets > 1
-                    && item
-                        .props
-                        .as_ref()
-                        .and_then(|p| p.get(Key::wire("formula")))
-                        .and_then(crate::PropValue::as_text)
-                        .is_some_and(|s| s.contains('!'));
+                    && (item.kind.as_deref() == Some("cells")
+                        || item
+                            .props
+                            .as_ref()
+                            .and_then(|p| p.get(Key::wire("formula")))
+                            .and_then(crate::PropValue::as_text)
+                            .is_some_and(|s| s.contains('!')));
                 let cell = item.props.as_ref().is_some_and(|props| {
                     props.len() == 1
                         && props

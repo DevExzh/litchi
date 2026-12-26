@@ -57,6 +57,9 @@ fn pack(out: &mut Out) {
             continue;
         };
         let Some(props) = item.props else { continue };
+        if props.is_empty() {
+            continue;
+        }
         // Reserve the native action, fill and border, plus the qualified
         // key and both the wire and native payload for each assignment.
         let cost = props.iter().fold(1024usize, |sum, (k, v)| {
@@ -123,11 +126,13 @@ fn fit_styles(out: &mut Out) {
         let mut skipped = false;
         for item in run {
             if let Some(props) = &mut item.props
-                && props.len() > 1
                 && cell(item.path.as_deref()).is_some()
+                && props
+                    .iter()
+                    .any(|(k, _)| !matches!(k.as_str(), "value" | "formula" | "type"))
             {
                 if room == 0 {
-                    props.retain(&mut |k, _| matches!(k, "value" | "formula"));
+                    props.retain(&mut |k, _| matches!(k, "value" | "formula" | "type"));
                     skipped = true;
                 } else {
                     room -= 1
@@ -135,7 +140,10 @@ fn fit_styles(out: &mut Out) {
             }
         }
         if skipped {
-            out.warnings.push(crate::Error::new(crate::Code::UnsupportedProperty,format!("dump skipped XLSX cell formatting at the XML attribute limit on /sheet[{index}]")));
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                format!("dump skipped XLSX cell formatting at the XML attribute limit on /sheet[{index}]"),
+            ));
         }
     }
 }

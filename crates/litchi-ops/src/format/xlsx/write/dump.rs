@@ -9,6 +9,15 @@ use std::ops::Range;
 mod budget;
 mod cells;
 
+pub(crate) fn unknown_cell_key(key: &str) -> Option<Error> {
+    let (at, field) = key.split_once('.')?;
+    Cell::from_a1(at).ok()?;
+    super::CELL_WRITE_TABLE
+        .resolve(field)
+        .err()
+        .map(|e| e.with_property_wire(key))
+}
+
 type Item = BatchItem<'static>;
 
 /// Share the final workbook command whenever one already exists. A

@@ -222,6 +222,28 @@ fn apply_skipping(
 ) -> Result<Applied> {
     let mut warnings = Vec::new();
     let mut current: Option<BatchItem<'_>> = None;
+    #[cfg(feature = "xlsx")]
+    if verb == Verb::Import
+        && let Some(props) = &item.props
+    {
+        // A single import can cover thousands of cells. Collect unknown
+        // cell properties before retrying any native operation.
+        let unknown = crate::format::xlsx::write::dump::unknown_cell_key;
+        if props.iter().any(|(k, _)| unknown(k.as_str()).is_some()) {
+            let mut filtered = item.clone();
+            if let Some(props) = &mut filtered.props {
+                props.retain(&mut |k, _| {
+                    if let Some(error) = unknown(k) {
+                        warnings.push(error.with_item(index));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            current = Some(filtered);
+        }
+    }
     loop {
         let attempt = current.as_ref().unwrap_or(item);
         let props = attempt.props.as_ref();

@@ -171,9 +171,7 @@ fn dump_warns_once_and_keeps_replayable_bars_on_the_same_sheet() {
 
 pub(super) fn check_rule_replay(file: &litchi_ops::File, count: usize) {
     let dump = file.dump().unwrap();
-    let replay = workbook()
-        .batch(dump.items(), BatchMode::Atomic)
-        .unwrap();
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
     assert_eq!(replay.file().query("cf").unwrap().count(), count);
     assert_eq!(dump.items(), replay.file().dump().unwrap().items());
     for i in 1..=count {
