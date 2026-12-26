@@ -484,7 +484,11 @@ pub(crate) fn kept_styles(docx: &Docx, blank: &Docx) -> Result<Vec<KeptStyle>> {
         }
         let same = own == old
             && numbering.is_some_and(|numbering| {
-                known.is_some_and(|known| same_list(numbering, known, own.id.unwrap_or(0)))
+                known.is_some_and(|known| {
+                    let num = own.id.unwrap_or(0);
+                    let markup = numbering.markup_of(num);
+                    markup.is_some() && markup == known.markup_of(num)
+                })
             });
         kept.push(KeptStyle {
             id: entry.id().to_owned(),
@@ -494,22 +498,6 @@ pub(crate) fn kept_styles(docx: &Docx, blank: &Docx) -> Result<Vec<KeptStyle>> {
         });
     }
     Ok(kept)
-}
-
-/// Whether both parts define the instance `num` alike.
-fn same_list(left: &Catalog, right: &Catalog, num: u32) -> bool {
-    let of = |catalog: &'_ Catalog| {
-        let num = catalog.num(num)?.clone();
-        Some((catalog.abstract_num(num.abstract_num_id()?)?.clone(), num))
-    };
-    let (Some(one), Some(other)) = (of(left), of(right)) else {
-        return false;
-    };
-    one == other
-        && one.0.levels().iter().zip(other.0.levels()).all(|(a, b)| {
-            left.level_paragraph_properties(a).ok() == right.level_paragraph_properties(b).ok()
-                && left.level_run_properties(a).ok() == right.level_run_properties(b).ok()
-        })
 }
 
 /// The level that the style `id` has in its list. A style without a level of

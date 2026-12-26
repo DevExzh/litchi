@@ -54,6 +54,17 @@ impl Catalog {
         Self::from_xml(Arc::new(xml)).map(Some)
     }
 
+    /// The markup of numbering instance `num_id` and of its definition.
+    #[must_use]
+    pub fn markup_of(&self, num_id: u32) -> Option<[&[u8]; 2]> {
+        let num = self.num(num_id)?;
+        let definition = self.abstract_num(num.abstract_num_id()?)?;
+        Some([num.element, definition.element].map(|element| {
+            let element = &self.tree.elements[element];
+            &self.xml[element.start..element.end]
+        }))
+    }
+
     /// The first element of `level` that its getters and property readers do
     /// not cover, such as a picture bullet.
     #[must_use]
