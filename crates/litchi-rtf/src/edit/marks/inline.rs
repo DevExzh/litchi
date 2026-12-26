@@ -60,6 +60,19 @@ impl InlineObject {
         Self { bytes, expected }
     }
 
+    /// Give the text of a field the character formatting of `patch`.
+    ///
+    /// # Errors
+    /// Refuses formatting that exceeds the limits of a source.
+    pub fn with_format(mut self, patch: crate::edit::RunFormatPatch) -> Result<Self, Error> {
+        if !patch.is_empty() {
+            let limits = crate::SourceLimits::default();
+            let controls = crate::edit::encoded_run_format_controls(patch, limits)?;
+            self.bytes = [b"{", controls.as_slice(), &self.bytes, b"}"].concat();
+        }
+        Ok(self)
+    }
+
     /// The instruction of a field or a link.
     #[must_use]
     pub fn instruction(&self) -> Option<&str> {

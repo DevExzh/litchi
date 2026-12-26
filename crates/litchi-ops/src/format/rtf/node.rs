@@ -11,6 +11,7 @@ use litchi_rtf::field::Field;
 use litchi_rtf::list::{List, ListLevel, ListOverride};
 use litchi_rtf::style::Style;
 use litchi_rtf::table::{Cell, Row, Table};
+use litchi_rtf::text::ParagraphFormat;
 use litchi_rtf::{Annotation, HeaderFooter, HeaderFooterParagraph, Note, Picture};
 
 use super::Rtf;
@@ -230,11 +231,10 @@ impl<'f> Node<'f> {
         }
     }
 
-    /// An inline object (`hyperlink`, `picture`) of main-story paragraph
-    /// `paragraph`, without building the paragraph node.
-    pub(super) const fn paragraph_child(
+    /// A run or an inline object of the paragraph at `steps`.
+    pub(super) const fn under(
         doc: &'f Rtf,
-        paragraph: Position,
+        steps: &Steps,
         kind: Kind,
         item: Item<'f>,
         position: Position,
@@ -243,11 +243,31 @@ impl<'f> Node<'f> {
             doc,
             kind,
             item,
-            steps: Steps::EMPTY
-                .then(Kind::Body, Position::new(0))
-                .then(Kind::Paragraph, paragraph)
-                .then(kind, position),
+            steps: steps.then(kind, position),
         }
+    }
+
+    /// The file of this node.
+    pub(crate) const fn file(&self) -> &'f Rtf {
+        self.doc
+    }
+
+    /// The document of a header or footer that has this paragraph, and the
+    /// paragraph in it.
+    pub(super) fn story_paragraph(&self) -> Option<(&'f Rtf, litchi_rtf::text::Paragraph<'f>)> {
+        let Item::StoryParagraph {
+            section,
+            story,
+            index,
+            ..
+        } = self.item
+        else {
+            return None;
+        };
+        let doc = self
+            .doc
+            .story(litchi_rtf::edit::StoryId::HeaderFooter(section, story))?;
+        Some((doc, doc.0.package.body().paragraphs().nth(index)?))
     }
 
     /// A top-level node (`/header[N]`, `/footnote[N]`) for `item`.
@@ -446,7 +466,15 @@ impl<'f> Node<'f> {
                 },
             ),
             Item::StoryParagraph { value, .. } => {
-                (spec::PARAGRAPH_PROPS, Props::StoryParagraph(value))
+                let format = ParagraphFormat::retained(&value.paragraph);
+                (
+                    super::paragraph::readable(format),
+                    Props::StoryParagraph {
+                        doc: self.doc,
+                        text: value.text.as_ref(),
+                        format,
+                    },
+                )
             },
             Item::Table { value, .. } => (spec::TABLE_PROPS, Props::Table(value)),
             Item::Row { value, .. } => (spec::ROW_PROPS, Props::Row(value)),
@@ -463,8 +491,21 @@ impl<'f> Node<'f> {
                     width: cell_width(parent, cell),
                 },
             ),
-            Item::Story { value, .. } => (spec::STORY_PROPS, Props::Story(value)),
-            Item::Note { number, .. } => (spec::NOTE_PROPS, Props::Note(number)),
+            Item::Story { value, .. } => (
+                spec::STORY_PROPS,
+                Props::Story {
+                    doc: self.doc,
+                    value,
+                },
+            ),
+            Item::Note { number, value, .. } => (
+                spec::NOTE_PROPS,
+                Props::Note {
+                    doc: self.doc,
+                    number,
+                    value,
+                },
+            ),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
             Item::Hyperlink(_, field) => (spec::HYPERLINK_PROPS, Props::Hyperlink(field)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
@@ -547,7 +588,11 @@ pub(crate) enum Props<'a> {
         text: &'a str,
         format: litchi_rtf::text::Format<'a>,
     },
-    StoryParagraph(&'a HeaderFooterParagraph<'a>),
+    StoryParagraph {
+        doc: &'a Rtf,
+        text: &'a str,
+        format: ParagraphFormat<'a>,
+    },
     Table(&'a Table<'a>),
     Row(&'a Row<'a>),
     Cell {
@@ -555,8 +600,15 @@ pub(crate) enum Props<'a> {
         value: &'a Cell<'a>,
         width: Option<i32>,
     },
-    Story(&'a HeaderFooter<'a>),
-    Note(usize),
+    Story {
+        doc: &'a Rtf,
+        value: &'a HeaderFooter<'a>,
+    },
+    Note {
+        doc: &'a Rtf,
+        number: usize,
+        value: &'a Note<'a>,
+    },
     Comment(&'a Annotation<'a>),
     Hyperlink(&'a Field<'a>),
     Picture(&'a Picture<'a>),
@@ -590,48 +642,14 @@ impl<'a> Props<'a> {
         let int = |value: usize| i64::try_from(value).ok().map(Value::Int);
         match *self {
             Self::Paragraph { doc, paragraph } => {
-                let format = paragraph.format();
-                let layout = format.layout();
-                match index {
-                    0 => Some(Value::Text(
+                if index == 0 {
+                    return Some(Value::Text(
                         paragraph
                             .as_str()
                             .map_or_else(|| Cow::Owned(paragraph.to_text()), Cow::Borrowed),
-                    )),
-                    1 => Some(Value::Token(super::alignment_name(format.alignment()))),
-                    2 => Some(Value::Length(Length::from_twips(layout.space_before()))),
-                    3 => Some(Value::Length(Length::from_twips(layout.space_after()))),
-                    4 => Some(Value::Length(Length::from_twips(layout.left_indent()))),
-                    5 => Some(Value::Length(Length::from_twips(layout.right_indent()))),
-                    6 => Some(Value::Length(Length::from_twips(
-                        layout.first_line_indent(),
-                    ))),
-                    7 => Some(Value::Bool(layout.keep_with_next())),
-                    8 => Some(Value::Bool(layout.keep_together())),
-                    9 => Some(Value::Bool(layout.page_break_before())),
-                    10 => format
-                        .style()
-                        .and_then(|id| super::paragraph::style(doc, id))
-                        .map(Value::Text),
-                    11 => format.list_override().map(|id| Value::Int(i64::from(id))),
-                    12 => format
-                        .list_level()
-                        .map(|level| Value::Int(i64::from(level))),
-                    13 => format
-                        .outline_level()
-                        .map(|level| Value::Int(i64::from(level))),
-                    14 => Some(Value::Bool(format.widow_control())),
-                    15 => layout
-                        .first_line_indent()
-                        .checked_neg()
-                        .filter(|n| *n > 0)
-                        .map(|n| Value::Length(Length::from_twips(n))),
-                    16 => Some(Value::Bool(layout.automatic_before())),
-                    17 => Some(Value::Bool(layout.automatic_after())),
-                    18 => Some(Value::Bool(layout.contextual_spacing())),
-                    19..=30 => super::paragraph::get(doc, format, index),
-                    _ => None,
+                    ));
                 }
+                paragraph_value(doc, paragraph.format(), index)
             },
             Self::Run { doc, text, format } => match index {
                 0 => Some(Value::Text(Cow::Borrowed(text))),
@@ -675,9 +693,9 @@ impl<'a> Props<'a> {
                 )),
                 _ => super::scripts::read(doc, Some(format), None, index),
             },
-            Self::StoryParagraph(paragraph) => match index {
-                0 => Some(Value::Text(Cow::Borrowed(paragraph.text.as_ref()))),
-                _ => None,
+            Self::StoryParagraph { doc, text, format } => match index {
+                0 => Some(Value::Text(Cow::Borrowed(text))),
+                _ => paragraph_value(doc, format, index),
             },
             Self::Table(table) => match index {
                 0 => int(table.row_count()),
@@ -777,13 +795,17 @@ impl<'a> Props<'a> {
                 },
                 _ => None,
             },
-            Self::Story(story) => match index {
-                1 => Some(Value::Token(super::stories::story_type(story.header_type))),
-                _ => None,
+            Self::Story { doc, value } => match index {
+                1 => Some(Value::Token(super::stories::story_type(value.header_type))),
+                8 => {
+                    let format = ParagraphFormat::retained(&value.paragraphs.first()?.paragraph);
+                    Some(Value::Token(super::alignment_name(format.alignment())))
+                },
+                _ => look(doc, &value.paragraphs.first()?.formatting, index),
             },
-            Self::Note(number) => match index {
+            Self::Note { doc, number, value } => match index {
                 1 => int(number),
-                _ => None,
+                _ => look(doc, &value.formatting, index),
             },
             Self::Comment(comment) => match index {
                 1 => Some(Value::Text(Cow::Borrowed(comment.author.as_ref()))),
@@ -943,6 +965,76 @@ impl<'a> Props<'a> {
     }
 }
 
+/// A paragraph's value at `index` of the property table, except its text.
+fn paragraph_value<'a>(
+    doc: &'a Rtf,
+    format: ParagraphFormat<'a>,
+    index: usize,
+) -> Option<crate::node::Value<'a>> {
+    use crate::node::Value;
+    use crate::value::Length;
+    let layout = format.layout();
+    match index {
+        1 => Some(Value::Token(super::alignment_name(format.alignment()))),
+        2 => Some(Value::Length(Length::from_twips(layout.space_before()))),
+        3 => Some(Value::Length(Length::from_twips(layout.space_after()))),
+        4 => Some(Value::Length(Length::from_twips(layout.left_indent()))),
+        5 => Some(Value::Length(Length::from_twips(layout.right_indent()))),
+        6 => Some(Value::Length(Length::from_twips(
+            layout.first_line_indent(),
+        ))),
+        7 => Some(Value::Bool(layout.keep_with_next())),
+        8 => Some(Value::Bool(layout.keep_together())),
+        9 => Some(Value::Bool(layout.page_break_before())),
+        10 => format
+            .style()
+            .and_then(|id| super::paragraph::style(doc, id))
+            .map(Value::Text),
+        11 => format.list_override().map(|id| Value::Int(i64::from(id))),
+        12 => format
+            .list_level()
+            .map(|level| Value::Int(i64::from(level))),
+        13 => format
+            .outline_level()
+            .map(|level| Value::Int(i64::from(level))),
+        14 => Some(Value::Bool(format.widow_control())),
+        15 => layout
+            .first_line_indent()
+            .checked_neg()
+            .filter(|n| *n > 0)
+            .map(|n| Value::Length(Length::from_twips(n))),
+        16 => Some(Value::Bool(layout.automatic_before())),
+        17 => Some(Value::Bool(layout.automatic_after())),
+        18 => Some(Value::Bool(layout.contextual_spacing())),
+        19..=30 => super::paragraph::get(doc, format, index),
+        _ => None,
+    }
+}
+
+/// The character format at `index` of a header, footer or note, whose tables
+/// hold these properties at the same places.
+fn look<'a>(
+    doc: &'a Rtf,
+    raw: &'a litchi_rtf::Formatting,
+    index: usize,
+) -> Option<crate::node::Value<'a>> {
+    use crate::node::Value;
+    let format = doc.0.package.body().retained_format(raw);
+    match index {
+        2 => format
+            .font()
+            .map(|font| Value::Text(Cow::Borrowed(font.name()))),
+        3 => Some(Value::Length(crate::value::Length::from_half_points(
+            i32::from(format.size().get()),
+        ))),
+        4 => Some(Value::Bool(format.bold())),
+        5 => Some(Value::Bool(format.italic())),
+        6 => paint(format.foreground()?),
+        7 => Some(Value::Token(super::underline_name(format.underline()))),
+        _ => None,
+    }
+}
+
 pub(super) fn cell_width(row: &Row<'_>, index: usize) -> Option<i32> {
     let cell = row.cells().get(index)?;
     if let Some(width) = cell.preferred_width()
@@ -1083,6 +1175,8 @@ impl<'f> Project<'f> for Node<'f> {
                     .saturating_add(super::stories::hyperlinks(self.doc, anchors.clone()).count())
                     .saturating_add(super::stories::pictures(self.doc, anchors).count())
             },
+            // Only a listing of the runs needs the document of the story.
+            (Kind::Paragraph, None) => return Ok(None),
             _ => Children::of(self).count(),
         };
         Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))

@@ -248,10 +248,6 @@ impl File {
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
-                #[cfg(feature = "rtf")]
-                if let File::Rtf(rtf) = self {
-                    rtf::objects::append(&mut out, rtf.package());
-                }
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()
@@ -1131,6 +1127,12 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         let child = child?;
         if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
+            #[cfg(feature = "rtf")]
+            if let Node::Rtf(node) = &child {
+                let file = node.file();
+                rtf::objects::append(out, file.package(), "/body");
+                rtf::stories::append(out, file, &doc)?;
+            }
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {

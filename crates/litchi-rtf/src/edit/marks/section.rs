@@ -429,6 +429,18 @@ pub(super) struct Region {
     inherited_by_next: bool,
 }
 
+/// Where the content of each section starts, behind its section break.
+pub(super) fn starts(package: &Package, source: &Source<'_>) -> Result<Vec<Option<usize>>, Error> {
+    let breaks = section_breaks(source);
+    let mut result = vec![None; package.sections().len()];
+    for (range, boundary) in breaks.iter().zip(package.raw().section_breaks()) {
+        if let Some(slot) = boundary.next_section.and_then(|i| result.get_mut(i)) {
+            *slot = Some(range.end);
+        }
+    }
+    Ok(result)
+}
+
 /// Group root control tokens by retained section once per transaction.
 pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Region>, Error> {
     let breaks = section_breaks(source);

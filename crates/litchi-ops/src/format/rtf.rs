@@ -21,6 +21,7 @@ pub(crate) use node::Props;
 pub use spec::Kind;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS};
 pub(crate) use spec::{alignment_name, underline_name};
+pub(crate) use stories::{is_header, story_type};
 
 use std::fmt;
 use std::path::Path;
@@ -80,6 +81,8 @@ struct RtfState {
     /// The native immutable owner, including retained open policies.
     package: Package,
     style_names: std::sync::OnceLock<Vec<usize>>,
+    /// The documents of the headers, footers and notes that were read.
+    stories: std::sync::OnceLock<stories::Documents>,
 }
 
 const fn assert_handle<T: Send + Sync + Clone>() {}
@@ -121,6 +124,7 @@ impl Rtf {
     pub(crate) fn with_package(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
             style_names: Default::default(),
+            stories: Default::default(),
             origin: self.0.origin.clone(),
             package,
         }))
@@ -295,6 +299,7 @@ impl Rtf {
         let package = Package::new()?;
         Ok(Self(Arc::new(RtfState {
             style_names: Default::default(),
+            stories: Default::default(),
             package,
             origin: None,
         })))
@@ -311,6 +316,7 @@ impl Rtf {
             Package::from_owned_bytes_with_options(bytes, options.rtf_options.unwrap_or_default())?;
         Ok(Self(Arc::new(RtfState {
             style_names: Default::default(),
+            stories: Default::default(),
             package,
             origin: None,
         })))
