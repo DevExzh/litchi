@@ -78,6 +78,9 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
     if let Some(token) = simple(source) {
         return Some(token);
     }
+    if extension(source) {
+        return Some(format!("of:=COM.MICROSOFT.{source}"));
+    }
     let separators = Separators::of(source);
     let (mut expr, marks) = parse(source, &separators)?;
     if !(separators.excel_arrays() || marks.function || marks.word || marks.bare) {
@@ -140,6 +143,29 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
         return None;
     }
     print(&expr, excel)
+}
+
+/// The getter can borrow this spelling directly. The arguments already
+/// have OpenFormula syntax and need no reformatting on the way back.
+pub(super) fn extension(source: &str) -> bool {
+    let Some((name, args)) = source.split_once('(') else {
+        return false;
+    };
+    if !open::is_microsoft_extension(name) || !args.ends_with(')') {
+        return false;
+    }
+    let mut rest = args;
+    for piece in pieces(args) {
+        rest = &rest[piece.text.len()..];
+        match piece.text.as_bytes()[0] {
+            b'[' if piece.text.starts_with("[.") || piece.text.starts_with("[$") => {},
+            b'"' | b'(' | b')' | b';' | b'+' | b'-' | b'*' | b'/' | b'=' | b'>' | b'<' => {},
+            b'0'..=b'9' if piece.text.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {},
+            _ if matches!(piece.text, "TRUE" | "FALSE") && rest.starts_with("()") => {},
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// The token of a formula that has only addresses, plain numbers, operators

@@ -202,7 +202,7 @@ fn a_cell_keeps_or_translates_a_formula() {
                 .unwrap()
                 .trim_start_matches("of:="),
             if written.starts_with("CONCAT(") {
-                "CONCAT($A$1,$B$1)"
+                "CONCAT([.$A$1];[.$B$1])"
             } else {
                 stored
             }
@@ -388,8 +388,8 @@ fn formulas(file: &File, kind: &str, keys: &[&str]) -> Vec<(String, String, Stri
 #[test]
 fn excel_extension_names_are_shown_only_when_they_replay() {
     for (source, expected) in [
-        ("PERCENTILE.EXC(A1:A4,0.5)", "PERCENTILE.EXC(A1:A4,0.5)"),
-        ("NORM.S.DIST(1,TRUE)", "NORM.S.DIST(1,TRUE())"),
+        ("PERCENTILE.EXC(A1:A4,0.5)", "PERCENTILE.EXC([.A1:.A4];0.5)"),
+        ("NORM.S.DIST(1,TRUE)", "NORM.S.DIST(1;TRUE())"),
         ("STDEV.S(A1:A4)", "of:=STDEV([.A1:.A4])"),
         ("STDEV(A1:A4)", "of:=STDEV([.A1:.A4])"),
         (

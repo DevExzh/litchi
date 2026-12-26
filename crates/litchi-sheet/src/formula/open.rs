@@ -404,6 +404,16 @@ pub fn is_renamed(name: &str) -> bool {
     renamed(without_prefix(name)).is_some()
 }
 
+/// Whether the upper-case Excel function has an unambiguous Microsoft
+/// extension name in OpenFormula, independent of its arguments.
+#[must_use]
+pub fn is_microsoft_extension(name: &str) -> bool {
+    !matches!(
+        name,
+        "BETA.DIST" | "CEILING.MATH" | "FLOOR.MATH" | "CEILING" | "FLOOR"
+    ) && matches!(renamed(name), Some(("COM.MICROSOFT.", _)))
+}
+
 /// The prefix and the name in OpenFormula of a function of Excel.
 fn renamed(name: &str) -> Option<(&'static str, &str)> {
     Some(match name {
