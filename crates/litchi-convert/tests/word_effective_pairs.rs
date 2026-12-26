@@ -611,6 +611,8 @@ fn rtf_uses_the_forms_that_word_reads() {
     assert!(own.contains("\\b1") && own.contains("\\fs44"), "{own}");
     let table = rtf(merged_cells("", true, ""));
     assert!(table.contains("\\rtlrow"));
+    let of_word = read(table.replace("\\taprtl", "").as_bytes(), FileFormat::Rtf);
+    assert_eq!(see_cells(&of_word), "true: wide=2 / a=1 b=1 / ");
     let lists = rtf(list_overrides());
     assert!(!lists.contains("\\listoverrideformat"));
     assert!(

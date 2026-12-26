@@ -1533,7 +1533,11 @@ fn table(
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = crate::word::cells::table();
-    table.props.bidi_visual = t.direction() == Some(r::TextDirection::RightToLeft);
+    // Word states the direction on the rows only.
+    let direction = t
+        .direction()
+        .or_else(|| t.rows().first().and_then(|row| row.direction()));
+    table.props.bidi_visual = direction == Some(r::TextDirection::RightToLeft);
     for (idx, row) in t.rows().iter().enumerate() {
         let style = table.props.style;
         let props = table_props::row(row, source.raw());
@@ -1553,7 +1557,7 @@ fn table(
         {
             rec.degraded(Category::Tables, Location::Document, Reason::Approximated)?;
         }
-        if table_props::has_unmapped(row, t.direction()) {
+        if table_props::has_unmapped(row, direction) {
             unsupported(rec, Category::Tables)?;
         }
         budget.reserve(&mut table.rows, 1)?;
