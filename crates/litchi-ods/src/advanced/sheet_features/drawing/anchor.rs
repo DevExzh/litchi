@@ -11,6 +11,24 @@ fn containing(runs: &[RowRun], n: u32) -> Option<&RowRun> {
 
 // Repetition applies to cell data. Drawings and annotations live only
 // at the first logical occurrence, including when both axes repeat.
+pub(in crate::advanced::sheet_features) fn objects(
+    spans: &[Span],
+    run: usize,
+) -> impl Iterator<Item = &Span> {
+    let mut end = 0;
+    super::descendants(spans, run).filter_map(move |(_, s)| {
+        if s.start < end
+            || !(s.namespace.as_deref() == Some(super::DRAW)
+                || super::is_element(s, super::OFFICE, "annotation")
+                || super::is_element(s, super::OFFICE, "annotation-end"))
+        {
+            return None;
+        }
+        end = s.end;
+        Some(s)
+    })
+}
+
 fn within(
     xml: &str,
     spans: &[Span],
@@ -35,14 +53,7 @@ fn within(
     let (range, bytes) = change;
     let mut shifted = range.start - span.start;
     let mut replaced = 0;
-    for (_, s) in super::descendants(spans, run.span) {
-        if s.start < cursor
-            || !(s.namespace.as_deref() == Some(super::DRAW)
-                || super::is_element(s, super::OFFICE, "annotation")
-                || super::is_element(s, super::OFFICE, "annotation-end"))
-        {
-            continue;
-        }
+    for s in objects(spans, run.span) {
         plain.push_str(&xml[cursor..s.start]);
         if s.end <= range.start {
             shifted -= s.end - s.start;

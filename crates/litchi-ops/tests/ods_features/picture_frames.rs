@@ -467,3 +467,37 @@ fn relative_path_survives_equal_bytes() {
     let same = file.set(PIC, props! {Key::wire("src")=>PNG}).must();
     assert_eq!(file.to_bytes().must(), same.to_bytes().must());
 }
+
+#[test]
+fn line_edits_split_only_the_repeated_data() {
+    let file = modify(&anchored(), |xml| {
+        xml.replace("<table:table-row><table:table-cell table:number-columns-repeated=\"2\"",
+                    "<table:table-row table:number-rows-repeated=\"3\"><table:table-cell table:number-columns-repeated=\"2\"")
+            .replace("<table:table-cell><draw:frame ", "<table:table-cell table:number-columns-repeated=\"3\"><office:annotation/><draw:frame ")
+    });
+    let at = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
+    for (kind, later, axis) in [
+        ("row", "/Sheet1/row[4]", "y"),
+        ("col", "/Sheet1/col[D]", "x"),
+    ] {
+        let check = |book: &File, origin: &str| {
+            assert_eq!(book.query("picture").must().count(), 1, "{kind}");
+            assert_eq!(prop(book, PIC, axis).as_deref(), Some(origin));
+            assert_eq!(
+                part(book, "content.xml")
+                    .matches("<office:annotation")
+                    .count(),
+                1
+            );
+        };
+        check(
+            &file
+                .add("/Sheet1", NewNode::wire(kind).at(at(3)))
+                .must()
+                .file,
+            "2",
+        );
+        check(&file.move_to(later, at(0)).must(), "3");
+        check(&file.move_to(later, at(2)).must(), "3");
+    }
+}
