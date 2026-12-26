@@ -351,3 +351,77 @@ fn section_predicates_select_the_same_text_for_reads_and_edits() {
         }
     }
 }
+
+#[test]
+fn section_selector_unions_match_each_alternative_once() {
+    use std::collections::BTreeSet;
+    let file = open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/document/Bug53453Section.doc").to_vec(),
+    )
+    .unwrap();
+    let queries = [
+        "body > section",
+        "body > section[columns=3]",
+        "body:has(section)",
+        "body:has(section) > p",
+        "body:not(:has(section))",
+        "body:has(sectPr[columns=3]) > p",
+        "body:has(section) > *",
+        "body > p",
+        "section[columns=1]",
+        "section[columns=3]",
+        "section",
+        "section:has(p)",
+        "body > *",
+        "*",
+        "body:has(p)",
+        "body:not(:has(section[columns=1]))",
+    ];
+    let logical = |q: &str| {
+        let paths = paths(&file, q);
+        let unique = paths
+            .iter()
+            .map(|p| p.replace("/body/section[1]", "/section[2]"))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(paths.len(), unique.len(), "duplicate match in {q}");
+        unique
+    };
+    let singles = queries.map(logical);
+    for (i, a) in queries.iter().enumerate() {
+        for (j, b) in queries.iter().enumerate() {
+            if i != j {
+                let query = format!("{a}, {b}");
+                assert_eq!(logical(&query), &singles[i] | &singles[j], "{query}");
+            }
+        }
+    }
+    assert_eq!(
+        paths(&file, "body:has(section) > *"),
+        paths(&file, "body > *")
+    );
+}
+
+#[test]
+fn section_filters_keep_alias_matches_local_to_their_own_branch() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/document/Bug53453Section.doc").to_vec(),
+    )
+    .unwrap();
+    // A nonmatching section step cannot make another branch's wildcard
+    // or positional counter see the alias.
+    for other in ["*", "body > *", "body:has(p) > *", "section[1]"] {
+        let q = format!("body > section[columns=1], {other}");
+        assert_eq!(paths(&file, &q), paths(&file, other), "{q}");
+    }
+    for q in [
+        "body:has(section[columns=3]):not(:has(section[columns=1]))",
+        "body:has(sectPr[columns=1],sectionBreak[columns=3])",
+        "body:has(section):not(:has(*:has(sectPr)))",
+    ] {
+        assert_eq!(paths(&file, q), ["/body"], "{q}");
+    }
+    let q = "body > section[columns=3], section[columns=3], body > p";
+    let hits = paths(&file, q);
+    assert_eq!(hits, ["/body/p[1]", "/body/p[2]", "/body/section[1]"]);
+    assert_eq!(file.query(q).unwrap().limit(4).count(), 3);
+}
