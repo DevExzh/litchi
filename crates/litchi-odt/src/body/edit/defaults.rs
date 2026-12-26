@@ -29,7 +29,7 @@ impl BodyEdits {
             && let Some(scripts) = &update.text.scripts
         {
             let root = &body.tree.style_prefixes;
-            let bindings = index.bindings(body.styles, held.root);
+            let bindings = super::xml::FaceBindings::new(held.root, index.catalog(body.styles));
             let mut previous: Option<(&str, String)> = None;
             for (font, key) in scripts
                 .fonts

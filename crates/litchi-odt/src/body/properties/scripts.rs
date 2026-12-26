@@ -103,13 +103,13 @@ impl<'a> TextProperties<'a> {
         fields.push((slot, store(raw)));
     }
 
+    pub(crate) fn face_references(&self) -> [Option<&str>; 3] {
+        [self.fields[6].as_deref(), self.raw(0), self.raw(2)]
+    }
+
     /// Slots with literal families or no local setting have no face to look up.
     pub(crate) fn resolved_faces(&self) -> [bool; 3] {
-        [
-            self.fields[6].is_none(),
-            self.raw(0).is_none(),
-            self.raw(2).is_none(),
-        ]
+        self.face_references().map(|name| name.is_none())
     }
 
     /// Resolve the font-face identifier to its family before exposing a
@@ -120,9 +120,14 @@ impl<'a> TextProperties<'a> {
         bindings: &xml::FaceBindings<'_>,
         resolved: &mut [bool; 3],
     ) {
-        let names = [self.fields[6].as_deref(), self.raw(0), self.raw(2)];
+        let names = self.face_references();
         // Decode only possible matches. An entity can hide the spelling.
-        if !tag.as_bytes().contains(&b'&') && !names.iter().flatten().any(|n| tag.contains(*n)) {
+        if !tag.as_bytes().contains(&b'&')
+            && !names
+                .iter()
+                .flatten()
+                .any(|n| n.len() <= tag.len() && tag.contains(*n))
+        {
             return;
         }
         let face = bindings.face(tag);
