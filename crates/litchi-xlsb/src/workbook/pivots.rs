@@ -3,6 +3,7 @@
 
 use super::Workbook;
 use crate::package::error::{Error, Result};
+use crate::package::formula::View;
 use crate::package::pivot::PivotCacheWorksheetSource;
 use crate::raw::{Cursor, Limits, Record, kind};
 use litchi_opc::{PackURI, Relationships, constants::relationship_type as rt};
@@ -74,6 +75,21 @@ pub(super) struct Details {
     data: Vec<(u32, Function, Option<String>)>,
 }
 
+fn set_binding(table: &mut litchi_sheet::pivot::PivotTable, view: &View, sheet: &str) {
+    table.sheet_name = sheet.to_owned();
+    table.name = view.name().to_owned();
+    table.cache_id = view.cache_id();
+    if let Some(rect) = view.location() {
+        table.location_ref = rect.a1();
+    }
+}
+
+pub(super) fn binding(view: &View, sheet: &str) -> Report {
+    let mut report = Report::default();
+    set_binding(&mut report.table, view, sheet);
+    report
+}
+
 pub(super) fn read(
     bytes: &[u8],
     cache: Option<&[u8]>,
@@ -82,21 +98,12 @@ pub(super) fn read(
 ) -> Result<Report> {
     let mut details = Details::default();
     let view = Workbook::parse_pivot_view(bytes, 0, limits, Some(&mut details))?;
-    let mut r = if details.incomplete {
-        Report::default()
-    } else {
-        details.report
-    };
+    let mut r = details.report;
     let t = &mut r.table;
-    t.sheet_name = sheet.to_owned();
-    t.name = view.name().to_owned();
-    t.cache_id = view.cache_id();
-    if let Some(rect) = view.location() {
-        t.location_ref = rect.a1();
-    }
     if details.incomplete {
-        return Ok(r);
+        return Ok(binding(&view, sheet));
     }
+    set_binding(t, &view, sheet);
     let s = &mut r.settings;
     s.name = Some(t.name.clone());
     if let Some((refresh, source, names)) =
@@ -128,6 +135,21 @@ pub(super) fn read(
             });
         }
     }
+    // Check the whole report before copying a heading for each reference.
+    let mut indexes = details
+        .rows
+        .iter()
+        .chain(&details.columns)
+        .chain(&details.pages)
+        .chain(details.data.iter().map(|d| &d.0));
+    let mut remaining = 32 * 1024 * 1024usize;
+    for &index in &mut indexes {
+        let len = t.field_names.get(index as usize).map_or(15, String::len);
+        let Some(left) = remaining.checked_sub(len) else {
+            return Ok(binding(&view, sheet));
+        };
+        remaining = left;
+    }
     let row = details.rows.first();
     let outer = row.or_else(|| details.columns.first());
     for (i, f) in details.fields.into_iter().enumerate() {
@@ -148,19 +170,11 @@ pub(super) fn read(
             s.subtotals = Some(f.subtotal);
         }
     }
-    // One heading may be referenced many times. Bound expanded labels separately
-    // from the part size so repeated references cannot multiply a long string.
-    let mut remaining = 32 * 1024 * 1024usize;
-    let mut name = |index: u32| -> Result<String> {
-        let Some(text) = t.field_names.get(index as usize) else {
-            return Ok(format!("Field{index}"));
-        };
-        remaining = remaining
-            .checked_sub(text.len())
-            .ok_or(Error::InvalidFormat(
-                "PivotTable field labels exceed the report budget",
-            ))?;
-        Ok(text.clone())
+    let name = |index: u32| {
+        t.field_names
+            .get(index as usize)
+            .cloned()
+            .unwrap_or_else(|| format!("Field{index}"))
     };
     for (indexes, axis, roles) in [
         (details.rows, PivotAxis::Row, &mut t.row_fields),
@@ -169,7 +183,7 @@ pub(super) fn read(
     ] {
         for (index, position) in indexes.into_iter().zip(0..) {
             roles.push(PivotFieldRole {
-                field_name: name(index)?,
+                field_name: name(index),
                 axis,
                 position,
             });
@@ -177,7 +191,7 @@ pub(super) fn read(
     }
     for (index, function, display_name) in details.data {
         t.data_fields.push(PivotDataField {
-            field_name: name(index)?,
+            field_name: name(index),
             function,
             display_name,
         });
