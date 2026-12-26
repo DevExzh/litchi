@@ -125,8 +125,9 @@ The comparisons are `equals`, `notEquals`, `beginsWith`, `endsWith`, `contains`,
 `notContains`, `greaterThan`, `greaterThanEqual`, `lessThan`, `lessThanEqual`,
 `between` and `notBetween`. Give two bounds as in `Region:between:East:North`.
 The bounds cannot contain a comma or colon. The label comparison uses
-literal text. Date filters, wildcard patterns and numeric operands on mixed
-label types are unsupported. Use an empty string to clear either filter.
+literal text. Date filters and wildcard patterns are unsupported. For mixed
+label types, only `endsWith` accepts a numeric operand. Use an empty string
+to clear either filter.
 
 `showDataAs` sets the default calculation for all measures. Choose `normal`,
 `percentOfTotal`, `percentOfRow`, `percentOfCol` or `index`. With a single row

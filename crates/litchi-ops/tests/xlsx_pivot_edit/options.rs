@@ -599,3 +599,23 @@ fn changing_label_options_keeps_formats_on_unchanged_cells() {
         );
     }
 }
+
+#[test]
+fn mixed_labels_match_numeric_suffixes_as_text() {
+    let file = sales()
+        .set("/Sheet1/A5", props! {Key::wire("value")=>10})
+        .unwrap()
+        .set("/Sheet1/A3", props! {Key::wire("value")=>"A10"})
+        .unwrap();
+    let pivot = PIVOT.replace(
+        r#""rows":"Region""#,
+        r#""rows":"Region","labelFilter":"Region:endsWith:0""#,
+    );
+    let filtered = run(&file, &format!("[{pivot}]"));
+    assert_eq!(
+        cells(&filtered, "B6:B8"),
+        [["10"], ["A10"], ["Grand Total"]]
+    );
+    let next = set(&filtered, r#""labelFilter":"Region:endsWith:1""#);
+    assert_eq!(cells(&next, "B6:B6"), [["Grand Total"]]);
+}

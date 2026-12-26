@@ -257,9 +257,12 @@ impl Selection {
         if let Some(label) = &label {
             let column = &source.cache.cache_fields[label.field as usize];
             let (a, b) = (key(label.first), key(label.second));
-            if [label.first, label.second]
-                .iter()
-                .any(|v| v.trim().parse::<f64>().is_ok())
+            // Excel compares a suffix to the displayed label even when
+            // the field contains both numbers and strings.
+            if label.op != 3
+                && [label.first, label.second]
+                    .iter()
+                    .any(|v| v.trim().parse::<f64>().is_ok())
                 && column
                     .shared_items
                     .iter()
