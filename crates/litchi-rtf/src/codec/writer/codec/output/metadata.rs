@@ -10,7 +10,10 @@ use super::super::{
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789ABCDEF";
 
-fn write_password_hash_hex<W: Write + ?Sized>(writer: &mut Writer<W>, bytes: &[u8]) -> io::Result<()> {
+fn write_password_hash_hex<W: Write + ?Sized>(
+    writer: &mut Writer<W>,
+    bytes: &[u8],
+) -> io::Result<()> {
     let mut chunk = [0_u8; 512];
     let mut used = 0usize;
     for byte in bytes {

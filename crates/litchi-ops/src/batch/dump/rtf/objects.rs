@@ -356,36 +356,45 @@ fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<I
     }
     let mut props = Props::new();
     let mut align = "left";
-    match file.plain_note(index, blank) {
-        Some(story) => {
-            let body = story.body();
-            let mut runs = body.runs();
-            let first = runs.next();
-            *exact &= runs.all(|run| first.is_some_and(|first| run.same_format(first)));
-            let first = body.paragraphs().next().map(|p| p.format());
-            let layout = first.map(|f| f.alignment());
-            if let Some(d) = first.and_then(|f| f.direction()) {
-                let name = if d == litchi_rtf::text::Direction::RightToLeft {
-                    "rtl"
-                } else {
-                    "ltr"
-                };
-                push(&mut props, "direction", Some(name));
-            }
-            align = crate::format::rtf::alignment_name(layout.unwrap_or_default());
-            *exact &= story.fields().is_empty()
-                && story.tables().is_empty()
-                && story.pictures().is_empty()
-                && story.raw().bookmarks().bookmarks().is_empty()
-                && story.revisions().is_empty()
-                && body.paragraphs().all(|p| {
-                    p.format().style().is_none()
-                        && Some(p.format().alignment()) == layout
-                        && p.format().direction() == first.and_then(|f| f.direction())
-                })
-                && litchi_rtf::edit::BreakKind::in_body(&story).is_empty();
-        },
-        None => *exact = false,
+    // The parser already retained the first character format. Only
+    // flattened layout or mixed content needs a separate story view.
+    let package = file.package();
+    if package.has_flattened_story_paragraphs()
+        || package.has_mixed_story_formatting()
+        || text.contains('\n')
+        || !native.story_events.is_empty()
+    {
+        match file.plain_note(index, blank) {
+            Some(story) => {
+                let body = story.body();
+                let mut runs = body.runs();
+                let first = runs.next();
+                *exact &= runs.all(|run| first.is_some_and(|first| run.same_format(first)));
+                let first = body.paragraphs().next().map(|p| p.format());
+                let layout = first.map(|f| f.alignment());
+                if let Some(d) = first.and_then(|f| f.direction()) {
+                    let name = if d == litchi_rtf::text::Direction::RightToLeft {
+                        "rtl"
+                    } else {
+                        "ltr"
+                    };
+                    push(&mut props, "direction", Some(name));
+                }
+                align = crate::format::rtf::alignment_name(layout.unwrap_or_default());
+                *exact &= story.fields().is_empty()
+                    && story.tables().is_empty()
+                    && story.pictures().is_empty()
+                    && story.raw().bookmarks().bookmarks().is_empty()
+                    && story.revisions().is_empty()
+                    && body.paragraphs().all(|p| {
+                        p.format().style().is_none()
+                            && Some(p.format().alignment()) == layout
+                            && p.format().direction() == first.and_then(|f| f.direction())
+                    })
+                    && litchi_rtf::edit::BreakKind::in_body(&story).is_empty();
+            },
+            None => *exact = false,
+        }
     }
     push(&mut props, "text", Some(text));
     push(&mut props, "align", Some(align));

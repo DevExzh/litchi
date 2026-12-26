@@ -31,7 +31,7 @@ impl Sections {
         let count = package.paragraph_count();
         let ordinal = package.sections().len() + self.entries.len();
         let pos = match node.placement() {
-            None if ordinal == 0 => 0,
+            None | Some(Placement::End) if ordinal == 0 => 0,
             None | Some(Placement::End) => count,
             Some(Placement::Start) => 0,
             Some(Placement::Position(index)) => index.get(),
