@@ -5,15 +5,15 @@
 //! This module keeps those checks separate from the ZIP rewrite so callers do
 //! not accidentally admit a record by looking at only one representation.
 
+use litchi_iwa_codecs::package::media::{
+    DataMetadataMapEntry, DataMetadataMapSource, DataMetadataMapVisitor, DecodeError,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     varint::encoded_len,
     wire::{WireFieldView, WireView},
 };
 use litchi_iwa_core::{ArchiveObject, FieldType};
-use litchi_iwa_protos::package_metadata_media_codec::{
-    DataMetadataMapEntry, DataMetadataMapSource, DataMetadataMapVisitor, DecodeError,
-};
 
 use super::{
     Error, MOVIE_MESSAGE_TYPE, MediaBudget, MediaSelection, OwnedMetadataFacts, Package,

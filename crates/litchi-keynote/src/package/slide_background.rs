@@ -15,6 +15,12 @@ use litchi_iwa_archive::{
     package::{EntryEdit, ExactArtifacts},
 };
 use litchi_iwa_codecs::keynote::slide_background as codec;
+use litchi_iwa_codecs::package::metadata::{
+    self as metadata_codec, Batch as MetadataBatch, ComponentSelector, ExternalReferenceAddition,
+    ExternalReferenceRemoval, ObjectUuidAddition, ObjectUuidRemoval, PackageMetadataVisitor,
+    RemovalBatch, RewriteOptions as MetadataRewriteOptions, UuidBits,
+    inspect_package_metadata_with_visitor, remove_package_metadata, rewrite_package_metadata,
+};
 use litchi_iwa_common::{
     WireLimits,
     color::{RgbColorSpace, Rgba},
@@ -23,12 +29,6 @@ use litchi_iwa_common::{
     wire::{WireFieldView, WireView},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldType, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::{
-    self as metadata_codec, Batch as MetadataBatch, ComponentSelector, ExternalReferenceAddition,
-    ExternalReferenceRemoval, ObjectUuidAddition, ObjectUuidRemoval, PackageMetadataVisitor,
-    RemovalBatch, RewriteOptions as MetadataRewriteOptions, UuidBits,
-    inspect_package_metadata_with_visitor, remove_package_metadata, rewrite_package_metadata,
-};
 use thiserror::Error as ThisError;
 
 use super::{Package, PhysicalSource, ReadError, SLIDE_MESSAGE_TYPE, SemanticLimitKind};
