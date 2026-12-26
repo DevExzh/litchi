@@ -190,11 +190,8 @@ fn readable(bytes: &[u8], compound: bool) -> bool {
     if compound {
         return litchi_cfb::OleFile::open_slice(bytes, Default::default()).is_ok();
     }
-    let probe = litchi_opc::probe_package_catalog_from_reader(
-        &mut std::io::Cursor::new(bytes),
-        Default::default(),
-    );
-    !matches!(probe, Err(litchi_opc::OpcError::ZipError(_)))
+    let archive = litchi_opc::phys_pkg::PhysPkgReader::new(bytes, Default::default());
+    !matches!(archive, Err(litchi_opc::OpcError::ZipError(_)))
 }
 
 /// The compound file in which Windows packages the file `name`.
