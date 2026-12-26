@@ -925,6 +925,10 @@ fn add_drawing(
         }
         position.add(file, parent, &mut spec, &mut placement)?;
     }
+    // Calc fits custom shapes to their text unless the style fixes the frame.
+    if !picture && placement.cell.is_some() && effects.rotation.is_none() {
+        effects.rotation = Some(0.);
+    }
     let resource = if picture {
         let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
         let image = resource(file, &src)?;

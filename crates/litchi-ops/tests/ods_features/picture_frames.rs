@@ -288,3 +288,60 @@ fn anchored_shape_follows_the_grid() {
     item.props = Some(litchi_ops::Props::from_props(props! {Key::wire("name")=>"Copy"}).must());
     assert!(part(file.apply(item).must().file(), "content.xml").contains("Copy.F7"));
 }
+
+#[test]
+fn rotation_moves_both_markers_together() {
+    for kind in ["picture", "shape"] {
+        for angle in [30, 90] {
+            let node = if kind == "picture" {
+                picture()
+            } else {
+                NewNode::wire("shape").prop(Key::wire("text"), "Hello")
+            };
+            let file = workbook()
+                .add(
+                    "/Sheet1",
+                    node.prop(Key::wire("anchor"), "C3:E6")
+                        .prop(Key::wire("rotation"), angle),
+                )
+                .must()
+                .file;
+            let path = if kind == "picture" { PIC } else { SHAPE };
+            for book in [
+                &file,
+                &file
+                    .set(
+                        path,
+                        props! {Key::wire("width")=>4,Key::wire("rotation")=>45},
+                    )
+                    .must(),
+            ] {
+                let xml = part(book, "content.xml");
+                let attr = |k: &str| {
+                    xml.split_once(&format!("{k}=\""))
+                        .unwrap()
+                        .1
+                        .split('"')
+                        .next()
+                        .unwrap()
+                };
+                let (x, y) = attr("draw:transform")
+                    .split_once("translate (")
+                    .unwrap()
+                    .1
+                    .trim_end_matches(')')
+                    .split_once(' ')
+                    .unwrap();
+                assert_eq!(attr("table:end-x"), x);
+                assert_eq!(attr("table:end-y"), y);
+                if kind == "shape" {
+                    assert!(xml.contains(r#"draw:auto-grow-height="false""#));
+                }
+                let flat = book.set(path, props! {Key::wire("rotation")=>0}).must();
+                assert!(
+                    part(&flat, "content.xml").contains(r#"table:end-x="0cm" table:end-y="0cm""#)
+                );
+            }
+        }
+    }
+}
