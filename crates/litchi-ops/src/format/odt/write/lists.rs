@@ -55,7 +55,7 @@ pub(super) fn request(
     let binding = leaf.and_then(|p| p.list_binding());
     let original = binding.map_or(Numbering::None, |v| v.0);
     let old = binding.and_then(|v| v.1);
-    let id = if let Some((key, _)) = props
+    let mut id = if let Some((key, _)) = props
         .iter()
         .find(|(k, _)| k.as_str().eq_ignore_ascii_case("numId"))
     {
@@ -136,6 +136,15 @@ pub(super) fn request(
             );
         }
     }
+    // An imported numbered paragraph can use the same style spelling as
+    // a generated list. Its old definition must not constrain a generic edit.
+    if id.is_some()
+        && find_prop(props, "numId").is_none()
+        && leaf.is_some_and(|p| !p.has_list_wrapper())
+        && (kind.is_some() || depth.is_some())
+    {
+        id = None;
+    }
     if let Some(id) = id {
         let (_, is_bullet) = body.explicit_list(id, level).ok_or_else(|| {
             unsupported(if depth.is_some() && body.explicit_list(id, 0).is_some() {
@@ -164,7 +173,7 @@ pub(super) fn request(
     } else {
         Numbering::Ordered(level, start)
     };
-    if after == original && id == old {
+    if after == original && (id == old || find_prop(props, "numId").is_none()) {
         return Ok(None);
     }
     if restricted() {

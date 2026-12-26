@@ -50,6 +50,10 @@ impl Wrapper {
     }
 }
 
+fn explicit_name(name: &str) -> bool {
+    name.starts_with(LIST_PREFIX) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 impl Body<'_> {
     /// Resolve a style created for an explicit list reference.
     #[doc(hidden)]
@@ -57,9 +61,7 @@ impl Body<'_> {
     pub fn explicit_list(&self, index: u32, depth: u8) -> Option<(String, bool)> {
         let style = self.list_parts()?.list_styles().nth(index as usize)?;
         let name = style.name()?;
-        if !name.starts_with(LIST_PREFIX)
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
+        if !explicit_name(&name) {
             return None;
         }
         let kind = style.level(u16::from(depth) + 1)?.kind();
@@ -126,6 +128,13 @@ impl<'a> Node<'a> {
         self.list_binding().map(|(n, _, _)| n)
     }
 
+    /// Whether this paragraph owns a linked list item.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_list_wrapper(self) -> bool {
+        self.wrapper().is_some_and(|w| w.group != 0)
+    }
+
     /// The paragraph label, explicit list style index and number token.
     #[doc(hidden)]
     #[must_use]
@@ -179,9 +188,7 @@ impl<'a> Node<'a> {
             (name?, level, item.raw_attribute(Ns::Text, "start-value"))
         };
         let style = self.body.list_parts()?.list_style(&name)?;
-        let id = name
-            .starts_with(LIST_PREFIX)
-            .then_some(style.index() as u32);
+        let id = explicit_name(&name).then_some(style.index() as u32);
         let entry = style.level(level)?;
         let depth = u8::try_from(level.checked_sub(1)?)
             .ok()

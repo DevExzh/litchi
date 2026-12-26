@@ -1,4 +1,4 @@
-use super::{File, FileFormat, open_bytes, regressions::document};
+use super::{File, FileFormat, open_bytes, prop, regressions::document};
 use litchi_ops::{BatchItem, BatchMode, Code, Key, NewNode, Props};
 use std::io::{Cursor, Read, Write};
 
@@ -203,5 +203,36 @@ fn definition_names_share_the_dump_budget() {
             prop(&replay(&f), "/numbering/abstractNum[2]", "name"),
             Some(name)
         );
+    }
+}
+
+#[test]
+fn a_matching_style_name_does_not_pin_a_generic_edit() {
+    for name in ["litchi_NumberA", "litchi_NumberDot.x"] {
+        let file = document(
+            &format!(
+                r#"<text:list-style style:name="{name}"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style>"#
+            ),
+            &format!(
+                r#"<text:numbered-paragraph text:style-name="{name}" text:list-id="seq"><text:p>one</text:p></text:numbered-paragraph>"#
+            ),
+        );
+        let path = "/body/p[1]";
+        if let Some(id) = prop(&file, path, "numId") {
+            assert_eq!(
+                file.set(path, Props::from_wire([("numId", id)]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+        for assignment in [("listStyle", "ordered"), ("numLevel", "1")] {
+            let updated = file.set(path, Props::from_wire([assignment])).unwrap();
+            assert_eq!(
+                prop(&updated, path, assignment.0).as_deref(),
+                Some(assignment.1)
+            );
+        }
     }
 }
