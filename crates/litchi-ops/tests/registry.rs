@@ -9,6 +9,10 @@
 //! As with the capability goldens, a build with `encryption` writes the DOCX,
 //! XLSX and XLSB snapshots as `<format>-encryption.json`: that feature adds
 //! operation gaps to those formats.
+#[cfg(all(feature = "pptx-math", not(feature = "equation")))]
+#[path = "support/pptx_equations.rs"]
+mod pptx_equations;
+
 use litchi_core::FileFormat;
 
 #[test]
@@ -56,6 +60,16 @@ fn registry_goldens_follow_enabled_formats() {
         let expected = std::fs::read_to_string(&path).unwrap_or_else(|error| {
             panic!("{}: {error}; bless with LITCHI_BLESS=1", path.display())
         });
+        #[cfg(all(feature = "pptx-math", not(feature = "equation")))]
+        if format == FileFormat::Pptx {
+            let mut expected = serde_json::from_str(&expected).unwrap();
+            pptx_equations::native_only(&mut expected);
+            assert_eq!(
+                expected,
+                serde_json::from_str::<serde_json::Value>(&actual).unwrap()
+            );
+            continue;
+        }
         assert_eq!(expected, actual, "{golden_name}");
     }
 }

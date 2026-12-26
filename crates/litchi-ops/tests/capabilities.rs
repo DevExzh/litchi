@@ -3,6 +3,10 @@
 #[path = "capabilities/docx.rs"]
 mod docx;
 
+#[cfg(all(feature = "pptx-math", not(feature = "equation")))]
+#[path = "support/pptx_equations.rs"]
+mod pptx_equations;
+
 use litchi_core::FileFormat;
 #[cfg(any(feature = "docx", feature = "ppt", feature = "pptx"))]
 use litchi_ops::Code;
@@ -97,6 +101,10 @@ fn capability_goldens_follow_enabled_formats() {
                 .as_object_mut()
                 .unwrap()
                 .remove("export");
+        }
+        #[cfg(all(feature = "pptx-math", not(feature = "equation")))]
+        if format == FileFormat::Pptx {
+            pptx_equations::native_only(&mut expected_value);
         }
         assert_eq!(actual_value, expected_value, "{golden_name}");
     }
