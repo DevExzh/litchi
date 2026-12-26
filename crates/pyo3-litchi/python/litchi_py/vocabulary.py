@@ -3604,15 +3604,9 @@ NoteSlideProps = TypedDict("NoteSlideProps", {}, total=False)
 NotesProps = TypedDict(
     "NotesProps",
     {
-        "bold": bool,
-        "color": Union[str, RGBColor],
         "direction": Literal["ltr", "rtl"],
-        "font": str,
-        "italic": bool,
         "lang": str,
-        "size": Union[int, float, str, Length],
         "text": str,
-        "underline": bool,
     },
     total=False,
 )
@@ -4490,7 +4484,6 @@ SlideProps = TypedDict(
         "hidden": bool,
         "layout": str,
         "name": str,
-        "notes": str,
         "text": str,
         "title": str,
         "transition": str,

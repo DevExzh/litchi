@@ -211,13 +211,13 @@
         },
         "title": {
           "type": "string",
-          "add": true,
+          "add": false,
           "set": false,
           "get": true
         },
         "layout": {
           "type": "string",
-          "add": true,
+          "add": false,
           "set": false,
           "get": true
         },
@@ -229,13 +229,13 @@
         },
         "text": {
           "type": "string",
-          "add": true,
+          "add": false,
           "set": false,
           "get": true
         },
         "notes": {
           "type": "string",
-          "add": true,
+          "add": false,
           "set": false,
           "get": true
         },
@@ -3196,7 +3196,7 @@
       "element": "notes",
       "parent": "slide",
       "operations": {
-        "add": true,
+        "add": false,
         "set": true,
         "get": true,
         "query": true,
@@ -3217,61 +3217,45 @@
         "text": {
           "type": "string",
           "clearable": true,
-          "add": true,
+          "add": false,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": true,
+          "add": false,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": true,
+          "add": false,
           "set": true,
           "get": true
         },
         "underline": {
           "type": "bool",
-          "add": true,
+          "add": false,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": true,
+          "add": false,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
-          "add": true,
+          "add": false,
           "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "direction": {
-          "type": "enum",
-          "values": [
-            "ltr",
-            "rtl"
-          ],
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "lang": {
-          "type": "string",
-          "add": true,
+          "add": false,
           "set": true,
           "get": true
         }
@@ -3289,8 +3273,8 @@
       "element": "comment",
       "parent": "slide",
       "operations": {
-        "add": true,
-        "set": true,
+        "add": false,
+        "set": false,
         "get": true,
         "query": true,
         "remove": false
@@ -3303,41 +3287,26 @@
       "properties": {
         "text": {
           "type": "string",
-          "clearable": true,
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "author": {
           "type": "string",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "initials": {
           "type": "string",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         },
         "date": {
           "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "x": {
-          "type": "length",
-          "unit": "emu",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "y": {
-          "type": "length",
-          "unit": "emu",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         }
       },

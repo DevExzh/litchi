@@ -47,18 +47,9 @@ pub(super) fn add_text_props<'a>(
         return Ok(inline_text_props(props));
     }
     if format == Some(FileFormat::Odp)
-        && [
-            "shape",
-            "textbox",
-            "connector",
-            "connection",
-            "line",
-            "slide",
-            "comment",
-            "notes",
-        ]
-        .iter()
-        .any(|k| kind.eq_ignore_ascii_case(k))
+        && ["shape", "textbox", "connector", "connection", "line"]
+            .iter()
+            .any(|k| kind.eq_ignore_ascii_case(k))
     {
         // The ODP drawing writer accepts one paragraph per line.
         return Ok(inline_text_props(props));

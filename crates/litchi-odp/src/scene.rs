@@ -51,11 +51,11 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
-pub(crate) use change::Fragment;
+use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
-    Scope, ShapeAction, SlideContent, StoryRef,
+    Scope, ShapeAction, StoryRef,
 };
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
@@ -76,7 +76,7 @@ pub(crate) fn apply_changes(
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
     let scene = Scene::parse(content)?;
-    let plan = change::plan_in(content, &scene, changes, Some(source))?;
+    let plan = change::plan(content, &scene, changes)?;
     if plan.is_empty() {
         return Ok(None);
     }

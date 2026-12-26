@@ -398,9 +398,7 @@ pub(super) static RUN_PLAIN: &[PropSpec] = &[
 ];
 
 /// Speaker notes.
-pub(crate) static NOTES_PROPS: &[PropSpec] =
-    &extend::<_, { NOTES_PLAIN.len() + super::text::NOTES.len() }>(NOTES_PLAIN, super::text::NOTES);
-pub(super) const NOTES_PLAIN: &[PropSpec] = &[
+pub(crate) const NOTES_PROPS: &[PropSpec] = &[
     PropSpec::new("text", ValueType::Text),
     PropSpec::new("bold", ValueType::Bool),
     PropSpec::new("italic", ValueType::Bool),
@@ -416,8 +414,6 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
     PropSpec::new("author", ValueType::Text),
     PropSpec::new("initials", ValueType::Text),
     PropSpec::new("date", ValueType::Text),
-    length("x", LengthSpec::POSITION),
-    length("y", LengthSpec::POSITION),
 ];
 
 /// A master page.

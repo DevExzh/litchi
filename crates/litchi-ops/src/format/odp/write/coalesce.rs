@@ -244,9 +244,7 @@ impl Odp {
         if nodes.iter().any(|node| {
             matches!(
                 node.element(),
-                crate::format::odp::Kind::Hyperlink
-                    | crate::format::odp::Kind::Comment
-                    | crate::format::odp::Kind::Presentation
+                crate::format::odp::Kind::Hyperlink | crate::format::odp::Kind::Presentation
             )
         }) {
             return Ok(None);

@@ -16,7 +16,7 @@ use litchi_odf_common::XmlStreamLimits;
 pub use litchi_odf_common::annotation::Annotation;
 pub use model::{Anchor, Info, Position};
 
-pub(crate) use codec::{add, annotations, comment_splice, find, remove, replace};
+pub(crate) use codec::{add, annotations, find, remove, replace};
 
 /// Inventory the annotations of a presentation `content.xml` (or a flat
 /// presentation document) in document order, without opening a package.
