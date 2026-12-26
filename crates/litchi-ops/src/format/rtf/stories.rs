@@ -8,6 +8,57 @@
 use litchi_rtf::{HeaderFooter, HeaderFooterType, Note};
 
 use super::Rtf;
+use litchi_rtf::edit::{StoryId, StoryPlaces};
+use std::sync::OnceLock;
+
+/// The places of the headers, footers and notes, and each header and footer as
+/// a document of its own, made on demand: only the runs, links and pictures of
+/// a story need one.
+pub(super) struct Documents {
+    places: StoryPlaces,
+    /// The headers and footers in source order.
+    files: Vec<OnceLock<Option<Rtf>>>,
+}
+
+impl Rtf {
+    fn documents(&self) -> Option<&Documents> {
+        if self.0.stories.get().is_none() {
+            let package = &self.0.package;
+            let sections = package.sections().iter();
+            let count = sections.map(|s| s.headers_footers.len()).sum();
+            let mut files = Vec::new();
+            files.resize_with(count, OnceLock::new);
+            let places = StoryPlaces::new(package).ok()?;
+            _ = self.0.stories.set(Documents { places, files });
+        }
+        self.0.stories.get()
+    }
+
+    /// The document of a header or footer, or nothing if it cannot stand on
+    /// its own. A clone of the file keeps it.
+    pub(super) fn story(&self, section: usize, story: usize) -> Option<&Rtf> {
+        let sections = self.0.package.sections().iter().take(section);
+        let earlier: usize = sections.map(|s| s.headers_footers.len()).sum();
+        let file = self.documents()?.files.get(earlier + story)?;
+        file.get_or_init(|| self.read_story(section, story))
+            .as_ref()
+    }
+
+    /// The document of a header or footer, made anew. It is for reading only.
+    pub(crate) fn read_story(&self, section: usize, story: usize) -> Option<Rtf> {
+        let id = StoryId::HeaderFooter(section, story);
+        let document = self.documents()?.places.view(id).ok()?;
+        // The runs must belong to the paragraphs that the story shows.
+        let section = self.0.package.sections().get(section)?;
+        let mut paragraphs = document.body().paragraphs();
+        for held in section.headers_footers.get(story)?.paragraphs.iter() {
+            if paragraphs.next()?.to_text() != held.text {
+                return None;
+            }
+        }
+        Some(self.with_view(document))
+    }
+}
 
 /// Whether a native header/footer kind is a header (`true`) or footer.
 pub(crate) const fn is_header(kind: HeaderFooterType) -> bool {
@@ -18,6 +69,16 @@ pub(crate) const fn is_header(kind: HeaderFooterType) -> bool {
             | HeaderFooterType::HeaderLeft
             | HeaderFooterType::HeaderRight
     )
+}
+
+/// The kind with the same place on the pages: a reader shows only the last of
+/// the headers for all pages and for odd pages.
+pub(crate) const fn slot(kind: HeaderFooterType) -> HeaderFooterType {
+    match kind {
+        HeaderFooterType::HeaderRight => HeaderFooterType::Header,
+        HeaderFooterType::FooterRight => HeaderFooterType::Footer,
+        kind => kind,
+    }
 }
 
 /// The unified `type` token of a native header/footer kind.
