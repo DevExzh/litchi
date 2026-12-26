@@ -120,7 +120,7 @@ impl SheetHandle {
         file: &Xlsb,
         pos: usize,
         request: Option<&str>,
-        omitted: Option<&mut bool>,
+        omitted: Option<&mut litchi_sheet::content::Content>,
     ) -> Result<Settings> {
         let mut details = Details::default();
         let dump = omitted.is_some();
@@ -143,7 +143,7 @@ impl SheetHandle {
         pos: usize,
         request: Option<&str>,
         details: &mut Details,
-        omitted: Option<&mut bool>,
+        omitted: Option<&mut litchi_sheet::content::Content>,
     ) -> Result<crate::format::workbook::settings::Settings> {
         use crate::format::workbook::settings::{Settings, wants};
         let mut out = Settings::default();
@@ -202,11 +202,7 @@ impl SheetHandle {
                 }
             };
             if let Some(skipped) = omitted {
-                *skipped = features.has_setup
-                    || features
-                        .view
-                        .as_ref()
-                        .is_some_and(|v| !v.display.grid_lines || !v.display.row_column_headers);
+                *skipped = features.content;
             }
             details.page = features.page_setup;
             details.breaks = features.page_breaks;

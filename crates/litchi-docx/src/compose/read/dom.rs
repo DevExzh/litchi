@@ -66,6 +66,11 @@ impl<'a> Node<'a> {
             .map(|(_, value)| value.as_str())
     }
 
+    /// Whether the name of some attribute passes `test`.
+    pub(super) fn any_attr(self, test: impl Fn(&str) -> bool) -> bool {
+        self.attributes().iter().any(|(name, _)| test(name))
+    }
+
     fn descendants(self) -> std::ops::Range<usize> {
         self.index + 1..self.tree.entries[self.index].end
     }
@@ -100,6 +105,16 @@ impl<'a> Node<'a> {
 
     pub(super) fn child_val(self, name: &str) -> Option<&'a str> {
         self.child(name).and_then(|node| node.attr("val"))
+    }
+
+    /// The elements, texts and attribute bytes below this element.
+    pub(super) fn size(self) -> usize {
+        let range = self.descendants();
+        let elements = range.len();
+        range
+            .map(|index| Self { index, ..self })
+            .flat_map(Self::attributes)
+            .fold(elements, |size, (_, value)| size + value.len())
     }
 
     pub(super) fn has_text(self) -> bool {

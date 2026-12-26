@@ -604,19 +604,19 @@ pub(super) fn number_format(file: &Xls, xf: u16) -> Option<crate::node::Value<'s
 impl super::Node<'_> {
     /// Send each item with a flag for layout outside populated rows. These
     /// items can be omitted when the complete batch would exceed its budget.
-    /// Report omitted empty heights and column layout separately.
+    /// Report omitted empty heights, column layout and pivot views separately.
     pub(crate) fn dump_layout(
         &self,
         index: usize,
         set: &mut dyn FnMut(&str, crate::Props<'static>, bool),
-    ) -> Result<(bool, bool)> {
+    ) -> Result<(bool, bool, bool)> {
         use crate::value::{Length, LengthStyle};
         use crate::{Key, Props};
         let super::node::Item::Sheet(sheet) = self.item() else {
-            return Ok((false, false));
+            return Ok((false, false, false));
         };
         if !sheet.handle.is_grid() {
-            return Ok((false, false));
+            return Ok((false, false, false));
         }
         let flags = |hidden: bool, level: u8, collapsed: bool| {
             let mut props = Props::new();
@@ -696,7 +696,11 @@ impl super::Node<'_> {
                 }
             }
             if !has_column_edits {
-                return Ok((skip_heights, omitted));
+                return Ok((
+                    skip_heights,
+                    omitted,
+                    worksheet.source_pivot_table_count() != 0,
+                ));
             }
             for column in 0..=u8::MAX {
                 let Some(layout) = worksheet.column_layout(column) else {
@@ -722,7 +726,11 @@ impl super::Node<'_> {
                 let step = crate::node::PathStep::column("col", u32::from(column));
                 set(&format!("/sheet[{index}]/{step}"), props, true);
             }
-            Ok((skip_heights, omitted))
+            Ok((
+                skip_heights,
+                omitted,
+                worksheet.source_pivot_table_count() != 0,
+            ))
         })
     }
 }

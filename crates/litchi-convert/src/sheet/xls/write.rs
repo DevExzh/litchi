@@ -18,6 +18,14 @@ pub(crate) fn write(
     objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
+    let mut shown = Vec::new();
+    for (index, sheet) in workbook.sheets.iter().enumerate() {
+        for (note, comment) in sheet.comments.iter().enumerate() {
+            if comment.visible {
+                shown.push((index, note));
+            }
+        }
+    }
     let book = translate_book(workbook, objects, recorder)?;
     use litchi_xlsx::calculation_properties::Mode;
     let mode = match objects.calculation_mode() {
@@ -25,12 +33,13 @@ pub(crate) fn write(
         Mode::Automatic => litchi_xls::CalculationMode::Automatic,
         Mode::AutomaticExceptTables => litchi_xls::CalculationMode::AutomaticExceptTables,
     };
-    let (written, indices) = leaf::write_projected_with_settings(
+    let (written, indices) = leaf::write_projected_with_shown_notes(
         &book,
         indexed_operands,
         external_links,
         mode,
         &|sheet| objects.first_page_number(sheet),
+        &|sheet, note| shown.binary_search(&(sheet, note)).is_ok(),
     )
     .map_err(map_write_error)?;
     let mut indices = indices.into_iter();
@@ -435,6 +444,25 @@ fn translate_sheet(
             objects,
         ),
     };
+    for format in &sheet.conditional_formats {
+        if loses_format(&format.style) {
+            let location =
+                format
+                    .ranges
+                    .first()
+                    .map_or(Location::Sheet { sheet: sheet_index }, |range| {
+                        Location::Range {
+                            sheet: sheet_index,
+                            first_row: range.first_row,
+                            last_row: range.last_row,
+                            first_column: range.first_column,
+                            last_column: range.last_column,
+                        }
+                    });
+            let kind = Category::ConditionalFormatting;
+            recorder.degraded(kind, location, Reason::Approximated)?;
+        }
+    }
     for comment in &sheet.comments {
         let author = if comment.author.is_empty() {
             recorder.degraded(
@@ -475,13 +503,6 @@ fn translate_sheet(
                 })
             }),
         });
-    }
-    if sheet.comments.iter().any(|comment| comment.visible) {
-        recorder.degraded(
-            Category::Comments,
-            Location::Sheet { sheet: sheet_index },
-            Reason::NotRepresentable,
-        )?;
     }
     Ok(result)
 }
@@ -643,6 +664,19 @@ fn map_validation(validation: &model::Validation) -> leaf::Validation {
         formula1: validation.formula1.clone(),
         formula2: validation.formula2.clone(),
     }
+}
+
+/// Whether [`map_conditional`] leaves a part of the style out: BIFF8 rules
+/// keep a font and a fill, and the source gives no theme to resolve colors
+/// with.
+pub(in crate::sheet) fn loses_format(style: &model::Dxf) -> bool {
+    let theme = |color: &model::Color| matches!(color, model::Color::Theme { .. });
+    style.border.is_some()
+        || style.number_format.is_some()
+        || style.font_color.as_ref().is_some_and(theme)
+        || style.fill.as_ref().is_some_and(|fill| {
+            fill.gradient || fill.pattern != model::Pattern::Solid || theme(&fill.foreground)
+        })
 }
 
 /// Classic rules and icon sets in the order of their priorities. The reader

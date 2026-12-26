@@ -1495,6 +1495,13 @@ impl Worksheet {
         .map(|part| part.comments))
     }
 
+    /// The place and visibility of each note's box, from the worksheet's VML
+    /// drawing. A note without a readable box is absent.
+    #[must_use]
+    pub fn note_boxes(&self) -> crate::authoring::NoteBoxes {
+        crate::authoring::note_boxes(&self.owner.package, &self.data.part_uri)
+    }
+
     /// Read this worksheet's threaded comments; `None` without a
     /// threaded-comments part. Only the worksheet's relationships and that
     /// part are read; authors resolve through [`crate::Workbook::people`].

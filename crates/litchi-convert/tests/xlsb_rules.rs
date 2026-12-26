@@ -112,9 +112,10 @@ fn skipped_objects_keep_their_own_sheet_locations() {
 
 #[test]
 fn extension_fills_survive_or_report_a_loss_without_removing_the_test() {
-    for (name, color, count) in [
-        ("condFormat_cellis.xlsx", 0x92_D050, 1),
-        ("conditional_fmt_checkpriority.xlsx", 0x00_B050, 2),
+    for (name, color, count, rules) in [
+        ("condFormat_cellis.xlsx", 0x92_D050, 1, 2),
+        // Two of its rules look for a text.
+        ("conditional_fmt_checkpriority.xlsx", 0x00_B050, 2, 4),
     ] {
         let input = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -127,7 +128,7 @@ fn extension_fills_survive_or_report_a_loss_without_removing_the_test() {
         let edit = package.edit_conditional_formats().unwrap();
         let styles = edit.differential_formats().unwrap();
         let groups = edit.formats(0).unwrap();
-        assert_eq!(groups.iter().flat_map(|g| &g.rules).count(), 2);
+        assert_eq!(groups.iter().flat_map(|g| &g.rules).count(), rules);
         assert_eq!(
             groups
                 .iter()

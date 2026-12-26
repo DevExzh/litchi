@@ -198,9 +198,9 @@ impl Inline {
         }
     }
 
-    /// Assign an owner to a positioned story event before it joins a paragraph.
-    pub fn set_revision(&mut self, revision: Option<&Revision>) {
-        let props = match self {
+    /// Character properties of a run-bearing item, to change them.
+    pub fn run_properties_mut(&mut self) -> Option<&mut RunProps> {
+        match self {
             Inline::Text { props, .. }
             | Inline::Break { props, .. }
             | Inline::Symbol { props, .. }
@@ -218,8 +218,12 @@ impl Inline {
             | Inline::FieldEnd(p) => Some(p),
             Inline::Picture(p) => Some(&mut p.props),
             _ => None,
-        };
-        if let Some(props) = props {
+        }
+    }
+
+    /// Assign an owner to a positioned story event before it joins a paragraph.
+    pub fn set_revision(&mut self, revision: Option<&Revision>) {
+        if let Some(props) = self.run_properties_mut() {
             props.revision = revision.cloned();
         }
     }

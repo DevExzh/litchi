@@ -31,6 +31,7 @@ impl BodyEdits {
             && *paragraph
                 == (ParagraphPropertyUpdate {
                     numbering: paragraph.numbering,
+                    list_index: paragraph.list_index,
                     ..Default::default()
                 }) {
             base
@@ -46,7 +47,10 @@ impl BodyEdits {
         };
         let label = paragraph
             .numbering
-            .map(|n| self.label(body, None, n).map(|label| label.open))
+            .map(|n| {
+                self.label(body, None, n, paragraph.list_index)
+                    .map(|label| label.open)
+            })
             .transpose()?
             .unwrap_or_default();
         out.push_str(&label);

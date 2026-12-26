@@ -434,6 +434,10 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## ODT list definitions
+
+Numbering paths list common and imported body styles first, then header and footer styles, then generated body styles in creation order, while paragraph `numId` values count only body styles from zero.
+
 ## ODT and FODT page layout
 
 At `/`, read or set `pageWidth`, `pageHeight`, `orientation`, `marginTop`,
@@ -586,6 +590,9 @@ the same page when the layout allows it.
 Selectors visit each section once, in document order. Only the final section
 is a child of `body`, so `body > section` selects it. DOC accepts
 `/body/section[1]` for that section and returns its `/section[N]` path.
+Wildcards such as `/body/*` include it too, and a section takes no paragraph
+properties or text. To edit paragraphs, select them by type, for example with
+`/body/p:contains(Total)`.
 
 ## DOCX final section settings
 
