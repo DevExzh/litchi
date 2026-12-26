@@ -394,3 +394,44 @@ fn table_behind_a_placeholder_ignores_boxes_appended_above_it() {
         litchi_ops::ElementKind::Title
     );
 }
+
+#[test]
+fn table_name_and_description_must_fit_after_xml_escaping() {
+    let plain = deck();
+    for (key, other, warning) in [
+        ("name", "descr", "frame properties"),
+        ("descr", "name", "alternative text"),
+    ] {
+        for (value, fits) in [
+            (">".repeat(16_384), true),
+            (">".repeat(16_385), false),
+            ("\"".repeat(11_000), false),
+        ] {
+            let source = rewrite(&plain, |xml| {
+                xml.replace(
+                    r#"name="Table 1""#,
+                    &format!(r#"{key}='{value}' {other}="kept""#),
+                )
+            });
+            let output = replay(&source);
+            let bytes = output.to_bytes().unwrap();
+            let reopened = litchi_ops::open_bytes(bytes).unwrap();
+            let table = reopened.get(TABLE).unwrap();
+            let prop = |key| {
+                table
+                    .view()
+                    .format()
+                    .unwrap()
+                    .find(|p| p.key() == if key == "descr" { "alt" } else { "name" })
+                    .map(|p| p.to_string())
+            };
+            assert_eq!(prop(other).as_deref(), Some("kept"));
+            assert_eq!(prop(key).as_ref() == Some(&value), fits);
+            let warnings = table_warnings(&source);
+            assert_eq!(warnings.len(), usize::from(!fits));
+            if !fits {
+                assert!(warnings[0].contains(warning), "{warnings:?}");
+            }
+        }
+    }
+}

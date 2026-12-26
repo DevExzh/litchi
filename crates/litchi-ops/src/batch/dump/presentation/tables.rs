@@ -167,11 +167,18 @@ impl Entry {
             || frame.transform().ok()?.is_some_and(|t| {
                 t.flip_horizontal() || t.flip_vertical() || t.rotation().value() != 0
             });
+        if frame.name().is_some_and(|name| !fits_attribute(name)) {
+            self.loss.frame = true;
+            add = add
+                .into_iter()
+                .filter(|(key, _)| key.as_str() != "name")
+                .collect();
+        }
         let alt = frame.description().ok()?;
         self.add = Some(out.items.len());
         out.add(slide, ElementKind::Table, add);
         if let Some(alt) = alt.filter(|s| !s.is_empty()) {
-            if alt.len() <= 65_536 {
+            if fits_attribute(&alt) {
                 out.set(
                     &self.path,
                     Props::new().with(Key::wire("alt"), alt.into_owned()),
@@ -182,6 +189,13 @@ impl Entry {
         }
         Some(())
     }
+}
+
+// OPC checks the encoded value. Both frame setters use DrawingML's
+// double-quoted attribute spelling, even for single-quoted source XML.
+fn fits_attribute(value: &str) -> bool {
+    let limit = litchi_opc::SourceLimits::default().max_xml_attribute_bytes();
+    value.len() <= limit / 6 || litchi_drawingml::lexical::escape_attribute(value).len() <= limit
 }
 
 impl Loss {
