@@ -9,7 +9,44 @@ use super::super::{
     invalid_story_reference, io,
 };
 
-impl<W: Write> Writer<W> {
+/// Longest escape of one scalar: two units such as `\u-10179?`.
+const UNICODE_ESCAPE_LIMIT: usize = 18;
+
+/// Spell a scalar as `\u` control words, each with the fallback `?`.
+///
+/// RTF stores signed UTF-16 units, so an astral scalar becomes a surrogate
+/// pair. The escape is complete before it reaches the sink, which keeps text
+/// outside ASCII at one write per character. It is filled from the end,
+/// because the digits of a number come out in that order.
+fn unicode_escape(ch: char, buffer: &mut [u8; UNICODE_ESCAPE_LIMIT]) -> &[u8] {
+    let mut free = buffer.iter_mut().rev();
+    let mut put = |byte| {
+        if let Some(slot) = free.next() {
+            *slot = byte;
+        }
+    };
+    for unit in ch.encode_utf16(&mut [0; 2]).iter().rev() {
+        let signed = unit.cast_signed();
+        let mut rest = signed.unsigned_abs();
+        put(b'?');
+        loop {
+            put(b'0' + (rest % 10) as u8);
+            rest /= 10;
+            if rest == 0 {
+                break;
+            }
+        }
+        if signed < 0 {
+            put(b'-');
+        }
+        put(b'u');
+        put(b'\\');
+    }
+    let start = free.len();
+    buffer.split_at(start).1
+}
+
+impl<W: Write + ?Sized> Writer<W> {
     /// Write a control word
     ///
     /// # Errors
@@ -72,14 +109,9 @@ impl<W: Write> Writer<W> {
                 c if c.is_ascii() => continue,
                 c => {
                     self.write_text_span(text, plain_start, offset)?;
-                    // RTF stores signed UTF-16 units, including a surrogate
-                    // pair for astral scalars. Each unit has its own fallback.
-                    let mut units = [0u16; 2];
-                    for unit in c.encode_utf16(&mut units) {
-                        let signed = i16::from_ne_bytes(unit.to_ne_bytes());
-                        self.write_control_word("u", Some(i32::from(signed)))?;
-                        self.write_str("?")?;
-                    }
+                    let mut escaped = [0; UNICODE_ESCAPE_LIMIT];
+                    let escaped = unicode_escape(c, &mut escaped);
+                    self.writer.write_all(escaped)?;
                     plain_start = offset + ch.len_utf8();
                     continue;
                 },
@@ -95,6 +127,9 @@ impl<W: Write> Writer<W> {
 
     #[inline]
     fn write_text_span(&mut self, text: &str, start: usize, end: usize) -> io::Result<()> {
+        if start == end {
+            return Ok(());
+        }
         let span = text.get(start..end).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,

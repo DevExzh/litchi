@@ -27,7 +27,11 @@ impl SectionChanges {
                 Some(bytes) => bytes,
                 None => editor.dop_bytes().map_err(Error::Invalid)?,
             };
-            document_values(prior, settings)?
+            document_values(
+                prior,
+                editor.dop_pointers().map_err(Error::Invalid)?,
+                settings,
+            )?
         };
         let mut changed = false;
         if let Some((position, values)) = section {
