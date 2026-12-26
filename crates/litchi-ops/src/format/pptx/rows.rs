@@ -799,3 +799,45 @@ impl Pptx {
         Ok((commit, path))
     }
 }
+
+impl super::Node<'_> {
+    /// The table add verb trims each field and uses unescaped delimiters.
+    pub(crate) fn table_data(&self, add: &mut Props<'static>) -> Option<()> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let table = tree.handle.table().ok()?;
+        let options = TableOptions::parse(add, Operation::Add, &SemanticLimits::default()).ok()?;
+        let cols = options.cols? as usize;
+        if options.widths.is_some_and(|w| {
+            w.len() != cols
+                || w.iter().any(|&v| v <= 0)
+                || w.iter().map(|&n| i128::from(n)).sum::<i128>()
+                    > i128::from(litchi_drawingml::coordinate::MAX_EMU)
+        }) || tree.table_grid().ok()??.iter().any(|&n| n as usize != cols)
+        {
+            return None;
+        }
+        if let Some(style) = table.properties().ok()?.and_then(|p| p.style_id)
+            && let Ok(style) = style_id(&style)
+        {
+            add.push(crate::Key::wire("style"), style);
+        }
+        let mut data = String::new();
+        for (i, value) in super::text::table_cells(&tree.handle)
+            .ok()?
+            .iter()
+            .enumerate()
+        {
+            if value.contains([',', ';', '\r', '\n']) || value.trim() != value {
+                return None;
+            }
+            if i > 0 {
+                data.push(if i % cols == 0 { ';' } else { ',' });
+            }
+            data.push_str(value);
+        }
+        add.push(crate::Key::wire("data"), data);
+        Some(())
+    }
+}

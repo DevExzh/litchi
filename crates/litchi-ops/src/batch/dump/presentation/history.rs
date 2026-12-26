@@ -35,14 +35,21 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         let items = &out.items[slide.first + 1..end];
         let content = items.iter().map(growth).fold(SLIDE, usize::saturating_add);
         let last = content.max(slide.content);
+        if last > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
+            && items
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("table"))
+        {
+            return false;
+        }
         let mut size = SLIDE;
         let mut steps = 0usize;
         let mut adding = false;
         for item in items {
             let growth = growth(item);
             size = size.saturating_add(growth);
-            let add = item.kind.is_some();
-            // Consecutive shapes share a commit.
+            let add = item.kind.as_deref() == Some("shape");
+            // Only consecutive shape additions share a commit.
             steps = steps.saturating_add(if add && adding {
                 growth
             } else {
@@ -71,7 +78,13 @@ fn growth(item: &BatchItem<'_>) -> usize {
     for (key, value) in props {
         let text = value.as_text().unwrap_or_default();
         bytes += 33 + text.len();
-        if key.as_str() == "text" {
+        if key.as_str() == "data" {
+            // One text body, paragraph, run and properties per grid slot.
+            bytes = bytes.saturating_add(
+                160 * (1 + text.bytes().filter(|b| matches!(b, b',' | b';')).count()),
+            );
+        }
+        if matches!(key.as_str(), "text" | "data") {
             for b in text.bytes() {
                 bytes += match b {
                     b'\n' => 45,

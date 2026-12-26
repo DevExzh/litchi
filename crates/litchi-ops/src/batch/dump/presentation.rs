@@ -17,6 +17,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
     let mut slides = 0_usize;
+    let mut skipped = [false; ElementKind::ALL.len()];
+    #[cfg(feature = "pptx")]
+    let mut tables = false;
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
@@ -262,7 +265,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
                 },
                 ElementKind::Shape => added.push(shape),
-                _ => out.skip(&shape),
+                #[cfg(feature = "pptx")]
+                ElementKind::Table if shape.as_pptx().is_some() => added.push(shape),
+                kind => {
+                    if !std::mem::replace(&mut skipped[kind as usize], true) {
+                        out.skip(&shape);
+                    }
+                },
             }
         }
         // The created slide's placeholders the source slide lacks.
@@ -282,7 +291,33 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
         }
         for shape in added {
-            let props = shape_props(
+            #[cfg(feature = "pptx")]
+            if shape.kind() == ElementKind::Table {
+                tables = true;
+                if let Ok(mut add) = out.props(
+                    &shape,
+                    ElementKind::Table,
+                    Command::Add,
+                    &[
+                        "zorder",
+                        "border.all",
+                        "border.horizontal",
+                        "border.vertical",
+                        "border.top",
+                        "border.bottom",
+                        "border.left",
+                        "border.right",
+                    ],
+                ) && shape
+                    .as_pptx()
+                    .and_then(|n| n.table_data(&mut add))
+                    .is_some()
+                {
+                    out.add(&path, ElementKind::Table, add);
+                }
+                continue;
+            }
+            let mut props = shape_props(
                 out,
                 &mut omitted,
                 &shape,
@@ -291,7 +326,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 // The outline names its color and width.
                 &["text", "textOutline.color", "textOutline.width"],
             )?;
-            out.add(&path, ElementKind::Shape, props);
             count += 1;
             let text = shape_text(&shape)?;
             #[cfg(feature = "pptx")]
@@ -300,12 +334,20 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             {
                 targets.push((id, count, text.split_terminator('\n').count()));
             }
-            // Text goes through `set`, whose `\n` separates paragraphs.
-            if !text.is_empty() {
+            // Keep adjacent additions in a single splice. Only multiline
+            // bodies need the paragraph replacement writer.
+            let multiline = text.contains(['\n', '\u{b}']);
+            if multiline {
+                out.add(&path, ElementKind::Shape, props);
                 out.set(
                     &format!("{path}/shape[{count}]"),
                     Props::new().with(crate::Key::wire("text"), text),
                 );
+            } else {
+                if !text.is_empty() {
+                    props.push(crate::Key::wire("text"), text);
+                }
+                out.add(&path, ElementKind::Shape, props);
             }
         }
         #[cfg(feature = "pptx")]
@@ -366,6 +408,31 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 .with_format(FileFormat::Pptx),
             );
         }
+    }
+    #[cfg(feature = "pptx")]
+    if tables {
+        if out.items.len() + animations.len()
+            > crate::transaction::SemanticLimits::default().max_operations()
+            || !history::fits(out, &sizes)
+        {
+            out.items
+                .retain(|item| item.kind.as_deref() != Some("table"));
+            let mut slides = sizes.iter_mut();
+            for (i, item) in out.items.iter().enumerate() {
+                if item.kind.as_deref() == Some("slide")
+                    && let Some(slide) = slides.next()
+                {
+                    slide.first = i;
+                }
+            }
+        }
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump includes only table grids with simple text and standard styles that fit the replay limits",
+            )
+            .with_property_wire("table"),
+        );
     }
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
