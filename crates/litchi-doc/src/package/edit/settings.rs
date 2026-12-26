@@ -38,6 +38,14 @@ pub struct DocumentSettings {
 }
 
 impl Edit<'_> {
+    /// Stage consecutive section breaks as one reversible story edit.
+    ///
+    /// # Errors
+    /// Refuses an unavailable section table or an uneditable document.
+    pub fn section_breaks(&mut self) -> Result<super::body_text::SectionBreaks<'_>> {
+        self.inner_mut()?.section_breaks().map_err(Into::into)
+    }
+
     /// Append a break and return the position of the section it ends.
     /// Its page setup starts as a copy of the final section's.
     ///
