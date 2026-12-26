@@ -7,6 +7,8 @@
 mod codec;
 mod model;
 pub(crate) mod package;
+#[doc(hidden)]
+pub mod strings;
 mod summary;
 #[cfg(test)]
 mod tests;

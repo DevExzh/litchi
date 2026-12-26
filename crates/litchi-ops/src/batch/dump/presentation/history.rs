@@ -9,6 +9,8 @@ use crate::batch::BatchItem;
 use crate::format::pptx::attribute_bytes;
 use crate::transaction::SemanticLimits;
 
+mod strings;
+
 /// A blank slide with its placeholders.
 const SLIDE: usize = 1400;
 /// The presentation, its relationships and the content types when a slide is
@@ -25,6 +27,7 @@ pub(super) struct Slide {
     pub(super) content: usize,
     pub(super) timing: usize,
     pub(super) effects: usize,
+    pub(super) placeholders: usize,
     pub(super) links: Vec<(BatchItem<'static>, usize)>,
 }
 
@@ -34,6 +37,7 @@ pub(super) struct Slide {
 #[derive(Default)]
 struct Charge {
     bytes: usize,
+    strings: usize,
     commits: usize,
     history: usize,
 }
@@ -68,6 +72,7 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
     let mut fits = true;
     for (i, slide) in slides.iter().enumerate() {
         let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
+        let first_grid = grids.len();
         let mut cost = Charge {
             bytes: SLIDE,
             ..Charge::default()
@@ -118,6 +123,13 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
             cost.item(item, adding && join);
             adding = join;
         }
+        if grids.len() > first_grid {
+            cost.strings = strings::prefix(
+                &out.items[slide.first..end],
+                slide.placeholders,
+                &mut grids[first_grid..],
+            );
+        }
         for (item, runs) in &slide.links {
             cost.item(item, false);
             cost.step(*runs, true);
@@ -147,6 +159,7 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
         }
         let cost = &mut charges[grid.slide];
         let size = cost.bytes.saturating_add(grid.edits.bytes);
+        let strings = cost.strings.saturating_add(grid.edits.strings);
         let later = cost.commits - grid.commits;
         // Each grid edit also retains the pre-existing drawings. Later
         // edits retain the finished table in both images of the slide.
@@ -157,7 +170,8 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
             .saturating_add(grid.edits.history)
             .saturating_add(grid.edits.bytes.saturating_mul(2 * later));
         if operations + grid.items > limits.max_operations()
-            || size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
+            || strings > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
+            || size > super::XML_TOKEN_BYTES
             || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()
             || history.saturating_add(extra) > limits.max_snapshot_bytes()
         {
@@ -168,6 +182,7 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
         history += extra;
         operations += grid.items;
         cost.bytes = size;
+        cost.strings = strings;
     }
     (keep, fits && history <= limits.max_snapshot_bytes())
 }
@@ -280,6 +295,7 @@ mod tests {
                 content: 1900,
                 timing: effects * 800,
                 effects,
+                placeholders: 0,
                 links: Vec::new(),
             });
             out.add("/", ElementKind::Slide, props(&["layout"]));
