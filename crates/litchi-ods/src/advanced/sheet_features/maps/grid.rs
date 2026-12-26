@@ -38,6 +38,13 @@ pub(super) fn project(
     let mut defaults = Vec::new();
     for c in column_runs(xml, spans, table)? {
         if let Some(name) = attribute(xml, &spans[c.span], DEFAULT)? {
+            if styles.mapped(&name) {
+                let span = &spans[c.span];
+                let tag = styles.default_tag(&xml[span.start..span.tag_end], &name)?;
+                let mut text = tag;
+                text.push_str(&xml[span.tag_end..span.end]);
+                edits.push((span.start..span.end, compact(text)?));
+            }
             defaults.push((c.first, c.first.saturating_add(c.repeat), name));
         }
     }
@@ -144,15 +151,19 @@ pub(super) fn project(
             }
             let tag = &xml[s.start..s.tag_end];
             let count = end - first;
-            if count == run.repeat && body == xml[s.tag_end..s.close_start.max(s.tag_end)] {
+            let ordinary = styles.default_tag(tag, parent.as_deref().unwrap_or(""))?;
+            if ordinary == tag
+                && count == run.repeat
+                && body == xml[s.tag_end..s.close_start.max(s.tag_end)]
+            {
                 padding.clear();
                 idx += 1;
                 continue;
             }
             let mut tag = if count == run.repeat {
-                tag.to_string()
+                ordinary
             } else {
-                repeated(tag, ROWS, count)?
+                repeated(&ordinary, ROWS, count)?
             };
             if tag.ends_with("/>") {
                 tag.truncate(tag.len() - 2);

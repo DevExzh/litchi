@@ -241,3 +241,31 @@ fn calc_display_names_survive_threshold_changes_and_fill_replacement() {
     assert!(!xml(&red).contains("Litchi_5f_CF_5f_1"));
     assert!(!xml(&file.remove("/S/cf[1]").must()).contains("style:map"));
 }
+
+#[test]
+fn a_calc_default_does_not_reactivate_a_removed_rule() {
+    let styles = r#"<style:style style:name="ce1" style:family="table-cell"><style:map style:condition="cell-content()&gt;22" style:apply-style-name="Good" style:base-cell-address="S.A1"/></style:style>"#;
+    let rules = r#"<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="S.A1:S.A6"><calcext:condition calcext:apply-style-name="Good" calcext:value="&gt;22" calcext:base-cell-address="S.A1"/></calcext:conditional-format></calcext:conditional-formats>"#;
+    for cells in [
+        r#"<table:table-row table:default-cell-style-name="ce1" table:number-rows-repeated="6"><table:table-cell/></table:table-row>"#,
+        r#"<table:table-row table:number-rows-repeated="6"><table:table-cell table:style-name="ce1"/></table:table-row>"#,
+    ] {
+        let file = input(styles, "", cells, rules, "");
+        let equal = file
+            .set("/S/cf[1]", props! {Key::wire("value")=>"22"})
+            .must();
+        assert_eq!(file.to_bytes().must(), equal.to_bytes().must());
+        let changed = file
+            .set("/S/cf[1]", props! {Key::wire("value")=>"43"})
+            .must();
+        assert!(!xml(&changed).contains("&gt;22"));
+        assert_eq!(xml(&changed).matches("&gt;43").count(), 2);
+        let removed = file.remove("/S/cf[1]").must();
+        assert!(!xml(&removed).contains("<style:map"));
+        let stale = input(&styles.replace("&gt;22", "&gt;10"), "", cells, rules, "");
+        let fixed = stale
+            .set("/S/cf[1]", props! {Key::wire("value")=>"22"})
+            .must();
+        assert!(!xml(&fixed).contains("&gt;10"));
+    }
+}

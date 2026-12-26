@@ -123,14 +123,20 @@ pub(super) fn imported(
     if by_name.is_empty() {
         return Ok(out);
     }
+    let mut columns = Vec::new();
+    for c in super::column_runs(xml, spans, table)? {
+        if let Some(name) = attribute(xml, &spans[c.span], b"table:default-cell-style-name")?
+            && by_name.contains_key(&name)
+        {
+            columns.push((c.first, c.first.saturating_add(c.repeat), name));
+        }
+    }
     let mut order = Vec::new();
     for row in row_runs(xml, spans, table)? {
-        for cell in cell_runs(xml, spans, row.span)? {
-            let Some(name) = attribute(xml, &spans[cell.span], b"table:style-name")? else {
-                continue;
-            };
-            let Some(list) = by_name.get(&name) else {
-                continue;
+        let default = attribute(xml, &spans[row.span], b"table:default-cell-style-name")?;
+        let mut record = |name: &str, first: u32, end: u32| {
+            let Some(list) = by_name.get(name) else {
+                return;
             };
             for (position, &index) in list.iter().enumerate() {
                 let rects = &mut rules[index].1;
@@ -145,11 +151,28 @@ pub(super) fn imported(
                     rects,
                     (
                         row.first,
-                        cell.first,
+                        first,
                         row.first.saturating_add(row.repeat) - 1,
-                        cell.first.saturating_add(cell.repeat) - 1,
+                        end - 1,
                     ),
                 );
+            }
+        };
+        for cell in cell_runs(xml, spans, row.span)? {
+            let end = cell.first.saturating_add(cell.repeat);
+            if let Some(name) = attribute(xml, &spans[cell.span], b"table:style-name")?
+                .as_ref()
+                .or(default.as_ref())
+            {
+                record(name, cell.first, end);
+            } else {
+                let start = columns.partition_point(|c| c.1 <= cell.first);
+                for (lo, hi, name) in &columns[start..] {
+                    if *lo >= end {
+                        break;
+                    }
+                    record(name, cell.first.max(*lo), end.min(*hi));
+                }
             }
         }
     }
@@ -334,6 +357,9 @@ pub(crate) fn refresh(
             }
         }
         grid::project(xml, &spans, table, &rules, &mut styles, &mut edits)?;
+    }
+    if reconcile.is_some() && !styles.inconsistent {
+        return Ok(None);
     }
     styles.finish(xml, old, &spans, &mut edits)?;
     if edits.is_empty() {

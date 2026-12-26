@@ -1299,6 +1299,12 @@ pub fn format_styles(package: &[u8]) -> Result<BTreeMap<String, FormatStyle>> {
             });
             style.font = value(b"style:font-name")?.or(value(b"fo:font-family")?);
         }
+        for color in [&mut style.background, &mut style.color]
+            .into_iter()
+            .flatten()
+        {
+            color.make_ascii_uppercase();
+        }
         if let Some(display) = attribute(&styles, span, b"style:display-name")? {
             out.insert(display, style.clone());
         }

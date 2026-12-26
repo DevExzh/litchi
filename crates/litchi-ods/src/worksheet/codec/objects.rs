@@ -25,7 +25,13 @@ impl WorksheetHandler {
                 return;
             },
             b"map" => {
-                self.columns.layout.maps = true;
+                // Number formats also use maps, with value() conditions.
+                if !self.columns.layout.maps
+                    && let Ok(attrs) = std::str::from_utf8(tag.attributes_raw())
+                {
+                    self.columns.layout.maps =
+                        attrs.contains("cell-content") || attrs.contains("is-true-formula");
+                }
                 return;
             },
             b"custom-shape" | b"rect" | b"ellipse" | b"image" => {

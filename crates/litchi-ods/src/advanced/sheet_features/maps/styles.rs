@@ -13,6 +13,7 @@ pub(super) struct Styles {
     names: BTreeMap<String, String>,
     mapped: BTreeMap<String, usize>,
     touched: BTreeSet<String>,
+    pub(super) inconsistent: bool,
     used: BTreeSet<String>,
     added: String,
     next: usize,
@@ -82,6 +83,20 @@ impl Styles {
         self.mapped.contains_key(name)
     }
 
+    // Calc can hoist a mapped cell style into the default of the entire
+    // column. Restore the ordinary default when projecting direct maps.
+    pub(super) fn default_tag(&mut self, tag: &str, name: &str) -> Result<String> {
+        if !self.mapped(name) {
+            return Ok(tag.to_owned());
+        }
+        let ordinary = self.select(name, "", "")?;
+        super::super::set_attr(
+            tag,
+            "table:default-cell-style-name",
+            (!ordinary.is_empty()).then_some(&ordinary),
+        )
+    }
+
     pub(super) fn select(&mut self, current: &str, default: &str, maps: &str) -> Result<String> {
         if maps.is_empty() && !self.mapped(current) {
             return Ok(current.to_owned());
@@ -98,6 +113,12 @@ impl Styles {
             return Ok(String::new());
         }
         base.push_str(maps);
+        if !maps.is_empty()
+            && self.mapped(name)
+            && self.names.get(&base).map(String::as_str) != Some(name)
+        {
+            self.inconsistent = true;
+        }
         let selected = if let Some(name) = self.names.get(&base) {
             name.clone()
         } else {

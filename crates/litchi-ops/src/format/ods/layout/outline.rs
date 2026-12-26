@@ -149,22 +149,31 @@ impl super::super::node::Node<'_> {
         let Some(layout) = self.file().layout_index() else {
             return false;
         };
-        let (declared, maps) = layout.conditional_formats(self.sheet_position() as usize);
-        declared
-            || maps
-                && self.sheet().is_ok_and(|sheet| {
-                    sheet
-                        .rows
-                        .iter()
-                        .flat_map(|r| &r.cells)
-                        .filter_map(|c| c.style_name.as_deref())
-                        .any(|name| {
-                            self.file()
-                                .cell_formats(name)
-                                .and_then(|styles| styles.resolve(name))
-                                .is_some_and(|s| s.has_maps())
-                        })
+        let index = self.sheet_position() as usize;
+        let (declared, maps) = layout.conditional_formats(index);
+        if declared || !maps {
+            return declared;
+        }
+        let mapped = |name: &str| {
+            self.file()
+                .cell_formats(name)
+                .and_then(|styles| styles.resolve(name))
+                .is_some_and(|s| s.has_maps())
+        };
+        self.sheet().is_ok_and(|sheet| {
+            sheet.rows.iter().any(|row| {
+                let mut col = 0;
+                row.cells.iter().any(|cell| {
+                    let at = col;
+                    col += cell.repeat();
+                    cell.style_name
+                        .as_deref()
+                        .or(row.default_cell_style_name.as_deref())
+                        .or_else(|| self.file().column_default(index, at).ok().flatten())
+                        .is_some_and(mapped)
                 })
+            })
+        })
     }
 
     pub(crate) fn dump_bands(
