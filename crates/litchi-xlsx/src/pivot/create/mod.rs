@@ -1,6 +1,7 @@
 //! Add a worksheet PivotTable and its saved result in the same package edit.
 
 mod calculate;
+pub(super) mod display;
 pub(super) mod grid;
 pub(super) mod keep;
 pub(super) mod occupied;
@@ -29,6 +30,8 @@ pub struct Create {
     pub filters: Vec<String>,
     pub values: Vec<(String, Subtotal)>,
     pub settings: Settings,
+    /// Calculations in measure order. An empty list keeps the existing calculations.
+    pub displays: Vec<display::Display>,
     pub selection: selection::Selection,
     pub show_drill: Option<bool>,
 }

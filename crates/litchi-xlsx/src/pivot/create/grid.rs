@@ -163,12 +163,17 @@ impl Grid {
         let np = view.pages.len();
         let measures = view.data.len();
         let multi = measures > 1;
+        // A hidden grand total is still the denominator of a percentage.
+        let totals = request
+            .displays
+            .iter()
+            .any(|mode| *mode != crate::pivot::Display::Normal && !mode.relative());
         let mut rows = Axis::new(
-            s.row_grand_totals.unwrap_or(true),
+            totals || s.row_grand_totals.unwrap_or(true),
             view.subtotals(&view.rows),
         );
         let mut cols = Axis::new(
-            s.col_grand_totals.unwrap_or(true),
+            totals || s.col_grand_totals.unwrap_or(true),
             view.subtotals(&view.cols),
         );
         let records = &source.records.records;
@@ -191,8 +196,16 @@ impl Grid {
             key(&record.values, &view.cols, &view.ranks, &mut path);
             cols.include(&path);
         }
-        let row_ids = rows.order(outline);
-        let col_ids = cols.order(false);
+        let mut row_ids = rows.order(outline);
+        let mut col_ids = cols.order(false);
+        let count = row_ids.len();
+        let stride = col_ids.len() * measures;
+        if totals && nr > 0 && s.row_grand_totals == Some(false) {
+            row_ids.pop();
+        }
+        if totals && nc > 0 && s.col_grand_totals == Some(false) {
+            col_ids.pop();
+        }
         let left = anchor.column().get() as usize;
         let top = anchor.row().get() as usize + np + usize::from(np > 0);
         // Without row fields, only the caption of a single measure stands
@@ -244,10 +257,7 @@ impl Grid {
         view.row_items = items(&rows, &row_ids, nr, outline, 1);
         view.col_items = items(&cols, &col_ids, nc, false, measures);
         let columns = &source.cache.cache_fields;
-        // Allocate only visible lines. Each axis has already assigned the
-        // output slot of every group that contributes a value.
-        let stride = col_ids.len() * measures;
-        let mut summaries = vec![Summary::default(); row_ids.len() * stride];
+        let mut summaries = vec![Summary::default(); count * stride];
         let (mut r, mut c) = (Vec::new(), Vec::new());
         for (line, record) in selected() {
             let row = &record.values;
@@ -399,6 +409,13 @@ impl Grid {
             .map(|f| crate::sheet::key(&columns[f.x as usize].name))
             .collect();
         let plain = keep.label(0, "", None);
+        let values = super::display::Values {
+            cells: &summaries,
+            stride,
+            measures,
+            counts,
+        };
+        let mut running = vec![Datum::Missing; stride];
         for (i, &id) in row_ids.iter().enumerate() {
             let y = top + dy + i;
             let group = rows.path(id);
@@ -420,8 +437,19 @@ impl Grid {
             for (j, &col) in col_ids.iter().enumerate() {
                 let total = !counts && (group.len() < nr || cols.path(col).len() < nc);
                 for (m, data) in view.data.iter().enumerate() {
-                    let summary = &summaries[i * stride + j * measures + m];
-                    let value = match summary.result(data.subtotal.as_str(), total) {
+                    let k = j * measures + m;
+                    let mode = request.displays.get(m).copied().unwrap_or_default();
+                    let value = match values.display(
+                        i * stride + k,
+                        mode,
+                        data.subtotal.as_str(),
+                        total,
+                        id == 0,
+                        &mut running[k],
+                    ) {
+                        Datum::Number(n) if !n.is_finite() => {
+                            Value::Error(ErrorValue::parse("#NUM!"))
+                        },
                         Datum::Number(n) => Value::Number(Number::new(n.to_string())?),
                         Datum::Error(e) => Value::Error(ErrorValue::parse(e)),
                         _ => continue,

@@ -11,6 +11,7 @@ mod create;
 mod edit;
 pub use create::{
     Create,
+    display::Display,
     selection::{Order, Selection},
 };
 pub mod chart;

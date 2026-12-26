@@ -64,7 +64,7 @@ static KNOWN: &[(&str, &str)] = &[
     ("dataFields", "count <dataField"),
     (
         "dataField",
-        "name fld subtotal showDataAs=normal baseField baseItem numFmtId",
+        "name fld subtotal showDataAs baseField baseItem numFmtId",
     ),
     ("extLst", "<ext"),
     (
@@ -361,6 +361,15 @@ impl Existing {
         for (column, data) in (dx..).zip(root.list("dataFields")) {
             let name = data.number("fld").and_then(|x| names.get(x as usize));
             let subtotal = data.attr("subtotal").unwrap_or("sum");
+            let display = crate::pivot::Display::parse(data.attr("showDataAs").unwrap_or("normal"));
+            if display.is_none()
+                || display.is_some_and(|mode| mode.relative())
+                    && (data.number("baseField")
+                        != root.list("rowFields").first().and_then(|f| f.number("x"))
+                        || data.number("baseItem") != Some(0))
+            {
+                return Err(unavailable("showDataAs with another base field or item"));
+            }
             let number_format = data.number("numFmtId").filter(|id| *id > 0);
             measures.push(Measure {
                 field: name

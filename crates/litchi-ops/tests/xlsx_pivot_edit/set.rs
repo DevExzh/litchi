@@ -314,7 +314,7 @@ fn warnings_name_a_refused_key_and_apply_the_others() {
     );
     for (file, refused) in [
         (pivot(), r#""labelFilter":"Channel:equals:Retail""#),
-        (pivot(), r#""valueFields":"Price:sum:percent_of_total""#),
+        (pivot(), r#""valueFields":"Price:sum:normal:custom""#),
         (pivot(), r#""Rows":"Year:quarter""#),
         (locked, r#""rowFields":"Channel""#),
         (
@@ -429,11 +429,7 @@ fn what_a_new_report_would_lose_is_named_and_stays() {
             r#"axis="axisRow" sortType="descending""#,
         ),
         (TABLE, r#"mergeItem="0""#, r#"mergeItem="1""#),
-        (
-            TABLE,
-            r#" fld="3""#,
-            r#" fld="3" showDataAs="percentOfTotal""#,
-        ),
+        (TABLE, r#" fld="3""#, r#" fld="3" showDataAs="percent""#),
         (
             TABLE,
             "</pivotTableDefinition>",

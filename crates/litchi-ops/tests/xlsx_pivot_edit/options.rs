@@ -98,3 +98,37 @@ fn reversing_a_staged_selection_uses_the_staged_report() {
     }
     assert_eq!(cells(&next, "B5:E9"), cells(&file, "B5:E9"));
 }
+
+#[test]
+fn modes_keep_totals_for_the_calculation_even_when_hidden() {
+    for (mode, expected) in [
+        ("percentOfTotal", "0.25"),
+        ("percentOfRow", "0.38461538461538464"),
+        ("percentOfCol", "0.625"),
+        ("normal", "25"),
+    ] {
+        let file = add(&format!(r#""grandTotals":"none","showDataAs":"{mode}""#));
+        assert_eq!(prop(&file, PATH, "showDataAs").as_deref(), Some(mode));
+        let value = prop(&file, "/Report/C6", "display").unwrap();
+        assert!((value.parse::<f64>().unwrap() - expected.parse::<f64>().unwrap()).abs() < 1e-12);
+        let kept = set(&file, &format!(r#""showDataAs":"{mode}""#));
+        assert!(file.to_bytes().unwrap() == kept.to_bytes().unwrap());
+    }
+    let file = add(r#""showDataAs":"running_total""#);
+    assert_eq!(cells(&file, "E6:E8"), [["65"], ["70"], ["100"]]);
+    let next = set(&file, r#""showDataAs":"normal""#);
+    assert_eq!(cells(&next, "E6:E8"), [["65"], ["5"], ["30"]]);
+}
+
+#[test]
+fn tuple_mode_overrides_a_default_and_survives_a_rebuild() {
+    for props in [
+        r#""showDataAs":"percentOfTotal","values":"Price:sum:normal,Price:sum""#,
+        r#""values":"Price:sum:normal,Price:sum","showDataAs":"percentOfTotal""#,
+    ] {
+        let file = set(&set(&add(r#""sort":"asc""#), r#""cols":"""#), props);
+        assert_eq!(cells(&file, "C6:D6"), [["65", "0.65"]]);
+        let file = set(&file, r#""sort":"desc""#);
+        assert_eq!(cells(&file, "C6:D6"), [["30", "0.3"]]);
+    }
+}

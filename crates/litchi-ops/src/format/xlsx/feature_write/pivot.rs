@@ -10,8 +10,8 @@ use crate::value::{
     ValueType::{self, Bool, Int, Text, Token},
 };
 use litchi_xlsx::pivot::{
-    Create, Layout, Order, PivotFieldRole, PivotValueFunction as Function, Report, SortType,
-    fields::Subtotal,
+    Create, Display, Layout, Order, PivotFieldRole, PivotValueFunction as Function, Report,
+    SortType, fields::Subtotal,
 };
 
 static LAYOUT: Tokens = Tokens::new("layout", &["compact", "outline", "tabular", "classic"], &[]);
@@ -116,6 +116,7 @@ pub(crate) static PROPS: &[PropSpec] = &[
     set("sort", Text),
     set("topN", Text),
     set("labelFilter", Text),
+    set("showDataAs", Text),
 ];
 
 static ORDERS: &[(&str, Order)] = &[
@@ -217,6 +218,12 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
             s.push_str(&f.field_name);
             s.push(':');
             s.push_str(aggregate(f.function));
+            if let Some(mode) = r.displays.get(i)
+                && *mode != Display::Normal
+            {
+                s.push(':');
+                s.push_str(display_name(*mode));
+            }
         }),
         22 => Value::Int(t.field_names.len() as i64),
         23 => Value::Int(t.data_fields.len() as i64),
@@ -251,6 +258,13 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
         ),
         37 => Value::Text(r.selection.top_n?.to_string().into()),
         38 => Value::Text(r.selection.label_filter.as_deref()?.into()),
+        39 => {
+            let mode = *r.displays.first()?;
+            if !r.displays.iter().all(|v| *v == mode) {
+                return None;
+            }
+            Value::Text(display_name(mode).into())
+        },
         _ => return None,
     })
 }
@@ -315,30 +329,52 @@ fn function(text: &str, key: &'static str) -> Result<Subtotal> {
         .ok_or_else(|| invalid(key, "unknown pivot aggregate"))
 }
 
+fn display_name(mode: Display) -> &'static str {
+    match mode {
+        Display::RunningTotal => "runningTotal",
+        Display::PercentDifference => "percentDifference",
+        _ => mode.xml(),
+    }
+}
+
+fn display(part: &str) -> Option<Display> {
+    use Display::*;
+    static MODES: &[Display] = &[
+        Normal,
+        PercentOfTotal,
+        PercentOfCol,
+        PercentOfRow,
+        RunningTotal,
+        Index,
+        Difference,
+        PercentDifference,
+    ];
+    let part = part.trim().replace('_', "");
+    if part.eq_ignore_ascii_case("percentOfColumn") {
+        return Some(PercentOfCol);
+    }
+    MODES.iter().copied().find(|mode| {
+        display_name(*mode).eq_ignore_ascii_case(&part) || mode.xml().eq_ignore_ascii_case(&part)
+    })
+}
+
 /// Split `Field:function:display` from the right, since a heading may hold
 /// colons. Anything unknown stays in the name, which then matches no heading.
-fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
-    static DISPLAYS: &[&str] = &[
-        "normal",
-        "percent",
-        "percentOfTotal",
-        "percentOfRow",
-        "percentOfCol",
-        "percentOfColumn",
-        "runningTotal",
-        "runTotal",
-    ];
-    let display = |part: &str| {
-        let part = part.trim().replace('_', "");
-        DISPLAYS.iter().position(|d| d.eq_ignore_ascii_case(&part))
-    };
+fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>, Option<Display>)> {
+    let mut calculation = None;
     let mut name = tuple;
     let mut subtotal = None;
     let mut unavailable = false;
+    if tuple
+        .rsplit_once(':')
+        .is_some_and(|(_, last)| last.trim().eq_ignore_ascii_case("percent"))
+    {
+        unavailable = true;
+    }
     // A display mode, then an aggregate, each of them optional.
     if let Some((rest, last)) = name.rsplit_once(':') {
         if let Some(mode) = display(last) {
-            unavailable = mode > 0;
+            calculation = Some(mode);
             name = rest;
         } else if let Some((rest, mode)) = rest.rsplit_once(':') {
             // A caption follows both or is marked by `name=`.
@@ -353,7 +389,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
     if unavailable {
         return Err(error(
             Code::UnsupportedProperty,
-            "pivot display modes and custom captions are unavailable",
+            "custom pivot captions are unavailable",
         )
         .with_property_wire("values"));
     }
@@ -363,12 +399,12 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
             name = rest;
         }
     }
-    Ok((name, subtotal))
+    Ok((name, subtotal, calculation))
 }
 
 /// Whether a key needs the report to be written again.
 const fn rebuilds(i: usize) -> bool {
-    matches!(i, 17..=21 | 33 | 34 | 36..=38)
+    matches!(i, 17..=21 | 33 | 34 | 36..=39)
 }
 
 /// The fields and measures of a report as a request.
@@ -396,6 +432,7 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
     };
     let change = &mut request.settings;
     let mut values = None;
+    let mut mode = None;
     let mut defaults = vec![Subtotal::Sum];
     let mut seen = [false; PROPS.len()];
     for (key, prop) in props.iter() {
@@ -489,6 +526,23 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
                     )
                 },
                 (38, Some(Text(v))) => request.selection.label_filter = Some(v.to_owned()),
+                (39, Some(Text(v))) => {
+                    mode = Some(display(v).ok_or_else(|| {
+                        if [
+                            "percentOfParent",
+                            "rankAscending",
+                            "rankDescending",
+                            "percent",
+                        ]
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(v))
+                        {
+                            error(Code::UnsupportedProperty, "unsupported pivot display mode")
+                        } else {
+                            invalid("showDataAs", "unknown pivot display mode")
+                        }
+                    })?);
+                },
                 (35, Some(Bool(v))) => request.show_drill = Some(v),
                 (27, Some(Bool(v))) => change.repeat_labels = Some(v),
                 (32, Some(Bool(v))) => change.default_subtotal = Some(v),
@@ -525,7 +579,10 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
             if tuple.trim().is_empty() {
                 continue;
             }
-            let (name, subtotal) = measure(tuple)?;
+            let (name, subtotal, calculation) = measure(tuple)?;
+            request
+                .displays
+                .push(calculation.or(mode).unwrap_or_default());
             let subtotal = subtotal.unwrap_or_else(|| default(i));
             request.values.push((name.to_owned(), subtotal));
         }
@@ -533,6 +590,11 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
         for (i, (_, subtotal)) in request.values.iter_mut().enumerate() {
             *subtotal = default(i);
         }
+    }
+    if let Some(mode) = mode
+        && request.displays.is_empty()
+    {
+        request.displays.resize(request.values.len(), mode);
     }
     Ok(request)
 }
@@ -558,6 +620,11 @@ fn refusal(e: litchi_xlsx::Error, props: &Props<'_>, first: Option<&str>) -> cra
     // A new source can lack a field that the caller did not name.
     let blamed = |key| {
         spelled(key, props)
+            .or_else(|| {
+                (key == "showDataAs")
+                    .then(|| spelled("values", props))
+                    .flatten()
+            })
             .or_else(|| spelled("source", props))
             .unwrap_or(key)
     };

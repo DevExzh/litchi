@@ -5111,6 +5111,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "showDataAs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

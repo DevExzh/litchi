@@ -255,7 +255,7 @@ fn warning_retries_keep_the_other_settings_and_aggregate_order() {
                 .prop(Key::wire("source"), "A1:D4")
                 .prop(
                     Key::wire("valueFields"),
-                    "Price:sum,Price:min:percent_of_total",
+                    "Price:sum,Price:min:normal:custom",
                 ),
         )
         .err()

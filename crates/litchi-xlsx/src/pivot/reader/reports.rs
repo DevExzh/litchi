@@ -1,7 +1,9 @@
 //! Worksheet PivotTable reports. Resolve the view and cache definition only
 //! when enumerating pivots. Saved cache records and worksheet cells stay lazy.
 
-use super::super::{Order, PivotTable, Selection, create::selection::LABELS, styles::Style};
+use super::super::{
+    Display, Order, PivotTable, Selection, create::selection::LABELS, styles::Style,
+};
 use super::codec::optional_xstring;
 use super::model::PivotTableParser;
 use crate::error::{Result, invalid, malformed};
@@ -51,6 +53,8 @@ pub struct Settings {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub table: PivotTable,
+    /// How each measure is displayed.
+    pub displays: Vec<Display>,
     pub selection: Selection,
     pub settings: Settings,
     /// Refresh policy if the table has a readable cache.
@@ -175,6 +179,7 @@ fn read(
         table,
         settings: Settings::default(),
         selection: Selection::default(),
+        displays: Vec::new(),
         refresh_on_load,
         data_on_rows: false,
         data_caption: String::new(),
@@ -479,9 +484,16 @@ impl Report {
                 },
                 // [MS-XLSX] 2.6.31 places fillDownLabels on x14:pivotField.
                 Tag::Labels if axis => self.repeat_labels |= flag(b"fillDownLabels") == Some(true),
-                Tag::DataField => self
-                    .number_formats
-                    .push(attr(b"numFmtId").and_then(|s| s.parse().ok())),
+                Tag::DataField => {
+                    self.number_formats
+                        .push(attr(b"numFmtId").and_then(|s| s.parse().ok()));
+                    self.displays.push(
+                        attr(b"showDataAs")
+                            .as_deref()
+                            .and_then(Display::parse)
+                            .unwrap_or_default(),
+                    );
+                },
                 _ => {},
             }
             Ok(())

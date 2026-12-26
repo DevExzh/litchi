@@ -75,7 +75,8 @@ impl Package {
         if let Some(filter) = &request.selection.label_filter {
             selection.label_filter = (!filter.is_empty()).then(|| filter.clone());
         }
-        if selection == report.selection
+        if (request.displays.is_empty() || request.displays == report.displays)
+            && selection == report.selection
             && request.source.is_empty()
             && request.position.is_none_or(|at| at == before.start())
             && same(request, &report)
@@ -103,6 +104,11 @@ impl Package {
             new.source.clone_from(&request.source);
         }
         new.selection = selection;
+        new.displays.clone_from(if request.displays.is_empty() {
+            &report.displays
+        } else {
+            &request.displays
+        });
         new.rows.clone_from(&request.rows);
         new.cols.clone_from(&request.cols);
         new.filters.clone_from(&request.filters);

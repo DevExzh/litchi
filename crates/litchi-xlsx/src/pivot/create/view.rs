@@ -192,6 +192,7 @@ impl View {
                     .filter(|o| axis != AxisType::AxisPage && !o.by_value())
                     .unwrap_or_default();
                 field.sort_type = sort.direction();
+                let kept = kept.filter(|_| !request.selection.order.is_some_and(Order::by_value));
                 for (position, index) in order(source, i, kept, sort).into_iter().enumerate() {
                     view.ranks[i][index as usize] = position as u32;
                     field.items.push(FieldItem {
@@ -245,14 +246,30 @@ impl View {
                 return Err(unsupported("values", "pivot caption is too long"));
             }
             view.fields[i].data_field = Some(true);
+            let display = request
+                .displays
+                .get(view.data.len())
+                .copied()
+                .unwrap_or_default();
+            let base_field = if display.relative() {
+                if view.rows.len() != 1 {
+                    return Err(unsupported(
+                        "showDataAs",
+                        "relative calculations need one row field",
+                    ));
+                }
+                view.rows[0].x as i32
+            } else {
+                0
+            };
             view.data.push(DataField {
                 name: Some(caption),
                 fld: i as u32,
                 subtotal: *subtotal,
-                base_field: 0,
+                show_data_as: display.xml().into(),
+                base_field,
                 base_item: 0,
                 num_fmt_id: old.and_then(|old| old.number_format),
-                ..Default::default()
             });
             view.styles.push(old.and_then(|old| old.style));
         }
