@@ -207,7 +207,8 @@ pub(super) fn prefix(items: &[BatchItem<'_>], placeholders: usize, grids: &mut [
             next = index + g.items;
             let mut strings = grid(item, id);
             for edit in &items[index + 1..next] {
-                strings = strings.saturating_add(drawing(edit, id));
+                strings = strings
+                    .saturating_add(drawing(edit, id).saturating_mul(super::targets(item, edit)));
             }
             g.edits.strings = strings;
         } else {

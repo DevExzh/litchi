@@ -836,3 +836,41 @@ fn table_prefix_accepts_the_exact_string_limit() {
         assert_eq!(replay(&source).get(TABLE).is_ok(), padding == 851);
     }
 }
+
+#[test]
+fn identical_run_marks_share_one_cell_assignment_only_when_every_cell_matches() {
+    let source = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("table").prop(Key::wire("data"), "next"),
+        )
+        .unwrap()
+        .file;
+    let uniform = rewrite(&source, |xml| {
+        xml.replace("<a:r>", r#"<a:r><a:rPr b="1"/>"#)
+            .replace(r#"<a:rPr b="1"/><a:t>next"#, "<a:t>next")
+    });
+    let plain = rewrite(&uniform, |xml| {
+        xml.replace(r#"<a:rPr b="1"/><a:t>d"#, "<a:t>d")
+    });
+    let different = rewrite(&uniform, |xml| {
+        xml.replace(r#"<a:rPr b="1"/><a:t>d"#, r#"<a:rPr b="0"/><a:t>d"#)
+    });
+    for (file, all) in [(&uniform, true), (&plain, false), (&different, false)] {
+        let dump = file.dump().unwrap();
+        assert_eq!(dump.items().len() == 6, all);
+        let output = replay(file);
+        for (table, row, col) in [(1, 1, 1), (1, 1, 2), (1, 2, 1), (1, 2, 2), (2, 1, 1)] {
+            let path = format!("{SLIDE}/table[{table}]/tr[{row}]/tc[{col}]/paragraph[1]/run[1]");
+            let bold = output
+                .get(&path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "bold")
+                .is_some_and(|p| p.to_string() == "true");
+            assert_eq!(bold, table == 1 && (all || (row, col) != (2, 2)));
+        }
+    }
+}

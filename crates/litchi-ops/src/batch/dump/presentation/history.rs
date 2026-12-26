@@ -89,7 +89,7 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
                 // The grid, its description, row and text edits, and merges
                 // form one replay unit. Never keep a set without its add.
                 let mut edits = Charge::default();
-                edits.item(item, false);
+                edits.item(item, false, 1);
                 let mut previous_cell = None;
                 grid_end = index + 1;
                 while grid_end < end {
@@ -103,7 +103,11 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
                         break;
                     }
                     let cell = cell_edit(next);
-                    edits.item(next, cell.is_some() && cell == previous_cell);
+                    edits.item(
+                        next,
+                        cell.is_some() && cell == previous_cell,
+                        targets(item, next),
+                    );
                     previous_cell = cell;
                     grid_end += 1;
                 }
@@ -120,7 +124,7 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
                 continue;
             }
             let join = item.kind.as_deref() == Some("shape") && !ordered(item);
-            cost.item(item, adding && join);
+            cost.item(item, adding && join, 1);
             adding = join;
         }
         if grids.len() > first_grid {
@@ -131,7 +135,7 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
             );
         }
         for (item, runs) in &slide.links {
-            cost.item(item, false);
+            cost.item(item, false, 1);
             cost.step(*runs, true);
         }
         fits &= cost.bytes <= litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes;
@@ -230,6 +234,15 @@ fn cell_edit(item: &BatchItem<'_>) -> Option<bool> {
         .then(|| props.get(crate::Key::wire("text")).is_some())
 }
 
+// One selector edit can write the same markup into the entire grid.
+fn targets(table: &BatchItem<'_>, edit: &BatchItem<'_>) -> usize {
+    if edit.path.as_deref().is_some_and(|p| p.ends_with(" > tc")) {
+        property(table, "data").map_or(1, |s| s.split([',', ';']).count())
+    } else {
+        1
+    }
+}
+
 fn ordered(item: &BatchItem<'_>) -> bool {
     item.props
         .as_ref()
@@ -239,7 +252,7 @@ fn ordered(item: &BatchItem<'_>) -> bool {
 impl Charge {
     // Every retained frame, cell edit and deferred link passes through the
     // same ledger. A media part is retained once, outside the slide XML.
-    fn item(&mut self, item: &BatchItem<'_>, joined: bool) {
+    fn item(&mut self, item: &BatchItem<'_>, joined: bool, targets: usize) {
         let kind = item.kind.as_deref();
         let mut added = if kind == Some("table") {
             grid_bytes(item)
@@ -267,7 +280,7 @@ impl Charge {
                 }
             }
         }
-        self.step(added, joined);
+        self.step(added.saturating_mul(targets), joined);
         if ordered(item) || kind == Some("group") {
             self.step(0, false);
         }

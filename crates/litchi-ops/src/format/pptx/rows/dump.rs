@@ -112,12 +112,17 @@ impl Node<'_> {
         Some((rows, cols))
     }
 
-    pub(crate) fn replay_cell(&self, data: &mut String, loss: &mut bool) -> Result<Option<Cell>> {
-        let Item::Cell(item) = self.item() else {
+    pub(crate) fn replay_cell(
+        &self,
+        row: usize,
+        column: usize,
+        data: &mut String,
+        loss: &mut bool,
+    ) -> Result<Option<Cell>> {
+        let Some(table) = self.dump_table_index() else {
             return Ok(None);
         };
-        let table = item.table.table_index()?;
-        let Some(cell) = table.cell(item.row as usize, item.column as usize)? else {
+        let Some(cell) = table.cell(row, column)? else {
             return Ok(None);
         };
         let [width, height, right, down] = cell_merge(cell.xml()?)?;

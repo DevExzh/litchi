@@ -207,7 +207,15 @@ fn write(
             flags.alt = true;
         }
     }
-    if plain && uniform {
+    if uniform && let Some(marked) = plain {
+        if marked {
+            // The frame scan proved the same single run properties in every
+            // cell. Admit them once and scope the assignment to this grid.
+            let Some(cell) = table.replay_cell(0, 0, &mut String::new(), loss)? else {
+                return Ok(false);
+            };
+            out.set(&format!("{path} > tr > tc"), cell.props);
+        }
         add.push(Key::wire("data"), data);
         out.add(slide, ElementKind::Table, add);
         out.items[start..].rotate_right(1);
@@ -222,18 +230,14 @@ fn write(
             let props = out.props(&row, ElementKind::Tr, Command::Set, &[])?;
             out.set(&tr, props);
         }
-        for (c, cell) in children(&row).enumerate() {
-            let cell = cell?;
+        for c in 0..cols {
             let tc = format!("{tr}/tc[{}]", c + 1);
             if c > 0 {
                 data.push(',');
             } else if r > 0 {
                 data.push(';');
             }
-            let Some(source) = cell.as_pptx() else {
-                return Ok(false);
-            };
-            let Some(cell) = source.replay_cell(&mut data, loss)? else {
+            let Some(cell) = table.replay_cell(r, c, &mut data, loss)? else {
                 return Ok(false);
             };
             if data.len() > litchi_pptx::opened::Limits::DEFAULT.max_text_bytes() {
@@ -339,12 +343,14 @@ impl Loss {
         mut reader: quick_xml::NsReader<&[u8]>,
         data: &mut String,
         cols: usize,
-    ) -> bool {
+    ) -> Option<bool> {
         // The frame scan already sees the plain cell text in grid order.
         // Switch to the indexed rich reader for formatting, multiple runs,
         // escaped text and values the data grammar would split or trim.
         let mut plain = true;
         let mut cells = 0;
+        let mut marks = 0;
+        let mut first = None;
         let mut in_cell = false;
         let mut paragraph = false;
         let mut run = false;
@@ -353,7 +359,7 @@ impl Loss {
         loop {
             let Ok((namespace, event)) = reader.read_resolved_event() else {
                 self.frame = true;
-                return false;
+                return None;
             };
             let open = matches!(event, Event::Start(_));
             let tag = match event {
@@ -410,6 +416,12 @@ impl Loss {
                     },
                     b"p" if in_cell => plain = !std::mem::replace(&mut paragraph, true),
                     b"r" if in_cell => plain = !std::mem::replace(&mut run, true),
+                    b"rPr" if in_cell && !open => {
+                        marks += 1;
+                        let reference = first.get_or_insert_with(|| tag.clone());
+                        plain =
+                            marks == cells && tag.attributes_raw() == reference.attributes_raw();
+                    },
                     b"txBody" | b"t" => {},
                     b"bodyPr" | b"tcPr" | b"endParaRPr" | b"lstStyle" => {
                         plain = tag.attributes_raw().is_empty()
@@ -458,7 +470,7 @@ impl Loss {
                 stack.push(tag);
             }
         }
-        plain && cells > 0
+        (plain && cells > 0 && (marks == 0 || cells == marks)).then_some(marks != 0)
     }
 }
 
