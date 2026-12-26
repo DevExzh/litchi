@@ -414,6 +414,52 @@ fn is_source_changed(error: &OpcError) -> bool {
 }
 
 #[test]
+fn publication_checks_the_source_after_dropping_an_owned_sink() {
+    struct Sink(Arc<MutableSource>);
+
+    impl io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for Sink {
+        fn drop(&mut self) {
+            self.0.change_in_place();
+        }
+    }
+
+    let source = Arc::new(MutableSource {
+        bytes: RwLock::new(built_package()),
+        revision: AtomicU64::new(0),
+    });
+    let package = SourceBackedPackage::from_read_at(
+        source.clone(),
+        SourceLimits::default(),
+        SourceCacheLimits::default(),
+        SourceReadPolicy::exact(),
+        None,
+    )
+    .unwrap();
+    let (target, replacement) = edit(&package);
+    let mut plan = SourceTopologyPlan::default();
+    plan.try_replace_part(target, replacement).unwrap();
+    let prepared = package.prepare_topology(plan).unwrap();
+    let mut output = Vec::new();
+    prepared.publish_to_stream(&mut output).unwrap();
+    let error = prepared.publish_to_stream(Sink(source)).unwrap_err();
+    assert!(is_source_changed(&error), "{error:?}");
+    assert!(matches!(
+        error,
+        OpcError::IncompleteOutput { written, .. } if written == output.len() as u64
+    ));
+}
+
+#[test]
 fn an_in_place_source_change_refuses_every_clone() {
     let source = Arc::new(MutableSource {
         bytes: RwLock::new(built_package()),

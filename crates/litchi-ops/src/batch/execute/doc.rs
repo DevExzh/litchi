@@ -65,6 +65,7 @@ fn list_steps(path: &str) -> Option<(String, usize, Option<usize>)> {
 
 /// One command on the stylesheet, with the id of the style it names.
 pub(crate) enum StyleChange<'a> {
+    Defaults(&'a crate::Props<'a>),
     Add(&'a crate::Props<'a>),
     Set(&'a str, &'a crate::Props<'a>),
     Remove(&'a str),
@@ -72,6 +73,15 @@ pub(crate) enum StyleChange<'a> {
 
 /// The remaining properties after the one a refusal names, in warning mode.
 pub(crate) type Skip = for<'a> fn(&crate::Props<'a>, &crate::Error) -> Option<crate::Props<'a>>;
+
+fn default_key(name: &str) -> bool {
+    ["autoSpaceDE", "autoSpaceDN", "kinsoku", "overflowPunct"]
+        .iter()
+        .any(|p| name.eq_ignore_ascii_case(p))
+        || name
+            .get(.."docDefaults.".len())
+            .is_some_and(|s| s.eq_ignore_ascii_case("docDefaults."))
+}
 
 impl BatchItem<'_> {
     pub(crate) fn doc_list_change(&self) -> Option<ListChange<'_>> {
@@ -124,6 +134,12 @@ impl BatchItem<'_> {
                 if crate::find::requested(props) {
                     return None;
                 }
+                if path == "/"
+                    && !props.is_empty()
+                    && props.iter().all(|(k, _)| default_key(k.as_str()))
+                {
+                    return Some(StyleChange::Defaults(props));
+                }
                 StyleChange::Set(id(path)?, props)
             },
         })
@@ -135,7 +151,11 @@ impl BatchItem<'_> {
             return None;
         }
         if path == "/" {
-            return Some((None, props));
+            // A mixed style and layout change needs its own native edit.
+            return (!props.iter().any(|(key, _)| {
+                default_key(key.as_str()) || key.as_str().eq_ignore_ascii_case("recalcFields")
+            }))
+            .then_some((None, props));
         }
         let target = TargetArg::parse(path).ok()?;
         let [step] = target.path()?.path().steps() else {
