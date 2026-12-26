@@ -34,7 +34,7 @@ fn slides_by_layout(
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
     let mut slides = 0_usize;
-    let mut skipped = [false; ElementKind::ALL.len()];
+    let mut skipped = Vec::new();
     #[cfg(feature = "pptx")]
     let mut slide_numbers = Vec::new();
     #[cfg(feature = "pptx")]
@@ -97,7 +97,7 @@ fn slides_by_layout(
                             .then(|| add(&kind).ok())
                             .flatten()
                         else {
-                            out.skip(&child);
+                            skip(&mut skipped, &child);
                             slides -= 1;
                             #[cfg(feature = "pptx")]
                             if let Some(index) = slide_numbers.last_mut() {
@@ -228,7 +228,7 @@ fn slides_by_layout(
                         .iter()
                         .position(|(existing, used)| !*used && *existing == kind);
                     let Some(slot) = slot else {
-                        out.skip(&shape);
+                        skip(&mut skipped, &shape);
                         continue;
                     };
                     placeholders[slot].1 = true;
@@ -333,11 +333,7 @@ fn slides_by_layout(
                     layer.connected |= shape.kind() == ElementKind::Connector;
                     added.push(shape)
                 },
-                kind => {
-                    if !std::mem::replace(&mut skipped[kind as usize], true) {
-                        out.skip(&shape);
-                    }
-                },
+                _ => skip(&mut skipped, &shape),
             }
         }
         // The created slide's placeholders the source slide lacks.
@@ -370,9 +366,7 @@ fn slides_by_layout(
                 && shape.as_pptx().is_some()
                 && !drawings::has_frame(&shape)
             {
-                if !std::mem::replace(&mut skipped[shape.kind() as usize], true) {
-                    out.skip(&shape);
-                }
+                skip(&mut skipped, &shape);
                 continue;
             }
             #[cfg(feature = "pptx")]
@@ -385,14 +379,8 @@ fn slides_by_layout(
                     chart_count += 1;
                     charts = true;
                     layer.record(&shape, chart_count);
-                } else if !std::mem::replace(&mut skipped[ElementKind::Chart as usize], true) {
-                    out.warnings.push(
-                        Error::new(
-                            Code::UnsupportedProperty,
-                            "dump omitted charts with unsupported types, data, or sizes",
-                        )
-                        .with_property_wire("chart"),
-                    );
+                } else {
+                    skip(&mut skipped, &shape);
                 }
                 continue;
             }
@@ -441,8 +429,8 @@ fn slides_by_layout(
                     picture_count += 1;
                     layer.record(&shape, picture_count);
                     have_pictures = true;
-                } else if !std::mem::replace(&mut skipped[ElementKind::Picture as usize], true) {
-                    out.skip(&shape);
+                } else {
+                    skip(&mut skipped, &shape);
                 }
                 continue;
             }
@@ -544,6 +532,17 @@ fn slides_by_layout(
                 .with_format(FileFormat::Pptx),
             );
         }
+    }
+    for (kind, path, count) in skipped {
+        let mut message = format!("dump skipped the {kind} at {path}");
+        if count > 1 {
+            message.push_str(&format!(" and {} more", count - 1));
+        }
+        if kind == ElementKind::Chart {
+            message.push_str(" because the chart type, data or size cannot be replayed");
+        }
+        out.warnings
+            .push(Error::new(Code::UnsupportedElement, message));
     }
     #[cfg(feature = "pptx")]
     if have_pictures {
@@ -717,6 +716,15 @@ fn add_shape(
         out.add(path, ElementKind::Shape, props);
     }
     Ok(paragraphs)
+}
+
+fn skip(skipped: &mut Vec<(ElementKind, String, usize)>, node: &Node<'_>) {
+    let kind = node.kind();
+    if let Some((_, _, count)) = skipped.iter_mut().find(|e| e.0 == kind) {
+        *count += 1;
+    } else {
+        skipped.push((kind, node.positional_path().to_string(), 1));
+    }
 }
 
 fn shape_text(shape: &Node<'_>) -> Result<String> {
