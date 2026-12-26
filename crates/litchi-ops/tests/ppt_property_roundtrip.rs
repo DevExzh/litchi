@@ -1285,7 +1285,11 @@ fn check_paragraph_neighbors(
         let parts = body.text().split('\r').collect::<Vec<_>>();
         let raw_text = body.text();
         let visible = node.shape().unwrap().text().unwrap();
-        let displayed = if raw_text[..raw_text.len() - raw_text.trim_start().len()].contains('\r') {
+        // Paragraph navigation preserves manual breaks even at the edges
+        // of a shape's trimmed display text.
+        let leading = &raw_text[..raw_text.len() - raw_text.trim_start().len()];
+        let trailing = &raw_text[raw_text.trim_end().len()..];
+        let displayed = if leading.contains(['\r', '\u{b}']) || trailing.contains('\u{b}') {
             raw_text
         } else {
             visible.as_str()

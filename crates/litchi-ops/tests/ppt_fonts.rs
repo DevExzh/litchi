@@ -120,21 +120,23 @@ fn groups_of_text_boxes_share_new_typefaces() {
 #[test]
 fn a_name_that_the_format_cannot_hold_is_refused() {
     let source = sample();
-    let names = [
-        "",
-        " Arial ",
-        "+mn-lt",
-        "+mj-ea",
-        "A typeface name of more than thirty-one units",
-    ];
-    for name in names {
+    for (name, code) in [
+        ("", Code::InvalidValue),
+        (" Arial ", Code::InvalidValue),
+        ("+mn-lt", Code::InvalidValue),
+        ("+mj-ea", Code::InvalidValue),
+        (
+            "A typeface name of more than thirty-one units",
+            Code::UnsupportedProperty,
+        ),
+    ] {
         let error = source
             .batch(
                 [text_box(Props::new().with(Key::wire("font"), name))],
                 BatchMode::Atomic,
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::InvalidValue, "{name:?}");
+        assert_eq!(error.code(), code, "{name:?}");
     }
 }
 
