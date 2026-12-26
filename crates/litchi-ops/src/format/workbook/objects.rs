@@ -4,6 +4,8 @@ use crate::node::{Value, spec::PropSpec};
 use crate::value::ValueType;
 use std::borrow::Cow;
 
+#[cfg(feature = "xlsx")]
+pub(crate) mod pivot;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod sparkline;
 
