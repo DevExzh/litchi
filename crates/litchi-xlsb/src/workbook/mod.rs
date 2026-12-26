@@ -10,7 +10,7 @@ mod features;
 mod flags;
 mod model;
 mod package;
-mod pivots;
+pub(crate) mod pivots;
 mod source;
 
 #[cfg(test)]
