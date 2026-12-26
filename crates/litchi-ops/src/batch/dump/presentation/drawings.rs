@@ -84,7 +84,7 @@ impl Siblings {
             }
             true
         });
-        loss.frame(node, &mut props, format_args!("{path}"));
+        loss.frame(node, &mut props, "", format_args!("{path}"));
         let mut ends = [0; 4];
         for prop in node.view().format()? {
             if let Some(i) = ["startShape", "startIdx", "endShape", "endIdx"]
@@ -224,7 +224,7 @@ impl Siblings {
             },
             _ => loss.note(node, "unrepresentable child transform"),
         }
-        loss.frame(node, &mut props, format_args!("{}", inner.address));
+        loss.frame(node, &mut props, "", format_args!("{}", inner.address));
         props.push(Key::wire("shapes"), members);
         out.add(path, ElementKind::Group, props);
         self.groups += 1;

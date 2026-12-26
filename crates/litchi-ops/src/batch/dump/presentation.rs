@@ -211,7 +211,7 @@ fn slides_by_layout(
             ],
         )?;
         #[cfg(feature = "pptx")]
-        omitted.frame(&child, &mut slide_props, format_args!("{path}"));
+        omitted.frame(&child, &mut slide_props, "", format_args!("{path}"));
         if slide_props.get(crate::Key::wire("name")).is_none() {
             // `add` names a new slide; an unnamed source slide gets the
             // empty name, which reads back the same way on every replay.
@@ -319,9 +319,9 @@ fn slides_by_layout(
                             ),
                         ).with_property_wire("x"));
                     }
-                    #[cfg(feature = "pptx")]
-                    omitted.frame(&shape, &mut props, format_args!("{path}"));
                     let text = shape_text(&shape, &mut omitted.long_text)?;
+                    #[cfg(feature = "pptx")]
+                    omitted.frame(&shape, &mut props, &text, format_args!("{path}"));
                     #[cfg(feature = "pptx")]
                     if let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id()) {
                         targets.push((id, slot, text.split_terminator('\n').count()));
@@ -450,7 +450,7 @@ fn slides_by_layout(
                     && let Some(source) =
                         picture.and_then(|node| node.picture_source(&mut pictures, &address))
                 {
-                    omitted.frame(&shape, &mut props, format_args!("{address}"));
+                    omitted.frame(&shape, &mut props, "", format_args!("{address}"));
                     props.push(crate::Key::wire("src"), source);
                     out.add(&path, ElementKind::Picture, props);
                     drawings::place(out, order);
@@ -662,7 +662,8 @@ fn slides_by_layout(
             "history"
         } else {
             for slide in sizes {
-                out.items.extend(slide.links);
+                out.items
+                    .extend(slide.links.into_iter().map(|(item, _)| item));
             }
             out.items.extend(animations);
             return Ok(());
@@ -678,7 +679,8 @@ fn slides_by_layout(
     }
     #[cfg(feature = "pptx")]
     for slide in sizes {
-        out.items.extend(slide.links);
+        out.items
+            .extend(slide.links.into_iter().map(|(item, _)| item));
     }
     Ok(())
 }
@@ -701,16 +703,17 @@ fn add_shape(
         // The outline names its color and width.
         &["text", "textOutline.color", "textOutline.width"],
     )?;
+    let text = shape_text(shape, &mut omitted.long_text)?;
     #[cfg(feature = "pptx")]
     omitted.frame(
         shape,
         &mut props,
+        &text,
         format_args!("{}/shape[{}]", _final_path.0, _final_path.1),
     );
     if let Some(order) = order {
         props.push(crate::Key::wire("zorder"), order);
     }
-    let text = shape_text(shape, &mut omitted.long_text)?;
     let mut paragraphs = usize::from(!text.is_empty());
     #[cfg(feature = "pptx")]
     if props

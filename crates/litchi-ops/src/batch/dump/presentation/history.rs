@@ -25,7 +25,7 @@ pub(super) struct Slide {
     pub(super) content: usize,
     pub(super) timing: usize,
     pub(super) effects: usize,
-    pub(super) links: Vec<BatchItem<'static>>,
+    pub(super) links: Vec<(BatchItem<'static>, usize)>,
 }
 
 /// The non-table replay is the baseline. At each grid remember the slide
@@ -118,8 +118,9 @@ pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, b
             cost.item(item, adding && join);
             adding = join;
         }
-        for item in &slide.links {
+        for (item, runs) in &slide.links {
             cost.item(item, false);
+            cost.step(*runs, true);
         }
         fits &= cost.bytes <= litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes;
         if slide.effects != 0 {
@@ -247,7 +248,6 @@ impl Charge {
                         added += text.bytes().filter(|&b| matches!(b, b'\n' | 11)).count() * 45
                     },
                     "link" => added += 400,
-                    "tooltip" => added += bytes,
                     _ => {},
                 }
             }

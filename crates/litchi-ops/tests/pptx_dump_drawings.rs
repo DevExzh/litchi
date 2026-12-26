@@ -447,3 +447,47 @@ fn escaped_slide_names_are_checked_before_setting_them() {
     );
     assert!(replay(&file).get(SLIDE).is_ok());
 }
+
+#[test]
+fn a_repeated_tooltip_yields_to_the_group_and_the_link() {
+    let path = "/slide[1]/group[1]/shape[1]";
+    let group = group(pair())
+        .set(
+            path,
+            props! {
+                Key::wire("link") => "https://example.org/",
+                Key::wire("tooltip") => "Click"
+            },
+        )
+        .unwrap();
+    let file = edit_xml(&group, |xml| {
+        let start = xml.find("<a:p>").unwrap();
+        let end = xml.find("</a:p>").unwrap() + 6;
+        xml.replacen(
+            &xml[start..end],
+            &"<a:p><a:r><a:t>a</a:t></a:r></a:p>".repeat(2800),
+            1,
+        )
+        .replace(
+            "tooltip=\"Click\"",
+            &format!("tooltip=\"{}\"", "'".repeat(8500)),
+        )
+    });
+    let output = file.dump().unwrap();
+    assert!(
+        output
+            .warnings()
+            .iter()
+            .any(|e| e.message().contains("tooltip"))
+    );
+    let link = output
+        .items()
+        .iter()
+        .find(|i| i.path.as_deref() == Some(path))
+        .unwrap()
+        .props
+        .as_ref()
+        .unwrap();
+    assert!(link.get(Key::wire("link")).is_some());
+    assert!(link.get(Key::wire("tooltip")).is_none());
+}
