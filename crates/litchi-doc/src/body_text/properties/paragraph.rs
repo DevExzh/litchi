@@ -186,8 +186,12 @@ impl ParagraphValue {
             | Self::Foreground(_)
             | Self::Tab(_) => &[],
             Self::LineRule(_) | Self::LineSpacing(..) => &[crate::sprm_operations::SPRM_P_DYA_LINE],
-            Self::SpaceBeforeLines(_) => &[crate::sprm_operations::SPRM_P_DYL_BEFORE],
-            Self::SpaceAfterLines(_) => &[crate::sprm_operations::SPRM_P_DYL_AFTER],
+            Self::SpaceBeforeLines(_) => {
+                &[SPRM_P_DYA_BEFORE, crate::sprm_operations::SPRM_P_DYL_BEFORE]
+            },
+            Self::SpaceAfterLines(_) => {
+                &[SPRM_P_DYA_AFTER, crate::sprm_operations::SPRM_P_DYL_AFTER]
+            },
             Self::LeftChars(_) => &[crate::sprm_operations::SPRM_P_DXC_LEFT],
             Self::RightChars(_) => &[crate::sprm_operations::SPRM_P_DXC_RIGHT],
             Self::FirstLineChars(_) => &[crate::sprm_operations::SPRM_P_DXC_LEFT1],
@@ -259,11 +263,14 @@ impl ParagraphValue {
                 output.extend_from_slice(&height.to_le_bytes());
                 output.extend_from_slice(&multiple.to_le_bytes());
             },
-            Self::SpaceBeforeLines(v @ -20..=31680)
-            | Self::SpaceAfterLines(v @ -20..=31680)
-            | Self::LeftChars(v)
-            | Self::RightChars(v)
-            | Self::FirstLineChars(v) => output.extend(v.to_le_bytes()),
+            Self::SpaceBeforeLines(v @ -20..=31680) | Self::SpaceAfterLines(v @ -20..=31680) => {
+                output.extend(Self::line_space_twips(v).to_le_bytes());
+                output.extend(self.opcodes()[1].to_le_bytes());
+                output.extend(v.to_le_bytes());
+            },
+            Self::LeftChars(v) | Self::RightChars(v) | Self::FirstLineChars(v) => {
+                output.extend(v.to_le_bytes())
+            },
             Self::TextAlignment(v) => output.extend((v as u16).to_le_bytes()),
             Self::TextboxTightWrap(v) => output.push(v as u8),
             Self::OutlineLevel(level) if level <= 9 => output.push(level),
@@ -285,6 +292,13 @@ impl ParagraphValue {
             _ => return Err(Error::Refused(Refusal::InvalidProperty)),
         }
         Ok(())
+    }
+
+    /// Word's fallback for space before or after a paragraph in hundredths
+    /// of a line. A line is 240 twips. Round to the nearest stored twip.
+    #[must_use]
+    pub fn line_space_twips(lines: i16) -> u16 {
+        ((i32::from(lines) * 12 + 2) / 5).clamp(0, 31680) as u16
     }
 
     /// Whether the resolved paragraph has this layout, without a competing
@@ -353,8 +367,11 @@ impl ParagraphValue {
             },
             Self::LineSpacing(n, rule) => Ok(p.line_spacing.is_some_and(|v| v.unsigned_abs() == n)
                 && Self::LineRule(line_rule(rule, p)).holds(p, values)?),
-            Self::SpaceBeforeLines(v) => Ok(p.space_before_lines == Some(v)),
-            Self::SpaceAfterLines(v) => Ok(p.space_after_lines == Some(v)),
+            Self::SpaceBeforeLines(v) => Ok(p.space_before_lines == Some(v)
+                && p.space_before
+                    .is_none_or(|n| n == Self::line_space_twips(v))),
+            Self::SpaceAfterLines(v) => Ok(p.space_after_lines == Some(v)
+                && p.space_after.is_none_or(|n| n == Self::line_space_twips(v))),
             Self::FirstLineChars(v) => Ok(p.indent_first_line_chars == Some(v)),
             Self::LeftChars(v) => Ok(p.indent_left_chars == Some(v)),
             Self::RightChars(v) => Ok(p.indent_right_chars == Some(v)),

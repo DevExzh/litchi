@@ -109,7 +109,7 @@ fn units_conflict_before_staging_in_either_order() {
     for mut values in [
         [("firstLineChars", "100"), ("hangingChars", "25")],
         [("lineSpacing", "2x"), ("lineRule", "exact")],
-        [("spaceBefore", "12pt"), ("spaceBeforeLines", "100")],
+        [("spaceBefore", "13pt"), ("spaceBeforeLines", "100")],
     ] {
         for _ in 0..2 {
             values.reverse();
@@ -542,4 +542,26 @@ fn word_mark_toggles_use_the_character_style_without_adding_inherited_keys() {
         prop(replay.file(), PATH, "markRPr.bold").as_deref(),
         Some("false")
     );
+}
+#[test]
+fn line_units_preserve_and_update_the_word_point_fallbacks() {
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut values = [
+        ("spaceAfterLines", "75"),
+        ("spaceBeforeLines", "150"),
+        ("spaceBefore", "18pt"),
+        ("spaceAfter", "9pt"),
+    ];
+    for _ in 0..2 {
+        values.reverse();
+        let saved = doc.set(PATH, Props::from_wire(values)).unwrap();
+        let back = layout::replay(&saved);
+        for (k, v) in values {
+            assert_eq!(prop(&back, PATH, k).as_deref(), Some(v));
+        }
+        let changed = saved
+            .set(PATH, Props::from_wire([("spaceBeforeLines", "500")]))
+            .unwrap();
+        assert_eq!(prop(&changed, PATH, "spaceBefore").as_deref(), Some("60pt"));
+    }
 }

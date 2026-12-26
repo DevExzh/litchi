@@ -199,6 +199,33 @@ pub(in crate::format::doc) fn spacing(layout: &mut Vec<V>, props: &Props<'_>) ->
     if layout.len() < 2 {
         return Ok(());
     }
+    for (before, name) in [(true, "spaceBeforeLines"), (false, "spaceAfterLines")] {
+        let Some(lines) = layout.iter().find_map(|v| match *v {
+            V::SpaceBeforeLines(n) if before => Some(n),
+            V::SpaceAfterLines(n) if !before => Some(n),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some((index, twips)) = layout.iter().enumerate().find_map(|(i, v)| match *v {
+            V::SpaceBefore(n) if before => Some((i, n)),
+            V::SpaceAfter(n) if !before => Some((i, n)),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if twips != V::line_space_twips(lines) {
+            let key = props
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map_or(name, |(k, _)| k.as_str());
+            return Err(unsupported(
+                key,
+                "line units conflict with the requested paragraph spacing",
+            ));
+        }
+        layout.remove(index);
+    }
     let Some(i) = layout.iter().position(|v| matches!(v, V::LineSpacing(..))) else {
         return Ok(());
     };
@@ -435,7 +462,7 @@ pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
     if props.len() < 2 {
         return Ok(());
     }
-    let mut seen = [None; 21];
+    let mut seen = [None; 23];
     for (key, _) in props.iter() {
         let Some(index) = property_index(key.as_str()) else {
             continue;
@@ -449,13 +476,14 @@ pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
             59 => &mut seen[6..9],
             64 | 65 => &mut seen[index - 55..=index - 55],
             23 | 24 => &mut seen[index - 12..=index - 12],
-            2 | 67 => &mut seen[13..14],
-            3 | 68 => &mut seen[14..15],
+            2 => &mut seen[13..14],
+            67 | 68 => &mut seen[index - 46..=index - 46],
+            3 => &mut seen[14..15],
             4 | 71 => &mut seen[15..16],
             5 | 72 => &mut seen[16..17],
             6 | 34 | 69 | 70 => &mut seen[17..18],
             73 | 74 => &mut seen[index - 55..=index - 55],
-            i if i == PARAGRAPH_PROPS.len() - 1 => &mut seen[20..],
+            i if i == PARAGRAPH_PROPS.len() - 1 => &mut seen[20..21],
             _ => continue,
         };
         for slot in slots {
