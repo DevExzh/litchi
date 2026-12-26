@@ -464,18 +464,7 @@ impl<'f> Node<'f> {
 
 /// The text of an annotation: its paragraphs joined by `\n`.
 pub(crate) fn annotation_text(info: &litchi_odp::annotation::Info) -> String {
-    let mut text = String::new();
-    let mut first = true;
-    for child in info.annotation.children() {
-        if child.name().ends_with(":p") || child.name().ends_with(":h") {
-            if !first {
-                text.push('\n');
-            }
-            first = false;
-            text.push_str(&child.plain_text());
-        }
-    }
-    text
+    info.body_text()
 }
 
 /// The annotations of slide `page`, as indices into the inventory.
@@ -936,9 +925,9 @@ impl<'a> Props<'a> {
             },
             PropValues::Comment(info) => match key {
                 "text" => Some(Value::Text(Cow::Owned(annotation_text(info)))),
-                "author" => owned(info.annotation.creator()),
-                "initials" => owned(info.annotation.initials()),
-                "date" => owned(info.annotation.date()),
+                "author" => owned(info.author()),
+                "initials" => owned(info.initials()),
+                "date" => owned(info.date()),
                 "x" => length(info.annotation.attribute("svg:x")),
                 "y" => length(info.annotation.attribute("svg:y")),
                 _ => None,

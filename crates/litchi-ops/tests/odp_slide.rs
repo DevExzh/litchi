@@ -823,3 +823,72 @@ fn older_graphic_notes_style_does_not_hide_the_notes_role() {
         assert!(saved.contains("style:family=\"graphic\""));
     }
 }
+
+#[test]
+fn comment_edits_preserve_extension_children_and_the_annotation_prefix() {
+    let extension = r#"<x:creator>private</x:creator><x:date>hidden</x:date><x:creator-initials>X</x:creator-initials><x:p>not body</x:p>"#;
+    let thread = r#"<officeooo:thread x:id='123' ><x:message>keep &amp; retain</x:message></officeooo:thread>"#;
+    for uri in [
+        "http://openoffice.org/2009/office",
+        "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+    ] {
+        let body = format!(
+            r#"<a:annotation xmlns:a="{uri}" xmlns:x="urn:other" xmlns:officeooo="urn:private" xmlns:m2="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:c="http://purl.org/dc/elements/1.1/">{extension}<c:creator>Jane</c:creator><c:date>2026-01-03T00:00:00Z</c:date><m2:creator-initials>J</m2:creator-initials><text:p>Body</text:p>{thread}<text:p>End</text:p></a:annotation>"#
+        );
+        let source = FLAT.replace("</d:page>", &format!("{body}</d:page>"));
+        for mut file in presentations(&source) {
+            let path = "/slide[1]/comment[1]";
+            for (key, old, new) in [
+                ("author", "Jane", "Jo"),
+                ("date", "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"),
+                ("initials", "J", "AB"),
+                ("text", "Body\nEnd", "Next\nLast"),
+                ("x", "", "1cm"),
+            ] {
+                if !old.is_empty() {
+                    check(&file, path, key, old);
+                }
+                let before = file.to_bytes().unwrap();
+                let saved = file
+                    .edit(|tx| {
+                        tx.set(path, props! {Key::wire(key)=>new})?;
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(
+                    saved
+                        .patch()
+                        .inverse()
+                        .apply(saved.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    before
+                );
+                file = saved.file().clone();
+                let updated = xml(&file);
+                assert!(
+                    updated.contains("<a:annotation ")
+                        && updated.contains(extension)
+                        && updated.contains(thread),
+                    "{key}"
+                );
+                assert!(updated.find(extension).unwrap() < updated.find(thread).unwrap());
+                if key == "text" {
+                    assert!(
+                        updated.find(">Next<").unwrap() < updated.find(thread).unwrap()
+                            && updated.find(thread).unwrap() < updated.find(">Last<").unwrap()
+                    );
+                }
+                check(&file, path, key, new);
+                assert_eq!(
+                    file.set(path, props! {Key::wire(key)=>new})
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    file.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}

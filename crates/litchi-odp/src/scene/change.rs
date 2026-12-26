@@ -203,7 +203,7 @@ pub enum Change {
         page: usize,
         /// Existing annotation in document order, or append when absent.
         index: Option<usize>,
-        /// Comment body and metadata.
+        /// Only the comment fields to assign.
         annotation: Box<crate::annotation::Annotation>,
     },
     /// Add the missing speaker notes frame of a slide.
@@ -754,9 +754,9 @@ impl<'a> Planner<'a> {
                 index,
                 annotation,
             } => {
-                let (range, markup) =
-                    crate::annotation::comment_splice(self.xml, *page, *index, annotation)?;
-                self.push(range, Fragment::Markup(markup));
+                self.edits.extend(crate::annotation::comment_splice(
+                    self.xml, *page, *index, annotation,
+                )?);
                 Ok(())
             },
             Change::InsertNotes { page, text } => self.insert_notes(*page, text),

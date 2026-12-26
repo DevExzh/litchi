@@ -15,7 +15,10 @@ pub(super) fn write(
         _ => unreachable!("annotation owner"),
     };
     let mut values = admit(file, current.map(|_| node), Kind::Comment, props, limits)?;
-    let mut next = current.map_or_else(|| Annotation::new(""), |info| info.annotation.clone());
+    let mut next = Annotation::new("");
+    if current.is_some() || values.text.is_some() {
+        next.clear_body();
+    }
     if current.is_none() {
         let author = values.comment[0]
             .as_deref()
@@ -36,33 +39,31 @@ pub(super) fn write(
     if let Some(text) = values.text
         && current.is_none_or(|info| super::super::node::annotation_text(info) != text)
     {
-        next.clear_body();
         for line in text.split('\n') {
             next.push_paragraph(line);
         }
     }
     let [author, initials, date] = values.comment;
-    if author.is_some() && next.creator() != author {
+    if author.is_some() && current.and_then(|i| i.author()) != author {
         next.set_creator(author.as_deref());
     }
-    if initials.is_some() && next.initials() != initials {
+    if initials.is_some() && current.and_then(|i| i.initials()) != initials {
         next.set_initials(initials.as_deref());
     }
-    if date.is_some() && next.date() != date {
+    if date.is_some() && current.and_then(|i| i.date()) != date {
         next.set_date(date.as_deref());
     }
     for (i, key) in ["svg:x", "svg:y"].iter().enumerate() {
         if let Some(v) = &values.geometry[i]
-            && next
-                .attribute(key)
+            && current
+                .and_then(|i| i.annotation.attribute(key))
                 .and_then(|s| crate::value::Length::parse(s).ok())
                 != crate::value::Length::parse(v).ok()
         {
-            next.remove_attribute(key);
             next.set_attribute(*key, v).map_err(super::core_error)?;
         }
     }
-    let change = current.is_none_or(|info| info.annotation != next).then(|| {
+    let change = (!next.children().is_empty() || !next.attributes().is_empty()).then(|| {
         litchi_odp::scene::Change::WriteComment {
             page: node.slide_position().unwrap_or_default(),
             index: current.map(|info| info.index),

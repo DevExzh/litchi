@@ -50,7 +50,7 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
-use change::Fragment;
+pub(crate) use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
