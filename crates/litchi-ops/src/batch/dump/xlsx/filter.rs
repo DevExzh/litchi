@@ -12,7 +12,10 @@ pub(super) fn criteria(filter: &Definition, skipped: &mut bool) -> Props<'static
         if !emit(c, &mut props) {
             *skipped = true;
         }
-        *skipped |= c.hidden_button() || !c.show_button() || !c.unknown_elements().is_empty();
+        *skipped |= c.hidden_button()
+            || !c.show_button()
+            || !c.unknown_elements().is_empty()
+            || !c.unknown_attributes().is_empty();
     }
     if !props.is_empty() {
         props.push(Key::wire("range"), range.as_str().to_owned());
@@ -26,6 +29,9 @@ fn emit(c: &Column, props: &mut Props<'static>) -> bool {
         |op: &str, value: String| props.push(Key::wire(format!("criteria{id}.{op}")), value);
     match c.payload() {
         Some(Payload::Values(v)) => {
+            if v.items().is_empty() && !v.blank() {
+                return false;
+            }
             let mut list = String::new();
             for item in v.items() {
                 let Item::Value(value) = item else {

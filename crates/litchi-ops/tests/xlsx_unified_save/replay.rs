@@ -315,3 +315,17 @@ fn defaults_print_and_filter_have_independent_outcomes() {
         );
     }
 }
+#[test]
+fn a_skipped_filter_does_not_mask_other_columns() {
+    let file = source(
+        r#"<sheetData/><autoFilter ref="A1:B5"><filterColumn colId="0"><filters/></filterColumn><filterColumn colId="1"><customFilters><customFilter operator="greaterThan" val="7"/></customFilters></filterColumn></autoFilter>"#,
+    );
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("filter criteria"))
+    );
+    let xml = replay(&file);
+    assert!(xml.contains("greaterThan") && xml.contains("val=\"7\""));
+}
