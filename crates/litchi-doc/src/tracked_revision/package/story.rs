@@ -166,6 +166,22 @@ const RANGE_PAIRS: [(usize, usize, usize); 6] = [
 ];
 
 impl RevisionEditor {
+    /// Keep an explicit paragraph mark distinct even if the text on its
+    /// left ended up with the same CHPX during this edit.
+    pub(crate) fn separate_paragraph_mark(&mut self, cp: u32) -> Result<()> {
+        let fc = self.fc_at_cp(cp)?;
+        let index = self.chpx.partition_point(|run| run.end <= fc);
+        if let Some(run) = self.chpx.get_mut(index)
+            && run.start < fc
+        {
+            let mut right = run.clone();
+            right.start = fc;
+            run.end = fc;
+            self.chpx.insert(index + 1, right);
+        }
+        Ok(())
+    }
+
     /// The bounds of the parts of a story, relative to its first CP; empty
     /// when the story has none.
     pub(crate) fn story_bounds(&self, slot: StorySlot) -> Result<Vec<u32>> {

@@ -1593,7 +1593,6 @@ impl Doc {
         };
         edit.insert_paragraph(slot, text)?;
         assignment.stage_paragraph(&mut edit, slot, style, props)?;
-        mark.stage(&mut edit, slot, None)?;
         if !assignment.formats.is_empty() {
             let span = TextTarget::BodySpan {
                 paragraph: slot,
@@ -1607,6 +1606,7 @@ impl Doc {
                     .map_err(|e| format.named_error(e, props))?;
             }
         }
+        mark.stage(&mut edit, slot, None)?;
         let candidate = self.publish(edit, operations, limits)?;
         assignment.verify_paragraph(&candidate.after, view, style)?;
         Ok((candidate, paragraph_path(position)))

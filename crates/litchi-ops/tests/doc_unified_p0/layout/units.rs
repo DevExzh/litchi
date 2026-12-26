@@ -234,3 +234,39 @@ fn setting_mark_and_text_on_an_empty_paragraph_does_not_format_the_text() {
         );
     }
 }
+
+#[test]
+fn a_mark_remains_addressable_when_the_text_uses_the_same_format() {
+    let file = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph")
+                .prop(Key::wire("text"), "Test")
+                .prop(Key::wire("markRPr.bold"), true)
+                .prop(Key::wire("bold"), true),
+        )
+        .unwrap()
+        .file;
+    let file = reopen(&file);
+    assert_eq!(
+        prop(&file, "/body/p[2]", "markRPr.bold").as_deref(),
+        Some("true")
+    );
+    let copy = layout::replay(&file);
+    assert_eq!(
+        prop(&copy, "/body/p[2]", "markRPr.bold").as_deref(),
+        Some("true")
+    );
+    let changed = copy
+        .set("/body/p[2]", Props::from_wire([("markRPr.bold", "false")]))
+        .unwrap();
+    assert_eq!(
+        prop(&changed, "/body/p[2]/r[1]", "bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        prop(&changed, "/body/p[2]", "markRPr.bold").as_deref(),
+        Some("false")
+    );
+}

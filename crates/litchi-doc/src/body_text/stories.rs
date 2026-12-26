@@ -568,6 +568,11 @@ impl Edit {
             self.editor
                 .stage_character_sprms(start, end, ops, &fragment, true)
                 .map_err(super::character_edit_error)?;
+            if slot == StorySlot::Main {
+                self.editor
+                    .separate_paragraph_mark(start)
+                    .map_err(Error::Invalid)?;
+            }
             changed = true;
         }
         if changed {
