@@ -820,12 +820,12 @@ impl Transaction {
             )?;
             Ok(Replacement { slide, document })
         })?;
-        if *style != Default::default() {
+        if range.is_empty() || *style != Default::default() {
             let end = range
                 .start
                 .checked_add(text.encode_utf16().count())
                 .ok_or_else(missing_record)?;
-            self.set_text_style(target, None, range.start..end, style)?;
+            self.style_range(target, None, range.start..end, style, range.is_empty())?;
         }
         Ok(())
     }
@@ -836,6 +836,17 @@ impl Transaction {
         cell: Option<(Position, Position)>,
         range: std::ops::Range<usize>,
         style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.style_range(target, cell, range, style, false)
+    }
+
+    fn style_range(
+        &mut self,
+        target: crate::text_edit::Target,
+        cell: Option<(Position, Position)>,
+        range: std::ops::Range<usize>,
+        style: &crate::text_edit::TextStyle,
+        insert: bool,
     ) -> Result<()> {
         self.require_position(target.slide())?;
         let invalid = |reason| {
@@ -919,6 +930,7 @@ impl Transaction {
                         records,
                         range.clone(),
                         style,
+                        insert,
                         limits,
                         &defaults,
                     )

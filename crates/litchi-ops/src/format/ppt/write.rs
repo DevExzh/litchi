@@ -735,6 +735,9 @@ pub(crate) fn add_with_limits(
     {
         return add_shape(file, &parent, &node, limits);
     }
+    if Kind::from_name(&node.kind_name().to_ascii_lowercase()) == Some(Kind::Run) {
+        return elements::add_run(file, &parent, &node, limits);
+    }
     if node.kind_name().eq_ignore_ascii_case("notes") {
         if parent.element() != Kind::Slide
             || !matches!(

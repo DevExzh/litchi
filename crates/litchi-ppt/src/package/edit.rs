@@ -868,7 +868,8 @@ impl Edit {
     }
 
     /// Replace an existing run range and style its resulting characters.
-    /// Positions are UTF-16 code units. A rejected style discards the text
+    /// An empty range inserts a new run there. Positions count UTF-16
+    /// units. A rejected style discards the text
     /// replacement as part of the same staged operation.
     ///
     /// # Errors

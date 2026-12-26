@@ -10,6 +10,9 @@ use litchi_core::{FileFormat, Position};
 use litchi_ppt::comments::{CommentChange, DateTime, NewComment};
 use litchi_ppt::text_edit::TextLanguage;
 
+mod insert;
+pub(super) use insert::add_run;
+
 use super::super::Ppt;
 use super::super::elements::Element;
 use super::super::node::Node;
@@ -783,12 +786,14 @@ impl RunValues {
 }
 
 fn admit_run(
+    op: Operation,
     file: &Ppt,
     props: &Props<'_>,
     limits: &SemanticLimits,
     fonts: &mut NewFonts,
 ) -> Result<RunValues> {
     use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
+    let unsupported = |reason| Error::new(Code::UnsupportedProperty, reason);
     let mut style = litchi_ppt::text_edit::TextStyle::default();
     let format = &mut style.character;
     let mut script = None;
@@ -810,7 +815,7 @@ fn admit_run(
         }
         assigned |= bit;
         entry
-            .prepare(Operation::Set, value, |setter, scalar| {
+            .prepare(op, value, |setter, scalar| {
                 match (setter, scalar) {
                     (RunSetter::Language, Some(Scalar::Text(tag))) => {
                         language = Some(TextLanguage::from_tag(tag).ok_or_else(|| {
@@ -829,12 +834,12 @@ fn admit_run(
                             &mut style.font
                         };
                         if slot.replace(index).is_some() {
-                            return Err(invalid("overlapping font assignments"));
+                            return Err(unsupported("conflicting PowerPoint property assignments"));
                         }
                     },
                     (RunSetter::Baseline, Some(value)) => {
                         if script.is_some() || style.baseline.is_some() {
-                            return Err(invalid("overlapping baseline assignments"));
+                            return Err(unsupported("conflicting PowerPoint property assignments"));
                         }
                         let n = match value {
                             Scalar::Text(s) => crate::value::parse_integer(
@@ -879,6 +884,11 @@ fn admit_run(
                     },
                     (RunSetter::Size, Some(Scalar::Length(length))) => {
                         let points = length.points();
+                        if matches!(op, Operation::Add) && points.fract() != 0.0 {
+                            return Err(unsupported(
+                                "a PPT run size must be a whole number of points",
+                            ));
+                        }
                         if !(1.0..=4000.0).contains(&points) || points.fract() != 0.0 {
                             return Err(invalid(
                                 "a PPT run size is a whole number of points from 1 to 4000",
@@ -894,6 +904,9 @@ fn admit_run(
                             format.color = Some([rgba.red(), rgba.green(), rgba.blue()]);
                         },
                         _ => {
+                            if matches!(op, Operation::Add) {
+                                return Err(unsupported("a PPT run color is an opaque RGB color"));
+                            }
                             return Err(invalid("a PPT run color is an opaque RGB color")
                                 .with_suggestion("for example 1F4E79"));
                         },
@@ -902,7 +915,11 @@ fn admit_run(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     if text.as_deref() == Some("")
         && (language.is_some() || script.is_some() || style != Default::default())
@@ -1061,7 +1078,7 @@ pub(super) fn body_values<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut values = admit_run(file, &character, limits, fonts)?;
+    let mut values = admit_run(Operation::Set, file, &character, limits, fonts)?;
     values.style.paragraph = pf;
     Ok((rest, values.style, values.language))
 }
@@ -1145,7 +1162,7 @@ fn plan_runs(
     let mut ranges = Vec::with_capacity(nodes.len());
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
-        let values = admit_run(file, &assignments.at(i), limits, fonts)?;
+        let values = admit_run(Operation::Set, file, &assignments.at(i), limits, fonts)?;
         staged = staged.saturating_add(values.text.as_ref().map_or(0, String::len));
         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let (Some(target), Some(Element::Run { body, piece, .. })) =
