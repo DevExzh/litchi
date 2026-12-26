@@ -370,6 +370,14 @@ pub(crate) fn related_names(rels: &Relationships, types: &[&str]) -> Result<Vec<
 }
 
 impl Worksheet {
+    pub(crate) fn pivot_extents(&self) -> Result<Vec<(String, u32)>> {
+        self.read_related(
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
+            ct::SML_PIVOT_TABLE,
+            crate::pivot::reader::reports::extent,
+        )
+    }
+
     /// Iterate in worksheet relationship order, loading each view on demand.
     #[doc(hidden)]
     pub fn iter_pivot_reports(

@@ -300,3 +300,28 @@ fn broken_groups_keep_the_binding_and_allow_unrelated_edits() {
         }
     }
 }
+
+#[test]
+fn occupied_ranges_are_independent_of_the_report_label_budget() {
+    use litchi_ops::{Key, NewNode};
+
+    let file = litchi_ops::open_bytes(expanded_views("xlsx", 4, false, 2048)).unwrap();
+    let added = file
+        .add(
+            "/sheet[2]",
+            NewNode::wire("pivottable")
+                .prop(Key::wire("source"), "Table1")
+                .prop(Key::wire("rows"), "Product")
+                .prop(Key::wire("values"), "Revenue:sum")
+                .prop(Key::wire("position"), "P40"),
+        )
+        .unwrap();
+    let path = added.path.to_string();
+    let node = added.file.get(path.as_str()).unwrap();
+    assert!(
+        node.view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "ref" && p.value().to_string() == "P40:Q43")
+    );
+}
