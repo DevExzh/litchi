@@ -223,6 +223,11 @@ also sets the opacity.
   For centered gradients, use `;cx=25;cy=75` to move the center.
   For example, `gradient=radial;FFFFFF;4472C4;0;cx=25;cy=75` places it a
   quarter of the way across the shape. Radial gradients have no rotation.
+  For `radial`, `ellipsoid`, `square` and `rectangular`, the semicolon form
+  gives the edge color first and the center color second. The short forms
+  `radial:FF0000-0000FF` and `path:FF0000-0000FF` start at the focus instead,
+  with red at the center and blue at the edge. Add `-tl`, `-tr`, `-bl` or `-br`
+  to place the focus at a corner.
   In ODP and FODP, new files and files written by Impress use degrees.
   PowerPoint interprets those angles as tenths of a degree, so it can draw
   the gradient at a different angle. In files whose generator is PowerPoint,

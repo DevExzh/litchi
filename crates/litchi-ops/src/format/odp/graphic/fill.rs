@@ -211,7 +211,14 @@ pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
             color(s)
         }
     }
-    let (start, end) = (endpoint(a, 0.)?, endpoint(b, 100.)?);
+    // DrawingML's radial: and path: start at the focus. ODF's
+    // centered gradients start at the edge, including in the long form.
+    let (first, last) = (endpoint(a, 0.)?, endpoint(b, 100.)?);
+    let (start, end) = if default == Geometry::Linear {
+        (first, last)
+    } else {
+        (last, first)
+    };
     let mut fields = [None; 4];
     for (i, s) in parts.enumerate() {
         let (k, v) = match s.split_once('=') {

@@ -344,3 +344,34 @@ fn occupied_resource_names_survive_and_the_alternative_is_reused() {
         }
     }
 }
+
+#[test]
+fn focused_gradients_start_at_the_first_color() {
+    for file in presentations(&source()) {
+        for (prefix, style) in [("radial", "radial"), ("path", "rectangular")] {
+            for (focus, coords) in [
+                ("", ""),
+                ("-center", ""),
+                ("-tl", ";cx=0;cy=0"),
+                ("-br", ";cx=100;cy=100"),
+            ] {
+                let wire = format!("{prefix}:FF0000-0000FF{focus}");
+                let expected = format!("{style};0000FF;FF0000;0{coords}");
+                for key in ["gradient", "fill"] {
+                    let next = file
+                        .set(A, Props::from_wire([(key, wire.as_str())]))
+                        .unwrap();
+                    check(&next, A, "gradient", &expected);
+                    assert!(
+                        styles(&next)
+                            .contains(r##"draw:start-color="#0000ff" draw:end-color="#ff0000""##)
+                    );
+                    let same = next
+                        .set(A, Props::from_wire([("gradient", expected.as_str())]))
+                        .unwrap();
+                    assert_eq!(same.to_bytes().unwrap(), next.to_bytes().unwrap());
+                }
+            }
+        }
+    }
+}
