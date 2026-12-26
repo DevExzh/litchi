@@ -127,15 +127,18 @@ fn excel_media_directory_is_shared_and_cleaned_up() {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..source.len() {
         let mut part = source.by_index(i).unwrap();
-        if part.name() != "META-INF/manifest.xml" {
+        if part.name().unwrap() != "META-INF/manifest.xml" {
             zip.raw_copy_file(part).unwrap();
             continue;
         }
         let mut xml = String::new();
         part.read_to_string(&mut xml).unwrap();
         let root = xml.split_once("?>").map_or(xml.as_str(), |(_, root)| root);
-        zip.start_file(part.name(), zip::write::SimpleFileOptions::default())
-            .unwrap();
+        zip.start_file(
+            "META-INF/manifest.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
         write!(zip, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n{root}").unwrap();
     }
     let file = litchi_ops::open_bytes(zip.finish().unwrap().into_inner()).must();
