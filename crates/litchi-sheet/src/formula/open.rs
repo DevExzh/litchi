@@ -66,6 +66,30 @@ pub fn formula_keeping(expr: &Expr, keeps: IsFunction, is_function: IsFunction) 
                 expression(&mut output, expr, minimum, &mut pending, functions)?;
             },
             Step::Text(text) => output.push_str(text),
+            Step::Beta(args) => {
+                output.push(';');
+                pending.push(Step::BetaDensity(output.len()));
+                output.push_str("BETADIST(");
+                beta_bounds(args, &mut pending);
+                for i in (0..3).rev() {
+                    pending.push(Step::Expr(&args[i], 0));
+                    if i > 0 {
+                        pending.push(Step::Text(";"));
+                    }
+                }
+            },
+            Step::BetaDensity(start) => {
+                // An inner distribution may itself have a computed flag. Copy
+                // the rendered arguments once and bound nested expansion by
+                // the ODS cell formula byte limit.
+                let end = output.len();
+                if end + (end - start) > 16 * 1024 * 1024 {
+                    return Err(Untranslatable::Formula);
+                }
+                output.push_str("TRUE());");
+                output.extend_from_within(start..end);
+                output.push_str("FALSE())");
+            },
         }
     }
     Ok(output)
@@ -76,6 +100,8 @@ pub fn formula_keeping(expr: &Expr, keeps: IsFunction, is_function: IsFunction) 
 enum Step<'a> {
     Expr(&'a Expr, u8),
     Text(&'static str),
+    Beta(&'a [Expr]),
+    BetaDensity(usize),
 }
 
 /// Write an expression down to the end of its first operand and queue the
@@ -331,6 +357,17 @@ fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
     Ok(())
 }
 
+fn beta_bounds<'a>(args: &'a [Expr], pending: &mut Vec<Step<'a>>) {
+    for (i, default) in [(5, "1"), (4, "0")] {
+        pending.push(Step::Text(";"));
+        pending.push(match args.get(i) {
+            None | Some(Expr::Missing) => Step::Text(default),
+            Some(bound) => Step::Expr(bound, 0),
+        });
+    }
+    pending.push(Step::Text(";"));
+}
+
 fn function<'a>(
     out: &mut String,
     name: &str,
@@ -353,16 +390,16 @@ fn function<'a>(
     // Excel puts the cumulative flag before the optional bounds. OpenFormula
     // puts it last. Schedule the tail in reverse, including omitted bounds.
     if let ("BETA.DIST", 4..=6) = (short, args.len()) {
+        // Excel moves the last token into the fourth argument on import.
+        // A multi-token condition must stay outside the distribution.
+        if !matches!(args[3], Expr::Bool(_) | Expr::Number(_) | Expr::Missing) {
+            out.push_str("IF");
+            pending.push(Step::Beta(args));
+            return Ok(&args[3..4]);
+        }
         out.push_str("BETADIST");
         pending.push(Step::Expr(&args[3], 0));
-        for (i, default) in [(5, "1"), (4, "0")] {
-            pending.push(Step::Text(";"));
-            pending.push(match args.get(i) {
-                None | Some(Expr::Missing) => Step::Text(default),
-                Some(bound) => Step::Expr(bound, 0),
-            });
-        }
-        pending.push(Step::Text(";"));
+        beta_bounds(args, pending);
         return Ok(&args[..3]);
     }
     // With the default mode, PRECISE also accepts a negative number

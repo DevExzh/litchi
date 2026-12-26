@@ -39,6 +39,76 @@ mod tests {
     use crate::Reason;
 
     #[test]
+    fn statistical_aliases_preserve_computed_arguments() {
+        for (source, expected) in [
+            ("BETA.INV(A1+1,A1+2,A1+3,A1+4,A1+5)", "BETAINV"),
+            ("BINOM.DIST(A1+1,A1+2,A1+3,A1>0)", "BINOMDIST"),
+            ("BINOM.INV(A1+1,A1+2,A1+3)", "CRITBINOM"),
+            ("CHISQ.DIST(A1+1,A1+2,A1>0)", "CHISQDIST"),
+            ("CHISQ.DIST.RT(A1+1,A1+2)", "LEGACY.CHIDIST"),
+            ("CHISQ.INV(A1+1,A1+2)", "CHISQINV"),
+            ("CHISQ.INV.RT(A1+1,A1+2)", "LEGACY.CHIINV"),
+            (
+                "CHISQ.TEST(OFFSET(A1,0,0,6,1),OFFSET(A1,0,0,6,1))",
+                "LEGACY.CHITEST",
+            ),
+            ("CONFIDENCE.NORM(A1+1,A1+2,A1+3)", "CONFIDENCE"),
+            (
+                "COVARIANCE.P(OFFSET(A1,0,0,6,1),OFFSET(A1,0,0,6,1))",
+                "COVAR",
+            ),
+            ("ERFC.PRECISE(A1+1)", "ERFC"),
+            ("EXPON.DIST(A1+1,A1+2,A1>0)", "EXPONDIST"),
+            ("F.DIST(A1+1,A1+2,A1+3,A1>0)", "FDIST"),
+            ("F.INV(A1+1,A1+2,A1+3)", "FINV"),
+            ("F.DIST.RT(A1+1,A1+2,A1+3)", "LEGACY.FDIST"),
+            ("F.INV.RT(A1+1,A1+2,A1+3)", "LEGACY.FINV"),
+            (
+                "FORECAST.LINEAR(A1+1,OFFSET(A1,0,0,6,1),OFFSET(A1,0,0,6,1))",
+                "FORECAST",
+            ),
+            ("GAMMA.DIST(A1+1,A1+2,A1+3,A1>0)", "GAMMADIST"),
+            ("GAMMA.INV(A1+1,A1+2,A1+3)", "GAMMAINV"),
+            ("GAMMALN.PRECISE(A1+1)", "GAMMALN"),
+            ("HYPGEOM.DIST(A1+1,A1+2,A1+3,A1+4,A1>0)", "HYPGEOMDIST"),
+            ("LOGNORM.DIST(A1+1,A1+2,A1+3,A1>0)", "LOGNORMDIST"),
+            ("LOGNORM.INV(A1+1,A1+2,A1+3)", "LOGINV"),
+            ("MODE.SNGL(OFFSET(A1,0,0,6,1))", "MODE"),
+            ("NORM.DIST(A1+1,A1+2,A1+3,A1>0)", "NORMDIST"),
+            ("NORM.INV(A1+1,A1+2,A1+3)", "NORMINV"),
+            ("NORM.S.INV(A1+1)", "LEGACY.NORMSINV"),
+            ("PERCENTILE.INC(OFFSET(A1,0,0,6,1),A1+2)", "PERCENTILE"),
+            (
+                "PERCENTRANK.INC(OFFSET(A1,0,0,6,1),A1+2,A1+3)",
+                "PERCENTRANK",
+            ),
+            ("POISSON.DIST(A1+1,A1+2,A1>0)", "POISSON"),
+            ("QUARTILE.INC(OFFSET(A1,0,0,6,1),A1+2)", "QUARTILE"),
+            ("RANK.EQ(A1+1,OFFSET(A1,0,0,6,1),A1+3)", "RANK"),
+            ("STDEV.P(OFFSET(A1,0,0,6,1))", "STDEVP"),
+            ("STDEV.S(OFFSET(A1,0,0,6,1))", "STDEV"),
+            ("T.INV.2T(A1+1,A1+2)", "TINV"),
+            ("VAR.P(OFFSET(A1,0,0,6,1))", "VARP"),
+            ("VAR.S(OFFSET(A1,0,0,6,1))", "VAR"),
+            ("WEIBULL.DIST(A1+1,A1+2,A1+3,A1>0)", "WEIBULL"),
+            ("Z.TEST(OFFSET(A1,0,0,6,1),A1+2)", "ZTEST"),
+        ] {
+            let expr = text::parse(source).unwrap();
+            let args = source
+                .split_once('(')
+                .unwrap()
+                .1
+                .replace("A1", "[.A1]")
+                .replace(',', ";");
+            assert_eq!(
+                formula(&expr),
+                Ok(format!("of:={expected}({args}")),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn openformula_expressions() {
         let cases = [
             ("0", "0"),
@@ -117,7 +187,11 @@ mod tests {
             ),
             (
                 "BETA.DIST(2,1,2,A1>0,1,3)+1",
-                "BETADIST(2;1;2;1;3;[.A1]>0)+1",
+                "IF([.A1]>0;BETADIST(2;1;2;1;3;TRUE());BETADIST(2;1;2;1;3;FALSE()))+1",
+            ),
+            (
+                "BETA.DIST(0.5,2,3,IF(A1>0,TRUE,FALSE))",
+                "IF(IF([.A1]>0;TRUE();FALSE());BETADIST(0.5;2;3;0;1;TRUE());BETADIST(0.5;2;3;0;1;FALSE()))",
             ),
             ("BETADIST(2,1,2,1,3)", "BETADIST(2;1;2;1;3)"),
             ("FLOOR.MATH(-3,2,0)", "COM.MICROSOFT.FLOOR.PRECISE(-3;2)"),
