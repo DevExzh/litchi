@@ -238,6 +238,7 @@ impl Styles {
         self,
         xml: &str,
         old: &str,
+        shared: Option<&str>,
         spans: &[Span],
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
@@ -246,9 +247,11 @@ impl Styles {
             let binding = &self.bindings[index];
             if !binding.used
                 && (binding.touched
-                    || name.starts_with("LitchiMap")
-                        && old.contains(&reference)
-                        && !xml.contains(&reference))
+                    || old.contains(&reference)
+                        && !xml.contains(&reference)
+                        && !shared.is_some_and(|part| {
+                            part.contains(&xml[spans[binding.span].start..spans[binding.span].end])
+                        }))
             {
                 let s = &spans[binding.span];
                 edits.push((s.start..s.end, Vec::new()));

@@ -524,7 +524,7 @@ pub(crate) fn refresh(
     if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);
     }
-    styles.finish(xml, old, &spans, &mut edits)?;
+    styles.finish(xml, old, package.styles_xml(), &spans, &mut edits)?;
     if edits.is_empty() {
         return Ok(None);
     }

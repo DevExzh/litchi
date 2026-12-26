@@ -694,3 +694,105 @@ fn compatible_comparisons_share_one_projection_but_keep_item_paths() {
         file.to_bytes().must()
     );
 }
+
+#[test]
+fn randomized_mixed_sheets_preserve_content_and_per_cell_priority() {
+    use litchi_ods::advanced::sheet_features::{parse_address, read};
+    use std::collections::BTreeMap;
+    let assignments = |source: &str| {
+        let mut cells = BTreeMap::<(u32, u32), Vec<_>>::new();
+        for format in read(source, "Sheet1").unwrap().formats {
+            for target in &format.target_range_addresses {
+                let (_, (top, left, bottom, right)) = parse_address(target).unwrap();
+                for row in top..=bottom {
+                    for col in left..=right {
+                        cells
+                            .entry((row, col))
+                            .or_default()
+                            .extend(format.rules.clone());
+                    }
+                }
+            }
+        }
+        cells
+    };
+    let mut state = 913_u32;
+    let mut random = |n| {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 8) % n
+    };
+    for _ in 0..4 {
+        let mut file = super::picture_frames::repeated(
+            2 + random(3),
+            2 + random(3),
+            r#"<office:annotation/><draw:rect draw:name="Stamp"/>"#,
+        )
+        .set("/Sheet1/F1:G1", props! {Key::wire("merge")=>true})
+        .must()
+        .set("/Sheet1/row[2]", props! {Key::wire("hidden")=>true})
+        .must()
+        .set("/Sheet1/A1", props! {Key::wire("font.bold")=>true})
+        .must();
+        let mut control = file.clone();
+        for step in 0..14 {
+            let count = file.query("cf").must().count();
+            let start = 1 + random(4);
+            let area = format!(
+                "{}{}:{}{}",
+                char::from(b'A' + random(4) as u8),
+                start,
+                char::from(b'E' + random(3) as u8),
+                5 + random(4)
+            );
+            let index = 1 + random(count.max(1) as u32);
+            let path = format!("/Sheet1/cf[{index}]");
+            file = match random(5) {
+                0 if count > 0 => file.remove(&path).must(),
+                1 if count > 0 => file.set(&path, props! {Key::wire("ref")=>area}).must(),
+                2 | 3 if step > 0 => {
+                    let value = random(30);
+                    let target = format!("/Sheet1/A{}", 1 + random(2));
+                    let edit = |f: &File| {
+                        f.set(&target,props!{Key::wire("value")=>i64::from(value), Key::wire("font.italic")=>value.is_multiple_of(2)}).must()
+                    };
+                    control = edit(&control);
+                    edit(&file)
+                },
+                _ => {
+                    file.add(
+                        "/Sheet1",
+                        comparison(&area, "greaterThan", &step.to_string(), "#FF0000"),
+                    )
+                    .must()
+                    .file
+                },
+            };
+            let mut source = xml(&file);
+            let expected = assignments(&source);
+            if let Some(start) = source.find("<calcext:conditional-formats") {
+                let end = "</calcext:conditional-formats>";
+                let stop = source.find(end).unwrap() + end.len();
+                source.replace_range(start..stop, "");
+            }
+            assert_eq!(assignments(&source), expected);
+            assert_eq!(file.query("picture").must().count(), 1);
+            for tag in [
+                "<office:annotation",
+                "<draw:rect ",
+                "<table:covered-table-cell",
+            ] {
+                assert_eq!(source.matches(tag).count(), 1, "{tag}");
+            }
+            assert_eq!(prop(&file, "/Sheet1/row[2]", "hidden"), Some("true".into()));
+            for addr in ["/Sheet1/A1", "/Sheet1/A2", "/Sheet1/A3"] {
+                for key in ["value", "font.bold", "font.italic"] {
+                    assert_eq!(
+                        prop(&file, addr, key),
+                        prop(&control, addr, key),
+                        "{addr} {key}"
+                    );
+                }
+            }
+        }
+    }
+}

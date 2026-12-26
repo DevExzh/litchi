@@ -1259,6 +1259,16 @@ impl Edit {
                 self.before.xml_limits,
             )?;
             let mut edit = snapshot.edit();
+            edit.keep_map_rows = self
+                .before
+                .workbook
+                .get()
+                .is_some_and(|w| w.layout_index().has_rules())
+                || self
+                    .steps
+                    .iter()
+                    .any(|s| s.op.starts_with("conditional-format."));
+            let mapped = edit.keep_map_rows;
             update(&mut edit)?;
             let commit = edit.commit()?;
             if !commit.changed() {
@@ -1266,12 +1276,8 @@ impl Edit {
             }
             let provenance_spliced = commit.content_provenance_spliced();
             let target = commit.into_snapshot();
-            self.same_assignments = self.steps.is_empty()
-                && self
-                    .before
-                    .workbook
-                    .get()
-                    .is_some_and(|w| w.layout_index().has_rules())
+            self.same_assignments = mapped
+                && self.steps.is_empty()
                 && conditional::same_assignments(snapshot.sheets(), target.sheets());
             let package = target.package_owner();
             Ok(Some((
