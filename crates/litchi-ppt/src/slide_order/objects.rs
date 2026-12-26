@@ -259,7 +259,7 @@ impl Transaction {
                 && gone.links.is_subset(&live.links)
                 && gone.sounds.is_subset(&live.sounds)
             {
-                return Ok(());
+                return self.publish_cleanup(notes);
             }
             live.scan(page, depth)?;
         }
@@ -346,6 +346,7 @@ impl Transaction {
         self.live_document_changed = true;
         Ok(())
     }
+
     fn publish_cleanup(&mut self, document: Option<Vec<u8>>) -> Result<()> {
         if let Some(after) = document {
             self.publish_pages(vec![Rewrite {

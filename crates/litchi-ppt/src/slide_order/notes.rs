@@ -165,14 +165,14 @@ impl Transaction {
             {
                 return Ok(None);
             }
+            // Records after a SlidePersistAtom belong to the same page.
+            let mut orphaned = false;
             let filtered = super::objects::filter(list, &mut |entry| {
-                if wire::record_type(entry)? == T::SlidePersistAtom.as_u16()
-                    && entry.len() == 28
-                    && !kept.contains(&super::read_payload_u32(entry, 20)?)
-                {
-                    return Ok(Some(Vec::new()));
+                if wire::record_type(entry)? == T::SlidePersistAtom.as_u16() {
+                    orphaned =
+                        entry.len() == 28 && !kept.contains(&super::read_payload_u32(entry, 20)?);
                 }
-                Ok(None)
+                Ok(orphaned.then(Vec::new))
             })?;
             Ok(filtered.map(|r| {
                 if r.len() == wire::HEADER_LEN {
@@ -366,6 +366,17 @@ mod tests {
         );
         let restored = replay.package().apply_durable(&patch.inverse()).unwrap();
         assert_eq!(entries(restored.package()), entries(&source));
+    }
+
+    #[test]
+    fn a_slide_without_objects_still_detaches_its_notes() {
+        let source = Package::from_bytes(DECK).unwrap();
+        let mut kept = entries(&source);
+        kept.remove(8);
+        let mut edit = source.edit().unwrap();
+        edit.remove_slide(Position::new(8)).unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(entries(commit.package()), kept);
     }
 
     #[test]
