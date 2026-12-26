@@ -10,6 +10,14 @@ use crate::formula_expr::{self, EncodeContext, NameToken, Root};
 use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope};
 use std::collections::{BTreeMap, BTreeSet};
 
+fn field_refusal(key: &'static str, message: &'static str) -> Error {
+    Error::Refused(litchi_core::edit::Refusal::new(
+        RefusalKind::UnsupportedOperation,
+        key,
+        message,
+    ))
+}
+
 fn invalid(message: &'static str) -> Error {
     refused(RefusalKind::InvalidValue, message)
 }
@@ -500,8 +508,8 @@ impl Edit {
                         .is_some_and(|r| r.kind == stream::CONTINUE)
                 })
             {
-                return Err(refused(
-                    RefusalKind::UnsupportedOperation,
+                return Err(field_refusal(
+                    "ref",
                     "the defined-name formula has ancillary or continued data",
                 ));
             }
@@ -540,8 +548,8 @@ impl Edit {
                 match r.kind {
                     NAME_CMT_RECORD_TYPE => end = r.end,
                     stream::CONTINUE => {
-                        return Err(refused(
-                            RefusalKind::UnsupportedOperation,
+                        return Err(field_refusal(
+                            "comment",
                             "cannot change the comment on a continued name",
                         ));
                     },

@@ -162,6 +162,17 @@ impl Xls {
             if scope.is_some() || comment.is_some() || rename.is_some() || reference.is_some() {
                 edit.update_defined_name(name.record_index, rename, reference, scope, comment)
                     .map_err(|e| {
+                        let field = match &e {
+                            litchi_xls::sheet_features::edit::Error::Refused(r)
+                                if matches!(
+                                    r.operation(),
+                                    "ref" | "comment" | "scope" | "name"
+                                ) =>
+                            {
+                                Some(r.operation())
+                            },
+                            _ => None,
+                        };
                         let e = native(e);
                         if matches!(
                             e.code(),
@@ -169,7 +180,9 @@ impl Xls {
                                 | Code::DocumentProtected
                                 | Code::UnsupportedType
                         ) {
-                            let key = if comment.is_some() {
+                            let key = if let Some(key) = field {
+                                key
+                            } else if comment.is_some() {
                                 "comment"
                             } else if scope.is_some() {
                                 "scope"

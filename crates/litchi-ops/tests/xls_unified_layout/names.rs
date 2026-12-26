@@ -216,3 +216,22 @@ fn local_workbook_scope_is_not_the_global_token() {
         );
     }
 }
+
+#[test]
+fn ancillary_formula_refusal_identifies_the_reference() {
+    let file = open_owner(
+        include_bytes!("../../../../test-data/poi/test-data/spreadsheet/testNames.xls"),
+        true,
+    );
+    for (key, val) in [("CoMmEnT", "verified"), ("ScOpE", "Sheet1")] {
+        let path = "/namedrange[n_array]";
+        for p in [
+            props! {Key::wire("ReF")=>"7",Key::wire(key)=>val},
+            props! {Key::wire(key)=>val,Key::wire("ReF")=>"7"},
+        ] {
+            let err = file.set(path, p).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("ReF"));
+        }
+    }
+}
