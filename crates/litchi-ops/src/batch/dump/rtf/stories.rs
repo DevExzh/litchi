@@ -191,7 +191,7 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
             return 0;
         }
         let mut item = BatchItem::new("add");
-        item.parent = Some(parent.to_owned().into());
+        item.parent = Some("/".into());
         item.kind = Some(ElementKind::Section.as_str().into());
         item.index = Some(position);
         item.props = Some(props);
