@@ -81,6 +81,28 @@ fn replace_only_the_last_reference_and_undo() {
 }
 
 #[test]
+fn powerpoint_tenths_and_impress_degrees_share_the_same_direction() {
+    for input in ["450", "45deg"] {
+        for file in presentations(&source().replace("90deg", input)) {
+            let value = "linear;FF0000;0000FF;45";
+            check(&file, A, "gradient", value);
+            let same = file.set(A, props! {Key::wire("gradient")=>value}).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+
+            let horizontal = file.set(A, props! {Key::wire("gradient")=>LINEAR}).unwrap();
+            let expected = if horizontal.to_bytes().unwrap().starts_with(b"PK") {
+                r#"draw:angle="900""#
+            } else {
+                r#"draw:angle="90deg""#
+            };
+            assert!(styles(&horizontal).contains(expected));
+            check(&horizontal, A, "gradient", LINEAR);
+            check(&horizontal, B, "gradient", value);
+        }
+    }
+}
+
+#[test]
 fn gradient_geometries_and_reversals() {
     for file in presentations(&source()) {
         for kind in [

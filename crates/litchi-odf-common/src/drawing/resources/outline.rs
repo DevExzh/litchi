@@ -362,7 +362,7 @@ impl Required {
         for fill in self.additions {
             let name = index.fills.name(&fill).ok_or_else(refused)?;
             if index.fills.get(fill.reference(), &name).is_none() && written.insert(name.clone()) {
-                fill.write(&name, &mut added);
+                fill.write(&name, &mut added, self.flat);
             }
         }
         let mut publication = XmlSplicePublication::new(part.clone());

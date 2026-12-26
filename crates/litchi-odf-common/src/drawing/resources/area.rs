@@ -64,7 +64,7 @@ impl Fill {
     }
 
     #[inline(never)]
-    pub(super) fn write(&self, name: &str, out: &mut String) {
+    pub(super) fn write(&self, name: &str, out: &mut String, flat: bool) {
         use std::fmt::Write as _;
         let tag = match self {
             Self::Gradient { .. } => "gradient",
@@ -90,7 +90,13 @@ impl Fill {
                     end.to_hex_string()
                 );
                 if *style != LegacyStyle::Radial {
-                    let _ = write!(out, r#" draw:angle="{}deg""#, f64::from(*angle) / 10.);
+                    // PowerPoint reads the numeric part in tenths of a
+                    // degree even when the value has a degree suffix.
+                    if flat {
+                        let _ = write!(out, r#" draw:angle="{}deg""#, f64::from(*angle) / 10.);
+                    } else {
+                        let _ = write!(out, r#" draw:angle="{angle}""#);
+                    }
                 }
                 if !matches!(style, LegacyStyle::Linear | LegacyStyle::Axial) {
                     let _ = write!(out, r#" draw:cx="{x}%" draw:cy="{y}%""#);
@@ -320,7 +326,7 @@ fn decode(kind: usize, fields: &[Option<String>]) -> Option<Fill> {
     let get = |i: usize| fields[i].as_deref();
     let angle = |i| {
         let a: Angle = get(i).unwrap_or("0").parse().ok()?;
-        let n = if i == 4 || a.unit().is_some() {
+        let n = if a.unit().is_some() {
             a.degrees() * 10.
         } else {
             a.value()

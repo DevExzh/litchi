@@ -1,5 +1,5 @@
 //! Shape paints. A gradient direction in PowerPoint runs clockwise
-//! from the horizontal. Impress uses tenths of a degree from vertical.
+//! from the horizontal. The ODF resource measures it from vertical.
 use super::{Attr, Color, ColorContext, GraphicProperties, Value};
 use crate::{Code, Error, Result, format::odp::Odp};
 use litchi_odf_common::{
