@@ -9,6 +9,7 @@
 | Fresh workbook creation | ✅ | ✅ | ✅ |
 | OPC package and BIFF12 part graph | ✅ | ✅ | ✅ |
 | Workbook Theme part | 🟡 | 🟡 | 🟡 |
+| Workbook protection, privacy and object display flags | ✅ | ✅ | ✅ |
 | BIFF12 raw record codec | ✅ | ✅ | ✅ |
 | Worksheet binary index | 🟡 | 🟡 | 🟡 |
 | Workbook and worksheet binary streams | ✅ | ✅ | ✅ |
