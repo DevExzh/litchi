@@ -273,21 +273,33 @@ pub(super) fn parse(
 }
 
 pub(super) fn prepare(file: &Odt, props: &Props<'_>) -> Result<Option<Odt>> {
-    if let Some(flat) = file.flat()
-        && props.iter().any(|(k, _)| {
-            let key = k.as_str();
-            key.eq_ignore_ascii_case("font.latin")
-                || key
-                    .rsplit('.')
-                    .next()
-                    .is_some_and(|k| k.eq_ignore_ascii_case("font"))
-        })
-    {
-        return flat
+    let Some(flat) = file.flat() else {
+        return Ok(None);
+    };
+    let mut font = false;
+    let mut label = false;
+    for (key, _) in props {
+        let key = key.as_str();
+        let name = key.rsplit('.').next().unwrap_or(key);
+        font |= name.eq_ignore_ascii_case("font") || key.eq_ignore_ascii_case("font.latin");
+        label |= paragraph::matches_any(name, "size color bold italic");
+    }
+    let common = if font || label {
+        flat.with_style_container().map_err(super::core_error)?
+    } else {
+        None
+    };
+    let faces = if font {
+        common
+            .as_ref()
+            .unwrap_or(flat)
             .with_label_fonts()
             .map_err(super::core_error)?
-            .map(|doc| Odt::from_flat_document(doc, file.origin().cloned()))
-            .transpose();
-    }
-    Ok(None)
+    } else {
+        None
+    };
+    faces
+        .or(common)
+        .map(|doc| Odt::from_flat_document(doc, file.origin().cloned()))
+        .transpose()
 }

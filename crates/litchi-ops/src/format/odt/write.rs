@@ -899,7 +899,7 @@ fn set_parts(
                     staged_bytes,
                     limits.max_staged_bytes(),
                 )?;
-                levels::stage(file, &mut edit, list, at, props)?;
+                levels::stage(source, &mut edit, list, at, props)?;
                 operations += props.iter().len();
             },
             (Kind::Ruby, Some(Part::Ruby(index))) => {

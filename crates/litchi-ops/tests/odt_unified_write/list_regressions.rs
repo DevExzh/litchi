@@ -598,3 +598,33 @@ fn generic_paragraph_changes_survive_definition_edits() {
         }
     }
 }
+
+#[test]
+fn flat_labels_create_missing_common_styles_on_set_and_add() {
+    let raw = String::from_utf8(document("", "").to_bytes().unwrap()).unwrap();
+    let xml=raw.replace("<office:styles></office:styles>","").replace("<office:automatic-styles/>",r#"<office:automatic-styles><text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style></office:automatic-styles>"#);
+    let src = open_bytes(xml.into_bytes()).unwrap();
+    for (k, v) in [
+        ("FoNt", "Arial"),
+        ("BoLd", "true"),
+        ("italic", "true"),
+        ("size", "13pt"),
+        ("color", "#123456"),
+    ] {
+        let set = src
+            .set(FIRST, Props::from_wire([(k, v), ("indent", "987")]))
+            .unwrap();
+        let add = src
+            .add(
+                "/numbering",
+                NewNode::wire("abstractNum")
+                    .prop(Key::wire("indent"), 987i64)
+                    .prop(Key::wire(&format!("level0.{k}")), v),
+            )
+            .unwrap();
+        for (doc, path) in [(&set, FIRST), (&add.file, SECOND)] {
+            assert_eq!(prop(doc, path, "indent").as_deref(), Some("987"));
+            assert!(prop(doc, path, &k.to_lowercase()).is_some());
+        }
+    }
+}
