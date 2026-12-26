@@ -555,3 +555,26 @@ fn definitions_with_a_byte_order_mark_change_like_others() {
         assert_eq!(prop(&file, PATH, key).as_deref(), Some(value));
     }
 }
+
+#[test]
+fn settings_keep_the_byte_order_marks_on_the_table_and_cache() {
+    let table = "/xl/pivotTables/pivotTable1.xml";
+    let cache = "/xl/pivotCache/pivotCacheDefinition1.xml";
+    let file = changed(&pivot(), table, "<?xml", "\u{feff}<?xml");
+    let file = changed(&file, cache, "<?xml", "\u{feff}<?xml");
+    let updated = set(
+        &file,
+        r#""style":"PivotStyleDark1","grandTotalCaption":"All""#,
+    );
+    assert_eq!(
+        prop(&updated, PATH, "grandTotalCaption").as_deref(),
+        Some("All")
+    );
+    assert_eq!(
+        prop(&updated, PATH, "refreshOnLoad").as_deref(),
+        Some("true")
+    );
+    for name in [table, cache] {
+        assert!(part(&updated, name).starts_with("\u{feff}<?xml"));
+    }
+}

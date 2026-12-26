@@ -235,10 +235,11 @@ type Visitor<'a> = dyn FnMut(Tag, Option<&quick_xml::events::BytesStart<'_>>, st
 fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
     use Tag::*;
     const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
-    let mut reader = NsReader::from_reader(xml);
+    let offset = crate::pivot::edit::mark(xml);
+    let mut reader = NsReader::from_reader(&xml[offset..]);
     let mut stack = Vec::new();
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = offset + reader.buffer_position() as usize;
         let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
         let push = matches!(event, Event::Start(_));
         match event {
@@ -289,7 +290,7 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                 } else {
                     Other
                 };
-                let end = reader.buffer_position() as usize;
+                let end = offset + reader.buffer_position() as usize;
                 visitor(tag, Some(&e), start..end)?;
                 if push {
                     stack.push(tag);
@@ -300,7 +301,7 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
             Event::End(_) => match stack.pop() {
                 Some(Root | Cache) => return Ok(start),
                 Some(tag @ (Field | Item | Items | Extensions | Extension)) => {
-                    visitor(tag, None, start..reader.buffer_position() as usize)?
+                    visitor(tag, None, start..offset + reader.buffer_position() as usize)?
                 },
                 _ => {},
             },
