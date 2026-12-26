@@ -29,6 +29,7 @@ impl BodyEdits {
             && let Some(scripts) = &update.text.scripts
         {
             let root = &body.tree.style_prefixes;
+            let bindings = index.bindings(body.styles, held.root);
             let mut previous: Option<(&str, String)> = None;
             for (font, key) in scripts
                 .fonts
@@ -45,10 +46,11 @@ impl BodyEdits {
                         body.styles,
                         root,
                         index,
+                        &bindings,
                         font,
                         previous.as_ref().map(|(_, id)| id.as_str()),
                         &mut declarations,
-                    )?
+                    )
                 };
                 previous = Some((font.as_str(), id.clone()));
                 text_attrs.push((Ns::Style, key, id));
@@ -163,15 +165,11 @@ fn face(
     xml: &str,
     p: &super::Prefixes,
     index: &crate::metadata::defaults::Index,
+    bindings: &super::xml::FaceBindings<'_>,
     font: &str,
     reserved: Option<&str>,
     insert: &mut String,
-) -> Result<String> {
-    let catalog = index
-        .declarations
-        .map(|at| opening(xml, at))
-        .transpose()?
-        .unwrap_or_default();
+) -> String {
     // Only names starting with this family can collide. Check exact spellings,
     // including staged ones, without assuming a bound on numeric suffixes.
     let mut used = std::collections::HashSet::new();
@@ -179,11 +177,12 @@ fn face(
         used.insert(id.to_owned());
     }
     let mut found = None;
-    index.visit_faces(xml, &mut |tag, catalog| {
-        let Some(id) = super::xml::face_name(tag, catalog, p) else {
+    index.visit_faces(xml, &mut |tag| {
+        let face = bindings.face(tag);
+        let Some(id) = face.face_name() else {
             return true;
         };
-        if let Some(family) = super::xml::font_family(tag, catalog, p)
+        if let Some(family) = face.font_family()
             && super::super::properties::scripts::unquote(&family) == font
         {
             found = Some(id.into_owned());
@@ -195,7 +194,7 @@ fn face(
         true
     });
     if let Some(id) = found {
-        return Ok(id);
+        return id;
     }
     let mut id = font.to_owned();
     let mut suffix = 0usize;
@@ -205,12 +204,12 @@ fn face(
     }
     p.tag(insert, "<", Ns::Style, "font-face", "");
     for ns in [Ns::Style, Ns::Svg] {
-        if !super::xml::face_binding(&format!("{}:", p.prefix(ns)), "", catalog, p, ns) {
+        if !bindings.binds(p.prefix(ns), ns) {
             insert.push_str(&format!(r#" xmlns:{}="{}""#, p.prefix(ns), ns.uri()));
         }
     }
     super::push_attribute(insert, p, Ns::Style, "name", &id);
     super::push_attribute(insert, p, Ns::Svg, "font-family", font);
     insert.push_str("/>");
-    Ok(id)
+    id
 }

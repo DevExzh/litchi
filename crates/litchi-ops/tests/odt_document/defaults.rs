@@ -287,6 +287,10 @@ fn line_spacing_percentages_replay_at_the_reported_precision() {
 }
 
 fn packaged_styles(catalog: &str, defaults: &str) -> File {
+    packaged_styles_with_root("", catalog, defaults)
+}
+
+fn packaged_styles_with_root(root: &str, catalog: &str, defaults: &str) -> File {
     use soapberry_zip::office::{StreamingArchiveLimits, StreamingArchiveWriter};
     let package = litchi_odt::Package::new().unwrap();
     let doc = package.document().unwrap();
@@ -296,7 +300,7 @@ fn packaged_styles(catalog: &str, defaults: &str) -> File {
             .unwrap();
     }
     let styles = format!(
-        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3">{catalog}<office:styles><style:default-style style:family="paragraph"><style:text-properties {defaults}/></style:default-style></office:styles></office:document-styles>"#
+        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" {root} office:version="1.3">{catalog}<office:styles><style:default-style style:family="paragraph"><style:text-properties {defaults}/></style:default-style></office:styles></office:document-styles>"#
     );
     zip.write_stored("styles.xml", styles.as_bytes()).unwrap();
     open_bytes(zip.finish_to_bytes().unwrap()).unwrap()
@@ -529,5 +533,53 @@ fn face_suffixes_cannot_displace_existing_or_staged_families() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn face_lookup_uses_all_root_svg_aliases_and_the_nearest_override() {
+    let aliases = r#"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:drawsvg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#;
+    let catalog = r#"<office:font-face-decls><style:font-face style:name="Asian" drawsvg:font-family="SimSun"/><style:font-face xmlns:drawsvg="urn:other" style:name="CT" drawsvg:font-family="Wrong" svg:font-family="Tahoma"/></office:font-face-decls>"#;
+    let defaults = r#"style:font-name-asian="Asian" style:font-name-complex="CT""#;
+    let attrs = [
+        ("docDefaults.font.eastAsia", "SimSun"),
+        ("docDefaults.font.complexScript", "Tahoma"),
+    ];
+    let packaged = packaged_styles_with_root(aliases, catalog, defaults);
+    let styles = styles_xml(&packaged);
+    let flat = styles
+        .replace("office:document-styles", "office:document")
+        .replace(
+            "office:version=",
+            r#"office:mimetype="application/vnd.oasis.opendocument.text" office:version="#,
+        )
+        .replace(
+            "</office:document>",
+            "<office:body><office:text/></office:body></office:document>",
+        );
+    for file in [packaged, open_bytes(flat.into_bytes()).unwrap()] {
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for (key, value) in attrs {
+            assert_eq!(property(&file, key).as_deref(), Some(value));
+            assert_eq!(property(replay.file(), key).as_deref(), Some(value));
+        }
+        assert_eq!(
+            file.set("/", Props::from_wire(attrs))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+    let saved = packaged_styles_with_root(aliases, catalog, "")
+        .set("/", Props::from_wire(attrs))
+        .unwrap();
+    assert!(styles_xml(&saved).contains(catalog));
+    for (k, v) in attrs {
+        assert_eq!(property(&saved, k).as_deref(), Some(v));
     }
 }

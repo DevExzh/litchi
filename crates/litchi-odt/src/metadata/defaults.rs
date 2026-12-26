@@ -50,16 +50,18 @@ impl Index {
         }
     }
 
+    pub(crate) fn bindings<'a>(&self, xml: &'a str, root: &'a str) -> xml::FaceBindings<'a> {
+        let catalog = self
+            .declarations
+            .and_then(|at| opening(xml, at))
+            .unwrap_or_default();
+        xml::FaceBindings::new(root, catalog)
+    }
+
     /// Visit direct font faces only until the caller has found its references.
-    pub(crate) fn visit_faces(&self, xml: &str, visit: &mut dyn FnMut(&str, &str) -> bool) {
+    pub(crate) fn visit_faces(&self, xml: &str, visit: &mut dyn FnMut(&str) -> bool) {
         use quick_xml::{Reader, events::Event};
         let Some(at) = self.declarations else { return };
-        let Some(catalog) = opening(xml, at) else {
-            return;
-        };
-        if catalog.ends_with("/>") {
-            return;
-        }
         let mut reader = Reader::from_str(&xml[at..]);
         let Ok(Event::Start(_)) = reader.read_event() else {
             return;
@@ -72,7 +74,7 @@ impl Index {
             match &event {
                 Event::Start(tag) | Event::Empty(tag) => {
                     if tag.local_name().as_ref() == b"font-face"
-                        && !visit(&xml[start..at + reader.buffer_position() as usize], catalog)
+                        && !visit(&xml[start..at + reader.buffer_position() as usize])
                     {
                         return;
                     }
@@ -91,12 +93,15 @@ impl Index {
         depth == 1 || depth == 2 && self.in_common || depth == 3 && self.inside
     }
 
-    pub(crate) fn resolve<'a>(&self, xml: &'a str, root: &str) -> Option<Defaults<'a>> {
+    pub(crate) fn resolve<'a>(&self, xml: &'a str, root: &'a str) -> Option<Defaults<'a>> {
         if self.invalid {
             return None;
         }
         if self.common == 0 {
-            return Some(Defaults::default());
+            return Some(Defaults {
+                root,
+                ..Defaults::default()
+            });
         }
         let common = opening(xml, self.common)?;
         let mut p = Prefixes::page(root)?;
@@ -106,6 +111,7 @@ impl Index {
         p.style_bindings(common)?;
         if self.style == 0 {
             return Some(Defaults {
+                root,
                 prefixes: Some(p),
                 ..Defaults::default()
             });
@@ -137,14 +143,16 @@ impl Index {
         let mut properties = TextProperties::read(text, &p);
         let mut resolved = properties.resolved_faces();
         if resolved != [true; 3] {
-            self.visit_faces(xml, &mut |face, catalog| {
+            let bindings = self.bindings(xml, root);
+            self.visit_faces(xml, &mut |face| {
                 #[cfg(test)]
                 VISITS.set(VISITS.get() + 1);
-                properties.resolve_default_face(face, catalog, &p, &mut resolved);
+                properties.resolve_default_face(face, &bindings, &mut resolved);
                 resolved != [true; 3]
             });
         }
         Some(Defaults {
+            root,
             tags: [style, paragraph, text],
             tab_stop: attr(Ns::Style, "tab-stop-distance").and_then(|s| s.parse().ok()),
             hyphenate: match xml::attribute(text, &p, Ns::Fo, "hyphenate").as_deref() {
@@ -198,6 +206,7 @@ pub struct Defaults<'a> {
     /// Allow punctuation to hang beyond the end of a line.
     pub hanging: Option<bool>,
     pub(crate) prefixes: Option<Prefixes>,
+    pub(crate) root: &'a str,
     pub(crate) tags: [&'a str; 3],
     /// Character declarations, independent of named styles.
     pub text: TextProperties<'a>,
@@ -374,5 +383,34 @@ fn resolves_only_referenced_faces_and_stops_at_identity_matches() {
         if count == 2 {
             assert_eq!(defaults.text.script_fonts(), [Some("Asian"), Some("First")]);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn read_catalog_bindings_once_for_the_last_face() {
+    use std::fmt::Write;
+    for count in [2000, 4000, 8000] {
+        let mut catalog = String::from("<office:font-face-decls");
+        for i in 0..count / 16 {
+            write!(catalog, r#" xmlns:z{i}="urn:example:{i}""#).unwrap();
+        }
+        catalog.push_str(r#" xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">"#);
+        for i in 1..=count {
+            write!(
+                catalog,
+                r#"<style:font-face style:name="F{i}" v:font-family="Family {i}"/>"#
+            )
+            .unwrap();
+        }
+        let xml = format!(
+            r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0">{catalog}</office:font-face-decls><office:styles><style:default-style style:family="paragraph"><style:text-properties style:font-name="F{count}"/></style:default-style></office:styles></office:document-styles>"#
+        );
+        let mut index = crate::page_layout::geometry::Index::default();
+        crate::elements::style::StyleRegistry::read(&xml, &mut index).unwrap();
+        xml::CATALOG_READS.set(0);
+        let d = index.defaults(Some(&xml)).unwrap();
+        assert_eq!(d.text.font().unwrap(), format!("Family {count}"));
+        assert_eq!(xml::CATALOG_READS.get(), 1);
     }
 }
