@@ -50,7 +50,7 @@ pub fn identity(item: &Item, key: fn(&str) -> Box<str>) -> Box<str> {
     key(&label)
 }
 
-/// The date and time Excel saves in a cache for a date-formatted number.
+/// The date and time Excel saves in SpreadsheetML for a date-formatted number.
 /// Excel counts from 30 December 1899, also below serial 60, where the
 /// displayed date is one day later. Numbers outside the calendar have none.
 fn date_text(serial: f64, date_1904: bool) -> Option<String> {
@@ -90,6 +90,23 @@ impl Source {
     /// Borrow the cache rows in source-row order.
     pub fn records(&self) -> &Records {
         &self.records
+    }
+
+    /// Excel calendar components of a numeric date member, to the nearest second.
+    /// Unlike SpreadsheetML, the displayed calendar includes 1900-01-00
+    /// and the fictitious leap day 1900-02-29.
+    pub fn member_date(&self, field: usize, item: usize) -> Option<(u16, u16, u8, u8, u8, u8)> {
+        let (serial, _) = self.serials.get(field)?.get(item)?.as_ref()?;
+        let seconds = (serial * 86_400.0).round() as u64;
+        let (year, month, day) = crate::number_format::calendar(seconds / 86_400, self.date_1904);
+        Some((
+            year as u16,
+            month as u16,
+            day as u8,
+            (seconds / 3600 % 24) as u8,
+            (seconds / 60 % 60) as u8,
+            (seconds % 60) as u8,
+        ))
     }
 
     /// Carry over the refresh policy of an existing cache.

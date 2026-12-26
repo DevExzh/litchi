@@ -47,7 +47,7 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
     out.write_record(kind::END_PCDS_RANGE, &[])?;
     out.write_record(kind::END_PCD_SOURCE, &[])?;
     out.write_record(kind::BEGIN_PCD_FIELDS, &area.columns().to_le_bytes())?;
-    for f in &cache.cache_fields {
+    for (column, f) in cache.cache_fields.iter().enumerate() {
         // BrtBeginPCDField has no optional members for a local source.
         // SQL type, hierarchy, level and property count are all zero.
         payload.clear();
@@ -86,7 +86,7 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
             kind::BEGIN_PCDF_ATBL,
             &wire::shared_items_stats_payload(&stats)?,
         )?;
-        for item in &f.shared_items {
+        for (index, item) in f.shared_items.iter().enumerate() {
             payload.clear();
             let record = match item {
                 Item::String(text) => {
@@ -106,10 +106,20 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
                     payload.push(error_code(e)?.code());
                     kind::PCDI_ERROR
                 },
-                Item::DateTime(text) => {
+                Item::DateTime(_) => {
+                    let (year, month, day, hour, minute, second) = source
+                        .member_date(column, index)
+                        .ok_or(Error::InvalidFormat("missing pivot date serial"))?;
                     wire::write_date_time(
                         &mut payload,
-                        &date(text).ok_or(Error::InvalidFormat("invalid pivot date"))?,
+                        &PivotCacheDateTime {
+                            year,
+                            month,
+                            day,
+                            hour,
+                            minute,
+                            second,
+                        },
                     );
                     kind::PCDI_DATETIME
                 },
@@ -136,17 +146,6 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
     }
     rows.write_record(kind::END_PIVOT_CACHE_RECORDS, &[])?;
     Ok((out.finish(), rows.finish()))
-}
-
-fn date(text: &str) -> Option<PivotCacheDateTime> {
-    Some(PivotCacheDateTime {
-        year: text.get(..4)?.parse().ok()?,
-        month: text.get(5..7)?.parse().ok()?,
-        day: text.get(8..10)?.parse().ok()?,
-        hour: text.get(11..13)?.parse().ok()?,
-        minute: text.get(14..16)?.parse().ok()?,
-        second: text.get(17..19)?.parse().ok()?,
-    })
 }
 
 pub(crate) fn error_code(text: &str) -> Result<crate::cell_values::CellError> {
