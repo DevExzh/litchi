@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::SourceCatalog;
+use litchi_iwa_codecs::package::metadata as package_metadata_codec;
 use litchi_iwa_codecs::table::cells::dependency as dependency_codec;
 use litchi_iwa_codecs::table::cells::storage as storage_codec;
 use litchi_iwa_codecs::table::dimension as table_dimension_codec;
@@ -28,7 +29,6 @@ use litchi_iwa_core::{
     ArchiveReferencePolicy, ArchiveReferenceScope, ArchiveReferenceVisitor, FieldType,
     SnappyStream,
 };
-use litchi_iwa_protos::package_metadata_codec;
 
 use super::{
     Package, PayloadLimitKind, PhysicalSource, ReadError, SemanticBudget, SemanticLimitKind,

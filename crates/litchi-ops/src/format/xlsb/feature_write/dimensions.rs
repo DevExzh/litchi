@@ -172,8 +172,7 @@ impl Xlsb {
             )
         }
         .map_err(authored)?;
-        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
-            .map(Some)
+        self.publish(edit, 1, limits.max_snapshot_bytes()).map(Some)
     }
 
     pub(crate) fn resize(
@@ -253,7 +252,7 @@ impl Xlsb {
             EditOptions::default().max_snapshot_bytes(budget),
         )?;
         let changed = edit.set_sizes(position, &requests).map_err(authored)?;
-        let commit = self.publish(edit.commit()?, requests.len(), budget)?;
+        let commit = self.publish(edit, requests.len(), budget)?;
         // Returning to the original bytes skips binary index maintenance.
         // Verify the first actual change still passes the ordinary checks
         // before reporting a successful cancellation.

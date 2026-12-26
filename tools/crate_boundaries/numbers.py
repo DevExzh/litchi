@@ -22,7 +22,6 @@ from .common import (
     IWA_TABLE_CELL_FORMAT_ENGINE_SOURCES,
     IWA_TABLE_MERGE_FORMULA_CODEC_MODULE,
     IWA_TABLE_MERGE_TRANSACTION_SPECS,
-    Iterable,
     NUMBERS_CHART_ARRANGEMENT_OWNER_SOURCE,
     NUMBERS_CHART_ARRANGEMENT_PACKAGE_MODULE,
     NUMBERS_EXTRACTOR_SOURCE,
@@ -4874,24 +4873,10 @@ NUMBERS_NAMES_SAVE_TOKEN_ROUTE_FORBIDDEN_PATTERNS = (
         re.compile(r"(?<![A-Za-z0-9_#])(?:prost|prost_types)\b"),
     ),
 )
-NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT = re.compile(
-    r"^[ \t]*(?:pub[ \t\r\n]+)?use[ \t\r\n]+"
-    r"litchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*"
-    r"package_metadata_codec\b(?P<tail>[^;]*);",
-    re.MULTILINE,
-)
-NUMBERS_NAMES_SAVE_TOKEN_IWA_USE = re.compile(
-    r"^[ \t]*(?:pub[ \t\r\n]+)?use[ \t\r\n]+"
-    r"litchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*(?P<path>[^;]+);",
-    re.MULTILINE,
-)
-NUMBERS_NAMES_SAVE_TOKEN_MODULE_ALIAS = re.compile(
-    r"\bas[ \t\r\n]+(?:r#)?(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\b"
-)
 NUMBERS_NAMES_SAVE_TOKEN_FORBIDDEN_NORMAL_DEPENDENCIES = frozenset(
     {"prost", "prost-types"}
 )
-NUMBERS_NAMES_SAVE_TOKEN_REQUIRED_NORMAL_DEPENDENCY = "litchi-iwa-protos"
+NUMBERS_NAMES_SAVE_TOKEN_REQUIRED_NORMAL_DEPENDENCY = "litchi-iwa-codecs"
 NUMBERS_SHEET_ORDER_SEMANTIC_SOURCE = NUMBERS_SOURCE_ROOT / "sheet" / "order.rs"
 NUMBERS_SHEET_ORDER_OWNER_SOURCE = NUMBERS_SOURCE_ROOT / "package" / "sheet_order.rs"
 NUMBERS_SHEET_ORDER_OWNER_HELPER_ROOT = NUMBERS_SOURCE_ROOT / "package" / "sheet_order"
@@ -5262,6 +5247,53 @@ NUMBERS_DOCUMENT_PUBLIC_MARKERS = frozenset(
 )
 
 
+def _numbers_names_metadata_imports(
+    code: str, relative: Path, violations: list[str]
+) -> set[str]:
+    """Only private, single-item imports at the file root can supply codec names."""
+    imported: set[str] = set()
+    guarded = NUMBERS_NAMES_SAVE_TOKEN_FORBIDDEN_PUBLIC_TYPES | {
+        NUMBERS_NAMES_SAVE_TOKEN_REWRITE,
+        "inspect_package_metadata_with_visitor",
+    }
+    # Check every import, even in unreachable helpers. Importing the crate or
+    # its package module would also let a second import hide the codec path.
+    for match in re.finditer(
+        r"\b(?:pub(?:\s*\([^()]*\))?\s*)?\buse\b(?!\s*<)[^;]*;"
+        r"|\bextern\s+crate\s+(?:r#)?litchi_iwa_codecs\b"
+        r"|\blitchi_iwa_codecs\s*::\s*(?:r#)?package\s*::\s*(?:r#)?metadata\b"
+        rf"|(?:\bfn\s+|[.:]\s*)?(?:r#)?\b{NUMBERS_NAMES_SAVE_TOKEN_REWRITE}\b",
+        code,
+    ):
+        statement = match.group()
+        if statement == NUMBERS_NAMES_SAVE_TOKEN_REWRITE:
+            if code[match.end():].lstrip().startswith("("):
+                continue
+        plain = re.fullmatch(
+            r"use litchi_iwa_codecs::package::metadata::(?!self\b)(\w+);", statement
+        )
+        before = code[: match.start()]
+        # Inside any bracket it can also be the argument of a macro.
+        at_root = all(before.count(o) == before.count(c) for o, c in ("{}", "()", "[]"))
+        if plain and at_root:
+            imported.add(plain[1])
+            continue
+        names = {word[1] for word in RUST_IDENTIFIER.finditer(statement)}
+        codec_path = "litchi_iwa_codecs" in names and (
+            {"package", "metadata"} <= names
+            or re.search(r"\b(?:litchi_iwa_codecs|package)\b(?!\s*::)", statement)
+            or "self" in names or "*" in statement
+        )
+        if codec_path or names & guarded:
+            line = code.count("\n", 0, match.start()) + 1
+            violations.append(
+                "Numbers names metadata imports must be private and at module level. "
+                "Write `use litchi_iwa_codecs::package::metadata::Item;` once per item "
+                f"and use its name directly: {relative}:{line}"
+            )
+    return imported
+
+
 def _numbers_names_public_leak(identifier: str) -> str | None:
     """Classify implementation vocabulary forbidden in the Numbers names API."""
 
@@ -5287,28 +5319,6 @@ def _numbers_names_public_leak(identifier: str) -> str | None:
     ):
         return "physical package name"
     return None
-
-
-def _numbers_names_codec_aliases(source: str) -> frozenset[str]:
-    """Return local aliases that import the hidden metadata codec module."""
-
-    aliases: set[str] = set()
-    masked_source = _mask_rust_non_code(source)
-    for import_match in NUMBERS_NAMES_SAVE_TOKEN_IWA_USE.finditer(masked_source):
-        imported_path = import_match.group("path")
-        if "package_metadata_codec" not in imported_path:
-            continue
-        alias_match = re.search(
-            r"\bpackage_metadata_codec[ \t\r\n]+as[ \t\r\n]+"
-            r"(?:r#)?(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\b",
-            imported_path,
-        )
-        aliases.add(
-            alias_match.group("alias")
-            if alias_match is not None
-            else "package_metadata_codec"
-        )
-    return frozenset(aliases)
 
 
 def _numbers_names_owner_declaration(declaration: str) -> bool:
@@ -5884,8 +5894,10 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
     for path in sorted(dedicated_sources | export_sources):
         dedicated_source = path in dedicated_sources
         source = path.read_text(encoding="utf-8")
-        codec_aliases = _numbers_names_codec_aliases(source)
-        masked_source = _mask_rust_non_code(source)
+        masked_source = _mask_rust_non_code(_mask_rust_cfg_test_items(source))
+        codec_items = _numbers_names_metadata_imports(
+            masked_source, path.relative_to(root), violations
+        ) | NUMBERS_NAMES_SAVE_TOKEN_FORBIDDEN_PUBLIC_TYPES
         public_codec_module = re.compile(
             r"^[ \t]*pub(?:[ \t\r\n]*\([^()]*\))?[ \t\r\n]+"
             r"mod[ \t\r\n]+(?:r#)?package_metadata_codec\b",
@@ -5913,25 +5925,9 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
             public_declaration,
             complete_source_scope,
         ) in declarations:
-            codec_reexport = False
-            if public_declaration:
-                codec_reexport = bool(
-                    re.search(
-                        r"(?<![A-Za-z0-9_:#.])litchi_iwa_protos"
-                        r"[ \t\r\n]*::[ \t\r\n]*package_metadata_codec\b",
-                        declaration,
-                    )
-                )
-                if not codec_reexport:
-                    for alias in codec_aliases:
-                        if re.search(
-                            rf"(?<![A-Za-z0-9_:#.])(?:r#)?"
-                            rf"{re.escape(alias)}"
-                            r"(?:[ \t\r\n]*::|[ \t\r\n]*[,;])",
-                            declaration,
-                        ):
-                            codec_reexport = True
-                            break
+            codec_reexport = public_declaration and any(
+                word[1] in codec_items for word in RUST_IDENTIFIER.finditer(declaration)
+            )
             if codec_reexport:
                 violations.append(
                     "focused litchi-numbers names public API exposes "
@@ -15718,117 +15714,6 @@ def _numbers_names_publication_source_paths(root: Path) -> tuple[Path, ...]:
     return tuple(sorted(paths))
 
 
-def _numbers_names_save_token_call_patterns(
-    production_sources: Iterable[tuple[Path, str]],
-) -> tuple[re.Pattern[str], ...]:
-    """Build canonical save-token call patterns from production imports.
-
-    A publication route may import the hidden codec module or the one function
-    directly.  The import must originate in ``litchi_iwa_protos``; accepting an
-    arbitrary local module called ``package_metadata_codec`` would let a legacy
-    host adapter satisfy the ratchet by name alone.
-    """
-
-    patterns: list[re.Pattern[str]] = [
-        re.compile(
-            r"(?<![A-Za-z0-9_:#.])litchi_iwa_protos"
-            r"[ \t\r\n]*::[ \t\r\n]*package_metadata_codec"
-            r"[ \t\r\n]*::[ \t\r\n]*"
-            + re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
-            + r"[ \t\r\n]*\("
-        )
-    ]
-    module_aliases: set[str] = set()
-    bare_function_aliases: set[str] = set()
-    bare_function_imported = False
-    for _path, source in production_sources:
-        masked_source = _mask_rust_non_code(source)
-        # Also accept grouped imports such as
-        # ``use litchi_iwa_protos::{package_metadata_codec, ...};``.  The
-        # direct-module regex below intentionally stays narrow for the common
-        # path form, while this pass handles Rust's brace import grammar.
-        for use_match in NUMBERS_NAMES_SAVE_TOKEN_IWA_USE.finditer(masked_source):
-            imported_path = use_match.group("path")
-            module_match = re.search(
-                r"(?<![A-Za-z0-9_])package_metadata_codec\b"
-                r"(?P<suffix>[ \t\r\n]*(?:::|as)[^,}]*)?",
-                imported_path,
-            )
-            if module_match is None:
-                continue
-            suffix = module_match.group("suffix") or ""
-            alias_match = re.search(
-                r"\bas[ \t\r\n]+(?:r#)?(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\b",
-                suffix,
-            )
-            if alias_match is not None and "{" not in suffix:
-                module_aliases.add(alias_match.group("alias"))
-            if "::" not in suffix:
-                module_aliases.add("package_metadata_codec")
-            if NUMBERS_NAMES_SAVE_TOKEN_REWRITE in imported_path:
-                bare_function_imported = True
-        for import_match in NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT.finditer(
-            masked_source
-        ):
-            tail = import_match.group("tail")
-            alias_match = NUMBERS_NAMES_SAVE_TOKEN_MODULE_ALIAS.search(tail)
-            if alias_match is not None and "{" not in tail:
-                module_aliases.add(alias_match.group("alias"))
-            if re.search(
-                rf"(?:^|[{{, \t\r\n:])(?:r#)?"
-                rf"{re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)}"
-                rf"(?:[ \t\r\n]+as[ \t\r\n]+(?P<alias>[A-Za-z_][A-Za-z0-9_]*))?"
-                rf"(?=[}},; \t\r\n]|$)",
-                tail,
-            ) is not None:
-                function_match = re.search(
-                    rf"(?:r#)?{re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)}"
-                    rf"(?:[ \t\r\n]+as[ \t\r\n]+"
-                    rf"(?P<alias>[A-Za-z_][A-Za-z0-9_]*))?",
-                    tail,
-                )
-                if function_match is not None:
-                    bare_function_imported = True
-                    if function_match.group("alias"):
-                        bare_function_aliases.add(function_match.group("alias"))
-            if "*" in tail:
-                bare_function_imported = True
-        # ``use ...::package_metadata_codec;`` has no ``as`` clause and is
-        # consequently handled explicitly above rather than by the alias regex.
-        for import_match in NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT.finditer(
-            masked_source
-        ):
-            tail = import_match.group("tail").strip()
-            if tail in {"", "as package_metadata_codec"}:
-                module_aliases.add("package_metadata_codec")
-
-    for alias in sorted(module_aliases):
-        patterns.append(
-            re.compile(
-                rf"(?<![A-Za-z0-9_:#.]){re.escape(alias)}"
-                rf"[ \t\r\n]*::[ \t\r\n]*"
-                + re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
-                + r"[ \t\r\n]*\("
-            )
-        )
-    if bare_function_imported:
-        patterns.append(
-            re.compile(
-                r"(?<![A-Za-z0-9_:#.])(?:r#)?"
-                + re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
-                + r"[ \t\r\n]*\("
-            )
-        )
-    for alias in sorted(bare_function_aliases):
-        patterns.append(
-            re.compile(
-                rf"(?<![A-Za-z0-9_:#.]){re.escape(alias)}"
-                r"[ \t\r\n]*\("
-            )
-        )
-    return tuple(patterns)
-
-
 def _numbers_names_normal_manifest_dependency_lines(
     manifest_path: Path,
 ) -> tuple[dict[str, int], bool]:
@@ -15915,13 +15800,17 @@ def audit_numbers_names_save_token_publication_source_topology(
     if not source_paths:
         return violations
 
-    production_sources: list[tuple[Path, str]] = []
+    importing_files: set[Path] = set()
     production_source_by_path: dict[Path, str] = {}
     functions: dict[str, list[tuple[Path, str, int]]] = {}
     for path in source_paths:
         raw_source = path.read_text(encoding="utf-8")
         production_source = _mask_rust_cfg_test_items(raw_source)
-        production_sources.append((path, production_source))
+        imported = _numbers_names_metadata_imports(
+            _mask_rust_non_code(production_source), path.relative_to(root), violations
+        )
+        if NUMBERS_NAMES_SAVE_TOKEN_REWRITE in imported:
+            importing_files.add(path)
         production_source_by_path[path] = production_source
         for name, (body, body_offset) in _rust_top_level_function_bodies(
             production_source
@@ -15937,7 +15826,6 @@ def audit_numbers_names_save_token_publication_source_topology(
         )
         return sorted(set(violations))
 
-    route_patterns = _numbers_names_save_token_call_patterns(production_sources)
     reachable: list[tuple[str, Path, str, int]] = []
     pending = [(NUMBERS_NAMES_PUBLICATION_FUNCTION, *record) for record in rewrite_records]
     visited: set[tuple[str, Path]] = set()
@@ -15962,11 +15850,10 @@ def audit_numbers_names_save_token_publication_source_topology(
             pending.extend((helper_name, *record) for record in records)
 
     route_found = False
+    rewrite = re.compile(rf"(?<![\w:#.]){NUMBERS_NAMES_SAVE_TOKEN_REWRITE}\s*\(")
     for current_name, path, body, body_offset in reachable:
-        for pattern in route_patterns:
-            if pattern.search(body) is not None:
-                route_found = True
-                break
+        if path in importing_files and rewrite.search(body):
+            route_found = True
         for label, pattern in NUMBERS_NAMES_SAVE_TOKEN_ROUTE_FORBIDDEN_PATTERNS:
             for match in pattern.finditer(body):
                 source = production_source_by_path[path]
@@ -15990,8 +15877,9 @@ def audit_numbers_names_save_token_publication_source_topology(
         line_number = production_source.count("\n", 0, body_offset) + 1
         violations.append(
             "focused litchi-numbers names publication route does not call "
-            f"{NUMBERS_NAMES_SAVE_TOKEN_REWRITE}: "
-            f"{path.relative_to(root)}:{line_number}"
+            f"{NUMBERS_NAMES_SAVE_TOKEN_REWRITE}. Import it at module level with "
+            f"`use litchi_iwa_codecs::package::metadata::{NUMBERS_NAMES_SAVE_TOKEN_REWRITE};` "
+            f"and call it directly: {path.relative_to(root)}:{line_number}"
         )
 
     return sorted(set(violations))
@@ -16005,7 +15893,7 @@ def audit_numbers_package_no_eager_prost_source_topology(
     This is intentionally scoped to ``package.rs`` and the focused
     ``litchi-numbers`` manifest.  Generated Prost fixtures remain available in
     test-only modules, while production metadata/native readers use the normal
-    ``litchi-iwa-protos`` owner and cannot regain the ``prost-types`` edge
+    ``litchi-iwa-codecs`` owner and cannot regain the ``prost-types`` edge
     without a boundary review.
     The production source slice excludes cfg(test)-gated items individually;
     cfg(test)-gated imports and helpers cannot hide later production code.
@@ -17918,7 +17806,7 @@ def audit_numbers_comment_clear_metadata_prerequisite_source_topology(
             f"codec source: {PACKAGE_METADATA_CODEC_SOURCE}"
         ]
 
-    raw_codec = codec_path.read_text(encoding="utf-8")
+    raw_codec = iwa_codec_source(codec_path)
     codec_source = _mask_rust_cfg_test_items(raw_codec)
     codec_code = _mask_rust_non_code(codec_source)
 
@@ -19273,7 +19161,6 @@ def audit_iwa_numbers_table_cell_dependency_removal_source_topology(
         prepared_pattern=IWA_NUMBERS_DEPENDENCY_REMOVAL_PUBLIC_PREPARED,
         prepare_pattern=IWA_NUMBERS_DEPENDENCY_REMOVAL_PREPARE_FUNCTION,
         marker_groups=IWA_NUMBERS_DEPENDENCY_REMOVAL_MARKER_GROUPS,
-        build_marker=None,
         guard_marker="src/table/cells/dependency/removal.rs raw",
     )
 
