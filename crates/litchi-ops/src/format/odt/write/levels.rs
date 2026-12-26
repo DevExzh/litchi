@@ -166,6 +166,11 @@ pub(super) fn parse(
         if kind == ListLevelKind::Image && !same && !matches!(i, 4..=7) {
             return Err(unsupported(raw));
         }
+        if let (3 | 8, Coerced::Text(value)) = (i, &input)
+            && !ListLevelUpdate::valid_text(value)
+        {
+            return Err(invalid(raw));
+        }
         match (i, input) {
             (1, Coerced::Int(n @ 0..=32767)) => update.start = Some(n as u16),
             (2, Coerced::Text(s)) => update.format = Some(format(&s, raw)?),

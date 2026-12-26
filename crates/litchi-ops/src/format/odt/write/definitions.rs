@@ -45,7 +45,11 @@ pub(super) fn append(
                 return Err(unsupported(raw));
             }
         } else if raw.eq_ignore_ascii_case("name") {
-            if name.replace(text()?).is_some() {
+            let value = text()?;
+            if !litchi_odt::body::ListLevelUpdate::valid_text(value) {
+                return Err(invalid(raw));
+            }
+            if name.replace(value).is_some() {
                 return Err(unsupported(raw));
             }
         } else {

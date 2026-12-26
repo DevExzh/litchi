@@ -34,6 +34,14 @@ pub struct ListLevelUpdate {
     pub character: TextPropertyUpdate,
 }
 
+impl ListLevelUpdate {
+    /// Check a list label or name before staging any level of the style.
+    #[doc(hidden)]
+    pub fn valid_text(value: &str) -> bool {
+        xml::check_text(value, "list label").is_ok()
+    }
+}
+
 type Changes = Vec<(Ns, &'static str, Option<String>)>;
 
 fn points(twips: i32) -> String {
@@ -217,6 +225,13 @@ impl BodyEdits {
             }
             attrs.push((Ns::Style, "num-list-format-name", None));
             let label = update.label.as_ref();
+            if let Some((prefix, _, suffix)) = label {
+                xml::check_text(prefix, "label prefix")?;
+                xml::check_text(suffix, "label suffix")?;
+            }
+            if let Some(c) = update.bullet {
+                xml::check_text(c.encode_utf8(&mut [0; 4]), "bullet")?;
+            }
             attrs.push((
                 Ns::Style,
                 "num-prefix",

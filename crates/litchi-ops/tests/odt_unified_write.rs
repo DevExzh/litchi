@@ -15,6 +15,8 @@ mod layout_warnings;
 mod list_groups;
 #[path = "odt_unified_write/list_identity.rs"]
 mod list_identity;
+#[path = "odt_unified_write/list_regressions.rs"]
+mod list_regressions;
 #[path = "odt_unified_write/list_replay.rs"]
 mod list_replay;
 #[path = "odt_unified_write/mark_dumps.rs"]
