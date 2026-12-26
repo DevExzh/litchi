@@ -235,3 +235,115 @@ fn ancillary_formula_refusal_identifies_the_reference() {
         }
     }
 }
+
+#[test]
+fn internal_links_follow_renamed_names_and_block_removal() {
+    let file = open_owner(&fixture(), true);
+    let name = file
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Budget")
+                .prop(Key::wire("ref"), "Data!$B$3"),
+        )
+        .unwrap();
+    let book = name
+        .file
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "A2")
+                .prop(Key::wire("value"), "Go")
+                .prop(Key::wire("link"), "#budget")
+                .prop(Key::wire("tooltip"), "Total"),
+        )
+        .unwrap()
+        .file;
+    let path = "/namedrange[Budget]";
+    assert!(book.remove(path).is_err());
+    let result = book
+        .edit(|tx| {
+            tx.set(
+                path,
+                props! {Key::wire("name")=>"Budget_Net",Key::wire("comment")=>"plan"},
+            )?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let reopened = open_owner(&result.file().to_bytes().unwrap(), false);
+    assert_eq!(
+        property(&reopened, "/Data/A2", "link").as_deref(),
+        Some("#Budget_Net")
+    );
+    assert_eq!(
+        property(&reopened, "/Data/A2", "tooltip").as_deref(),
+        Some("Total")
+    );
+    assert!(reopened.remove("/namedrange[Budget_Net]").is_err());
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        book.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn scoped_link_edits_preserve_other_destinations() {
+    let mut b = litchi_xls::Builder::new();
+    b.add_worksheet("A B").unwrap();
+    b.add_worksheet("Other").unwrap();
+    let mut book = open_owner(&b.build().unwrap().to_bytes().unwrap(), true)
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Sales")
+                .prop(Key::wire("scope"), "A B")
+                .prop(Key::wire("ref"), "$A$1"),
+        )
+        .unwrap()
+        .file;
+    for (tab, at, url) in [
+        ("/sheet[1]", "A1", "#'A B'!Sales"),
+        ("/Other", "C2", "#'A B'!Sales"),
+        ("/Other", "C3", "https://example.org/#Sales"),
+    ] {
+        book = book
+            .add(
+                tab,
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), at)
+                    .prop(Key::wire("value"), "Go")
+                    .prop(Key::wire("link"), url),
+            )
+            .unwrap()
+            .file;
+    }
+    let err = book
+        .set(
+            "/namedrange[1]",
+            props! {Key::wire("ScOpE")=>"Other",Key::wire("comment")=>"note"},
+        )
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("ScOpE"));
+    for new in ["Earnings", "Net"] {
+        book = book
+            .set("/namedrange[1]", props! {Key::wire("name")=>new})
+            .unwrap();
+        let reopened = open_owner(&book.to_bytes().unwrap(), false);
+        for at in ["/sheet[1]/A1", "/Other/C2"] {
+            assert_eq!(
+                property(&reopened, at, "link"),
+                Some(format!("#'A B'!{new}"))
+            );
+        }
+        assert_eq!(
+            property(&reopened, "/Other/C3", "link").as_deref(),
+            Some("https://example.org/#Sales")
+        );
+    }
+}

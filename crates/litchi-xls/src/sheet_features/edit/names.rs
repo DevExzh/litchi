@@ -10,6 +10,8 @@ use crate::formula_expr::{self, EncodeContext, NameToken, Root};
 use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod locations;
+
 fn field_refusal(key: &'static str, message: &'static str) -> Error {
     Error::Refused(litchi_core::edit::Refusal::new(
         RefusalKind::UnsupportedOperation,
@@ -398,6 +400,15 @@ impl Edit {
             .unwrap_or(r)
             .end;
         let mut candidate = self.stream.clone();
+        locations::update(
+            &mut candidate,
+            &globals,
+            &self.base.raw_record_limits()?,
+            &user_name(payload)?,
+            stream::u16_at(payload, 8),
+            None,
+            false,
+        )?;
         stream::splice(&mut candidate, r.start, end, &[])?;
         self.step()?;
         self.stream = candidate;
@@ -528,6 +539,19 @@ impl Edit {
             payload.splice(14..old_name_end, text.iter().copied());
         }
         let globals = Globals::parse(&candidate)?;
+        if let Some(old) = old_name.as_deref()
+            && (name.is_some() || old_scope != itab)
+        {
+            locations::update(
+                &mut candidate,
+                &globals,
+                &self.base.raw_record_limits()?,
+                old,
+                old_scope,
+                name,
+                old_scope != itab,
+            )?;
+        }
         let slots: Vec<_> = globals
             .records
             .iter()
