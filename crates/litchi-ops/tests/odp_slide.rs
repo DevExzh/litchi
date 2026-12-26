@@ -569,6 +569,16 @@ fn comment_updates_keep_the_other_comment_and_restore_the_source() {
                     == saved.to_bytes().unwrap()
             );
         }
+        assert_eq!(
+            saved
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .filter(|e| e.to_string().contains("comments on /slide[1]"))
+                .count(),
+            1
+        );
         check(&saved, "/slide[1]/comment[2]", "text", "Two");
         check(&saved, "/slide[1]/comment[2]", "initials", "LC");
         assert!(

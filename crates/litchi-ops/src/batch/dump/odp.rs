@@ -112,6 +112,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let mut names = std::collections::HashSet::new();
     let mut budget = Budget::default();
     let decorations = connector::Decorations::default();
+    let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
     let outlines = xml.contains(":stroke") || xml.contains(":marker-");
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
@@ -156,16 +157,17 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             // definitions here would make plain text dumps pay for formatting.
             styled_text = styled_text
                 || object.text_style_name().is_some()
-                || object.story().is_some_and(|story| {
-                    story.paragraphs().iter().any(|p| {
-                        p.style_name().is_some()
-                            || p.runs().iter().any(|r| {
-                                r.style_name().is_some()
-                                    || r.link_text_style_name().is_some()
-                                    || r.has_nested_styles()
-                            })
-                    })
-                });
+                || has_styles
+                    && object.story().is_some_and(|story| {
+                        story.paragraphs().iter().any(|p| {
+                            p.style_name().is_some()
+                                || p.runs().iter().any(|r| {
+                                    r.style_name().is_some()
+                                        || r.link_text_style_name().is_some()
+                                        || r.has_nested_styles()
+                                })
+                        })
+                    });
             let line = is_connector(object);
             let mut ends = [None; 2];
             let mut shape = None;
@@ -255,7 +257,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     targets.insert(id, number, rect);
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
-                styled_shape |= object.style_name().is_some() || object.text_style_name().is_some();
+                styled_shape |= object.style_name().is_some();
                 out.add(&path, ElementKind::Shape, props);
                 continue;
             }
@@ -297,6 +299,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             if skip {
                 warn(out, what, &path);
             }
+        }
+        if memchr::memmem::find(&xml.as_bytes()[page.range()], b":annotation").is_some() {
+            warn(out, "comments", &path);
         }
         if styled_text {
             warn(out, "text formatting", &path);
