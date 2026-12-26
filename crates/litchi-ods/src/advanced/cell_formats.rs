@@ -115,7 +115,15 @@ impl Style {
         let Some(source) = xml.get(self.range.clone()) else {
             return Ok(false);
         };
-        let authored = markup(&self.node, &self.padding, &self.attrs)?;
+        let mut authored = markup(&self.node, &self.padding, &self.attrs)?;
+        if self.node.text.font_family.is_some() && !source.contains(" style:font-name=") {
+            // Older versions wrote only the family.
+            if let Some((before, rest)) = authored.split_once(" style:font-name=\"")
+                && let Some((_, after)) = rest.split_once('"')
+            {
+                authored = [before, after].concat();
+            }
+        }
         if source == authored {
             return Ok(true);
         }

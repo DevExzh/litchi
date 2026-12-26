@@ -13,7 +13,7 @@ mod cells;
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(super) mod formatting;
-mod formula;
+pub(super) mod formula;
 pub(crate) mod import;
 mod insert;
 
@@ -425,13 +425,23 @@ fn resolve(file: &Ods, target: &TargetArg<'_>, limits: &SemanticLimits) -> Resul
     Ok(targets)
 }
 
-/// Commit `edit` and wrap its endpoints.
+/// Commit `edit` and wrap its endpoints. Named definitions that stand too
+/// early for Excel move to their place, unless the edit fails with that.
 pub(super) fn finish(
     file: &Ods,
     edit: Edit,
     operations: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if let Some(ordered) = edit.with_ordered_definitions()
+        && let Ok(commit) = publish(file, ordered, operations, limits)
+    {
+        return Ok(commit);
+    }
+    publish(file, edit, operations, limits)
+}
+
+fn publish(file: &Ods, edit: Edit, operations: usize, limits: &SemanticLimits) -> Result<Commit> {
     let commit = edit.commit().map_err(odf_error)?;
     let changed = commit.diagnostics().changed();
     let (package, patch) = commit.into_parts();
@@ -754,11 +764,11 @@ fn set_name(
 /// An ODF cell range address from an Excel-style one (`Sheet1!$A$1:$B$2`
 /// becomes `$Sheet1.$A$1:.$B$2`); an ODF address is kept as written.
 fn range_address(text: &str) -> String {
-    let Some((sheet, cells)) = text.split_once('!') else {
+    let Some((sheet, cells)) = text.rsplit_once('!') else {
         return text.to_owned();
     };
-    let sheet = sheet.trim_matches('\'');
-    let mut out = format!("${sheet}.");
+    let name = sheet.trim_matches('\'').replace("''", "'");
+    let mut out = litchi_sheet::formula::open::sheet_name(&name) + ".";
     match cells.split_once(':') {
         Some((first, last)) => {
             out.push_str(first);
@@ -1407,13 +1417,21 @@ fn add_name(
     let definition = Definition::Range(
         NamedRange::new(name, reference, scope).map_err(|error| leaf(error, Code::InvalidValue))?,
     );
-    let index = file.definitions()?.len();
+    let added = definition.clone();
     let mut edit = file.leaf_edit()?;
     edit.definitions(|definitions| definitions.add(definition))
         .map_err(|error| odf_leaf(error, Code::InvalidValue))?;
+    let commit = finish(file, edit, 1, limits)?;
+    // The names of a sheet stand before those of the workbook.
+    let index = commit
+        .after
+        .definitions()?
+        .iter()
+        .rposition(|definition| *definition == added)
+        .unwrap_or_default();
     let path =
         Path::from_steps([Step::new("namedrange").with(Predicate::Index(Position::new(index)))]);
-    Ok((finish(file, edit, 1, limits)?, path))
+    Ok((commit, path))
 }
 
 fn add_comment(
@@ -1672,7 +1690,7 @@ mod tests {
     #[test]
     fn excel_range_addresses_become_odf_addresses() {
         assert_eq!(range_address("Sheet1!$A$1:$B$2"), "$Sheet1.$A$1:.$B$2");
-        assert_eq!(range_address("'My Sheet'!$C$3"), "$My Sheet.$C$3");
+        assert_eq!(range_address("'My Sheet'!$C$3"), "$'My Sheet'.$C$3");
         assert_eq!(range_address("$Sheet1.$A$1"), "$Sheet1.$A$1");
     }
 }

@@ -223,7 +223,7 @@ fn unrepresented_office_features_are_reported() {
             &[Pivots, Charts, Sparklines][..],
         ),
         ("excel-pivot-controls.xls", &[Pivots][..]),
-        ("excel-links-objects.xlsx", &[Images, Comments][..]),
+        ("excel-links-objects.xlsx", &[Images, ExternalLinks][..]),
         ("excel-interaction-print.xlsx", &[DataValidation][..]),
         (
             "excel-conditional-drawings.xlsx",
@@ -306,8 +306,8 @@ fn package_fallbacks_do_not_duplicate_reader_or_writer_findings() {
             Location::Sheet { sheet: 0 },
         ),
         (
-            "excel-links-objects.xlsb",
-            Category::Comments,
+            "excel-interaction-print.xlsb",
+            Category::DataValidation,
             Location::Sheet { sheet: 0 },
         ),
         (

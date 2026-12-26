@@ -45,7 +45,7 @@ fn a_reference_with_an_exclamation_mark_is_stored_as_open_formula() {
     let mut item = BatchItem::new("set");
     item.path = Some("/Sheet1/B2".into());
     item.props = Some(Props::from_wire([
-        ("Formula", "Sheet1!Total"),
+        ("Formula", "Sheet1!"),
         ("font.bold", "true"),
     ]));
     let error = file.apply(&item).unwrap_err();
@@ -264,5 +264,54 @@ fn a_named_range_that_folds_like_a_sheet_hides_only_its_own_spellings() {
                 ("'Straße'!B1", "[$'Straße'.B1]"),
             ],
         );
+    }
+}
+
+#[test]
+fn a_formula_of_excel_is_stored_as_open_formula() {
+    let item =
+        |command: &'static str, path: &'static str, props: &[(&'static str, &'static str)]| {
+            let mut item = BatchItem::new(command);
+            item.props = Some(Props::from_wire(props.iter().copied()));
+            match command {
+                "add" => {
+                    item.parent = Some("/".into());
+                    item.kind = Some(path.into());
+                },
+                _ => item.path = Some(path.into()),
+            }
+            item
+        };
+    let items = [
+        item("add", "sheet", &[("name", "My Sheet")]),
+        item(
+            "add",
+            "namedrange",
+            &[("name", "Two"), ("ref", "'My Sheet'!$A$1:$A$2")],
+        ),
+        item("set", "/Sheet1/B1", &[("formula", "=SUM(A2,A4)")]),
+        item(
+            "set",
+            "/Sheet1/B2",
+            &[("formula", "IF('My Sheet'!A1>1,\"yes, sir\",Two)")],
+        ),
+        item("set", "/Sheet1/B3", &[("formula", "SUM([.A2];[.A4])")]),
+    ];
+    let new = litchi_ops::create(FileFormat::Ods).must();
+    let commit = new.batch(items.iter(), BatchMode::Atomic).must();
+    let saved = content_xml(commit.file());
+    for text in [
+        r#""of:=SUM([.A2];[.A4])""#,
+        r#""of:=IF([$'My Sheet'.A1]&gt;1;&quot;yes, sir&quot;;Two)""#,
+        r#"table:cell-range-address="$'My Sheet'.$A$1:.$A$2""#,
+    ] {
+        assert!(saved.replace("&apos;", "'").contains(text), "{saved}");
+    }
+    assert_eq!(saved.matches(r#""of:=SUM([.A2];[.A4])""#).count(), 2);
+    // The same formula again, and the one that a read reports, change nothing.
+    let file = commit.file();
+    let bytes = file.to_bytes().must();
+    for text in ["SUM(A2,A4)", "SUM([.A2];[.A4])", "of:=SUM([.A2];[.A4])"] {
+        assert_eq!(formula(file, text).to_bytes().must(), bytes, "{text}");
     }
 }

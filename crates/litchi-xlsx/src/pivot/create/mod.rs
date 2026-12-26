@@ -1,17 +1,17 @@
 //! Add a worksheet PivotTable and its saved result in the same package edit.
 
 mod calculate;
-mod grid;
-mod parts;
-mod source;
+pub(super) mod grid;
+pub(super) mod keep;
+pub(super) mod occupied;
+pub(super) mod parts;
+pub(super) mod source;
 mod view;
 
-use crate::cell::Cell;
-use crate::merge::overlaps;
 use crate::part_edit::Staged;
 use crate::pivot::{Settings, fields::Subtotal};
 use crate::sheet::settings::Commit;
-use crate::{Address, EditOptions, Error, Package, Rect, Result, Worksheet};
+use crate::{Address, EditOptions, Error, Package, Result};
 use litchi_core::edit::RefusalKind;
 use source::Source;
 
@@ -32,11 +32,13 @@ pub struct Create {
 }
 
 #[cold]
+#[inline(never)]
 fn bad(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::InvalidValue, key, reason)
 }
 
 #[cold]
+#[inline(never)]
 fn unsupported(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, key, reason)
 }
@@ -90,16 +92,7 @@ impl Package {
         let target = book
             .sheet(sheet)?
             .ok_or_else(|| bad("position", "missing destination sheet"))?;
-        if target
-            .protection()?
-            .sheet_protection()
-            .is_some_and(|p| p.sheet_locked())
-        {
-            return Err(unsupported(
-                "source",
-                "cannot create a pivot on a protected worksheet",
-            ));
-        }
+        occupied::ensure_unlocked(&target)?;
         let source = Source::read(book, &target, request.source.trim(), &request.values)?;
         let anchor = match request.position {
             Some(at) => at,
@@ -110,8 +103,8 @@ impl Package {
             None => Address::at(0, 0)?,
         };
         let name = parts::name(stage.opc(), request.settings.name.as_deref())?;
-        let grid = grid::Grid::build(&source, request, anchor)?;
-        ensure_empty(&target, &source, grid.area)?;
+        let grid = grid::Grid::build(&source, request, &keep::Keep::default(), anchor)?;
+        occupied::ensure_empty(&target, &source, &grid.areas, &[], None)?;
         let xml =
             crate::raw::worksheet::edit::rewrite(stage.blob(&uri)?, target.name(), grid.cells)?;
         let (id, cache) = parts::cache(&mut stage, book, source)?;
@@ -120,44 +113,4 @@ impl Package {
         let index = parts::table(&mut stage, &uri, &cache, table)?;
         Ok((Commit::new(stage.commit()?), index))
     }
-}
-
-fn ensure_empty(target: &Worksheet, source: &Source, area: Rect) -> Result<()> {
-    let occupied = || {
-        bad(
-            "position",
-            "pivot output overlaps its source, content, a table, a merge or another pivot",
-        )
-    };
-    if (target.position() == source.sheet.position() && overlaps(area, source.area))
-        || target
-            .cells(area)?
-            .any(|(_, cell)| !matches!(cell, Cell::Empty))
-        || target.merges()?.any(|range| overlaps(area, range))
-    {
-        return Err(occupied());
-    }
-    for table in target.tables()? {
-        if overlaps(area, table.table().range()?) {
-            return Err(occupied());
-        }
-    }
-    for report in target.pivot_reports()? {
-        let rect = Rect::from_a1(&report.table.location_ref).map_err(|_| occupied())?;
-        let filters = report.table.filter_fields.len() as u32;
-        let first =
-            rect.start()
-                .row()
-                .get()
-                .saturating_sub(if filters == 0 { 0 } else { filters + 1 });
-        let left = rect.start().column().get();
-        let width = rect.columns().max(if filters == 0 { 1 } else { 2 });
-        if overlaps(
-            area,
-            Rect::at(first, left, rect.end().0, left + width).map_err(|_| occupied())?,
-        ) {
-            return Err(occupied());
-        }
-    }
-    Ok(())
 }

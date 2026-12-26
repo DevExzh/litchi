@@ -65,8 +65,9 @@ fn unified_commit_diagnostics_attribute_noop_splice_and_replay() -> Result<()> {
 fn logical_rebuild_is_not_reclassified_by_a_later_noop_splice() -> Result<()> {
     let snapshot = Package::from_bytes(&source()?)?;
     let mut edit = snapshot.edit()?;
-    edit.definitions(|definitions| {
-        definitions.add(Expression::new("Input", "of:=1+1", Scope::Global)?.into())
+    edit.protection(|protection| {
+        protection.document_mut().structure_protected = Some(false);
+        Ok(())
     })?;
 
     // A same-position move is an explicit no-op. The advanced source-splice
@@ -88,5 +89,18 @@ fn logical_rebuild_is_not_reclassified_by_a_later_noop_splice() -> Result<()> {
     assert!(diagnostics.changed());
     assert!(diagnostics.candidate_reopened());
     assert_eq!(diagnostics.operation_count(), 1);
+    Ok(())
+}
+
+#[test]
+fn named_definitions_are_spliced_into_the_content() -> Result<()> {
+    let mut edit = Package::from_bytes(&source()?)?.edit()?;
+    edit.definitions(|definitions| {
+        definitions.add(Expression::new("Input", "of:=1+1", Scope::Global)?.into())
+    })?;
+    assert_eq!(
+        edit.commit()?.diagnostics().publication_route(),
+        PublicationRoute::ProvenanceSplice
+    );
     Ok(())
 }
