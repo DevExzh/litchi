@@ -117,7 +117,7 @@ impl<'a> Node<'a> {
     /// The initials of the author of a comment.
     #[must_use]
     pub fn initials(self) -> Option<std::borrow::Cow<'a, str>> {
-        if self.kind() != Kind::Annotation {
+        if self.kind() != Kind::Annotation || !self.xml().contains("initials") {
             return None;
         }
         INITIALS

@@ -13,7 +13,7 @@ pub(in crate::batch::dump) struct Marks {
     pub(super) emitted: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
-    comments: Vec<super::BatchItem<'static>>,
+    comments: Vec<(String, Props<'static>)>,
     names: std::collections::HashMap<u32, i64>,
     /// Original body paragraph count and cumulative list paragraphs.
     pub(super) lists: Vec<(usize, usize)>,
@@ -174,24 +174,24 @@ pub(super) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
     }
     // A flattened native list inserts paragraphs in the replay. Shift
     // absolute range endpoints past all list paragraphs preceding them.
-    let lists = &out.marks.lists;
-    if !lists.is_empty() {
-        for item in &mut out.marks.comments {
-            if let Some(props) = &mut item.props {
-                props.retain(&mut |key, value| {
-                    if let ("endParagraph", crate::PropValue::Int(end)) = (key, value) {
-                        let n = lists.partition_point(|(before, _)| *before < *end as usize);
-                        if n != 0 {
-                            *end += lists[n - 1].1 as i64;
-                        }
-                    }
-                    true
-                });
-            }
-        }
-    }
+    let lists = std::mem::take(&mut out.marks.lists);
     let before = out.items.len();
-    out.items.append(&mut out.marks.comments);
+    let pending = std::mem::take(&mut out.marks.comments);
+    out.items.reserve_exact(pending.len());
+    for (path, mut props) in pending {
+        if !lists.is_empty() {
+            props.retain(&mut |key, value| {
+                if let ("endParagraph", crate::PropValue::Int(end)) = (key, value) {
+                    let n = lists.partition_point(|(before, _)| *before < *end as usize);
+                    if n != 0 {
+                        *end += lists[n - 1].1 as i64;
+                    }
+                }
+                true
+            });
+        }
+        out.add(&path, ElementKind::Comment, props);
+    }
     let limits = crate::transaction::SemanticLimits::default();
     if out.items.len() >= limits.max_operations()
         || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?
@@ -279,7 +279,10 @@ fn comment(
         })
     {
         props.push(crate::Key::wire("runStart"), start as i64);
-        props.push(crate::Key::wire("range"), end.is_some());
+        // runEnd implies a range. A point needs the explicit off switch.
+        if end.is_none() {
+            props.push(crate::Key::wire("range"), false);
+        }
         if let Some((n, p)) = end {
             props.push(crate::Key::wire("runEnd"), n as i64);
             if let Some(i) = p {
@@ -298,10 +301,6 @@ fn comment(
             .names
             .insert(id, out.marks.comments.len() as i64 + 1);
     }
-    let mut item = super::BatchItem::new("add");
-    item.parent = Some(path.to_owned().into());
-    item.kind = Some("comment".into());
-    item.props = Some(props);
-    out.marks.comments.push(item);
+    out.marks.comments.push((path.to_owned(), props));
     Ok(())
 }

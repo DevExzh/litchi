@@ -875,7 +875,7 @@ fn comment_refusals_keep_the_other_key() {
         refused(&base, item.clone(), Code::UnsupportedProperty, key);
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
-            let applied = base.batch_with(&[item.clone()], &opts).unwrap();
+            let applied = base.batch_with(std::slice::from_ref(&item), &opts).unwrap();
             let ItemResult::Applied(result) = &applied.value()[0] else {
                 panic!("{key}")
             };

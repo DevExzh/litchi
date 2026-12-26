@@ -18,14 +18,6 @@ pub(in crate::format::odt) fn value(comment: LeafNode<'_>, index: usize) -> Opti
         5 => Some(Value::Int(comment.comment_id()?.into())),
         6 => Some(Value::Int(comment.parent_comment_id()?.into())),
         7 => Some(Value::Int(comment.comment_start_run()? as i64)),
-        8 => Some(Value::Bool(comment.comment_range_end().is_some())),
-        9 => {
-            let (end, paragraph) = comment.comment_range_end()?;
-            (paragraph != Some(0)).then_some(Value::Int(end as i64))
-        },
-        10 => Some(Value::Int(
-            comment.comment_range_end()?.1.filter(|&i| i != 0)? as i64,
-        )),
         _ => None,
     }
 }

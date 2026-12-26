@@ -110,8 +110,12 @@ pub(super) fn add(
         ));
     }
     let paragraph = super::leaf(parent)?;
-    let present = positions(paragraph);
-    if present[usize::from(after)].is_some() {
+    let style = paragraph
+        .style_name()
+        .and_then(|name| paragraph.formatting_style(&name));
+    let layout = style.map(|style| style.resolved_properties().0);
+    // An unfamiliar forced break still owns its paragraph boundary.
+    if layout.is_some_and(|p| p.has_hard_break(after)) {
         return Err(refusal(
             Code::UnsupportedCapability,
             "the paragraph already has a break here, set its breakType",
@@ -126,7 +130,7 @@ pub(super) fn add(
         super::child_path(
             parent,
             Kind::Break,
-            usize::from(after && present[0].is_some()),
+            usize::from(after && layout.is_some_and(|p| p.column_break(false).is_some())),
         ),
     ))
 }

@@ -17,10 +17,12 @@ use crate::value::text::StackStr;
 use crate::value::{Color, Length, LengthContext};
 use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 
+type CommentEnd = Option<(usize, Option<usize>)>;
+
 /// Where a node's `format` values come from.
 #[derive(Debug)]
 pub(crate) enum Props<'a> {
-    Comment(LeafNode<'a>, String),
+    Comment(LeafNode<'a>, String, Option<CommentEnd>),
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
     Drawing(LeafNode<'a>, Box<litchi_odt::body::FrameStyle<'a>>),
@@ -171,7 +173,7 @@ impl<'a> Props<'a> {
                 Some(leaf) if node.kind == Kind::Comment => {
                     let mut path = node.path().to_string();
                     path.truncate(path.rfind('/').unwrap_or(0));
-                    Self::Comment(leaf, path)
+                    Self::Comment(leaf, path, None)
                 },
                 Some(leaf) if node.kind == Kind::Table => Self::Table(node.odt, leaf),
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
@@ -267,12 +269,17 @@ impl<'a> Props<'a> {
         if index <= 42 && leaf.node.is_numbered() {
             42
         } else if index <= 46
-            && leaf.effective().is_some_and(|s| {
-                let p = s.resolved_properties().0;
-                p.column_break(false).is_some() || p.column_break(true).is_some()
+            && let Some(first) = leaf.effective().and_then(|style| {
+                let paragraph = style.resolved_properties().0;
+                // pageBreakBefore already reports a leading page break.
+                if paragraph.column_break(false) == Some(true) {
+                    Some(46)
+                } else {
+                    paragraph.column_break(true).map(|_| 47)
+                }
             })
         {
-            46
+            first
         } else if leaf.effective().is_some_and(Style::has_extended_text) {
             super::spec::PARAGRAPH_CHARACTER
         } else {
@@ -298,8 +305,19 @@ impl<'a> Props<'a> {
                     _ => super::write::drawing::value(*child, style, i),
                 }
             },
-            Self::Comment(_, path) if index == 11 => Some(Value::Text(Cow::Owned(path.clone()))),
-            Self::Comment(leaf, _) => super::write::comment::value(*leaf, index),
+            Self::Comment(_, path, _) if index == 11 => Some(Value::Text(Cow::Owned(path.clone()))),
+            Self::Comment(leaf, _, end) if (8..=10).contains(&index) => {
+                let end = *end.get_or_insert_with(|| leaf.comment_range_end());
+                match index {
+                    8 => Some(Value::Bool(end.is_some())),
+                    9 => {
+                        let (n, p) = end?;
+                        (p != Some(0)).then(|| count(n))
+                    },
+                    _ => end?.1.filter(|&i| i != 0).map(count),
+                }
+            },
+            Self::Comment(leaf, _, _) => super::write::comment::value(*leaf, index),
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
             Self::Body(Kind::Cell, leaf) if (20..=28).contains(&index) => {

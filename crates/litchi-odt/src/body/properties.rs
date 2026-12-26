@@ -455,6 +455,14 @@ impl<'a> ParagraphProperties<'a> {
         self.widows.filter(|&widows| self.orphans == Some(widows))
     }
 
+    /// A declared break other than an automatic page transition.
+    #[must_use]
+    pub fn has_hard_break(&self, after: bool) -> bool {
+        self.fields[if after { 11 } else { 8 }]
+            .as_deref()
+            .is_some_and(|kind| kind != "auto")
+    }
+
     /// The hard break before or after this paragraph, true for a column
     /// and false for a page. Automatic breaks return None.
     #[must_use]

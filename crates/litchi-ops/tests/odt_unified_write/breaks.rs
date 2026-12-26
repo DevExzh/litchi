@@ -107,3 +107,26 @@ fn page_break_preserves_the_master_and_its_neighbour() {
         );
     }
 }
+
+#[test]
+fn changing_to_another_master_keeps_an_explicit_page_break_in_either_order() {
+    let styles = r#"<style:style style:name="A" style:family="paragraph" style:master-page-name="First"><style:paragraph-properties fo:break-before="page"/></style:style><style:style style:name="B" style:family="paragraph" style:master-page-name="Landscape"><style:paragraph-properties fo:break-before="auto"/></style:style>"#;
+    let base = document(
+        styles,
+        r#"<text:p text:style-name="A">one</text:p><text:p text:style-name="A">two</text:p>"#,
+    );
+    for pairs in [
+        [("style", "B"), ("pageBreakBefore", "true")],
+        [("pageBreakBefore", "true"), ("style", "B")],
+    ] {
+        let changed = apply(&base, &[set(P, &pairs)]);
+        check(&changed, P, &pairs);
+        check(&changed, "/body/p[2]", &[("style", "A")]);
+        check(&changed, FIRST, &[("breakType", "page")]);
+        assert!(
+            String::from_utf8(changed.to_bytes().unwrap())
+                .unwrap()
+                .contains(r#"style:master-page-name="Landscape""#)
+        );
+    }
+}
