@@ -181,3 +181,92 @@ fn root_page_settings_rotate_staged_dimensions_and_replay() {
     );
     assert_eq!(blank.apply(&bad).unwrap_err().code(), Code::InvalidValue);
 }
+#[test]
+fn preferences_follow_the_record_version_and_replay() {
+    let file = create(FileFormat::Doc).unwrap();
+    let mut settings = [
+        ("trackRevisions", "true"),
+        ("gutterAtTop", "true"),
+        ("embedFonts", "true"),
+        ("embedSystemFonts", "false"),
+        ("saveSubsetFonts", "true"),
+        ("removePersonalInformation", "true"),
+        ("printFormsData", "true"),
+        ("bookFoldPrinting", "true"),
+        ("charSpacingControl", "compressPunctuationAndJapaneseKana"),
+        ("autoSpaceDE", "true"),
+        ("autoSpaceDN", "false"),
+        ("kinsoku", "true"),
+        ("overflowPunct", "false"),
+        ("compatibility.mode", "11"),
+    ];
+    for _ in 0..2 {
+        let item = set("/", &settings);
+        let changed = file.apply(&item).unwrap();
+        let saved = open_bytes(changed.file().to_bytes().unwrap()).unwrap();
+        assert!(saved.apply(&item).unwrap().patch().is_noop());
+        let replay = file
+            .batch(saved.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+        for (key, value) in settings {
+            check(&saved, "/", key, value);
+            check(replay.file(), "/", key, value);
+        }
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        settings.reverse();
+    }
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [
+        ("DisplayBackgroundShape", "true"),
+        ("removeDateAndTime", "true"),
+        ("compatibility.MODE", "14"),
+        ("updateFields", "true"),
+    ] {
+        let item = set(
+            "/",
+            &[("title", "Keep"), (key, value), ("autoHyphenation", "true")],
+        );
+        let change = file.apply_with(&item, &warn).unwrap();
+        check(change.file(), "/", "title", "Keep");
+        check(change.file(), "/", "autoHyphenation", "true");
+        assert_eq!(change.value().warnings[0].property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn preference_batches_restore_the_original_staged_value() {
+    let file = create(FileFormat::Doc).unwrap();
+    for (key, a, b) in [
+        ("trackRevisions", "false", "true"),
+        ("gutterAtTop", "false", "true"),
+        ("embedFonts", "false", "true"),
+        ("embedSystemFonts", "true", "false"),
+        ("saveSubsetFonts", "false", "true"),
+        ("bookFoldPrinting", "false", "true"),
+        ("removePersonalInformation", "false", "true"),
+        ("printFormsData", "false", "true"),
+        ("charSpacingControl", "doNotCompress", "all"),
+        ("autoSpaceDE", "true", "false"),
+        ("autoSpaceDN", "true", "false"),
+        ("kinsoku", "false", "true"),
+        ("overflowPunct", "false", "true"),
+    ] {
+        let original = set("/", &[(key, a)]);
+        let change = file
+            .batch(
+                &[original.clone(), set("/", &[(key, b)]), original],
+                BatchMode::Atomic,
+            )
+            .unwrap();
+        check(change.file(), "/", key, a);
+    }
+}

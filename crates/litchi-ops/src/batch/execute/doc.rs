@@ -75,8 +75,12 @@ pub(crate) enum StyleChange<'a> {
 pub(crate) type Skip = for<'a> fn(&crate::Props<'a>, &crate::Error) -> Option<crate::Props<'a>>;
 
 fn default_key(name: &str) -> bool {
-    name.get(.."docDefaults.".len())
-        .is_some_and(|s| s.eq_ignore_ascii_case("docDefaults."))
+    ["autoSpaceDE", "autoSpaceDN", "kinsoku", "overflowPunct"]
+        .iter()
+        .any(|p| name.eq_ignore_ascii_case(p))
+        || name
+            .get(.."docDefaults.".len())
+            .is_some_and(|s| s.eq_ignore_ascii_case("docDefaults."))
 }
 
 impl BatchItem<'_> {
@@ -148,8 +152,10 @@ impl BatchItem<'_> {
         }
         if path == "/" {
             // A mixed style and layout change needs its own native edit.
-            return (!props.iter().any(|(key, _)| default_key(key.as_str())))
-                .then_some((None, props));
+            return (!props.iter().any(|(key, _)| {
+                default_key(key.as_str()) || key.as_str().eq_ignore_ascii_case("recalcFields")
+            }))
+            .then_some((None, props));
         }
         let target = TargetArg::parse(path).ok()?;
         let [step] = target.path()?.path().steps() else {

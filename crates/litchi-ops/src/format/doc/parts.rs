@@ -389,6 +389,7 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
         },
         9..=11 => [S_ALIGN, S_SPACE_BEFORE, S_SPACE_AFTER][i - 9],
         12 => return paragraph_layout(view.paragraph.as_ref()?, 23),
+        13..=16 => S_WIDOW + [10, 11, 6, 8][i - 13],
         _ => return None,
     };
     style_value(doc, 0, view, key).or_else(|| font(doc, *sheet.default_fonts().get(i)?))

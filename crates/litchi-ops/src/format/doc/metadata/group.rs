@@ -96,15 +96,30 @@ impl<'a> Settings<'a> {
             } else {
                 None
             };
-            if let Some((name, _)) = root.defaults.iter().next() {
-                let key = name.as_str();
+            if let Some(key) = root
+                .defaults
+                .iter()
+                .next()
+                .map(|(k, _)| k.as_str())
+                .or(root.recalc)
+            {
                 let mut edit = self
                     .doc
                     .native_edit(&self.limits)
                     .map_err(|e| state_error(e, key))?;
-                let mut styles = edit.styles().map_err(|e| state_error(e.into(), key))?;
-                changed = super::defaults::stage(&mut styles, &root.defaults)?;
-                styles.finish().map_err(|e| state_error(e.into(), key))?;
+                if let Some(name) = root.recalc {
+                    changed = super::super::refresh::recalculate(
+                        self.doc,
+                        &mut edit,
+                        name,
+                        &self.limits,
+                    )?;
+                }
+                if !root.defaults.is_empty() {
+                    let mut styles = edit.styles().map_err(|e| state_error(e.into(), key))?;
+                    changed |= super::defaults::stage(&mut styles, &root.defaults)?;
+                    styles.finish().map_err(|e| state_error(e.into(), key))?;
+                }
                 self.layout = Some(SectionLayouts::new(edit));
             }
             changed |= self

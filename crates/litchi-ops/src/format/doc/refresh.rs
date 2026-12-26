@@ -267,3 +267,67 @@ pub(super) fn story_counts(file: &Doc) -> (usize, usize) {
     }
     counts
 }
+/// Refresh only main-story SEQ fields, using the counters of field refresh.
+/// Refuse the property as a whole when one result cannot be replaced.
+pub(super) fn recalculate(
+    doc: &Doc,
+    edit: &mut litchi_doc::Edit<'_>,
+    key: &str,
+    limits: &SemanticLimits,
+) -> Result<bool> {
+    let mut counters = HashMap::new();
+    let mut updates = Vec::new();
+    let mut bytes = 0usize;
+    let unsupported =
+        || super::marks_write::section::refused(key, "the DOC cannot recalculate every SEQ field");
+    let fields = super::marks::fields(doc)?;
+    for (index, field) in fields.iter().enumerate() {
+        let instruction = Instruction::parse(&field.instruction);
+        if !instruction.kind.eq_ignore_ascii_case("SEQ") {
+            continue;
+        }
+        if field.field.end_flags.locked
+            || field.field.nesting_depth != 0
+            || !field.field.has_separator
+        {
+            return Err(unsupported());
+        }
+        let result =
+            crate::refresh::sequence(&instruction, &mut counters).map_err(|_| unsupported())?;
+        if field.result.as_deref() != Some(&result) {
+            bytes = bytes.saturating_add(result.len());
+            updates.push((index, result));
+        }
+    }
+    if updates.is_empty() {
+        return Ok(false);
+    }
+    for (kind, observed, maximum) in [
+        (
+            LimitKind::ExpandedTargets,
+            updates.len(),
+            limits.max_expanded_targets(),
+        ),
+        (LimitKind::StagedBytes, bytes, limits.max_staged_bytes()),
+    ] {
+        if observed > maximum {
+            return Err(TransactionError::Limit {
+                kind,
+                observed,
+                maximum,
+            }
+            .into());
+        }
+    }
+    if fields
+        .iter()
+        .any(|f| f.field.nesting_depth != 0 || !f.field.has_separator)
+    {
+        return Err(unsupported());
+    }
+    for (index, result) in updates {
+        edit.replace_text(TextTarget::FieldResult(Position::new(index)), &result)
+            .map_err(|e| super::marks_write::section::state_error(e.into(), key))?;
+    }
+    Ok(true)
+}

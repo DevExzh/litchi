@@ -74,7 +74,39 @@ pub(in crate::format::doc) static DOCUMENT_PROPS: &[PropSpec] = &[
     shortcut(8),
     shortcut(9),
     shortcut(10),
+    prop("trackRevisions", ValueType::Bool, READ_SET),
+    prop("gutterAtTop", ValueType::Bool, READ_SET),
+    prop("bookFoldPrinting", ValueType::Bool, READ_SET),
+    prop("embedFonts", ValueType::Bool, READ_SET),
+    prop("embedSystemFonts", ValueType::Bool, READ_SET),
+    prop("saveSubsetFonts", ValueType::Bool, READ_SET),
+    prop("displayBackgroundShape", ValueType::Bool, READ_SET),
+    prop("removePersonalInformation", ValueType::Bool, READ_SET),
+    prop("removeDateAndTime", ValueType::Bool, READ_SET),
+    prop("printFormsData", ValueType::Bool, READ_SET),
+    prop(
+        "charSpacingControl",
+        ValueType::Token(&COMPRESSION),
+        READ_SET,
+    ),
+    prop("autoSpaceDE", ValueType::Bool, READ_SET),
+    prop("autoSpaceDN", ValueType::Bool, READ_SET),
+    prop("kinsoku", ValueType::Bool, READ_SET),
+    prop("overflowPunct", ValueType::Bool, READ_SET),
+    prop("compatibility.mode", ValueType::Text, READ_SET),
+    prop("recalcFields", ValueType::Token(&RECALC), SET_ONLY),
 ];
+static RECALC: Tokens = Tokens::new("fields to recalculate", &["seq"], &[]);
+
+static COMPRESSION: Tokens = Tokens::new(
+    "character spacing",
+    &[
+        "doNotCompress",
+        "compressPunctuation",
+        "compressPunctuationAndJapaneseKana",
+    ],
+    &[("all", 2), ("none", 0), ("punctuation", 1)],
+);
 
 const fn shortcut(index: usize) -> PropSpec {
     let mut spec = SECTION_PROPS[index];

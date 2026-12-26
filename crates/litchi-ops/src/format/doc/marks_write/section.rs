@@ -528,6 +528,12 @@ pub(in crate::format::doc) fn layout_error(
             F::FacingPages => spelling(props, "evenAndOddHeaders"),
             F::AutoHyphenation => spelling(props, "autoHyphenation"),
             F::TabStop => spelling(props, "defaultTabStop"),
+            _ if let Some(i) = super::super::metadata::PREFERENCES
+                .iter()
+                .position(|v| v == field) =>
+            {
+                spelling(props, super::super::spec::DOCUMENT_PROPS[48 + i].name)
+            },
             _ => NOTE_FIELDS
                 .iter()
                 .position(|v| v == field)

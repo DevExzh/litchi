@@ -1204,8 +1204,7 @@ mod word {
         Ok(text)
     }
 }
-#[cfg(any(feature = "docx", feature = "doc"))]
-#[cfg(all(test, feature = "docx"))]
+#[cfg(any(feature = "doc", all(test, feature = "docx")))]
 pub(crate) use word::sequence;
 #[cfg(any(feature = "docx", feature = "doc"))]
 pub(crate) use word::word_field;

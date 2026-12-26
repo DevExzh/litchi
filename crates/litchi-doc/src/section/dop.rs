@@ -1,4 +1,4 @@
-//! Individually addressable fields of DopBase and Dop97 ([MS-DOC] 2.7).
+//! Individually addressable fields of the Word DOP ([MS-DOC] 2.7).
 //! Producers can append data beyond the known record or leave unrelated
 //! fields invalid. Only the addressed bits participate in layout edits.
 use crate::parts::fib::FileInformationBlock;
@@ -32,9 +32,45 @@ pub enum LayoutField {
     EndnoteStart,
     /// Endnote placement (epc).
     EndnotePosition,
+    /// Track new revisions.
+    TrackRevisions,
+    /// Place the binding gutter at the top.
+    GutterAtTop,
+    /// Print folded booklets.
+    BookFoldPrinting,
+    /// Embed TrueType fonts on save.
+    EmbedFonts,
+    /// Include system fonts when embedding.
+    EmbedSystemFonts,
+    /// Embed only characters used in the document.
+    SaveSubsetFonts,
+    /// Display the page background in print layout.
+    DisplayBackgroundShape,
+    /// Filter personal information when saving.
+    RemovePersonalInformation,
+    /// Remove dates and times on annotations.
+    RemoveDateAndTime,
+    /// Print only form data.
+    PrintFormsData,
+    /// East Asian compression, from none to punctuation and kana.
+    CharSpacingControl,
 }
 
 impl LayoutField {
+    // An older producer may append private data to its DOP. Both the FIB
+    // generation and the record length must identify the extension.
+    pub(crate) fn available(self, len: usize, pointers: usize) -> bool {
+        match self {
+            Self::DisplayBackgroundShape | Self::RemoveDateAndTime => {
+                len >= 616 && pointers >= 0xa4
+            },
+            Self::BookFoldPrinting | Self::EmbedSystemFonts => len >= 594 && pointers >= 0x88,
+            Self::RemovePersonalInformation => len >= 544 && pointers >= 0x6c,
+            Self::SaveSubsetFonts | Self::CharSpacingControl => len >= 500 && pointers >= 0x5d,
+            _ => true,
+        }
+    }
+
     // Byte offset, mask within a little-endian word. Fields contained in
     // one byte do not require the byte after it to be present.
     fn location(self) -> (usize, u16) {
@@ -51,6 +87,17 @@ impl LayoutField {
             Self::FootnoteStart => (2, 0xfffc),
             Self::EndnoteStart => (52, 0xfffc),
             Self::EndnotePosition => (54, 3),
+            Self::TrackRevisions => (5, 0x80),
+            Self::GutterAtTop => (83, 0x80),
+            Self::BookFoldPrinting => (548, 0x40),
+            Self::EmbedFonts => (7, 0x80),
+            Self::EmbedSystemFonts => (548, 0x1),
+            Self::SaveSubsetFonts => (410, 0x80),
+            Self::DisplayBackgroundShape => (598, 0x80),
+            Self::RemovePersonalInformation => (542, 0x80),
+            Self::RemoveDateAndTime => (598, 0x4),
+            Self::PrintFormsData => (55, 0x4),
+            Self::CharSpacingControl => (90, 0x6),
         }
     }
 
@@ -59,7 +106,9 @@ impl LayoutField {
         let (at, mask) = self.location();
         let low = *bytes.get(at)?;
         let high = if mask > 255 { *bytes.get(at + 1)? } else { 0 };
-        Some((u16::from_le_bytes([low, high]) & mask) >> mask.trailing_zeros())
+        let value = (u16::from_le_bytes([low, high]) & mask) >> mask.trailing_zeros();
+        // Dop2002 stores the negative flag fDoNotEmbedSystemFonts.
+        Some(value ^ u16::from(self == Self::EmbedSystemFonts))
     }
 
     #[inline(never)]
@@ -69,6 +118,7 @@ impl LayoutField {
         let Some(dest) = bytes.get_mut(at..at + width) else {
             return false;
         };
+        let value = value ^ u16::from(self == Self::EmbedSystemFonts);
         let bits = (value << mask.trailing_zeros()).to_le_bytes();
         let mask = mask.to_le_bytes();
         for (i, b) in dest.iter_mut().enumerate() {
@@ -85,7 +135,7 @@ pub(crate) fn document_notes(pointers: usize) -> bool {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Layout([Option<u16>; 12]);
+pub(crate) struct Layout([Option<u16>; 23]);
 
 impl Layout {
     pub(crate) fn read(fib: &FileInformationBlock, table: &[u8]) -> Self {
@@ -94,6 +144,7 @@ impl Layout {
             .get_table_pointer(31)
             .and_then(|(fc, len)| table.get(fc as usize..)?.get(..len as usize))
             .unwrap_or_default();
+        let pointers = fib.table_pointer_count().unwrap_or_default();
         Self(
             [
                 MirrorMargins,
@@ -108,8 +159,24 @@ impl Layout {
                 FootnoteStart,
                 EndnoteStart,
                 EndnotePosition,
+                TrackRevisions,
+                GutterAtTop,
+                BookFoldPrinting,
+                EmbedFonts,
+                EmbedSystemFonts,
+                SaveSubsetFonts,
+                DisplayBackgroundShape,
+                RemovePersonalInformation,
+                RemoveDateAndTime,
+                PrintFormsData,
+                CharSpacingControl,
             ]
-            .map(|field| field.read(bytes)),
+            .map(|field| {
+                field
+                    .available(bytes.len(), pointers)
+                    .then(|| field.read(bytes))
+                    .flatten()
+            }),
         )
     }
 

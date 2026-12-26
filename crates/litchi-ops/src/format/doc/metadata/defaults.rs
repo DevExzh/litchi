@@ -27,6 +27,7 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
         }
         let Some(i) = DOCUMENT_PROPS[25..38]
             .iter()
+            .chain(&DOCUMENT_PROPS[59..63])
             .position(|s| s.name.eq_ignore_ascii_case(name))
         else {
             return Err(refused(name, "unknown DOC document default"));
@@ -84,7 +85,16 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
                         .ok_or_else(|| refused(name, "unsupported DOC paragraph default"))?,
                 );
             },
-            _ => line = Some(spacing(v, name)?),
+            12 => line = Some(spacing(v, name)?),
+            _ => paragraph.push(P::Flag(
+                [
+                    ParagraphFlag::AutoSpaceDE,
+                    ParagraphFlag::AutoSpaceDN,
+                    ParagraphFlag::Kinsoku,
+                    ParagraphFlag::OverflowPunct,
+                ][i - 13],
+                boolean(v, name)?,
+            )),
         }
     }
     for (i, face) in fonts.into_iter().enumerate() {
