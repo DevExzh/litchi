@@ -157,6 +157,7 @@ pub struct Parts {
     style_prefixes: Prefixes,
     lists: Vec<ListData>,
     master_lists: Vec<ListData>,
+    master_position: usize,
     list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     masters: Vec<MasterData>,
     regions: Vec<RegionData>,
@@ -202,6 +203,31 @@ impl Parts {
     pub fn build(body: Body<'_>) -> Result<Self> {
         let mut parts = Self::master_pages(body)?;
         scan_content(body.content, body.prefixes(), &mut parts)?;
+        // Generated body lists are appended to content.xml. Keep the
+        // master-page definitions at their original public positions.
+        if !parts.master_lists.is_empty() {
+            let view = parts.view(body);
+            let mut at = parts.lists.len();
+            while at > 0 {
+                let style = ListStyle {
+                    view,
+                    index: at - 1,
+                };
+                if style.part() != StylePart::Automatic
+                    || !style.name().is_some_and(|name| {
+                        name.starts_with(super::numbering::LIST_PREFIX)
+                            || matches!(
+                                name.trim_end_matches('_'),
+                                "litchi_Decimal" | "litchi_Bullet"
+                            )
+                    })
+                {
+                    break;
+                }
+                at -= 1;
+            }
+            parts.master_position = at;
+        }
         Ok(parts)
     }
 
@@ -806,12 +832,23 @@ impl<'a> PartsView<'a> {
         (0..self.parts.lists.len()).map(move |index| ListStyle { view: self, index })
     }
 
-    /// Include declarations local to master pages after the body styles.
-    /// Flat document projections already include them with the body.
+    /// Body lists, with master-page definitions before the generated tail.
+    /// Paragraph bindings continue to use the body-only style index.
     #[doc(hidden)]
     pub fn definitions(self) -> impl ExactSizeIterator<Item = ListStyle<'a>> + 'a {
-        (0..self.parts.lists.len() + self.parts.master_lists.len())
-            .map(move |index| ListStyle { view: self, index })
+        let body = self.parts.lists.len();
+        let masters = self.parts.master_lists.len();
+        let at = self.parts.master_position;
+        (0..body + masters).map(move |i| {
+            let index = if i < at {
+                i
+            } else if i < at + masters {
+                body + (i - at)
+            } else {
+                i - masters
+            };
+            ListStyle { view: self, index }
+        })
     }
 
     /// The list style named `name`, automatic styles first (the lookup

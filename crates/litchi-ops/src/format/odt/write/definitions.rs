@@ -99,7 +99,9 @@ pub(super) fn append(
         .map_err(staging_error)?;
     Ok(Path::from_steps([
         Step::new("numbering"),
-        Step::new("abstractNum").with(Predicate::Index(Position::new(index))),
+        Step::new("abstractNum").with(Predicate::Index(Position::new(
+            super::super::parts::list_count(file)? + offset,
+        ))),
     ]))
 }
 

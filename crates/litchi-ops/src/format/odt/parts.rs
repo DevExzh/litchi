@@ -145,7 +145,7 @@ pub(super) fn region_type_of(odt: &Odt, index: u32) -> Result<Option<&'static st
         .map(|region| region_type(region.kind())))
 }
 
-/// New body definitions precede the separate master-page namespace.
+/// Paragraph bindings exclude the separate master-page namespace.
 pub(super) fn body_list_count(odt: &Odt) -> Result<usize> {
     Ok(view(odt)?.1.list_styles().len())
 }
@@ -478,7 +478,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
         (Kind::AbstractNum, Part::List(list)) => {
             let style = view.definitions().nth(list as usize)?;
             match index {
-                0 => Some(int(list as usize)),
+                0 => Some(int(style.index())),
                 1 => Some(Value::Token(if style.levels().len() > 1 {
                     "multilevel"
                 } else {
@@ -490,7 +490,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             }
         },
         (Kind::Num, Part::List(list)) => match index {
-            0 | 1 => Some(int(list as usize)),
+            0 | 1 => Some(int(view.definitions().nth(list as usize)?.index())),
             _ => None,
         },
         (Kind::Level, Part::Level(list, level)) => {

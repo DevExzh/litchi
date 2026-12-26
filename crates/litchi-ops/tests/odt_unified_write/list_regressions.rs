@@ -432,3 +432,53 @@ fn replay_restarts_adjacent_independent_lists_using_the_same_definition() {
         assert_eq!(prop(&rebuilt, "/body/p[3]", "start"), None);
     }
 }
+
+fn with_master_lists() -> File {
+    modify(&blank(), |part, xml| {
+        if part != "styles.xml" {
+            return Some(xml);
+        }
+        Some(xml.replace("<office:automatic-styles/>",r#"<office:automatic-styles><text:list-style style:name="Head"><text:list-level-style-number text:level="1" style:num-format="1" text:start-value="7"/></text:list-style><text:list-style style:name="Foot"><text:list-level-style-number text:level="1" style:num-format="1" text:start-value="5"/></text:list-style></office:automatic-styles>"#))
+    })
+}
+
+#[test]
+fn appending_definitions_preserves_queried_master_paths() {
+    let src = with_master_lists();
+    let mut items = vec![
+        add("abstractNum", &[("type", "single"), ("start", "13")]),
+        add("abstractNum", &[("type", "single"), ("start", "14")]),
+    ];
+    for (node, start) in src.query("abstractNum").unwrap().skip(1).zip(["33", "45"]) {
+        let mut edit = BatchItem::new("set");
+        edit.path = Some(format!("{}/level[1]", node.unwrap().path()).into());
+        edit.props = Some(Props::from_wire([("start", start)]));
+        items.push(edit);
+    }
+    items.push(add("paragraph", &[("text", "item"), ("numId", "1")]));
+    items.push(add(
+        "paragraph",
+        &[("text", "other"), ("listStyle", "ordered")],
+    ));
+    let batch = src.batch(&items, BatchMode::Atomic).unwrap();
+    let doc = open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+    for (i, (name, start)) in [
+        ("Head", "33"),
+        ("Foot", "45"),
+        ("litchi_Number1", "13"),
+        ("litchi_Number2", "14"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = format!("/numbering/abstractNum[{}]", i + 2);
+        assert_eq!(prop(&doc, &path, "styleName").as_deref(), Some(name));
+        assert_eq!(
+            prop(&doc, &format!("{path}/level[1]"), "start").as_deref(),
+            Some(start)
+        );
+    }
+    assert_eq!(prop(&doc, "/body/p[1]", "numId").as_deref(), Some("1"));
+    let added = doc.add("/numbering", NewNode::wire("abstractNum")).unwrap();
+    assert_eq!(added.path.to_string(), "/numbering/abstractNum[7]");
+}
