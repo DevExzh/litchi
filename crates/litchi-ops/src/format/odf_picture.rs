@@ -73,3 +73,105 @@ pub(super) fn geometry(
         h,
     ]
 }
+
+#[cfg(any(feature = "ods", feature = "odp"))]
+pub(crate) use placement::*;
+#[cfg(any(feature = "ods", feature = "odp"))]
+mod placement {
+    use super::{Length, odf_length};
+    use litchi_odf_common::drawing::transform::{Motion, turn};
+    use std::f64::consts::{PI, TAU};
+
+    /// The unturned box in EMU and its clockwise turn in degrees, as stored.
+    pub(crate) struct Stored {
+        pub(crate) bounds: [f64; 4],
+        pub(crate) angle: f64,
+        /// Whether the other reading of a mirrored picture is meant.
+        pub(crate) other: bool,
+    }
+
+    pub(crate) fn emu(raw: &str) -> Option<f64> {
+        Length::parse(raw.trim()).ok().map(|l| l.emu() as f64)
+    }
+
+    /// Degrees from zero up to a full turn, at the precision PPTX has.
+    pub(crate) fn normalize(degrees: f64) -> f64 {
+        ((degrees * 60_000.0).round() / 60_000.0).rem_euclid(360.0)
+    }
+
+    pub(crate) fn read_transform(
+        [x, y, w, h]: [f64; 4],
+        transform: Option<&str>,
+    ) -> Option<Stored> {
+        let Some(transform) = transform else {
+            return Some(Stored {
+                bounds: [x, y, w, h],
+                angle: 0.0,
+                other: false,
+            });
+        };
+        let motion = Motion::parse(transform, emu)?;
+        let centre = turn([x + w / 2.0, y + h / 2.0], motion.clockwise);
+        Some(Stored {
+            bounds: [
+                centre[0] + motion.offset[0] - w / 2.0,
+                centre[1] + motion.offset[1] - h / 2.0,
+                w,
+                h,
+            ],
+            angle: normalize(motion.clockwise.to_degrees()),
+            other: motion.clockwise.abs() > PI + 1e-9,
+        })
+    }
+
+    /// Undo the rounding of a position that went through the turn: hundredths of
+    /// a point and of a millimetre stay what they were, and files of Impress hold
+    /// thousandths of a centimetre.
+    pub(crate) fn settle(value: f64) -> i64 {
+        let nearest = |step: f64| (value / step).round() * step;
+        [360.0, 127.0]
+            .map(nearest)
+            .into_iter()
+            .find(|n| (n - value).abs() <= 2.0)
+            .unwrap_or_else(|| nearest(360.0)) as i64
+    }
+
+    pub(crate) fn transform([x, y, w, h]: [f64; 4], degrees: f64, other: bool) -> String {
+        let clockwise = degrees.to_radians();
+        let corner = turn([w / 2.0, h / 2.0], clockwise);
+        let [x, y] = [x + w / 2.0 - corner[0], y + h / 2.0 - corner[1]]
+            .map(|v| odf_length(Length::from_emu(v.round() as i64)));
+        // Impress reads the angle counterclockwise and in radians.
+        let mut radians = -clockwise;
+        if degrees > 180.0 {
+            radians += TAU;
+        }
+        if other {
+            radians += TAU.copysign(radians);
+        }
+        format!("rotate ({radians}) translate ({x} {y})")
+    }
+
+    // Read a producer rectangle once for all five properties. ODF 1.2 and
+    // later use commas. Older producers also wrote space-separated lengths.
+    pub(crate) fn rectangle(raw: &str) -> Option<[&str; 4]> {
+        if raw == "auto" {
+            return Some(["auto"; 4]);
+        }
+        let raw = raw.trim().strip_prefix("rect(")?.strip_suffix(')')?;
+        let mut parts = [""; 4];
+        let mut count = 0;
+        for edge in raw.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
+            if edge.is_empty() {
+                continue;
+            }
+            if edge != "auto" && litchi_odf_common::value::length_or_none(edge).is_none() {
+                return None;
+            }
+            *parts.get_mut(count)? = edge;
+            count += 1;
+        }
+        let [t, r, b, l] = parts;
+        (count == 4).then_some([l, t, r, b])
+    }
+}
