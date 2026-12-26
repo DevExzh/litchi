@@ -20,6 +20,10 @@ pub struct PersistRef {
     pub offset: u32,
 }
 
+/// The most objects that one run of a persist directory can name: its count
+/// has 12 bits.
+pub(crate) const MAX_RUN: usize = 0xFFF;
+
 /// `PersistPtr` directory builder
 #[derive(Debug)]
 pub struct PersistPtrBuilder {
@@ -79,12 +83,12 @@ impl PersistPtrBuilder {
         while i < ids.len() {
             let base = ids[i];
             let mut j = i + 1;
-            while j < ids.len() && ids[j] == ids[j - 1] + 1 {
+            while j < ids.len() && ids[j] == ids[j - 1] + 1 && j - i < MAX_RUN {
                 j += 1;
             }
             let count = (j - i) as u32;
             // MS-PPT format: bits 20-31 = count, bits 0-19 = starting persist ID
-            let info = ((count & 0x0FFF) << 20) | (base & 0x000F_FFFF);
+            let info = (count << 20) | (base & 0x000F_FFFF);
             payload.extend_from_slice(&info.to_le_bytes());
             for id in &ids[i..j] {
                 // Safe unwrap: id exists in refs
@@ -266,6 +270,19 @@ mod tests {
 
         let payload = builder.generate_payload();
         assert_eq!(payload.len(), 8); // 4 bytes info + 4 bytes offset
+    }
+
+    #[test]
+    fn a_run_names_at_most_4095_objects() {
+        let mut builder = PersistPtrBuilder::new();
+        for id in 1..=4_097 {
+            builder.set_offset(id, id * 8);
+        }
+        let payload = builder.generate_payload();
+        let word = |at: usize| u32::from_le_bytes(payload[at..at + 4].try_into().unwrap());
+        assert_eq!(payload.len(), 4 * (4_097 + 2));
+        assert_eq!(word(0), (4_095 << 20) | 1);
+        assert_eq!(word(4 * 4_096), (2 << 20) | 4_096);
     }
 
     #[test]
