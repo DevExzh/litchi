@@ -1,6 +1,6 @@
 //! The full registry includes OLE writes. A build with only native
 //! PowerPoint math advertises the two OLE keys as read-only.
-pub fn native_only(expected: &mut serde_json::Value) {
+pub(super) fn native_only(expected: &mut serde_json::Value) {
     let equation = expected["elements"]
         .as_array_mut()
         .unwrap()
