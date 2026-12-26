@@ -14,7 +14,7 @@ pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     if skipped {
         warn(
             out,
-            "dump skipped DOC properties outside the OLE writer's range",
+            "dump skipped DOC properties that cannot be replayed on a blank document",
         );
     }
     let (section, skipped) = doc::replay_section(source);

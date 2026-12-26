@@ -339,6 +339,9 @@ fn document_values(
     ] {
         if let Some(value) = value
             && (!field.available(dop.len(), pointers)
+                // Word resets kana compression on open. Preserve an
+                // existing operand but do not promise to enable it.
+                || field==F::CharSpacingControl && value==2 && field.read(dop)!=Some(2)
                 || field == F::BookFoldPrinting
                     && value == 0
                     && dop.get(548).is_some_and(|b| b & 0x80 != 0)

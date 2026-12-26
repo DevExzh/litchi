@@ -303,9 +303,11 @@ pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
         }
         match (i, &v) {
             (10, Value::Text(app)) if app == litchi_core::producer::NAME => continue,
-            (50, Value::Bool(false))
-            | (52, Value::Bool(true))
-            | (58, Value::Token("doNotCompress")) => continue,
+            (52, Value::Bool(true)) | (58, Value::Token("doNotCompress")) => continue,
+            (58, Value::Token("compressPunctuationAndJapaneseKana")) => {
+                skipped = true;
+                continue;
+            },
             (54 | 56, Value::Bool(on)) => {
                 skipped |= *on;
                 continue;

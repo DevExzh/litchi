@@ -38,7 +38,7 @@ fn defaults_preserve_explicit_styles_and_replay_in_either_order() {
         );
         for pair in values {
             assert!(
-                saved.apply(&set("/", &[pair])).unwrap().patch().is_noop(),
+                saved.apply(set("/", &[pair])).unwrap().patch().is_noop(),
                 "{}",
                 pair.0
             );
@@ -110,7 +110,7 @@ fn default_shorthand_and_an_explicit_old_script_face() {
         ("docDefaults.font.complexScript", "Times New Roman"),
     ];
     for _ in 0..2 {
-        let after = file.apply(&set("/", &keys)).unwrap();
+        let after = file.apply(set("/", &keys)).unwrap();
         for (key, font) in keys {
             check(after.file(), "/", key, font);
         }
@@ -137,7 +137,7 @@ fn default_refusals_name_the_exact_key_and_leave_other_settings_writable() {
         [("docDefaults.lineSpacing", "0x"), ("title", "bad")],
         [("docDefaults.bold", "true"), ("DocDefaults.Bold", "false")],
     ] {
-        assert!(file.apply(&set("/", &values)).is_err());
+        assert!(file.apply(set("/", &values)).is_err());
     }
 }
 
@@ -200,7 +200,7 @@ fn preferences_follow_the_record_version_and_replay() {
         ("removePersonalInformation", "true"),
         ("printFormsData", "true"),
         ("bookFoldPrinting", "true"),
-        ("charSpacingControl", "compressPunctuationAndJapaneseKana"),
+        ("charSpacingControl", "compressPunctuation"),
         ("autoSpaceDE", "true"),
         ("autoSpaceDN", "false"),
         ("kinsoku", "true"),
@@ -237,6 +237,7 @@ fn preferences_follow_the_record_version_and_replay() {
         ("removeDateAndTime", "true"),
         ("compatibility.MODE", "14"),
         ("updateFields", "true"),
+        ("charSpacingCONTROL", "all"),
     ] {
         let item = set(
             "/",
@@ -261,7 +262,7 @@ fn preference_batches_restore_the_original_staged_value() {
         ("bookFoldPrinting", "false", "true"),
         ("removePersonalInformation", "false", "true"),
         ("printFormsData", "false", "true"),
-        ("charSpacingControl", "doNotCompress", "all"),
+        ("charSpacingControl", "doNotCompress", "punctuation"),
         ("autoSpaceDE", "true", "false"),
         ("autoSpaceDN", "true", "false"),
         ("kinsoku", "false", "true"),
@@ -279,34 +280,42 @@ fn preference_batches_restore_the_original_staged_value() {
 }
 
 #[test]
-fn libreoffice_and_word_preserve_existing_extended_preferences() {
-    for bytes in [
-        include_bytes!("../../../../test-data/ole/doc/documentProperties.doc").as_slice(),
-        include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.doc")
-            .as_slice(),
-    ] {
-        let file = open_bytes(bytes.to_vec()).unwrap();
-        let props = [
-            ("removeDateAndTime", "true"),
-            ("displayBackgroundShape", "false"),
-        ];
-        let after = file.apply(&set("/", &props)).unwrap();
-        let saved = open_bytes(after.file().to_bytes().unwrap()).unwrap();
-        for (key, value) in props {
-            check(&saved, "/", key, value);
-        }
-        assert!(saved.apply(&set("/", &props)).unwrap().patch().is_noop());
-        assert_eq!(
-            after
-                .patch()
-                .inverse()
-                .apply(after.file())
-                .unwrap()
-                .to_bytes()
-                .unwrap(),
-            bytes
-        );
+fn older_dop_extensions_do_not_enable_newer_word_preferences() {
+    let short =
+        open_bytes(include_bytes!("../../../../test-data/ole/doc/documentProperties.doc").to_vec())
+            .unwrap();
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.doc");
+    let modern = open_bytes(bytes.to_vec()).unwrap();
+    let props = [
+        ("removeDateAndTime", "true"),
+        ("displayBackgroundShape", "false"),
+    ];
+    let after = modern.apply(set("/", &props)).unwrap();
+    let saved = open_bytes(after.file().to_bytes().unwrap()).unwrap();
+    for (key, value) in props {
+        check(&saved, "/", key, value);
     }
+    let key = "removeDateAndTime";
+    let refused = short.apply(set("/", &[(key, "true")])).unwrap_err();
+    assert_eq!(refused.code(), Code::UnsupportedProperty);
+    assert_eq!(refused.property_wire(), Some(key));
+    check(&short, "/", "displayBackgroundShape", "true");
+    let hidden = short
+        .apply(set("/", &[("displayBackgroundShape", "false")]))
+        .unwrap();
+    check(hidden.file(), "/", "displayBackgroundShape", "false");
+    assert!(saved.apply(set("/", &props)).unwrap().patch().is_noop());
+    assert_eq!(
+        after
+            .patch()
+            .inverse()
+            .apply(after.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
 }
 
 #[test]

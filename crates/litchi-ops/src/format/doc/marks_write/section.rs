@@ -508,6 +508,12 @@ pub(in crate::format::doc) fn layout_error(
     use litchi_doc::body_text::{Error as Body, Refusal as R};
     if let litchi_doc::package::edit::Error::Body(Body::Refused(reason)) = &err {
         let (field, message) = match reason {
+            R::MissingLayoutField(F::CharSpacingControl) => {
+                return refused(
+                    spelling(props, "charSpacingControl"),
+                    "DOC requires a Word 97 DOP and Word does not retain Japanese kana compression",
+                );
+            },
             R::MissingLayoutField(F::BookFoldPrinting) => {
                 return refused(
                     spelling(props, "bookFoldPrinting"),

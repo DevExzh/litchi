@@ -61,10 +61,11 @@ impl LayoutField {
     // generation and the record length must identify the extension.
     pub(crate) fn available(self, len: usize, pointers: usize) -> bool {
         match self {
+            // Word retains the background bit of LibreOffice's 610-byte
+            // Word 2002 DOP but ignores date removal in that same word.
+            Self::DisplayBackgroundShape if len == 610 && pointers == 0x88 => true,
             Self::DisplayBackgroundShape | Self::RemoveDateAndTime => {
-                // LibreOffice writes the same word at 598 in its 610-byte
-                // Word 2002 DOP, including the document protection bits.
-                (len >= 616 && pointers >= 0xa4) || (len == 610 && pointers == 0x88)
+                len >= 616 && pointers >= 0xa4
             },
             Self::BookFoldPrinting | Self::EmbedSystemFonts => len >= 594 && pointers >= 0x88,
             Self::RemovePersonalInformation => len >= 544 && pointers >= 0x6c,
