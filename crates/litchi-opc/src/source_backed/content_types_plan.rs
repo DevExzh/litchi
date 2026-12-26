@@ -1040,7 +1040,7 @@ fn sorted_pack_uri_indexes(values: &[PackURI]) -> Result<Vec<usize>> {
             source,
         })?;
     indexes.extend(0..values.len());
-    indexes.sort_unstable_by(|left, right| {
+    litchi_core::sort::unstable_indices(&mut indexes, &mut |left, right| {
         cmp_ascii_case_insensitive(values[*left].as_str(), values[*right].as_str())
     });
     Ok(indexes)
@@ -1055,7 +1055,7 @@ fn sorted_override_indexes(values: &[ContentTypeOverride]) -> Result<Vec<usize>>
             source,
         })?;
     indexes.extend(0..values.len());
-    indexes.sort_unstable_by(|left, right| {
+    litchi_core::sort::unstable_indices(&mut indexes, &mut |left, right| {
         cmp_ascii_case_insensitive(values[*left].0.as_str(), values[*right].0.as_str())
     });
     Ok(indexes)
@@ -1070,7 +1070,7 @@ fn sorted_default_indexes(values: &[String]) -> Result<Vec<usize>> {
             source,
         })?;
     indexes.extend(0..values.len());
-    indexes.sort_unstable_by(|left, right| {
+    litchi_core::sort::unstable_indices(&mut indexes, &mut |left, right| {
         cmp_ascii_case_insensitive(&values[*left], &values[*right])
     });
     Ok(indexes)

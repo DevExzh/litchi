@@ -1,4 +1,4 @@
-//! Stable sorting for infrequently used format-specific orders.
+//! Shared sorting for infrequently used format-specific orders.
 //!
 //! Only comparison and swapping depend on the element type. Keep hot paths
 //! on the standard slice methods so their comparisons can be inlined.
@@ -16,6 +16,12 @@ pub fn by<T>(values: &mut [T], compare: impl FnMut(&T, &T) -> Ordering) {
     if len > 1 {
         sort(len, &mut Slice { values, compare });
     }
+}
+
+/// Sort indices in place without preserving the order of equal keys.
+#[inline(never)]
+pub fn unstable_indices(order: &mut [usize], compare: &mut dyn FnMut(&usize, &usize) -> Ordering) {
+    order.sort_unstable_by(compare);
 }
 
 struct Slice<'a, T, F> {
@@ -58,7 +64,9 @@ fn sort(len: usize, values: &mut dyn Indexed) {
     // Original positions break ties uniquely, so even an unstable index
     // sort preserves the input order of equal elements.
     let mut order: Vec<_> = (0..len).collect();
-    order.sort_unstable_by(|&i, &j| values.compare(i, j).then(i.cmp(&j)));
+    unstable_indices(&mut order, &mut |&i, &j| {
+        values.compare(i, j).then(i.cmp(&j))
+    });
 
     // Each destination points to its source. Follow each cycle once,
     // marking settled positions as fixed points.

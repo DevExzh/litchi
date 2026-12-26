@@ -773,7 +773,7 @@ impl Workbook {
             .collect::<Result<Vec<_>>>()?
             .into_boxed_slice();
         let mut sheet_name_order = (0..sheets.len()).collect::<Vec<_>>();
-        sheet_name_order.sort_unstable_by(|left, right| {
+        litchi_core::sort::unstable_indices(&mut sheet_name_order, &mut |left, right| {
             sheets[*left]
                 .name_key
                 .as_ref()

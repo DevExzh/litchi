@@ -7285,7 +7285,7 @@ fn build_casefold_order(parts: &[CatalogPart]) -> Result<Vec<usize>> {
             source,
         })?;
     order.extend(0..parts.len());
-    order.sort_unstable_by(|left, right| {
+    litchi_core::sort::unstable_indices(&mut order, &mut |left, right| {
         cmp_ascii_case_insensitive(
             parts[*left].partname.as_str(),
             parts[*right].partname.as_str(),
