@@ -34,7 +34,6 @@ fn rejects_a_projected_incremental_stream_above_the_publication_limit() {
         document: vec![0; 8],
         current_user: vec![0; 20],
         mappings: BTreeMap::from([(1, 0)]),
-        current_edit_offset: 0,
         document_persist_id: 1,
         collection: Collection {
             id_seed: 1,

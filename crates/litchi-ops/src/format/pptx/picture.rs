@@ -183,24 +183,15 @@ impl Pptx {
         if let Some(link) = &link {
             let _ = edit.set_shape_hyperlink(slide, position.get(), Some(link))?;
         }
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
+        let commit = self.commit_native(source, edit)?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("picture").with(Predicate::Index(ordinal)),
         ]);
-        after.verify_inserted_drawing(&path, Kind::Picture, id, 0)?;
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        commit
+            .after
+            .verify_inserted_drawing(&path, Kind::Picture, id, 0)?;
+        Ok((commit, path))
     }
 }
 
@@ -333,10 +324,7 @@ impl Pptx {
         let slide = slide as usize;
         let shape = tree.handle.position().get();
         let source = self.editable_owner_for_write()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let mut operations = set_drawing(&mut edit, slide, shape, drawing, &effects.value)
             .map_err(|e| super::write::request::spelled(props, e))?;
         if let Some(bounds) = bounds {

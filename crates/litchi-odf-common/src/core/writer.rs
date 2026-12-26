@@ -886,6 +886,7 @@ impl<W: Write> PackageWriter<W> {
             encryption: None,
         };
         let entry_bytes = self
+            .manifest_checks()
             .validate_manifest_candidate(&entry)
             .map_err(PackageWriterError::into_core_error)?;
 
@@ -916,7 +917,7 @@ impl<W: Write> PackageWriter<W> {
             size: None,
             encryption: None,
         };
-        let entry_bytes = self.validate_manifest_candidate(&entry)?;
+        let entry_bytes = self.manifest_checks().validate_manifest_candidate(&entry)?;
 
         if let Err(error) = self
             .zip_writer
@@ -958,7 +959,7 @@ impl<W: Write> PackageWriter<W> {
                 )));
             },
         }
-        Self::validate_media_type(mimetype, false, "MIME type")
+        ManifestChecks::validate_media_type(mimetype, false, "MIME type")
             .map_err(PackageWriterError::Core)?;
         if mimetype
             .bytes()
@@ -971,6 +972,32 @@ impl<W: Write> PackageWriter<W> {
         Ok(())
     }
 
+    fn manifest_checks(&self) -> ManifestChecks<'_> {
+        ManifestChecks {
+            limits: &self.limits,
+            manifest_paths: &self.manifest_paths,
+            member_paths: &self.member_paths,
+            entry_count: self.manifest_entries.len(),
+            manifest_metadata_bytes: self.manifest_metadata_bytes,
+            manifest_version: self.manifest_version.as_deref(),
+            written: self.zip_writer.output_bytes(),
+        }
+    }
+}
+
+/// Check each candidate against the current manifest and output progress.
+/// This view keeps validation and XML sizing independent of the ZIP sink.
+struct ManifestChecks<'a> {
+    limits: &'a StreamingArchiveLimits,
+    manifest_paths: &'a HashSet<String>,
+    member_paths: &'a HashSet<String>,
+    entry_count: usize,
+    manifest_metadata_bytes: u64,
+    manifest_version: Option<&'a str>,
+    written: u64,
+}
+
+impl ManifestChecks<'_> {
     fn validate_media_type(value: &str, allow_empty: bool, field: &str) -> Result<()> {
         if allow_empty && value.is_empty() {
             return Ok(());
@@ -1134,7 +1161,7 @@ impl<W: Write> PackageWriter<W> {
             limit.to_string(),
         )));
         PackageWriterError::LimitExceeded {
-            written: self.zip_writer.output_bytes(),
+            written: self.written,
             limit,
             source,
         }
@@ -1143,9 +1170,7 @@ impl<W: Write> PackageWriter<W> {
     // Reserve both attributes even when the content version omits them.
     // Copying the source can still supply an explicit manifest version.
     fn reserved_manifest_version(&self) -> &str {
-        self.manifest_version
-            .as_deref()
-            .unwrap_or(DEFAULT_MANIFEST_VERSION)
+        self.manifest_version.unwrap_or(DEFAULT_MANIFEST_VERSION)
     }
 
     fn manifest_fixed_metadata_bytes(&self) -> Result<u64> {
@@ -1206,7 +1231,7 @@ impl<W: Write> PackageWriter<W> {
             ))));
         }
 
-        let next_entries = self.manifest_entries.len().checked_add(1).ok_or_else(|| {
+        let next_entries = self.entry_count.checked_add(1).ok_or_else(|| {
             PackageWriterError::Core(Error::InvalidFormat(
                 "ODF manifest entry count overflow".to_string(),
             ))
@@ -1245,7 +1270,9 @@ impl<W: Write> PackageWriter<W> {
         }
         Ok(entry_bytes)
     }
+}
 
+impl<W: Write> PackageWriter<W> {
     fn record_manifest_entry(&mut self, entry: ManifestEntry, entry_bytes: u64) {
         self.manifest_metadata_bytes = self.manifest_metadata_bytes.saturating_add(entry_bytes);
         let inserted = self.manifest_paths.insert(entry.full_path.clone());
@@ -1287,7 +1314,7 @@ impl<W: Write> PackageWriter<W> {
             size: None,
             encryption: None,
         };
-        let entry_bytes = self.validate_manifest_candidate(&entry)?;
+        let entry_bytes = self.manifest_checks().validate_manifest_candidate(&entry)?;
         if let Err(error) = self.zip_writer.write_deflated_sized(path, content) {
             return Err(self.map_archive_error(error));
         }
@@ -1322,7 +1349,7 @@ impl<W: Write> PackageWriter<W> {
             size: None,
             encryption: None,
         };
-        let entry_bytes = self.validate_manifest_candidate(&entry)?;
+        let entry_bytes = self.manifest_checks().validate_manifest_candidate(&entry)?;
         let mut reader = envelope
             .prepare(xml_limits, max_fragment_bytes, produce)
             .map_err(|error| {
@@ -1348,14 +1375,15 @@ impl<W: Write> PackageWriter<W> {
         media_type: &str,
     ) -> PackageWriterResult<()> {
         self.require_mimetype().map_err(PackageWriterError::Core)?;
-        self.validate_member_path(path, false)
+        self.manifest_checks()
+            .validate_member_path(path, false)
             .map_err(PackageWriterError::Core)?;
-        if Self::is_reserved_admin_path(path) {
+        if ManifestChecks::is_reserved_admin_path(path) {
             return Err(PackageWriterError::Core(Error::InvalidFormat(format!(
                 "ODF generated XML path '{path}' is reserved for package metadata"
             ))));
         }
-        Self::validate_media_type(media_type, false, "manifest media type")
+        ManifestChecks::validate_media_type(media_type, false, "manifest media type")
             .map_err(PackageWriterError::Core)?;
         if !xml_minifier::audit::package::is_xml_part(path, media_type) {
             return Err(PackageWriterError::Core(Error::InvalidFormat(format!(
@@ -1485,7 +1513,7 @@ impl<W: Write> PackageWriter<W> {
             size: None,
             encryption: None,
         };
-        let entry_bytes = self.validate_manifest_candidate(&entry)?;
+        let entry_bytes = self.manifest_checks().validate_manifest_candidate(&entry)?;
 
         let result = match compression {
             PackageCompression::Stored => self.zip_writer.write_stored_stream(path, reader),
@@ -1501,9 +1529,9 @@ impl<W: Write> PackageWriter<W> {
     }
 
     fn validate_reader_publication(&self, path: &str, media_type: &str) -> PackageWriterResult<()> {
-        self.validate_reader_path(path)?;
+        self.manifest_checks().validate_reader_path(path)?;
         self.require_mimetype().map_err(PackageWriterError::Core)?;
-        Self::validate_media_type(media_type, false, "manifest media type")
+        ManifestChecks::validate_media_type(media_type, false, "manifest media type")
             .map_err(PackageWriterError::Core)?;
         if xml_minifier::audit::package::is_xml_part(path, media_type) {
             return Err(PackageWriterError::Core(Error::InvalidFormat(format!(
@@ -1536,13 +1564,13 @@ impl<W: Write> PackageWriter<W> {
         origin: PayloadOrigin,
     ) -> Result<()> {
         self.require_mimetype()?;
-        self.validate_member_path(path, false)?;
-        if Self::is_reserved_write_path(path) {
+        self.manifest_checks().validate_member_path(path, false)?;
+        if ManifestChecks::is_reserved_write_path(path) {
             return Err(Error::InvalidFormat(format!(
                 "ODF member path '{path}' is reserved for generated package metadata"
             )));
         }
-        Self::validate_media_type(media_type, true, "manifest media type")?;
+        ManifestChecks::validate_media_type(media_type, true, "manifest media type")?;
         if matches!(origin, PayloadOrigin::AuthoredOrChanged) {
             Self::validate_authored_xml(path, content, media_type)?;
         }
@@ -1557,6 +1585,7 @@ impl<W: Write> PackageWriter<W> {
             encryption: None,
         };
         let mut entry_bytes = self
+            .manifest_checks()
             .validate_manifest_candidate(&entry)
             .map_err(PackageWriterError::into_core_error)?;
         let encrypt = self
@@ -1572,6 +1601,7 @@ impl<W: Write> PackageWriter<W> {
             entry.size = Some(plaintext_size);
             entry.encryption = Some(descriptor);
             entry_bytes = self
+                .manifest_checks()
                 .validate_manifest_candidate(&entry)
                 .map_err(PackageWriterError::into_core_error)?;
             Some(ciphertext)
@@ -1687,13 +1717,14 @@ impl<W: Write> PackageWriter<W> {
                 "Invalid manifest-only path".to_string(),
             ));
         }
-        if Self::is_reserved_admin_path(path) {
+        if ManifestChecks::is_reserved_admin_path(path) {
             return Err(Error::InvalidFormat(format!(
                 "ODF manifest-only path '{path}' is reserved for generated package metadata or signing"
             )));
         }
-        self.validate_member_path(path, path.ends_with('/'))?;
-        Self::validate_media_type(media_type, true, "manifest media type")?;
+        self.manifest_checks()
+            .validate_member_path(path, path.ends_with('/'))?;
+        ManifestChecks::validate_media_type(media_type, true, "manifest media type")?;
 
         let entry = ManifestEntry {
             full_path: path.to_string(),
@@ -1702,6 +1733,7 @@ impl<W: Write> PackageWriter<W> {
             encryption: None,
         };
         let entry_bytes = self
+            .manifest_checks()
             .validate_manifest_candidate(&entry)
             .map_err(PackageWriterError::into_core_error)?;
         self.record_manifest_entry(entry, entry_bytes);
@@ -1922,7 +1954,7 @@ impl<W: Write> PackageWriter<W> {
             .or_else(|_| source.get_file("manifest.xml"))?;
         repair_manifest(source, &mut bytes);
         if let Some(version) = source_manifest_version(&bytes)? {
-            Self::validate_manifest_version(&version)?;
+            ManifestChecks::validate_manifest_version(&version)?;
             self.manifest_version = Some(version);
         } else if !self.follows_content_version {
             self.manifest_version = None;
@@ -1970,6 +2002,7 @@ impl<W: Write> PackageWriter<W> {
     /// Generate the manifest.xml content
     fn generate_manifest(&self) -> Result<String> {
         let total_bytes = self
+            .manifest_checks()
             .manifest_fixed_metadata_bytes()?
             .checked_add(self.manifest_metadata_bytes)
             .ok_or_else(|| {
@@ -1997,7 +2030,7 @@ impl<W: Write> PackageWriter<W> {
 
         // Add manifest entries
         for entry in &self.manifest_entries {
-            Self::write_manifest_entry(&mut manifest, entry, version);
+            ManifestChecks::write_manifest_entry(&mut manifest, entry, version);
         }
 
         manifest.push_str("</manifest:manifest>");
@@ -2130,6 +2163,7 @@ impl<W: Write> PackageWriter<W> {
             })?
         } else {
             let fixed_bytes = self
+                .manifest_checks()
                 .manifest_fixed_metadata_bytes()
                 .map_err(PackageWriterError::Core)?;
             fixed_bytes
@@ -2141,7 +2175,7 @@ impl<W: Write> PackageWriter<W> {
                 })?
         };
         if manifest_bytes > self.limits.max_metadata_bytes {
-            return Err(self.manifest_limit_error(
+            return Err(self.manifest_checks().manifest_limit_error(
                 PackageWriterLimitResource::MetadataBytes,
                 manifest_bytes,
                 self.limits.max_metadata_bytes,
@@ -2153,7 +2187,7 @@ impl<W: Write> PackageWriter<W> {
             ))
         })?;
         if next_archive_entries > self.limits.max_entries {
-            return Err(self.manifest_limit_error(
+            return Err(self.manifest_checks().manifest_limit_error(
                 PackageWriterLimitResource::FileCount,
                 u64::try_from(next_archive_entries).unwrap_or(u64::MAX),
                 u64::try_from(self.limits.max_entries).unwrap_or(u64::MAX),
@@ -2290,7 +2324,7 @@ impl PackageWriter<BoundedBytes> {
     }
 }
 
-impl<W: Write> PackageWriter<W> {
+impl ManifestChecks<'_> {
     fn write_manifest_entry(
         xml: &mut String,
         entry: &ManifestEntry,
@@ -2412,7 +2446,9 @@ impl<W: Write> PackageWriter<W> {
         }
         xml.push_str("</manifest:encryption-data></manifest:file-entry>");
     }
+}
 
+impl<W: Write> PackageWriter<W> {
     fn is_regenerated_package_part(path: &str) -> bool {
         matches!(
             path,

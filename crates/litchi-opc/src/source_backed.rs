@@ -3331,7 +3331,17 @@ impl PreparedTopology {
     /// The candidate and its reservations remain alive after success or sink
     /// failure. Every publication checks the base and transfer sources again.
     /// Cloned handles share the candidate without copying payloads or names.
-    pub fn publish_to_stream<W: Write>(&self, writer: W) -> Result<()> {
+    pub fn publish_to_stream<W: Write>(&self, mut writer: W) -> Result<()> {
+        // Share publication across borrowed sinks. An owned sink's destructor
+        // may change the source and must still run before the final checks.
+        if std::mem::needs_drop::<W>() {
+            self.publish(writer)
+        } else {
+            self.publish::<&mut dyn Write>(&mut writer)
+        }
+    }
+
+    fn publish<W: Write>(&self, writer: W) -> Result<()> {
         self.state.check_readback_sources(&self.package)?;
         if self.state.no_op {
             return self.package.clone().write_exact_source(writer);

@@ -79,6 +79,8 @@ pub(super) fn parse_formats(
     }
     let mut chart = Chart {
         groups: Vec::new(),
+        // Most chart records stay without a projection.
+        unknown_records: Vec::with_capacity(records.len()),
         ..Default::default()
     };
     let mut depth = 0usize;
@@ -700,6 +702,7 @@ pub(super) fn parse_formats(
     chart.validate(limits)?;
     if let Some(d) = details {
         d.unmapped_records = chart.unknown_records.len() - mapped_opaque_records;
+        d.axes = super::package::plot::axis::read(input, &records);
     }
     Ok(chart)
 }
