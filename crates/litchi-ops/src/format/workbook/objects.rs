@@ -5,6 +5,8 @@ use crate::value::ValueType;
 use std::borrow::Cow;
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod pivot;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod sparkline;
 
 pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'static str {
@@ -18,11 +20,17 @@ pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'
 
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
-pub(crate) const PIVOT: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
-    PropSpec::new("cacheId", ValueType::Int),
-    PropSpec::new("ref", ValueType::Text),
-];
+pub(crate) static PIVOT: &[PropSpec] = &{
+    // Keep the same property indexes and types as XLSX, without advertising edits.
+    let mut props = [pivot::PROPS[0]; 32];
+    let mut i = 0;
+    while i < props.len() {
+        let p = &pivot::PROPS[i];
+        props[i] = PropSpec::new(p.name, p.ty);
+        i += 1;
+    }
+    props
+};
 pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cache", ValueType::Text),
@@ -39,11 +47,7 @@ pub(crate) static SPARK: &[PropSpec] = &[
 pub(crate) enum Object {
     Merge(String),
     #[cfg(feature = "xlsb")]
-    Pivot {
-        name: String,
-        cache: u32,
-        range: Option<String>,
-    },
+    Pivot(std::sync::Arc<litchi_sheet::pivot::Report>),
     Slicer {
         name: String,
         cache: String,
@@ -57,7 +61,7 @@ impl Object {
         match self {
             Self::Merge(reference) => reference,
             #[cfg(feature = "xlsb")]
-            Self::Pivot { name, .. } => name,
+            Self::Pivot(report) => &report.table.name,
             Self::Slicer { name, .. } => name,
         }
     }
@@ -68,9 +72,12 @@ impl Object {
         }
         Some(match (self, index) {
             #[cfg(feature = "xlsb")]
-            (Self::Pivot { cache, .. }, 1) => Value::Int((*cache).into()),
-            #[cfg(feature = "xlsb")]
-            (Self::Pivot { range, .. }, 2) => Value::Text(Cow::Borrowed(range.as_deref()?)),
+            (Self::Pivot(report), _) => {
+                if matches!(index, 15 | 16) && report.table.location_ref.is_empty() {
+                    return None;
+                }
+                return pivot::value(report, index);
+            },
             (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),
             (Self::Slicer { caption, .. }, 2) => Value::Text(Cow::Borrowed(caption.as_deref()?)),
             (Self::Slicer { columns, .. }, 3) => Value::Int((*columns).into()),

@@ -201,6 +201,10 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             "font" | "bold" | "italic" | "size" | "color" | "underline" | "strike"
             | "highlight" | "textOutline" | "textFill" | "w14shadow" | "w14glow"
             | "w14reflection" => sample_run_props(key),
+            // These a paragraph also reads, when all its runs agree.
+            "font.latin" | "font.ea" | "font.cs" | "font.asciiTheme" | "font.hAnsiTheme"
+            | "font.eaTheme" | "font.csTheme" | "size.cs" | "bold.cs" | "italic.cs"
+            | "underline.color" | "rStyle" => sample_run_props(key),
             _ if key.starts_with("markRPr.") => sample_run_props(key),
             _ => panic!("unhandled writable DOCX paragraph property {key}"),
         };

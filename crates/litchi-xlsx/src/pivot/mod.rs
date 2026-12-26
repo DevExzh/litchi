@@ -4,8 +4,6 @@
 //! cache/table records live in the nested modules so callers can opt into
 //! package-level fidelity without duplicating the semantic models.
 
-use std::collections::HashMap;
-
 pub mod cache;
 mod create;
 mod edit;
@@ -62,50 +60,9 @@ pub use table_data::{
 };
 pub use writer::{write_pivot_cache_definition, write_pivot_cache_records, write_pivot_table};
 
-/// The worksheet area occupied by a pivot field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PivotAxis {
-    Row,
-    Column,
-    Filter,
-    Data,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PivotValueFunction {
-    Sum,
-    Count,
-    Average,
-    Min,
-    Max,
-    /// Count of numeric values.
-    CountNums,
-    /// Product of the values.
-    Product,
-    /// Sample standard deviation.
-    StdDev,
-    /// Population standard deviation.
-    StdDevP,
-    /// Sample variance.
-    Var,
-    /// Population variance.
-    VarP,
-    Custom,
-}
-
-#[derive(Debug, Clone)]
-pub struct PivotFieldRole {
-    pub field_name: String,
-    pub axis: PivotAxis,
-    pub position: u32,
-}
-
-#[derive(Debug, Clone)]
-pub struct PivotDataField {
-    pub field_name: String,
-    pub function: PivotValueFunction,
-    pub display_name: Option<String>,
-}
+pub use litchi_sheet::pivot::{
+    PivotAxis, PivotDataField, PivotFieldRole, PivotTable, PivotValueFunction, SortType,
+};
 
 #[derive(Debug, Clone)]
 pub struct PivotCacheField {
@@ -118,48 +75,6 @@ pub struct PivotCacheDefinition {
     pub id: u32,
     pub source_ref: Option<String>,
     pub fields: Vec<PivotCacheField>,
-}
-
-#[derive(Debug, Clone)]
-pub struct PivotTable {
-    pub name: String,
-    /// External source workbook URI, when the cache is linked to another workbook.
-    pub source_workbook: Option<String>,
-    /// Defined name used as the worksheet source, when the cache uses a named range.
-    pub source_name: Option<String>,
-    pub source_sheet: Option<String>,
-    pub source_ref: Option<String>,
-    pub field_names: Vec<String>,
-    pub sheet_name: String,
-    pub cache_id: u32,
-    pub location_ref: String,
-    /// Axis and zero-based position of the values pseudo-field when present.
-    pub data_layout: Option<(PivotAxis, usize)>,
-    pub row_fields: Vec<PivotFieldRole>,
-    pub column_fields: Vec<PivotFieldRole>,
-    pub filter_fields: Vec<PivotFieldRole>,
-    pub data_fields: Vec<PivotDataField>,
-}
-
-impl PivotTable {
-    #[must_use]
-    pub fn fields_by_axis(&self, axis: PivotAxis) -> &[PivotFieldRole] {
-        match axis {
-            PivotAxis::Row => &self.row_fields,
-            PivotAxis::Column => &self.column_fields,
-            PivotAxis::Filter => &self.filter_fields,
-            PivotAxis::Data => &[],
-        }
-    }
-
-    #[must_use]
-    pub fn data_fields_map(&self) -> HashMap<&str, &PivotDataField> {
-        let mut map = HashMap::with_capacity(self.data_fields.len());
-        for field in &self.data_fields {
-            map.insert(field.field_name.as_str(), field);
-        }
-        map
-    }
 }
 
 // These are XML vocabulary enums used by the lossless nested codecs. They
@@ -223,33 +138,6 @@ impl ItemType {
             "grand" => Self::Grand,
             "blank" => Self::Blank,
             _ => Self::Data,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum SortType {
-    Manual,
-    Ascending,
-    Descending,
-}
-
-impl SortType {
-    #[must_use]
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Manual => "manual",
-            Self::Ascending => "ascending",
-            Self::Descending => "descending",
-        }
-    }
-
-    #[must_use]
-    pub fn parse_str(value: &str) -> Self {
-        match value {
-            "ascending" => Self::Ascending,
-            "descending" => Self::Descending,
-            _ => Self::Manual,
         }
     }
 }
