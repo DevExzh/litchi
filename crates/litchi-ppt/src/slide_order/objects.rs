@@ -386,10 +386,10 @@ pub(super) fn without_playback(page: &[u8], id: u32) -> Result<Option<Vec<u8>>> 
         }
         filter(tags, &mut |tag| {
             if wire::record_type(tag)? != T::ProgBinaryTag.as_u16()
-                || !wire::children(tag)?
+                || wire::children(tag)?
                     .next()
                     .transpose()?
-                    .is_some_and(|name| name.get(8..) == Some(&wire::utf16("___PPT10")))
+                    .is_none_or(|name| name.get(8..) != Some(&wire::utf16("___PPT10")))
             {
                 return Ok(None);
             }

@@ -92,22 +92,22 @@ fn detach(shape: &[u8], id: u32, kind: PictureFrameKind) -> Result<Vec<u8>> {
                         found = true;
                         Ok(Some(Vec::new()))
                     },
-                    RecordType::AnimationInfo if kind == PictureFrameKind::Media && found => {
+                    RecordType::AnimationInfo if kind == PictureFrameKind::Media => {
                         Ok(Some(Vec::new()))
                     },
                     // The frame reader requires one object reference and
                     // at most one activation action on this ClientData.
+                    // Check the ID after visiting every sibling, regardless of order.
                     RecordType::InteractiveInfo
-                        if found
-                            && wire::children(host)?.next().transpose()?.is_some_and(|a| {
-                                a.get(2..4)
-                                    == Some(&RecordType::InteractiveInfoAtom.as_u16().to_le_bytes())
-                                    && matches!(
-                                        (kind, a.get(16)),
-                                        (PictureFrameKind::OleObject, Some(5))
-                                            | (PictureFrameKind::Media, Some(6))
-                                    )
-                            }) =>
+                        if wire::children(host)?.next().transpose()?.is_some_and(|a| {
+                            a.get(2..4)
+                                == Some(&RecordType::InteractiveInfoAtom.as_u16().to_le_bytes())
+                                && matches!(
+                                    (kind, a.get(16)),
+                                    (PictureFrameKind::OleObject, Some(5))
+                                        | (PictureFrameKind::Media, Some(6))
+                                )
+                        }) =>
                     {
                         Ok(Some(Vec::new()))
                     },
