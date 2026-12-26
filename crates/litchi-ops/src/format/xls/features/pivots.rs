@@ -64,7 +64,7 @@ impl View {
         cells.with_features(edit, limits)
     }
 
-    pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
+    pub(super) fn value<'a>(&'a self, index: usize, file: &'a Xls) -> Option<Value<'a>> {
         let table = &self.report.table;
         Some(match index {
             0 if table.name.is_empty() && self.report.settings.name.is_none() => return None,
@@ -78,6 +78,9 @@ impl View {
                 .any(|d| d.function == PivotValueFunction::Custom) =>
             {
                 return None;
+            },
+            22 | 35..=38 if self.cache.is_some() && self.report.settings.name.is_none() => {
+                return cache_value(file, (table.cache_id - 1) as u16, index);
             },
             32 => int(table.cache_id - 1),
             33 => int(self.cache?.0),
@@ -94,6 +97,56 @@ impl View {
             ),
             _ => return pivot::value(&self.report, index),
         })
+    }
+}
+
+// After the label allowance runs out, keep the cache in its original
+// workbook. Only expand its headings when the caller requests cacheFields.
+fn cache_value(file: &Xls, cache: u16, index: usize) -> Option<Value<'_>> {
+    use litchi_xls::ConsolidationSource;
+    let book = file.owner().reader_ref().ok()?;
+    if matches!(index, 22 | 35) {
+        let id = book.pivot_cache_stream_ids().get(usize::from(cache))?;
+        let caches = book.pivot_caches();
+        let position = caches
+            .binary_search_by_key(id, litchi_xls::PivotCache::stream_id)
+            .ok()?;
+        let fields = caches[position].fields();
+        return Some(if index == 22 {
+            int(fields.len() as i64)
+        } else {
+            Value::List(fields.iter().map(|f| f.name().to_owned()).collect())
+        });
+    }
+    let source = book.pivot_cache_source(cache).ok()??;
+    match (index, source.reference.as_ref()?) {
+        (36, ConsolidationSource::CellRange { file, .. })
+            if source.source_type == litchi_xls::PivotSourceType::Worksheet =>
+        {
+            Some(text(file.encoded_path().strip_prefix('\u{2}')?))
+        },
+        (37, ConsolidationSource::CellRange { file, range })
+            if source.source_type == litchi_xls::PivotSourceType::Worksheet
+                && file.is_self_reference() =>
+        {
+            Some(super::owned(super::area_label(
+                litchi_xls::sheet_features::Area::new(
+                    range.first_row(),
+                    range.first_column().into(),
+                    range.last_row(),
+                    range.last_column().into(),
+                ),
+            )))
+        },
+        (38, ConsolidationSource::DefinedName { name, .. }) => Some(text(name)),
+        (38, ConsolidationSource::BuiltInName { name, file })
+            if source.source_type == litchi_xls::PivotSourceType::Worksheet
+                && !file.as_ref().is_some_and(|f| f.is_external()) =>
+        {
+            let builtin = litchi_sheet::names::BuiltinName::ALL.get(usize::from(name.code()))?;
+            Some(super::owned(format!("_xlnm.{}", builtin.name())))
+        },
+        _ => None,
     }
 }
 
@@ -148,4 +201,59 @@ pub(in super::super) fn lookup<'f>(
         Some(feature) => Lookup::Found(Node::new_feature(file, sheet.position, feature)),
         None => Lookup::Missing,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_label_budget_keeps_the_original_xls_pivot_properties() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+        for (path, sheet) in [
+            (
+                "libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls",
+                0,
+            ),
+            ("microsoft-office/excel/excel-pivot-controls.xls", 1),
+        ] {
+            let crate::File::Xls(file) = crate::open(root.join(path)).unwrap() else {
+                panic!("expected XLS")
+            };
+            let handle = SheetHandle::at(&file, sheet).unwrap().unwrap();
+            let load = |labels: &LabelBudget| {
+                let feature = reports(&handle, labels).unwrap().next().unwrap().unwrap();
+                Node::new_feature(&file, sheet, feature)
+            };
+            let labels = LabelBudget::new();
+            let complete = load(&LabelBudget::new());
+            assert!(labels.admit(
+                &[],
+                &mut std::iter::empty(),
+                &mut std::iter::once(32 * 1024 * 1024)
+            ));
+            let limited = load(&labels);
+            let read = |node: &Node<'_>, key: &str| {
+                node.props()
+                    .unwrap()
+                    .find(|p| p.key() == key)
+                    .map(|p| p.value().to_string())
+            };
+            assert!(read(&limited, "values").is_none());
+            for key in [
+                "name",
+                "ref",
+                "cacheIndex",
+                "fieldCount",
+                "cacheRecordCount",
+                "cacheSaved",
+                "cacheFields",
+                "sourceSheet",
+                "sourceRange",
+                "sourceName",
+            ] {
+                assert_eq!(read(&limited, key), read(&complete, key), "{path} {key}");
+            }
+        }
+    }
 }

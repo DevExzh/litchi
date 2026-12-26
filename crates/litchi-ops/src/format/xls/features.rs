@@ -231,13 +231,18 @@ impl Feature {
 
     /// The value at `index` of the feature's property table; `sheet` is the
     /// name of the feature's worksheet.
-    pub(super) fn value(&self, index: usize, sheet: &str) -> Option<Value<'_>> {
+    pub(super) fn value<'a>(
+        &'a self,
+        index: usize,
+        sheet: &str,
+        file: &'a Xls,
+    ) -> Option<Value<'a>> {
         match &self.data {
             Data::Detected(block) => block.value(index),
             Data::Run(run) => run.value(index),
             Data::Series(rows) => rows.value(self.index, index).cloned(),
             Data::Summary(summary) => summary.values.get(index)?.clone(),
-            Data::Pivot(view) => view.value(index),
+            Data::Pivot(view) => view.value(index, file),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
                     Some(owned(format!("/{sheet}/{}", note.reference.as_str())))
@@ -547,7 +552,7 @@ pub(super) fn lookup_scoped<'f>(
                 item.table()
                     .iter()
                     .position(|prop| prop.name.eq_ignore_ascii_case(identity.key))
-                    .and_then(|index| item.value(index, ""))
+                    .and_then(|index| item.value(index, "", file))
                     .is_some_and(|value| match value {
                         Value::Text(text) => text.eq_ignore_ascii_case(expected),
                         Value::Token(text) => text.eq_ignore_ascii_case(expected),
