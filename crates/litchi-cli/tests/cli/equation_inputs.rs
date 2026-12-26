@@ -260,3 +260,31 @@ fn text_that_mentions_math_is_not_an_equation() {
     assert!(!dump.stderr.contains("equations"), "{}", dump.stderr);
     assert!(dump.stdout.contains("m:oMath"));
 }
+
+#[test]
+fn whitespace_is_not_an_equation_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(dir.path(), "math.pptx", Some(MCE));
+    let before = std::fs::read(&path).unwrap();
+    for prop in ["latex=  ", "FoRmUla=\t "] {
+        let run = expect(
+            4,
+            [
+                "set",
+                arg(&path),
+                EQUATION,
+                "--prop",
+                prop,
+                "--unsupported",
+                "warn",
+                "--json",
+            ],
+        );
+        assert!(run.stderr.contains("invalid_value"));
+        assert!(std::fs::read(&path).unwrap() == before);
+    }
+    expect(
+        0,
+        ["set", arg(&path), EQUATION, "--prop", r"latex=\text{a b}"],
+    );
+}

@@ -18,6 +18,16 @@ pub(super) fn inputs<'a>(props: &'a Props<'_>, writes_latex: bool) -> Result<Cow
     {
         return Err(unavailable(key.as_str()));
     }
+    for (key, value) in props.iter() {
+        if (key.eq_ignore_ascii_case("latex") || key.eq_ignore_ascii_case("formula"))
+            && value.as_text().is_some_and(|text| text.trim().is_empty())
+        {
+            return Err(
+                Error::new(Code::InvalidValue, "the LaTeX equation is empty")
+                    .with_property_wire(key.as_str()),
+            );
+        }
+    }
     let Some(formula) = props.get(Key::wire("formula")) else {
         return Ok(Cow::Borrowed(props));
     };
