@@ -1,5 +1,5 @@
 //! Collect only the parts referenced by the selected Word blocks.
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
 use super::{
     Docx, DocxOwner, Event, LIMIT, PARTS, PackURI, Props, Result, STANDARD, WORD, image_type,
@@ -18,7 +18,7 @@ pub(crate) struct Stories {
     positions: VecDeque<usize>,
     props: Props<'static>,
     bytes: usize,
-    media: HashMap<String, String>,
+    media: Vec<(PackURI, String, String)>,
     references: HashSet<String>,
     resources: Vec<String>,
     pub(crate) drawings: bool,
@@ -158,6 +158,15 @@ impl Stories {
         {
             return Err(invalid());
         }
+        // Reserve every distinct payload before inflating the first one.
+        // A group too large to replay must not load the skipped pictures.
+        for (target, key, mut data) in std::mem::take(&mut stories.media) {
+            let path = target.as_str();
+            let bytes = parts::source_or(doc, |p| p.part_xml(path), |p| p.part_xml(path))?
+                .ok_or_else(invalid)?;
+            STANDARD.encode_string(&*bytes, &mut data);
+            stories.props.push(Key::wire(key), data);
+        }
         stories.even = stories.headers
             && parts::source_or(doc, |p| p.preferences(), |p| p.preferences())?
                 .flag("evenAndOddHeaders")
@@ -165,6 +174,7 @@ impl Stories {
         Ok(Some(stories))
     }
 
+    #[inline(never)]
     fn push(&mut self, key: String, value: String) -> Result<()> {
         self.bytes += key.len() + value.len();
         if self.bytes > LIMIT {
@@ -228,59 +238,59 @@ impl Stories {
             };
             let target = rel.target_partname()?;
             let path = target.as_str();
-            let key = if let Some(key) = self.media.get(path) {
-                key.clone()
-            } else {
-                let ext = path
-                    .rsplit('.')
-                    .next()
-                    .ok_or_else(invalid)?
-                    .to_ascii_lowercase();
-                let dir = if kind == "image" {
-                    image_type(&ext).ok_or_else(invalid)?;
-                    "media"
+            let key =
+                if let Some((_, key, _)) = self.media.iter().find(|(uri, _, _)| *uri == target) {
+                    key.clone()
                 } else {
-                    if !super::ObjectContent::accepts_extension(&ext) {
+                    let ext = path
+                        .rsplit('.')
+                        .next()
+                        .ok_or_else(invalid)?
+                        .to_ascii_lowercase();
+                    let dir = if kind == "image" {
+                        image_type(&ext).ok_or_else(invalid)?;
+                        "media"
+                    } else {
+                        if !super::ObjectContent::accepts_extension(&ext) {
+                            return Err(invalid());
+                        }
+                        "embeddings"
+                    };
+                    let key = format!("{dir}/{}.{ext}", self.media.len() + 1);
+                    if self.media.len() >= super::MAX_PARTS {
                         return Err(invalid());
                     }
-                    "embeddings"
-                };
-                let key = format!("{dir}/{}.{ext}", self.media.len() + 1);
-                if self.media.len() >= super::MAX_PARTS {
-                    return Err(invalid());
-                }
-                let prepared;
-                let data;
-                let (ct, bytes) = if let Some(graph) = graph {
-                    prepared = graph.part(&target)?;
-                    if prepared.declared_uncompressed_size()? > (LIMIT - self.bytes) as u64 {
+                    let prepared;
+                    let (ct, size) = if let Some(graph) = graph {
+                        prepared = graph.part(&target)?;
+                        (
+                            prepared.content_type(),
+                            prepared.declared_uncompressed_size()?,
+                        )
+                    } else if let DocxOwner::Eager(p) = doc.owner() {
+                        let part = p.opc_package().get_part(&target)?;
+                        (part.content_type(), part.blob().len() as u64)
+                    } else {
+                        return Err(invalid());
+                    };
+                    if size > LIMIT as u64 {
                         return Err(invalid());
                     }
-                    data = prepared.data()?;
-                    (prepared.content_type(), data.as_bytes())
-                } else if let DocxOwner::Eager(p) = doc.owner() {
-                    let part = p.opc_package().get_part(&target)?;
-                    (part.content_type(), part.blob())
-                } else {
-                    return Err(invalid());
-                };
-                if bytes.len() > LIMIT - self.bytes {
-                    return Err(invalid());
-                }
-                let data = if kind == "image" {
-                    STANDARD.encode(bytes)
-                } else {
-                    if !super::ObjectContent::accepts_content_type(ct) {
+                    let data = if kind == "image" {
+                        String::new()
+                    } else {
+                        if !super::ObjectContent::accepts_content_type(ct) {
+                            return Err(invalid());
+                        }
+                        format!("data:{ct};base64,")
+                    };
+                    self.bytes += key.len() + data.len() + (size as usize).div_ceil(3) * 4;
+                    if self.bytes > LIMIT {
                         return Err(invalid());
                     }
-                    let mut data = format!("data:{ct};base64,");
-                    STANDARD.encode_string(bytes, &mut data);
-                    data
+                    self.media.push((target, key.clone(), data));
+                    key
                 };
-                self.push(key.clone(), data)?;
-                self.media.insert(path.to_owned(), key.clone());
-                key
-            };
             self.push(format!("{kind}/{owner}/{prefix}{id}"), key)?;
         }
         Ok(())

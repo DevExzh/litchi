@@ -31,20 +31,36 @@ static PARTS: &[(&str, &str, &str, &str)] = &[
     ("comments", "comments", ct::WML_COMMENTS, rt::COMMENTS),
 ];
 
+#[cold]
+#[inline(never)]
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid DOCX story or story reference")
 }
 
+/// The same bounded grammar and part rules apply on capture and import.
 fn root(xml: &str) -> Result<String> {
-    let name =
-        litchi_ooxml_common::custom_xml::validate_payload(xml.as_bytes(), &Default::default())
-            .map_err(|_| invalid())?;
-    if name.namespace != WORD
-        && name.namespace != "http://purl.oclc.org/ooxml/wordprocessingml/main"
-    {
-        return Err(invalid());
+    use quick_xml::name::ResolveResult;
+    litchi_opc::validate_source_xml_bytes(
+        &part("document.xml")?,
+        xml.as_bytes(),
+        Default::default(),
+    )
+    .map_err(|_| invalid())?;
+    let mut reader = quick_xml::reader::NsReader::from_str(xml);
+    loop {
+        match reader.read_event().map_err(|_| invalid())? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let (ns, name) = reader.resolver().resolve_element(tag.name());
+                if matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == WORD.as_bytes() || uri.as_ref() == b"http://purl.oclc.org/ooxml/wordprocessingml/main")
+                {
+                    return Ok(String::from_utf8_lossy(name.as_ref()).into_owned());
+                }
+                return Err(invalid());
+            },
+            Event::Eof => return Err(invalid()),
+            _ => {},
+        }
     }
-    Ok(name.local_name)
 }
 
 fn block_root(tag: &str) -> bool {
@@ -77,6 +93,7 @@ fn part(name: &str) -> Result<PackURI> {
     PackURI::new(format!("/word/{name}")).map_err(|_| invalid())
 }
 
+#[inline(never)]
 fn relate(opc: &mut OpcPackage, owner: &PackURI, kind: &str, target: &str, id: &str) -> Result<()> {
     opc.get_part_mut(owner)?.rels_mut().try_add_relationship(
         kind.to_owned(),
@@ -100,7 +117,7 @@ impl Docx {
         let main = opc.main_document_part()?;
         let before = main.blob_arc();
         let document = main.partname().clone();
-        let mut names = std::collections::HashMap::new();
+        let mut names = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut blocks = Vec::new();
         let mut section = None;
@@ -174,7 +191,7 @@ impl Docx {
                         Arc::new(value.as_bytes().to_vec()),
                     )?;
                     relate(opc, &document, rt, &target, id)?;
-                    names.insert(id, name);
+                    names.push((id, name));
                 },
             }
         }
@@ -193,7 +210,11 @@ impl Docx {
             let owner = if owner == "body" {
                 &document
             } else {
-                names.get(owner).ok_or_else(invalid)?
+                &names
+                    .iter()
+                    .find(|(id, _)| *id == owner)
+                    .ok_or_else(invalid)?
+                    .1
             };
             let target = value.as_text().ok_or_else(invalid)?;
             if relationship == rt::HYPERLINK && !target.is_empty() {
