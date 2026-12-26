@@ -219,7 +219,7 @@ impl Edit {
                     Some((drive, rest)) => {
                         drive.len() == 1
                             && drive.as_bytes()[0].is_ascii_alphabetic()
-                            && rest.starts_with(['/', '\\'])
+                            && !rest.is_empty()
                     },
                     None => !value.starts_with('#') && !value.contains('!'),
                 };

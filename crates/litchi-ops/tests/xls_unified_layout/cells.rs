@@ -166,6 +166,7 @@ fn file_targets_name_the_link_and_malformed_targets_stay_invalid() {
     let book = open_owner(&fixture(), true);
     for (value, code) in [
         ("../Budget.xls", Code::UnsupportedProperty),
+        ("C:Budget.xls", Code::UnsupportedProperty),
         (r"C:\Data\Budget.xls", Code::UnsupportedProperty),
         ("https://", Code::InvalidValue),
         ("javascript:bad", Code::InvalidValue),
