@@ -526,6 +526,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula. Formulas of validations and conditional formats read and take `,` between arguments, too, and no longer hang on a reference in brackets with a sheet name.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
@@ -883,6 +884,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
 - Excel opens XLSX files with a pivot table whose source column holds both dates and numbers. Files that earlier versions wrote with such a column did not open.
 - XLSX pivot tables show the same results as Excel after a refresh when the source has logical values, errors or text among its numbers.
 - Microsoft Word shows the numbers and bullets of ODT lists that `listStyle` makes. Editing a list in a file from an earlier version repairs that file.
