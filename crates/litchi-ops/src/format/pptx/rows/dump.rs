@@ -80,13 +80,28 @@ impl Node<'_> {
         }
         let options =
             TableOptions::parse(props, Operation::Add, &SemanticLimits::default()).ok()?;
-        if options.widths.is_some_and(|w| {
-            w.len() != cols
-                || w.iter().any(|&n| n <= 0)
-                || w.iter().map(|&n| i128::from(n)).sum::<i128>()
-                    > i128::from(litchi_drawingml::coordinate::MAX_EMU)
-        }) {
+        let max = i128::from(litchi_drawingml::coordinate::MAX_EMU);
+        if options
+            .row_height
+            .is_some_and(|h| h <= 0 || i128::from(h) * rows as i128 > max)
+            || options.widths.is_some_and(|w| {
+                w.len() != cols
+                    || w.iter().any(|&n| n <= 0)
+                    || w.iter().map(|&n| i128::from(n)).sum::<i128>() > max
+            })
+        {
             return None;
+        }
+        if options.row_height.is_none() {
+            let index = tree.table_index().ok()?;
+            let mut height = 0;
+            for i in 0..rows {
+                let h = index.row_height(i).ok()??;
+                height += i128::from(h);
+                if h <= 0 || height > max {
+                    return None;
+                }
+            }
         }
         Some((rows, cols))
     }
