@@ -11,7 +11,7 @@ use crate::{
 };
 pub(crate) use dump::Pictures;
 use litchi_ods::advanced::sheet_features::drawing::{Attr as A, Format};
-pub(super) use picture::{Effects, Image};
+pub(super) use picture::{Effects, Image, extent};
 use std::borrow::Cow;
 
 /// Query nodes share the cached drawing, its frame metadata and style.
