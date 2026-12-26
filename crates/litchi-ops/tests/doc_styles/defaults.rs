@@ -350,3 +350,65 @@ fn replay_distinguishes_direct_run_fonts_from_document_fallbacks() {
         assert_eq!(read(&file, "/", key), read(replay.file(), "/", key));
     }
 }
+
+#[test]
+fn sequence_overflow_refuses_the_whole_recalculation() {
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-layout-extensions.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    for reset in [
+        r"SEQ A \r 18446744073709551615",
+        r"SEQ A \r 18446744073709551616",
+        r"SEQ A \r",
+    ] {
+        let base = file
+            .batch(
+                &[
+                    set("/field[1]", &[("instruction", reset)]),
+                    set("/field[2]", &[("instruction", "SEQ A")]),
+                ],
+                BatchMode::Atomic,
+            )
+            .unwrap()
+            .into_file();
+        let before = base
+            .get("/field[2]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap()
+            .into_owned();
+        let cmd = set("/", &[("RecalcFields", "seq"), ("title", "Kept")]);
+        let err = base.apply(&cmd).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some("RecalcFields"))
+        );
+        let after = base
+            .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        check(after.file(), "/", "title", "Kept");
+        assert_eq!(
+            after
+                .file()
+                .get("/field[2]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            before
+        );
+        let refreshed = base.refresh(&Default::default()).unwrap();
+        assert!(
+            refreshed
+                .value()
+                .fields()
+                .iter()
+                .any(|f| f.status() == litchi_ops::refresh::Status::Unsupported)
+        );
+    }
+}
