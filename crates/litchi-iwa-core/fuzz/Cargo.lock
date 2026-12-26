@@ -267,6 +267,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "litchi-iwa-codecs"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "litchi-iwa-protos",
+ "ryu",
+]
+
+[[package]]
 name = "litchi-iwa-common"
 version = "0.1.0"
 dependencies = [
@@ -278,8 +287,8 @@ dependencies = [
 name = "litchi-iwa-core"
 version = "0.1.0"
 dependencies = [
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
- "litchi-iwa-protos",
  "smallvec",
  "snap",
  "thiserror",
@@ -392,6 +401,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "serde"

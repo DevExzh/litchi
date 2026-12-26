@@ -1007,40 +1007,37 @@ fn map_codec_error(error: chart_style_codec::Error) -> Error {
     }
 }
 
-fn map_registry_error(error: litchi_iwa_protos::package_metadata_codec::RewriteError) -> Error {
+fn map_registry_error(error: litchi_iwa_codecs::package::metadata::RewriteError) -> Error {
     if let Some(amount) = error.allocation_request() {
         return Error::Allocation { amount };
     }
     if let Some(limit) = error.resource_limit() {
         let (kind, observed, maximum) = match limit {
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::InputBytes {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::InputBytes {
                 observed,
                 maximum,
             } => (LimitKind::InputBytes, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::OutputBytes {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::OutputBytes {
                 observed,
                 maximum,
             } => (LimitKind::OutputBytes, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Fields {
-                observed,
-                maximum,
-            } => (LimitKind::WireFields, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Work { observed, maximum } => {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Fields { observed, maximum } => {
+                (LimitKind::WireFields, observed, maximum)
+            },
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Work { observed, maximum } => {
                 (LimitKind::WireWork, observed, maximum)
             },
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Nesting {
-                observed,
-                maximum,
-            } => (LimitKind::WireNesting, observed as usize, maximum as usize),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Components {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Nesting { observed, maximum } => {
+                (LimitKind::WireNesting, observed as usize, maximum as usize)
+            },
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Components {
                 observed,
                 maximum,
             }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::Additions {
-                observed,
-                maximum,
-            } => (LimitKind::Entries, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::References {
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::Additions { observed, maximum } => {
+                (LimitKind::Entries, observed, maximum)
+            },
+            litchi_iwa_codecs::package::metadata::RewriteLimit::References {
                 observed,
                 maximum,
             } => (LimitKind::References, observed, maximum),

@@ -23,12 +23,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::size_of;
 
+use litchi_iwa_codecs::package::metadata::{
+    self as registry_codec, Batch, ComponentSelector, RewriteError, RewriteOptions,
+};
 use litchi_iwa_common::wire::{self, WireField};
 use litchi_iwa_common::{WireLimits, decode_varint_from_bytes};
 use litchi_iwa_core::{Archive, ArchiveObject, Limits, RawMessage};
-use litchi_iwa_protos::package_metadata_codec::{
-    self as registry_codec, Batch, ComponentSelector, RewriteError, RewriteOptions,
-};
 
 /// The package metadata component.
 pub const METADATA_MEMBER: &str = "Index/Metadata.iwa";
