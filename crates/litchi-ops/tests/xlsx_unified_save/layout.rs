@@ -242,7 +242,7 @@ fn prefixed_view_and_local_print_titles_preserve_producer_bytes() {
 }
 
 #[test]
-fn dump_warns_once_for_print_titles_across_sheets() {
+fn dump_restores_each_sheets_print_titles() {
     let file = create(FileFormat::Xlsx).unwrap();
     assert!(file.dump().unwrap().warnings().is_empty());
     let bytes = file
@@ -263,12 +263,12 @@ fn dump_warns_once_for_print_titles_across_sheets() {
         .unwrap();
     for eager in [false, true] {
         let dump = open_bytes_owner(bytes.clone(), eager).dump().unwrap();
-        assert_eq!(dump.warnings().len(), 1);
-        assert!(dump.warnings()[0].to_string().contains("print titles"));
-        create(FileFormat::Xlsx)
+        assert!(dump.warnings().is_empty());
+        let replay = create(FileFormat::Xlsx)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
+        assert_eq!(text(&replay.file().to_bytes().unwrap(), BOOK), text(&bytes, BOOK));
     }
 }
 

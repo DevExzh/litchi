@@ -183,6 +183,40 @@ fn resolve_targets(
 
     let nav = Nav::new(file);
     if let Some(path) = target.path() {
+        // A whole band need not have any stored rows or columns. Resolve
+        // the sheet once, then apply the ordinary per-coordinate editor.
+        if let [sheet, band] = path.path().steps()
+            && path.is_absolute()
+            && band.predicates().is_empty()
+            && band.name().contains(':')
+        {
+            let mut layout = xlsx::workbook::settings::SheetLayout::default();
+            let (kind, first, last) = if layout.repeat_columns(band.name())
+                && let Some((a, b)) = layout.title_columns
+            {
+                (DimensionKind::Column, a.get(), b.get())
+            } else if layout.repeat_rows(band.name())
+                && let Some((a, b)) = layout.title_rows
+            {
+                (DimensionKind::Row, a.get(), b.get())
+            } else {
+                return Ok(None);
+            };
+            let parent = litchi_core::selector::Path::from_steps([sheet.clone()]);
+            let node = crate::path::resolve::get(&nav, &parent.into())?;
+            if node.element() != Kind::Sheet {
+                return Ok(None);
+            }
+            let count = (last - first + 1) as usize;
+            if count > limits.max_expanded_targets() {
+                return Err(expanded_limit(count, limits.max_expanded_targets()));
+            }
+            let sheet = node.sheet_position();
+            let targets = (first..=last)
+                .map(|index| DimensionTarget { kind, sheet, index })
+                .collect();
+            return Ok(Some(ResolvedDimensions { kind, targets }));
+        }
         let node = crate::path::resolve::get(&nav, path)?;
         let Some((kind, target)) = node_target(node)? else {
             return Ok(None);

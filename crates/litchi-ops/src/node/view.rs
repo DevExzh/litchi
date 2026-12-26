@@ -478,6 +478,16 @@ impl<'a> Format<'a> {
     }
 
     #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_breaks(&self) -> Option<&litchi_xlsx::page_breaks::PageBreaks> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => {
+                Some(&settings.breaks)
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
     pub(crate) fn active_xlsx_fit(&self) -> bool {
         matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.active_fit().is_some())
     }

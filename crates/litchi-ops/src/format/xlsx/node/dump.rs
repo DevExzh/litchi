@@ -13,26 +13,82 @@ impl super::Node<'_> {
         .unwrap_or(false)
     }
 
-    pub(crate) fn dump_omissions(&self) -> (bool, bool) {
-        use super::{GridInner, Item, SheetHandle};
+    pub(crate) fn dump_has_tables(&self) -> bool {
+        use super::{Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {
-            return (false, false);
+            return false;
         };
-        if !sheet.handle.is_grid() {
-            return (false, false);
-        }
-        let tables = match &sheet.handle {
+        match &sheet.handle {
             SheetHandle::Source { sheet } => sheet.has_tables(),
             SheetHandle::Eager { sheet, .. } => sheet.has_tables(),
+        }
+        .unwrap_or(false)
+    }
+
+    /// Use the grid already pinned by the row walk, without reading the
+    /// worksheet part again or expanding a column span into batch commands.
+    pub(crate) fn dump_grid(
+        &self,
+    ) -> Option<(litchi_xlsx::Columns<'_>, litchi_xlsx::merge::Merges<'_>)> {
+        use super::{GridInner, Item};
+        let Item::Sheet(sheet) = self.item() else {
+            return None;
         };
-        // The row walk has already pinned the full grid. Checking that
-        // snapshot avoids reopening the source for each sheet in a dump.
-        let columns = sheet.grid.get().is_some_and(|grid| match &*grid.0 {
-            GridInner::Source { grid, .. } => grid.columns().next().is_some(),
-            GridInner::Eager(sheet) => sheet.columns().is_ok_and(|mut cols| cols.next().is_some()),
-            GridInner::Prefix { .. } => false,
-        });
-        (tables.unwrap_or(false), columns)
+        match &*sheet.grid.get()?.0 {
+            GridInner::Source { grid, .. } => Some((grid.columns(), grid.merges())),
+            GridInner::Eager(sheet) => Some((sheet.columns().ok()?, sheet.merges().ok()?)),
+            GridInner::Prefix { .. } => None,
+        }
+    }
+
+    pub(crate) fn dump_layout(&self) -> crate::Result<crate::Props<'static>> {
+        use super::{Item, SheetHandle};
+        use crate::{Key, Props};
+        let mut props = Props::new();
+        let Item::Sheet(sheet) = self.item() else {
+            return Ok(props);
+        };
+        if !sheet.handle.is_grid() {
+            return Ok(props);
+        }
+        let layout = match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.sheet_layout()?,
+            SheetHandle::Eager { sheet, .. } => sheet.sheet_layout()?,
+        };
+        if layout.right_to_left == Some(true) {
+            props.push(Key::wire("direction"), "rtl");
+        }
+        if layout.gridlines == Some(false) {
+            props.push(Key::wire("gridlines"), false);
+        }
+        if layout.headings == Some(false) {
+            props.push(Key::wire("headings"), false);
+        }
+        for (entry, margin) in super::super::spec::print::LAYOUT[2..]
+            .iter()
+            .zip(layout.margins)
+        {
+            if let Some(value) = margin {
+                props.push(Key::wire(entry.spec.name), value.inches());
+            }
+        }
+        Ok(props)
+    }
+
+    pub(crate) fn dump_comments(
+        &self,
+    ) -> crate::Result<Option<litchi_xlsx::workbook::comments::Comments>> {
+        use super::{Item, SheetHandle};
+        let Item::Sheet(sheet) = self.item() else {
+            return Ok(None);
+        };
+        if !sheet.handle.is_grid() {
+            return Ok(None);
+        }
+        Ok(match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.comments()?,
+            SheetHandle::Eager { sheet, .. } => sheet.comments()?,
+        })
     }
 
     pub(crate) fn dump_table_parts(
@@ -94,9 +150,25 @@ impl super::Node<'_> {
         Some(totals)
     }
 
-    pub(crate) fn dump_omits_print_titles(&self) -> bool {
+    pub(crate) fn dump_titles(
+        &self,
+    ) -> impl Iterator<Item = (usize, Option<litchi_xlsx::workbook::settings::SheetLayout>)> {
         super::defined_names(self.file())
             .iter()
-            .any(|entry| entry.name.eq_ignore_ascii_case("_xlnm.Print_Titles"))
+            .filter(|n| n.name.eq_ignore_ascii_case("_xlnm.Print_Titles"))
+            .map(|entry| {
+                let Some(pos) = entry.local_sheet_id.map(|id| id as usize) else {
+                    return (0, None);
+                };
+                let sheet = super::sheet_name(self.file(), pos);
+                (
+                    pos + 1,
+                    litchi_xlsx::workbook::settings::SheetLayout::print_titles(
+                        &entry.reference,
+                        sheet,
+                    )
+                    .ok(),
+                )
+            })
     }
 }

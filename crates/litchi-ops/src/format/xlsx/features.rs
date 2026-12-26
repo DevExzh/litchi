@@ -313,7 +313,7 @@ pub(crate) struct SheetSettings {
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
     fit_enabled: bool,
-    breaks: xlsx::page_breaks::PageBreaks,
+    pub(crate) breaks: xlsx::page_breaks::PageBreaks,
     protection: xlsx::sheet_protection::ProtectionDetails,
 }
 

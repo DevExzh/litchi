@@ -38,6 +38,8 @@ mod sorts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
+mod xlsx;
+#[cfg(feature = "xlsx")]
 mod xlsx_tables;
 
 use crate::vocab::ElementKind;
@@ -539,7 +541,7 @@ impl Out {
         ));
     }
 
-    #[cfg(any(feature = "xls", feature = "ods"))]
+    #[cfg(any(feature = "xls", feature = "ods", feature = "xlsx"))]
     fn skip_sheet_format(&mut self, index: usize, what: &str) {
         self.warnings.push(Error::new(
             Code::UnsupportedProperty,
@@ -1991,6 +1993,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut sorted = false;
     #[cfg(feature = "xlsx")]
     let mut tables = xlsx_tables::Tables::default();
+    #[cfg(feature = "xlsx")]
+    let mut extras = xlsx::Sheets::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -2023,16 +2027,15 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let (props, sort) = if format == FileFormat::Xlsx {
             let mut view = child.view().format()?;
             let sort = view.take_xlsx_sort();
-            (
-                out.props_from(
-                    &child,
-                    ElementKind::Sheet,
-                    Command::Add,
-                    exclude,
-                    Some(view),
-                )?,
-                sort,
-            )
+            extras.layout(&child, sheets, &view);
+            let all = out.props_from(
+                &child,
+                ElementKind::Sheet,
+                Command::Set,
+                exclude,
+                Some(view),
+            )?;
+            (extras.split(sheets, all, &mut hidden), sort)
         } else {
             (
                 out.props(&child, ElementKind::Sheet, Command::Add, exclude)?,
@@ -2051,7 +2054,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if let Some(sort) = sort {
             sorted |= sorts::emit(out, sheets, sort);
         }
-        if !separate && sheet_hidden(&child)? {
+        if !separate && format != FileFormat::Xlsx && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
         }
         #[cfg(feature = "xls")]
@@ -2074,6 +2077,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         #[cfg(feature = "xlsx")]
         {
+            extras.grid(&child, sheets);
             bars.collect(&child, sheets);
             tables.collect(&child, sheets, out);
         }
@@ -2158,12 +2162,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
-        if workbook.dump_omits_print_titles() {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped XLSX print titles",
-            ));
-        }
+        extras.titles(workbook);
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2222,6 +2221,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", settings);
         bars.emit(out);
         tables.emit(out);
+        extras.finish(out);
         if sorted {
             sorts::check_limit(out);
         }
@@ -2471,13 +2471,15 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     let (kind, formula) = cell_content(cell)?;
     // The list of the sheet follows its cells, because a merge and content
     // of a cell it covers cannot be one assignment.
-    #[cfg(feature = "xlsb")]
-    const EXCLUDE_XLSB: &[&str] = &[
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    const EXCLUDE_MERGES: &[&str] = &[
         "value", "formula", "type", "clear", "display", "link", "tooltip", "merge",
     ];
     let exclude = match cell {
         #[cfg(feature = "xlsb")]
-        Node::Xlsb(_) => EXCLUDE_XLSB,
+        Node::Xlsb(_) => EXCLUDE_MERGES,
+        #[cfg(feature = "xlsx")]
+        Node::Xlsx(_) => EXCLUDE_MERGES,
         _ => EXCLUDE,
     };
     let props = out.props(cell, ElementKind::Cell, Command::Set, exclude)?;

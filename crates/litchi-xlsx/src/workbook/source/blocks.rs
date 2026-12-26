@@ -405,6 +405,17 @@ impl SourceWorksheet {
         )
     }
 
+    /// Read the view switches, margins and protection options outside the cell grid.
+    ///
+    /// # Errors
+    /// Returns an error if the layout is ambiguous or unavailable.
+    pub fn sheet_layout(&self) -> Result<crate::workbook::settings::SheetLayout> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|b| crate::workbook::settings::SheetLayout::read(b.xml())),
+        )
+    }
+
     /// Printed sections, page setup and break metadata outside the cell grid.
     pub fn print_details(&self) -> Result<crate::sheet::settings::PrintDetails> {
         self.finish_result(
