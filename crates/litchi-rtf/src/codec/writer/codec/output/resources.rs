@@ -529,7 +529,7 @@ impl<W: Write + ?Sized> Writer<W> {
         for ch in text.chars() {
             // Word reads the named \bullet control in a length-prefixed
             // level as a null character. Spell the marker as one UTF-16 unit.
-            if ch == '•' {
+            if self.new_list_markers && ch == '•' {
                 self.write_str(r"\u8226 ?")?;
             } else if u32::from(ch) <= u8::MAX.into() && (ch.is_control() || !ch.is_ascii()) {
                 self.write_hex_byte(ch as u8)?;

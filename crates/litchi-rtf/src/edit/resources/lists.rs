@@ -94,12 +94,15 @@ impl Lists {
     ) -> Result<(), Error> {
         let mut defs = Vec::new();
         let mut overrides = Vec::new();
-        Writer::new(&mut defs)
-            .write_list_table(&self.definitions)
+        let mut writer = Writer::new(&mut defs);
+        writer.new_list_markers = true;
+        Writer::<dyn std::io::Write + '_>::write_list_table(&mut writer, &self.definitions)
             .map_err(|e| Error::Write(e.to_string()))?;
-        Writer::new(&mut overrides)
-            .write_list_override_table(&self.overrides)
-            .map_err(|e| Error::Write(e.to_string()))?;
+        Writer::<dyn std::io::Write + '_>::write_list_override_table(
+            &mut Writer::new(&mut overrides),
+            &self.overrides,
+        )
+        .map_err(|e| Error::Write(e.to_string()))?;
         for (end, word, mut group) in [
             (layout.list_end, br"{\*\listtable".as_slice(), defs),
             (

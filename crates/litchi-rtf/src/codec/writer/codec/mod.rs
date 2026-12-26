@@ -145,6 +145,7 @@ impl Default for Options {
 pub struct Writer<W: Write + ?Sized> {
     /// Writer options
     options: Options,
+    pub(crate) new_list_markers: bool,
     /// Font table
     font_table: FontTable<'static>,
     /// Color table
@@ -236,6 +237,7 @@ impl<W: Write> Writer<W> {
         Self {
             writer,
             options,
+            new_list_markers: false,
             font_table: FontTable::new(),
             color_table: ColorTable::new(),
             legacy_paragraph_numbering: Vec::new(),
