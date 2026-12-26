@@ -89,6 +89,7 @@ pub(super) fn add(
         },
     };
     let pos = Position::new(index);
+    let inserted = index..index + text.split('\r').count();
     let mut key = "text";
     let indent = ruler.margin.is_some() || ruler.indent.is_some();
     let operations = 1
@@ -118,11 +119,11 @@ pub(super) fn add(
             } else {
                 "marginLeft"
             };
-            edit.set_text_indentation(target, Some(pos), ruler.margin, ruler.indent)?;
+            edit.set_paragraph_ruler(target, inserted.clone(), ruler.margin, ruler.indent, None)?;
         }
         if let Some((_, stops)) = ruler.tabs {
             key = "tabs";
-            edit.set_paragraph_tabs(target, pos, &stops)?;
+            edit.set_paragraph_ruler(target, inserted, None, None, Some(&stops))?;
         }
         Ok(())
     })

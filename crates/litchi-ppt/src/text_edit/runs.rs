@@ -207,14 +207,35 @@ impl TextRuns {
         slide: &crate::Slide<'_>,
         index: Option<usize>,
     ) -> (Option<i16>, Option<i32>) {
+        let selected = index.map(|i| i..i.saturating_add(1));
+        self.indentation_for(presentation, slide, selected.as_ref())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn indentation_for(
+        &self,
+        presentation: &crate::Presentation,
+        slide: &crate::Slide<'_>,
+        selected: Option<&std::ops::Range<usize>>,
+    ) -> Option<(Option<i16>, Option<i32>)> {
+        let range = match selected {
+            Some(r) if r.is_empty() => return None,
+            Some(r) => {
+                let mut parts = paragraphs(&self.text);
+                let (_, first) = parts.nth(r.start)?;
+                if r.len() == 1 {
+                    first
+                } else {
+                    first.start..parts.nth(r.len() - 2)?.1.end
+                }
+            },
+            None => self.paragraph_range(None)?,
+        };
         let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
         if self.unknown_levels {
-            return (None, None);
+            return Some((None, None));
         }
         let styles = defaults.text(self.text_type);
-        let Some(range) = self.paragraph_range(index) else {
-            return (None, None);
-        };
         let mut at = range.start;
         let mut common = None;
         while at < range.end {
@@ -244,7 +265,7 @@ impl TextRuns {
             }
             at = para.map_or(range.end, |(end, _, _)| *end);
         }
-        common.unwrap_or_default()
+        Some(common.unwrap_or_default())
     }
 
     /// The body's text; paragraphs end at `\r`.

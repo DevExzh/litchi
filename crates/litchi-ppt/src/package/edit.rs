@@ -898,7 +898,13 @@ impl Edit {
         indent: Option<i16>,
     ) -> Result<()> {
         self.stage(1, |inner| {
-            inner.set_text_indentation(target, paragraph, margin, indent, None)
+            inner.set_text_indentation(
+                target,
+                paragraph.map(|p| p.get()..p.get().saturating_add(1)),
+                margin,
+                indent,
+                None,
+            )
         })
     }
 

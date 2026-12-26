@@ -254,8 +254,31 @@ impl Edit {
         paragraph: Position,
         tabs: &[crate::TextTabStop],
     ) -> Result<()> {
+        self.set_paragraph_ruler(
+            target,
+            paragraph.get()..paragraph.get().saturating_add(1),
+            None,
+            None,
+            Some(tabs),
+        )
+    }
+
+    /// Set the ruler of a zero-based, half-open paragraph range. Offsets
+    /// are in master units and the indent is relative to the left margin.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid bounds or settings shared with unselected paragraphs.
+    pub fn set_paragraph_ruler(
+        &mut self,
+        target: super::Target,
+        paragraphs: std::ops::Range<usize>,
+        margin: Option<i16>,
+        indent: Option<i16>,
+        tabs: Option<&[crate::TextTabStop]>,
+    ) -> Result<()> {
         self.stage(1, |inner| {
-            inner.set_text_indentation(target, Some(paragraph), None, None, Some(tabs))
+            inner.set_text_indentation(target, Some(paragraphs), margin, indent, tabs)
         })
     }
 }
