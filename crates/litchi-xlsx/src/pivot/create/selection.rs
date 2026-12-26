@@ -112,6 +112,18 @@ struct Label<'a> {
 impl<'a> Label<'a> {
     fn parse(source: &Source, view: &View, text: &'a str) -> Result<Self> {
         let invalid = || bad("labelFilter", "expected field:comparison:value");
+        if source.cache.cache_fields.iter().any(|f| {
+            f.name.contains(':')
+                && text
+                    .get(..f.name.len())
+                    .is_some_and(|part| part.eq_ignore_ascii_case(&f.name))
+                && text.as_bytes().get(f.name.len()) == Some(&b':')
+        }) {
+            return Err(unsupported(
+                "labelFilter",
+                "the row heading contains a colon",
+            ));
+        }
         let (name, rest) = text.split_once(':').ok_or_else(invalid)?;
         let (kind, value) = rest.split_once(':').ok_or_else(invalid)?;
         let op = LABELS

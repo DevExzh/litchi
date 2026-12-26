@@ -360,6 +360,18 @@ fn display(part: &str) -> Option<Display> {
     })
 }
 
+fn unavailable_mode(value: &str) -> bool {
+    let value = value.trim().replace('_', "");
+    [
+        "percentOfParent",
+        "rankAscending",
+        "rankDescending",
+        "percent",
+    ]
+    .iter()
+    .any(|s| s.eq_ignore_ascii_case(&value))
+}
+
 /// Split `Field:function:display` from the right, since a heading may hold
 /// colons. Anything unknown stays in the name, which then matches no heading.
 fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>, Option<Display>)> {
@@ -369,7 +381,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>, Option<Display>)> {
     let mut unavailable = false;
     if tuple
         .rsplit_once(':')
-        .is_some_and(|(_, last)| last.trim().eq_ignore_ascii_case("percent"))
+        .is_some_and(|(_, last)| unavailable_mode(last))
     {
         unavailable = true;
     }
@@ -380,7 +392,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>, Option<Display>)> {
             name = rest;
         } else if let Some((rest, mode)) = rest.rsplit_once(':') {
             // A caption follows both or is marked by `name=`.
-            unavailable = display(mode).is_some()
+            unavailable |= display(mode).is_some()
                 && function(last, "values").is_err()
                 && (rest.rsplit(':').next()).is_some_and(|f| function(f, "values").is_ok());
         }
@@ -391,7 +403,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>, Option<Display>)> {
     if unavailable {
         return Err(error(
             Code::UnsupportedProperty,
-            "custom pivot captions are unavailable",
+            "unsupported pivot calculation or custom caption",
         )
         .with_property_wire("values"));
     }
@@ -531,15 +543,7 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
                 (38, Some(Text(v))) => request.selection.label_filter = Some(v.to_owned()),
                 (39, Some(Text(v))) => {
                     mode = Some(display(v).ok_or_else(|| {
-                        if [
-                            "percentOfParent",
-                            "rankAscending",
-                            "rankDescending",
-                            "percent",
-                        ]
-                        .iter()
-                        .any(|s| s.eq_ignore_ascii_case(v))
-                        {
+                        if unavailable_mode(v) {
                             error(Code::UnsupportedProperty, "unsupported pivot display mode")
                         } else {
                             invalid("showDataAs", "unknown pivot display mode")
@@ -612,6 +616,31 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
     } else if seen[34] && !seen[21] {
         for (i, (_, subtotal)) in request.values.iter_mut().enumerate() {
             *subtotal = default(i);
+        }
+    }
+    if !add {
+        for (key, missing, reason) in [
+            (
+                "blankRows",
+                change.blank_rows == Some(true) && request.rows.is_empty(),
+                "blank rows need a row field",
+            ),
+            (
+                "repeatLabels",
+                change.repeat_labels == Some(true)
+                    && request.rows.is_empty()
+                    && request.cols.is_empty(),
+                "repeated labels need an axis field",
+            ),
+            (
+                "showDataAs",
+                mode.is_some() && request.values.is_empty(),
+                "display calculations need a value field",
+            ),
+        ] {
+            if missing {
+                return Err(error(Code::UnsupportedProperty, reason).with_property_wire(key));
+            }
         }
     }
     if let Some(mode) = mode
@@ -717,7 +746,9 @@ impl Xlsx {
         let mut keys = props.iter().map(|(key, _)| key.as_str());
         let first = keys.find(|key| self::index(key, false).is_some_and(rebuilds));
         let mut reports = Vec::new();
-        if (first.is_some() || spelled("repeatLabels", props).is_some())
+        if (first.is_some()
+            || spelled("repeatLabels", props).is_some()
+            || spelled("blankRows", props).is_some())
             && let Some(sheet) = base.workbook_ref().sheet(sheet).map_err(authored)?
         {
             reports = sheet.pivot_reports().map_err(authored)?;

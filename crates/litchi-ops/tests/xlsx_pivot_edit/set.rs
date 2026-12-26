@@ -655,3 +655,38 @@ fn preserve_both_filter_operands_across_a_rebuild() {
         Code::UnsupportedProperty
     );
 }
+
+#[test]
+fn valid_options_without_a_matching_axis_name_the_key() {
+    let file = set(&pivot(), r#""rows":"","cols":"""#);
+    for (key, v) in [
+        ("blankLine", "true"),
+        ("repeatLabels", "true"),
+        ("SHOWdataAS", " percent "),
+        ("showDataAs", "rank_ascending"),
+        ("showDataAs", "percent_of_parent"),
+    ] {
+        let e = refused(&file, &format!(r#""{key}":"{v}""#));
+        assert_eq!(
+            (e.code(), e.property_wire()),
+            (Code::UnsupportedProperty, Some(key))
+        );
+    }
+}
+
+#[test]
+fn caption_delimiters_in_field_names_are_unsupported() {
+    let file = run(
+        &sales(),
+        r#"[{"command":"set","path":"/Sheet1/A1","props":{"value":"Sales:Region"}}]"#,
+    );
+    let file = run(
+        &file,
+        &format!("[{}]", PIVOT.replace("Region", "Sales:Region")),
+    );
+    let e = refused(&file, r#""LABELFilter":"Sales:Region:equals:East""#);
+    assert_eq!(
+        (e.code(), e.property_wire()),
+        (Code::UnsupportedProperty, Some("LABELFilter"))
+    );
+}
