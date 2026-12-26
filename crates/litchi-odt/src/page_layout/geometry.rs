@@ -68,6 +68,7 @@ struct Layout {
 #[derive(Default)]
 pub(crate) struct Index {
     root: Range<usize>,
+    defaults: crate::metadata::defaults::Index,
     automatic: Option<usize>,
     masters: Option<usize>,
     container: usize,
@@ -78,6 +79,14 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    pub(crate) fn defaults<'a>(
+        &self,
+        xml: Option<&'a str>,
+    ) -> Option<crate::metadata::Defaults<'a>> {
+        let xml = xml.unwrap_or_default();
+        self.defaults.resolve(xml, xml.get(self.root.clone())?)
+    }
+
     /// Only follow direct children along the automatic-styles / page-layout /
     /// page-layout-properties / columns path. Most style descendants can be skipped.
     #[inline]
@@ -87,6 +96,14 @@ impl Index {
         tag: &quick_xml::events::BytesStart<'_>,
         xml: &str,
     ) {
+        if (1..=3).contains(&depth) {
+            self.defaults.record(
+                depth,
+                tag.local_name().as_ref(),
+                tag.as_ptr() as usize - xml.as_ptr() as usize - 1,
+                xml,
+            );
+        }
         if depth > self.container + 1 && !(depth == 2 && self.in_masters) {
             return;
         }

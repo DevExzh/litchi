@@ -364,6 +364,14 @@ impl SourceBackedDocument {
         Ok(value)
     }
 
+    /// Paragraph family defaults, or none if the declarations are ambiguous.
+    ///
+    /// # Errors
+    /// Returns an error if the underlying source changed.
+    pub fn document_defaults(&self) -> Result<Option<crate::metadata::Defaults<'_>>> {
+        Ok(self.pages.defaults(self.styles_xml()?))
+    }
+
     /// Geometry shared by the first master page and any masters referencing its layout.
     ///
     /// # Errors

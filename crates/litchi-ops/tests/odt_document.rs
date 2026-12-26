@@ -1,6 +1,8 @@
 //! ODT document properties and their single-XML equivalents.
 
 #![cfg(feature = "odt")]
+#[path = "odt_document/defaults.rs"]
+mod defaults;
 
 use litchi_core::FileFormat;
 use litchi_ops::batch::{self, Options, Unsupported};

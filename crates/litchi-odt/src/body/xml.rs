@@ -148,6 +148,24 @@ impl Prefixes {
         Some(names)
     }
 
+    /// Extend the root bindings with those of a common style. A shadowed
+    /// prefix or two spellings of an attribute need a scoped rewrite.
+    pub(crate) fn style_bindings(&mut self, tag: &str) -> Option<()> {
+        for (name, raw) in attributes(tag) {
+            let Some(prefix) = name.strip_prefix("xmlns:") else {continue};
+            let uri = unescape(raw);
+            for ns in [Ns::Style, Ns::Fo] {
+                if uri == ns.uri() {
+                    if self.is_bound(ns) && self.prefix(ns) != prefix {return None;}
+                    self.bound[ns.slot()] = Some(prefix.into());
+                } else if prefix == self.prefix(ns) {
+                    return None;
+                }
+            }
+        }
+        Some(())
+    }
+
     pub(super) fn styles(xml: &str) -> Self {
         let mut p = Self::of_root(xml);
         p.tags = litchi_odf_common::drawing::style::StyleTags::read(

@@ -46,6 +46,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
+pub(super) mod defaults;
 pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;

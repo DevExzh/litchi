@@ -316,6 +316,11 @@ impl<'a> Props<'a> {
                 use super::document::INDICES;
                 if let Some(&field) = INDICES.get(index) {
                     metadata_value(metadata, field)
+                } else if index >= super::document::DEFAULT_START {
+                    odt.default_values()
+                        .ok()??
+                        .get(index - super::document::DEFAULT_START)?
+                        .clone()
                 } else {
                     odt.page().ok()??.values.get(index - INDICES.len())?.clone()
                 }

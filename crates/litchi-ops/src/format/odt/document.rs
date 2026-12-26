@@ -152,15 +152,22 @@ impl super::Odt {
 /// Indices into the metadata projection in document property order.
 pub(super) const INDICES: [usize; 9] = [0, 1, 2, 3, 4, 6, 7, 8, 10];
 
+pub(super) use super::write::defaults::PROPS as DEFAULT_PROPS;
+pub(super) const DEFAULT_START: usize = INDICES.len() + PAGE_PROPS.len();
+
 pub(super) static PROPS: &[PropSpec] = &{
-    let mut props = [METADATA_PROPS[0]; INDICES.len() + PAGE_PROPS.len()];
+    let mut props = [METADATA_PROPS[0]; DEFAULT_START + DEFAULT_PROPS.len()];
     let mut i = 0;
     while i < INDICES.len() {
         props[i] = METADATA_PROPS[INDICES[i]];
         i += 1;
     }
-    while i < props.len() {
+    while i < DEFAULT_START {
         props[i] = PAGE_PROPS[i - INDICES.len()];
+        i += 1;
+    }
+    while i < props.len() {
+        props[i] = DEFAULT_PROPS[i - DEFAULT_START];
         i += 1;
     }
     props
@@ -170,8 +177,12 @@ impl Node<'_> {
     /// Whether there is a page assignment to replay and whether the
     /// document uses additional layouts or unrepresentable values.
     pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {
-        Ok(self.odt.page()?.map_or((false, false), |page| {
-            (page.values.iter().any(Option::is_some), page.omitted)
+        let defaults = self.odt.default_values()?.is_some();
+        Ok(self.odt.page()?.map_or((defaults, false), |page| {
+            (
+                defaults || page.values.iter().any(Option::is_some),
+                page.omitted,
+            )
         }))
     }
 

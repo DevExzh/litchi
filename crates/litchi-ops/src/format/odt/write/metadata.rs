@@ -32,21 +32,32 @@ pub(super) fn set(
     }
     bound(LimitKind::Operations, props.len(), limits.max_operations())?;
     let mut page = super::page::Page::default();
-    let prepared;
-    let source = if kind == Kind::Document
-        && props.iter().any(|(k, _)| {
-            document::PAGE_PROPS
-                .iter()
-                .any(|p| p.name.eq_ignore_ascii_case(k.as_str()))
-        })
-        && let Some(flat) = file.flat()
+    let mut defaults = super::defaults::Assignments::default();
+    let has = |table: &[crate::node::spec::PropSpec]| {
+        kind == Kind::Document
+            && props.iter().any(|(k, _)| {
+                table
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(k.as_str()))
+            })
+    };
+    let mut prepared = None;
+    if has(&document::DEFAULT_PROPS) {
+        if let Some(flat) = file.flat() {
+            if let Some(expanded) = flat.with_style_container().map_err(super::core_error)? {
+                prepared = Some(Odt::from_flat_document(expanded, file.origin().cloned())?);
+            }
+        } else if let Some(expanded) = file.package()?.with_style_container().map_err(odf_error)? {
+            prepared = Some(file.adopt(expanded)?);
+        }
+    }
+    if has(&document::PAGE_PROPS)
+        && let Some(flat) = prepared.as_ref().unwrap_or(file).flat()
         && let Some(expanded) = flat.with_page_containers().map_err(super::core_error)?
     {
-        prepared = Odt::from_flat_document(expanded, file.origin().cloned())?;
-        &prepared
-    } else {
-        file
-    };
+        prepared = Some(Odt::from_flat_document(expanded, file.origin().cloned())?);
+    }
+    let source = prepared.as_ref().unwrap_or(file);
     let mut edit = if source.is_flat() {
         Edit::for_flat_projection(source.package()?)
     } else {
@@ -56,7 +67,7 @@ pub(super) fn set(
     let mut bytes = 0usize;
     for (key, value) in props.iter() {
         let name = key.as_str();
-        if kind == Kind::Document && page.accept(name, value)? {
+        if kind == Kind::Document && (page.accept(name, value)? || defaults.accept(name, value)?) {
             continue;
         }
         let index = spec::METADATA_PROPS
@@ -64,7 +75,12 @@ pub(super) fn set(
             .position(|s| s.name.eq_ignore_ascii_case(name))
             .filter(|i| kind == Kind::Metadata || document::INDICES.contains(i));
         let Some(i) = index.filter(|&i| i < values.len()) else {
-            let error = if index.is_some() && kind == Kind::Metadata {
+            let error = if name.eq_ignore_ascii_case("docDefaults.font.hAnsi") {
+                refusal(
+                    Code::UnsupportedProperty,
+                    "ODT uses one Western font for ASCII and high ANSI text",
+                )
+            } else if index.is_some() && kind == Kind::Metadata {
                 refusal(
                     Code::UnsupportedCapability,
                     "the ODT metadata property is read-only",
@@ -115,6 +131,7 @@ pub(super) fn set(
         if values.iter().any(Option::is_some) {
             stage_document(file, &mut edit, values)?;
         }
+        defaults.stage(source, &mut edit)?;
         page.stage(source, &mut edit)?;
     }
     let native = edit.commit().map_err(odf_error)?;

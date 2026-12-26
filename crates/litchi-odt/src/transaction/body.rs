@@ -36,6 +36,19 @@ impl Edit {
         self.stage_body(|edits, body| edits.frame(body, target, update, &source))
     }
 
+    pub(crate) fn set_defaults(
+        &mut self,
+        update: &crate::metadata::DefaultsUpdate,
+    ) -> FamilyResult<&mut Self> {
+        let doc = self.source.document()?;
+        self.stage_body(|edits, body| {
+            let held = doc
+                .document_defaults()
+                .ok_or_else(|| litchi_core::Error::Unsupported("ambiguous ODT defaults".into()))?;
+            edits.set_defaults(body, held, update)
+        })
+    }
+
     pub(crate) fn set_page_properties(
         &mut self,
         changes: &[(crate::page_layout::Property, String)],

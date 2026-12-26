@@ -202,6 +202,99 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "docDefaults.font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.complexScript": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.fontSize": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.rtl": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.alignment": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end",
+            "distribute",
+            "mediumKashida",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute",
+            "numTab"
+          ],
+          "valueAliases": {
+            "both": "justify"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceBefore": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceAfter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.lineSpacing": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },

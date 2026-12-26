@@ -13,6 +13,7 @@
 
 mod cell;
 mod comment;
+mod defaults;
 pub(super) mod drawing;
 pub(super) mod edges;
 mod layout;
