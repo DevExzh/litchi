@@ -478,7 +478,9 @@ pub(in crate::format::doc) fn spelling<'p>(
 ) -> &'p str {
     props
         .iter()
-        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(canonical))
+        .find(|(k, _)| {
+            super::super::metadata::setting_name(k.as_str()).eq_ignore_ascii_case(canonical)
+        })
         .map_or(canonical, |(k, _)| k.as_str())
 }
 

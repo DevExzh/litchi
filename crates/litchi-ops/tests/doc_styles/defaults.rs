@@ -412,3 +412,22 @@ fn sequence_overflow_refuses_the_whole_recalculation() {
         );
     }
 }
+
+#[test]
+fn a_missing_revision_flag_preserves_the_alias_in_warning_mode() {
+    let mut bytes = create(FileFormat::Doc).unwrap().to_bytes().unwrap();
+    let fib = bytes.windows(2).position(|w| w == [0xec, 0xa5]).unwrap();
+    let at = fib + 158 + 31 * 8;
+    bytes[at..at + 4].copy_from_slice(&4u32.to_le_bytes());
+    let file = open_bytes(bytes).unwrap();
+    for name in ["TrackChanges", "TRACKRevisions"] {
+        let change = file
+            .apply_with(
+                set("/", &[(name, "true"), ("title", "Kept")]),
+                &Options::new().unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        check(change.file(), "/", "title", "Kept");
+        assert_eq!(change.value().warnings[0].property_wire(), Some(name));
+    }
+}
