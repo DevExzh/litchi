@@ -429,3 +429,21 @@ fn structural_edits_invalidate_only_affected_list_counters() {
         );
     }
 }
+
+#[test]
+fn dangling_story_reference_is_not_used_as_a_new_definition_id() {
+    let base =
+        open_bytes(br"{\rtf1\ansi\sectd{\header\pard\ls2\ilvl0 H\par}\pard Body\par}".as_slice())
+            .unwrap();
+    let after = edit(
+        &base,
+        r#"[
+      {"command":"add","parent":"/body","type":"p","props":{"text":"Explicit","listStyle":"ordered","numId":1}},
+      {"command":"add","parent":"/body","type":"p","props":{"text":"Auto","listStyle":"bullet"}}
+    ]"#,
+    );
+    let doc = litchi_rtf::Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+    assert!(doc.lists().iter().all(|l| l.id != 2));
+    assert!(doc.list_overrides().iter().all(|l| l.index != 2));
+    assert_eq!(prop(&after, 3, "numId").as_deref(), Some("3"));
+}

@@ -11,6 +11,7 @@ pub(super) struct Lists {
     definitions: ListTable<'static>,
     overrides: ListOverrideTable,
     next: i32,
+    unresolved: std::collections::HashSet<i32>,
 }
 
 impl RunTables {
@@ -43,15 +44,31 @@ impl RunTables {
                 .max()
                 .unwrap_or(0)
                 .max(0);
+            // Word can fall back to a definition when an override is
+            // missing. Keep those numbers free in both tables.
+            let mut unresolved = self
+                .layout
+                .as_ref()
+                .map(|l| l.list_refs.clone())
+                .unwrap_or_default();
+            for entry in self.source.list_overrides() {
+                unresolved.remove(&entry.index);
+            }
             Box::new(Lists {
                 next,
+                unresolved,
                 ..Default::default()
             })
         });
-        lists.next = lists
-            .next
-            .checked_add(1)
-            .ok_or(Error::unsupported_source("no free RTF list id"))?;
+        loop {
+            lists.next = lists
+                .next
+                .checked_add(1)
+                .ok_or(Error::unsupported_source("no free RTF list id"))?;
+            if !lists.unresolved.contains(&lists.next) {
+                break;
+            }
+        }
         let mut list = List::new(lists.next);
         list.simple = false;
         list.hybrid = true;
