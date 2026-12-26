@@ -528,10 +528,82 @@ fn a_secondary_category_axis_has_no_label_settings() {
         let error = file.set(path, setting(key, value)).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         assert!(error.to_string().contains("shows no labels"), "{error}");
+        let typed = Key::wire(key.to_uppercase());
+        let props = Props::new().with(typed.clone(), value);
+        let error = file.set(path, props).unwrap_err();
+        assert_eq!(error.property(), Some(typed));
         // The axes of the primary group and the secondary value axis have them.
         for other in [2, 4] {
             let path = format!("/sheet[18]/chart[1]/axis[{other}]");
             file.set(path.as_str(), setting(key, value)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_series_axis_takes_label_settings() {
+    for sheet in [5, 11, 12, 13] {
+        let path = format!("/sheet[{sheet}]/chart[1]/axis[3]");
+        for (key, value) in [("labelRotation", "-45"), ("format", "0.00")] {
+            let file = families().set(path.as_str(), setting(key, value)).unwrap();
+            let file = open_bytes(file.to_bytes().unwrap()).unwrap();
+            assert_eq!(property(&file, &path, key).as_deref(), Some(value));
+        }
+    }
+}
+
+#[test]
+fn a_secondary_category_axis_with_a_text_format_takes_label_settings() {
+    // Turn the label interval of the axis into a text stream of equal size.
+    const TICK: [u8; 9] = [0x1e, 0x10, 0x1e, 0, 2, 0, 3, 1, 0];
+    let mut bytes = families().to_bytes().unwrap();
+    let at = bytes.windows(9).position(|b| b == TICK).unwrap();
+    let interval = [0x9e, 8, 40, 0, 0x9e, 8];
+    let next = bytes[at..].windows(6).position(|b| b == interval).unwrap();
+    let record = &mut bytes[at + next..][..44];
+    record[0] = 0xa5;
+    record[4] = 0xa5;
+    record[8..].fill(0);
+    record[20] = 20;
+    record[24..].copy_from_slice(b"<a:bodyPr rot=\"00\"/>");
+    let file = open_bytes(bytes).unwrap();
+    let path = "/sheet[18]/chart[1]/axis[3]";
+    for (key, value) in [("labelRotation", "-45"), ("format", "0.00")] {
+        let file = file.set(path, setting(key, value)).unwrap();
+        let bytes = file.to_bytes().unwrap();
+        let file = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(property(&file, path, key).as_deref(), Some(value));
+        let same = file.set(path, setting(key, value)).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn equal_fills_change_nothing() {
+    for (name, paths) in [
+        ("WithChart", &["/sheet[2]/chart[1]"][..]),
+        (
+            "WithTwoCharts",
+            &["/sheet[2]/chart[1]", "/sheet[3]/chart[1]"],
+        ),
+        (
+            "WithThreeCharts",
+            &[
+                "/sheet[2]/chart[1]",
+                "/sheet[2]/chart[2]",
+                "/sheet[3]/chart[1]",
+            ],
+        ),
+    ] {
+        let file = classic(&format!("ole/xls/{name}.xls"));
+        let before = file.to_bytes().unwrap();
+        for path in paths {
+            for key in ["chartFill", "plotFill"] {
+                let value = property(&file, path, key).unwrap();
+                let props = Props::new().with(Key::wire(key), value);
+                let same = file.set(*path, props).unwrap();
+                assert!(same.to_bytes().unwrap() == before, "{name} {path} {key}");
+            }
         }
     }
 }

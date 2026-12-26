@@ -296,13 +296,16 @@ pub(super) fn apply(
     let axes = Axes::new(&chart, selected);
     let single = || selected.or(axes.value).ok_or_else(missing);
     let for_labels = matches!(key, ChartKey::Axis(AxisKey::Rotation | AxisKey::Format));
-    let secondary = |i: &usize| {
-        Some(*i) != axes.category && details.axes.get(*i).is_some_and(|a| a.between.is_some())
+    // A second axis of this kind with categories is a secondary category axis.
+    let bare = |i: usize| {
+        Some(i) != axes.category
+            && chart.axes.get(i).map(|a| a.kind) == Some(AxisKind::CategoryOrHorizontal)
+            && (details.axes.get(i)).is_some_and(|a| a.between.is_some() && !a.text_format)
     };
-    if for_labels && selected.as_ref().is_some_and(secondary) {
+    if for_labels && selected.is_some_and(bare) {
         return Err(fail(
             Code::UnsupportedProperty,
-            "Excel shows no labels on the secondary category axis of an XLS chart",
+            "Excel shows no labels on this secondary category axis; format them in Excel first",
         ));
     }
     let token = |tokens: &Tokens| tokens.index(source).ok_or_else(invalid);

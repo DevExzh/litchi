@@ -235,8 +235,8 @@ On existing XLS embedded charts and chart sheets, use `axisMin`, `axisMax`,
 value axis, use `majorGridlines` and `minorGridlines`.
 
 XLS axes also take `visible`, `format`, `labelRotation` and `logBase=10` on
-their own path. A secondary category axis has no labels to format or turn. On
-the chart, use `axisVisible`, `catAxisVisible`,
+their own path. A secondary category axis takes `format` and `labelRotation`
+only if its labels already have a text format. On the chart, use `axisVisible`, `catAxisVisible`,
 `valAxisVisible`, `axisNumFmt`, `labelRotation`, `logBase`, `crosses` or
 `crossesAt`, `crossBetween`, `majorTickMark`, `minorTickMark`,
 `tickLabelPos`, `labelOffset` and `tickLabelSkip`. `axisLine`,

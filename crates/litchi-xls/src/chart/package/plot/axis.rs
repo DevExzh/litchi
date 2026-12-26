@@ -91,6 +91,8 @@ pub struct AxisSettings {
     pub log_base: Option<f64>,
     /// Workbook number format, unless the labels follow the source cells.
     pub number_format: Option<u16>,
+    /// Whether the file has a text format for the labels of this axis.
+    pub text_format: bool,
 }
 
 #[cold]
@@ -341,6 +343,7 @@ impl<'a> Axis<'a> {
             bounds,
             log_base,
             number_format: format.and_then(|v| u16_at(v, 0).ok()),
+            text_format: self.find(TEXT_STREAM).is_some(),
         }
     }
 }
