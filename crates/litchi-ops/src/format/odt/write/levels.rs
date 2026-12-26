@@ -210,7 +210,8 @@ pub(super) fn parse(
                 {
                     continue;
                 }
-                if level.is_some_and(|l| !l.can_format_label()) {
+                if !file.body()?.has_label_styles() || level.is_some_and(|l| !l.can_format_label())
+                {
                     return Err(unsupported(raw));
                 }
                 update.character.merge(&field);

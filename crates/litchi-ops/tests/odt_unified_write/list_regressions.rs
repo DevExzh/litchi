@@ -156,3 +156,27 @@ fn staged_labels_have_the_same_paths_as_sequential_edits() {
         f.set(path, Props::from_wire([("bold", "true")])).unwrap();
     }
 }
+
+#[test]
+fn missing_styles_warns_on_the_label_key_and_keeps_the_indent() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = modify(&blank(), |name, s| (name != "styles.xml").then_some(s));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for p in [
+            [("LeVel0.BoLD", "true"), ("indent", "987")],
+            [("indent", "987"), ("LeVel0.BoLD", "true")],
+        ] {
+            let item = add("abstractNum", &p);
+            let err = file.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("LeVel0.BoLD"));
+            let edit = file
+                .batch_with(
+                    [item],
+                    &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                )
+                .unwrap();
+            assert_eq!(prop(edit.file(), FIRST, "indent").as_deref(), Some("987"));
+        }
+    }
+}

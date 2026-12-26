@@ -2,6 +2,15 @@
 
 use super::{ListLevel, Ns, Prefixes, StylePart};
 
+impl crate::body::Body<'_> {
+    /// Whether a new common label style can be inserted.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_label_styles(self) -> bool {
+        self.tree.common_insert.is_some()
+    }
+}
+
 impl<'a> ListLevel<'a> {
     pub(in crate::body) fn tags(self) -> (&'a str, &'a Prefixes, StylePart, [&'a str; 5]) {
         let (xml, p) = self.style.source();
@@ -87,7 +96,7 @@ impl<'a> ListLevel<'a> {
     #[doc(hidden)]
     #[must_use]
     pub fn can_format_label(self) -> bool {
-        self.style.view.body.tree.common_insert.is_some()
+        self.style.view.body.has_label_styles()
             && self
                 .character_style()
                 .is_none_or(|s| s.part() == StylePart::Common)
