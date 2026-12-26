@@ -3,23 +3,7 @@ use crate::error::{Error, Result};
 
 impl Builder {
     pub(crate) fn hash_password(password: &str) -> u16 {
-        let bytes = password.as_bytes();
-        if bytes.is_empty() {
-            return 0;
-        }
-
-        let mut hash: u16 = 0;
-        for &b in bytes.iter().rev() {
-            let high_bit = (hash >> 14) & 0x0001;
-            hash = ((hash << 1) & 0x7FFF) | high_bit;
-            hash ^= u16::from(b);
-        }
-
-        let high_bit = (hash >> 14) & 0x0001;
-        hash = ((hash << 1) & 0x7FFF) | high_bit;
-        hash ^= crate::utils::truncate_usize_to_u16(bytes.len());
-        hash ^= 0xCE4B;
-        hash
+        litchi_sheet::protection::verifier(password)
     }
 
     pub fn protect_workbook(

@@ -211,11 +211,7 @@ impl Xlsb {
             .add_chart(sheet, &chart.anchor, &chart.name, &chart.xml)
             .map_err(authored)?;
         Ok((
-            self.publish(
-                edit.commit().map_err(native)?,
-                1,
-                limits.max_snapshot_bytes(),
-            )?,
+            self.publish(edit, 1, limits.max_snapshot_bytes())?,
             Path::from_steps([sheet_step(sheet), chart_step(index)]),
         ))
     }
@@ -301,12 +297,7 @@ impl Xlsb {
             (err, Some(format)) => native(err).with_property_wire(format.1),
             (err, None) => native(err),
         })?;
-        self.publish(
-            edit.commit().map_err(native)?,
-            1,
-            limits.max_snapshot_bytes(),
-        )
-        .map(Some)
+        self.publish(edit, 1, limits.max_snapshot_bytes()).map(Some)
     }
 
     fn publish_chart(
@@ -333,11 +324,7 @@ impl Xlsb {
             edit.replace_chart(sheet, index, edited.xml, formatting)
                 .map_err(native)?;
         }
-        self.publish(
-            edit.commit().map_err(native)?,
-            1,
-            limits.max_snapshot_bytes(),
-        )
+        self.publish(edit, 1, limits.max_snapshot_bytes())
     }
 
     /// Remove a chart selected by its path; `None` for other targets.
@@ -356,11 +343,6 @@ impl Xlsb {
         let mut edit = edit_drawings(&editor, limits)?;
         edit.remove_chart(node.sheet_position(), item.chart as usize)
             .map_err(native)?;
-        self.publish(
-            edit.commit().map_err(native)?,
-            1,
-            limits.max_snapshot_bytes(),
-        )
-        .map(Some)
+        self.publish(edit, 1, limits.max_snapshot_bytes()).map(Some)
     }
 }

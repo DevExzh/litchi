@@ -16,6 +16,7 @@ pub use dimensions::{Layout, Resize};
 mod page;
 pub(crate) mod print;
 pub(crate) mod titles;
+mod workbook;
 pub use print::{HeaderFooter, HeaderFooterSettings, PrintContent};
 
 family!("worksheet settings");
@@ -92,7 +93,14 @@ impl Edit {
             || change.tab_color.is_some()
             || change.protect.is_some()
         {
-            let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change, None, [None; 2])?;
+            let replacement = edit_sheet(
+                self.staged.blob(&uri)?,
+                limits,
+                change,
+                None,
+                [None; 2],
+                None,
+            )?;
             self.staged.replace_worksheet(&uri, replacement)?;
         }
         if let Some(filter) = change.auto_filter {
@@ -117,6 +125,7 @@ impl Edit {
             &Change::default(),
             Some(direction),
             [None; 2],
+            None,
         )?;
         self.staged.replace_worksheet(&uri, replacement)?;
         Ok(())
@@ -141,6 +150,7 @@ impl Edit {
             &Change::default(),
             None,
             [gridlines, headings],
+            None,
         )?;
         self.staged.replace_worksheet(&uri, replacement)?;
         Ok(())
@@ -385,7 +395,7 @@ impl Edit {
         let mut calc_at = None;
         let mut records = Records::new(data, limits);
         // Optional records follow the workbook grammar in [MS-XLSB] 2.1.7.61.
-        while let Some(record) = records.next() {
+        while let Some(record) = records.step() {
             let record = record?;
             let end = records.offset();
             let start = end - record.len();
@@ -487,6 +497,7 @@ fn edit_sheet(
     change: &Change,
     direction: Option<Direction>,
     [gridlines, headings]: [Option<bool>; 2],
+    password: Option<u16>,
 ) -> Result<Vec<u8>> {
     use crate::package::sheet_view::{parse_view, write_pane_payload, write_view_payload};
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
@@ -498,6 +509,11 @@ fn edit_sheet(
     let mut primary = false;
     let mut pane_span = None;
     let mut has_protection = false;
+    let protect = change.protect.or_else(|| {
+        password
+            .is_some_and(|verifier| verifier != 0)
+            .then_some(true)
+    });
     while let Some(record) = records.next() {
         let record = record?;
         let span = record.offset()..records.offset();
@@ -560,6 +576,27 @@ fn edit_sheet(
             },
             kind::END_WS_VIEW => primary = false,
             kind::PANE if primary => pane_span = Some(span),
+            // The verifier takes the place of the stronger hash, and the
+            // record after it holds the same permissions.
+            kind::SHEET_PROTECTION_ISO if password.is_some() => edits.push((span, Vec::new())),
+            kind::SHEET_PROTECTION if protect != Some(false) && password.is_some() => {
+                has_protection = true;
+                let mut payload = bytes.to_vec();
+                if let (Some(verifier), Some([low, high, flag @ ..])) =
+                    (password, payload.get_mut(..6))
+                {
+                    [*low, *high] = verifier.to_le_bytes();
+                    if protect == Some(true) {
+                        flag.copy_from_slice(&1u32.to_le_bytes());
+                    }
+                }
+                if payload != bytes {
+                    edits.push((
+                        span,
+                        record_with_limits(kind::SHEET_PROTECTION, &payload, limits)?,
+                    ));
+                }
+            },
             kind::SHEET_PROTECTION | kind::SHEET_PROTECTION_ISO => {
                 has_protection = true;
                 if let Some(on) = change.protect {
@@ -645,11 +682,14 @@ fn edit_sheet(
         out.extend(record_with_limits(kind::END_WS_VIEWS, &[], limits)?);
         edits.push((at..at, out));
     }
-    if !has_protection && change.protect == Some(true) {
+    if !has_protection && protect == Some(true) {
         let layout = SheetLayout::scan_with_limits(data, limits)?;
         let at = layout.insertion(Rank::SheetProtection);
         let mut sheet = crate::builder::Worksheet::new("");
-        sheet.set_sheet_protection(Some(Default::default()));
+        sheet.set_sheet_protection(Some(crate::builder::SheetProtection {
+            password_hash: password,
+            ..Default::default()
+        }));
         let mut bytes = Vec::new();
         sheet.write_sheet_protection(&mut Encoder::new(&mut bytes, limits))?;
         edits.push((at..at, bytes));

@@ -64,6 +64,7 @@ pub struct Workbook {
     pub(super) style_details: crate::styles::StyleDetails,
     pub(super) calc: Props,
     pub(super) is_1904: bool,
+    pub(super) flags: super::Flags,
     pub(super) pivot_cache_definitions: Vec<(u32, crate::package::pivot::PivotCacheDefinition)>,
     pub(super) structured_tables: Vec<(usize, crate::package::table::Table)>,
     pub(super) chart_sheets: Vec<(usize, crate::package::chartsheet::ChartSheet)>,
@@ -578,6 +579,12 @@ impl Workbook {
     /// Resolve a parsed cell's style reference to its cell XF.
     pub fn style_for_cell(&self, cell: &Cell) -> Option<&CellFormat> {
         self.styles.get_cell_format(cell.style_id() as usize)
+    }
+
+    /// Privacy, display and protection flags of the workbook.
+    #[must_use]
+    pub fn flags(&self) -> super::Flags {
+        self.flags
     }
 
     /// Validated workbook formula calculation policy.

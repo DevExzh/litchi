@@ -2,6 +2,7 @@
 
 use super::{
     Node,
+    features::Data,
     node::{CellState, Item},
 };
 use crate::error::Result;
@@ -56,5 +57,57 @@ impl Node<'_> {
         }
         dropped.push(key);
         Ok(true)
+    }
+
+    /// The merged ranges of this sheet as `merge` values, each small enough
+    /// for one command.
+    pub(crate) fn dump_merges(&self) -> Result<Vec<String>> {
+        let Item::Sheet(sheet) = self.item() else {
+            return Ok(Vec::new());
+        };
+        if !sheet.handle.is_grid() {
+            return Ok(Vec::new());
+        }
+        let ranges = super::features::merges(&sheet.handle)?;
+        let limit = crate::transaction::SemanticLimits::default().max_expanded_targets();
+        Ok(ranges
+            .chunks(limit)
+            .map(|ranges| {
+                let mut list = String::new();
+                for range in ranges {
+                    if !list.is_empty() {
+                        list.push(',');
+                    }
+                    list.push_str(super::features::merge_label(range).as_str());
+                }
+                list
+            })
+            .collect())
+    }
+
+    /// The `runs` value that writes the formatted text of this cell again.
+    pub(crate) fn dump_runs(&self) -> Result<Option<String>> {
+        if super::runs::count(self)? == 0 {
+            return Ok(None);
+        }
+        let mut runs = Vec::new();
+        for feature in super::runs::list(self)? {
+            let Data::Run(run) = &feature.data else {
+                continue;
+            };
+            let mut object = serde_json::Map::new();
+            for (index, prop) in super::runs::PROPS.iter().enumerate() {
+                let Some(value) = run.value(index) else {
+                    continue;
+                };
+                let Ok(value) = value.serialize_typed(Some(prop.ty), serde_json::value::Serializer)
+                else {
+                    return Ok(None);
+                };
+                object.insert(prop.name.to_owned(), value);
+            }
+            runs.push(serde_json::Value::Object(object));
+        }
+        Ok((!runs.is_empty()).then(|| serde_json::Value::Array(runs).to_string()))
     }
 }

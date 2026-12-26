@@ -58,6 +58,7 @@ pub(in crate::workbook) struct ParsedWorkbookInfo {
     pub(in crate::workbook) defined_names: Vec<String>,
     pub(in crate::workbook) name_bindings: litchi_sheet::names::NameTable,
     pub(in crate::workbook) is_1904: bool,
+    pub(in crate::workbook) flags: super::super::Flags,
     pub(in crate::workbook) calc: Option<Props>,
 }
 
@@ -203,7 +204,9 @@ impl Workbook {
                         info.first_catalog_position = Some(first);
                     }
                 },
+                kind::BOOK_PROTECTION => info.flags.read(record.kind(), record.payload()),
                 kind::WORKBOOK_PROP => {
+                    info.flags.read(record.kind(), record.payload());
                     if let Ok(prop) = crate::package::records::WorkbookPropRecord::parse(
                         record.payload(),
                         raw_limits,

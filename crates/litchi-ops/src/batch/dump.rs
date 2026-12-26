@@ -2063,6 +2063,15 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             bands.collect(out, node, sheets);
         }
         sheet(out, &child, sheets, separate)?;
+        #[cfg(feature = "xlsb")]
+        if let Node::Xlsb(node) = &child {
+            for list in node.dump_merges()? {
+                out.set(
+                    &format!("/sheet[{sheets}]"),
+                    Props::new().with(crate::Key::wire("merge"), list),
+                );
+            }
+        }
         #[cfg(feature = "xlsx")]
         {
             bars.collect(&child, sheets);
@@ -2127,9 +2136,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     bands.finish(out, sheets);
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
-        xlsb_settings(out, root, workbook_start)?;
+        let locks = xlsb_settings(out, root, workbook_start)?;
         std::mem::take(&mut out.xlsb_styles).emit(out);
         std::mem::take(&mut out.xlsb_charts).emit(out);
+        out.set("/", locks);
     }
     #[cfg(feature = "xls")]
     if let File::Xls(book) = file {
@@ -2220,15 +2230,26 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
 }
 
 #[cfg(feature = "xlsb")]
-fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
+fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<Props<'static>> {
     use litchi_xlsb::calc::{Opts, Props as Calculation};
     let defaults = Calculation::default();
     let mut settings = Props::new();
+    // A locked structure takes no more sheets, so the locks come last.
+    let mut locks = Props::new();
     for prop in root.view().format()? {
         let key = prop.key();
         let Some((_, entry)) = crate::format::xlsb::WORKBOOK_TABLE.lookup(key) else {
             continue;
         };
+        if key.starts_with("theme.") {
+            // A new workbook has the default theme.
+            let slot = crate::format::workbook::settings::THEME_PROPS
+                .iter()
+                .position(|spec| spec.name == key);
+            if slot.and_then(|slot| xlsb::THEME.get(slot)) == Some(&prop.to_string().as_str()) {
+                continue;
+            }
+        }
         let value = match (key, prop.value()) {
             ("calc.mode", Value::Token("auto")) => continue,
             ("calc.iterate", Value::Bool(v)) if *v == defaults.has(Opts::ITERATE) => continue,
@@ -2256,7 +2277,11 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
             );
             continue;
         }
-        settings.push(crate::Key::wire(key), value);
+        match key {
+            "workbook.lockStructure" | "workbook.lockWindows" => &mut locks,
+            _ => &mut settings,
+        }
+        .push(crate::Key::wire(key), value);
     }
     if !settings.is_empty() {
         if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations() {
@@ -2272,7 +2297,7 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
             out.items.insert(start, item);
         }
     }
-    Ok(())
+    Ok(locks)
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
@@ -2444,7 +2469,18 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         return Ok((kind, formula, props));
     }
     let (kind, formula) = cell_content(cell)?;
-    let props = out.props(cell, ElementKind::Cell, Command::Set, EXCLUDE)?;
+    // The list of the sheet follows its cells, because a merge and content
+    // of a cell it covers cannot be one assignment.
+    #[cfg(feature = "xlsb")]
+    const EXCLUDE_XLSB: &[&str] = &[
+        "value", "formula", "type", "clear", "display", "link", "tooltip", "merge",
+    ];
+    let exclude = match cell {
+        #[cfg(feature = "xlsb")]
+        Node::Xlsb(_) => EXCLUDE_XLSB,
+        _ => EXCLUDE,
+    };
+    let props = out.props(cell, ElementKind::Cell, Command::Set, exclude)?;
     Ok((kind, formula, props))
 }
 
@@ -2491,9 +2527,24 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     }
     let text = text(cell)?;
     let mut content = Props::new();
+    #[cfg(feature = "xlsb")]
+    let xlsb_runs = match cell {
+        Node::Xlsb(node) if !text.is_empty() && kind.as_deref() == Some("SharedString") => {
+            node.dump_runs()?
+        },
+        _ => None,
+    };
+    #[cfg(not(feature = "xlsb"))]
+    let xlsb_runs: Option<String> = None;
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
         content.push(crate::Key::wire("formula"), formula);
+    } else if let Some(runs) = xlsb_runs {
+        content.push(crate::Key::wire("runs"), runs);
     } else if !text.is_empty() {
+        #[cfg(feature = "xlsb")]
+        if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {
+            content.push(crate::Key::wire("type"), "error");
+        }
         let value = match kind.as_deref() {
             Some("Date") if separate => text
                 .parse::<f64>()

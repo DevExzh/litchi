@@ -21,6 +21,7 @@ pub mod number_format;
 /// Excel worksheet print settings.
 pub mod print;
 /// Conditional format priority moves.
+pub mod protection;
 pub mod rule_order;
 /// Format-neutral sparkline vocabulary.
 pub mod sparkline;

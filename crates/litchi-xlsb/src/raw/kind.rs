@@ -431,6 +431,7 @@ pub const END_COLOR_SCALE14: Kind = Kind(0x0486);
 
 // Protection
 pub const BOOK_PROTECTION: Kind = Kind(0x0216);
+pub(crate) const BOOK_PROTECTION_ISO: Kind = Kind(0x02A5);
 pub const SHEET_PROTECTION: Kind = Kind(0x0217);
 pub const SHEET_PROTECTION_ISO: Kind = Kind(0x02A6);
 pub const RANGE_PROTECTION: Kind = Kind(0x0218);
