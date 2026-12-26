@@ -55,7 +55,14 @@ fn valid_font(name: &str) -> bool {
 fn line_value(height: LineHeight) -> Option<String> {
     match height {
         LineHeight::Percent(v) if v.value() > 0. && v.value() <= 13200. => {
-            Some(format!("{}x", v.value() / 100.))
+            let multiple = v.value() / 100.;
+            // Keep the percentage spelling when scaling to a multiplier
+            // would lose a significant digit or underflow.
+            Some(if percentage(multiple) == v.value() {
+                format!("{multiple}x")
+            } else {
+                v.to_string()
+            })
         },
         LineHeight::Length(_) => {
             let length = Length::parse(&height.to_string()).ok()?;
@@ -162,6 +169,16 @@ fn unsupported() -> crate::Error {
     )
 }
 
+fn percentage(multiple: f64) -> f64 {
+    // Avoid binary rounding just below an integral percentage (e.g. 1.15x).
+    let scaled = multiple * 100.;
+    if scaled.round() / 100. == multiple {
+        scaled.round()
+    } else {
+        scaled
+    }
+}
+
 fn spacing(s: &str) -> Result<LineHeight> {
     let s = s.trim();
     let invalid = || {
@@ -181,11 +198,7 @@ fn spacing(s: &str) -> Result<LineHeight> {
     }
     let n =
         parse_number(s.strip_suffix(['x', 'X', '%']).unwrap_or(s).trim()).map_err(|_| invalid())?;
-    let pct = if s.ends_with('%') {
-        n
-    } else {
-        (n * 100_000_000.).round() / 1_000_000.
-    };
+    let pct = if s.ends_with('%') { n } else { percentage(n) };
     if pct <= 0. || pct > 13200. {
         return Err(invalid());
     }

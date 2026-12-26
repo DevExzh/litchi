@@ -261,3 +261,27 @@ fn script_faces_are_declared_and_reused_without_changing_the_body() {
         );
     }
 }
+
+#[test]
+fn line_spacing_percentages_replay_at_the_reported_precision() {
+    for input in ["0.0000001%", "1.12530123%", "1.15x", "115%", "13200%"] {
+        let key = "docDefaults.lineSpacing";
+        let file = create(FileFormat::Odt)
+            .unwrap()
+            .set("/", Props::from_wire([(key, input)]))
+            .unwrap();
+        let reported = property(&file, key).unwrap();
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(property(replay.file(), key).unwrap(), reported, "{input}");
+        let same = file.set("/", Props::from_wire([(key, reported)])).unwrap();
+        assert_eq!(
+            file.to_bytes().unwrap(),
+            same.to_bytes().unwrap(),
+            "{input}"
+        );
+    }
+}
