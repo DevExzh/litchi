@@ -127,3 +127,36 @@ fn moving_scope_checks_the_final_spelling_and_preserves_other_comments() {
         Some("local")
     );
 }
+
+#[test]
+fn scope_preserves_an_existing_reference_unless_ref_is_supplied() {
+    let mut builder = litchi_xls::Builder::new();
+    builder.add_worksheet("Data").unwrap();
+    builder.add_worksheet("Other").unwrap();
+    let book = open_owner(&builder.build().unwrap().to_bytes().unwrap(), true);
+    let local = book
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Sales")
+                .prop(Key::wire("scope"), "Data")
+                .prop(Key::wire("ref"), "$A$1"),
+        )
+        .unwrap();
+    let path = "/namedrange[1]";
+    let original = property(&local.file, path, "ref").unwrap();
+    assert!(original.contains("Data"));
+    let moved = local
+        .file
+        .set(path, props! {Key::wire("scope") => "Other"})
+        .unwrap();
+    assert_eq!(property(&moved, path, "ref"), Some(original));
+    let new = local
+        .file
+        .set(
+            path,
+            props! {Key::wire("ref") => "$A$1", Key::wire("scope") => "Other"},
+        )
+        .unwrap();
+    assert!(property(&new, path, "ref").unwrap().contains("Other"));
+}

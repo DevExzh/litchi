@@ -169,10 +169,10 @@ fn added_names_are_validated_with_caseless_identity() {
     let error = owner
         .add(
             "/",
-            NewNode::wire("sheet").prop(litchi_ops::Key::wire("hidden"), true),
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("hidden"), "invalid"),
         )
         .unwrap_err();
-    assert_ne!(error.code(), Code::InternalError);
+    assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(owner.to_bytes().unwrap(), fixture());
 }
 
