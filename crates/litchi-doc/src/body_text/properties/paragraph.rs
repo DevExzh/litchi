@@ -89,12 +89,21 @@ impl ParagraphValue {
         self,
         group: &[u8],
     ) -> Result<(&'static [u16], Vec<u8>)> {
+        self.style_fragment_with_line(group, None)
+    }
+    pub(in crate::body_text) fn style_fragment_with_line(
+        self,
+        group: &[u8],
+        height: Option<i16>,
+    ) -> Result<(&'static [u16], Vec<u8>)> {
         if self.decoration() {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
         let mut bytes = Vec::new();
         self.encode_physical(&mut bytes);
-        let line = if matches!(self, Self::LineRule(_)) {
+        let line = if height.is_some() {
+            height
+        } else if matches!(self, Self::LineRule(_)) {
             ParagraphProperties::from_sprm(group)
                 .map_err(Error::Invalid)?
                 .line_spacing
