@@ -3275,9 +3275,9 @@
         },
         "rotation": {
           "type": "number",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "flip": {
           "type": "string",
@@ -3299,7 +3299,7 @@
         },
         "anchor": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": false
         },

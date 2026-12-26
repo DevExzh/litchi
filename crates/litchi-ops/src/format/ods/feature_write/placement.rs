@@ -8,7 +8,7 @@ use litchi_ods::advanced::sheet_features::{DrawingSpec, drawing::Placement};
 
 #[derive(Default)]
 pub(super) struct Position {
-    frame: Frame,
+    pub(super) frame: Frame,
     cells: [Option<u32>; 4],
     pub(super) mode: Option<String>,
     pub(super) anchor: Option<String>,

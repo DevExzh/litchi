@@ -134,19 +134,21 @@ impl Edit {
 }
 
 impl Edit {
-    /// Move an existing cell-anchored picture, retaining the frame markup.
+    /// Move an existing cell-anchored drawing, retaining the frame markup.
     ///
     /// # Errors
-    /// Returns an error if the picture has no independent cell anchor.
-    pub fn move_sheet_picture(
+    /// Returns an error if the drawing has no independent cell anchor.
+    pub fn move_sheet_drawing(
         &mut self,
         sheet: &str,
+        kind: crate::advanced::sheet_features::DrawingKind,
         index: usize,
         cell: (u32, u32),
     ) -> FamilyResult<()> {
         let bytes = drawing::anchor::relocate(
             &self.candidate,
             sheet,
+            kind,
             index,
             cell,
             self.before.limits.package_bytes,

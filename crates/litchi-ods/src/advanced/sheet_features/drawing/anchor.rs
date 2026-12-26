@@ -97,19 +97,19 @@ pub(in crate::advanced::sheet_features) fn insert(
 pub(crate) fn relocate(
     source: &[u8],
     sheet: &str,
+    kind: super::DrawingKind,
     index: usize,
     cell: (u32, u32),
     limit: usize,
 ) -> Result<Vec<u8>> {
     use super::super::{
-        DrawingKind, TABLE, content, drawing_spans, invalid_error, is_element, select_sheet,
-        splice_sheet,
+        TABLE, content, drawing_spans, invalid_error, is_element, select_sheet, splice_sheet,
     };
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let at = *drawing_spans(&xml, &spans, sheet, DrawingKind::Picture)?
+    let at = *drawing_spans(&xml, &spans, sheet, kind)?
         .get(index)
-        .ok_or_else(|| invalid_error("ODS picture is missing"))?;
+        .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
     let span = &spans[at];
     if !span
         .parent

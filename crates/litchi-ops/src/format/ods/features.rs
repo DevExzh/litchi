@@ -199,7 +199,12 @@ impl Feature {
                     frame.image,
                     *PICTURE_KEYS.get(index)?,
                 ),
-                _ => shape_value(&frame.drawing, &frame.format, *SHAPE_KEYS.get(index)?),
+                _ => shape_value(
+                    &frame.drawing,
+                    &frame.format,
+                    frame.image.rotation,
+                    *SHAPE_KEYS.get(index)?,
+                ),
             },
             Data::Cf(format) => cf_value(format, *CF_KEYS.get(index)?),
             Data::Validation(validation) => {
@@ -912,17 +917,11 @@ const fn drawing_gap(element: &'static str, key: &'static str) -> GapSpec {
     ods_gap(
         element,
         key,
-        "follow-up: ODS drawing transforms, crops and effects",
-        "The ODS drawing editor does not author transforms, crops, gradients or advanced effects.",
+        "follow-up: ODS mirrors, gradients and effects",
+        "The ODS drawing editor does not author mirrors, gradients or advanced effects.",
     )
 }
 
-static SHAPE_ANCHOR_GAP: GapSpec = ods_gap(
-    "shape",
-    "anchor",
-    "follow-up: ODS cell-anchored drawings",
-    "an ODS drawing added through the unified layer is placed on the sheet in lengths; anchoring it to cells needs the sheet's row and column geometry",
-);
 static PICTURE_LINK_GAP: GapSpec = ods_gap(
     "picture",
     "hyperlink",
@@ -936,7 +935,6 @@ static PICTURE_FLIP_BOTH_GAP: GapSpec = drawing_gap("picture", "flipBoth");
 static PICTURE_GLOW_GAP: GapSpec = drawing_gap("picture", "glow");
 static PICTURE_REFLECTION_GAP: GapSpec = drawing_gap("picture", "reflection");
 static PICTURE_SOFT_EDGE_GAP: GapSpec = drawing_gap("picture", "softEdge");
-static SHAPE_ROTATION_GAP: GapSpec = drawing_gap("shape", "rotation");
 static SHAPE_FLIP_GAP: GapSpec = drawing_gap("shape", "flip");
 static SHAPE_FLIP_H_GAP: GapSpec = drawing_gap("shape", "flipH");
 static SHAPE_FLIP_V_GAP: GapSpec = drawing_gap("shape", "flipV");
@@ -1099,6 +1097,8 @@ pub(crate) enum ShapeKey {
     Name,
     Text,
     Geometry,
+    Rotation,
+    Anchor,
     X,
     Y,
     Width,
@@ -1110,7 +1110,7 @@ pub(crate) enum ShapeKey {
     Pending,
 }
 
-keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
+keyed!(static ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(ShapeKey::Name)) => Name,
     entry(read("text", TEXT), Access::Add(ShapeKey::Text)) => Text,
     entry(read("geometry", TEXT), Access::Add(ShapeKey::Geometry)) => Geometry,
@@ -1128,11 +1128,11 @@ keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(read("color", DRAWING_COLOR), Access::SetAndAdd(ShapeKey::Color)) => Color,
     entry(read("align", TEXT), Access::SetAndAdd(ShapeKey::Align)) => Align,
     entry(read("valign", TEXT), Access::SetAndAdd(ShapeKey::Valign)) => Valign,
-    entry(write_only("rotation", NUMBER), Access::Gap(&SHAPE_ROTATION_GAP)) => Pending,
+    entry(read("rotation", NUMBER), Access::SetAndAdd(ShapeKey::Rotation)) => Rotation,
     entry(write_only("flip", TEXT), Access::Gap(&SHAPE_FLIP_GAP)) => Pending,
     entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
     clearable(read("alt", TEXT), Access::SetAndAdd(ShapeKey::Alt)) => Alt,
-    entry(write_only("anchor", TEXT), Access::Gap(&SHAPE_ANCHOR_GAP)) => Pending,
+    entry(write_only("anchor", TEXT), Access::Add(ShapeKey::Anchor)) => Anchor,
     entry(write_only("flipH", BOOL), Access::Gap(&SHAPE_FLIP_H_GAP)) => Pending,
     entry(write_only("flipV", BOOL), Access::Gap(&SHAPE_FLIP_V_GAP)) => Pending,
     entry(write_only("flipBoth", BOOL), Access::Gap(&SHAPE_FLIP_BOTH_GAP)) => Pending,
@@ -1266,6 +1266,7 @@ fn stroke_points(width: &str) -> Option<f64> {
 fn shape_value<'a>(
     drawing: &'a sf::Drawing,
     format: &'a sf::drawing::Format,
+    rotation: Option<f64>,
     key: ShapeKey,
 ) -> Option<Value<'a>> {
     match key {
@@ -1300,7 +1301,8 @@ fn shape_value<'a>(
             })),
         },
         ShapeKey::Alt => drawing.description.as_deref().map(text),
-        ShapeKey::Hyperlink | ShapeKey::Pending => None,
+        ShapeKey::Rotation => Value::number(rotation?),
+        ShapeKey::Anchor | ShapeKey::Hyperlink | ShapeKey::Pending => None,
         _ => super::drawing::value(format, key.attr()?),
     }
 }

@@ -831,3 +831,39 @@ fn picture_cell_and_far_edge_follow_sheet_and_line_edits() {
     assert_eq!(kept.query("picture").must().count(), 1);
     assert!(part(&kept, "META-INF/manifest.xml").contains("image/png"));
 }
+
+#[test]
+fn shapes_share_the_picture_anchor_and_rotation() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("anchor"), "C3:D4")
+                .prop(Key::wire("rotate"), 30)
+                .prop(Key::wire("text"), "Label"),
+        )
+        .must()
+        .file;
+    for (key, value) in [
+        ("rotation", "30"),
+        ("x", "2"),
+        ("y", "2"),
+        ("width", "2"),
+        ("height", "2"),
+    ] {
+        assert_eq!(prop(&file, SHAPE, key).as_deref(), Some(value));
+        assert_eq!(
+            file.set(SHAPE, props! {Key::wire(key)=>value})
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+    let changed = file
+        .set(SHAPE, props! {Key::wire("x")=>3,Key::wire("rot")=>90})
+        .must();
+    assert_eq!(prop(&changed, SHAPE, "rotation").as_deref(), Some("90"));
+    assert_eq!(prop(&changed, SHAPE, "x").as_deref(), Some("3"));
+    assert_eq!(prop(&changed, SHAPE, "text").as_deref(), Some("Label"));
+}

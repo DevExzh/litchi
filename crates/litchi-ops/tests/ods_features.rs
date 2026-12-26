@@ -289,7 +289,7 @@ fn pictures_and_shapes() {
         let error = edited
             .set(
                 "/Sheet1/shape[1]",
-                props! { litchi_ops::Key::wire("rotation") => 45 },
+                props! { litchi_ops::Key::wire("flipH") => true },
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);

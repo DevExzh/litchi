@@ -866,6 +866,8 @@ fn add_drawing(
             }
             match key {
                 ShapeKey::Name => spec.name = text(),
+                ShapeKey::Anchor => position.anchor = arg.text(),
+                ShapeKey::Rotation => effects.set(PictureKey::Rotation, name, &arg)?,
                 ShapeKey::Text => spec.text = Some(text().replace("\\n", "\n")),
                 ShapeKey::Geometry => {
                     textbox = text().trim().eq_ignore_ascii_case("textbox");
@@ -910,16 +912,26 @@ fn add_drawing(
         let prefix = if picture { "Picture" } else { "Shape" };
         spec.name = format!("{prefix} {}", existing.len() + 1);
     }
+    if picture || position.anchor.is_some() {
+        if !picture {
+            position.frame = frame;
+        }
+        position.add(file, parent, &mut spec, &mut placement)?;
+    }
     let resource = if picture {
         let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
-        position.add(file, parent, &mut spec, &mut placement)?;
         let image = resource(file, &src)?;
-        effects.apply(&mut format, spec.frame, Some(image.as_bytes()), None)?;
         spec.image = Some(image.path().to_owned());
         Some((image, Collision::ReuseEquivalent))
     } else {
         None
     };
+    effects.apply(
+        &mut format,
+        spec.frame,
+        resource.as_ref().map(|(image, _)| image.as_bytes()),
+        None,
+    )?;
     let name = sheet_name(file, parent.sheet)?;
     let mut index = 0;
     let commit = publish(file, limits, |edit| {
@@ -997,7 +1009,6 @@ fn set_drawing(
     let picture = feature.kind == Kind::Picture;
     let mut change = DrawingChange::default();
     let mut format = Vec::new();
-    let mut frame = Frame::default();
     let mut set_name = |value: Option<String>| -> Result<()> {
         change.name = Some(
             value
@@ -1009,7 +1020,6 @@ fn set_drawing(
     let mut position = placement::Position::default();
     let mut effects = super::drawing::Effects::default();
     let mut update = sf::drawing::Update::default();
-    let mut destination = None;
     let mut description = None;
     if picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
@@ -1042,16 +1052,6 @@ fn set_drawing(
         if update.title.as_ref() == Some(&drawing.title) {
             update.title = None;
         }
-        destination = position.change(file, sheet, drawing, &mut change)?;
-        effects.change(
-            file,
-            drawing,
-            original,
-            *info,
-            &mut format,
-            &mut change,
-            update.resource.as_ref(),
-        )?;
     } else {
         for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
             if let Some(attr) = key.attr() {
@@ -1061,10 +1061,20 @@ fn set_drawing(
             match key {
                 ShapeKey::Name => set_name(arg.text())?,
                 ShapeKey::Alt => description = Some(arg.text()),
-                ShapeKey::X => frame.set(0, name, &arg)?,
-                ShapeKey::Y => frame.set(1, name, &arg)?,
-                ShapeKey::Width => frame.set(2, name, &arg)?,
-                ShapeKey::Height => frame.set(3, name, &arg)?,
+                ShapeKey::Rotation => effects.set(PictureKey::Rotation, name, &arg)?,
+                ShapeKey::X | ShapeKey::Y | ShapeKey::Width | ShapeKey::Height => {
+                    let axis = match key {
+                        ShapeKey::X => 0,
+                        ShapeKey::Y => 1,
+                        ShapeKey::Width => 2,
+                        _ => 3,
+                    };
+                    if drawing.cell.is_some() {
+                        position.set(axis, name, &arg)?;
+                    } else {
+                        position.frame.set(axis, name, &arg)?;
+                    }
+                },
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
@@ -1078,22 +1088,16 @@ fn set_drawing(
         change.name = None;
     }
     change.description = description.filter(|d| *d != drawing.description);
-    if !frame.is_empty() {
-        if drawing.cell.is_some() && (frame.0[0].is_some() || frame.0[1].is_some()) {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "a cell-anchored ODS drawing is positioned by its cell; its x and y are offsets the unified layer does not author",
-            )
-            .with_property_wire("x"));
-        }
-        let current = [
-            drawing.frame[0].unwrap_or(0.0),
-            drawing.frame[1].unwrap_or(0.0),
-            drawing.frame[2].unwrap_or(1.0),
-            drawing.frame[3].unwrap_or(1.0),
-        ];
-        change.frame = Some(frame.resolve(current));
-    }
+    let destination = position.change(file, sheet, drawing, &mut change)?;
+    effects.change(
+        file,
+        drawing,
+        original,
+        *info,
+        &mut format,
+        &mut change,
+        update.resource.as_ref(),
+    )?;
     let name = sheet_name(file, sheet)?;
     let kind = drawing_kind(feature.kind);
     let index = feature.index as usize;
@@ -1131,7 +1135,7 @@ fn set_drawing(
             } else {
                 "y"
             };
-            edit.move_sheet_picture(&name, index, cell)
+            edit.move_sheet_drawing(&name, kind, index, cell)
                 .map_err(|err| placement::refusal(err, key))?;
         }
         Ok(())
