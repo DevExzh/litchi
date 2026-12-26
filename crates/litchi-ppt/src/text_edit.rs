@@ -4896,6 +4896,9 @@ fn rewrite_changed_records<'a>(
     while let Some(child_result) = records.next() {
         let child = child_result?;
         let record_type = record_type(child)?;
+        if record_type == RecordType::TextHeaderAtom as u16 {
+            body::check_title(child, after.len())?;
+        }
         let is_target = match kind {
             TextKind::Bytes => record_type == RecordType::TextBytesAtom as u16,
             TextKind::Chars => record_type == RecordType::TextCharsAtom as u16,
