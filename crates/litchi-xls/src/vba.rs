@@ -268,7 +268,7 @@ fn is_srp_stream(name: &str) -> bool {
 }
 
 fn sort_case_insensitively(names: &mut [String]) {
-    names.sort_by(|left, right| compare_case_insensitively(left, right));
+    litchi_core::sort::by(names, |left, right| compare_case_insensitively(left, right));
 }
 
 fn compare_case_insensitively(left: &str, right: &str) -> std::cmp::Ordering {

@@ -995,7 +995,7 @@ impl Docx {
             targets.push(Target::of(self, node)?);
         }
         // Later equations first, so no removal shifts another.
-        targets.sort_by_key(|target| std::cmp::Reverse(target.key()));
+        litchi_core::sort::by_key(&mut targets, |target| std::cmp::Reverse(target.key()));
         targets.dedup_by(|left, right| left.key() == right.key());
         let objects = targets
             .iter()

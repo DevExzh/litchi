@@ -235,7 +235,9 @@ impl Doc {
                 },
             }
         }
-        spans.sort_by_key(|(paragraph, start, ..)| std::cmp::Reverse((paragraph.get(), *start)));
+        litchi_core::sort::by_key(&mut spans, |(paragraph, start, ..)| {
+            std::cmp::Reverse((paragraph.get(), *start))
+        });
         let mut edit = self.native_edit(limits)?;
         let operations = spans.len();
         for (paragraph, start, end, text) in spans {

@@ -116,7 +116,7 @@ pub(crate) fn fields(doc: &Doc) -> Result<Vec<FieldText>> {
         .into_iter()
         .filter(|field| field.field.story == FieldStory::Main)
         .collect();
-    fields.sort_by_key(|field| field.field.start_cp);
+    litchi_core::sort::by_key(&mut fields, |field| field.field.start_cp);
     Ok(fields)
 }
 

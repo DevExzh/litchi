@@ -1556,7 +1556,7 @@ fn build_plans(
                 anchor,
             }));
         }
-        plans.sort_by_key(|plan| match plan {
+        litchi_core::sort::by_key(&mut plans, |plan| match plan {
             Plan::Shape(plan) => (plan.target.slide().get(), plan.target.shape().get()),
             _ => (usize::MAX, usize::MAX),
         });
@@ -1701,7 +1701,7 @@ fn build_plans(
                 visual,
             }));
         }
-        plans.sort_by_key(|plan| match plan {
+        litchi_core::sort::by_key(&mut plans, |plan| match plan {
             Plan::Slide(plan) => plan.position.get(),
             _ => usize::MAX,
         });
@@ -1791,7 +1791,7 @@ fn build_notes_plans(
             text: text.clone(),
         }));
     }
-    plans.sort_by_key(|plan| match plan {
+    litchi_core::sort::by_key(&mut plans, |plan| match plan {
         Plan::Notes(plan) => plan.position.get(),
         _ => usize::MAX,
     });

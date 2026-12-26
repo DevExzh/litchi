@@ -262,7 +262,7 @@ fn set_attributes(tag: &[u8], changes: &[(&[u8], Option<String>)]) -> Vec<u8> {
             },
         }
     }
-    present.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    litchi_core::sort::by_key(&mut present, |(span, _)| std::cmp::Reverse(span.start));
     for (span, value) in present {
         match value {
             Some(value) => {
@@ -1334,7 +1334,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             .into_iter()
             .map(|(range, value)| (range, value.to_string().into_bytes())),
     );
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    litchi_core::sort::by_key(&mut edits, |(range, _)| (range.start, range.end));
     if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return Err(invalid("table edits overlap"));
     }

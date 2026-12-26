@@ -388,7 +388,7 @@ fn differential_formats(file: &Xlsb) -> Result<Vec<DifferentialStyle>> {
 /// The notes of a worksheet in row-major order of their cells.
 pub(super) fn notes(records: Vec<xlsb::comments::Record>) -> Vec<Note> {
     let mut notes: Vec<Note> = records.into_iter().map(note).collect();
-    notes.sort_by_key(|note| (note.row, note.col));
+    litchi_core::sort::by_key(&mut notes, |note| (note.row, note.col));
     notes
 }
 
@@ -634,7 +634,7 @@ pub(super) fn lookup<'f>(
         } else {
             Vec::new()
         };
-        records.sort_by_key(|record| (record.row, record.col));
+        litchi_core::sort::by_key(&mut records, |record| (record.row, record.col));
         let index = index.or_else(|| records.len().checked_sub(1));
         return Ok(match index.filter(|index| *index < records.len()) {
             Some(index) => Lookup::Found(Node::new_feature(

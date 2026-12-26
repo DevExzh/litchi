@@ -1227,7 +1227,9 @@ fn admit_remove(nodes: &[Node<'_>]) -> Result<Vec<Selection>> {
         Selection::Paragraph(_) => true,
         Selection::Run { paragraph, .. } => !paragraphs.contains(paragraph),
     });
-    selections.sort_by_key(|selection| std::cmp::Reverse(selection.key()));
+    litchi_core::sort::by_key(&mut selections, |selection| {
+        std::cmp::Reverse(selection.key())
+    });
     for pair in selections.windows(2) {
         if pair[0].key() == pair[1].key() {
             return Err(Error::new(

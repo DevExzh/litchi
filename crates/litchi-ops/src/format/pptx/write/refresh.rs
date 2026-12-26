@@ -134,7 +134,7 @@ pub(crate) fn refresh(
     if runs.is_empty() {
         return Ok((None, summary));
     }
-    runs.sort_by_key(|run| run.slide);
+    litchi_core::sort::by_key(&mut runs, |run| run.slide);
     let mut groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
     for run in &runs {
         if groups.last().is_none_or(|(slide, _)| *slide != run.slide) {

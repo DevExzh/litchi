@@ -287,7 +287,9 @@ impl<W: Write> Writer<W> {
         }
         let mut form_field_bytes = 0usize;
         let mut form_field_ranges: Vec<_> = form_fields.iter().enumerate().collect();
-        form_field_ranges.sort_by_key(|(_, field)| (field.position, field.range_end));
+        litchi_core::sort::by_key(&mut form_field_ranges, |(_, field)| {
+            (field.position, field.range_end)
+        });
         let mut previous_form_end = 0usize;
         for (index, field) in form_field_ranges {
             field
@@ -788,7 +790,9 @@ impl<W: Write> Writer<W> {
                     .then_some(revision)
             })
             .collect();
-        revision_ranges.sort_by_key(|revision| (revision.position, revision.range_end));
+        litchi_core::sort::by_key(&mut revision_ranges, |revision| {
+            (revision.position, revision.range_end)
+        });
         let mut previous_end = 0usize;
         for revision in revision_ranges {
             if revision.range_end <= revision.position
@@ -1264,7 +1268,7 @@ impl<W: Write> Writer<W> {
                 });
             }
         }
-        events.sort_by_key(|event| (event.offset, event.order));
+        litchi_core::sort::by_key(&mut events, |event| (event.offset, event.order));
 
         let mut event_index = 0usize;
         let mut boundary_index = 0usize;

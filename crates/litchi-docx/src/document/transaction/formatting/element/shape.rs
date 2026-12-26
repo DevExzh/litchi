@@ -737,7 +737,7 @@ impl ShapeChange {
 }
 
 fn apply_edits(xml: &[u8], mut edits: Edits) -> Vec<u8> {
-    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    litchi_core::sort::by_key(&mut edits, |(range, _)| std::cmp::Reverse(range.start));
     let mut result = xml.to_vec();
     for (range, bytes) in edits {
         result.splice(range, bytes);

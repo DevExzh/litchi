@@ -761,9 +761,7 @@ fn stats(file: &Ppt) -> Result<Stats> {
         }
         file.check_source()?;
     }
-    stats
-        .fonts
-        .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    litchi_core::sort::by_key(&mut stats.fonts, |(_, count)| std::cmp::Reverse(*count));
     Ok(stats)
 }
 

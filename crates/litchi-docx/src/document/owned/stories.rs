@@ -732,7 +732,7 @@ pub(super) fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
     let mut output = xml.to_vec();
     let mut found = references(xml)?;
     found.retain(|reference| reference.id == id);
-    found.sort_by_key(|reference| std::cmp::Reverse(reference.start));
+    litchi_core::sort::by_key(&mut found, |reference| std::cmp::Reverse(reference.start));
     for reference in found {
         output = part_scan::splice(&output, reference.start, reference.end, &[]);
     }
@@ -998,7 +998,7 @@ fn story_with_text(
         .first()
         .map_or(node.close, |run| tree.elements[*run].start);
     edits.push((offset, offset, markup));
-    edits.sort_by_key(|(start, end, _)| (*start, *end != *start));
+    litchi_core::sort::by_key(&mut edits, |(start, end, _)| (*start, *end != *start));
     apply(xml, edits, check)
 }
 
@@ -1110,7 +1110,7 @@ fn formatted_story(
         let paragraph_bytes = apply(&spliced, inner, check)?;
         part_edits.push((first_element.start, first_element.end, paragraph_bytes));
     }
-    part_edits.sort_by_key(|(start, _, _)| *start);
+    litchi_core::sort::by_key(&mut part_edits, |(start, _, _)| *start);
     apply(xml, part_edits, check)
 }
 

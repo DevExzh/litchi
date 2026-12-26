@@ -69,7 +69,9 @@ pub(in crate::web) fn existing_web_extension_graph(
         }
     }
     let mut owned_parts: Vec<_> = owned.into_iter().collect();
-    owned_parts.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    litchi_core::sort::by(&mut owned_parts, |left, right| {
+        left.as_str().cmp(right.as_str())
+    });
     Ok(Some(ExistingAddInGraph {
         root_relationship_id: relationship.r_id().to_owned(),
         task_panes_name,

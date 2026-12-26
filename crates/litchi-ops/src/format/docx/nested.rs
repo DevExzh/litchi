@@ -385,7 +385,7 @@ impl Docx {
             .into_iter()
             .map(|path| (order_key(&path), path))
             .collect();
-        keys.sort_by(|left, right| right.0.cmp(&left.0));
+        litchi_core::sort::by(&mut keys, |left, right| right.0.cmp(&left.0));
         keys.dedup_by(|left, right| left.0 == right.0);
         let removable: Vec<ElementPath> = keys
             .iter()

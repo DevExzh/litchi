@@ -263,7 +263,9 @@ struct Edit {
 }
 
 fn apply_edits(xml: &str, mut edits: Vec<Edit>) -> Result<String> {
-    edits.sort_by(|left, right| right.start.cmp(&left.start).then(right.end.cmp(&left.end)));
+    litchi_core::sort::by(&mut edits, |left, right| {
+        right.start.cmp(&left.start).then(right.end.cmp(&left.end))
+    });
     let mut previous_start = xml.len();
     let mut output = xml.to_string();
     for edit in edits {

@@ -977,7 +977,7 @@ fn apply_edits(
     limits: Limits,
     resource: &'static str,
 ) -> Result<Vec<u8>> {
-    edits.sort_by_key(|edit| edit.0);
+    litchi_core::sort::by_key(&mut edits, |edit| edit.0);
     let mut planned = source.len();
     let mut previous = 0usize;
     for (start, end, replacement) in &edits {

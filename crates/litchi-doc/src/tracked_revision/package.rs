@@ -2044,7 +2044,7 @@ impl RevisionEditor {
         if runs.is_empty() {
             return self.append_formatting_table(PLCFBTE_PAPX, plc);
         }
-        runs.sort_by_key(|run| run.start);
+        litchi_core::sort::by_key(runs, |run| run.start);
         runs[0].start = self.papx_coverage_end(plc, runs[0].start)?;
         // One page describes consecutive FCs; alignment padding between two
         // appended ranges belongs to the later run, so that every run still
@@ -2171,7 +2171,7 @@ impl RevisionEditor {
             ));
         }
         let mut chpx = self.chpx.iter().collect::<Vec<_>>();
-        chpx.sort_by_key(|run| run.start);
+        litchi_core::sort::by_key(&mut chpx, |run| run.start);
         let mut runs: Vec<(u32, Vec<u8>)> = Vec::new();
         for piece in &self.pieces {
             let left = start.max(piece.start);
@@ -3403,7 +3403,7 @@ impl RevisionEditor {
                 }
             }
         }
-        output.sort_by_key(|r| (r.start_cp, r.end_cp, kind_order(r.kind)));
+        litchi_core::sort::by_key(&mut output, |r| (r.start_cp, r.end_cp, kind_order(r.kind)));
         merge_adjacent(&mut output);
         infer_moves(&mut output);
         Ok(output)
@@ -3983,7 +3983,7 @@ impl RevisionEditor {
     }
 
     fn rewrite_papx(&mut self) -> Result<()> {
-        self.papx.sort_by_key(|r| r.start);
+        litchi_core::sort::by_key(&mut self.papx, |r| r.start);
         self.sync_final_mark();
         let pages = build_papx_pages(&self.papx)?;
         let base = align512(self.word.len())?;
@@ -4207,7 +4207,7 @@ impl RevisionEditor {
         self.package = package.edit()?;
         // A newly created field PLCF was appended to the edit's list. A fresh
         // editor visits the FIB slots in index order when appending the next CLX.
-        self.cp_tables.sort_by_key(|table| table.index);
+        litchi_core::sort::by_key(&mut self.cp_tables, |table| table.index);
         // FKP serialization fills physical gaps and pads PAPX records. Use the
         // serialized run boundaries if another object insertion rewrites them.
         self.chpx = parse_chpx(&self.word, &self.table)?;

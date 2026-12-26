@@ -730,7 +730,7 @@ fn apply_edits<'a>(
     mut edits: Vec<Edit>,
     limits: &Limits,
 ) -> Result<Cow<'a, [u8]>> {
-    edits.sort_by_key(|edit| (edit.span.start, edit.order));
+    litchi_core::sort::by_key(&mut edits, |edit| (edit.span.start, edit.order));
     let mut final_len = source.len();
     let mut previous_end = 0usize;
     for edit in &edits {

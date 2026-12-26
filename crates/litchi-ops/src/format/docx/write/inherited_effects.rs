@@ -159,7 +159,7 @@ pub(in super::super) fn order<T>(items: &mut [T], property: impl Fn(&T) -> (Opti
     if let Some(last) = items.iter().rposition(depended)
         && let Some(first) = items[..last].iter().position(off)
     {
-        items[first..=last].sort_by_key(off);
+        litchi_core::sort::by_key(&mut items[first..=last], off);
     }
 }
 

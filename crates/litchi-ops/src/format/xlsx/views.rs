@@ -406,9 +406,7 @@ fn stats(file: &Xlsx) -> Result<Stats> {
     }
     // Descending by count; ties keep first-seen order, as OfficeCLI's stable
     // `OrderByDescending` does.
-    stats
-        .types
-        .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    litchi_core::sort::by_key(&mut stats.types, |(_, count)| std::cmp::Reverse(*count));
     Ok(stats)
 }
 

@@ -238,7 +238,7 @@ impl OwnedXmlPart {
         }
         // Parent appends can follow edits to descendants. Empty insertions at a
         // removed element's start precede the removal, preserving their order.
-        splices.sort_by(|a, b| {
+        litchi_core::sort::by(&mut splices, |a, b| {
             a.range
                 .start
                 .cmp(&b.range.start)

@@ -490,7 +490,7 @@ fn splice(bytes: &[u8], changed: &[(Member, Option<&Value>)]) -> Result<Vec<u8>,
             },
         }
     }
-    replacements.sort_by_key(|(range, _)| range.start);
+    litchi_core::sort::by_key(&mut replacements, |(range, _)| range.start);
     let mut output = Vec::with_capacity(bytes.len().saturating_add(256));
     let mut cursor = 0usize;
     for (range, replacement) in replacements {

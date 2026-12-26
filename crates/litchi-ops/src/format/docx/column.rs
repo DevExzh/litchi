@@ -271,7 +271,9 @@ impl Docx {
                 column,
             ));
         }
-        targets.sort_by(|left, right| (&right.0, right.2).cmp(&(&left.0, left.2)));
+        litchi_core::sort::by(&mut targets, |left, right| {
+            (&right.0, right.2).cmp(&(&left.0, left.2))
+        });
         targets.dedup_by(|left, right| left.0 == right.0 && left.2 == right.2);
         self.owner().check_source()?;
         let mut edit = WorkEdit::from(editor)?;

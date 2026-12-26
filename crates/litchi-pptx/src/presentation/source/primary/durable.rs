@@ -736,7 +736,7 @@ fn root_digest(package: &Package) -> Result<[u8; 32]> {
             )
         })
         .collect::<Vec<_>>();
-    slides.sort_by(|left, right| {
+    litchi_core::sort::by(&mut slides, |left, right| {
         left.0
             .part_uri
             .as_str()

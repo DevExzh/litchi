@@ -618,7 +618,7 @@ fn scan_xml(xml: &str) -> Result<Scan> {
     if depth != 0 || !open_ranges.is_empty() {
         return invalid("incomplete index-mark XML scan");
     }
-    paragraphs.sort_by_key(|paragraph| match paragraph.site {
+    litchi_core::sort::by_key(&mut paragraphs, |paragraph| match paragraph.site {
         ParagraphSite::Paired { open_end, .. } => open_end,
         ParagraphSite::Empty { start, .. } => start,
     });
@@ -825,7 +825,7 @@ fn empty_fragment(name: &str, attributes: &[TextIndexAttribute]) -> String {
 fn start_fragment(name: &str, attributes: &[TextIndexAttribute]) -> String {
     let mut output = format!("<text:{name} xmlns:text=\"{TEXT}\"");
     let mut attributes: Vec<_> = attributes.iter().collect();
-    attributes.sort_by_key(|attribute| attribute.local_name.as_str());
+    litchi_core::sort::by_key(&mut attributes, |attribute| attribute.local_name.as_str());
     for attribute in attributes {
         output.push_str(" text:");
         output.push_str(&attribute.local_name);

@@ -1643,7 +1643,7 @@ impl Docx {
             });
         }
         // Instances go before the definitions they use.
-        removals.sort_by_key(|removal| match removal {
+        litchi_core::sort::by_key(&mut removals, |removal| match removal {
             Removal::Num(_) => 0,
             Removal::Level(..) => 1,
             Removal::AbstractNum(_) => 2,

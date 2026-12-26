@@ -333,7 +333,7 @@ fn upsert_entries(
     if !appended.is_empty() {
         edits.push((close, close, appended));
     }
-    edits.sort_by_key(|(start, end, _)| (*start, *end));
+    litchi_core::sort::by_key(&mut edits, |(start, end, _)| (*start, *end));
     let output_len = edits
         .iter()
         .try_fold(xml.len(), |length, (start, end, bytes)| {

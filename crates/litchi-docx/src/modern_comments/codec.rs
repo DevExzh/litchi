@@ -1470,7 +1470,7 @@ fn canonical_element_start(
             )
         })
         .collect();
-    declarations.sort_by(|left, right| left.0.cmp(&right.0));
+    litchi_core::sort::by(&mut declarations, |left, right| left.0.cmp(&right.0));
     for (name, value) in &declarations {
         element.push_attribute((name.as_str(), value.as_str()));
     }

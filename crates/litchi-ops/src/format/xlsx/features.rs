@@ -667,7 +667,7 @@ pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
                         .collect()
                 })
                 .unwrap_or_default();
-            notes.sort_by_key(|note| row_major(&note.reference));
+            litchi_core::sort::by_key(&mut notes, |note| row_major(&note.reference));
             notes.into_iter().map(Data::Comment).collect()
         },
         Kind::Hyperlink => handle

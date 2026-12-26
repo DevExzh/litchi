@@ -568,7 +568,7 @@ impl Edit {
                 max: if item.max == 0 { last } else { item.max },
             })
             .collect();
-        breaks.sort_by_key(|item| item.index);
+        litchi_core::sort::by_key(&mut breaks, |item| item.index);
         breaks.dedup_by_key(|item| item.index);
         if breaks
             .iter()

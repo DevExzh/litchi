@@ -69,7 +69,7 @@ impl Links {
             Some(ranges) => ranges,
             None => {
                 let mut items = read()?;
-                items.sort_by_key(|(r, _)| r.start());
+                litchi_core::sort::by_key(&mut items, |(r, _)| r.start());
                 let mut last_row = 0;
                 let ranges: Arc<[_]> = items
                     .into_iter()

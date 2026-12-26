@@ -102,7 +102,7 @@ impl Styles {
     fn new(catalog: Catalog) -> Self {
         let entries = catalog.entries();
         let mut order: Vec<usize> = (0..entries.len()).collect();
-        order.sort_by(|a, b| entries[*a].id().cmp(entries[*b].id()));
+        litchi_core::sort::by(&mut order, |a, b| entries[*a].id().cmp(entries[*b].id()));
         let default = |wanted| {
             entries
                 .iter()

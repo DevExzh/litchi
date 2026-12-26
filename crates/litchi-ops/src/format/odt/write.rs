@@ -979,7 +979,7 @@ fn remove_tabs(file: &Odt, nodes: &[Node<'_>], limits: &SemanticLimits) -> Resul
             },
         }
     }
-    targets.sort_by_key(|target| std::cmp::Reverse(target.1));
+    litchi_core::sort::by_key(&mut targets, |target| std::cmp::Reverse(target.1));
     targets.dedup();
     for (paragraph, index) in &targets {
         let list = tab_list(file, &mut lists, *paragraph)?;

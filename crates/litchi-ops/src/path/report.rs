@@ -507,7 +507,7 @@ pub(crate) fn did_you_mean(name: &str, vocabulary: &Vocabulary) -> String {
                 .map(|rule| rule.name)
                 .filter(|element| *element != vocabulary.root)
                 .collect();
-            names.sort_by_key(|element| element.to_ascii_lowercase());
+            litchi_core::sort::by_key(&mut names, |element| element.to_ascii_lowercase());
             format!("known elements: {}", names.join(", "))
         },
         [(alias, _)] => format!("did you mean \"{alias}\"?"),

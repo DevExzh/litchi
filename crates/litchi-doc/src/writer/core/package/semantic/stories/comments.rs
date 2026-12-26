@@ -45,7 +45,7 @@ impl Builder {
             .iter()
             .zip(actual_ref_cps.iter().copied())
             .collect::<Vec<_>>();
-        ordered.sort_by_key(|(_, cp)| *cp);
+        litchi_core::sort::by_key(&mut ordered, |(_, cp)| *cp);
         if ordered.windows(2).any(|pair| pair[0].1 == pair[1].1) {
             return Err(WriteError::InvalidData(
                 "DOC comment references must have unique character positions".to_string(),
@@ -121,9 +121,9 @@ impl Builder {
         let mut bookmark_ends = Vec::new();
         if !ranges.is_empty() {
             let mut start_order = ranges.clone();
-            start_order.sort_by_key(|&(tag, start, _)| (start, tag));
+            litchi_core::sort::by_key(&mut start_order, |&(tag, start, _)| (start, tag));
             let mut end_order = ranges.clone();
-            end_order.sort_by_key(|&(tag, _, end)| (end, tag));
+            litchi_core::sort::by_key(&mut end_order, |&(tag, _, end)| (end, tag));
             let end_indexes = end_order
                 .iter()
                 .enumerate()

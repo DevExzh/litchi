@@ -43,7 +43,7 @@ impl Builder {
             .iter()
             .zip(actual_ref_cps.iter().copied())
             .collect::<Vec<_>>();
-        ordered.sort_by_key(|(_, cp)| *cp);
+        litchi_core::sort::by_key(&mut ordered, |(_, cp)| *cp);
         if ordered.windows(2).any(|pair| pair[0].1 == pair[1].1) {
             return Err(WriteError::InvalidData(
                 "DOC note references must have unique character positions".to_string(),

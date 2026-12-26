@@ -63,7 +63,7 @@ pub(crate) fn entries_of(relationships: &litchi_opc::Relationships) -> Result<Ve
         let name = relationship.target_partname()?.as_str().to_owned();
         entries.push(Entry::new(role, relationship.r_id().to_owned(), name));
     }
-    entries.sort_by(|left, right| {
+    litchi_core::sort::by(&mut entries, |left, right| {
         natural(&left.relationship_id).cmp(&natural(&right.relationship_id))
     });
     let mut seen: Vec<String> = Vec::with_capacity(entries.len());

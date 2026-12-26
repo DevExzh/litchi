@@ -1041,7 +1041,7 @@ fn collect_slides(
         .iter()
         .filter(|relationship| matches!(relationship.reltype(), SLIDE_REL | STRICT_SLIDE_REL))
         .collect();
-    relationships.sort_by(|left, right| {
+    litchi_core::sort::by(&mut relationships, |left, right| {
         let position = |id: &str| order.get(id).copied().unwrap_or(usize::MAX);
         position(left.r_id())
             .cmp(&position(right.r_id()))

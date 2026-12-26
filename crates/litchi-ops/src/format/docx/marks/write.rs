@@ -558,7 +558,7 @@ impl Docx {
             }
         }
         // Later positions first, so no removal shifts another.
-        removals.sort_by(|left, right| {
+        litchi_core::sort::by(&mut removals, |left, right| {
             let key = |removal: &Removal| match removal {
                 Removal::Tab(path, index) => (super::super::nested::order_key(path), *index),
                 Removal::Run(path) => (super::super::nested::order_key(path), 0),

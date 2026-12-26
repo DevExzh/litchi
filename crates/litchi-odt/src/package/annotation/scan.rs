@@ -256,7 +256,7 @@ pub(crate) fn scan(xml: &str, host: AnnotationHost, limits: &XmlStreamLimits) ->
         return invalid("unterminated annotation host XML");
     }
     pair_ranges(&mut records, ends)?;
-    sites.sort_by_key(|site| site.span.start);
+    litchi_core::sort::by_key(&mut sites, |site| site.span.start);
     Ok(Scan { records, sites })
 }
 

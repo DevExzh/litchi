@@ -249,7 +249,7 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
             series_list.push((series, family));
         }
     }
-    series_list.sort_by_key(|(series, _)| series.index);
+    litchi_core::sort::by_key(&mut series_list, |(series, _)| series.index);
     let xy = matches!(variant.kind, Kind::Scatter | Kind::Bubble);
     if let Some((first, _)) = series_list.first() {
         let categories = match (&first.categories, &first.x_values) {

@@ -215,7 +215,7 @@ pub(crate) fn parse_rubies(xml: &str) -> Result<Vec<Annotation>> {
             "incomplete ruby XML structure".to_string(),
         ));
     }
-    rubies.sort_by_key(|(order, _)| *order);
+    litchi_core::sort::by_key(&mut rubies, |(order, _)| *order);
     Ok(rubies.into_iter().map(|(_, ruby)| ruby).collect())
 }
 

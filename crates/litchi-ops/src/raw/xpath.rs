@@ -104,7 +104,7 @@ pub(crate) fn edit(
     for &index in &matches {
         splices.push(document.splice(index, action, fragment, &prefixes)?);
     }
-    splices.sort_by_key(|splice| splice.start);
+    litchi_core::sort::by_key(&mut splices, |splice| splice.start);
     let mut output =
         Vec::with_capacity(xml.len() + splices.iter().map(|s| s.bytes.len()).sum::<usize>());
     let mut cursor = 0;

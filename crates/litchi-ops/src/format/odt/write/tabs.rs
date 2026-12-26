@@ -91,5 +91,5 @@ pub(super) fn parse(value: &PropValue<'_>, name: &str) -> Result<Vec<TabStopSpec
 
 #[inline(never)]
 pub(super) fn sort(stops: &mut super::TabList) {
-    stops.sort_by_key(|(position, _)| position.unwrap_or(i64::MAX));
+    litchi_core::sort::by_key(stops, |(position, _)| position.unwrap_or(i64::MAX));
 }

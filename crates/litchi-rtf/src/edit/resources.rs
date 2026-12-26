@@ -398,7 +398,7 @@ impl RunTables {
         }
         let tables_only = changes.is_empty();
         inserts.extend(changes);
-        inserts.sort_by_key(|(range, _)| range.start);
+        litchi_core::sort::by_key(&mut inserts, |(range, _)| range.start);
         let source = &self.source;
         let bytes = source
             .source_bytes()

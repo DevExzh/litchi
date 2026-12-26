@@ -460,7 +460,7 @@ fn referenced(source: &str, family: &str, name: &str, declaration: Option<usize>
 
 #[inline(never)]
 pub(super) fn sort_splices(splices: &mut [Splice]) {
-    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
+    litchi_core::sort::by_key(splices, |splice| (splice.range.start, splice.range.end));
 }
 
 pub(super) fn publication(

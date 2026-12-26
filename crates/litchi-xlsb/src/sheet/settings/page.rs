@@ -343,7 +343,7 @@ pub(super) fn edited(bytes: &[u8], limits: Limits, setup: &PageSetup) -> Result<
         return Ok(None);
     }
     // Stable: records inserted at one position keep stream order.
-    edits.sort_by_key(|(span, _)| span.start);
+    litchi_core::sort::by_key(&mut edits, |(span, _)| span.start);
     if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return Err(Error::InvalidFormat(
             "out-of-order worksheet print settings",

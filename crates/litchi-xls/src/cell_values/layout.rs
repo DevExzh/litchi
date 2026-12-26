@@ -477,7 +477,7 @@ pub(super) fn apply_columns(between: &[u8], changes: &[&LayoutChange]) -> Result
             None => {},
         }
         infos.extend(replacement);
-        infos.sort_by_key(|info| info.first);
+        litchi_core::sort::by_key(&mut infos, |info| info.first);
     }
     let mut output = Vec::new();
     output

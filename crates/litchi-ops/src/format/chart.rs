@@ -1476,7 +1476,7 @@ impl AddProps {
     }
 
     fn into_spec(mut self) -> Result<Spec> {
-        self.numbered.sort_by_key(|entry| entry.number);
+        litchi_core::sort::by_key(&mut self.numbered, |entry| entry.number);
         let defined = self.numbered.iter().any(Numbered::defines);
         if defined {
             if self.data.is_some() {
@@ -1850,7 +1850,7 @@ impl Summary {
             secondary.role = Role::Value2;
         }
         if chart.plot_area.type_groups.len() > 1 {
-            series.sort_by_key(|s| s.index);
+            litchi_core::sort::by_key(&mut series, |s| s.index);
         }
         Self {
             variant: Variant::of(&chart),

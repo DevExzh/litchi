@@ -536,7 +536,7 @@ pub(super) fn parse_ruby_entries(xml: &str) -> Result<Vec<Entry>> {
     if !stack.is_empty() || !active.is_empty() {
         return Err(bad("truncated ruby XML"));
     }
-    entries.sort_by_key(|entry| entry.span.start);
+    litchi_core::sort::by_key(&mut entries, |entry| entry.span.start);
     Ok(entries)
 }
 

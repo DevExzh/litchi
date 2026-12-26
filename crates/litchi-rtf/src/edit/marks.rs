@@ -754,7 +754,9 @@ fn tab_splices(
 
 /// Apply `splices` to `input`; they must not overlap.
 fn assemble(input: &str, bytes: &[u8], mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
-    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
+    litchi_core::sort::by_key(&mut splices, |splice| {
+        (splice.range.start, splice.range.end)
+    });
     for pair in splices.windows(2) {
         if let [left, right] = pair
             && right.range.start < left.range.end

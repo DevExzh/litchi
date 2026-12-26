@@ -114,7 +114,9 @@ impl Patch {
                 after: None,
             });
         }
-        parts.sort_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
+        litchi_core::sort::by(&mut parts, |left, right| {
+            left.name.as_str().cmp(right.name.as_str())
+        });
         let protection = ProtectionGuard {
             source: GraphScope {
                 root_relationship_id: before.root.as_ref().map(|root| root.id.clone()),
@@ -1532,7 +1534,7 @@ impl PartState {
             .iter()
             .map(RelationshipState::capture)
             .collect::<Vec<_>>();
-        relationships.sort_by(|left, right| left.id.cmp(&right.id));
+        litchi_core::sort::by(&mut relationships, |left, right| left.id.cmp(&right.id));
         Self {
             content_type: part.content_type().to_owned(),
             data: part.blob_arc(),
@@ -1546,7 +1548,7 @@ impl PartState {
             .into_iter()
             .map(RelationshipState::from_planned)
             .collect::<Vec<_>>();
-        relationships.sort_by(|left, right| left.id.cmp(&right.id));
+        litchi_core::sort::by(&mut relationships, |left, right| left.id.cmp(&right.id));
         Self {
             content_type: part.content_type,
             data: part.data,

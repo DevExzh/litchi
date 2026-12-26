@@ -449,7 +449,7 @@ fn rich_text_xml(
     } else {
         let units: Vec<u16> = text.text.encode_utf16().collect();
         let mut runs = text.runs.clone();
-        runs.sort_by_key(|run| run.start);
+        litchi_core::sort::by_key(&mut runs, |run| run.start);
         let first = runs.first().map_or(0, |run| run.start as usize);
         if first > 0 {
             xml.push_str("<r>");

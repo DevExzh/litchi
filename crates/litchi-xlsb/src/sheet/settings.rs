@@ -694,7 +694,7 @@ fn edit_sheet(
         sheet.write_sheet_protection(&mut Encoder::new(&mut bytes, limits))?;
         edits.push((at..at, bytes));
     }
-    edits.sort_by_key(|(r, _)| r.start);
+    litchi_core::sort::by_key(&mut edits, |(r, _)| r.start);
     let mut out = Vec::with_capacity(data.len());
     let mut start = 0;
     for (r, bytes) in edits {

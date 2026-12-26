@@ -4341,7 +4341,7 @@ fn splice_ranges(
         }
         ordered.push((range.clone(), replacement.as_slice()));
     }
-    ordered.sort_by_key(|(range, _)| (range.start, range.end));
+    litchi_core::sort::by_key(&mut ordered, |(range, _)| (range.start, range.end));
     let mut output_len = source.len();
     for (range, replacement) in &ordered {
         if range.end > range.start {

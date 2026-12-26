@@ -602,7 +602,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
     }
     // Insertions at one position keep their call order; a stable sort on
     // the start keeps it.
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    litchi_core::sort::by_key(&mut edits, |(range, _)| (range.start, range.end));
     let mut merged: Vec<(Range<usize>, Fragment)> = Vec::with_capacity(edits.len());
     for (range, fragment) in edits {
         if let Some((last, last_fragment)) = merged.last_mut() {

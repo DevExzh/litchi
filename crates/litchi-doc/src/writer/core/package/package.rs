@@ -358,7 +358,7 @@ impl Builder {
         for (idx, entry) in self.comments.iter().enumerate() {
             main_refs.push((entry.ref_position, MainReferenceKind::Comment, idx));
         }
-        main_refs.sort_by_key(|reference| reference.0);
+        litchi_core::sort::by_key(&mut main_refs, |reference| reference.0);
 
         let mut field_char_cps: Vec<(u32, u16)> = Vec::new();
         let mut footnote_actual_cps: Vec<(usize, u32)> = Vec::new();
@@ -569,9 +569,9 @@ impl Builder {
         let text_length = current_cp;
         let last_body_papx = papx_entries.last().map(|entry| entry.2.clone());
 
-        footnote_actual_cps.sort_by_key(|&(idx, _)| idx);
-        endnote_actual_cps.sort_by_key(|&(idx, _)| idx);
-        comment_actual_cps.sort_by_key(|&(idx, _)| idx);
+        litchi_core::sort::by_key(&mut footnote_actual_cps, |&(idx, _)| idx);
+        litchi_core::sort::by_key(&mut endnote_actual_cps, |&(idx, _)| idx);
+        litchi_core::sort::by_key(&mut comment_actual_cps, |&(idx, _)| idx);
         let ftn_ref_cps: Vec<u32> = footnote_actual_cps.iter().map(|&(_, cp)| cp).collect();
         let edn_ref_cps: Vec<u32> = endnote_actual_cps.iter().map(|&(_, cp)| cp).collect();
         let comment_ref_cps: Vec<u32> = comment_actual_cps.iter().map(|&(_, cp)| cp).collect();
@@ -649,7 +649,7 @@ impl Builder {
         // Build textbox story (appends textbox text after the endnote story).
         // Entry order follows the anchor CPs so the FTXBXS indices match the
         // ClientTextbox TXIDs emitted into the drawing group below.
-        floating_anchors.sort_by_key(|&(anchor_cp, _)| anchor_cp);
+        litchi_core::sort::by_key(&mut floating_anchors, |&(anchor_cp, _)| anchor_cp);
         let textbox_shapes: Vec<&WriterShape> = floating_anchors
             .iter()
             .filter_map(|&(_, kind)| match kind {

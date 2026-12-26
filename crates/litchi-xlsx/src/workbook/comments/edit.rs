@@ -1025,7 +1025,7 @@ fn splice_comment(xml: &[u8], reference: &str, author: &str, body: Body<'_>) -> 
             }
         },
     }
-    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    litchi_core::sort::by_key(&mut edits, |(range, _)| std::cmp::Reverse(range.start));
     for (range, replacement) in edits {
         out.splice(range, replacement.into_bytes());
     }

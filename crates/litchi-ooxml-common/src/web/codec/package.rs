@@ -114,7 +114,7 @@ pub(in crate::web) fn load_snapshot_resources(
         .snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.embedded_relationship_id.as_deref());
-    resources.sort_by(|left, right| {
+    litchi_core::sort::by(&mut resources, |left, right| {
         let left_order = usize::from(Some(left.relationship_id.as_str()) != embedded_id);
         let right_order = usize::from(Some(right.relationship_id.as_str()) != embedded_id);
         left_order

@@ -961,7 +961,7 @@ impl Scanner<'_> {
                 run_name: self.xml[field.run_name].to_vec(),
             });
         }
-        paragraph.fields.sort_by_key(|field| field.range.start);
+        litchi_core::sort::by_key(&mut paragraph.fields, |field| field.range.start);
         self.done.push(Paragraph {
             text: paragraph.text,
             fields: paragraph.fields,

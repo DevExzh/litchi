@@ -1121,7 +1121,7 @@ impl crate::Worksheet {
         }
         let canonical = |ranges: &[crate::ConditionalFormatRange]| {
             let mut key = ranges.to_vec();
-            key.sort_by_key(|v| {
+            litchi_core::sort::by_key(&mut key, |v| {
                 (
                     v.first_column(),
                     v.first_row(),
@@ -1161,8 +1161,9 @@ impl crate::Worksheet {
                 origin.split = split;
                 let mut output: Vec<_> = part.iter().map(area_of).collect();
                 if context.is_some() {
-                    output
-                        .sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
+                    litchi_core::sort::by_key(&mut output, |r| {
+                        (r.first_column, r.first_row, r.last_column, r.last_row)
+                    });
                     origin.output = corner(part);
                 }
                 let mut details = VisualDetails::default();
@@ -1183,7 +1184,9 @@ impl crate::Worksheet {
                 ));
             }
         }
-        formats.sort_by_key(|(format, _)| format.rule.as_ref().map(|rule| rule.priority));
+        litchi_core::sort::by_key(&mut formats, |(format, _)| {
+            format.rule.as_ref().map(|rule| rule.priority)
+        });
         formats
     }
 }

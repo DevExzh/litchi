@@ -367,7 +367,7 @@ impl Effects {
 
 fn emptied(xml: &[u8], list: &Tag<'_>, edits: &mut [(std::ops::Range<usize>, String)]) -> bool {
     // The source children may be out of schema order.
-    edits.sort_by_key(|(range, _)| range.start);
+    litchi_core::sort::by_key(edits, |(range, _)| range.start);
     let mut cursor = list.open;
     for (span, value) in edits {
         if !value.is_empty()

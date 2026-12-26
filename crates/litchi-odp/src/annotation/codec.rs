@@ -389,7 +389,7 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
         return invalid("unterminated presentation XML");
     }
     validate_record_names(&records)?;
-    sites.sort_by_key(|site| site.span.start);
+    litchi_core::sort::by_key(&mut sites, |site| site.span.start);
     Ok(Scan { records, sites })
 }
 
@@ -624,7 +624,9 @@ fn insert_child(xml: &str, site: &Site, fragment: &str) -> Result<String> {
 }
 
 pub(super) fn apply_edits(xml: &str, mut edits: Vec<Edit>) -> Result<String> {
-    edits.sort_by(|left, right| right.start.cmp(&left.start).then(right.end.cmp(&left.end)));
+    litchi_core::sort::by(&mut edits, |left, right| {
+        right.start.cmp(&left.start).then(right.end.cmp(&left.end))
+    });
     let mut output = xml.to_string();
     let mut previous_start = xml.len();
     for edit in edits {

@@ -635,9 +635,9 @@ pub(crate) fn substitute_part(
         expected.push((change.paragraph, change.text));
         splices.extend(change.splices);
     }
-    splices.sort_by_key(|splice| splice.0);
+    litchi_core::sort::by_key(&mut splices, |splice| splice.0);
     let after = replace_ranges(&story.xml, &splices)?;
-    expected.sort_by_key(|(paragraph, _)| *paragraph);
+    litchi_core::sort::by_key(&mut expected, |(paragraph, _)| *paragraph);
     read_back_part(story, &after, &expected)?;
     for (start, end, bytes) in splices {
         check.record(&current[start..end], &bytes);
@@ -699,7 +699,7 @@ fn read_back_main(
 ) -> Result<()> {
     if checks.len() > FRAGMENT_READBACKS && checks.len() * 4 > story.paragraphs.len() {
         let mut reread = scan::scan(xml, whole(xml, true))?.paragraphs;
-        reread.sort_by_key(|paragraph| paragraph.element.start);
+        litchi_core::sort::by_key(&mut reread, |paragraph| paragraph.element.start);
         for (paragraph, text) in checks {
             let start = shifts.shift(story.paragraphs[*paragraph].element.start);
             let found = reread
@@ -860,7 +860,7 @@ impl Edit {
         // before them: each paragraph is scanned on its own.
         let before = xml.get(..first).unwrap_or_default();
         let scanned = if direct && !mentions_field_characters(before) {
-            fragments.sort_by_key(|(_, range)| range.start);
+            litchi_core::sort::by_key(&mut fragments, |(_, range)| range.start);
             let mut paragraphs = Vec::new();
             let mut bindings = Vec::new();
             for (position, range) in fragments {
@@ -1017,7 +1017,7 @@ impl Edit {
             }
             checks.push((change.paragraph, change.text));
         }
-        blocks.sort_by_key(|(block, _)| block.range.start);
+        litchi_core::sort::by_key(&mut blocks, |(block, _)| block.range.start);
         if self.operations.len().saturating_add(blocks.len()) > MAX_OPERATIONS {
             return Err(Error::Limit {
                 kind: crate::document::LimitKind::Operations,
@@ -1029,7 +1029,7 @@ impl Edit {
         let mut ranges = Vec::with_capacity(blocks.len());
         let mut text_bytes = self.replacement_text_bytes;
         for (block, mut local) in blocks {
-            local.sort_by_key(|splice| splice.0);
+            litchi_core::sort::by_key(&mut local, |splice| splice.0);
             let before = &story.xml[block.range.clone()];
             let after = replace_ranges(before, &local)?;
             if after == before {

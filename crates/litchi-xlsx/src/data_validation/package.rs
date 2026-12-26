@@ -135,7 +135,7 @@ fn apply_data_validation_edits(
     xml: &[u8],
     mut edits: Vec<(ByteRange<usize>, Vec<u8>)>,
 ) -> Result<(Vec<u8>, Vec<Collection>)> {
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    litchi_core::sort::by_key(&mut edits, |(range, _)| (range.start, range.end));
     let mut output = Vec::new();
     reserve_vec(&mut output, xml.len(), "data-validation XML output")?;
     let mut cursor = 0usize;

@@ -669,7 +669,7 @@ impl Package {
             writer.set_root_creation_time(0)?;
         }
         let mut storages = self.storages.clone();
-        storages.sort_by(|left, right| {
+        litchi_core::sort::by(&mut storages, |left, right| {
             left.path()
                 .len()
                 .cmp(&right.path().len())

@@ -1354,7 +1354,7 @@ pub(super) fn commit_properties(
             edits.push((at..at, restore));
         }
     }
-    edits.sort_by_key(|(span, _)| (span.start, span.end));
+    litchi_core::sort::by_key(&mut edits, |(span, _)| (span.start, span.end));
     let mut copied_unknown = 0_isize;
     for (span, replacement) in &edits {
         let written = unknown_controls(&source, replacement)?;

@@ -536,9 +536,7 @@ fn stats(file: &Pptx) -> Result<Stats> {
         }
     }
     // OfficeCLI orders by count, descending; the sort is stable.
-    stats
-        .fonts
-        .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    litchi_core::sort::by_key(&mut stats.fonts, |(_, count)| std::cmp::Reverse(*count));
     Ok(stats)
 }
 

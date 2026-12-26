@@ -791,7 +791,7 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         stops.push(stop);
-        stops.sort_by_key(|stop| stop.position);
+        litchi_core::sort::by_key(&mut stops, |stop| stop.position);
         let index = stops
             .iter()
             .position(|existing| existing.position == stop.position)

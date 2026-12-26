@@ -105,7 +105,7 @@ fn plan(story: &Story, planner: &mut Planner<'_>) -> Result<Vec<Replacement>> {
             |range, value| planned.push((range, Cow::Borrowed(value))),
         )?;
         if !taken.is_empty() {
-            planned.sort_by_key(|(range, _)| range.start);
+            litchi_core::sort::by_key(&mut planned, |(range, _)| range.start);
         }
         for (range, value) in planned {
             // Placeholder values were checked by the planner; a field's

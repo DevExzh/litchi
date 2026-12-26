@@ -795,9 +795,9 @@ fn scan(xml: &str) -> Result<Scan> {
     if !active_groups.is_empty() || !active_forms.is_empty() || active_control.is_some() {
         return invalid("unterminated form structure");
     }
-    groups.sort_by_key(|span| span.start);
-    forms.sort_by_key(|span| span.start);
-    controls.sort_by_key(|span| span.start);
+    litchi_core::sort::by_key(&mut groups, |span| span.start);
+    litchi_core::sort::by_key(&mut forms, |span| span.start);
+    litchi_core::sort::by_key(&mut controls, |span| span.start);
     Ok(Scan {
         groups,
         forms,

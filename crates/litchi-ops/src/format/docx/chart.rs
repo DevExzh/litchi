@@ -878,7 +878,7 @@ impl Docx {
             };
             targets.push((element_path(&chart.paragraph_node(self))?, chart.ordinal));
         }
-        targets.sort_by(|left, right| {
+        litchi_core::sort::by(&mut targets, |left, right| {
             super::nested::order_key(&right.0)
                 .cmp(&super::nested::order_key(&left.0))
                 .then(right.1.cmp(&left.1))

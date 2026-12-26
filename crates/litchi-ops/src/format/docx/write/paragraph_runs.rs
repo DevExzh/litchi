@@ -10,7 +10,7 @@ use litchi_docx::document::{ElementPath, ElementStep};
 // character assignments, so they never cause an absent mark to be mirrored.
 pub(super) fn order(assignments: &mut [Assignment<'_>]) {
     // The sort is stable: the last of several values for one key stays last.
-    assignments.sort_by_key(|a| {
+    litchi_core::sort::by_key(assignments, |a| {
         if a.setter().is_text() {
             0
         } else if a.setter().paragraph_run() {

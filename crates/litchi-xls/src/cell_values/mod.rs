@@ -3818,7 +3818,7 @@ impl Edit {
                 | ResourceChange::FormulaCell { .. } => None,
             })
             .collect();
-        inserted.sort_by(|left, right| left.0.cmp(&right.0));
+        litchi_core::sort::by(&mut inserted, |left, right| left.0.cmp(&right.0));
         strings.extend(inserted.into_iter().map(|(_, text)| text));
         strings
     }
@@ -6003,7 +6003,7 @@ impl SemanticPatch {
         for change in layout_changes {
             append_layout_semantic(snapshot, change, limits, &mut operations)?;
         }
-        operations.sort_by(|left, right| {
+        litchi_core::sort::by(&mut operations, |left, right| {
             semantic_operation_order(left.forward())
                 .cmp(&semantic_operation_order(right.forward()))
                 .then_with(|| left.forward().target.cmp(&right.forward().target))

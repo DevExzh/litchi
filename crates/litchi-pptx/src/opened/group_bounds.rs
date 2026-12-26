@@ -276,7 +276,7 @@ pub(super) fn remove_from(
             starts.insert(start, fit);
         }
         append_edits(xml, &starts, &mut edits)?;
-        edits.sort_by_key(|edit| edit.span.start);
+        litchi_core::sort::by_key(&mut edits, |edit| edit.span.start);
     }
     emit_replacements(xml, &edits, limit)
 }

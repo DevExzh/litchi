@@ -129,7 +129,7 @@ impl Document {
             self.text_boxes()
         };
         boxes.retain(|textbox| shapes.contains(&textbox.shape_id));
-        boxes.sort_by_key(|textbox| {
+        litchi_core::sort::by_key(&mut boxes, |textbox| {
             shapes
                 .iter()
                 .position(|shape| *shape == textbox.shape_id)

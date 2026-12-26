@@ -1155,7 +1155,7 @@ pub(super) fn infer_moves(revisions: &mut [Revision]) {
 }
 
 pub(super) fn merge_adjacent(output: &mut Vec<Revision>) {
-    output.sort_by_key(|item| {
+    litchi_core::sort::by_key(output, |item| {
         (
             kind_order(item.kind),
             item.author_index,
@@ -1180,7 +1180,9 @@ pub(super) fn merge_adjacent(output: &mut Vec<Revision>) {
         }
         merged.push(item);
     }
-    merged.sort_by_key(|item| (item.start_cp, item.end_cp, kind_order(item.kind)));
+    litchi_core::sort::by_key(&mut merged, |item| {
+        (item.start_cp, item.end_cp, kind_order(item.kind))
+    });
     *output = merged;
 }
 

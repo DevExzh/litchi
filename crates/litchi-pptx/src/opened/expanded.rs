@@ -399,7 +399,7 @@ pub(crate) fn keeps_sources(
 /// pass serves every position.
 pub(crate) fn scopes_at(xml: &[u8], positions: &[usize]) -> Result<Vec<NamespaceResolver>> {
     let mut order: Vec<usize> = (0..positions.len()).collect();
-    order.sort_by_key(|&index| positions[index]);
+    litchi_core::sort::by_key(&mut order, |&index| positions[index]);
     let mut out = vec![NamespaceResolver::default(); positions.len()];
     let mut next = order.into_iter().peekable();
     let mut reader = Reader::from_reader(xml);

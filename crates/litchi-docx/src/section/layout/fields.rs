@@ -241,7 +241,7 @@ fn patch(
         if edits.is_empty() && direct == 0 {
             return Ok(xml.to_vec());
         }
-        edits.sort_by_key(|edit| (edit.0, edit.1));
+        litchi_core::sort::by_key(&mut edits, |edit| (edit.0, edit.1));
         for (a, b, bytes) in edits.into_iter().rev() {
             output = replace_range(&output, a, b, &bytes)?;
         }

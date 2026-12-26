@@ -288,7 +288,7 @@ impl Cell {
         hyperlink.set_range(range);
         let mut candidate = self.hyperlinks.clone();
         candidate.push(hyperlink);
-        candidate.sort_by_key(|link| {
+        litchi_core::sort::by_key(&mut candidate, |link| {
             let range = link.range();
             (range.start, range.end)
         });

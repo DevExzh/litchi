@@ -234,8 +234,9 @@ impl Run {
         if self.deferred_text.is_empty() {
             return Ok(());
         }
-        self.deferred_text
-            .sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
+        litchi_core::sort::by_key(&mut self.deferred_text, |(position, _, _)| {
+            std::cmp::Reverse(*position)
+        });
         for (position, text, _index) in std::mem::take(&mut self.deferred_text) {
             self.edit
                 .edit_mut()?

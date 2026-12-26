@@ -188,7 +188,7 @@ impl FieldParser {
                 "incomplete field XML structure".to_string(),
             ));
         }
-        fields.sort_by_key(|(order, _)| *order);
+        litchi_core::sort::by_key(&mut fields, |(order, _)| *order);
         let mut projected = Vec::new();
         projected
             .try_reserve_exact(fields.len())

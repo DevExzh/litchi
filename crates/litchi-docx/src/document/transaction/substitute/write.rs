@@ -141,7 +141,7 @@ pub(super) fn plan(
         if splices.is_empty() {
             continue;
         }
-        splices.sort_by_key(|splice| splice.0);
+        litchi_core::sort::by_key(&mut splices, |splice| splice.0);
         if splices.windows(2).any(|pair| pair[0].1 > pair[1].0) {
             return Err(refused(
                 paragraph_index,

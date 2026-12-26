@@ -627,7 +627,7 @@ pub(crate) fn validate_cell_changes(changes: &mut [CellChange]) -> Result<()> {
             ));
         }
     }
-    changes.sort_by_key(|change| (change.row, change.column));
+    litchi_core::sort::by_key(changes, |change| (change.row, change.column));
     for repeated in changes.windows(2) {
         if repeated[0].row == repeated[1].row && repeated[0].column == repeated[1].column {
             return Err(Error::InvalidFormat(format!(

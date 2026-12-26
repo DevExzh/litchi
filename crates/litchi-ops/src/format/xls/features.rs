@@ -361,7 +361,7 @@ pub(super) fn notes(records: Vec<sf::Note>) -> Vec<Note> {
             text: record.text,
         })
         .collect();
-    notes.sort_by_key(|note| (note.row, note.col));
+    litchi_core::sort::by_key(&mut notes, |note| (note.row, note.col));
     notes
 }
 

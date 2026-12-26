@@ -731,7 +731,7 @@ pub(crate) fn set_axis_range(
 /// Apply disjoint edits at offsets in the original document. Stable ordering
 /// keeps adjacent insertions in schema order, including before a removed node.
 fn apply_ranges(xml: &[u8], mut patches: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
-    patches.sort_by_key(|(range, _)| (range.start, range.end));
+    litchi_core::sort::by_key(&mut patches, |(range, _)| (range.start, range.end));
     let size = patches.iter().fold(xml.len(), |size, (range, text)| {
         size + text.len() - range.len()
     });

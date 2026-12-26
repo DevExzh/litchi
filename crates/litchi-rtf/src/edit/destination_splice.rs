@@ -113,7 +113,7 @@ pub(super) fn publish(source: &Package, operations: &[Operation]) -> Result<Pack
             paragraphs,
         )?);
     }
-    splices.sort_by_key(|splice| splice.range.start);
+    litchi_core::sort::by_key(&mut splices, |splice| splice.range.start);
     for pair in splices.windows(2) {
         if let [left, right] = pair
             && right.range.start < left.range.end

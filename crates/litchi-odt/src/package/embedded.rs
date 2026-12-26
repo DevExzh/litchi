@@ -446,7 +446,7 @@ pub(crate) fn apply_batch(
         &mut splices,
     )?;
 
-    splices.sort_by_key(|(span, _)| span.start);
+    litchi_core::sort::by_key(&mut splices, |(span, _)| span.start);
     for pair in splices.windows(2) {
         if pair[0].0.end > pair[1].0.start {
             return invalid("embedded-resource batch selects overlapping resource owners");
@@ -740,7 +740,7 @@ fn plan_owner_removals(
         let owner = frames.get(owner_index).ok_or_else(|| {
             Error::InvalidFormat("embedded-resource frame owner index is invalid".to_string())
         })?;
-        members.sort_by_key(|span| span.start);
+        litchi_core::sort::by_key(&mut members, |span| span.start);
         for pair in members.windows(2) {
             if pair[0].end > pair[1].start {
                 return invalid("embedded-resource batch selects overlapping resource members");

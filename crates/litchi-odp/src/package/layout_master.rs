@@ -1184,7 +1184,7 @@ fn validate_name(value: &str, context: &str) -> Result<()> {
 }
 
 fn apply(xml: &str, mut edits: Vec<(usize, usize, String)>) -> Result<String> {
-    edits.sort_by_key(|edit| std::cmp::Reverse(edit.0));
+    litchi_core::sort::by_key(&mut edits, |edit| std::cmp::Reverse(edit.0));
     let mut boundary = xml.len();
     let mut output = xml.to_string();
     for (start, end, replacement) in edits {

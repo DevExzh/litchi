@@ -378,7 +378,7 @@ impl Splices {
 
     fn apply(mut self, xml: &[u8]) -> Result<Vec<u8>> {
         // Stable: insertions at one offset keep their staging order.
-        self.0.sort_by_key(|(start, end, _)| (*start, *end));
+        litchi_core::sort::by_key(&mut self.0, |(start, end, _)| (*start, *end));
         let extra = self.0.iter().map(|(_, _, bytes)| bytes.len()).sum();
         let mut output = buffer(staging_add(xml.len(), extra)?)?;
         let mut cursor = 0usize;
