@@ -258,50 +258,36 @@ fn promote(
     super::insert_formats(xml, spans, table, container, markup, max)
 }
 
+pub(crate) enum Insert {
+    Rows(u32),
+    Column,
+}
+
 #[cold]
 pub(crate) fn source<'a>(
     package: &Archive,
     bytes: &'a [u8],
     sheet: &str,
     max: usize,
-    insertions: usize,
+    insertions: Option<Insert>,
 ) -> Result<Cow<'a, [u8]>> {
     let xml = package.content_xml();
     if xml.contains(":map") {
         let spans = scan(xml)?;
         let (table, container, catalog) = format_spans(xml, &spans, sheet)?;
-        // Make space for an insertion by shortening only the repeated
-        // blank tail added for a map that reaches the last row.
-        if insertions > 0
-            && container.is_some()
-            && let Some(row) = row_runs(xml, &spans, table)?.last()
-            && row.first.saturating_add(row.repeat) == super::MAX_ROWS
-            && let Ok(count) = u32::try_from(insertions)
-            && row.repeat > count
+        if let Some(insert) = insertions
+            && !catalog.is_empty()
         {
-            let s = &spans[row.span];
-            let tag = &xml[s.start..s.tag_end];
-            if s.parent == Some(table)
-                && grid::padding_row(tag)?
-                && xml[s.tag_end..s.end].split_inclusive('>').all(|part| {
-                    part == "</table:table-row>"
-                        || part.starts_with("<table:table-cell")
-                            && part.ends_with("/>")
-                            && !part.contains("office:")
-                            && !part.contains("formula")
-                })
-            {
-                let tag = super::set_attr(
-                    tag,
-                    "table:number-rows-repeated",
-                    Some(&(row.repeat - count).to_string()),
-                )?;
-                let text = tag + &xml[s.tag_end..s.end];
-                return Ok(Cow::Owned(splice_sheet(
-                    bytes,
-                    vec![(s.start..s.end, text.into_bytes())],
-                    max,
-                )?));
+            let grid = super::layout::shift::Grid {
+                package,
+                xml,
+                spans: &spans,
+                table,
+                sheet,
+            };
+            let edits = grid::make_space(&grid, insert)?;
+            if !edits.is_empty() {
+                return Ok(Cow::Owned(splice_sheet(bytes, edits, max)?));
             }
         }
         if catalog.is_empty() {
@@ -518,7 +504,13 @@ pub(crate) fn refresh(
             table,
             sheet: &sheet,
         };
-        grid::project(&grid, &rules, &mut styles, &mut edits)?;
+        grid::project(
+            &grid,
+            &rules,
+            &mut styles,
+            &mut edits,
+            matches!(update, Update::Reconcile(_)),
+        )?;
     }
     if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);

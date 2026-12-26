@@ -16,11 +16,100 @@ fn repeated(tag: &str, key: &str, n: u32) -> Result<String> {
     set_attr(tag, key, (n > 1).then(|| n.to_string()).as_deref())
 }
 
-// A local namespace declaration identifies padding without changing the
-// ODF data model. Any authored attribute makes the row permanent.
-pub(super) fn padding_row(tag: &str) -> Result<bool> {
-    Ok(tag.contains("xmlns:cfpad=")
-        && repeated(tag, ROWS, 1)? == format!(r#"<table:table-row xmlns:cfpad="{TABLE}">"#))
+// Projection can extend a sheet but must never erase producer markup.
+// A local namespace declaration identifies runs we created. Only their
+// repeat counts and plain conditional styles are expendable.
+fn padding(grid: &Grid<'_>, run: &RowRun, styles: &mut Styles, row: bool) -> Result<bool> {
+    let Grid {
+        xml, spans, table, ..
+    } = *grid;
+    let s = &spans[run.span];
+    let tag = &xml[s.start..s.tag_end];
+    if !tag.contains("xmlns:cfpad=") {
+        return Ok(false);
+    }
+    if !row {
+        if s.local != "table-cell" || !tag.ends_with("/>") {
+            return Ok(false);
+        }
+        let mut bare = repeated(tag, COLS, 1)?;
+        if let Some(name) = attribute(xml, s, b"table:style-name")? {
+            if !styles.plain_map(&name)? {
+                return Ok(false);
+            }
+            bare = set_attr(&bare, "table:style-name", None)?;
+        }
+        return Ok(bare == blank_cell());
+    }
+    if s.parent != Some(table) || repeated(tag, ROWS, 1)? != blank_row() {
+        return Ok(false);
+    }
+    let mut cursor = s.tag_end;
+    for cell in cell_runs(xml, spans, run.span)? {
+        if spans[cell.span].start != cursor || !padding(grid, &cell, styles, false)? {
+            return Ok(false);
+        }
+        cursor = spans[cell.span].end;
+    }
+    Ok(cursor == s.close_start)
+}
+
+fn blank_cell() -> String {
+    format!(r#"<table:table-cell xmlns:cfpad="{TABLE}"/>"#)
+}
+fn blank_row() -> String {
+    format!(r#"<table:table-row xmlns:cfpad="{TABLE}">"#)
+}
+
+// Structural insertion needs space only when a generated tail reaches
+// the grid edge. Leave the rest in place for ordinary address shifting.
+pub(super) fn make_space(grid: &Grid<'_>, insert: super::Insert) -> Result<Vec<Splice>> {
+    let Grid {
+        xml, spans, table, ..
+    } = *grid;
+    let mut styles = Styles::read(xml, spans, &Default::default())?;
+    let mut edits = Vec::new();
+    let rows = row_runs(xml, spans, table)?;
+    let mut shorten = |runs: &[RowRun], rows: bool, count: u32| -> Result<()> {
+        let limit = if rows {
+            super::super::MAX_ROWS
+        } else {
+            super::super::MAX_COLUMNS
+        };
+        let Some(last) = runs.last() else {
+            return Ok(());
+        };
+        let mut n = last
+            .first
+            .saturating_add(last.repeat)
+            .saturating_add(count)
+            .saturating_sub(limit);
+        for r in runs.iter().rev() {
+            if n == 0 || !padding(grid, r, &mut styles, rows)? {
+                break;
+            }
+            let s = &spans[r.span];
+            let rest = r.repeat.saturating_sub(n);
+            let bytes = if rest == 0 {
+                Vec::new()
+            } else {
+                grid.fragment(r, rest, if rows { ROWS } else { COLS }, &[], true)?
+                    .into_bytes()
+            };
+            edits.push((s.start..s.end, bytes));
+            n = n.saturating_sub(r.repeat);
+        }
+        Ok(())
+    };
+    match insert {
+        super::Insert::Rows(n) => shorten(&rows, true, n)?,
+        super::Insert::Column => {
+            for row in rows {
+                shorten(&cell_runs(xml, spans, row.span)?, false, 1)?
+            }
+        },
+    }
+    Ok(edits)
 }
 
 fn cuts(runs: &[RowRun], boundaries: &mut Vec<u32>) {
@@ -49,11 +138,20 @@ pub(super) fn project(
     rules: &Rules,
     styles: &mut Styles,
     edits: &mut Vec<Splice>,
+    reconcile: bool,
 ) -> Result<()> {
     let Grid {
         xml, spans, table, ..
     } = *grid;
-    let rows = row_runs(xml, spans, table)?;
+    let mut rows = row_runs(xml, spans, table)?;
+    while !reconcile
+        && let Some(last) = rows.last()
+        && padding(grid, last, styles, true)?
+    {
+        let s = &spans[last.span];
+        edits.push((s.start..s.end, Vec::new()));
+        rows.pop();
+    }
     let mut breaks = Vec::new();
     for &((top, _, bottom, _), _) in &rules.ranges {
         breaks.extend([top, bottom + 1]);
@@ -74,17 +172,27 @@ pub(super) fn project(
     let mut extra = String::new();
     let mut replacement = String::new();
     let mut idx = 0;
-    // Only a suffix made entirely of padding can disappear. A blank row
-    // between two ranges still counts toward every later address.
-    let mut padding = Vec::new();
     for part in breaks.windows(2) {
         let (first, end) = (part[0], part[1]);
         let run = rows.get(idx);
         let row = run.map(|r| &spans[r.span]);
-        let cells = match run {
+        let mut cells = match run {
             Some(r) => cell_runs(xml, spans, r.span)?,
             None => Vec::new(),
         };
+        let mut trimmed = None;
+        while !reconcile
+            && let Some(last) = cells.last()
+            && padding(grid, last, styles, false)?
+        {
+            let s = &spans[last.span];
+            let (start, finish) = trimmed.unwrap_or((s.end, s.end));
+            if s.end != start {
+                break;
+            }
+            trimmed = Some((s.start, finish));
+            cells.pop();
+        }
         let mut boundaries = Vec::new();
         let mut active = Vec::new();
         for &((a, b, c, d), i) in &rules.ranges {
@@ -112,7 +220,6 @@ pub(super) fn project(
             boundaries.sort_unstable();
             boundaries.dedup();
         }
-        let mut empty = true;
         let mut body = String::new();
         let mut cursor = row.map_or(0, |r| r.tag_end);
         let mut ci = 0;
@@ -138,9 +245,7 @@ pub(super) fn project(
                 .unwrap_or_default();
             styles.check(&current, default, &maps);
             let name = styles.select(&current, default, &maps)?;
-            let mut tag = s
-                .map_or("<table:table-cell/>", |s| &xml[s.start..s.tag_end])
-                .to_owned();
+            let mut tag = s.map_or_else(blank_cell, |s| xml[s.start..s.tag_end].to_owned());
             if let Some(s) = s
                 && cursor < s.start
             {
@@ -152,10 +257,6 @@ pub(super) fn project(
             if cell.is_none() && next - col != 1 {
                 tag = repeated(&tag, COLS, next - col)?;
             }
-            empty &= tag == "<table:table-cell/>"
-                || tag.starts_with("<table:table-cell table:number-columns-repeated=")
-                    && tag.bytes().filter(|b| *b == b'=').count() == 1
-                    && tag.ends_with("/>");
             if let (Some(s), Some(cell)) = (s, cell) {
                 let original = col == cell.first && run.is_some_and(|r| first == r.first);
                 if original && next - col == cell.repeat {
@@ -179,6 +280,10 @@ pub(super) fn project(
             }
         }
         if let (Some(s), Some(run)) = (row, run) {
+            if let Some((a, b)) = trimmed {
+                body.push_str(&xml[cursor..a]);
+                cursor = b;
+            }
             if cursor < s.close_start {
                 body.push_str(&xml[cursor..s.close_start]);
             }
@@ -189,7 +294,6 @@ pub(super) fn project(
                 && count == run.repeat
                 && body == xml[s.tag_end..s.close_start.max(s.tag_end)]
             {
-                padding.clear();
                 idx += 1;
                 continue;
             }
@@ -215,47 +319,23 @@ pub(super) fn project(
                 replacement.push_str(&body);
                 replacement.push_str(&xml[s.close_start..s.end]);
             }
-            if s.parent == Some(table)
-                && empty
-                && count == run.repeat
-                && padding_row(&tag)?
-                && xml[s.tag_end..s.close_start.max(s.tag_end)]
-                    .split_inclusive('>')
-                    .all(|c| {
-                        c.starts_with("<table:table-cell ") && c.ends_with("/>")
-                            || c == "<table:table-cell/>"
-                    })
-            {
-                padding.push(edits.len());
-            } else {
-                padding.clear();
-            }
             if end == run.first.saturating_add(run.repeat) {
                 edits.push((s.start..s.end, compact(std::mem::take(&mut replacement))?));
                 idx += 1;
             }
         } else {
-            let tag = repeated(
-                &format!(r#"<table:table-row xmlns:cfpad="{TABLE}">"#),
-                ROWS,
-                end - first,
-            )?;
+            let tag = repeated(&blank_row(), ROWS, end - first)?;
             extra.push_str(&tag);
-            extra.push_str(if body.is_empty() {
-                "<table:table-cell/>"
-            } else {
-                &body
-            });
+            if body.is_empty() {
+                body = blank_cell();
+            }
+            extra.push_str(&body);
             extra.push_str("</table:table-row>");
         }
     }
     if !extra.is_empty() {
         let at = after_rows(spans, table);
         edits.push((at..at, extra.into_bytes()));
-    } else {
-        for i in padding {
-            edits[i].1.clear();
-        }
     }
     Ok(())
 }

@@ -567,3 +567,28 @@ fn removed_maps_never_discard_authored_row_settings() {
         .must();
     assert!(xml(&removed).contains(rows));
 }
+
+#[test]
+fn projection_reclaims_distant_rows_and_full_width_tails() {
+    let mut file = workbook()
+        .add(
+            "/Sheet1",
+            comparison("A1:XFD1", "greaterThan", "1", "#FF0000"),
+        )
+        .must()
+        .file;
+    for book in [&file, &file.remove("/Sheet1/cf[1]").must()] {
+        book.add("/Sheet1", NewNode::wire("col").at(position(0)))
+            .must();
+    }
+    for i in 1..=8 {
+        let area = format!("C{}:C{}", 50 * i, 50 * i + 1);
+        file = file
+            .set("/Sheet1/cf[1]", props! {Key::wire("ref")=>area})
+            .must();
+        assert!(xml(&file).matches("<table:table-row").count() <= 5);
+    }
+    let removed = file.remove("/Sheet1/cf[1]").must();
+    assert_eq!(xml(&removed).matches("<table:table-row").count(), 3);
+    assert!(!xml(&removed).contains("number-columns-repeated"));
+}

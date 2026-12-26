@@ -1894,7 +1894,13 @@ impl Edit {
             .filter(|e| matches!(e, LogicalRowOperation::Insert { .. }))
             .count();
         let bytes = crate::advanced::edit_logical_rows(
-            &self.rule_source(sheet, insertions)?,
+            &self.rule_source(
+                sheet,
+                u32::try_from(insertions)
+                    .ok()
+                    .filter(|&n| n != 0)
+                    .map(crate::advanced::sheet_features::maps::Insert::Rows),
+            )?,
             sheet,
             edits,
             self.before.limits.package_bytes,
@@ -2354,7 +2360,7 @@ impl Edit {
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<usize> {
         let (bytes, position) = crate::advanced::sheet_features::add_format(
-            &self.rule_source(sheet, 0)?,
+            &self.rule_source(sheet, None)?,
             sheet,
             format,
             style,
@@ -2378,7 +2384,7 @@ impl Edit {
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<()> {
         let bytes = crate::advanced::sheet_features::set_format(
-            &self.rule_source(sheet, 0)?,
+            &self.rule_source(sheet, None)?,
             sheet,
             index,
             format,
@@ -2395,7 +2401,7 @@ impl Edit {
     /// Returns an error for a missing format, bounds, or splice failure.
     pub fn remove_sheet_format(&mut self, sheet: &str, index: usize) -> FamilyResult<()> {
         let bytes = crate::advanced::sheet_features::remove_format(
-            &self.rule_source(sheet, 0)?,
+            &self.rule_source(sheet, None)?,
             sheet,
             index,
             self.before.limits.package_bytes,

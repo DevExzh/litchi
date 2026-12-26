@@ -102,6 +102,16 @@ impl Styles {
         Ok(styles)
     }
 
+    pub(super) fn plain_map(&mut self, name: &str) -> Result<bool> {
+        if let Some(&i) = self.mapped.get(name)
+            && self.bases.get(name) == Some(&plain("")?)
+        {
+            self.bindings[i].touched = true;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub(super) fn mapped(&self, name: &str) -> bool {
         self.mapped.contains_key(name)
     }
