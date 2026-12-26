@@ -61,6 +61,72 @@ impl Presentation {
     }
 }
 
+/// Replacing the entire object with a picture also releases the OLE flag,
+/// pictureId and activation action. Independent clicks and anchors survive.
+fn detach(shape: &[u8], id: u32, kind: PictureFrameKind) -> Result<Vec<u8>> {
+    use crate::slide_order::objects::filter;
+    let mut found = false;
+    let bytes = filter(shape, &mut |r| match wire::record_type(r)? {
+        0xf00a => {
+            let mut fsp = r.to_vec();
+            *fsp.get_mut(12).ok_or_else(missing)? &= !0x10;
+            Ok(Some(fsp))
+        },
+        0xf00b | 0xf121 | 0xf122 => {
+            let n = usize::from(wire::record_instance(r)?);
+            let mut opt = r.to_vec();
+            for prop in opt[8..].chunks_exact_mut(6).take(n) {
+                if u16::from_le_bytes([prop[0], prop[1]]) & 0xbfff == 0x010b
+                    && read_payload_u32(prop, 2)? == id
+                {
+                    prop[2..].fill(0);
+                }
+            }
+            Ok(Some(opt))
+        },
+        0xf011 => {
+            let data = filter(
+                r,
+                &mut |host| match RecordType::from(wire::record_type(host)?) {
+                    RecordType::ExternalObjectRefAtom if read_payload_u32(host, 8)? == id => {
+                        found = true;
+                        Ok(Some(Vec::new()))
+                    },
+                    RecordType::AnimationInfo if kind == PictureFrameKind::Media && found => {
+                        Ok(Some(Vec::new()))
+                    },
+                    // The frame reader requires one object reference and
+                    // at most one activation action on this ClientData.
+                    RecordType::InteractiveInfo
+                        if found
+                            && wire::children(host)?.next().transpose()?.is_some_and(|a| {
+                                a.get(2..4)
+                                    == Some(&RecordType::InteractiveInfoAtom.as_u16().to_le_bytes())
+                                    && matches!(
+                                        (kind, a.get(16)),
+                                        (PictureFrameKind::OleObject, Some(5))
+                                            | (PictureFrameKind::Media, Some(6))
+                                    )
+                            }) =>
+                    {
+                        Ok(Some(Vec::new()))
+                    },
+                    _ => Ok(None),
+                },
+            )?;
+            Ok(data.map(|record| {
+                if record.len() == 8 {
+                    Vec::new()
+                } else {
+                    record
+                }
+            }))
+        },
+        _ => Ok(None),
+    })?;
+    bytes.filter(|_| found).ok_or_else(missing)
+}
+
 fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result<()> {
     let start = out.len();
     out.extend_from_slice(shape);
@@ -213,12 +279,22 @@ impl Transaction {
             let shapes = slide.shapes()?;
             let mut selected = HashMap::new();
             let mut edits = Vec::with_capacity(targets.len());
+            let mut media = Vec::new();
             for (index, data, name) in targets {
                 let shape = shapes.get(index).ok_or_else(missing)?;
                 let picture = shape
                     .as_picture()
-                    .filter(|p| p.frame_kind() == PictureFrameKind::Picture)
+                    .filter(|p| {
+                        p.frame_kind() == PictureFrameKind::Picture
+                            || p.external_object_id().is_some()
+                    })
                     .ok_or_else(missing)?;
+                let external = picture
+                    .external_object_id()
+                    .map(|id| (id, picture.frame_kind()));
+                if picture.frame_kind() == PictureFrameKind::Media {
+                    media.push(shape.id());
+                }
                 let name = name.filter(|&n| shape.name().or_else(|| picture.name()) != Some(n));
                 let old = usize::from(picture.blip_id().ok_or_else(missing)?.get());
                 let Some(image::Block::Entry(entry)) = blocks.get(old - 1) else {
@@ -234,7 +310,7 @@ impl Transaction {
                 let kind = crate::writer::blip::replacement_kind(data).map_err(Error::Refused)?;
                 let payload = crate::writer::blip::bitmap_payload(data);
                 if blip.data() == data || blip.data() == payload {
-                    edits.push((old as u32, old as u32, name));
+                    edits.push((old as u32, old as u32, name, external));
                     continue;
                 }
                 if !matches!(
@@ -257,22 +333,28 @@ impl Transaction {
                 // Leave the original BLIP available to previous user edits.
                 entries[old - 1][32..36].copy_from_slice(&counts[old].to_le_bytes());
                 entries[next - 1][32..36].copy_from_slice(&counts[next].to_le_bytes());
-                edits.push((old as u32, next as u32, name));
+                edits.push((old as u32, next as u32, name, external));
             }
-            if edits
-                .iter()
-                .all(|(old, next, name)| old == next && name.is_none())
-            {
+            if edits.iter().all(|(old, next, name, external)| {
+                old == next && name.is_none() && external.is_none()
+            }) {
                 continue;
             }
             let limits = crate::odraw::limits_for_source(self.source.limits());
-            let update = self.rewrite_frames(
+            let mut update = self.rewrite_frames(
                 &reader,
                 position,
                 shapes,
                 selected,
                 &mut |slot, child, output| {
-                    let (old, next, name) = edits[slot];
+                    let (old, next, name, external) = edits[slot];
+                    let detached;
+                    let child = if let Some((id, kind)) = external {
+                        detached = detach(child, id, kind)?;
+                        detached.as_slice()
+                    } else {
+                        child
+                    };
                     let renamed;
                     let child = if let Some(name) = name {
                         renamed = super::rewrite(
@@ -294,6 +376,15 @@ impl Transaction {
                     }
                 },
             )?;
+            if let Some(update) = &mut update {
+                for id in media {
+                    if let Some(after) =
+                        crate::slide_order::objects::without_playback(&update.after, id)?
+                    {
+                        update.after = after.into();
+                    }
+                }
+            }
             changed.extend(update);
         }
         if changed.is_empty() {

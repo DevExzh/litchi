@@ -692,6 +692,7 @@ mod grids;
 mod insert;
 mod layout;
 mod notes;
+mod objects;
 mod order;
 mod photo_album;
 mod scheme;
@@ -3162,7 +3163,16 @@ impl Transaction {
         )?;
         // Nothing is staged yet, so the publishing editor reads exactly the
         // working artifact's persisted slide payloads.
-        let before_slides = editor_persisted_slides(&editor, &working.document)?;
+        let mut before_slides = editor_persisted_slides(&editor, &working.document)?;
+        // A stored undo can reattach a removed slide under its original ID.
+        for slide in document_commit.snapshot().slides() {
+            let id = slide.persist_id();
+            if !self.inserted_records.contains_key(&id)
+                && let std::collections::btree_map::Entry::Vacant(slot) = before_slides.entry(id)
+            {
+                slot.insert(editor.persisted_record(id)?);
+            }
+        }
         let live = editor.persisted_record(source.document_persist_id)?;
         if live.as_slice() != working.document.bytes() {
             return Err(PackageError::Corrupted(
@@ -4127,7 +4137,12 @@ impl Patch {
     }
 
     pub(crate) fn changes_persist_membership(&self) -> bool {
-        self.formatting.iter().any(|change| matches!(change,FormattingChange::Element(element) if element.rewrites.iter().any(|r|matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty()))))
+        self.formatting.iter().any(|change| {
+            matches!(change, FormattingChange::Element(element) if element.rewrites.iter().any(|r| {
+                matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty())
+                    && crate::record_wire::record_type(if r.before.is_empty() { &r.after } else { &r.before }).ok() != Some(crate::RecordType::ExternalOleObjectStg.as_u16())
+            }))
+        })
     }
 
     /// Converts this patch to the common bounded deterministic-JSON envelope.
@@ -4283,6 +4298,13 @@ impl Patch {
             };
             formatting_operations.push(pair);
         }
+        // The inverse document rewrite checks the exact pre-removal slide
+        // list. Keep its identifiers when undoing a release of objects.
+        let restore = self.formatting.iter().any(|change| {
+            matches!(change, FormattingChange::Element(edit) if edit.rewrites.iter().any(|r|
+                r.owner == records::Owner::Document && r.before.len() > r.after.len()
+                && self.before.document.record().children.iter().any(|c| c.record_type == crate::RecordType::ExObjList)))
+        });
         let mut structural_operations = Vec::new();
         for structural_change in &self.structural {
             let (forward, inverse) = match structural_change {
@@ -4303,10 +4325,16 @@ impl Patch {
                     )?,
                 ),
                 StructuralChange::Remove(list_change) => {
-                    let payload = encode_payload(&normalized_payload(&list_change.payload))
-                        .map_err(|_error| litchi_core::patch::PatchError::InvalidText {
+                    let payload = if restore {
+                        encode_payload(&list_change.payload)
+                    } else {
+                        encode_payload(&normalized_payload(&list_change.payload))
+                    }
+                    .map_err(|_error| {
+                        litchi_core::patch::PatchError::InvalidText {
                             field: "slide transfer payload",
-                        })?;
+                        }
+                    })?;
                     let reverse_blob = reverse_blobs.insert(payload)?;
                     (
                         durable_remove_operation(
@@ -5496,6 +5524,9 @@ fn apply_durable_structural(
                 return Err(invalid_durable_patch(
                     "slide insertion master precondition disagrees with its blob",
                 ));
+            }
+            if objects::reattach(transaction, position, &payload)? {
+                return Ok(());
             }
             let plan = TransferPlan {
                 target_artifact: artifact.to_string(),

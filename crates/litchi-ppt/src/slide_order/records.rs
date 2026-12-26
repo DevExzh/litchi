@@ -284,7 +284,10 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         let persist_id = owner_persist_id(snapshot, rewrite.owner)?;
         if rewrite.before.is_empty()
             && matches!(rewrite.owner, Owner::Persist(_))
-            && crate::record_wire::record_type(&rewrite.after)? == crate::RecordType::Notes.as_u16()
+            && matches!(
+                crate::RecordType::from(crate::record_wire::record_type(&rewrite.after)?),
+                crate::RecordType::Notes | crate::RecordType::ExternalOleObjectStg
+            )
         {
             editor.insert_persisted_record(persist_id, rewrite.after.to_vec())?;
             continue;
@@ -295,7 +298,15 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
             )
             .into());
         }
-        editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
+        if rewrite.after.is_empty()
+            && matches!(rewrite.owner, Owner::Persist(_))
+            && crate::record_wire::record_type(&rewrite.before)?
+                == crate::RecordType::ExternalOleObjectStg.as_u16()
+        {
+            editor.remove_persisted_record(persist_id)?;
+        } else {
+            editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
+        }
     }
     if let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
         && let Some(source) = editor.presentation_stream(super::link_cache::STREAM)
@@ -332,14 +343,18 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     // One look at the stored records of the slides serves all of them.
     let mut stored = None;
     for rewrite in rewrites {
-        let after = if let Owner::Slide(_) = rewrite.owner
+        let after = if matches!(rewrite.owner, Owner::Slide(_) | Owner::Persist(_))
             && !published.has_signature
         {
             let editor = match &mut stored {
                 Some(editor) => editor,
                 stored => stored.insert(super::records_of(&published)?),
             };
-            editor.persisted_record(owner_persist_id(&published, rewrite.owner)?)?
+            let id = owner_persist_id(&published, rewrite.owner)?;
+            if rewrite.after.is_empty() && editor.source_record(id).is_err() {
+                continue;
+            }
+            editor.persisted_record(id)?
         } else {
             owner_record(&published, rewrite.owner)?
         };
@@ -436,7 +451,14 @@ pub(crate) fn apply_durable(
                 .ok_or_else(|| super::invalid_durable_patch("element record field is missing"))
         };
         let owner = parse_owner(field("owner")?)?;
-        let before = owner_record(snapshot, owner)?;
+        let before = if matches!(owner, Owner::Persist(_))
+            && field("before_sha256")? == super::artifact_hash(&[])
+        {
+            // Insertion checks that the identifier is absent.
+            Vec::new()
+        } else {
+            owner_record(snapshot, owner)?
+        };
         if super::artifact_hash(&before) != field("before_sha256")? {
             return Err(PackageError::InvalidFormat(
                 "PPT durable element-record precondition does not match".into(),

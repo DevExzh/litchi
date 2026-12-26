@@ -1,0 +1,487 @@
+//! Release document objects only after the last page using them goes away.
+//! A removed slide can still have a persist directory entry. It is evidence
+//! of an earlier deletion, even when the deletion was made by an old writer.
+
+use super::records::{Owner, Rewrite};
+use super::{FormattingChange, Result, StructuralChange, Transaction, read_payload_u32};
+use crate::{RecordType as T, record_wire as wire};
+use std::collections::{BTreeSet, HashSet};
+
+#[derive(Default)]
+struct Uses {
+    objects: HashSet<u32>,
+    links: HashSet<u32>,
+    sounds: HashSet<u32>,
+    /// The sole media target of a timeline, or zero if there are others.
+    playback: Option<u32>,
+}
+
+impl Uses {
+    fn outline(&mut self, record: &crate::Record) -> Result<()> {
+        if record.record_type == T::InteractiveInfo {
+            for atom in &record.children {
+                if atom.record_type == T::InteractiveInfoAtom {
+                    self.links.insert(read_payload_u32(&atom.data, 4)?);
+                    self.sounds.insert(read_payload_u32(&atom.data, 0)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // OfficeArt client records are atoms whose payload is a PPT record list.
+    fn scan(&mut self, record: &[u8], depth: usize) -> Result<()> {
+        if depth == 0 {
+            return Err(
+                super::PackageError::ResourceLimit("PPT object reference depth".into()).into(),
+            );
+        }
+        let ty = wire::record_type(record)?;
+        let data = wire::payload(record)?;
+        match T::from(ty) {
+            T::ExternalObjectRefAtom => {
+                self.objects.insert(read_payload_u32(data, 0)?);
+                return Ok(());
+            },
+            T::InteractiveInfoAtom => {
+                self.sounds.insert(read_payload_u32(data, 0)?);
+                self.links.insert(read_payload_u32(data, 4)?);
+                return Ok(());
+            },
+            T::SSSlideInfoAtom => {
+                self.sounds.insert(read_payload_u32(data, 4)?);
+                return Ok(());
+            },
+            T::AnimationInfoAtom => {
+                self.sounds.insert(read_payload_u32(data, 8)?);
+                return Ok(());
+            },
+            T::VisualShapeAtom => {
+                let id = read_payload_u32(data, 8)?;
+                let reference = read_payload_u32(data, 4)?;
+                if reference == 2 {
+                    self.sounds.insert(id);
+                }
+                self.playback = Some(
+                    if reference == 1
+                        && read_payload_u32(data, 0)? == 3
+                        && self.playback.is_none_or(|prior| prior == id)
+                    {
+                        id
+                    } else {
+                        0
+                    },
+                );
+                return Ok(());
+            },
+            T::PPDrawing
+            | T::BinaryTagData
+            | T::Slide
+            | T::MainMaster
+            | T::Handout
+            | T::Notes
+            | T::InteractiveInfo
+            | T::AnimationInfo
+            | T::ProgTags
+            | T::ProgBinaryTag
+            | T::ExtTimeNode
+            | T::TimeSubEffectContainer
+            | T::TimeClientVisualElement => {},
+            _ if matches!(ty, 0xf002..=0xf004 | 0xf00d | 0xf011) => {},
+            _ if (0xf125..=0xf145).contains(&ty) && wire::record_version(record)? == 15 => {},
+            _ => return Ok(()),
+        }
+
+        for child in wire::children(record)? {
+            self.scan(child?, depth - 1)?;
+        }
+        Ok(())
+    }
+}
+
+impl Transaction {
+    pub(crate) fn release_objects(&mut self) -> Result<()> {
+        let doc = &self.working.document;
+        if self.working.has_signature
+            || !doc
+                .record()
+                .children
+                .iter()
+                .any(|r| r.record_type == T::ExObjList)
+            || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
+        {
+            return Ok(());
+        }
+        let mut live = Uses::default();
+        let mut gone = Uses::default();
+        let depth = self.working.limits.max_depth().min(64);
+        let mut kept: HashSet<_> = self
+            .document
+            .slides()?
+            .iter()
+            .map(|s| s.persist_id())
+            .collect();
+        kept.extend(doc.masters().iter().map(|m| m.persist_id()));
+        // A copied slide may still be staged. Its shape and outline references
+        // have equal standing with those of slides already on disk.
+        for change in &self.structural {
+            if let StructuralChange::Insert(insert) = change {
+                for r in &insert.payload.group {
+                    live.outline(r)?;
+                }
+            }
+        }
+        let editor = super::records_of(&self.working)?;
+        for page in self.inserted_records.values() {
+            live.scan(page, depth)?;
+        }
+        for id in editor.persist_ids() {
+            let Ok(page) = editor.source_record(id) else {
+                continue;
+            };
+            match T::from(wire::record_type(page)?) {
+                T::Slide if !kept.contains(&id) => {
+                    // Old, inactive payloads can be incomplete.
+                    let _ = gone.scan(page, depth);
+                },
+                T::Slide | T::Notes | T::Handout | T::MainMaster => {
+                    if live.scan(page, depth).is_err() {
+                        // Opaque owners might still use a definition.
+                        return Ok(());
+                    }
+                },
+                _ => {},
+            }
+        }
+        // Include actions in outline text. An outline travels with the
+        // SlidePersistAtom before it, even after reordering.
+        for list in &doc.record().children {
+            if list.record_type != T::SlideListWithText {
+                continue;
+            }
+            let mut active = true;
+            for r in &list.children {
+                if r.record_type == T::SlidePersistAtom && list.instance == 0 {
+                    active = kept.contains(&read_payload_u32(&r.data, 0)?);
+                }
+                if active {
+                    live.outline(r)?;
+                }
+            }
+        }
+        for change in &self.formatting {
+            if let FormattingChange::Element(elements) = change {
+                for rewrite in &elements.rewrites {
+                    if matches!(rewrite.owner, Owner::Slide(_) | Owner::Persist(_))
+                        && !rewrite.before.is_empty()
+                    {
+                        let _ = gone.scan(&rewrite.before, depth);
+                    }
+                }
+            }
+        }
+        // A plain text replacement can also remove a complete linked range.
+        if let Some(source) = &self.opened {
+            let mut visited = HashSet::new();
+            for change in &self.text_changes {
+                let pos = change.target.slide().get();
+                if visited.insert(pos)
+                    && let Some(slide) = self.source.document.slides().get(pos)
+                    && let Ok(record) = source.0.record_bytes_in_snapshot(slide.persist_id())
+                {
+                    let _ = gone.scan(record, depth);
+                }
+            }
+        }
+        for list in &self.source.document.record().children {
+            if list.record_type == T::SlideListWithText {
+                for r in &list.children {
+                    gone.outline(r)?;
+                }
+            }
+        }
+        gone.objects
+            .retain(|id| *id != 0 && !live.objects.contains(id));
+        gone.links.retain(|id| *id != 0 && !live.links.contains(id));
+        if gone.objects.is_empty() && gone.links.is_empty() {
+            return Ok(());
+        }
+        let mut removed = BTreeSet::new();
+        let mut retained = HashSet::new();
+        let mut tips = HashSet::new();
+        let mut sounds = HashSet::new();
+        let before = doc.bytes();
+        let after = filter(before, &mut |r| {
+            if wire::record_type(r)? != T::ExObjList.as_u16() {
+                return Ok(None);
+            }
+            let list = filter(r, &mut |entry| {
+                let Some((id, storage, sound)) = definition(entry) else {
+                    return Ok(None);
+                };
+                let link = wire::record_type(entry)? == T::ExternalHyperlink.as_u16();
+                let released = if link { &gone.links } else { &gone.objects };
+                if !released.contains(&id) {
+                    retained.insert(storage);
+                    live.sounds.insert(sound);
+                    return Ok(None);
+                }
+                if storage != 0 {
+                    removed.insert(storage);
+                }
+                if sound != 0 {
+                    sounds.insert(sound);
+                }
+                if link {
+                    tips.insert(id);
+                }
+                Ok(Some(Vec::new()))
+            })?;
+            Ok(list.map(|list| if list.len() == 20 { Vec::new() } else { list }))
+        })?;
+        let Some(mut after) = after else {
+            return Ok(());
+        };
+        sounds.retain(|id| !live.sounds.contains(id));
+        if !tips.is_empty() || !sounds.is_empty() {
+            after = prune_extras(&after, &tips, &sounds, 0)?.unwrap_or(after);
+        }
+        let mut rewrites = vec![Rewrite {
+            owner: Owner::Document,
+            before: before.into(),
+            after: after.into(),
+        }];
+        for id in removed {
+            if !retained.contains(&id)
+                && let Ok(record) = editor.source_record(id)
+                && wire::record_type(record)? == T::ExternalOleObjectStg.as_u16()
+            {
+                rewrites.push(Rewrite {
+                    owner: Owner::Persist(id),
+                    before: record.into(),
+                    after: [].into(),
+                });
+            }
+        }
+        // A joined drawing edit may already have a Pictures stream change.
+        // Release the objects separately, with the matching hyperlink cache.
+        self.publish_pages(rewrites)?;
+        self.live_document_changed = true;
+        Ok(())
+    }
+}
+
+// (ExObjId, optional storage persist ID, optional embedded sound ID)
+fn definition(entry: &[u8]) -> Option<(u32, u32, u32)> {
+    let ty = T::from(wire::record_type(entry).ok()?);
+    if !matches!(
+        ty,
+        T::ExternalOleEmbed
+            | T::ExternalOleLink
+            | T::ExternalOleControl
+            | T::ExternalHyperlink
+            | T::ExternalMidiAudio
+            | T::ExternalCdAudio
+            | T::ExternalWavAudioEmbedded
+            | T::ExternalWavAudioLink
+            | T::ExternalAviMovie
+            | T::ExternalMciMovie
+            | T::ExternalVideo
+    ) {
+        return None;
+    }
+    let mut id = None;
+    let mut sound = 0;
+    for atom in wire::children(entry).ok()? {
+        let atom = atom.ok()?;
+        let data = wire::payload(atom).ok()?;
+        let field = |at| read_payload_u32(data, at).ok();
+        match T::from(wire::record_type(atom).ok()?) {
+            T::ExternalOleObjectAtom => return Some((field(8)?, field(16)?, 0)),
+            T::ExternalHyperlinkAtom => return Some((field(0)?, 0, 0)),
+            T::ExternalVideo if ty != T::ExternalVideo => return definition(atom),
+            T::ExternalMediaAtom => id = field(0),
+            T::ExternalWavAudioEmbeddedAtom => sound = field(0)?,
+            _ => {},
+        }
+    }
+    Some((id?, 0, sound))
+}
+
+/// Copy unchanged records verbatim, allocating only at the first splice.
+pub(super) fn filter(
+    record: &[u8],
+    edit: &mut dyn FnMut(&[u8]) -> Result<Option<Vec<u8>>>,
+) -> Result<Option<Vec<u8>>> {
+    let mut out = None;
+    let mut offset = wire::HEADER_LEN;
+    for child in wire::children(record)? {
+        let child = child?;
+        if let Some(replacement) = edit(child)? {
+            out.get_or_insert_with(|| record[wire::HEADER_LEN..offset].to_vec())
+                .extend(replacement);
+        } else if let Some(out) = &mut out {
+            out.extend_from_slice(child);
+        }
+        offset += child.len();
+    }
+    Ok(out.map(|data| wire::rebuild(record, &data)).transpose()?)
+}
+
+fn prune_extras(
+    record: &[u8],
+    tips: &HashSet<u32>,
+    sounds: &HashSet<u32>,
+    depth: usize,
+) -> Result<Option<Vec<u8>>> {
+    filter(record, &mut |r| {
+        let ty = T::from(wire::record_type(r)?);
+        match (depth, ty) {
+            (0, T::SoundCollection) if !sounds.is_empty() => {},
+            (1, T::Sound) => {
+                if let Some(Ok(id)) = wire::children(r)?.nth(2)
+                    && wire::record_type(id)? == T::CString.as_u16()
+                    && let Ok(id) = crate::text_edit::decode_utf16(wire::payload(id)?)
+                    && let Ok(id) = id.parse::<u32>()
+                    && sounds.contains(&id)
+                {
+                    return Ok(Some(Vec::new()));
+                }
+                return Ok(None);
+            },
+            (0, T::ProgTags) | (2, T::BinaryTagData) if !tips.is_empty() => {},
+            (1, T::ProgBinaryTag)
+                if wire::children(r)?
+                    .next()
+                    .transpose()?
+                    .is_some_and(|name| name.get(8..) == Some(&wire::utf16("___PPT9"))) => {},
+            (3, T::ExternalHyperlink9) => {
+                if let Some(Ok(atom)) = wire::children(r)?.next()
+                    && wire::record_type(atom)? == T::ExternalHyperlinkAtom.as_u16()
+                    && tips.contains(&read_payload_u32(atom, 8)?)
+                {
+                    return Ok(Some(Vec::new()));
+                }
+                return Ok(None);
+            },
+            _ => return Ok(None),
+        }
+        let Some(updated) = prune_extras(r, tips, sounds, depth + 1)? else {
+            return Ok(None);
+        };
+        let empty = updated.len() == 8
+            || (ty == T::ProgBinaryTag && wire::children(&updated)?.count() == 1)
+            || (ty == T::SoundCollection && updated.len() == 20);
+        Ok(Some(if empty { Vec::new() } else { updated }))
+    })
+}
+
+/// PowerPoint gives even a single audio or video frame a playback timeline.
+/// Drop only a timeline whose visual targets all name that frame. Other
+/// timelines still pass through the drawing editor's dependency checks.
+pub(super) fn without_playback(page: &[u8], id: u32) -> Result<Option<Vec<u8>>> {
+    filter(page, &mut |tags| {
+        if wire::record_type(tags)? != T::ProgTags.as_u16() {
+            return Ok(None);
+        }
+        filter(tags, &mut |tag| {
+            if wire::record_type(tag)? != T::ProgBinaryTag.as_u16()
+                || !wire::children(tag)?
+                    .next()
+                    .transpose()?
+                    .is_some_and(|name| name.get(8..) == Some(&wire::utf16("___PPT10")))
+            {
+                return Ok(None);
+            }
+            filter(tag, &mut |data| {
+                if wire::record_type(data)? != T::BinaryTagData.as_u16() {
+                    return Ok(None);
+                }
+                let mut uses = Uses::default();
+                for record in wire::children(data)? {
+                    let record = record?;
+                    match T::from(wire::record_type(record)?) {
+                        T::BuildList if record.len() > 8 => return Ok(None),
+                        T::ExtTimeNode => uses.scan(record, 64)?,
+                        _ => {},
+                    }
+                }
+                if uses.playback != Some(id) {
+                    return Ok(None);
+                }
+                filter(data, &mut |record| {
+                    Ok(matches!(
+                        T::from(wire::record_type(record)?),
+                        T::BuildList | T::ExtTimeNode | T::HashCode10Atom
+                    )
+                    .then(Vec::new))
+                })
+            })
+        })
+    })
+}
+
+/// A normal transfer has zero identifiers. A stored inverse of a deletion
+/// may reuse the exact slide still present in the directory. Verify its bytes
+/// before restoring its original list entry, without allocating a new drawing.
+pub(super) fn reattach(
+    transaction: &mut Transaction,
+    at: super::Position,
+    payload: &super::SlidePayload,
+) -> Result<bool> {
+    let id = read_payload_u32(&payload.group[0].data, 0)?;
+    if id == 0 {
+        return Ok(false);
+    }
+    super::require_master(&transaction.document, payload.master_id)?;
+    if !payload.pictures.is_empty()
+        || transaction
+            .document
+            .slides()?
+            .iter()
+            .any(|s| s.persist_id() == id)
+        || super::persisted_record(&transaction.working, id)? != payload.record
+    {
+        return Err(super::invalid_durable_patch(
+            "PPT removed slide changed before restoration",
+        ));
+    }
+    transaction
+        .document
+        .insert_slide_group(at.get(), payload.group.clone())?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Snapshot;
+    use crate::Package;
+    use litchi_core::Position;
+
+    #[test]
+    fn a_later_edit_can_repair_an_old_deletion() {
+        let file =
+            include_bytes!("../../../../test-data/poi/test-data/slideshow/ole2-embedding-2003.ppt");
+        // Reproduce the old writer by publishing the structural edit alone.
+        let mut raw = Snapshot::from_bytes(file.to_vec()).unwrap().edit().unwrap();
+        raw.remove_slide(Position::new(0)).unwrap();
+        let old = raw.commit().unwrap();
+        let source = Package::from_bytes(old.snapshot().bytes()).unwrap();
+        assert!(
+            source
+                .presentation()
+                .unwrap()
+                .ole_storage(2)
+                .unwrap()
+                .is_some()
+        );
+        let mut edit = source.edit().unwrap();
+        edit.insert_slide(Position::new(0)).unwrap();
+        let commit = edit.commit().unwrap();
+        let view = commit.package().presentation().unwrap();
+        assert!(view.ole_objects().unwrap().is_none());
+        assert!(view.ole_storage(2).unwrap().is_none());
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), old.snapshot().bytes());
+    }
+}

@@ -1351,6 +1351,7 @@ impl Edit {
             ))
         })?;
         inner.drop_slide_grids()?;
+        inner.release_objects()?;
         let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();
         let native_commit = native(inner);
