@@ -117,7 +117,7 @@ impl<'a> TextProperties<'a> {
     pub(crate) fn resolve_default_face(
         &mut self,
         tag: &str,
-        bindings: &xml::FaceBindings<'_>,
+        bindings: &xml::Bindings,
         resolved: &mut [bool; 3],
     ) {
         let names = self.face_references();
