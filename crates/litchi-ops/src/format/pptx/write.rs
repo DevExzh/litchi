@@ -117,6 +117,17 @@ impl Commit {
         }
     }
 
+    /// This edit followed by `next`, which was made on its result.
+    pub(super) fn then(self, next: Self) -> Self {
+        Self::new(
+            next.after,
+            self.source,
+            next.target,
+            Proof::Combined(vec![self.proof, next.proof].into_boxed_slice()),
+            self.operations.max(next.operations),
+        )
+    }
+
     pub(crate) fn into_file(self) -> Pptx {
         self.after
     }
@@ -414,6 +425,9 @@ impl Pptx {
         if let Some(commit) =
             self.try_set_theme(&target, &props, &request.limits(Owner::Theme, total))?
         {
+            return Ok(commit);
+        }
+        if let Some(commit) = self.try_ungroup(&target, &props, total, request)? {
             return Ok(commit);
         }
         if let Some(commit) = self
@@ -723,7 +737,11 @@ impl Pptx {
     }
 }
 
-fn canonical_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Result<Commit> {
+pub(super) fn canonical_noop(
+    base: &Pptx,
+    operations: usize,
+    max_patch_bytes: usize,
+) -> Result<Commit> {
     // A source-backed transaction can already have a slide overlay.
     // Its identity proof must carry the current revision as both endpoints.
     let source = if base.signature() == crate::format::signature::Signature::Signed {

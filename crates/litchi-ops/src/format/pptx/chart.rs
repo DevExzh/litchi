@@ -196,24 +196,15 @@ impl Pptx {
         )?;
         let (_, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Chart)?;
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
+        let commit = self.commit_native(source, edit)?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("chart").with(Predicate::Index(ordinal)),
         ]);
-        after.verify_inserted_drawing(&path, Kind::Chart, id, spec.series().len())?;
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        commit
+            .after
+            .verify_inserted_drawing(&path, Kind::Chart, id, spec.series().len())?;
+        Ok((commit, path))
     }
 
     /// A `set` on a chart, series or axis path; `None` for other targets.
