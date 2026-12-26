@@ -366,6 +366,16 @@ fn slides_by_layout(
         let placeholders_kept = count;
         for shape in added {
             #[cfg(feature = "pptx")]
+            if shape.kind() != ElementKind::Table
+                && shape.as_pptx().is_some()
+                && !drawings::has_frame(&shape)
+            {
+                if !std::mem::replace(&mut skipped[shape.kind() as usize], true) {
+                    out.skip(&shape);
+                }
+                continue;
+            }
+            #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Chart {
                 if let Some(props) = shape
                     .as_pptx()

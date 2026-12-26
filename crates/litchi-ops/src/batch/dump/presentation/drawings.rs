@@ -4,6 +4,16 @@ use super::{Command, ElementKind, Node, Omissions, Out, Props, Result, children}
 use crate::Key;
 use std::collections::HashMap;
 
+// Connectors may be horizontal or vertical. A picture, shape, group or
+// chart with a zero extent would be refused by its add command.
+pub(super) fn has_frame(node: &Node<'_>) -> bool {
+    node.kind() == ElementKind::Connector
+        || node
+            .as_pptx()
+            .and_then(|p| p.shape()?.view().bounds())
+            .is_some_and(|b| b.width() > 0 && b.height() > 0)
+}
+
 #[derive(Default)]
 pub(super) struct Siblings {
     connectors: usize,
@@ -101,6 +111,9 @@ impl Siblings {
         let mut n = 0;
         for child in children(node) {
             let child = child?;
+            if !has_frame(&child) {
+                return Ok(false);
+            }
             match child.kind() {
                 ElementKind::Shape => {
                     count += 1;
