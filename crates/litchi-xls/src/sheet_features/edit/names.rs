@@ -11,6 +11,7 @@ use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod locations;
+pub(crate) use locations::sheet_links;
 
 fn field_refusal(key: &'static str, message: &'static str) -> Error {
     Error::Refused(litchi_core::edit::Refusal::new(

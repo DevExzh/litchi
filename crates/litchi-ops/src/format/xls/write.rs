@@ -464,7 +464,13 @@ fn set_sheet_with_limits(
         .map_err(native_edit_error)?;
     edit.rename_sheet(Selector::Position(Position::new(position)), &name)
         .map_err(native_edit_error)?;
-    let native = edit.commit().map_err(native_edit_error)?;
+    let native = edit.commit().map_err(|error| {
+        let error = native_edit_error(error);
+        if error.code() == Code::UnsupportedProperty {
+            return error.with_property_wire(props.as_slice()[0].0.as_str());
+        }
+        error
+    })?;
     finish_commit(file, native, 1, limits)
 }
 

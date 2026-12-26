@@ -4386,7 +4386,15 @@ impl Edit {
         kind: tabs::TabChangeKind,
         template: Option<&tabs::Template>,
     ) -> Result<()> {
-        let workbook = tabs::rewrite(&self.source.inner.workbook_stream, &kind, template)?;
+        let mut workbook = tabs::rewrite(&self.source.inner.workbook_stream, &kind, template)?;
+        if let tabs::TabChangeKind::Remove { name, .. } = &kind {
+            crate::sheet_features::edit::sheet_links(
+                &mut workbook,
+                &self.source.raw_record_limits()?,
+                name,
+                None,
+            )?;
+        }
         let source_names = catalog.iter().map(|tab| tab.name.clone()).collect();
         let target_names = tabs::catalog(&workbook)?
             .into_iter()

@@ -1,4 +1,4 @@
-//! Internal hyperlink destinations name a Lbl by spelling, not by ordinal.
+//! Internal hyperlinks address sheets and defined names by spelling.
 
 use super::{Globals, Result, field_refusal, invalid, stream, user_name};
 use crate::hyperlinks::parse_hlink_record;
@@ -17,25 +17,6 @@ pub(super) fn update(
         .checked_sub(1)
         .and_then(|i| globals.bounds.get(usize::from(i)))
         .and_then(|sheet| crate::sheet_features::read::sheet_name(sheet.record.payload(bytes)));
-    // BoundSheet order can differ from the physical sheet order.
-    let mut sheets = Vec::new();
-    for sheet in &globals.bounds {
-        if matches!(sheet.kind, 0 | 1) {
-            sheets.push(sheet.position);
-        }
-    }
-    sheets.sort_unstable();
-    let mut links = Vec::new();
-    for position in sheets {
-        stream::visit_substream(bytes, position, |r| {
-            if r.kind == stream::HLINK {
-                links.push(r);
-            }
-        })?;
-    }
-    if links.is_empty() {
-        return Ok(());
-    }
     let mut ambiguous = false;
     for label in globals.records.iter().filter(|r| r.kind == stream::LBL) {
         let p = label.payload(bytes);
@@ -49,34 +30,22 @@ pub(super) fn update(
         }
     }
 
-    // Rebuild all matching records together so every INDEX and BoundSheet
-    // pointer is relocated once. Preserve display, frame, GUID and time.
-    let mut spans = Vec::new();
-    let mut delta = 0i64;
-    for r in links {
-        let p = r.payload(bytes);
-        if crate::hyperlinks::target_less_flags(p).is_some() || stream::u32_at(p, 28) & 9 != 8 {
-            continue;
-        }
-        let link = parse_hlink_record(p, limits)?;
-        let Some(location) = link.location() else {
-            continue;
-        };
+    rewrite(bytes, globals, limits, &|location| {
         let (prefix, name) = location
             .rsplit_once('!')
             .map_or(("", location), |(prefix, name)| {
                 (&location[..prefix.len() + 1], name)
             });
         if !crate::defined_names::unicode_name_eq(name, old) {
-            continue;
+            return Ok(None);
         }
         if let Some(sheet) = prefix.strip_suffix('!') {
-            let sheet = sheet.trim_matches('\'').replace("''", "'");
+            let sheet = unquote(sheet);
             if tab
                 .as_ref()
                 .is_some_and(|t| !crate::sheet_name::equivalent(t, &sheet))
             {
-                continue;
+                return Ok(None);
             }
         }
         if moving {
@@ -97,6 +66,98 @@ pub(super) fn update(
                 "the hyperlink destination has more than one possible name scope",
             ));
         }
+        Ok(Some(format!("{prefix}{new}")))
+    })
+}
+
+fn unquote(sheet: &str) -> std::borrow::Cow<'_, str> {
+    match sheet.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        Some(s) => s.replace("''", "'").into(),
+        None => sheet.into(),
+    }
+}
+
+/// Called on the surviving streams, after the tab directory has changed.
+/// Reordering keeps the spelling, so only renames and removals need this.
+pub(crate) fn sheet_links(
+    bytes: &mut Vec<u8>,
+    limits: &crate::SourceLimits,
+    old: &str,
+    rename: Option<&str>,
+) -> crate::Result<()> {
+    let globals = Globals::parse(bytes)?;
+    rewrite(bytes, &globals, limits, &|location| {
+        let Some((qualifier, target)) = location.rsplit_once('!') else {
+            return Ok(None);
+        };
+        if !crate::sheet_name::equivalent(old, &unquote(qualifier)) {
+            return Ok(None);
+        }
+        let Some(new) = rename else {
+            return Err(invalid("a hyperlink refers to the sheet"));
+        };
+        let sheet =
+            if qualifier.starts_with('\'') || litchi_core::selector::sheet_name_needs_quotes(new) {
+                format!("'{}'", new.replace('\'', "''"))
+            } else {
+                new.to_owned()
+            };
+        Ok(Some(format!("{sheet}!{target}")))
+    })
+    .map_err(|_| {
+        crate::Error::refused(
+            if rename.is_some() {
+                super::RefusalKind::UnsupportedProperty
+            } else {
+                super::RefusalKind::UnsupportedOperation
+            },
+            "name",
+            "an internal hyperlink cannot follow the worksheet change",
+        )
+    })
+}
+
+fn rewrite(
+    bytes: &mut Vec<u8>,
+    globals: &Globals,
+    limits: &crate::SourceLimits,
+    replacement: &dyn Fn(&str) -> Result<Option<String>>,
+) -> Result<()> {
+    // BoundSheet order can differ from the physical sheet order.
+    let mut sheets = Vec::new();
+    for sheet in &globals.bounds {
+        if matches!(sheet.kind, 0 | 1) {
+            sheets.push(sheet.position);
+        }
+    }
+    sheets.sort_unstable();
+    let mut links = Vec::new();
+    for position in sheets {
+        stream::visit_substream(bytes, position, |r| {
+            if r.kind == stream::HLINK {
+                links.push(r);
+            }
+        })?;
+    }
+    if links.is_empty() {
+        return Ok(());
+    }
+    // Rebuild all matching records together so every INDEX and BoundSheet
+    // pointer is relocated once. Preserve display, frame, GUID and time.
+    let mut spans = Vec::new();
+    let mut delta = 0i64;
+    for r in links {
+        let p = r.payload(bytes);
+        if crate::hyperlinks::target_less_flags(p).is_some() || stream::u32_at(p, 28) & 9 != 8 {
+            continue;
+        }
+        let link = parse_hlink_record(p, limits)?;
+        let Some(location) = link.location() else {
+            continue;
+        };
+        let Some(new) = replacement(location)? else {
+            continue;
+        };
         let end = p.len()
             - 16 * usize::from(link.hyperlink_guid().is_some())
             - 8 * usize::from(link.creation_time().is_some());
@@ -104,7 +165,10 @@ pub(super) fn update(
             .checked_sub(6 + 2 * location.encode_utf16().count())
             .ok_or_else(|| invalid("invalid hyperlink location length"))?;
         let mut data = p[..start].to_vec();
-        hyperlink_string(&mut data, &format!("{prefix}{new}"))?;
+        if stream::u32_at(p, start) as usize != location.encode_utf16().count() + 1 {
+            return Err(invalid("invalid hyperlink location length"));
+        }
+        hyperlink_string(&mut data, &new)?;
         data.extend_from_slice(&p[end..]);
         let record = stream::record(r.kind, &data)?;
         delta += record.len() as i64 - (r.end - r.start) as i64;

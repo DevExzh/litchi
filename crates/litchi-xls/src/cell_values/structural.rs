@@ -1949,7 +1949,13 @@ fn rename_sheet(
             .map_err(|_error| Error::InvalidData("worksheet name length exceeds u8".into()))?,
     );
     replacement.extend_from_slice(&encoded);
-    replace_range_and_adjust_bounds(workbook, bound.record.start, bound.record.end, &replacement)
+    replace_range_and_adjust_bounds(workbook, bound.record.start, bound.record.end, &replacement)?;
+    crate::sheet_features::edit::sheet_links(
+        workbook,
+        &source.raw_record_limits()?,
+        before,
+        Some(after),
+    )
 }
 
 fn rewrite_worksheet(

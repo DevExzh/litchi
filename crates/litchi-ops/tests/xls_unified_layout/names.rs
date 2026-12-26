@@ -347,3 +347,110 @@ fn scoped_link_edits_preserve_other_destinations() {
         );
     }
 }
+
+fn two_sheets() -> litchi_ops::File {
+    let mut builder = litchi_xls::Builder::new();
+    builder.add_worksheet("Data").unwrap();
+    builder.add_worksheet("Other").unwrap();
+    litchi_ops::open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap()
+}
+
+fn link(book: &litchi_ops::File, tab: &str, at: &str, target: &str) -> litchi_ops::File {
+    book.add(
+        tab,
+        NewNode::wire("cell")
+            .prop(Key::wire("ref"), at)
+            .prop(Key::wire("link"), target)
+            .prop(Key::wire("tooltip"), "Jump")
+            .prop(Key::wire("value"), "Go"),
+    )
+    .unwrap()
+    .file
+}
+
+#[test]
+fn sheet_and_name_renames_keep_qualified_links() {
+    let mut book = two_sheets()
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Budget")
+                .prop(Key::wire("scope"), "Data")
+                .prop(Key::wire("ref"), "$B$3"),
+        )
+        .unwrap()
+        .file;
+    for tab in ["/Data", "/Other"] {
+        book = link(&book, tab, "A1", "#Data!Budget");
+        book = link(&book, tab, "A2", "#'Data'!$B$3");
+        book = link(&book, tab, "A3", "https://example.org/#Data!Budget");
+    }
+    for (new, qualified) in [
+        ("Renamed", "Renamed"),
+        ("O'Brien", "'O''Brien'"),
+        ("Q1 24", "'Q1 24'"),
+        ("A!B", "'A!B'"),
+        ("日本語", "日本語"),
+    ] {
+        let edited = book
+            .edit(|tx| {
+                tx.set("/Data", props! {Key::wire("name")=>new})?;
+                tx.set("/namedrange[1]", props! {Key::wire("name")=>"Adjusted"})?;
+                Ok::<_, litchi_ops::Error>(())
+            })
+            .unwrap();
+        let file = edited.file();
+        for tab in ["/sheet[1]", "/Other"] {
+            assert_eq!(
+                property(file, &format!("{tab}/A1"), "link"),
+                Some(format!("#{qualified}!Adjusted"))
+            );
+            let quoted = new.replace('\'', "''");
+            assert_eq!(
+                property(file, &format!("{tab}/A2"), "link"),
+                Some(format!("#'{quoted}'!$B$3"))
+            );
+            assert_eq!(
+                property(file, &format!("{tab}/A3"), "link").as_deref(),
+                Some("https://example.org/#Data!Budget")
+            );
+            assert_eq!(
+                property(file, &format!("{tab}/A1"), "tooltip").as_deref(),
+                Some("Jump")
+            );
+        }
+        assert!(file.remove("/namedrange[1]").is_err());
+        assert_eq!(
+            edited
+                .patch()
+                .inverse()
+                .apply(file)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            book.to_bytes().unwrap()
+        );
+        let moved = file
+            .move_to("/sheet[1]", litchi_ops::Placement::End)
+            .unwrap();
+        assert_eq!(
+            property(&moved, "/Other/A1", "link"),
+            Some(format!("#{qualified}!Adjusted"))
+        );
+        assert_eq!(
+            property(&moved, "/namedrange[1]", "scope").as_deref(),
+            Some(new)
+        );
+    }
+}
+
+#[test]
+fn sheet_removal_checks_only_surviving_links() {
+    let book = link(&two_sheets(), "/Other", "A1", "#'Data'!A1");
+    let err = book.remove("/Data").unwrap_err();
+    assert!(err.message().contains("hyperlink"), "{err}");
+    book.remove("/Other").unwrap();
+    link(&two_sheets(), "/Data", "A1", "#Data!A1")
+        .remove("/Data")
+        .unwrap();
+}
