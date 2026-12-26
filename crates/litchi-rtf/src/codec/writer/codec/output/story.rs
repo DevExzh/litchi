@@ -15,7 +15,7 @@ use super::super::{
     invalid_story_reference, io, navigation_entry, section, take_story_item,
 };
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     pub(in super::super) fn write_annotation_value(
         &mut self,
         control: &str,

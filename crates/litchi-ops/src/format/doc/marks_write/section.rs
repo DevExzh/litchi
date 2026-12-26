@@ -478,7 +478,9 @@ pub(in crate::format::doc) fn spelling<'p>(
 ) -> &'p str {
     props
         .iter()
-        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(canonical))
+        .find(|(k, _)| {
+            super::super::metadata::setting_name(k.as_str()).eq_ignore_ascii_case(canonical)
+        })
         .map_or(canonical, |(k, _)| k.as_str())
 }
 
@@ -508,6 +510,18 @@ pub(in crate::format::doc) fn layout_error(
     use litchi_doc::body_text::{Error as Body, Refusal as R};
     if let litchi_doc::package::edit::Error::Body(Body::Refused(reason)) = &err {
         let (field, message) = match reason {
+            R::MissingLayoutField(F::CharSpacingControl) => {
+                return refused(
+                    spelling(props, "charSpacingControl"),
+                    "DOC requires a Word 97 DOP and Word does not retain Japanese kana compression",
+                );
+            },
+            R::MissingLayoutField(F::BookFoldPrinting) => {
+                return refused(
+                    spelling(props, "bookFoldPrinting"),
+                    "book folding requires a Word 2002 DOP and cannot be disabled while reverse folding is enabled",
+                );
+            },
             R::MissingLayoutField(f) => {
                 (f, "the DOC document properties do not contain this field")
             },
@@ -528,6 +542,12 @@ pub(in crate::format::doc) fn layout_error(
             F::FacingPages => spelling(props, "evenAndOddHeaders"),
             F::AutoHyphenation => spelling(props, "autoHyphenation"),
             F::TabStop => spelling(props, "defaultTabStop"),
+            _ if let Some(i) = super::super::metadata::PREFERENCES
+                .iter()
+                .position(|v| v == field) =>
+            {
+                spelling(props, super::super::spec::DOCUMENT_PROPS[48 + i].name)
+            },
             _ => NOTE_FIELDS
                 .iter()
                 .position(|v| v == field)
@@ -553,7 +573,7 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     let b = &s.page_borders;
     // The flat replay restores only the settings below. Check other
     // layout fields on the already parsed section without building props.
-    let mut skipped = s.page != Default::default()
+    let mut skipped = s.page.vertical_justification != VerticalJustification::Top
         || s.break_kind != BreakKind::NewPage
         || s.page_numbering != Default::default()
         || s.columns.equal() != Some((1, 720, false))
@@ -566,8 +586,17 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     if s.behavior.different_first_page {
         props.push(Key::wire("titlePage"), true);
     }
-    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(17) {
+    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(1) {
         let v = match i {
+            1..=10 if s.page != Default::default() => {
+                // Gutter is a full unsigned word, even in files whose
+                // other page dimensions have been range checked.
+                if i == 10 && s.page.margins.gutter_twips > 31_680 {
+                    skipped = true;
+                    continue;
+                }
+                super::super::marks::section_value(s, i)
+            },
             17..=19 if s.line_numbering.interval > 0 => super::super::marks::section_value(s, i),
             24..=27 => {
                 let Some(edge) = lines.and_then(|l| l[i - 24]) else {
