@@ -12,13 +12,13 @@ use std::sync::Arc;
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
 use litchi_iwa_archive::{SourceCatalog, package::EntryInsertion};
+use litchi_iwa_codecs::package::media as metadata_codec;
 use litchi_iwa_common::media::Type as MediaType;
 use litchi_iwa_common::varint::{encode_varint_into, encoded_len};
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{
     Archive, DataReferenceTransition, FieldDataReferenceTransition, RawMessage, SnappyStream,
 };
-use litchi_iwa_protos::package_metadata_media_codec as metadata_codec;
 use sha1::{Digest, Sha1};
 
 use crate::soundtrack::items::{

@@ -1,6 +1,10 @@
 //! The Pop-Up Menu and control reads, native graph rewrite and metadata
 //! transition of one resolved cell.
 
+use litchi_iwa_codecs::package::metadata::{
+    AdditionSaveTokenBatch, Batch as MetadataBatch, CombinedSaveTokenBatch, RemovalBatch,
+    RemovalSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
+};
 use litchi_iwa_codecs::table::cells::control as control_codec;
 use litchi_iwa_codecs::table::cells::number_format as number_codec;
 use litchi_iwa_codecs::table::cells::pop_up_menu as popup_codec;
@@ -17,10 +21,6 @@ use litchi_iwa_common::table::cell::data_format::{
     numeral_system::{Base, FixedPlaces, NegativeStyle as NumeralNegativeStyle, Places},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::{
-    AdditionSaveTokenBatch, Batch as MetadataBatch, CombinedSaveTokenBatch, RemovalBatch,
-    RemovalSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
-};
 use litchi_numbers_wire::BncCellView;
 
 use super::{
