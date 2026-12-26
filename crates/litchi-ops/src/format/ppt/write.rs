@@ -2666,13 +2666,28 @@ fn stage_plans(
             .chunks(litchi_ppt::slide_order::MAX_SHAPE_TEXT_REPLACEMENTS)
             .collect::<Vec<_>>();
         edit.set_shape_text_chunks(&chunks).map_err(|error| {
-            let error = native_edit_error(error);
-            if paragraphs && error.code() == Code::UnsupportedCapability {
-                error
-                    .with_suggestion("Check the selected paragraphs for dependent fields or links.")
-            } else {
-                error
+            use litchi_ppt::{
+                package::edit::Error::Native,
+                slide_order::Error::Text,
+                text_edit::{Error::Refused, Refusal},
+            };
+            if paragraphs
+                && let Native(Text(cause)) = &error
+                && matches!(
+                    cause.as_ref(),
+                    Refused(
+                        Refusal::TextRangeDependency { .. }
+                            | Refusal::DependencyClosure
+                            | Refusal::UnsupportedDependency
+                    )
+                )
+            {
+                return presentation::named_error(native_edit_error(error), "text")
+                    .with_suggestion(
+                        "Check the selected paragraphs for dependent fields or links.",
+                    );
             }
+            native_edit_error(error)
         })?;
     }
     edit.commit().map_err(native_edit_error)

@@ -189,3 +189,33 @@ fn inserted_paragraph_uses_its_own_ruler_level() {
     }
     assert_eq!(props(&added.file, FIRST), props(&source, FIRST));
 }
+
+#[test]
+fn field_refusal_preserves_text_and_applies_the_other_property() {
+    use litchi_ops::{
+        BatchItem, BatchMode, Code, Props,
+        batch::{Options, Unsupported},
+    };
+    let source = open("poi/test-data/slideshow/datetime.ppt");
+    let path = "/slide[1]/shape[1]/paragraph[1]";
+    let original = text(&source, path);
+    let mut fields = [("TeXT", "Prefix"), ("bold", "true")];
+    for _ in 0..2 {
+        fields.reverse();
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire(fields));
+        let error = source.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("TeXT"));
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let one = source.apply_with(&item, &warn).unwrap();
+        assert_eq!(one.value().warnings[0].property_wire(), Some("TeXT"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = source.batch_with([&item], &warn.mode(mode)).unwrap();
+            assert_eq!(text(batch.file(), path), original);
+            assert_eq!(props(batch.file(), path)["bold"], "true");
+            assert!(batch.file().to_bytes().unwrap() == one.file().to_bytes().unwrap());
+        }
+    }
+}
