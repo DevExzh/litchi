@@ -65,6 +65,14 @@ pub(super) fn omitted(
     let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
         return;
     };
+    if let Some(kind) = props.get(crate::Key::wire("breakBefore")) {
+        let omit = if kind.as_text() == Some("page") {
+            "breakBefore"
+        } else {
+            "pageBreakBefore"
+        };
+        props.retain(&mut |key, _| key != omit);
+    }
     if p.is_numbered() {
         let kind = props
             .get(crate::Key::wire("listStyle"))

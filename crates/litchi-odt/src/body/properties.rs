@@ -306,6 +306,7 @@ impl<'a> ParagraphProperties<'a> {
                 },
                 (Ns::Fo, b"keep-with-next") => 7,
                 (Ns::Fo, b"break-before") => 8,
+                (Ns::Fo, b"break-after") => 11,
                 (Ns::Fo, b"background-color") => 9,
                 (Ns::Style, b"contextual-spacing") => 10,
                 (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
@@ -454,6 +455,17 @@ impl<'a> ParagraphProperties<'a> {
         self.widows.filter(|&widows| self.orphans == Some(widows))
     }
 
+    /// The hard break before or after this paragraph, true for a column
+    /// and false for a page. Automatic breaks return None.
+    #[must_use]
+    pub fn column_break(&self, after: bool) -> Option<bool> {
+        match self.fields[if after { 11 } else { 8 }].as_deref()? {
+            "column" => Some(true),
+            "page" => Some(false),
+            _ => None,
+        }
+    }
+
     /// Whether a page break precedes the paragraph (`fo:break-before`
     /// `page`).
     #[must_use]
@@ -584,6 +596,8 @@ pub struct ParagraphPropertyUpdate {
     pub widow_control: Option<bool>,
     /// Start on a new page.
     pub page_break_before: Option<bool>,
+    pub(super) column_before: bool,
+    pub(super) column_after: Option<bool>,
     /// Background colour, or transparent.
     pub shading: Option<ColorOrTransparent>,
     /// Suppress spacing between adjacent paragraphs of the same style.
@@ -683,6 +697,15 @@ impl ParagraphPropertyUpdate {
         *self == Self::default()
     }
 
+    /// Set a hard break on one edge of this paragraph.
+    pub fn set_hard_break(&mut self, after: bool, column: bool) {
+        if after {
+            self.column_after = Some(column);
+        } else {
+            self.page_break_before = Some(!column);
+            self.column_before = column;
+        }
+    }
     /// Merge `later` over this edit: its set fields win.
     pub fn merge(&mut self, later: &Self) {
         macro_rules! take {
@@ -705,11 +728,15 @@ impl ParagraphPropertyUpdate {
             keep_lines,
             widow_control,
             page_break_before,
+            column_after,
             shading,
             contextual_spacing,
             numbering,
             tab_stops
         );
+        if later.page_break_before.is_some() {
+            self.column_before = later.column_before;
+        }
         for (side, value) in &later.edges {
             self.put_edge(*side, value.clone());
         }
@@ -822,8 +849,22 @@ impl ParagraphPropertyUpdate {
             push_token(&mut out, Ns::Fo, "orphans", count);
         }
         if let Some(page) = self.page_break_before {
-            let value = if page { "page" } else { "auto" };
+            let value = if self.column_before {
+                "column"
+            } else if page {
+                "page"
+            } else {
+                "auto"
+            };
             push_token(&mut out, Ns::Fo, "break-before", value);
+        }
+        if let Some(column) = self.column_after {
+            push_token(
+                &mut out,
+                Ns::Fo,
+                "break-after",
+                if column { "column" } else { "page" },
+            );
         }
         for (side, value) in &self.edges {
             out.push((Ns::Fo, side.attribute().2, value.clone()));

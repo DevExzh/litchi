@@ -29,6 +29,7 @@ pub(super) fn check(
     let primary = match index {
         36..=39 => index - 8,
         40 | 41 => 11,
+        46 => 10,
         _ => index,
     };
     let mut mask = 1u128 << primary;
@@ -158,7 +159,7 @@ impl<'a> Assignments<'a> {
             }
             return Ok(true);
         }
-        if !matches!(index, 1 | 11 | 26..=41) {
+        if !matches!(index, 1 | 10 | 11 | 26..=41 | 46 | 47) {
             return Ok(false);
         }
         staged.reads_paragraph = true;
