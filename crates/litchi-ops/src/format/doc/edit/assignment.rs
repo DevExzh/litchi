@@ -40,9 +40,8 @@ impl Assignment {
         doc: &super::Doc,
         props: &Props<'_>,
     ) -> Result<Option<u16>> {
-        let character_only = self.run_style.is_some() && self.styles.is_empty();
         self.resolve_styles(doc).map_err(|error| {
-            if character_only && error.code() == Code::NotFound {
+            if error.property_wire() == Some("rStyle") && error.code() == Code::NotFound {
                 run::refused(props, "rStyle", error.message())
             } else {
                 error

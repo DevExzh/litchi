@@ -331,3 +331,43 @@ fn character_style_applies_to_supplied_initial_text() {
         );
     }
 }
+#[test]
+fn misplaced_paragraph_keys_only_skip_the_named_key() {
+    use litchi_ops::{
+        BatchItem,
+        batch::{Options, Unsupported},
+    };
+    let doc = character_style()
+        .set(PATH, Props::from_wire([("text", "Alpha")]))
+        .unwrap()
+        .add("/", NewNode::wire("header").prop(Key::wire("text"), "Head"))
+        .unwrap()
+        .file;
+    for (path, key, v, good) in [
+        ("/body/p[1]/r[1]", "LeFtChArS", "100", ("italic", "true")),
+        (
+            "/header[1]/p[1]",
+            "MaRkRpR.bold",
+            "true",
+            ("text", "Changed"),
+        ),
+        (PATH, "RsTyLe", "Missing", ("text", "Changed")),
+    ] {
+        let mut props = Props::from_wire([(key, v), good]);
+        if path == PATH {
+            props.push(Key::wire("style"), "Normal");
+        }
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        let edit = doc
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+        if good.0 == "text" {
+            assert_eq!(crate::text(edit.file(), path), good.1);
+        } else {
+            assert_eq!(prop(edit.file(), path, good.0).as_deref(), Some(good.1));
+        }
+    }
+}

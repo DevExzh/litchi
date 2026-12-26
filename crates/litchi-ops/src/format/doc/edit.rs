@@ -69,7 +69,8 @@ impl Assignment {
     /// becomes its index, a character style a [`Format::Style`].
     fn resolve_styles(&mut self, doc: &Doc) -> Result<Option<u16>> {
         if let Some(name) = self.run_style.take() {
-            let istd = resolve_style(doc, &name, litchi_doc::parts::styles::StyleKind::Character)?;
+            let istd = resolve_style(doc, &name, litchi_doc::parts::styles::StyleKind::Character)
+                .map_err(|e| e.with_property_wire("rStyle"))?;
             // sprmCIstd resets character formatting. Direct overrides must follow it.
             self.formats.insert(0, Format::Style(istd));
         }
@@ -1115,6 +1116,14 @@ impl Doc {
                 // including for styles and text in the same assignment.
                 for target in &mut targets {
                     let Target::Paragraph { position, .. } = target else {
+                        if let Some((key, _)) =
+                            props.iter().find(|(k, _)| mark::paragraph_key(k.as_str()))
+                        {
+                            return Err(run::unsupported(
+                                key.as_str(),
+                                "a DOC run does not have this paragraph property",
+                            ));
+                        }
                         return Err(Error::new(
                             Code::UnsupportedCapability,
                             "DOC paragraph layout requires an ordinary main-story paragraph",
@@ -1464,7 +1473,11 @@ impl Doc {
                 .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
             {
                 return Err(Error::new(
-                    Code::UnsupportedCapability,
+                    if mark::paragraph_key(key.as_str()) {
+                        Code::UnsupportedProperty
+                    } else {
+                        Code::UnsupportedCapability
+                    },
                     "unsupported DOC run addition property",
                 )
                 .with_property_wire(key.as_str().to_owned())
@@ -1478,7 +1491,15 @@ impl Doc {
         assignment.default_underline();
         // A character style precedes direct overrides in the CHPX.
         if let Some(name) = assignment.run_style.take() {
-            let istd = resolve_style(self, &name, litchi_doc::parts::styles::StyleKind::Character)?;
+            let istd = resolve_style(self, &name, litchi_doc::parts::styles::StyleKind::Character)
+                .map_err(|e| {
+                    story_text::named(
+                        e,
+                        story_text::key_of(node.props(), |k| {
+                            k.eq_ignore_ascii_case("rStyle") || k.eq_ignore_ascii_case("style")
+                        }),
+                    )
+                })?;
             assignment.formats.insert(0, Format::Style(istd));
         }
         let text = assignment

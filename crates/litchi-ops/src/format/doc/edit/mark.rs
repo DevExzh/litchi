@@ -8,6 +8,26 @@ pub(super) fn named(key: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("markRPr."))
 }
 
+pub(super) fn paragraph_key(key: &str) -> bool {
+    named(key)
+        || key.eq_ignore_ascii_case("lineSpacing")
+        || key.eq_ignore_ascii_case("lineRule")
+        || PARAGRAPH_PROPS[67..75]
+            .iter()
+            .any(|p| key.eq_ignore_ascii_case(p.name))
+}
+
+pub(super) fn refuse_story(doc: &Doc, props: &Props<'_>) -> Result<()> {
+    if let Some((key, _)) = props.iter().find(|(k, _)| named(k.as_str())) {
+        Mark::parse(doc, props, false)?;
+        return Err(run::unsupported(
+            key.as_str(),
+            "mark formatting requires a DOC body paragraph",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Mark<'a>(Vec<(&'a str, Format)>);
 
