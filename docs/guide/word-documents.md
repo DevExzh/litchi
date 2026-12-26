@@ -611,7 +611,9 @@ them would exceed the limits of one replay, the dump omits them and says so.
 
 Add a `header` or `footer` at `/` for the last section or at `/section[N]`
 for another one. `type` is `default`, `first` or `even`, and a section holds
-one of each. A `first` header also gives the section a different first page,
+one of each. Files can also hold an `odd` header, which takes the same place as
+the `default` one, so change or remove it instead of adding another. A `first`
+header also gives the section a different first page,
 and an `even` one switches on facing pages. `text`, `align`, `direction`,
 `font`, `size`, `bold`, `italic` and `color` work on add and set. On add,
 `field` appends a field such as `page` or `numpages` to the text.

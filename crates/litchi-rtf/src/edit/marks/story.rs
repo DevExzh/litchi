@@ -67,6 +67,11 @@ pub struct StoryPlaces {
     facing: Option<usize>,
     /// For each section, where a new header goes.
     sections: Vec<Option<usize>>,
+    /// The section and the end of each `\sectd` that starts the settings of
+    /// its section again. A switch for the first page has to follow it.
+    resets: Vec<(usize, usize)>,
+    /// The header controls that a story is read with, without the tables.
+    controls: Vec<u8>,
 }
 
 type Splice = (Range<usize>, Vec<u8>);
@@ -209,6 +214,24 @@ impl StoryPlaces {
                 (index == 0 || start.is_some()).then(|| opening(&source, layout.insertion, start));
             sections.push(at);
         }
+        let defaults =
+            section::controls(&source, |word| matches!(word, ControlWord::SectionDefault));
+        let mut resets = Vec::new();
+        let (mut section, mut next) = (0, 1);
+        for reset in defaults {
+            while let Some(start) = starts.get(next)
+                && start.is_none_or(|start| start <= reset.start)
+            {
+                // A section without a place belongs to the one before it.
+                section = if start.is_some() { next } else { section };
+                next += 1;
+            }
+            let at: Option<usize> = sections.get(section).copied().flatten();
+            if at.is_some_and(|at| reset.start >= at) {
+                resets.push((section, reset.end));
+            }
+        }
+        let controls = controls(&source, layout.insertion);
         if owned.is_some() {
             let mut offsets: Vec<&mut usize> = Vec::new();
             for list in &mut lists {
@@ -223,6 +246,7 @@ impl StoryPlaces {
                 offsets.extend(at);
             }
             offsets.extend(&mut facing);
+            offsets.extend(resets.iter_mut().map(|(_, at)| at));
             translate(view, &mut offsets)?;
         }
         valid &= headers.len() == lists[0].len();
@@ -235,6 +259,8 @@ impl StoryPlaces {
             groups: [valid.then_some(headers), same.then_some(notes)],
             facing,
             sections,
+            resets,
+            controls,
         })
     }
 
@@ -263,9 +289,28 @@ impl StoryPlaces {
     /// # Errors
     /// Refuses a story that does not read the same on its own.
     pub fn document(&self, id: StoryId, tables: Option<&Package>) -> Result<Package, Error> {
-        let bytes = source_bytes(&self.package)?;
-        let content = bytes.get(self.place(id)?.1[1].clone());
-        let story = self.assemble(content.ok_or_else(refused)?, tables)?;
+        let content = self.source(id)?;
+        self.checked(id, self.assemble(content, tables)?)
+    }
+
+    /// The document of a story for reading. It shares the header tables of
+    /// the whole document and takes no edits.
+    ///
+    /// # Errors
+    /// Refuses a story that does not read the same on its own.
+    pub fn view(&self, id: StoryId) -> Result<Package, Error> {
+        let story = [&self.controls, RESET, self.source(id)?, b"}"].concat();
+        self.checked(id, Package::with_tables(&story, &self.package)?)
+    }
+
+    /// The bytes between the braces of a story.
+    fn source(&self, id: StoryId) -> Result<&[u8], Error> {
+        let content = source_bytes(&self.package)?.get(self.place(id)?.1[1].clone());
+        content.ok_or_else(refused)
+    }
+
+    /// Refuse a document that does not read like the story it is made of.
+    fn checked(&self, id: StoryId, story: Package) -> Result<Package, Error> {
         let (text, look) = match id {
             StoryId::HeaderFooter(section, index) => {
                 let model = self.package.sections().get(section);
@@ -327,6 +372,32 @@ impl StoryPlaces {
     pub fn content(document: &Package) -> Result<StoryContent<'_>, Error> {
         Ok((body(document)?.1, document.text()))
     }
+}
+
+/// The controls that a document gives before its body, and the groups with its
+/// default formatting, without the header tables.
+fn controls(source: &Source<'_>, head: usize) -> Vec<u8> {
+    let bytes = source.bytes();
+    let mut out = Vec::new();
+    let mut groups = source.groups.iter().filter(|group| group.depth == 1);
+    let mut index = 0;
+    while let Some(span) = source.spans.get(index).filter(|span| span.start < head) {
+        let mut span = span.clone();
+        if index > 0 && matches!(source.tokens.get(index), Some(Token::OpenBrace)) {
+            let Some(group) = groups.find(|group| group.open == index) else {
+                break;
+            };
+            index = group.close;
+            span = if matches!(group.word.as_slice(), b"defchp" | b"defpap") {
+                group.range.clone()
+            } else {
+                0..0
+            };
+        }
+        out.extend_from_slice(bytes.get(span).unwrap_or_default());
+        index += 1;
+    }
+    out
 }
 
 /// Whether a text of the model is this text of a document. The document can
@@ -559,7 +630,10 @@ impl Edit {
                 let held = package.sections().get(section);
                 if !held.is_some_and(|section| section.properties.title_page) {
                     let at = at.ok_or_else(refused)?;
-                    put(&mut edits, &(at..at), delimiter(bytes, at, r"\titlepg"));
+                    let resets = places.resets.iter().filter(|(i, _)| *i == section);
+                    for at in std::iter::once(at).chain(resets.map(|(_, at)| *at)) {
+                        put(&mut edits, &(at..at), delimiter(bytes, at, r"\titlepg"));
+                    }
                 }
             }
             if matches!(kind, Some(T::HeaderLeft | T::FooterLeft)) {
@@ -628,11 +702,14 @@ impl Edit {
         for story in added {
             held.insert(held.partition_point(|h| h.0 <= story.0), story);
         }
-        let valid = package.text() == next.text()
+        let kept = package.text() == next.text()
             && package.paragraph_count() == next.paragraph_count()
             && same_source_runs(&package, &next)
-            && package.tables().len() == next.tables().len()
-            && (facing.is_none() || next.model().print_layout_settings().facing_pages)
+            && body_tables(&package) == body_tables(&next);
+        if !kept {
+            return Err(refused());
+        }
+        let placed = (facing.is_none() || next.model().print_layout_settings().facing_pages)
             && titles.iter().all(|i| {
                 let section = next.sections().get(*i);
                 section.is_some_and(|section| section.properties.title_page)
@@ -640,20 +717,32 @@ impl Edit {
             && package.sections().iter().enumerate().all(|(i, section)| {
                 let mut before = section.properties.clone();
                 before.title_page |= titles.contains(&i);
-                next.sections()
-                    .get(i)
-                    .is_some_and(|s| s.properties == before)
+                match next.sections().get(i) {
+                    Some(section) => section.properties == before,
+                    // Without section controls, only its headers make a section.
+                    None => next.sections().is_empty() && package.sections().len() == 1,
+                }
             })
             && found.len() == held.len()
             && found.iter().zip(&held).all(|(found, b)| {
                 let a = found.as_ref();
                 a.is_some_and(|a| a.0 == b.0 && a.1 == b.1 && same_text(&a.2, &b.2))
             });
-        if !valid {
-            return Err(refused());
+        if !placed {
+            return Err(Error::unsupported_source(
+                "a section of the RTF document has no settings of its own, so the header or footer would take effect in another section; save the document with Word first",
+            ));
         }
         Ok(Commit::new(self.source, next, updates.len(), Vec::new()))
     }
+}
+
+/// The number of tables in the body. Those of headers and footers are beside it.
+fn body_tables(package: &Package) -> usize {
+    let tables = 0..package.tables().len();
+    tables
+        .filter(|table| package.table_replay_position(*table).is_some())
+        .count()
 }
 
 /// `control` with a delimiter where the next byte needs one.

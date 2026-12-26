@@ -44,10 +44,10 @@ impl Rtf {
             .as_ref()
     }
 
-    /// The document of a header or footer, made anew.
+    /// The document of a header or footer, made anew. It is for reading only.
     pub(crate) fn read_story(&self, section: usize, story: usize) -> Option<Rtf> {
         let id = StoryId::HeaderFooter(section, story);
-        let document = self.documents()?.places.document(id, None).ok()?;
+        let document = self.documents()?.places.view(id).ok()?;
         // The runs must belong to the paragraphs that the story shows.
         let section = self.0.package.sections().get(section)?;
         let mut paragraphs = document.body().paragraphs();
@@ -56,7 +56,7 @@ impl Rtf {
                 return None;
             }
         }
-        Some(self.with_package(document))
+        Some(self.with_view(document))
     }
 
     /// The document of a note without the fonts, colors and styles of the
@@ -76,6 +76,16 @@ pub(crate) const fn is_header(kind: HeaderFooterType) -> bool {
             | HeaderFooterType::HeaderLeft
             | HeaderFooterType::HeaderRight
     )
+}
+
+/// The kind with the same place on the pages: a reader shows only the last of
+/// the headers for all pages and for odd pages.
+pub(crate) const fn slot(kind: HeaderFooterType) -> HeaderFooterType {
+    match kind {
+        HeaderFooterType::HeaderRight => HeaderFooterType::Header,
+        HeaderFooterType::FooterRight => HeaderFooterType::Footer,
+        kind => kind,
+    }
 }
 
 /// The unified `type` token of a native header/footer kind.

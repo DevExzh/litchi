@@ -96,6 +96,8 @@ pub(super) struct Stories {
     removed: Vec<StoryId>,
     /// Joined additions to one of the stories.
     draft: Option<(usize, Box<Appends>)>,
+    /// The only story that keeps its document. It has all header tables.
+    open: Option<usize>,
     /// The document with the newest header tables, and their number.
     tables: Option<Package>,
     generation: usize,
@@ -209,6 +211,7 @@ impl Stories {
             entries,
             removed: Vec::new(),
             draft: None,
+            open: None,
             tables: None,
             generation: 0,
             altered: false,
@@ -250,8 +253,24 @@ impl Stories {
             .ok_or_else(missing)
     }
 
+    /// Keep only the content of the open story.
+    fn close(&mut self) -> Result<()> {
+        if let Some(index) = self.open.take() {
+            let entry = &mut self.entries[index];
+            if let Some(document) = entry.document.take().filter(|_| entry.changed) {
+                let (content, text) = StoryPlaces::content(&document.0.package)?;
+                entry.fresh = Some((content.to_vec(), text.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
     /// The document of an entry, with the newest header tables.
     fn document(&mut self, index: usize) -> Result<Rtf> {
+        if self.open != Some(index) {
+            self.close()?;
+            self.open = Some(index);
+        }
         let entry = &mut self.entries[index];
         let tables = self.tables.as_ref();
         let package = match (&entry.document, &entry.fresh, entry.id) {
@@ -422,6 +441,7 @@ impl Stories {
             self.change(index, path, Change::Remove, limits, command)?;
         } else {
             self.begin(limits)?;
+            self.close()?;
             self.removed.extend(self.entries.remove(index).id);
         }
         Ok(())
@@ -492,7 +512,8 @@ impl Stories {
             Change::Set(props) => {
                 let document = self.document(index)?;
                 let target = IntoTarget::into_target(target)?;
-                super::set_properties(&document, target, props.clone(), limits)?
+                let set = super::set_properties(&document, target, props.clone(), limits);
+                set.map_err(|error| advise(error, props))?
             },
             Change::Remove => {
                 let document = self.document(index)?;
@@ -507,16 +528,30 @@ impl Stories {
 
     /// Refuse a second header or footer of one type in a section.
     fn admit(&self, section: usize, native: Type, except: Option<usize>) -> Result<()> {
+        let slot = super::super::slot;
         let mut entries = self.entries.iter().enumerate();
-        if entries.any(|(i, e)| {
-            e.kind < 2 && e.section == section && e.native == native && Some(i) != except
-        }) {
-            return Err(refuse(
-                Code::DuplicateName,
-                "the section already has a header or footer of that type",
-            ));
-        }
-        Ok(())
+        let held = entries.position(|(i, e)| {
+            e.kind < 2
+                && e.section == section
+                && slot(e.native) == slot(native)
+                && Some(i) != except
+        });
+        let Some(held) = held else {
+            return Ok(());
+        };
+        let entry = &self.entries[held];
+        let shared = if entry.native == native {
+            ""
+        } else {
+            ", and a default one and an odd one take the same place"
+        };
+        let message = format!(
+            "the section already has the {} {} of type {}{shared}; change or remove it",
+            NAMES[entry.kind],
+            self.path(held, None),
+            super::super::story_type(entry.native),
+        );
+        Err(Error::new(Code::DuplicateName, message).with_format(FileFormat::Rtf))
     }
 
     /// Add a header or footer behind those of its section.
@@ -530,6 +565,7 @@ impl Stories {
         command: usize,
     ) -> Result<Path<'static>> {
         self.begin(limits)?;
+        self.close()?;
         let sections = self.base.0.package.sections().len();
         let section = match super::resolve_exact(&self.base, parent)? {
             node if matches!(node.item, Item::Section { .. }) => match node.item {
@@ -642,13 +678,15 @@ impl Stories {
                     "the RTF header, footer or note has text in several paragraphs; set the text of one of them",
                 ));
             }
-            let mut altered = false;
+            let mut commits = Vec::new();
             for target in ["/body/p[1]", "/body > p > run"] {
                 let props = std::mem::replace(&mut layout, std::mem::take(&mut look));
                 let Some((key, _)) = props.iter().next() else {
                     continue;
                 };
-                let current = self.document(index)?;
+                let current = commits
+                    .last()
+                    .map_or_else(|| current.clone(), |commit: &Commit| commit.after.clone());
                 if target.ends_with("run") && current.0.package.body().runs().next().is_none() {
                     return Err(unsupported(
                         key.as_str(),
@@ -656,7 +694,11 @@ impl Stories {
                     ));
                 }
                 let target = IntoTarget::into_target(target)?;
-                let commit = super::set_properties(&current, target, props, limits)?;
+                let commit = super::set_properties(&current, target, props.clone(), limits);
+                commits.push(commit.map_err(|error| advise(error, &props))?);
+            }
+            let mut altered = false;
+            for commit in commits {
                 self.keep(index, commit, limits)?;
                 altered |= self.altered;
             }
@@ -705,6 +747,23 @@ impl Stories {
         let mut commit = super::publish_format(&self.base, native, limits)?;
         commit.operations = commit.operations.max(self.operations);
         Ok(commit)
+    }
+}
+
+/// Name the first property in a refusal of the text of a story, and say what
+/// can be done instead.
+#[cold]
+fn advise(error: Error, props: &Props<'_>) -> Error {
+    match props.iter().next() {
+        Some((key, _))
+            if error.code() == Code::UnsupportedCapability && error.property_wire().is_none() =>
+        {
+            unsupported(
+                key.as_str(),
+                "the text of this RTF header, footer or note has a named style or stands beside a field, picture or note; set the text of its paragraph, or remove it and add it again",
+            )
+        },
+        _ => error,
     }
 }
 

@@ -23,7 +23,7 @@ pub(crate) use parts::section_value;
 pub use spec::Kind;
 pub(crate) use spec::{ADDABLE, NOTE_PROPS, REMOVABLE, SECTION_PROPS, SETTABLE, SPEC, WRITE_GAPS};
 pub(crate) use spec::{alignment_name, underline_name};
-pub(crate) use stories::{is_header, story_type};
+pub(crate) use stories::{is_header, slot, story_type};
 
 use std::fmt;
 use std::path::Path;
@@ -84,7 +84,8 @@ struct RtfState {
     package: Package,
     breaks: std::sync::OnceLock<Vec<(usize, litchi_rtf::edit::BreakKind)>>,
     lists: std::sync::OnceLock<write::lists::Catalog>,
-    style_names: std::sync::OnceLock<Vec<usize>>,
+    /// Shared with the documents of the headers and footers.
+    style_names: Arc<std::sync::OnceLock<Vec<usize>>>,
     /// The documents of the headers, footers and notes that were read.
     stories: Arc<std::sync::OnceLock<stories::Documents>>,
 }
@@ -118,6 +119,18 @@ impl Rtf {
 
     pub(crate) fn origin(&self) -> Option<&Arc<Path>> {
         self.0.origin.as_ref()
+    }
+
+    /// A header or footer that shares the tables of this file.
+    fn with_view(&self, package: Package) -> Self {
+        Self(Arc::new(RtfState {
+            breaks: Default::default(),
+            lists: Default::default(),
+            style_names: Arc::clone(&self.0.style_names),
+            stories: Default::default(),
+            origin: None,
+            package,
+        }))
     }
 
     /// Adopt the immutable native endpoint produced by one checked edit.

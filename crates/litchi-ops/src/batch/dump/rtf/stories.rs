@@ -2,11 +2,9 @@
 //! its paragraphs, runs and fields.
 
 use super::super::{Doc, ElementKind, Error, File, Out, Props, body};
-use crate::{
-    BatchItem, Code, Key, Result,
-    format::rtf::{Rtf, SECTION_PROPS, section_value},
-    transaction::SemanticLimits,
-};
+use crate::format::rtf::{Rtf, SECTION_PROPS, is_header, section_value, slot, story_type};
+use crate::{BatchItem, Code, Key, Result, transaction::SemanticLimits};
+use litchi_rtf::HeaderFooterType as T;
 
 pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Result<()> {
     let sections = file.package().sections();
@@ -19,53 +17,110 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
         out.items.truncate(start);
         retained = 0;
     }
+
     let mut counts = [0usize; 2];
+    let mut hidden = false;
     for (section, part) in sections.iter().take(retained.max(1)).enumerate() {
-        let mut types = Vec::new();
-        for (index, story) in part.headers_footers.iter().enumerate() {
+        let parent = if retained == 0 {
+            "/".to_owned()
+        } else {
+            format!("/section[{}]", section + 1)
+        };
+        let stories = part.headers_footers.as_slice();
+        let max = SemanticLimits::default().max_operations();
+        let title = part.properties.title_page;
+        let facing = file.package().raw().print_layout_settings().facing_pages;
+
+        // A switch without a header or footer of its own keeps the pages empty.
+        // The replay sets a switch only for a header or footer.
+        let own = stories.iter().map(|story| story.header_type);
+        let default = own
+            .clone()
+            .find(|kind| matches!(slot(*kind), T::Header | T::Footer));
+        for (on, kinds) in [
+            (title, [T::HeaderFirst, T::FooterFirst]),
+            (facing, [T::HeaderLeft, T::FooterLeft]),
+        ] {
+            let Some(default) = default.filter(|_| on && !own.clone().any(|k| kinds.contains(&k)))
+            else {
+                continue;
+            };
+            if out.items.len() >= max {
+                return Ok(omitted(out));
+            }
+            let kind = usize::from(!is_header(default));
+            counts[kind] += 1;
+            out.items.push(empty(kinds[kind], &parent));
+        }
+
+        for (index, story) in stories.iter().enumerate() {
             let native = story.header_type;
+            let shown = match native {
+                T::HeaderFirst | T::FooterFirst => title,
+                T::HeaderLeft | T::FooterLeft => facing,
+                _ => true,
+            };
+            // The last header or footer of a place is the one that is shown.
+            let mut later = own.clone().skip(index + 1);
+            if !shown || later.any(|kind| slot(kind) == slot(native)) {
+                hidden = true;
+                continue;
+            }
             let first = out.items.len();
             let warnings = out.warnings.len();
-            let kind = usize::from(!crate::format::rtf::is_header(native));
-            let element = [ElementKind::Header, ElementKind::Footer][kind];
-            let path = format!("/{}[{}]", element.as_str(), counts[kind] + 1);
+            let kind = usize::from(!is_header(native));
+            let path = format!("/{}[{}]", ELEMENTS[kind].as_str(), counts[kind] + 1);
             let copied = match file.read_story(section, index) {
-                Some(story) if !types.contains(&native) && story.package().tables().is_empty() => {
+                Some(story) if story.package().tables().is_empty() => {
                     let file = File::Rtf(story.clone());
                     body(out, &file.get("/body")?, &path, doc, false)?;
                     super::objects::append(out, &story, &path);
-                    true
+                    out.items.len() < max
                 },
                 _ => false,
             };
-            let items = out.items.len();
-            if !copied || items >= SemanticLimits::default().max_operations() {
+            if !copied {
                 out.items.truncate(first);
                 out.warnings.truncate(warnings);
                 exact = false;
-                continue;
+                // Without it, the first or the even pages would show another one.
+                if slot(native) != native || matches!(native, T::Header | T::Footer) || first >= max
+                {
+                    continue;
+                }
             }
-            types.push(native);
             counts[kind] += 1;
-            let kind = crate::format::rtf::story_type(native);
-            let mut item = BatchItem::new("add");
-            item.parent = Some(if retained == 0 {
-                "/".into()
-            } else {
-                format!("/section[{}]", section + 1).into()
-            });
-            item.kind = Some(element.as_str().into());
-            item.props = Some(Props::new().with(Key::wire("type"), kind));
-            out.items.insert(first, item);
+            out.items.insert(first, empty(native, &parent));
         }
     }
-    if !exact {
+    if hidden {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump omitted RTF section settings or stories outside supported paragraph boundaries, formatting or replay limits",
+            "dump skipped RTF headers and footers that the document does not show, because a later one takes their place or different first or even pages are off",
         ));
     }
+    if !exact {
+        omitted(out);
+    }
     Ok(())
+}
+
+const ELEMENTS: [ElementKind; 2] = [ElementKind::Header, ElementKind::Footer];
+
+/// Add a header or footer without a paragraph.
+fn empty(native: T, parent: &str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some(parent.to_owned().into());
+    item.kind = Some(ELEMENTS[usize::from(!is_header(native))].as_str().into());
+    item.props = Some(Props::new().with(Key::wire("type"), story_type(native)));
+    item
+}
+
+fn omitted(out: &mut Out) {
+    out.warnings.push(Error::new(
+        Code::UnsupportedElement,
+        "dump omitted RTF section settings or stories outside supported paragraph boundaries, formatting or replay limits",
+    ));
 }
 
 /// The dump has already recreated the paragraphs. Restore the section
@@ -136,7 +191,7 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
             return 0;
         }
         let mut item = BatchItem::new("add");
-        item.parent = Some("/".into());
+        item.parent = Some(parent.to_owned().into());
         item.kind = Some(ElementKind::Section.as_str().into());
         item.index = Some(position);
         item.props = Some(props);
