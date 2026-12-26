@@ -813,7 +813,7 @@ pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 /// `format` (string): abstractNum, axis, field, level, num, picture, sdt in doc, docx, odm, odt, oth, pptx, rtf, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
-/// `formula` (string): cell, conditionalFormatting, range, tc in keynote, numbers, ods, pages, xls, xlsb, xlsx.
+/// `formula` (string): cell, conditionalFormatting, equation, range, tc in docx, keynote, numbers, ods, pages, xls, xlsb, xlsx.
 pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
 /// `formula1` (string): dataValidation in ods, xls, xlsb, xlsx.
@@ -5283,6 +5283,10 @@ pub mod equation {
     /// `error` (string, read only), scoped to the `equation` element.
     /// Declared by docx, ppt, pptx, xlsx.
     pub const ERROR: PropKey<Text> = PropKey::new("error");
+
+    /// `formula` (string), scoped to the `equation` element.
+    /// Declared by docx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
     /// `height` (length, read only), scoped to the `equation` element.
     /// Declared by odm, odp, odt, oth, ppt.

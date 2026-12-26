@@ -59,6 +59,8 @@ pub(crate) struct Cache {
     /// The main story's bookmarks and fields, read on first use.
     pub(super) bookmarks: OnceLock<Vec<litchi_docx::bookmark::Bookmark>>,
     pub(super) fields: OnceLock<Vec<litchi_docx::Field>>,
+    /// The title above each table of contents.
+    pub(super) toc_titles: OnceLock<Vec<Option<String>>>,
     /// The SmartArt inventory in document order, each graphic's outline
     /// read on first use.
     pub(super) smartarts: OnceLock<Arc<[Arc<super::smartart::SmartArtValue>]>>,

@@ -4370,7 +4370,7 @@
             "inline"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "latex": {
@@ -4414,6 +4414,15 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "formula": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -11870,9 +11879,10 @@
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

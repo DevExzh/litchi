@@ -1355,11 +1355,12 @@ pub(crate) static EQUATION_MODE: Tokens = Tokens::new("equation mode", &["displa
 // replaces an object's equation in its own kind.
 crate::registry::registry! {
     pub(crate) EQUATION_PROPS, EQUATION_REGISTRY: Setter {
-    read_add(
+    writable(
         "mode",
         ValueType::Token(&EQUATION_MODE),
         Setter::EquationMode,
         Constraint::None,
+        false,
     ),
     writable(
         "latex",
@@ -1389,6 +1390,11 @@ crate::registry::registry! {
         Constraint::NotEmpty,
     ),
     crate::registry::Entry::read(PropSpec::new("error", ValueType::Text)),
+    // Another name for `latex`, which `get` reports.
+    crate::registry::Entry {
+        clear: false,
+        ..write_set_add("formula", ValueType::Text, Setter::EquationLatex, Constraint::NotEmpty)
+    },
     }
 }
 
