@@ -212,16 +212,8 @@ impl Edit {
                 self.replace(&layout, slot.start, slot.end, &[])?;
             }
         } else if change_display || target.is_some_and(|s| Some(s) != address.as_deref()) {
-            if let Some(old) = &slot {
-                let before = encode::hyperlink(&spec).map_err(|_| ambiguous())?;
-                if before != layout.records[old.start].bytes(&self.stream) {
-                    return Err(refused(
-                        RefusalKind::UnsupportedContent,
-                        "the existing moniker carries fields a cell link cannot replace",
-                    ));
-                }
-            }
-            if let Some(value) = target.filter(|s| Some(*s) != address.as_deref()) {
+            let replacement = if let Some(value) = target.filter(|s| Some(*s) != address.as_deref())
+            {
                 validate_link_text(value)?;
                 let (url, location) =
                     if let Some(place) = value.strip_prefix('#').filter(|p| !p.is_empty()) {
@@ -241,6 +233,20 @@ impl Edit {
                         }
                         (Some(value), None)
                     };
+                Some((url, location))
+            } else {
+                None
+            };
+            if let Some(old) = &slot {
+                let before = encode::hyperlink(&spec).map_err(|_| ambiguous())?;
+                if before != layout.records[old.start].bytes(&self.stream) {
+                    return Err(refused(
+                        RefusalKind::UnsupportedContent,
+                        "the existing moniker carries fields a cell link cannot replace",
+                    ));
+                }
+            }
+            if let Some((url, location)) = replacement {
                 spec.url = url.map(str::to_owned);
                 spec.location = location.map(str::to_owned);
             }
