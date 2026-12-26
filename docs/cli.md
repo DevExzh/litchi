@@ -230,8 +230,9 @@ Changes to totals, captions, blank rows, repeated labels or layout require a ref
 local worksheet range. They set `refreshOnLoad` on the shared cache.
 Field subtotal items change immediately. Saved cells, row and column items,
 and cache records stay unchanged until the spreadsheet application refreshes
-the report. Removing pivots and changing their source
-or field assignments are unsupported.
+the report. You can also
+[change the source, fields, values and position](guide/editing.md#changing-or-removing-an-xlsx-pivot-table)
+or remove the pivot. These changes write the saved cells again.
 
 For a Numbers cell, `set --prop value=42.5` assigns text. To write a number
 or Boolean, use a JSON batch with an unquoted value. This keeps the cell

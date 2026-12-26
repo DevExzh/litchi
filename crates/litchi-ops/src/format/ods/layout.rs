@@ -360,7 +360,10 @@ impl<'a> Changes<'a> {
                             changes.set_bands(file, sheet, rows, groups, "")?
                         },
                         (Name, Some(Scalar::Text(s))) => changes.name = Some(s.to_owned()),
-                        (Hidden, Some(Scalar::Bool(b))) => edit.hidden = Some(b),
+                        (Hidden, Some(Scalar::Bool(b))) => {
+                            edit.hidden = Some(b);
+                            edit.hidden_without_style = file.flat_bytes().is_some();
+                        },
                         (TabColor, Some(Scalar::Color(c))) => {
                             edit.tab_color = Some(feature_write::rgb("tabColor", &c)?)
                         },

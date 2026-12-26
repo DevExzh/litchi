@@ -15,6 +15,7 @@ use litchi_opc::{OpcPackage, PackURI, Relationships, SourceBackedPackage, Source
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
 
 mod edit;
+pub(crate) use edit::apply;
 
 /// Report form shared by the view and its axis fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
