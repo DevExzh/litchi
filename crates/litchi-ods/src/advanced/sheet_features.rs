@@ -745,11 +745,17 @@ fn drawing(
     graphics: &BTreeMap<String, String>,
 ) -> Result<Drawing> {
     let span = &spans[index];
-    let length = |name: &[u8]| -> Result<Option<f64>> {
-        Ok(attribute(xml, span, name)?.as_deref().and_then(length_cm))
+    // Read the frame tag once. Its name, style, end cell and geometry
+    // would otherwise each open another XML reader on the same bytes.
+    let (_, attributes, _) = tag_parts(&xml[span.start..span.tag_end])?;
+    let field = |key: &str| {
+        attributes
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
     };
-    let end_cell = attribute(xml, span, b"table:end-cell-address")?
-        .and_then(|address| parse_address(&address))
+    let end_cell = field("table:end-cell-address")
+        .and_then(parse_address)
         .map(|(_, rect)| (rect.0, rect.1));
     let image = drawing::direct(spans, index, DRAW, "image")
         .first()
@@ -776,8 +782,7 @@ fn drawing(
     } else {
         None
     };
-    let style =
-        attribute(xml, span, b"draw:style-name")?.and_then(|name| graphics.get(&name).cloned());
+    let style = field("draw:style-name").and_then(|name| graphics.get(name));
     let (fill, line) = match (&style, kind) {
         (Some(tag), DrawingKind::Shape) => {
             let fill = match attr_in(tag, "draw:fill").as_deref() {
@@ -797,17 +802,12 @@ fn drawing(
     };
     Ok(Drawing {
         kind,
-        name: attribute(xml, span, b"draw:name")?,
+        name: field("draw:name").map(str::to_owned),
         title: child_text(xml, spans, index, SVG, "title")?,
         description: child_text(xml, spans, index, SVG, "desc")?,
         cell,
         end_cell,
-        frame: [
-            length(b"svg:x")?,
-            length(b"svg:y")?,
-            length(b"svg:width")?,
-            length(b"svg:height")?,
-        ],
+        frame: ["svg:x", "svg:y", "svg:width", "svg:height"].map(|k| field(k).and_then(length_cm)),
         image,
         geometry,
         text,
@@ -2599,6 +2599,7 @@ fn drop_unreferenced_break_styles(source: &[u8], max_output: usize) -> Result<Ve
 // ---------------------------------------------------------------------------
 // Drawings
 
+#[inline(never)]
 fn cm(value: f64) -> String {
     // Retain a whole EMU through centimetres, including inch values from Excel.
     let rounded = (value * 1_000_000.0).round() / 1_000_000.0 + 0.0;
@@ -2642,6 +2643,7 @@ fn drawing_names(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<String>> 
 /// Add a picture frame or custom shape to the sheet's `table:shapes`;
 /// returns the package and its position among the sheet's drawings of its
 /// kind.
+#[inline(never)]
 pub(crate) fn add_drawing(
     source: &[u8],
     sheet: &str,
@@ -2786,6 +2788,7 @@ pub(crate) fn add_drawing(
 }
 
 /// Change a drawing's frame, end cell, name or alternative text.
+#[inline(never)]
 pub(crate) fn set_drawing(
     source: &[u8],
     sheet: &str,
