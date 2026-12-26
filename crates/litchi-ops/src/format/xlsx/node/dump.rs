@@ -62,6 +62,29 @@ impl super::Node<'_> {
         }
     }
 
+    pub(crate) fn dump_omits_defaults(&self) -> bool {
+        use super::{GridInner, Item};
+        let Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        let Some(grid) = sheet.grid.get() else {
+            return false;
+        };
+        let d = match &*grid.0 {
+            GridInner::Source { grid, .. } => grid.defaults(),
+            GridInner::Eager(sheet) => sheet.defaults().ok().flatten(),
+            GridInner::Prefix { .. } => None,
+        };
+        d.is_some_and(|d| {
+            d.hidden()
+                || d.width().is_some()
+                || d.height().get() != 15.0
+                || d.base_width() != 8
+                || d.thick_top()
+                || d.thick_bottom()
+        })
+    }
+
     pub(crate) fn dump_layout(&self) -> crate::Result<crate::Props<'static>> {
         use super::{Item, SheetHandle};
         use crate::{Key, Props};
@@ -84,6 +107,16 @@ impl super::Node<'_> {
         }
         if layout.headings == Some(false) {
             props.push(Key::wire("headings"), false);
+        }
+        for (name, value) in [
+            ("protection.formatCells", layout.format_cells),
+            ("protection.insertRows", layout.insert_rows),
+            ("protection.sort", layout.sort),
+            ("protection.autoFilter", layout.auto_filter),
+        ] {
+            if let Some(v) = value {
+                props.push(Key::wire(name), v);
+            }
         }
         for (entry, margin) in super::super::spec::print::LAYOUT[2..]
             .iter()
@@ -171,52 +204,111 @@ impl super::Node<'_> {
         Some(totals)
     }
 
-    pub(crate) fn dump_names(&self, add: &mut dyn FnMut(usize, Option<crate::Props<'static>>)) {
-        use crate::{Key, Props};
-        use litchi_sheet::formula::{Expr, SheetScope, text};
-        use litchi_sheet::names::BuiltinName;
-        let mut seen = std::collections::HashSet::new();
-        for n in super::defined_names(self.file()) {
-            // Local print names are restored through worksheet settings.
-            if n.local_sheet_id.is_some()
+    pub(crate) fn dump_names(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        warnings: &mut Vec<crate::Error>,
+        add: &mut dyn FnMut(usize, crate::Props<'static>),
+    ) {
+        use crate::{Code, Error, Key, Props};
+        use litchi_sheet::{
+            formula::{Expr, SheetScope, text},
+            names::{BuiltinName, NameScope, NameTable},
+        };
+        let names = super::defined_names(self.file());
+        if names.is_empty() {
+            return;
+        }
+        let sheets = self.file().names();
+        let mut table = NameTable::default();
+        for (i, n) in names.iter().enumerate() {
+            table.push_binding(n.binding(i));
+        }
+        let binding = |expr: &Expr, scope: NameScope| {
+            table
+                .node_binding(expr, scope, |sheet| {
+                    sheets.iter().position(|s| s.eq_ignore_ascii_case(sheet))
+                })
+                .map(|b| b.ordinal)
+        };
+        // A simple alias has at most one outgoing edge. Walk chains
+        // iteratively, publishing each dependency before its users.
+        let mut done = vec![None; names.len()];
+        let mut chain = Vec::new();
+        let mut omitted = std::collections::HashSet::new();
+        for mut i in 0..names.len() {
+            // Worksheet settings restore the sheet-local print names.
+            if names[i].local_sheet_id.is_some()
                 && matches!(
-                    n.binding(0).builtin,
+                    table.entries()[i].builtin,
                     Some(BuiltinName::PrintArea | BuiltinName::PrintTitles)
                 )
             {
+                done[i] = Some(false);
+            }
+            if done[i].is_some() {
                 continue;
             }
-            let pos = n.local_sheet_id.map(|i| i as usize);
-            let candidate = || {
-                if !super::super::names::valid_name(&n.name)
-                    || n.function
-                    || n.xlm
-                    || n.vb_procedure
-                {
-                    return None;
+            let valid = loop {
+                if let Some(result) = done[i] {
+                    break result;
                 }
-                match &text::parse(&n.reference).ok()? {
+                done[i] = Some(false);
+                chain.push(i);
+                let n = &names[i];
+                let b = &table.entries()[i];
+                if !super::super::names::valid_name(&n.name)
+                    || b.kind.is_procedure()
+                    || !table.unique(i)
+                    || n.local_sheet_id.is_some_and(|id| {
+                        sheets
+                            .get(id as usize)
+                            .is_none_or(|s| s.eq_ignore_ascii_case("workbook"))
+                    })
+                {
+                    break false;
+                }
+                let Ok(expr) = text::parse(&n.reference) else {
+                    break false;
+                };
+                match &expr {
                     Expr::Number(_)
                     | Expr::Bool(_)
                     | Expr::Text(_)
                     | Expr::Error(_)
-                    | Expr::Array(_) => {},
-                    Expr::Reference(r)
-                        if matches!(
+                    | Expr::Array(_) => break true,
+                    Expr::Reference(r) => {
+                        break matches!(
                             r.scope,
                             SheetScope::Local | SheetScope::Sheet(_) | SheetScope::Span(..)
-                        ) => {},
-                    _ => return None,
+                        );
+                    },
+                    Expr::Name(_) => {
+                        let Some(target) =
+                            binding(&expr, NameScope::Sheet(b.scope.formula_sheet()))
+                        else {
+                            break false;
+                        };
+                        i = target;
+                    },
+                    _ => break false,
+                }
+            };
+            while let Some(i) = chain.pop() {
+                let n = &names[i];
+                done[i] = Some(valid);
+                if !valid {
+                    if omitted.insert(n.local_sheet_id) {
+                        warnings.push(Error::new(Code::UnsupportedProperty,format!("dump skipped cyclic or unsupported named ranges starting at /namedrange[{}] ({})",i+1,n.name)));
+                    }
+
+                    continue;
                 }
                 let mut props = Props::new()
                     .with(Key::wire("name"), n.name.clone())
                     .with(Key::wire("ref"), n.reference.clone());
-                if let Some(pos) = pos {
-                    let name = self.file().names().get(pos)?;
-                    if name.eq_ignore_ascii_case("workbook") {
-                        return None;
-                    }
-                    props.push(Key::wire("scope"), name.clone());
+                if let Some(pos) = n.local_sheet_id {
+                    props.push(Key::wire("scope"), sheets[pos as usize].clone());
                 }
                 if n.hidden {
                     props.push(Key::wire("hidden"), true);
@@ -224,13 +316,50 @@ impl super::Node<'_> {
                 if let Some(comment) = &n.comment {
                     props.push(Key::wire("comment"), comment.clone());
                 }
-                Some(props)
-            };
-            let props = seen
-                .insert((pos, n.name.to_lowercase()))
-                .then(candidate)
-                .flatten();
-            add(pos.map_or(0, |p| p + 1), props);
+                add(n.local_sheet_id.map_or(0, |i| i as usize + 1), props);
+            }
+        }
+        if !omitted.is_empty() {
+            let mut warned = 0;
+            for item in items {
+                let Some(path) = item.path.as_deref() else {
+                    continue;
+                };
+                let Some(formula) = item
+                    .props
+                    .as_ref()
+                    .and_then(|p| p.get(Key::wire("formula")))
+                    .and_then(crate::PropValue::as_text)
+                else {
+                    continue;
+                };
+                let Some(sheet) = path
+                    .strip_prefix("/sheet[")
+                    .and_then(|s| s.split_once(']'))
+                    .and_then(|(s, _)| s.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                if warned != sheet
+                    && let Ok(expr) = text::parse(formula)
+                {
+                    expr.walk(&mut |e| {
+                        if warned != sheet
+                            && let Some(i) = binding(e, NameScope::Sheet(sheet - 1))
+                            && done[i] == Some(false)
+                        {
+                            warnings.push(Error::new(
+                                Code::UnsupportedProperty,
+                                format!(
+                                    "formula at {path} depends on omitted name {}",
+                                    names[i].name
+                                ),
+                            ));
+                            warned = sheet;
+                        }
+                    });
+                }
+            }
         }
     }
 

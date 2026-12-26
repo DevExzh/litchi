@@ -162,6 +162,13 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
                 }
             }
         }
+        if verb == Verb::Set
+            && last
+                .split_once(':')
+                .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+        {
+            return Some((Run::Rows, sheet));
+        }
         let Some((name, ordinal)) = last.split_once('[') else {
             if verb == Verb::Set
                 && item.props.as_ref().is_some_and(|p| {

@@ -672,7 +672,7 @@ fn custom(v: Operator) -> &'static str {
         Operator::GreaterThan => "greaterThan",
     }
 }
-fn dynamic(v: DynamicType) -> &'static str {
+pub(super) fn dynamic(v: DynamicType) -> &'static str {
     use DynamicType::{
         AboveAverage, BelowAverage, LastMonth, LastQuarter, LastWeek, LastYear, M1, M2, M3, M4, M5,
         M6, M7, M8, M9, M10, M11, M12, NextMonth, NextQuarter, NextWeek, NextYear, Null, Q1, Q2,

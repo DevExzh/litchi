@@ -145,6 +145,19 @@ pub(crate) fn try_set_dimensions(
             },
         }
         let native = edit.commit().map_err(|err| {
+            if matches!(
+                err,
+                xlsx::Error::RowEditBlocked {
+                    reason: xlsx::RowEditBlock::ProtectedSheet,
+                    ..
+                } | xlsx::Error::ColumnEditBlocked {
+                    reason: xlsx::ColumnEditBlock::ProtectedSheet,
+                    ..
+                }
+            ) && let Some((key, _)) = props.iter().next()
+            {
+                return property_error(Error::new(Code::UnsupportedProperty, err.to_string()), key);
+            }
             if matches!(err, xlsx::Error::ColumnEditBlocked { .. })
                 && let Some((key, _)) = props
                     .iter()
@@ -810,20 +823,26 @@ pub(crate) fn row_batch(
             cells.push(i);
             continue;
         }
-        step.index()?;
         let resolved = resolve_targets(&owner, &target, limits).ok()??;
-        let [row] = resolved.targets.as_slice() else {
-            return None;
-        };
-        if row.kind != DimensionKind::Row
-            || sheet.replace(row.sheet).is_some_and(|s| s != row.sheet)
-            || populated.contains(&row.index)
-            || rows.insert(row.index, i).is_some()
+        if resolved.kind != DimensionKind::Row
+            || rows.len() + resolved.targets.len() > limits.max_expanded_targets()
         {
             return None;
         }
+        for row in &resolved.targets {
+            if sheet.replace(row.sheet).is_some_and(|s| s != row.sheet)
+                || populated.contains(&row.index)
+                || rows.insert(row.index, i).is_some()
+            {
+                return None;
+            }
+        }
         let assignments = admit_rows(&props).ok()?;
-        staged = staged.checked_add(row_charge(&assignments, limits).ok()?)?;
+        staged = staged.checked_add(
+            row_charge(&assignments, limits)
+                .ok()?
+                .checked_mul(resolved.targets.len())?,
+        )?;
         check_target_count(1, staged, limits).ok()?;
         apply_rows(&mut edit, &resolved.targets, &assignments).ok()?;
     }

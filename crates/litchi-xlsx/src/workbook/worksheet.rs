@@ -158,12 +158,56 @@ pub struct RuleMarkup {
     pub validations: bool,
     /// The sheet may contain conditional formats other than data bars.
     pub other_formats: bool,
+    /// Print options outside page orientation and margins.
+    pub print_options: bool,
+    /// Page setup attributes beyond orientation.
+    pub page_setup: bool,
+    /// Worksheet protection restrictions beyond the master switch and verifier.
+    pub restrictions: bool,
 }
 
 impl RuleMarkup {
     pub(crate) fn probe(xml: &[u8]) -> Self {
         use memchr::memmem;
+        // Use only opening tags from the cached worksheet projection.
+        #[inline(never)]
+        fn extra(xml: &[u8], name: &[u8], known: &[&[u8]]) -> bool {
+            let Some(at) = memmem::find(xml, name) else {
+                return false;
+            };
+            let tail = &xml[at + name.len()..];
+            let Some(end) = memchr::memchr(b'>', tail) else {
+                return true;
+            };
+            tail[..end].split(u8::is_ascii_whitespace).any(|a| {
+                a.split(|&b| b == b'=')
+                    .next()
+                    .is_some_and(|key| !key.is_empty() && key != b"/" && !known.contains(&key))
+            })
+        }
         Self {
+            print_options: extra(xml, b"printOptions", &[]),
+            page_setup: extra(
+                xml,
+                b"pageSetup",
+                &[b"orientation", b"fitToWidth", b"fitToHeight"],
+            ),
+            restrictions: extra(
+                xml,
+                b"sheetProtection",
+                &[
+                    b"sheet",
+                    b"password",
+                    b"algorithmName",
+                    b"hashValue",
+                    b"saltValue",
+                    b"spinCount",
+                    b"formatCells",
+                    b"insertRows",
+                    b"sort",
+                    b"autoFilter",
+                ],
+            ),
             validations: memmem::find(xml, b"dataValidation").is_some(),
             other_formats: memmem::find(xml, b"conditionalFormatting").is_some()
                 && memmem::find_iter(xml, b"cfRule").any(|at| {

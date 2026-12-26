@@ -10,7 +10,7 @@ use litchi_xlsx::data_validation::{Source, Validation, ValidationType};
 impl Node<'_> {
     pub(crate) fn dump_validations(
         &self,
-        other: &mut bool,
+        other: &mut dyn FnMut(&'static str),
         add: &mut dyn FnMut(Props<'static>),
     ) -> Option<()> {
         let Item::Sheet(sheet) = self.item() else {
@@ -24,7 +24,16 @@ impl Node<'_> {
             SheetHandle::Eager { sheet, .. } => sheet.rule_markup(),
         }
         .ok()?;
-        *other = hints.other_formats;
+        for (present, key) in [
+            (hints.other_formats, "conditional formatting"),
+            (hints.print_options, "print options"),
+            (hints.page_setup, "page setup"),
+            (hints.restrictions, "protection options"),
+        ] {
+            if present {
+                other(key);
+            }
+        }
         if !hints.validations {
             return Some(());
         }
@@ -69,10 +78,11 @@ impl Node<'_> {
                 }
                 let mut new =
                     Validation::new(Source::Core, ValidationType::None, v.sqref().clone());
-                if props.iter().any(|(k, v)| {
-                    matches!(k.as_str(), "formula1" | "formula2")
-                        && v.as_text()
-                            .is_some_and(super::super::write::dump::external_reference)
+                if ["formula1", "formula2"].iter().any(|&k| {
+                    props
+                        .get(Key::wire(k))
+                        .and_then(crate::PropValue::as_text)
+                        .is_some_and(super::super::write::dump::external)
                 }) || apply_validation(&mut new, &props, Operation::Add).is_err()
                 {
                     skipped = true;

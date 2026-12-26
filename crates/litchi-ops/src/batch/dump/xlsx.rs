@@ -3,6 +3,8 @@ use super::{BatchItem, ElementKind, Node, Out, Props};
 use crate::{Key, transaction::SemanticLimits};
 
 mod blocks;
+mod filter;
+mod history;
 pub(super) use blocks::compact;
 
 pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text: &str) {
@@ -26,20 +28,6 @@ pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text
         _ => return,
     };
     content.push(Key::wire("type"), ty);
-}
-
-/// External links have no relationship in the new package. Keep their
-/// cached scalar, ignoring brackets in strings and structured references.
-pub(super) fn external(out: &mut Out, sheet: usize, text: &str) -> bool {
-    let external = crate::format::xlsx::write::dump::external_reference(text);
-    if external && out.external_sheet != sheet {
-        out.skip_sheet_format(
-            sheet,
-            "XLSX external formulas, retaining available cached values",
-        );
-        out.external_sheet = sheet;
-    }
-    external
 }
 
 #[derive(Default)]
@@ -72,10 +60,57 @@ impl Drawings {
     }
 }
 
+// Keep spans as coordinates until the retained history admits them.
+// In particular, an omitted column never allocates a path or property list.
+struct Band {
+    sheet: usize,
+    first: litchi_sheet::Column,
+    last: litchi_sheet::Column,
+    width: Option<litchi_xlsx::Width>,
+    level: u8,
+    hidden: bool,
+    collapsed: bool,
+    slot: usize,
+}
+
+impl Band {
+    fn command(self) -> BatchItem<'static> {
+        let mut props = Props::with_capacity(1);
+        if let Some(w) = self.width {
+            props.push(Key::wire("width"), w.get());
+        }
+        if self.hidden {
+            props.push(Key::wire("hidden"), true);
+        }
+        if self.level > 0 {
+            props.push(Key::wire("outlineLevel"), i64::from(self.level));
+        }
+        if self.collapsed {
+            props.push(Key::wire("collapsed"), true);
+        }
+        let (index, first, last) = (self.sheet, self.first.a1(), self.last.a1());
+        let mut item = BatchItem::new("set");
+        item.path = Some(
+            if first == last {
+                format!("/sheet[{index}]/col[{first}]")
+            } else {
+                format!("/sheet[{index}]/{first}:{last}")
+            }
+            .into(),
+        );
+        item.props = Some(props);
+        item
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sheets {
+    freeze: Option<litchi_sheet::Cell>,
+    protect: Vec<usize>,
     items: Vec<(usize, &'static str, BatchItem<'static>)>,
+    columns: Vec<Band>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
+    warnings: Vec<super::Error>,
 }
 
 impl Sheets {
@@ -115,16 +150,24 @@ impl Sheets {
         bars: &mut super::data_bars::Bars,
     ) {
         let Some(node) = child.as_xlsx() else { return };
-        let mut other = false;
+        if node.dump_omits_defaults() {
+            self.skipped.insert((index, "worksheet defaults"));
+        }
+        let mut other = Vec::new();
         if node
-            .dump_validations(&mut other, &mut |p| {
+            .dump_validations(&mut |kind| other.push(kind), &mut |p| {
                 self.add(index, "data validations", ElementKind::DataValidation, p)
             })
             .is_none()
         {
             self.skipped.insert((index, "data validations"));
         }
-        bars.collect(node, index, other);
+        bars.collect(node, index, other.contains(&"conditional formatting"));
+        for kind in other {
+            if kind != "conditional formatting" {
+                self.skipped.insert((index, kind));
+            }
+        }
         match node.dump_comments() {
             Ok(Some(notes)) => {
                 for (_, note) in notes.comments {
@@ -162,30 +205,29 @@ impl Sheets {
             while let Some(next) = cols.next_if(|c| c.index().get() == last.get() + 1 && same(c)) {
                 last = next.index();
             }
-            let mut props = Props::new();
-            if let Some(w) = col.width() {
-                props.push(Key::wire("width"), w.get());
+            if col.width().is_none()
+                && !col.hidden()
+                && !col.collapsed()
+                && col.outline().get() == 0
+            {
+                continue;
             }
-            if col.hidden() {
-                props.push(Key::wire("hidden"), true);
+            // Even the smallest span increases both subsequent endpoints.
+            let n = self.columns.len();
+            if n * n * 64 >= SemanticLimits::default().max_snapshot_bytes() {
+                self.skipped.insert((index, "column layout"));
+                break;
             }
-            if col.outline().get() > 0 {
-                props.push(Key::wire("outlineLevel"), i64::from(col.outline().get()));
-            }
-            if col.collapsed() {
-                props.push(Key::wire("collapsed"), true);
-            }
-            let (first, last) = (first.a1(), last.a1());
-            let mut item = BatchItem::new("set");
-            item.path = Some(
-                if first == last {
-                    format!("/sheet[{index}]/col[{first}]")
-                } else {
-                    format!("/sheet[{index}]/{first}:{last}")
-                }
-                .into(),
-            );
-            self.push(index, "column layout", item, props);
+            self.columns.push(Band {
+                sheet: index,
+                first,
+                last,
+                width: col.width(),
+                level: col.outline().get(),
+                hidden: col.hidden(),
+                collapsed: col.collapsed(),
+                slot: 0,
+            });
         }
         let mut refs = String::new();
         for (number, area) in merges.enumerate() {
@@ -218,6 +260,35 @@ impl Sheets {
         view: &crate::node::Format<'_>,
     ) {
         let Some(node) = child.as_xlsx() else { return };
+        // topLeftCell follows scrolling. Only the splits count frozen
+        // rows and columns, even when the origin is absent or far away.
+        self.freeze = None;
+        if let Some(filter) = view.xlsx_filter().filter(|f| !f.columns().is_empty()) {
+            let mut skipped = false;
+            let props = filter::criteria(filter, &mut skipped);
+            self.add(index, "filter criteria", ElementKind::AutoFilter, props);
+            if skipped {
+                self.skipped.insert((index, "filter criteria"));
+            }
+        }
+        if view.xlsx_verifier() {
+            self.skipped.insert((index, "protection password verifier"));
+        }
+        if let Some(pane) = view.xlsx_pane() {
+            let x = pane.horizontal.unwrap_or_default().get();
+            let y = pane.vertical.unwrap_or_default().get();
+            if !matches!(pane.state, litchi_sheet::view::State::Split)
+                && x.fract() == 0.0
+                && y.fract() == 0.0
+                && (x > 0.0 || y > 0.0)
+            {
+                self.freeze = litchi_sheet::Cell::at(y as u32, x as u32).ok();
+            }
+            if self.freeze != Some(pane.top_left) {
+                self.skipped
+                    .insert((index, "pane split or scroll position"));
+            }
+        }
         match node.dump_layout() {
             Ok(props) => self.set(index, "view or margins", props),
             Err(_) => {
@@ -232,9 +303,16 @@ impl Sheets {
             (breaks.vertical(), ElementKind::ColBreak, "col"),
         ] {
             let Some(items) = items else { continue };
-            for b in items.breaks() {
-                if b.id() == 0 || b.is_pivot() {
-                    self.skipped.insert((index, "page breaks"));
+            // The editor keys a break by position, including partial breaks.
+            let mut seen = std::collections::HashSet::new();
+            let mut warned = false;
+            for (i, b) in items.breaks().iter().enumerate() {
+                if b.id() == 0 || b.is_pivot() || !seen.insert(b.id()) {
+                    if !warned {
+                        self.warnings.push(super::Error::new(super::Code::UnsupportedProperty,
+                            format!("dump skipped unsupported or repeated page breaks starting at /sheet[{index}]/{}[{}]",kind.as_str(),i+1)));
+                        warned = true;
+                    }
                     continue;
                 }
                 let props = Props::new()
@@ -254,12 +332,8 @@ impl Sheets {
         self.push(index, what, item, props);
     }
 
-    pub(super) fn names(&mut self, node: &crate::format::xlsx::Node<'_>) {
-        node.dump_names(&mut |index, props| {
-            let Some(props) = props else {
-                self.skipped.insert((index, "named ranges"));
-                return;
-            };
+    pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
+        node.dump_names(&out.items, &mut out.warnings, &mut |index, props| {
             let mut item = BatchItem::new("add");
             item.kind = Some(ElementKind::NamedRange.as_str().into());
             item.parent = Some("/".into());
@@ -311,9 +385,12 @@ impl Sheets {
                     self.skipped.insert((index, "header or footer"));
                 },
                 "orientation" | "header" | "footer" => print.push(k, v),
-                "protect" => {
-                    self.skipped.insert((index, "protection"));
+                "freeze" => {
+                    if let Some(at) = self.freeze.take() {
+                        settings.push(k, at.a1());
+                    }
                 },
+                "protect" => self.protect.push(index),
                 "printArea"
                     if !v.as_text().is_some_and(|s| {
                         s.split(',').all(|r| litchi_sheet::Rect::from_a1(r).is_ok())
@@ -342,55 +419,83 @@ impl Sheets {
                 props,
             );
         }
+        out.warnings.append(&mut self.warnings);
         let mut names = Vec::new();
         let mut anchors = std::collections::HashMap::new();
         let mut order = false;
-        if !self.items.is_empty() || sheets > 1 {
-            // Replaying a standalone command retains the before/after package
-            // and both copies of each changed part. Reserve those copies for
-            // the existing plan, including escaped text, before spending any
-            // remaining history on optional layout.
-            let limits = SemanticLimits::default();
-            let mut size = 16 * 1024usize;
-            let mut edits = 0usize;
-            let mut scalar = false;
-            for item in &out.items {
-                // An import can include references to a later sheet. Its
-                // qualified keys must not hide these from tab ordering.
-                order |= sheets > 1
-                    && (item.kind.as_deref() == Some("cells")
-                        || item
-                            .props
+        let limits = SemanticLimits::default();
+        if out.items.len() > limits.max_operations() {
+            let mut remove = out.items.len() - limits.max_operations();
+            out.items.retain(|item| {
+                if remove > 0
+                    && let Some((sheet, step)) =
+                        item.path.as_deref().and_then(|p| p.rsplit_once('/'))
+                    && (step.starts_with("row[")
+                        || step.as_bytes().first().is_some_and(u8::is_ascii_digit))
+                {
+                    remove -= 1;
+                    if let Some(n) = sheet
+                        .strip_prefix("/sheet[")
+                        .and_then(|n| n.strip_suffix(']'))
+                        .and_then(|n| n.parse().ok())
+                    {
+                        self.skipped
+                            .insert((n, "row layout at the batch item limit"));
+                    }
+                    return false;
+                }
+                true
+            });
+            if remove > 0 {
+                out.items.truncate(limits.max_operations());
+                self.skipped.insert((0, "content at the batch item limit"));
+            }
+        }
+        if !self.items.is_empty()
+            || !self.columns.is_empty()
+            || !self.protect.is_empty()
+            || sheets > 1
+        {
+            order = sheets > 1
+                && out.items.iter().any(|i| {
+                    i.kind.as_deref() == Some("cells")
+                        || i.props
                             .as_ref()
                             .and_then(|p| p.get(Key::wire("formula")))
                             .and_then(crate::PropValue::as_text)
-                            .is_some_and(|s| s.contains('!')));
-                let cell = item.props.as_ref().is_some_and(|props| {
-                    props.len() == 1
-                        && props
-                            .iter()
-                            .all(|(k, _)| matches!(k.as_str(), "value" | "formula"))
+                            .is_some_and(|s| {
+                                s.contains('!')
+                                    && s.split('"').step_by(2).any(|part| part.contains('!'))
+                            })
                 });
-                edits += usize::from(!cell || !scalar);
-                scalar = cell;
-                size = size.saturating_add(if cell { 256 } else { 1024 });
-                if let Some(props) = &item.props {
-                    for (_, v) in props.iter() {
-                        size = size.saturating_add(8 * v.as_text().map_or(0, str::len));
-                    }
+            let mut budget = history::Budget::new(&out.items, sheets);
+            self.columns.retain_mut(|band| {
+                let count = (band.last.get() - band.first.get() + 1) as usize;
+                if let Some(slot) = budget.admit(band.sheet, None, count).filter(|&i| i != 0) {
+                    band.slot = slot;
+                    true
+                } else {
+                    self.skipped.insert((band.sheet, "column layout"));
+                    false
                 }
+            });
+            let mut end = out.items.len();
+            out.items.reserve_exact(self.columns.len());
+            out.items
+                .resize_with(end + self.columns.len(), BatchItem::default);
+            for (offset, band) in self.columns.into_iter().enumerate().rev() {
+                let slot = band.slot;
+                for i in (slot..end).rev() {
+                    out.items.swap(i, i + offset + 1);
+                }
+                out.items[slot + offset] = band.command();
+                end = slot;
             }
+            let mut names_full = false;
             for (index, what, item) in self.items {
-                let bytes = item.props.as_ref().map_or(0, |props| {
-                    props
-                        .iter()
-                        .map(|(_, v)| 8 * v.as_text().map_or(0, str::len))
-                        .sum::<usize>()
-                });
-                let next = size.saturating_add(1024 + bytes);
-                if out.items.len() + names.len() >= limits.max_operations()
-                    || next.saturating_mul(4 * (edits + 1)) > limits.max_snapshot_bytes()
-                {
+                let name = item.kind.as_deref() == Some("namedrange");
+                if (name && names_full) || budget.admit(index, item.props.as_ref(), 0).is_none() {
+                    names_full |= name;
                     // A populated anchor already has a command. Preserve its
                     // merge even when a separate list would exceed the budget.
                     if let Some(list) = item
@@ -412,13 +517,21 @@ impl Sheets {
                     }
                     continue;
                 }
-                if item.kind.as_deref() == Some("namedrange") {
+                if name {
                     names.push(item);
                 } else {
                     out.items.push(item);
                 }
-                size = next;
-                edits += 1;
+            }
+            // Worksheet protection must follow every edit of its grid, but
+            // precede the final workbook lock.
+            for index in self.protect {
+                let props = Props::new().with(Key::wire("protect"), true);
+                if budget.admit(index, Some(&props), 0).is_some() {
+                    out.set(&format!("/sheet[{index}]"), props);
+                } else {
+                    self.skipped.insert((index, "protection"));
+                }
             }
         }
         if !anchors.is_empty() {
@@ -447,16 +560,36 @@ impl Sheets {
                             .is_some_and(|p| p.get(Key::wire("name")).is_some())
                 })
                 .map_or(1, |i| i + 1);
-            let mut body = Vec::new();
-            for item in out.items.split_off(first) {
-                if item.kind.as_deref() == Some("sheet") {
-                    out.items.push(item);
-                } else {
-                    body.push(item);
+            // Stable permutation with one destination index per item.
+            // Rebuilding the body would hold several copies of the entire batch.
+            let mut tab = 0;
+            let mut body = out.items[first..]
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("sheet"))
+                .count()
+                + names.len();
+            let mut dest: Vec<_> = out.items[first..]
+                .iter()
+                .map(|item| {
+                    let next = if item.kind.as_deref() == Some("sheet") {
+                        &mut tab
+                    } else {
+                        &mut body
+                    };
+                    *next += 1;
+                    *next - 1
+                })
+                .collect();
+            dest.extend(tab..tab + names.len());
+            out.items.reserve_exact(names.len());
+            out.items.extend(names);
+            for i in 0..dest.len() {
+                while dest[i] != i {
+                    let to = dest[i];
+                    out.items.swap(first + i, first + to);
+                    dest.swap(i, to);
                 }
             }
-            out.items.extend(names);
-            out.items.extend(body);
         }
         // A print area or a title changes the defined-name catalog.
         if let Some(slot) = out.items.iter().position(|i| {
@@ -481,39 +614,43 @@ impl Sheets {
     }
 }
 
-/// If all row edits form one uniform band, replay it before the first
-/// value. Mixed rows keep the ordinary batch writer's single row pass.
-pub(super) fn rows(out: &mut Out, start: usize, sheet: usize) {
-    let row = |i: &BatchItem<'_>| {
-        i.path
-            .as_deref()?
-            .rsplit_once("/row[")?
-            .1
-            .strip_suffix(']')?
-            .parse::<u32>()
-            .ok()
-    };
-    let first = &out.items[start];
-    let Some(begin) = row(first) else { return };
-    let mut end = begin;
-    for item in &out.items[start + 1..] {
-        if let Some(n) = row(item) {
-            if item.props != first.props || n != end + 1 {
-                return;
-            }
-            end = n;
+/// Extend the last row command in place, even across cell assignments.
+/// Each command expands into one staged dimension assignment per row.
+#[derive(Default)]
+pub(super) struct Rows {
+    start: u32,
+    end: u32,
+    slot: usize,
+}
+
+impl Rows {
+    pub(super) fn push(&mut self, out: &mut Out, sheet: usize, n: u32, props: Props<'static>) {
+        let limit = SemanticLimits::default();
+        // A row stages 64 bytes plus height, outline and two visibility flags.
+        let max = limit
+            .max_expanded_targets()
+            .min(limit.max_staged_bytes() / 78);
+        if self.start > 0
+            && n == self.end + 1
+            && ((n - self.start) as usize) < max
+            && out.items[self.slot].props.as_ref() == Some(&props)
+        {
+            self.end = n;
+            return;
         }
+        rows(out, self, sheet);
+        *self = Self {
+            start: n,
+            end: n,
+            slot: out.items.len(),
+        };
+        out.set(&format!("/sheet[{sheet}]/row[{n}]"), props);
     }
-    if end == begin || end - begin >= SemanticLimits::default().max_operations() as u32 {
-        return;
+}
+
+pub(super) fn rows(out: &mut Out, run: &Rows, sheet: usize) {
+    if run.end > run.start {
+        out.items[run.slot].path =
+            Some(format!("/sheet[{sheet}]/{}:{}", run.start, run.end).into());
     }
-    out.items[start].path = Some(format!("/sheet[{sheet}]/{begin}:{end}").into());
-    let mut write = start + 1;
-    for i in start + 1..out.items.len() {
-        if row(&out.items[i]).is_none() {
-            out.items.swap(write, i);
-            write += 1;
-        }
-    }
-    out.items.truncate(write);
 }

@@ -20,7 +20,7 @@ pub(crate) fn unknown_cell_key(key: &str) -> Option<Error> {
 
 /// Ignore quoted text and structured references when checking for a
 /// workbook prefix that has no corresponding external relationship.
-pub(crate) fn external_reference(text: &str) -> bool {
+fn external_reference(text: &str) -> bool {
     if !text.contains('[') || !text.contains('!') {
         return false;
     }
@@ -217,6 +217,38 @@ fn group_text(items: &mut Vec<Item>, limits: &SemanticLimits) -> Option<Range<us
         return Some(run);
     }
     None
+}
+
+/// Replay starts with an empty external-link catalog. Keep structured
+/// references and bracketed text literals in ordinary formulas.
+pub(crate) fn external(formula: &str) -> bool {
+    use litchi_sheet::formula::{Expr, Function, SheetScope, text};
+    if !formula.contains('[') {
+        return false;
+    }
+    // Some producers retain a quoted file name instead of a numeric
+    // external index. The formula parser treats those as local sheets.
+    if formula.contains('\'') && external_reference(formula) {
+        return true;
+    }
+    let Ok(expr) = text::parse(formula) else {
+        return formula.split('"').step_by(2).any(|s| {
+            s.split('[').skip(1).any(|tail| {
+                tail.split_once(']')
+                    .is_some_and(|(id, rest)| id.parse::<u32>().is_ok() && rest.contains('!'))
+            })
+        });
+    };
+    let mut external = false;
+    expr.walk(&mut |node| {
+        let scope = match node {
+            Expr::Reference(r) => &r.scope,
+            Expr::Name(n) | Expr::Call(Function::Custom(n), _) => &n.scope,
+            _ => return,
+        };
+        external |= matches!(scope, SheetScope::External { .. });
+    });
+    external
 }
 
 #[cfg(test)]

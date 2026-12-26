@@ -2192,7 +2192,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
-        extras.names(workbook);
+        extras.names(out, workbook);
         extras.titles(workbook);
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
@@ -2560,9 +2560,6 @@ fn cell_content(_out: &mut Out, cell: &Node<'_>) -> Result<(Option<String>, Opti
 fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
     let path = format!("/sheet[{sheet}]/{}", last_step(cell));
     let (kind, formula, mut props) = cell_properties(out, cell, &path)?;
-    #[cfg(feature = "xlsx")]
-    let formula =
-        formula.filter(|text| out.format != FileFormat::Xlsx || !xlsx::external(out, sheet, text));
     if props
         .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)
@@ -2591,6 +2588,15 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     };
     #[cfg(not(feature = "xlsb"))]
     let xlsb_runs: Option<String> = None;
+    #[cfg(feature="xlsx")]
+    let formula=formula.filter(|f|{
+        if out.format!=FileFormat::Xlsx || !crate::format::xlsx::write::dump::external(f){return true;}
+        if out.external_sheet!=sheet{
+            out.external_sheet=sheet;
+            out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump skipped external workbook formulas starting at {path}, keeping cached values where available")));
+        }
+        false
+    });
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
