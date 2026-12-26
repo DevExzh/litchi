@@ -526,7 +526,7 @@ impl<'a> Format<'a> {
         }
         #[cfg(feature = "doc")]
         if let Source::Doc(source) = &mut self.source {
-            return source.mark_value(index);
+            return source.additional_value(index);
         }
         None
     }
@@ -551,7 +551,7 @@ impl<'a> Format<'a> {
         }
         #[cfg(feature = "doc")]
         if let Source::Doc(source) = &mut self.source {
-            let (spec, value) = source.next_mark(&mut self.next)?;
+            let (spec, value) = source.next_additional(&mut self.next)?;
             return Some(Prop { spec, value });
         }
         None
@@ -597,9 +597,7 @@ impl<'a> Iterator for Format<'a> {
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         #[cfg(feature = "doc")]
-        if let Source::Doc(crate::format::doc::NodeProps::Paragraph { body: true, .. }) =
-            self.source
-        {
+        if let Source::Doc(crate::format::doc::NodeProps::Paragraph { .. }) = self.source {
             return (0, None);
         }
         (0, Some(self.props.len().saturating_sub(self.next)))
@@ -953,12 +951,18 @@ fn doc_paragraph_getters_defer_mark_lookup_until_requested() {
         .unwrap()
         .set(
             "/body/p[1]",
-            crate::Props::from_wire([("text", "Alpha"), ("markRPr.size", "28pt")]),
+            crate::Props::from_wire([
+                ("text", "Alpha"),
+                ("leftChars", "100"),
+                ("markRPr.size", "28pt"),
+            ]),
         )
         .unwrap();
     let node = file.get("/body/p[1]").unwrap();
     let mut format = node.view().format().unwrap();
     assert!(format.get(1).is_some());
+    assert!(format.get(71).is_some());
+    assert!(format.any(|p| p.key() == "leftChars"));
     assert!(matches!(
         format.source,
         Source::Doc(NodeProps::Paragraph { mark: None, .. })

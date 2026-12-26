@@ -8,17 +8,17 @@ type DumpWarnings<'a> = (&'a mut Vec<&'static str>, &'a mut Option<&'static str>
 const EDGES: usize = 53;
 const TABS: usize = 63;
 
-fn visible(p: &ParagraphProperties) -> usize {
-    if p.space_before_lines.is_some()
+fn has_units(p: &ParagraphProperties) -> bool {
+    p.space_before_lines.is_some()
         || p.space_after_lines.is_some()
         || p.indent_first_line_chars.is_some()
         || p.indent_left_chars.is_some()
         || p.indent_right_chars.is_some()
         || p.font_align.is_some()
         || p.text_box_tight_wrap.is_some()
-    {
-        return 75;
-    }
+}
+
+fn visible(p: &ParagraphProperties) -> usize {
     let b = &p.borders;
     if p.shading.is_none()
         && p.tab_stops.is_empty()
@@ -144,7 +144,12 @@ pub(super) fn skip(index: usize, mask: u8) -> bool {
 impl<'a> NodeProps<'a> {
     // A condition on a paragraph key needs only the PAPX. Look up the
     // terminating CHPX on a direct mark query or after ordinary iteration.
-    pub(crate) fn mark_value(&mut self, index: usize) -> Option<crate::node::Value<'a>> {
+    pub(crate) fn additional_value(&mut self, index: usize) -> Option<crate::node::Value<'a>> {
+        if let Self::Paragraph { paragraph, .. } = self
+            && (67..75).contains(&index)
+        {
+            return super::super::edit::decoration::read(paragraph.properties(), index);
+        }
         if !(75..spec::PARAGRAPH_PROPS.len()).contains(&index) {
             return None;
         }
@@ -168,12 +173,12 @@ impl<'a> NodeProps<'a> {
         mark(doc, paragraph, (*stored)?, index - 75)
     }
 
-    pub(crate) fn next_mark(
+    pub(crate) fn next_additional(
         &mut self,
         next: &mut usize,
     ) -> Option<(&'static crate::node::spec::PropSpec, crate::node::Value<'a>)> {
         let Self::Paragraph {
-            body: true,
+            body,
             mark: stored,
             doc,
             paragraph,
@@ -184,8 +189,25 @@ impl<'a> NodeProps<'a> {
         else {
             return None;
         };
+        // Optional distances at the end of the registry do not imply any
+        // borders, shading, tabs or list identifiers in the middle.
+        if *next < 75 && (*next > 67 || has_units(paragraph.properties())) {
+            *next = (*next).max(67);
+            while *next < 75 {
+                let index = *next;
+                *next += 1;
+                if let Some(value) =
+                    super::super::edit::decoration::read(paragraph.properties(), index)
+                {
+                    return Some((&spec::PARAGRAPH_PROPS[index], value));
+                }
+            }
+        }
         if *next <= 75 {
             *next = spec::PARAGRAPH_PROPS.len();
+            if !*body {
+                return None;
+            }
             *stored = doc.parsed().paragraph_mark(paragraph);
             let p = (*stored)?;
             // Skip absent fields without visiting the registry or resolving

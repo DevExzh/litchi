@@ -1,6 +1,6 @@
 //! Budget the original DOC commands first. Extra paragraph units and
 //! character formatting on a mark must fit alongside every existing story.
-use super::{Key, Out, Props, SemanticLimits, warn};
+use super::{Out, Props, SemanticLimits, warn};
 use litchi_core::selector::limits::MAX_ALTERNATIVES;
 
 #[derive(Default)]
@@ -35,19 +35,20 @@ impl Paragraphs {
         &mut self,
         path: &str,
         story_at: usize,
-        mut props: Props<'static>,
+        props: Props<'static>,
     ) -> Props<'static> {
         if !props.iter().any(|(k, _)| optional(k.as_str())) {
             return props;
         }
         let mut extra = Props::new();
-        props.retain(&mut |key, value| {
-            if optional(key) {
-                extra.push(Key::wire(key.to_owned()), value.clone());
-                return false;
+        let mut base = Props::new();
+        for (key, value) in props {
+            if optional(key.as_str()) {
+                extra.push(key, value);
+            } else {
+                base.push(key, value);
             }
-            true
-        });
+        }
         self.operations += extra.len();
         // Bound the search even on documents with unique settings on every
         // mark. Only combine body paths. Story paths use local numbering.
@@ -65,10 +66,10 @@ impl Paragraphs {
             }
         } else {
             self.story_offsets
-                .push(story_at + usize::from(!props.is_empty()));
+                .push(story_at + usize::from(!base.is_empty()));
             self.groups.push((extra, vec![path.to_owned()]));
         }
-        props
+        base
     }
 
     pub(super) fn emit(
