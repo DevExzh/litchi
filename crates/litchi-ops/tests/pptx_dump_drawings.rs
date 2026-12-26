@@ -429,3 +429,21 @@ fn crowded_boxes_can_yield_their_order_without_losing_text() {
             .is_none_or(|p| p.get(Key::wire("zorder")).is_none())
     }));
 }
+
+#[test]
+fn escaped_slide_names_are_checked_before_setting_them() {
+    let source = deck("Blank")
+        .set(SLIDE, props! {Key::wire("name")=>"Slide name"})
+        .unwrap();
+    let file = edit_xml(&source, |xml| {
+        xml.replace("Slide name", &"'".repeat(11_000))
+    });
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.message().contains("oversized XML attributes"))
+    );
+    assert!(replay(&file).get(SLIDE).is_ok());
+}

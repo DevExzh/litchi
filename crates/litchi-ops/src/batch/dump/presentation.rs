@@ -210,6 +210,8 @@ fn slides_by_layout(
                 "background.scale",
             ],
         )?;
+        #[cfg(feature = "pptx")]
+        omitted.frame(&child, &mut slide_props, format_args!("{path}"));
         if slide_props.get(crate::Key::wire("name")).is_none() {
             // `add` names a new slide; an unnamed source slide gets the
             // empty name, which reads back the same way on every replay.
