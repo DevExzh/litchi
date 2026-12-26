@@ -13,6 +13,7 @@ pub(super) struct Slide {
     body: Option<String>,
     layout: Option<Layout>,
     duplicate: Option<Position>,
+    hidden: bool,
 }
 
 impl Slide {
@@ -43,6 +44,7 @@ impl Slide {
                             }
                             slide.duplicate = Some(Position::new((n - 1) as usize));
                         },
+                        (SlideSetter::Hidden, Some(Scalar::Bool(hidden))) => slide.hidden = hidden,
                         (SlideSetter::Name, Some(Scalar::Text(s))) => {
                             slide.name = Some(s.to_owned())
                         },
@@ -100,6 +102,7 @@ impl Slide {
             name: self.name.as_deref().filter(|name| !name.is_empty()),
             title: self.title.as_deref(),
             body: self.body.as_deref(),
+            hidden: self.hidden,
         }
     }
 }

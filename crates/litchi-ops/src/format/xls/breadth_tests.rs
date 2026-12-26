@@ -1153,7 +1153,7 @@ fn deleted_axis_caption_is_retained_but_hidden_from_both_paths() {
 }
 
 #[test]
-fn extended_gridlines_accept_identity_and_explain_changes() {
+fn extended_gridlines_accept_identity_and_can_be_removed() {
     let file = crate::open(fixture("microsoft-office/excel/excel-chart-families.xls")).unwrap();
     let before = file.to_bytes().unwrap();
     for (path, key) in [
@@ -1166,14 +1166,15 @@ fn extended_gridlines_accept_identity_and_explain_changes() {
         let same = file.set(path, props! { Key::wire(key) => value }).unwrap();
         assert_eq!(same.to_bytes().unwrap(), before);
     }
-    let error = file
-        .set(
-            "/sheet[1]/chart[1]",
-            props! { Key::wire("gridlines") => "hide" },
-        )
-        .unwrap_err();
-    assert_eq!(error.code(), crate::Code::UnsupportedCapability);
-    assert!(error.message().contains("extended line formatting"));
+    let path = "/sheet[1]/chart[1]";
+    let hidden = file
+        .set(path, props! { Key::wire("gridlines") => "hide" })
+        .unwrap();
+    let hidden = open_bytes(hidden.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        property(&hidden, path, "gridlines").as_deref(),
+        Some("none")
+    );
 }
 
 #[test]
@@ -1205,7 +1206,7 @@ fn chart_plot_fields_follow_excel_overlap_sign_and_leave_extensions_intact() {
         props! { Key::wire("overlap") => -101 }.to_vec(),
         props! { Key::wire("varyColors") => true }.to_vec(),
         props! { Key::wire("axisOrientation") => "backwards" }.to_vec(),
-        props! { Key::wire("overlap") => 50, Key::wire("gridlines") => "hide" }.to_vec(),
+        props! { Key::wire("overlap") => 50, Key::wire("crosses") => "min" }.to_vec(),
     ] {
         assert!(file.set(path, props).is_err());
     }
