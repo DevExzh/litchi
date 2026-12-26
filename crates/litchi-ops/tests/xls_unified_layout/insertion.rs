@@ -356,3 +356,23 @@ fn one_twip_is_rejected_at_admission() {
     assert_eq!(err.code(), Code::InvalidValue);
     assert_eq!(err.property_wire(), Some("HeiGhT"));
 }
+
+#[test]
+fn grouped_rows_respect_intermediate_anchor_positions() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let book = open_owner(
+        include_bytes!("../../../../test-data/ole/xls/SimpleWithComments.xls"),
+        true,
+    );
+    let mut row = BatchItem::new("add");
+    row.index = Some(0);
+    row.kind = Some("row".into());
+    row.parent = Some("/sheet[1]".into());
+    row.props = Some(Props::new().with(Key::wire("height"), "18pt"));
+    let single = book.batch([row.clone()], BatchMode::Atomic).unwrap();
+    let items = [row.clone(), row];
+    let error = book.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    let best = book.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(best.file().to_bytes().unwrap() == single.file().to_bytes().unwrap());
+}

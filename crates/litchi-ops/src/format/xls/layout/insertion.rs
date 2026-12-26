@@ -210,6 +210,16 @@ impl Xls {
                     return Err(bad());
                 }
                 sheet = parent.sheet_position();
+                // Position-locked anchors depend on the row sizes established
+                // by earlier insertions. Admit those commands individually.
+                if self
+                    .owner()
+                    .sheet_feature_reader()?
+                    .worksheet(sheet)?
+                    .has_drawing_records()
+                {
+                    return Err(bad());
+                }
                 start = match item.index {
                     Some(n) => usize::try_from(n).map_err(|_| bad())?,
                     None => tail(parent.item(), Axis::Row)?,
