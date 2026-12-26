@@ -483,7 +483,7 @@ impl Grid {
                 if !outline && group.len() < nr && d + 1 == group.len() {
                     cells.put(y, d, total_label(source, field, member, "Total")?)?;
                 } else if previous.get(..=d) != Some(&group[..=d])
-                    || (d == 0 && !outline && s.repeat_labels == Some(true))
+                    || (d == 0 && !compact && s.repeat_labels == Some(true))
                 {
                     let (value, style) = label(source, field, member)?;
                     let style = keep.label(d, &names[d], style);

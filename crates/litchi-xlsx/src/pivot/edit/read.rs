@@ -348,7 +348,7 @@ impl Existing {
                 if ext.attr("uri") != Some("{2946ED86-A175-432a-8AC1-64E0C546D7DE}")
                     || ext.children.len() != 1
                     || &*ext.children[0].name != "pivotField"
-                    || !ext.children[0].attrs.iter().any(|(name, value)| {
+                    || !ext.children[0].attrs.iter().chain(&ext.attrs).any(|(name, value)| {
                         name.starts_with("xmlns:")
                             && &**value
                                 == "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"

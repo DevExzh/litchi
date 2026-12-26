@@ -556,10 +556,23 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
         })
         .map_err(|e| e.with_property_wire(key.as_str()))?;
     }
-    if change.merge_labels == Some(true) && change.repeat_labels == Some(true) {
+    let merging = change
+        .merge_labels
+        .or_else(|| present?.settings.merge_labels)
+        == Some(true);
+    let repeating = change
+        .repeat_labels
+        .or_else(|| Some(present?.repeat_labels))
+        == Some(true);
+    if merging && repeating && (change.merge_labels.is_some() || change.repeat_labels.is_some()) {
         return Err(
-            error(Code::UnsupportedProperty, "use merged or repeated labels")
-                .with_property_wire("mergeLabels"),
+            error(Code::UnsupportedProperty, "use merged or repeated labels").with_property_wire(
+                if change.merge_labels.is_some() {
+                    "mergeLabels"
+                } else {
+                    "repeatLabels"
+                },
+            ),
         );
     }
     if seen[13] && (seen[7] || seen[8]) {
@@ -704,7 +717,7 @@ impl Xlsx {
         let mut keys = props.iter().map(|(key, _)| key.as_str());
         let first = keys.find(|key| self::index(key, false).is_some_and(rebuilds));
         let mut reports = Vec::new();
-        if first.is_some()
+        if (first.is_some() || spelled("repeatLabels", props).is_some())
             && let Some(sheet) = base.workbook_ref().sheet(sheet).map_err(authored)?
         {
             reports = sheet.pivot_reports().map_err(authored)?;
