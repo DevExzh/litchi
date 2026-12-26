@@ -546,9 +546,10 @@ impl CellFormats {
                                 if get(STYLE, b"condition")?.is_some_and(|s| {
                                     super::sheet_features::maps::condition(&s, &|prefix| {
                                         use quick_xml::name::QName;
-                                        match resolver
-                                            .resolve_prefix(QName(s.trim()).prefix(), false)
-                                        {
+                                        match resolver.resolve_prefix(
+                                            QName(s.trim().as_bytes()).prefix(),
+                                            false,
+                                        ) {
                                             ResolveResult::Bound(Namespace(uri)) => {
                                                 uri == litchi_odf_common::namespace::OFNS.as_bytes()
                                             },

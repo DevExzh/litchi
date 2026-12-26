@@ -462,7 +462,12 @@ fn equal_set_compares_effective_maps_including_empty_runs() {
         let broken = input(&styles, "", &modified, EXT, "");
         let fixed = equal(&broken);
         let content = xml(&fixed);
-        assert_eq!(content.matches("table:style-name=").count(), 1, "{content}");
+        let maps_only = content.replace(EXT, "");
+        let rules = litchi_ods::advanced::sheet_features::read(&maps_only, "S")
+            .unwrap()
+            .formats;
+        assert_eq!(rules.len(), 1, "{content}");
+        assert_eq!(rules[0].target_range_addresses, ["S.A1:S.A3"], "{content}");
         assert_eq!(equal(&fixed).to_bytes().must(), fixed.to_bytes().must());
     }
 }

@@ -245,7 +245,10 @@ impl Styles {
             let reference = format!(r#"table:style-name="{}""#, super::escape_xml(&name));
             let binding = &self.bindings[index];
             if !binding.used
-                && (binding.touched || old.contains(&reference) && !xml.contains(&reference))
+                && (binding.touched
+                    || name.starts_with("LitchiMap")
+                        && old.contains(&reference)
+                        && !xml.contains(&reference))
             {
                 let s = &spans[binding.span];
                 edits.push((s.start..s.end, Vec::new()));
