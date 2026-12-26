@@ -613,3 +613,14 @@ fn localized_layout_names_replay_by_type() {
         );
     }
 }
+
+#[test]
+fn a_freeform_has_its_own_dump_warning() {
+    let source = litchi_ops::open_bytes(SHAPES.to_vec()).unwrap();
+    let dump = source.dump().unwrap();
+    let mut geometry = dump.warnings().iter().filter(|warning| {
+        warning.property_wire() == Some("geometry") && warning.message().contains("/slide[1]")
+    });
+    assert!(geometry.next().is_some());
+    assert!(geometry.next().is_none());
+}

@@ -14,6 +14,7 @@ mod tables;
 struct Omissions {
     paint: bool,
     paragraphs: bool,
+    geometry: bool,
     long_text: Option<(String, usize)>,
 }
 
@@ -520,6 +521,19 @@ fn slides_by_layout(
                 );
             }
         }
+        if std::mem::take(&mut omitted.geometry) {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump omitted custom shape geometry on {}",
+                        child.positional_path()
+                    ),
+                )
+                .with_format(FileFormat::Pptx)
+                .with_property_wire("geometry"),
+            );
+        }
         if omitted.paint {
             out.warnings.push(
                 Error::new(
@@ -713,7 +727,7 @@ fn add_shape(
     {
         // The shape writer accepts only a preset and its adjustments.
         props.retain(&mut |k, _| !matches!(k, "geometry" | "adjustments"));
-        omitted.paint = true;
+        omitted.geometry = true;
     }
     // The blanket font assignment also targets the other scripts. A
     // template may give each one a different font.
