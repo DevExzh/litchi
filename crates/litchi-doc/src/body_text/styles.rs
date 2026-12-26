@@ -1,6 +1,8 @@
 //! Edit current formatting inside an LPStd, retaining the source header,
 //! unknown modifiers, original revision sets and unused style slots.
 
+mod defaults;
+
 use super::definition::{Fonts, replace};
 use super::{CharacterEffect, CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
 use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
@@ -202,6 +204,90 @@ impl StyleEdits<'_> {
     /// # Errors
     /// Rejects invalid relationships, conflicting formatting and overflows.
     pub fn stage(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<bool> {
+        self.stage_style(index, change, None, false)
+    }
+
+    /// Whether the stylesheet ASCII face already matches the supplied default.
+    #[must_use]
+    pub fn has_default_font(&self, name: &str) -> bool {
+        self.sheet.default_fonts()[0]
+            .is_some_and(|i| self.fonts.font_index(name, Some(i)).ok() == Some(i))
+    }
+
+    /// Set the document defaults in parentless paragraph styles and the stylesheet font slots.
+    /// A positive line height is in 240ths of a line, a negative height
+    /// is a fixed distance in twips (preserving an existing minimum rule).
+    ///
+    /// # Errors
+    /// Refuses unavailable styles, invalid formatting or unregistered fonts.
+    pub fn stage_defaults(
+        &mut self,
+        character: &[CharacterValue<'_>],
+        paragraph: &[ParagraphValue],
+        line: Option<i16>,
+    ) -> Result<bool> {
+        use super::ScriptFont;
+        let source = self.sheet.default_paragraph_style();
+        let current = self.sheet.default_fonts();
+        // When ftcBi is omitted the complex-script default follows the
+        // ASCII slot. Pin an explicit old face before changing that slot.
+        let ascii_changes = character.iter().any(|value| match value {
+            CharacterValue::Font(n) => self.fonts.font_index(n, current[0]).ok() != current[0],
+            _ => false,
+        });
+        let mut faces = [None; 4];
+        let mut direct = Vec::new();
+        for &value in character {
+            let (slot, name) = match value {
+                CharacterValue::Font(n) => (0, n),
+                CharacterValue::ScriptFont(ScriptFont::EastAsian, n) => (1, n),
+                CharacterValue::HighAnsiFont(n) => (2, n),
+                CharacterValue::ScriptFont(ScriptFont::Complex, n) => (3, n),
+                _ => {
+                    direct.push(value);
+                    continue;
+                },
+            };
+            let ftc = self.fonts.font_index(name, current[slot])?;
+            let pin = slot == 3 && self.sheet.stshi_tail().is_empty() && ascii_changes;
+            // STSHI owns the default faces. Explicit style operands
+            // remain overrides, including those in Normal itself.
+            if pin || slot != 3 || self.sheet.stshi_tail().len() >= 2 || current[slot] != Some(ftc)
+            {
+                faces[slot] = Some(ftc);
+            }
+        }
+        let update = StyleUpdate {
+            character: &direct,
+            paragraph,
+            ..Default::default()
+        };
+        let sync = faces.iter().any(Option::is_some);
+        if faces[3].is_some() && self.sheet.stshi_tail().len() == 1 {
+            return Err(INVALID);
+        }
+        if sync {
+            self.admit()?;
+        }
+        let changed = (!direct.is_empty() || !paragraph.is_empty() || line.is_some())
+            && self
+                .apply_roots(source, &update, line)
+                .inspect_err(|_| self.fonts.discard_pending())?;
+        let header = sync && self.sheet.set_default_fonts(faces);
+        if header || changed {
+            self.changes += 1;
+            self.fonts.keep();
+        }
+        Ok(header || changed)
+    }
+
+    fn stage_style(
+        &mut self,
+        index: u16,
+        change: &StyleUpdate<'_>,
+        line: Option<i16>,
+        defaults: bool,
+    ) -> Result<bool> {
         self.property = None;
         let sheet = &self.sheet;
         let kind = change.check(sheet, index, &self.names).map_err(|key| {
@@ -261,7 +347,7 @@ impl StyleEdits<'_> {
             .based_on
             .is_some_and(|i| original.and_then(|s| s.base_style) != Some(i));
         if kind == StyleKind::Paragraph
-            && (!change.paragraph.is_empty() || !change.character.is_empty())
+            && (line.is_some() || !change.paragraph.is_empty() || !change.character.is_empty())
         {
             let mut pap = original
                 .and_then(StyleDefinition::paragraph_sprms)
@@ -271,12 +357,32 @@ impl StyleEdits<'_> {
                 let (ops, fragment) = v.style_fragment(&pap)?;
                 replace(&mut pap, ops, &fragment, None)?;
             }
+            if let Some(height) = line {
+                use crate::parts::pap::{LineSpacingType, ParagraphProperties};
+                if matches!(height, 0 | i16::MIN) {
+                    return Err(INVALID);
+                }
+                let rule = if height > 0 {
+                    LineSpacingType::Multiple
+                } else if ParagraphProperties::from_sprm(&pap)
+                    .map_err(Error::Invalid)?
+                    .line_spacing_type
+                    == LineSpacingType::AtLeast
+                {
+                    LineSpacingType::AtLeast
+                } else {
+                    LineSpacingType::Exactly
+                };
+                let (ops, fragment) =
+                    ParagraphValue::LineRule(rule).style_fragment_with_line(&pap, Some(height))?;
+                replace(&mut pap, ops, &fragment, None)?;
+            }
             let mut set = index.to_le_bytes().to_vec();
             set.extend(pap);
             rewrite_set(
                 &mut record,
                 &mut offset,
-                (!change.paragraph.is_empty()
+                ((line.is_some() || !change.paragraph.is_empty())
                     && original.and_then(StyleDefinition::paragraph_sprms) != Some(&set[2..]))
                 .then_some(&set),
             )?;
@@ -308,6 +414,12 @@ impl StyleEdits<'_> {
                     continue;
                 };
                 let ops = prop.opcodes();
+                // An existing automatic palette fallback can agree with
+                // the new fallback while the RGB operand is still absent.
+                // Fonts::fragment already retained equal RGB colours.
+                if defaults && matches!(v, CharacterValue::Color(Some(_))) {
+                    chp = super::properties::grpprl_without(&chp, ops)?;
+                }
                 let baseline = (!changing_base
                     && matches!(
                         v,
@@ -348,8 +460,11 @@ impl StyleEdits<'_> {
             self.names.retain(|(slot, _)| *slot != index);
             record_names(&mut self.names, style);
         }
-        self.changes += 1;
-        self.fonts.keep();
+        // Multiple root records make up a single default assignment.
+        if !defaults {
+            self.changes += 1;
+            self.fonts.keep();
+        }
         Ok(true)
     }
 
