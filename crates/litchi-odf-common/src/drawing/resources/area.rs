@@ -42,7 +42,7 @@ pub enum Angles {
     PowerPoint,
 }
 
-/// Angles are tenths of a degree, spacing is in hundredths of a millimetre.
+/// Gradients use hundredths of a degree. Hatches use tenths of a degree and hundredths of a millimetre.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Fill {
     Gradient {
@@ -100,11 +100,11 @@ impl Fill {
                 if *style != LegacyStyle::Radial {
                     // PowerPoint reads the numeric part in tenths of a
                     // degree even when the value has a degree suffix.
-                    if angles == Angles::Degrees {
-                        let _ = write!(out, r#" draw:angle="{}deg""#, f64::from(*angle) / 10.);
-                    } else {
-                        let _ = write!(out, r#" draw:angle="{angle}""#);
-                    }
+                    let (scale, unit) = match angles {
+                        Angles::Degrees => (100., "deg"),
+                        Angles::PowerPoint => (10., ""),
+                    };
+                    let _ = write!(out, r#" draw:angle="{}{unit}""#, f64::from(*angle) / scale);
                 }
                 if !matches!(style, LegacyStyle::Linear | LegacyStyle::Axial) {
                     let _ = write!(out, r#" draw:cx="{x}%" draw:cy="{y}%""#);
@@ -141,12 +141,21 @@ pub struct Index {
     pub angles: Angles,
     items: [HashMap<String, usize>; 3],
     by_value: HashMap<String, usize>,
-    definitions: Vec<(Option<Fill>, Range<usize>, String)>,
+    definitions: Vec<Definition>,
     pending: Option<Pending>,
 }
 
 #[derive(Debug)]
+pub(super) struct Definition {
+    fill: Option<Fill>,
+    pub(super) range: Range<usize>,
+    name: String,
+    stepped: bool,
+}
+
+#[derive(Debug)]
 struct Pending {
+    stepped: bool,
     name: String,
     kind: usize,
     start: usize,
@@ -157,14 +166,15 @@ struct Pending {
 
 impl Index {
     pub fn get(&self, key: Attr, name: &str) -> Option<&Fill> {
-        self.entry(key, name)?.0.as_ref()
+        self.entry(key, name)?.fill.as_ref()
     }
 
-    pub(super) fn entry(
-        &self,
-        key: Attr,
-        name: &str,
-    ) -> Option<&(Option<Fill>, Range<usize>, String)> {
+    pub fn paint(&self, key: Attr, name: &str) -> Option<(&Fill, bool)> {
+        let definition = self.entry(key, name)?;
+        Some((definition.fill.as_ref()?, definition.stepped))
+    }
+
+    pub(super) fn entry(&self, key: Attr, name: &str) -> Option<&Definition> {
         let kind = REFERENCES.iter().position(|&a| a == key)?;
         self.definitions.get(*self.items[kind].get(name)?)
     }
@@ -180,9 +190,9 @@ impl Index {
     pub fn name(&self, fill: &Fill) -> String {
         let mut name = Self::key(fill);
         if let Some(&i) = self.by_value.get(&name) {
-            let (stored, _, existing) = &self.definitions[i];
-            if stored.as_ref() == Some(fill) {
-                return existing.clone();
+            let stored = &self.definitions[i];
+            if stored.fill.as_ref() == Some(fill) {
+                return stored.name.clone();
             }
         }
         // An editor may keep a generated name after changing its definition.
@@ -233,6 +243,7 @@ impl Index {
             b"start-intensity",
             b"end-intensity",
         ];
+        let mut stepped = false;
         for attr in tag.attributes().flatten() {
             let (ResolveResult::Bound(ns), local) = reader.resolver().resolve_attribute(attr.key)
             else {
@@ -241,6 +252,10 @@ impl Index {
             let i = if ns.as_ref() == XLINKNS.as_bytes() && local.as_ref() == b"href" {
                 13
             } else if ns.as_ref() == DRAWNS.as_bytes() {
+                if local.as_ref() == b"step-count" {
+                    stepped = attr.value.as_ref() != b"0";
+                    continue;
+                }
                 let Some(i) = FIELDS.iter().position(|&s| s == local.as_ref()) else {
                     continue;
                 };
@@ -261,6 +276,7 @@ impl Index {
         }
         if let Some(name) = fields[0].take() {
             self.pending = Some(Pending {
+                stepped,
                 name,
                 kind,
                 start: range.start,
@@ -323,11 +339,13 @@ impl Index {
         let id = self.definitions.len();
         if let Some(existing) = self.items[p.kind].get(&p.name) {
             let entry = &mut self.definitions[*existing];
-            entry.0 = None;
-            entry.1 = 0..0;
+            entry.fill = None;
+            entry.range = 0..0;
             return;
         }
-        if let Some(f) = &p.fill {
+        if !p.stepped
+            && let Some(f) = &p.fill
+        {
             self.by_value.entry(Self::key(f)).or_insert(id);
         }
         let range = if p.extended || p.fill.is_none() {
@@ -336,7 +354,12 @@ impl Index {
             p.start..end
         };
         self.items[p.kind].insert(p.name.clone(), id);
-        self.definitions.push((p.fill, range, p.name));
+        self.definitions.push(Definition {
+            fill: p.fill,
+            range,
+            name: p.name,
+            stepped: p.stepped,
+        });
     }
 }
 
@@ -351,7 +374,10 @@ fn decode(kind: usize, fields: &[Option<String>], angles: Angles) -> Option<Fill
         } else {
             a.value()
         };
-        n.is_finite().then(|| (n.round().rem_euclid(3600.)) as u16)
+        let scale = if i == 4 { 10. } else { 1. };
+        let value = n * scale;
+        ((value.round() - value).abs() < 1e-7)
+            .then(|| value.round().rem_euclid(3600. * scale) as u16)
     };
     let percent = |i, default| {
         let Some(s) = get(i) else {

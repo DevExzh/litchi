@@ -452,3 +452,35 @@ fn fully_replayed_paints_do_not_warn_about_omitted_shape_styles() {
             .any(|w| w.to_string().contains("shape styles") && !w.to_string().contains("fills"))
     );
 }
+
+#[test]
+fn precise_angles_survive_dump_and_stepped_gradients_warn() {
+    for (attr, loss) in [(" d:step-count=\"7\"", true), ("", false)] {
+        let input = source()
+            .replace("90deg\"", &format!("33.37deg\"{attr}"))
+            .replace(
+                "<d:frame d:style-name=\"Paint\">",
+                "<d:frame d:style-name=\"Paint\" svg:width=\"4cm\" svg:height=\"1cm\">",
+            )
+            .replace("<d:rect d:style-name=\"Paint\"/>", "")
+            .replace("<d:g><d:rect><text:p>Body</text:p></d:rect></d:g>", "");
+        for file in presentations(&input) {
+            let wire = "linear;FF0000;0000FF;56.63";
+            let dump = file.dump().unwrap();
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.to_string().contains("fills")),
+                loss
+            );
+            check(&file, A, "gradient", wire);
+            let same = file.set(A, Props::from_wire([("gradient", wire)])).unwrap();
+            assert_eq!(file.to_bytes().unwrap(), same.to_bytes().unwrap());
+            let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            check(replay.file(), A, "gradient", wire);
+        }
+    }
+}

@@ -59,10 +59,12 @@ pub(in crate::format::odp) fn read(
     file: &Odp,
     style: &GraphicProperties<'_>,
     key: Attr,
+    stepped: &mut bool,
 ) -> Option<Value<'static>> {
     let name = style.get(key)?;
     let mode = style.get(Attr::Fill)?;
-    let fill = index(file)?.get(key, &name)?;
+    let (fill, steps) = index(file)?.paint(key, &name)?;
+    *stepped = steps;
     let text = match fill {
         Fill::Gradient {
             style,
@@ -83,7 +85,7 @@ pub(in crate::format::odp) fn read(
                 style.as_str(),
                 start.to_hex(),
                 end.to_hex(),
-                f64::from(degrees) / 10.
+                f64::from(degrees) / 100.
             );
             if *border != 0 {
                 let _ = write!(s, ";border={border}");
@@ -123,7 +125,7 @@ pub(in crate::format::odp) fn read(
 }
 
 fn direction(angle: u16) -> u16 {
-    (4500 - angle % 3600) % 3600
+    (45000 - angle % 36000) % 36000
 }
 
 #[cold]
@@ -148,10 +150,11 @@ fn angle(s: &str) -> Result<u16> {
         .trim_end_matches("deg")
         .parse::<f64>()
         .map_err(|_| invalid())?;
-    if !(0.0..=360.).contains(&v) || (v * 10.).fract() != 0. {
+    let scaled = v * 100.;
+    if !(0.0..=360.).contains(&v) || (scaled.round() - scaled).abs() > 1e-7 {
         return Err(invalid());
     }
-    Ok((v * 10.) as u16 % 3600)
+    Ok(scaled.round() as u16 % 36000)
 }
 
 #[inline(never)]
@@ -345,10 +348,11 @@ pub(super) fn dump(
         Some("hatch") => ("pattern", Attr::FillHatchName),
         _ => ("fill", Attr::Fill),
     };
+    let mut stepped = false;
     let value = if attr == Attr::Fill {
         super::read(style, attr)
     } else {
-        read(file, style, attr)
+        read(file, style, attr, &mut stepped)
     };
     if let Some(Value::Text(text)) = value {
         props.push(Key::canonical(key), PropValue::Text(text));
@@ -358,5 +362,5 @@ pub(super) fn dump(
     if let Some(Value::Number(n)) = super::read(style, Attr::Opacity) {
         props.push(Key::canonical("opacity"), PropValue::Number(n));
     }
-    false
+    stepped
 }
