@@ -26,7 +26,7 @@ pub(in crate::pivot) fn ensure_empty(
             a.column().get().max(b.column().get()),
         )?))
     };
-    if target.position() == source.sheet.position() {
+    if target.position() == source.sheet {
         shared(source.area)?;
     }
     for area in areas {
@@ -65,9 +65,7 @@ pub(in crate::pivot) fn ensure_apart(
     source: &Source,
     old: &[Rect],
 ) -> Result<()> {
-    if target.position() == source.sheet.position()
-        && old.iter().any(|area| overlaps(*area, source.area))
-    {
+    if target.position() == source.sheet && old.iter().any(|area| overlaps(*area, source.area)) {
         return Err(super::bad(
             "source",
             "the source overlaps the report, which is written again",
