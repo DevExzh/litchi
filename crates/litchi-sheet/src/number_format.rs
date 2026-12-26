@@ -5,6 +5,7 @@ use std::fmt::{self, Write};
 use litchi_core::sheet::CellValue;
 
 mod date;
+pub(crate) use date::calendar;
 mod numeric;
 #[doc(hidden)]
 pub mod wire;
