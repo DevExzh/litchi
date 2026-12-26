@@ -22,6 +22,8 @@ pub(in crate::pivot) struct Source {
     // and labels, while its cached member uses the ISO representation
     // required by SpreadsheetML.
     pub serials: Vec<Vec<Option<(f64, Style)>>>,
+    // A subtotal caption uses the field format across numeric and date members.
+    pub date_formats: Vec<Option<Style>>,
     // The date-formatted number of each record. Numbers within one second
     // share a member but not their value. A cell without one holds NaN.
     pub numbers: Vec<Vec<f64>>,
@@ -281,6 +283,7 @@ impl Source {
         };
         cache.cache_fields.resize_with(width, Field::default);
         let mut records = Records::default();
+        let mut date_formats = vec![None; width];
         let mut serials = Vec::new();
         serials.resize_with(width, Vec::new);
         let mut numbers = Vec::new();
@@ -344,6 +347,9 @@ impl Source {
                                 if let Some(style) = style {
                                     let format = style.format()?;
                                     let number = format.number_format();
+                                    if field.num_fmt_id.is_none() && number.is_date_time() {
+                                        date_formats[i] = Some(style.clone());
+                                    }
                                     field.num_fmt_id.get_or_insert(
                                         crate::style::cell_format::raw::number_format_id(&number),
                                     );
@@ -422,6 +428,7 @@ impl Source {
             records,
             headings,
             serials,
+            date_formats,
             numbers,
             fractional,
             unusable,

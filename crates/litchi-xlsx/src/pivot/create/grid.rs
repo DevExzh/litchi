@@ -92,7 +92,18 @@ fn total_label(source: &Source, field: u32, index: usize, suffix: &str) -> Resul
     let field = field as usize;
     let item = &source.cache.cache_fields[field].shared_items[index];
     let name = if let Some(Some((serial, style))) = source.serials[field].get(index) {
-        shown(style, *serial, source.date_1904)?
+        if source.cache.cache_fields[field].num_fmt_id == Some(0) {
+            litchi_sheet::number_format::display(
+                &litchi_core::sheet::CellValue::Float(*serial),
+                "m/d/yyyy",
+                source.date_1904,
+            )
+            .to_string()
+        } else {
+            shown(style, *serial, source.date_1904)?
+        }
+    } else if let (Item::Number(n), Some(style)) = (item, &source.date_formats[field]) {
+        shown(style, *n, source.date_1904)?
     } else if matches!(item, Item::Missing) {
         "(blank)".into()
     } else {

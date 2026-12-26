@@ -489,3 +489,37 @@ fn removed_base_item_is_not_replaced_by_first_winner() {
     );
     assert_eq!(cells(&file, "B6:E6"), [["East", "#N/A", "#N/A", "#N/A"]]);
 }
+
+#[test]
+fn mixed_date_subtotals_use_the_pivot_fields_number_format() {
+    for (row, date, number) in [
+        (2, "2023-10-01 00:00 Total", "1900-01-05 00:00 Total"),
+        (3, "10/1/2023 Total", "5 Total"),
+    ] {
+        let file = sales()
+            .edit(|tx| {
+                for at in 2..=6 {
+                    tx.set(
+                        format!("/Sheet1/B{at}").as_str(),
+                        props! {Key::wire("value")=>5},
+                    )?;
+                }
+                tx.set(
+                    format!("/Sheet1/B{row}").as_str(),
+                    props! {Key::wire("value")=>45200,Key::wire("numFmt")=>"yyyy-mm-dd hh:mm"},
+                )?;
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let file = run(&file, &format!("[{PIVOT}]"));
+        let report = set(
+            &file,
+            r#""rows":"Year,Region","cols":"","layout":"tabular""#,
+        );
+        let labels = cells(&report, "B5:B14");
+        for expected in [number, date] {
+            assert!(labels.iter().any(|r| r[0] == expected), "{labels:?}");
+        }
+    }
+}
