@@ -63,6 +63,9 @@ pub const MAX_NESTING: usize = 7;
 /// The deepest function nesting of a rule. Excel opens more levels than its
 /// 97 version lets a user type.
 const MAX_RULE_NESTING: usize = 64;
+/// The deepest nesting of `IF` and `CHOOSE` in a rule. Excel opens no file
+/// with more.
+const MAX_RULE_JUMPS: usize = 39;
 /// The most characters of formula text Excel 97-2003 accepts.
 pub const MAX_FORMULA_CHARS: usize = 1024;
 /// The most bytes of tokens one formula may use.
@@ -984,6 +987,7 @@ fn encode_any_length(
         context,
         rule_origin: origin,
         rule: matches!(place, Place::Rule(_)),
+        jumps: 0,
     };
     let volatile = is_volatile(expr);
     if volatile {
@@ -1013,6 +1017,8 @@ fn is_volatile(expr: &Expr) -> bool {
 struct Encoder<'a> {
     rule_origin: Option<(u32, u32)>,
     rule: bool,
+    /// How many `IF` and `CHOOSE` surround the place being written.
+    jumps: usize,
     out: Encoded,
     context: &'a mut dyn EncodeContext,
 }
@@ -1306,11 +1312,22 @@ impl Encoder<'_> {
             return Err(EncodeError::Function);
         }
         let class = slot.function_class(builtin.returns);
-        if builtin.name == "IF" {
-            return self.if_call(builtin, arguments, class, slot);
-        }
-        if builtin.name == "CHOOSE" && arguments.len() > 1 {
-            return self.choose_call(builtin, arguments, class, slot);
+        if matches!(builtin.name, "IF" | "CHOOSE") && arguments.len() > 1 {
+            self.jumps += 1;
+            if self.rule && self.jumps > MAX_RULE_JUMPS {
+                return Err(EncodeError::Limit {
+                    limit: FormulaLimit::Nesting,
+                    value: self.jumps as u64,
+                    maximum: MAX_RULE_JUMPS as u64,
+                });
+            }
+            if builtin.name == "IF" {
+                self.if_call(builtin, arguments, class, slot)?;
+            } else {
+                self.choose_call(builtin, arguments, class, slot)?;
+            }
+            self.jumps -= 1;
+            return Ok(());
         }
         for (index, argument) in arguments.iter().enumerate() {
             self.emit(argument, slot.argument(builtin, class, index))?;

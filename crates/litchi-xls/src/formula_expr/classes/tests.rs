@@ -144,6 +144,17 @@ fn a_rule_may_nest_as_deep_as_excel_opens() {
         let compiled = same_sheet::compile_rule(&nested(levels), Root::Cell, None);
         assert_eq!(compiled.is_ok(), fits, "{levels} levels");
     }
+    // Excel opens fewer levels of the functions that jump.
+    let nested = |start: &str, end: &str, levels| {
+        format!("{}A1{}", start.repeat(levels), end.repeat(levels))
+    };
+    for (start, end) in [("IF(A1=1,", ",0)"), ("CHOOSE(1,", ",0)")] {
+        for (levels, fits) in [(39, true), (40, false)] {
+            let formula = nested(start, end, levels);
+            let compiled = same_sheet::compile_rule(&formula, Root::Cell, None);
+            assert_eq!(compiled.is_ok(), fits, "{levels} levels of {start}");
+        }
+    }
 }
 
 /// The bytes Excel writes, with the jumps past the choices not taken.
