@@ -18,6 +18,7 @@
 mod breaks;
 pub(in crate::format::docx) mod field;
 pub(in crate::format::docx) mod forms;
+pub(in crate::format::docx) mod title;
 use crate::format::field_code::{FIELD_TYPES, picture};
 use crate::format::toc::{TocSwitches, toc_instruction};
 
@@ -124,6 +125,7 @@ struct MarkValues {
     levels: Option<String>,
     hyperlinks: Option<bool>,
     page_numbers: Option<bool>,
+    /// The title to write; empty for none.
     title: Option<String>,
 }
 
@@ -204,7 +206,7 @@ fn admit_mark<const N: usize, const A: usize>(
                     MarkSetter::TocLevels => values.levels = text_of(value),
                     MarkSetter::TocHyperlinks => values.hyperlinks = bool_of(value),
                     MarkSetter::TocPageNumbers => values.page_numbers = bool_of(value),
-                    MarkSetter::TocTitle => values.title = text_of(value),
+                    MarkSetter::TocTitle => values.title = Some(text_of(value).unwrap_or_default()),
                     MarkSetter::FieldHyperlink => values.field.hyperlink = bool_of(value),
                     MarkSetter::FieldExpression => values.field.expression = text_of(value),
                     MarkSetter::FieldTrueText => values.field.true_text = text_of(value),
@@ -544,7 +546,7 @@ impl Docx {
                     }
                     removals.push(Removal::Run(path));
                 },
-                MarkValue::Bookmark(_) | MarkValue::Toc(_) | MarkValue::Field(_)
+                MarkValue::Bookmark(_) | MarkValue::Toc(..) | MarkValue::Field(_)
                     if nodes.len() == 1 =>
                 {
                     return self.remove_field_mark(editor, node);
@@ -808,7 +810,7 @@ impl Docx {
         if let Some(title) = values.title.filter(|title| !title.is_empty()) {
             let mut heading = litchi_docx::document::NewParagraph::new()
                 .with_run(litchi_docx::document::NewRun::new(title));
-            heading.properties_mut().style = Some("TOCHeading".to_owned());
+            heading.properties_mut().style = Some(title::style(self));
             edit.insert_paragraph(
                 litchi_docx::document::BodyAnchor::Before(
                     litchi_docx::document::BodyBlock::Paragraph(position),
@@ -895,8 +897,8 @@ impl Docx {
     }
 
     /// `set` of bookmarks (`name`), fields (`instruction`, `text`) and
-    /// tables of contents (`levels`, `hyperlinks`, `pageNumbers`), planned
-    /// over one field index and spliced in one leaf call.
+    /// tables of contents (`levels`, `hyperlinks`, `pageNumbers`, `title`),
+    /// planned over one field index and spliced in one leaf call.
     fn set_field_marks(
         &self,
         editor: DocxEditor,
@@ -936,6 +938,7 @@ impl Docx {
         // index is not proven from the node alone.
         let mut document: Option<&[litchi_docx::Field]> = None;
         let mut updates = Vec::with_capacity(nodes.len() * 2);
+        let mut titled = Vec::new();
         for node in nodes {
             let Value::Mark(mark) = &node.value else {
                 return Err(error(Code::InternalError, "a mark node holds no mark"));
@@ -960,7 +963,7 @@ impl Docx {
                         name: name.clone(),
                     });
                 },
-                MarkValue::Field(field) | MarkValue::Toc(field) => {
+                MarkValue::Field(field) | MarkValue::Toc(field, _) => {
                     let position = match Self::direct_field_index(node, field, &index) {
                         Some(position) => position,
                         None => {
@@ -977,6 +980,9 @@ impl Docx {
                             })?
                         },
                     };
+                    if values.title.is_some() {
+                        titled.push(position);
+                    }
                     let instruction = match kind {
                         Kind::Toc => (values.levels.is_some()
                             || values.hyperlinks.is_some()
@@ -1026,6 +1032,9 @@ impl Docx {
                 .refresh_fields(&index, &updates)
                 .map_err(Error::from)?;
         }
+        if let Some(title) = &values.title {
+            title::write(self, eager, &index, &mut titled, title)?;
+        }
         edit.commit(self)
     }
 
@@ -1060,7 +1069,7 @@ impl Docx {
                     .ok_or_else(|| error(Code::PathNotFound, "the field is gone"))?;
                 eager.remove_field(&index, position)?;
             },
-            MarkValue::Toc(_) => {
+            MarkValue::Toc(..) => {
                 let wanted = Self::field_position(node, document)?;
                 let position = field_index(document, &index, wanted)
                     .ok_or_else(|| error(Code::PathNotFound, "the table of contents is gone"))?;
@@ -1088,7 +1097,7 @@ impl Docx {
                     body.push(Position::new(at));
                 }
                 if let Some(heading) = first.checked_sub(1).and_then(|at| paragraphs.get(at))
-                    && heading.style() == Some("TOCHeading")
+                    && heading.style().is_some_and(|id| id == title::style(self))
                     && let Some(at) = heading.body_position()
                     && body.first().is_some_and(|first| first.get() == at + 1)
                 {

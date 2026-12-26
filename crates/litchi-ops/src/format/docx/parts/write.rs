@@ -956,61 +956,7 @@ impl Docx {
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
         Self::numbering_parent(parent)?;
-        let assignments = admit(&ABSTRACT_NUM_REGISTRY, Operation::Add, node.props())?;
-        let mut id = None;
-        let mut multi_level_type = None;
-        let mut name = None;
-        let mut style_link = None;
-        let mut num_style_link = None;
-        let mut format = None;
-        let mut text = None;
-        let mut start = None;
-        let mut indent = None;
-        for assignment in &assignments {
-            stage(assignment, Operation::Add, |setter, value| {
-                match setter {
-                    PartSetter::AbstractNum(AbstractKey::Id) => id = int_of(value),
-                    PartSetter::AbstractNum(AbstractKey::Type) => multi_level_type = text_of(value),
-                    PartSetter::AbstractNum(AbstractKey::Name) => name = text_of(value),
-                    PartSetter::AbstractNum(AbstractKey::StyleLink) => style_link = text_of(value),
-                    PartSetter::AbstractNum(AbstractKey::NumStyleLink) => {
-                        num_style_link = text_of(value)
-                    },
-                    PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Format)) => {
-                        format = text_of(value)
-                    },
-                    PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Text)) => {
-                        text = text_of(value)
-                    },
-                    PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Start)) => {
-                        start = int_of(value)
-                    },
-                    PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Indent)) => {
-                        indent = int_of(value)
-                    },
-                    _ => {},
-                }
-                Ok(())
-            })?;
-        }
-        let bare = Bare {
-            format: format.is_some(),
-            text: text.is_some(),
-            start: start.is_some(),
-            indent: indent.is_some(),
-        };
-        let definition = new_abstract_num(
-            id,
-            multi_level_type,
-            name,
-            style_link,
-            num_style_link,
-            format,
-            text,
-            start,
-            indent,
-        )?;
-        let definition = seed_levels(definition, &assignments, bare)?;
+        let (id, definition) = parse_definition(node.props())?;
         if let Some(wanted) = id
             && super::numbering(self)?.is_some_and(|catalog| {
                 u32::try_from(wanted).is_ok_and(|wanted| catalog.abstract_num(wanted).is_some())
@@ -1247,85 +1193,8 @@ impl Docx {
             .abstract_nums()
             .get(definition as usize)
             .ok_or_else(|| error(Code::PathNotFound, "the numbering definition is gone"))?;
-        let assignments = admit(&LEVEL_REGISTRY, Operation::Add, node.props())?;
-        let mut ilvl = None;
-        let mut format = None;
-        let mut text = None;
-        let mut start = None;
-        let mut justification = None;
-        let mut suffix = None;
-        let mut direction = None;
-        let mut paragraph = direct::Paragraph::default();
-        for assignment in assignments
-            .iter()
-            .filter(|assignment| !is_formatting(assignment))
-        {
-            stage(assignment, Operation::Add, |setter, value| {
-                match setter {
-                    PartSetter::Level(LevelKey::Ilvl) => ilvl = int_of(value),
-                    PartSetter::Level(LevelKey::Format) => format = text_of(value),
-                    PartSetter::Level(LevelKey::Text) => text = text_of(value),
-                    PartSetter::Level(LevelKey::Start) => start = int_of(value),
-                    PartSetter::Level(LevelKey::Justification) => justification = text_of(value),
-                    PartSetter::Level(LevelKey::Suffix) => suffix = text_of(value),
-                    // Left to right is a level's default.
-                    PartSetter::Level(LevelKey::Direction) => {
-                        let rtl = text_of(value).as_deref() == Some("rtl");
-                        if direction.replace(rtl).is_some_and(|before| before != rtl) {
-                            return Err(Error::new(
-                                Code::InvalidValue,
-                                "the level states two directions",
-                            ));
-                        }
-                        paragraph.bidi = rtl.then_some(true);
-                    },
-                    PartSetter::Level(key @ (LevelKey::Indent | LevelKey::Hanging)) => {
-                        set_indentation(&mut paragraph, key, int_of(value));
-                    },
-                    _ => {},
-                }
-                Ok(())
-            })?;
-        }
-        let Some(ilvl) = ilvl
-            .and_then(|ilvl| u8::try_from(ilvl).ok())
-            .filter(|ilvl| *ilvl <= 8)
-        else {
-            return Err(error(
-                Code::MissingProperty,
-                "a new numbering level needs its ilvl (0-8)",
-            )
-            .with_property_wire("ilvl"));
-        };
-        let formatting: Vec<&Assignment<'_, '_>> = assignments
-            .iter()
-            .filter(|assignment| is_formatting(assignment))
-            .collect();
-        let mut run = None;
-        let mut unused = None;
-        apply_formatting(
-            &formatting,
-            Operation::Add,
-            &mut unused,
-            &mut run,
-            || Ok(direct::Paragraph::default()),
-            || Ok(direct::Run::default()),
-        )?;
-        let format = format.unwrap_or_else(|| "decimal".to_owned());
-        let text = text.unwrap_or_else(|| format!("%{}.", ilvl + 1));
-        let mut level = NewLevel::new(ilvl, format, text).with_paragraph(paragraph);
-        if let Some(start) = start {
-            level = level.with_start(start);
-        }
-        if let Some(justification) = justification {
-            level = level.with_justification(justification);
-        }
-        if let Some(suffix) = suffix {
-            level = level.with_suffix(suffix);
-        }
-        if let Some(run) = run {
-            level = level.with_run(run);
-        }
+        let level = parse_level(node.props())?;
+        let ilvl = level.ilvl();
         let id = abstract_num.id();
         self.owner().check_source()?;
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
@@ -1680,9 +1549,157 @@ fn numbering_path(step: &'static str, ordinal: usize) -> Path<'static> {
     ])
 }
 
-/// A new definition from OfficeCLI's `add abstractNum` keys: nine template
-/// levels, an explicit `format` on every level, and `text`, `start` and
-/// `indent` seeding level 0.
+/// The wanted identifier and the definition that the keys of `add
+/// abstractNum` describe.
+fn parse_definition(props: &Props<'_>) -> Result<(Option<i64>, NewAbstractNum)> {
+    let assignments = admit(&ABSTRACT_NUM_REGISTRY, Operation::Add, props)?;
+    let mut id = None;
+    let mut multi_level_type = None;
+    let mut name = None;
+    let mut style_link = None;
+    let mut num_style_link = None;
+    let mut format = None;
+    let mut text = None;
+    let mut start = None;
+    let mut indent = None;
+    for assignment in &assignments {
+        stage(assignment, Operation::Add, |setter, value| {
+            match setter {
+                PartSetter::AbstractNum(AbstractKey::Id) => id = int_of(value),
+                PartSetter::AbstractNum(AbstractKey::Type) => multi_level_type = text_of(value),
+                PartSetter::AbstractNum(AbstractKey::Name) => name = text_of(value),
+                PartSetter::AbstractNum(AbstractKey::StyleLink) => style_link = text_of(value),
+                PartSetter::AbstractNum(AbstractKey::NumStyleLink) => {
+                    num_style_link = text_of(value)
+                },
+                PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Format)) => {
+                    format = text_of(value)
+                },
+                PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Text)) => text = text_of(value),
+                PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Start)) => {
+                    start = int_of(value)
+                },
+                PartSetter::AbstractNum(AbstractKey::Seed(LevelKey::Indent)) => {
+                    indent = int_of(value)
+                },
+                _ => {},
+            }
+            Ok(())
+        })?;
+    }
+    let bare = Bare {
+        format: format.is_some(),
+        text: text.is_some(),
+        start: start.is_some(),
+        indent: indent.is_some(),
+    };
+    let definition = new_abstract_num(
+        id,
+        multi_level_type,
+        name,
+        style_link,
+        num_style_link,
+        format,
+        text,
+        start,
+        indent,
+    )?;
+    let definition = seed_levels(definition, &assignments, bare)?;
+    Ok((id, definition))
+}
+
+/// The level that the keys of `add level` describe.
+fn parse_level(props: &Props<'_>) -> Result<NewLevel> {
+    let assignments = admit(&LEVEL_REGISTRY, Operation::Add, props)?;
+    let mut ilvl = None;
+    let mut format = None;
+    let mut text = None;
+    let mut start = None;
+    let mut justification = None;
+    let mut suffix = None;
+    let mut restart = None;
+    let mut legal = None;
+    let mut direction = None;
+    let mut paragraph = direct::Paragraph::default();
+    for assignment in assignments
+        .iter()
+        .filter(|assignment| !is_formatting(assignment))
+    {
+        stage(assignment, Operation::Add, |setter, value| {
+            match setter {
+                PartSetter::Level(LevelKey::Ilvl) => ilvl = int_of(value),
+                PartSetter::Level(LevelKey::Format) => format = text_of(value),
+                PartSetter::Level(LevelKey::Text) => text = text_of(value),
+                PartSetter::Level(LevelKey::Start) => start = int_of(value),
+                PartSetter::Level(LevelKey::Justification) => justification = text_of(value),
+                PartSetter::Level(LevelKey::Suffix) => suffix = text_of(value),
+                PartSetter::Level(LevelKey::Restart) => restart = int_of(value),
+                PartSetter::Level(LevelKey::Legal) => legal = bool_of(value),
+                // Left to right is a level's default.
+                PartSetter::Level(LevelKey::Direction) => {
+                    let rtl = text_of(value).as_deref() == Some("rtl");
+                    if direction.replace(rtl).is_some_and(|before| before != rtl) {
+                        return Err(Error::new(
+                            Code::InvalidValue,
+                            "the level states two directions",
+                        ));
+                    }
+                    paragraph.bidi = rtl.then_some(true);
+                },
+                PartSetter::Level(key @ (LevelKey::Indent | LevelKey::Hanging)) => {
+                    set_indentation(&mut paragraph, key, int_of(value));
+                },
+                _ => {},
+            }
+            Ok(())
+        })?;
+    }
+    let Some(ilvl) = ilvl
+        .and_then(|ilvl| u8::try_from(ilvl).ok())
+        .filter(|ilvl| *ilvl <= 8)
+    else {
+        return Err(error(
+            Code::MissingProperty,
+            "a new numbering level needs its ilvl (0-8)",
+        )
+        .with_property_wire("ilvl"));
+    };
+    let formatting: Vec<&Assignment<'_, '_>> = assignments
+        .iter()
+        .filter(|assignment| is_formatting(assignment))
+        .collect();
+    let mut run = None;
+    let mut unused = None;
+    apply_formatting(
+        &formatting,
+        Operation::Add,
+        &mut unused,
+        &mut run,
+        || Ok(direct::Paragraph::default()),
+        || Ok(direct::Run::default()),
+    )?;
+    let format = format.unwrap_or_else(|| "decimal".to_owned());
+    let text = text.unwrap_or_else(|| format!("%{}.", ilvl + 1));
+    let mut level = NewLevel::new(ilvl, format, text).with_paragraph(paragraph);
+    if let Some(start) = start {
+        level = level.with_start(start);
+    }
+    if let Some(justification) = justification {
+        level = level.with_justification(justification);
+    }
+    if let Some(suffix) = suffix {
+        level = level.with_suffix(suffix);
+    }
+    if let Some(restart) = restart {
+        level = level.with_restart(restart);
+    }
+    level = level.with_legal(legal == Some(true));
+    if let Some(run) = run {
+        level = level.with_run(run);
+    }
+    Ok(level)
+}
+
 /// Which bare level-0 keys a new definition was given: they win over the
 /// same `level0.*` key (OfficeCLI).
 #[derive(Clone, Copy)]
@@ -1813,6 +1830,9 @@ fn seed_levels(
     Ok(definition)
 }
 
+/// A new definition from OfficeCLI's `add abstractNum` keys: nine template
+/// levels, an explicit `format` on every level, and `text`, `start` and
+/// `indent` seeding level 0.
 fn new_abstract_num(
     id: Option<i64>,
     multi_level_type: Option<String>,
@@ -1882,6 +1902,7 @@ fn new_abstract_num(
     Ok(definition)
 }
 
+pub(in super::super) mod lists;
 mod note;
 
 /// A typed refusal naming why note formatting does not admit the note.

@@ -40,6 +40,7 @@ use crate::namespace::is_wordprocessing_namespace;
 mod authoring;
 pub use authoring::FieldOptions;
 mod forms;
+mod heading;
 mod parts;
 pub use forms::{FormChange, FormField, FormRefusal};
 

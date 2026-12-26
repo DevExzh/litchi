@@ -42,6 +42,7 @@ use crate::properties;
 
 mod breaks;
 mod cell_text;
+mod embedded_object;
 mod equation;
 mod equation_object;
 mod grid;
@@ -53,10 +54,12 @@ mod row;
 mod shape;
 
 use cell_text::is_plain_text_block;
+pub(crate) use embedded_object::{DECIMALS, EmbeddedRewrite};
 pub use equation::ParagraphEquation;
-pub(crate) use equation_object::{FontHint, object_numbers};
+pub(crate) use equation_object::ObjectMarkup;
 #[cfg(feature = "equation")]
-pub(crate) use equation_object::{ObjectMarkup, ObjectRewrite};
+pub(crate) use equation_object::ObjectRewrite;
+pub(crate) use equation_object::{FontHint, object_numbers};
 pub use grid::NewCell;
 
 /// One step of an [`ElementPath`]: the position of a direct

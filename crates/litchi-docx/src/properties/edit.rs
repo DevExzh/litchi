@@ -37,7 +37,7 @@ use conditional::conditional;
 mod layout;
 mod row;
 
-pub(crate) use cell::{CellText, cell_refusal, cell_text, paragraph_runs, splice_cell};
+pub(crate) use cell::{CellText, cell_refusal, cell_text, paragraph_runs, splice_cell, text_error};
 pub(crate) use layout::cell_scope;
 
 pub use layout::{TableLayoutUpdate, TablePropertyUpdate};

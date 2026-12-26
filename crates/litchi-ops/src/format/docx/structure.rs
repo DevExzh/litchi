@@ -156,6 +156,14 @@ impl Docx {
                 return self.add_shape(editor, &parent, kind, node.props());
             }
         }
+        if Kind::Ole
+            .spec()
+            .aliases
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(node.kind_name()))
+        {
+            return self.add_embedded_object(editor, &parent, &node);
+        }
         if Kind::Sdt
             .spec()
             .aliases
@@ -364,6 +372,9 @@ impl Docx {
                 .all(|node| node.element_kind() == Kind::Equation)
         {
             return self.remove_equations(editor, &nodes);
+        }
+        if !nodes.is_empty() && nodes.iter().all(|node| node.kind == Kind::Ole) {
+            return self.remove_embedded_objects(editor, &nodes);
         }
         if nodes
             .first()

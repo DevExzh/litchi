@@ -19,6 +19,7 @@
 //! `BrtDVal14` validations are kept but not listed. The write verbs live in
 //! `feature_write`.
 
+use litchi_sheet::pivot::read::{LabelBudget, Reports};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -426,6 +427,44 @@ pub(super) fn merge_label(range: &MergedCell) -> crate::format::workbook::Label 
 
 /// [`list`] over a worksheet handle.
 pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Result<Vec<Feature>> {
+    list_with(file, handle, kind, &LabelBudget::new())
+}
+
+pub(super) type Pivots<'f> = Reports<'f, Error, Feature>;
+
+pub(super) fn pivots<'f>(
+    file: &'f Xlsb,
+    handle: &SheetHandle,
+    labels: &LabelBudget,
+) -> Result<Pivots<'f>> {
+    if !handle.is_grid() {
+        return Ok(Reports::new(0, |_| {
+            unreachable!("no pivots on a non-worksheet")
+        }));
+    }
+    let reports: Reports<'f, xlsb::package::PackageError> = match handle {
+        SheetHandle::Source { sheet, .. } => sheet.iter_pivot_reports(labels.clone())?,
+        SheetHandle::Eager { .. } => {
+            let XlsbOwner::Eager(package) = &file.0.owner else {
+                return Err(lost_owner());
+            };
+            super::projection(package)?
+                .iter_pivot_reports(handle.position().get(), labels.clone())?
+        },
+    };
+    Ok(reports.project(|index, report| Feature {
+        kind: Kind::PivotTable,
+        index: u32::try_from(index).unwrap_or(u32::MAX),
+        data: Data::Object(Object::Pivot(Arc::new(report))),
+    }))
+}
+
+pub(super) fn list_with(
+    file: &Xlsb,
+    handle: &SheetHandle,
+    kind: Kind,
+    labels: &LabelBudget,
+) -> Result<Vec<Feature>> {
     if !handle.is_grid() {
         return Ok(Vec::new());
     }
@@ -434,30 +473,7 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
             .iter()
             .map(|range| Data::Object(Object::Merge(merge_label(range).as_str().to_owned())))
             .collect(),
-        Kind::PivotTable => {
-            let tables = match handle {
-                SheetHandle::Source { sheet, .. } => sheet.pivot_views()?,
-                SheetHandle::Eager { .. } => handle
-                    .eager()?
-                    .pivot_views()
-                    .iter()
-                    .filter(|v| {
-                        Some(v.sheet_index()) == handle.worksheet_position().map(|p| p.get())
-                    })
-                    .cloned()
-                    .collect(),
-            };
-            tables
-                .into_iter()
-                .map(|view| {
-                    Data::Object(Object::Pivot {
-                        name: view.name().to_owned(),
-                        cache: view.cache_id(),
-                        range: view.location().map(|rect| rect.a1()),
-                    })
-                })
-                .collect()
-        },
+        Kind::PivotTable => return pivots(file, handle, labels)?.collect(),
         Kind::Slicer => {
             let views = match handle {
                 SheetHandle::Source { sheet, .. } => sheet.slicer_views()?,
@@ -619,6 +635,7 @@ pub(super) fn lookup<'f>(
     sheet: &Sheet,
     kind: Kind,
     select: Select<'_>,
+    labels: &LabelBudget,
 ) -> Result<Lookup<Node<'f>, GapSpec>> {
     let index = match select {
         Select::Ordinal(position) => Some(position.get()),
@@ -626,6 +643,16 @@ pub(super) fn lookup<'f>(
         Select::Last => None,
         _ => return Ok(Lookup::NotApplicable),
     };
+    if kind == Kind::PivotTable {
+        let mut reports = pivots(file, &sheet.handle, labels)?;
+        let Some(index) = index.or_else(|| reports.len().checked_sub(1)) else {
+            return Ok(Lookup::Missing);
+        };
+        return Ok(match reports.nth(index).transpose()? {
+            Some(feature) => Lookup::Found(Node::new_feature(file, sheet.position, feature)),
+            None => Lookup::Missing,
+        });
+    }
     if kind == Kind::Comment {
         // One note is labelled, not all of them; the stable
         // sort gives `notes`' row-major order.

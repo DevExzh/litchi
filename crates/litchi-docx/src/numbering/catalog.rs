@@ -20,6 +20,9 @@ use crate::part_scan::{
 };
 use crate::properties;
 
+mod additions;
+mod overrides;
+
 /// The WordprocessingML namespace of ISO/IEC 29500 Strict documents.
 const STRICT_NAMESPACE: &[u8] = b"http://purl.oclc.org/ooxml/wordprocessingml/main";
 
@@ -562,25 +565,8 @@ impl Catalog {
             None => self.next_num_id(),
         };
         let prefix = self.prefix()?;
-        let q = |local: &str| qualified(&prefix, local);
-        let mut element = format!(r#"<{} {}="{id}">"#, q("num"), q("numId"));
-        element.push_str(&String::from_utf8_lossy(&val_element(
-            &prefix,
-            "abstractNumId",
-            Some(&num.abstract_num_id.to_string()),
-        )));
-        for (ilvl, start) in &num.overrides {
-            element.push_str(&format!(r#"<{} {}="{ilvl}">"#, q("lvlOverride"), q("ilvl")));
-            element.push_str(&String::from_utf8_lossy(&val_element(
-                &prefix,
-                "startOverride",
-                Some(&start.to_string()),
-            )));
-            element.push_str(&format!("</{}>", q("lvlOverride")));
-        }
-        element.push_str(&format!("</{}>", q("num")));
         let anchor = self.insertion_anchor(b"num", &[b"numIdMacAtCleanup"])?;
-        Ok((self.inserted(anchor, element.as_bytes())?, id))
+        Ok((self.inserted(anchor, &num.element(&prefix, id))?, id))
     }
 
     /// The payload with a new abstract definition inserted after the last
@@ -991,6 +977,27 @@ impl NewNum {
         litchi_core::sort::by_key(&mut self.overrides, |(level, _)| *level);
         self
     }
+
+    fn element(&self, prefix: &[u8], id: u32) -> Vec<u8> {
+        let q = |local: &str| qualified(prefix, local);
+        let mut element = format!(r#"<{} {}="{id}">"#, q("num"), q("numId"));
+        element.push_str(&String::from_utf8_lossy(&val_element(
+            prefix,
+            "abstractNumId",
+            Some(&self.abstract_num_id.to_string()),
+        )));
+        for (ilvl, start) in &self.overrides {
+            element.push_str(&format!(r#"<{} {}="{ilvl}">"#, q("lvlOverride"), q("ilvl")));
+            element.push_str(&String::from_utf8_lossy(&val_element(
+                prefix,
+                "startOverride",
+                Some(&start.to_string()),
+            )));
+            element.push_str(&format!("</{}>", q("lvlOverride")));
+        }
+        element.push_str(&format!("</{}>", q("num")));
+        element.into_bytes()
+    }
 }
 
 /// One level of a new abstract definition, or a level to add.
@@ -1002,6 +1009,8 @@ pub struct NewLevel {
     text: String,
     justification: String,
     suffix: Option<String>,
+    restart: Option<i64>,
+    legal: bool,
     paragraph: properties::Paragraph,
     run: properties::Run,
 }
@@ -1018,6 +1027,8 @@ impl NewLevel {
             text: text.into(),
             justification: "left".to_owned(),
             suffix: None,
+            restart: None,
+            legal: false,
             paragraph: properties::Paragraph::default(),
             run: properties::Run::default(),
         }
@@ -1101,6 +1112,22 @@ impl NewLevel {
         self
     }
 
+    /// Restart the numbers after a level up to `restart`, or never for 0
+    /// (`w:lvlRestart`).
+    #[must_use]
+    pub const fn with_restart(mut self, restart: i64) -> Self {
+        self.restart = Some(restart);
+        self
+    }
+
+    /// Show the numbers of all levels in the marker as decimals
+    /// (`w:isLgl`).
+    #[must_use]
+    pub const fn with_legal(mut self, legal: bool) -> Self {
+        self.legal = legal;
+        self
+    }
+
     /// The level's paragraph properties (indentation).
     #[must_use]
     pub fn with_paragraph(mut self, paragraph: properties::Paragraph) -> Self {
@@ -1125,6 +1152,13 @@ impl NewLevel {
         let mut bytes = format!(r#"<{} {}="{}">"#, q("lvl"), q("ilvl"), self.ilvl).into_bytes();
         bytes.extend_from_slice(&val_element(prefix, "start", Some(&self.start.to_string())));
         bytes.extend_from_slice(&val_element(prefix, "numFmt", Some(&self.format)));
+        if let Some(restart) = self.restart {
+            let restart = restart.to_string();
+            bytes.extend_from_slice(&val_element(prefix, "lvlRestart", Some(&restart)));
+        }
+        if self.legal {
+            bytes.extend_from_slice(&on_off_element(prefix, "isLgl", true));
+        }
         if let Some(suffix) = &self.suffix {
             bytes.extend_from_slice(&val_element(prefix, "suff", Some(suffix)));
         }
