@@ -8,6 +8,7 @@ pub(super) mod frame;
 pub use frame::PictureSource;
 mod merge;
 mod page;
+mod placeholders;
 pub use page::{PageSettings, SlideContent};
 mod table;
 use formatting::{Formats, fresh_style_name};
@@ -598,6 +599,8 @@ fn zero_coordinate(raw: &str) -> bool {
 }
 
 struct Planner<'a> {
+    source: Option<&'a crate::core::OwnedPackage>,
+    roles: Option<Box<placeholders::Roles>>,
     xml: &'a str,
     scene: &'a Scene,
     edits: Vec<(Range<usize>, Fragment)>,
@@ -614,11 +617,22 @@ struct Planner<'a> {
 }
 
 /// Plan `changes` against `scene`, the index of `xml`.
+#[cfg(test)]
 pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan> {
+    plan_in(xml, scene, changes, None)
+}
+pub(super) fn plan_in(
+    xml: &str,
+    scene: &Scene,
+    changes: &[Change],
+    source: Option<&crate::core::OwnedPackage>,
+) -> Result<Plan> {
     if scene.len != xml.len() {
         return Err(invalid("the ODP scene does not index this content"));
     }
     let mut planner = Planner {
+        source,
+        roles: None,
         xml,
         scene,
         edits: Vec::new(),
@@ -956,6 +970,16 @@ impl<'a> Planner<'a> {
             return Err(unsupported("the ODP run is not a hyperlink"));
         }
         let Some(href) = href else {
+            if let Some(style) = run.style_name() {
+                let prefix = self.text_prefix()?;
+                let markup = format!(
+                    r#"<{prefix}:span {prefix}:style-name="{}">{}</{prefix}:span>"#,
+                    escape_attribute(style),
+                    &self.xml[run.content.clone()]
+                );
+                self.push(run.range.clone(), Fragment::Markup(markup));
+                return Ok(());
+            }
             // Unwrap: delete the start and end tags, keep the content.
             if run.content.is_empty() && run.start_tag.end == run.range.end {
                 self.push(run.range.clone(), Fragment::Delete);
@@ -1018,9 +1042,19 @@ impl<'a> Planner<'a> {
             let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
             open.push_str(&format!(" {office}:title=\"{}\"", escape_attribute(title)));
         }
-        open.push('>');
+        // Carry the span's attributes on the link itself. A nested
+        // span makes the link disappear in Impress.
+        let body = if run.kind == RunKind::Span {
+            let tag = open_tag(&self.xml[run.start_tag.clone()])?;
+            let name = StartTag::parse(&tag)?.name;
+            open.push_str(&tag[1 + name.len()..]);
+            &self.xml[run.content.clone()]
+        } else {
+            open.push('>');
+            &self.xml[run.range.clone()]
+        };
         let range = run.range.clone();
-        let markup = format!("{open}{}</{text}:a>", &self.xml[range.clone()]);
+        let markup = format!("{open}{body}</{text}:a>");
         self.push(range, Fragment::Markup(markup));
         Ok(())
     }
@@ -1105,6 +1139,9 @@ impl<'a> Planner<'a> {
         let story = self.story(reference)?;
         if story.text() == text {
             return Ok(());
+        }
+        if !text.is_empty() && reference.cell.is_none() {
+            self.activate_placeholder(reference)?;
         }
         if let Some(paragraph) = story.paragraphs.iter().find(|p| !p.objects.is_empty()) {
             return Err(dropped(&paragraph.objects[0].1));
@@ -1679,19 +1716,29 @@ impl<'a> Planner<'a> {
             " {draw}:master-page-name=\"{}\"",
             escape_attribute(master)
         ));
-        if let (Some(layout), Some(presentation)) = (
-            content
-                .and_then(|c| c.layout.as_ref())
-                .or_else(|| model.and_then(|model| model.layout.as_ref()))
-                .filter(|s| !s.is_empty()),
-            self.scene.prefixes.presentation.as_ref(),
-        ) {
-            markup.push_str(&format!(
-                " {presentation}:presentation-page-layout-name=\"{}\"",
-                escape_attribute(layout)
-            ));
+        let layout = content
+            .and_then(|c| c.layout.as_deref())
+            .or_else(|| model.and_then(Page::layout))
+            .filter(|s| !s.is_empty());
+        if content.is_some() || layout.is_some() {
+            let presentation = self.bind_presentation(&mut markup);
+            if let Some(layout) = layout {
+                markup.push_str(&format!(
+                    r#" {presentation}:presentation-page-layout-name="{}""#,
+                    escape_attribute(layout)
+                ));
+            }
         }
         if let Some(content) = content {
+            self.prepare_roles(
+                master,
+                layout,
+                [
+                    content.title.is_some(),
+                    content.text.is_some(),
+                    content.notes.is_some(),
+                ],
+            )?;
             self.slide_body(&mut markup, content, draw)?;
         } else {
             markup.push_str("/>");

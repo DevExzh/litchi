@@ -362,3 +362,33 @@ fn an_unavailable_svg_prefix_does_not_block_a_name_or_a_solid_stroke() {
         check(edit.file(), SHAPE, "lineDash", "solid");
     }
 }
+
+#[test]
+fn dump_checks_comment_elements_in_their_namespace() {
+    for (body, expected) in [
+        (
+            r#"<annotation xmlns="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><text:p>A</text:p></annotation>"#,
+            true,
+        ),
+        (
+            r#"<u:annotation xmlns:u="http://openoffice.org/2009/office"/>"#,
+            true,
+        ),
+        (r#"<u:annotation xmlns:u="urn:other"/>"#, false),
+        (
+            "<d:frame><d:text-box><text:p>word:annotation</text:p></d:text-box></d:frame>",
+            false,
+        ),
+    ] {
+        for file in presentations(&FLAT.replace("</d:page>", &format!("{body}</d:page>"))) {
+            let dump = file.dump().unwrap();
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.to_string().contains("comments on /slide[1]")),
+                expected,
+                "{body}"
+            );
+        }
+    }
+}

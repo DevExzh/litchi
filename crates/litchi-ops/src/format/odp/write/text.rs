@@ -13,6 +13,8 @@ pub(super) fn format_story(
     only: Option<usize>,
     format: &TextPropertyUpdate,
     plan: &mut Plan,
+    props: &crate::Props<'_>,
+    limits: &super::SemanticLimits,
 ) -> Result<()> {
     let paragraphs = node
         .scene()
@@ -50,6 +52,20 @@ pub(super) fn format_story(
         }
         return Ok(());
     }
+    if paragraphs.is_empty() && node.element() == super::Kind::Notes {
+        plan.cell_text.push(Change::InsertParagraph {
+            story: story.clone(),
+            index: 0,
+            text: String::new(),
+        });
+        plan.changes.push(Change::SetTextProperties {
+            story: story.clone(),
+            paragraph: 0,
+            run: None,
+            properties: format.clone(),
+        });
+        return Ok(());
+    }
     let styles = node.file().automatic_styles()?;
     let common = node.file().common_styles()?;
     if paragraphs.is_empty() && node.element() == super::Kind::Shape {
@@ -73,9 +89,7 @@ pub(super) fn format_story(
         }
         for (run, item) in paragraph.runs().iter().enumerate() {
             if styles.nested_override(common, item, &character) {
-                return Err(unsupported_target(
-                    "the ODP paragraph contains nested text styles",
-                ));
+                return Err(nested_error(node, item, props, limits)?);
             }
             if overrides(&styles.resolve_run(common, item), &character) {
                 plan.changes.push(Change::SetTextProperties {
@@ -234,4 +248,37 @@ pub(super) fn add_notes(
         super::commit_scene(file, &[Change::InsertNotes { page, text }], &format, limits)?
     };
     Ok((commit, super::owned_path(child.steps())))
+}
+
+// Only on a conflict, isolate the original assignment against the same
+// nested run. Whole-story setters can reach the same conflict as run sets.
+#[cold]
+pub(super) fn nested_error(
+    node: &Node<'_>,
+    run: &litchi_odp::scene::Run,
+    props: &crate::Props<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<crate::Error> {
+    let file = node.file();
+    let styles = file.automatic_styles()?;
+    let common = file.common_styles()?;
+    for (key, value) in props.iter() {
+        if key.eq_ignore_ascii_case("text") {
+            continue;
+        }
+        let mut single = crate::Props::new();
+        single.push(key.reborrow(), value.reborrow());
+        let one = super::admit(file, Some(node), node.element(), &single, limits)?;
+        if styles.nested_override(common, run, &one.format) {
+            return Ok(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "the ODP run contains a conflicting nested text style",
+            )
+            .with_format(litchi_core::FileFormat::Odp)
+            .with_property_wire(key.as_str()));
+        }
+    }
+    Ok(unsupported_target(
+        "the ODP run contains nested text styles",
+    ))
 }

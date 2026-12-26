@@ -544,6 +544,12 @@ pub(super) fn admit(
                                 "run text cannot contain a line break",
                             ));
                         }
+                        if let Some(node)=target && let super::Item::Run(owner,p,r)=node.item()
+                            && let Some(item)=node.scene().story(owner).and_then(|s|s.paragraphs().get(*p)).and_then(|p|p.runs().get(*r))
+                            && item.kind()==litchi_odp::scene::RunKind::Field
+                        {
+                            return Err(Error::new(Code::UnsupportedProperty,"ODP field runs (page numbers, dates) are computed and cannot be set"));
+                        }
                         values.text = Some(text.to_owned());
                     },
                     Setter::Page(setting) => {

@@ -322,7 +322,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 warn(out, what, &path);
             }
         }
-        if memchr::memmem::find(&xml.as_bytes()[page.range()], b":annotation").is_some() {
+        if page.has_comments() {
             warn(out, "comments", &path);
         }
         if styled_text {

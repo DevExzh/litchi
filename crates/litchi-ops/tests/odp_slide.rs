@@ -622,3 +622,185 @@ fn new_slide_accepts_layout_content_and_notes() {
         check(&saved, FIRST, "title", "Title");
     }
 }
+
+#[test]
+fn notes_never_target_other_placeholders() {
+    for class in ["footer", "header", "date-time", "page-number", "title"] {
+        for file in presentations(&FLAT.replace("class=\"notes\"", &format!("class=\"{class}\""))) {
+            assert!(file.get("/slide[1]/notes").is_err());
+            let added = file
+                .add(
+                    FIRST,
+                    NewNode::wire("notes").prop(Key::wire("text"), "New notes"),
+                )
+                .unwrap();
+            check(&added.file, "/slide[1]/notes", "text", "New notes");
+            assert!(xml(&added.file).contains("<text:p>Speak</text:p>"));
+        }
+    }
+}
+
+#[test]
+fn formatting_empty_notes_materializes_a_paragraph() {
+    for empty in ["<d:text-box/>", "<d:text-box></d:text-box>"] {
+        for file in
+            presentations(&FLAT.replace("<d:text-box><text:p>Speak</text:p></d:text-box>", empty))
+        {
+            let path = "/slide[1]/notes";
+            for result in [
+                file.set(
+                    path,
+                    props! {Key::wire("lang")=>"de-DE",Key::wire("direction")=>"rtl"},
+                )
+                .unwrap(),
+                file.add(
+                    FIRST,
+                    NewNode::wire("notes")
+                        .prop(Key::wire("direction"), "rtl")
+                        .prop(Key::wire("lang"), "de-DE"),
+                )
+                .unwrap()
+                .file,
+            ] {
+                check(&result, path, "lang", "de-DE");
+                check(&result, path, "direction", "rtl");
+                assert!(
+                    result
+                        .set(path, props! {Key::wire("lang")=>"de-DE"})
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == result.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn impress_comments_keep_namespace_and_position_on_edit_and_append() {
+    let comment = r#"<o:annotation xmlns:o="http://openoffice.org/2009/office" svg:x="1cm" svg:y="2cm"><dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Ann</dc:creator><text:p>First</text:p></o:annotation>"#;
+    for file in presentations(&FLAT.replace("</d:page>", &format!("{comment}</d:page>"))) {
+        let path = "/slide[1]/comment[1]";
+        check(&file, path, "text", "First");
+        let edited = file
+            .set(path, props! {Key::wire("text")=>"Edited"})
+            .unwrap();
+        check(&edited, path, "author", "Ann");
+        check(&edited, path, "x", "1cm");
+        let added = edited
+            .add(
+                FIRST,
+                NewNode::wire("comment")
+                    .prop(Key::wire("text"), "Next")
+                    .prop(Key::wire("author"), "Joe"),
+            )
+            .unwrap();
+        assert_eq!(added.path.to_string(), "/slide[1]/comment[2]");
+        check(&added.file, path, "text", "Edited");
+        assert!(xml(&added.file).contains("http://openoffice.org/2009/office"));
+        assert!(!xml(&added.file).contains("<office:annotation"));
+    }
+}
+
+#[test]
+fn slide_layout_and_titles_work_without_a_root_binding() {
+    let source=FLAT.replace(" xmlns:p=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\"","")
+        .replace("<d:page d:name=\"One\"",r#"<d:page xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" d:name="One""#);
+    for file in presentations(&source) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("layout"), "Layout")
+                    .prop(Key::wire("name"), "Doc"),
+            )
+            .unwrap();
+        check(&added.file, "/slide[3]", "layout", "Layout");
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("TiTle"), "New")
+                    .prop(Key::wire("notes"), "Speaker"),
+            )
+            .unwrap();
+        check(&added.file, "/slide[3]", "title", "New");
+        check(&added.file, "/slide[3]", "notes", "Speaker");
+    }
+}
+
+#[test]
+fn new_frames_reference_presentation_styles() {
+    for file in presentations(FLAT) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("title"), "Header")
+                    .prop(Key::wire("text"), "Body")
+                    .prop(Key::wire("notes"), "Note"),
+            )
+            .unwrap();
+        let saved = xml(&added.file);
+        let page = saved.rsplit_once("<d:page ").unwrap().1;
+        assert_eq!(page.matches("p:style-name=").count(), 3, "{page}");
+        assert!(saved.contains("style:family=\"presentation\""));
+    }
+}
+
+#[test]
+fn slide_insertion_uses_the_selected_master_styles() {
+    let source=FLAT.replace("<office:automatic-styles>",r#"<office:styles>
+    <style:style style:name="Special" style:family="presentation"/>
+    <style:style style:name="Default-outline1" style:family="presentation"/>
+    <style:style style:name="Default-notes" style:family="presentation"/>
+    </office:styles><office:automatic-styles>"#).replace("<office:body>",r#"<office:master-styles><style:master-page style:name="Default"><d:frame p:class="title" p:style-name="Special"/></style:master-page></office:master-styles><office:body>"#);
+    for file in presentations(&source) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("title"), "New")
+                    .prop(Key::wire("text"), "Text")
+                    .prop(Key::wire("notes"), "Note"),
+            )
+            .unwrap();
+        let saved = xml(&added.file);
+        let page = saved.rsplit_once("<d:page ").unwrap().1;
+        for style in ["Special", "Default-outline1", "Default-notes"] {
+            assert!(
+                page.contains(&format!("p:style-name=\"{style}\"")),
+                "{page}"
+            );
+        }
+    }
+}
+
+#[test]
+fn writing_to_an_older_notes_frame_activates_its_role() {
+    let raw = FLAT.replace(
+        r#"p:class="notes""#,
+        r#"p:class="notes" p:placeholder="true""#,
+    );
+    for file in presentations(&raw) {
+        let added = file
+            .add(
+                FIRST,
+                NewNode::wire("notes").prop(Key::wire("text"), "Now visible"),
+            )
+            .unwrap();
+        let saved = xml(&added.file);
+        let notes = saved
+            .split_once("<p:notes>")
+            .unwrap()
+            .1
+            .split_once("</p:notes>")
+            .unwrap()
+            .0;
+        assert!(
+            notes.contains("p:style-name=") && notes.contains(r#"p:placeholder="false""#),
+            "{notes}"
+        );
+    }
+}

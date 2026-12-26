@@ -70,8 +70,32 @@ impl Planner<'_> {
         self.story_markup(&story, text, style)
     }
 
+    pub(super) fn presentation_prefix(&self) -> &str {
+        self.scene
+            .prefixes
+            .presentation
+            .as_deref()
+            .unwrap_or("presentation")
+    }
+
+    pub(super) fn bind_presentation(&self, tag: &mut String) -> &str {
+        let prefix = self.presentation_prefix();
+        if self.scene.prefixes.presentation.is_none() {
+            tag.push_str(&format!(
+                r#" xmlns:{prefix}="{}""#,
+                litchi_odf_common::namespace::PRESENTATIONNS
+            ));
+        }
+        prefix
+    }
+
     pub(super) fn insert_notes(&mut self, page: usize, text: &str) -> Result<()> {
-        let p = self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
+        let owner = self.page(page)?;
+        self.prepare_roles(
+            owner.master_page.as_deref().unwrap_or("Default"),
+            None,
+            [false, false, true],
+        )?;
         let markup = self.placeholder("notes", text, ["1cm", "12cm", "16cm", "10cm"])?;
         if let Some(notes) = self.page(page)?.notes() {
             if notes.text_object().is_some() {
@@ -85,15 +109,23 @@ impl Planner<'_> {
             }
             return self.expand(range, &markup);
         }
-        self.append_frame(page, format!("<{p}:notes>{markup}</{p}:notes>"))
+        let mut binding = String::new();
+        let p = self.bind_presentation(&mut binding);
+        self.append_frame(page, format!("<{p}:notes{binding}>{markup}</{p}:notes>"))
     }
 
     pub(super) fn placeholder(&self, class: &str, text: &str, rect: [&str; 4]) -> Result<String> {
-        let p = self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
-        let (mut markup, _) = self.frame(None, &rect.map(str::to_owned), None)?;
+        let (name, geometry) = self
+            .roles
+            .as_ref()
+            .expect("prepared presentation styles")
+            .frame(class);
+        let (mut markup, _) =
+            self.frame(None, geometry.unwrap_or(&rect.map(str::to_owned)), None)?;
+        let p = self.bind_presentation(&mut markup);
         let paragraphs = self.plain_paragraphs(text, None)?;
-        markup.push_str(&format!(r#" {p}:class="{class}" {p}:placeholder="false"><{draw}:text-box>{paragraphs}</{draw}:text-box></{draw}:frame>"#));
+        markup.push_str(&format!(r#" {p}:style-name="{}" {p}:class="{class}" {p}:placeholder="false"><{draw}:text-box>{paragraphs}</{draw}:text-box></{draw}:frame>"#,escape_attribute(name)));
         Ok(markup)
     }
 

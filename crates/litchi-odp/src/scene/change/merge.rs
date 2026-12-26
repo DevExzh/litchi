@@ -22,11 +22,11 @@ impl Table {
             .get(row)
             .and_then(|r| r.cells.get(col))
             .ok_or(outside)?;
-        if anchor.is_covered() || anchor.is_repeated() {
-            return Err(overlap);
-        }
         if [anchor.column_span(), anchor.row_span()] == span.map(u32::from) {
             return Ok(false);
+        }
+        if anchor.is_covered() || anchor.is_repeated() {
+            return Err(overlap);
         }
         if anchor.column_span() != 1 || anchor.row_span() != 1 {
             return Err(overlap);

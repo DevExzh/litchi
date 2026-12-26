@@ -138,3 +138,52 @@ fn invalid_or_duplicate_edits_leave_the_snapshot_unchanged() {
             .is_err()
     );
 }
+
+#[test]
+fn impress_annotations_participate_in_native_edits_and_removal() {
+    let mut file = presentation();
+    edit_with(&mut file, |edit| {
+        edit.add_annotation(&Anchor::page(0), &Annotation::new("One"))
+    })
+    .unwrap();
+    let raw = file
+        .presentation()
+        .unwrap()
+        .content_xml()
+        .to_owned()
+        .replace(
+            "<office:annotation",
+            r#"<officeooo:annotation xmlns:officeooo="http://openoffice.org/2009/office""#,
+        )
+        .replace("</office:annotation>", "</officeooo:annotation>");
+    let package =
+        litchi_odf_common::core::OwnedPackage::from_bytes(file.to_bytes().unwrap()).unwrap();
+    let bytes =
+        litchi_odf_common::package::rebuild_package(&package, &raw, vec![], vec![], vec![], vec![])
+            .unwrap();
+    let mut edited = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        edited.presentation().unwrap().annotations().unwrap().len(),
+        1
+    );
+    edit_with(&mut edited, |tx| {
+        tx.replace_annotation(0, &Annotation::new("Changed"))
+    })
+    .unwrap();
+    assert!(
+        edited
+            .presentation()
+            .unwrap()
+            .content_xml()
+            .contains("<officeooo:annotation")
+    );
+    edit_with(&mut edited, |tx| tx.remove_annotation(0)).unwrap();
+    assert!(
+        edited
+            .presentation()
+            .unwrap()
+            .annotations()
+            .unwrap()
+            .is_empty()
+    );
+}

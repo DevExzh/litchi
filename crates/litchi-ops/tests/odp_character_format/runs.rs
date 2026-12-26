@@ -269,3 +269,105 @@ fn kerning_switch_round_trips_powerpoint_thresholds() {
         Some("false")
     );
 }
+
+#[test]
+fn formatted_links_keep_text_outside_nested_spans() {
+    let link = r#"<text:a xlink:href="https://example.com/">Read docs</text:a>"#;
+    let file = text_fixture("", &format!("<text:p>{link}</text:p>"));
+    for (key, v) in [
+        ("kern", "1200"),
+        ("bold", "true"),
+        ("italic", "true"),
+        ("size", "18pt"),
+        ("color", "123456"),
+        ("font", "Arial"),
+        ("underline", "single"),
+        ("highlight", "ABCDEF"),
+        ("cap", "all"),
+        ("spacing", "2"),
+        ("lang", "de-DE"),
+        ("baseline", "12%"),
+        ("strike", "single"),
+    ] {
+        let edited = file.set(FIRST, props! {Key::wire(key)=>v}).unwrap();
+        let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+        assert!(
+            !xml.split_once("<text:a ")
+                .unwrap()
+                .1
+                .split_once("</text:a>")
+                .unwrap()
+                .0
+                .contains("<text:span"),
+            "{key}"
+        );
+        assert_eq!(
+            prop(&edited, FIRST, "link").as_deref(),
+            Some("https://example.com/")
+        );
+        assert!(prop(&edited, FIRST, key).is_some(), "{key}");
+    }
+    let styled = super::styled_run(r#"fo:font-weight="bold""#);
+    let added = styled
+        .add(
+            FIRST,
+            NewNode::wire("hyperlink").prop(Key::wire("url"), "https://example.com/"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(prop(&added, FIRST, "bold").as_deref(), Some("true"));
+    assert!(
+        !String::from_utf8(added.to_bytes().unwrap())
+            .unwrap()
+            .contains("><text:span text:style-name=\"T\">Mixed case</text:span></text:a>")
+    );
+}
+
+#[test]
+fn editing_an_old_nested_link_restores_visible_content() {
+    let file = text_fixture(
+        r#"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+        r#"<text:p><text:a xlink:href="https://example.com/"><text:span text:style-name="T1">Read docs</text:span></text:a></text:p>"#,
+    );
+    let edited = file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap();
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains("Read docs</text:a>"));
+    assert_eq!(prop(&edited, FIRST, "bold").as_deref(), Some("true"));
+    assert_eq!(prop(&edited, FIRST, "italic").as_deref(), Some("true"));
+    let unlinked = edited
+        .remove("/slide[1]/shape[1]/p[1]/r[1]/hyperlink")
+        .unwrap();
+    assert_eq!(prop(&unlinked, FIRST, "bold").as_deref(), Some("true"));
+}
+#[test]
+fn conflicting_nested_and_field_edits_name_the_original_key() {
+    use litchi_ops::{
+        BatchItem, Props,
+        batch::{Options, Unsupported},
+    };
+    let file = text_fixture(
+        r#"<style:style style:name="NoKern" style:family="text"><style:text-properties style:letter-kerning="false"/></style:style>"#,
+        r#"<text:p><text:span>outer <text:span text:style-name="NoKern">inner</text:span></text:span><text:page-number>1</text:page-number></text:p>"#,
+    );
+    for (target, key, v) in [
+        (FIRST, "KeRn", "1200"),
+        ("/slide[1]/shape[1]/p[1]/r[2]", "TeXt", "bad"),
+    ] {
+        for fields in [
+            [(key, v), ("italic", "true")],
+            [("italic", "true"), (key, v)],
+        ] {
+            let mut cmd = BatchItem::new("set");
+            cmd.path = Some(target.into());
+            cmd.props = Some(Props::from_wire(fields.iter().copied()));
+            let e = file.apply(&cmd).unwrap_err();
+            assert_eq!(e.code(), Code::UnsupportedProperty);
+            assert_eq!(e.property_wire(), Some(key));
+            let edit = file
+                .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(prop(edit.file(), target, "italic").as_deref(), Some("true"));
+            assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+        }
+    }
+}

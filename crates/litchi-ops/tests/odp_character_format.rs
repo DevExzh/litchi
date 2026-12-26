@@ -329,7 +329,7 @@ fn links_fields_and_common_styles() {
         .set(field, props! { litchi_ops::Key::wire("text") => "2" })
         .map(drop)
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+    assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
 }
 
 #[test]
@@ -491,7 +491,7 @@ fn nested_spans_are_never_reported_as_uniform() {
         .set(shape, props! {litchi_ops::Key::wire("cap")=>"small"})
         .map(drop)
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
 }
 
 #[test]
@@ -629,7 +629,7 @@ fn nested_styles_only_block_overridden_keys() {
                 .map(drop)
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
     }
 }

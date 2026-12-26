@@ -58,6 +58,7 @@ pub(super) fn write(
                 .and_then(|s| crate::value::Length::parse(s).ok())
                 != crate::value::Length::parse(v).ok()
         {
+            next.remove_attribute(key);
             next.set_attribute(*key, v).map_err(super::core_error)?;
         }
     }

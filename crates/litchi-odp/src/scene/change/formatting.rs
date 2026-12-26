@@ -107,7 +107,7 @@ impl Planner<'_> {
                 let selected = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
                 match (selected.kind, &selected.inner_span) {
                     // A span, or the span that formats a field: derive its style.
-                    (RunKind::Span, _) => (
+                    (RunKind::Span, _) | (RunKind::Link, None) => (
                         selected.start_tag.clone(),
                         Pointer::StartTag,
                         "text",
@@ -123,19 +123,43 @@ impl Planner<'_> {
                     (RunKind::Text | RunKind::Field, _) => {
                         (selected.range.clone(), Pointer::Wrap, "text", None)
                     },
-                    // A link keeps its own (link character) style: the span
-                    // its content is, or a new one inside it, carries the
-                    // text's formatting.
+                    // Repair the single span older writers placed inside
+                    // text:a. Impress drops the text of such links.
                     (RunKind::Link, Some((tag, style))) => {
-                        (tag.clone(), Pointer::StartTag, "text", style.clone())
-                    },
-                    (RunKind::Link, None) => {
-                        if selected.content.is_empty() {
-                            return Err(unsupported(
-                                "an empty ODP hyperlink run has no text to format",
-                            ));
+                        let text = self.text_prefix()?;
+                        let simple = style.as_deref().is_some_and(|name| {
+                            self.xml[tag.clone()]
+                                == format!(
+                                    r#"<{text}:span {text}:style-name="{}">"#,
+                                    escape_attribute(name)
+                                )
+                        });
+                        if selected.style_name.is_none() && simple {
+                            self.tag(
+                                &selected.start_tag,
+                                format!("{text}:style-name"),
+                                style.clone(),
+                            );
+                            let end = selected.content.end;
+                            let close = self.xml[tag.end..end]
+                                .rfind("</")
+                                .ok_or_else(|| missing("span end"))?
+                                + tag.end;
+                            if !self.edits.iter().any(|(range, _)| {
+                                range == &selected.content || range == &selected.range
+                            }) {
+                                self.push(tag.clone(), Fragment::Delete);
+                                self.push(close..end, Fragment::Delete);
+                            }
+                            (
+                                selected.start_tag.clone(),
+                                Pointer::StartTag,
+                                "text",
+                                style.clone(),
+                            )
+                        } else {
+                            (tag.clone(), Pointer::StartTag, "text", style.clone())
                         }
-                        (selected.content.clone(), Pointer::Wrap, "text", None)
                     },
                 }
             },
@@ -165,12 +189,16 @@ impl Planner<'_> {
     /// it, and insert the new styles into `office:automatic-styles`.
     pub(super) fn finish_formats(&mut self, changes: &[Change]) -> Result<()> {
         let formats = std::mem::take(&mut self.formats).ordered;
+        let mut definitions = self
+            .roles
+            .take()
+            .map(|roles| roles.pending)
+            .unwrap_or_default();
         if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
-            return Ok(());
+            return self.insert_styles(definitions);
         }
         let mut styles = self.scene.automatic_styles(self.xml)?;
         self.style_tags = std::mem::take(&mut styles.tags);
-        let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
             self.table_properties(&styles, &mut definitions, &mut taken, changes)?;
@@ -432,6 +460,10 @@ impl Planner<'_> {
             definitions.push_str(&definition);
         }
         pages.apply(self, &styles, &mut definitions, derived.used, &mut targets)?;
+        self.insert_styles(definitions)
+    }
+
+    fn insert_styles(&mut self, definitions: String) -> Result<()> {
         if definitions.is_empty() {
             return Ok(());
         }

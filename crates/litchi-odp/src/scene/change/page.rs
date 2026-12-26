@@ -349,7 +349,7 @@ impl Planner<'_> {
             out.push_str(&self.placeholder("outline", body, ["1cm", "5cm", "22cm", "12cm"])?);
         }
         if let Some(notes) = &content.notes {
-            let p = self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
+            let p = self.presentation_prefix();
             let frame = self.placeholder("notes", notes, ["1cm", "12cm", "16cm", "10cm"])?;
             out.push_str(&format!("<{p}:notes>{frame}</{p}:notes>"));
         }

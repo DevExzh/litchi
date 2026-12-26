@@ -2033,11 +2033,10 @@ impl Edit {
         P: Into<crate::charts::Page<'a>>,
     {
         let page_index = self.content_page_index(page.into())?;
-        self.stage_content(crate::content::Operation::AddObject {
-            page: page_index,
-            kind: crate::content::ObjectKind::Table,
+        self.stage_content(crate::content::Operation::PutTable {
+            page: Some(page_index),
             name: table.name().to_string(),
-            xml: table.xml()?,
+            table: Box::new(table.clone()),
         })
         .map_err(PackageError::from)
     }
@@ -2048,11 +2047,10 @@ impl Edit {
     ///
     /// Returns an error for a missing/ambiguous name, collision, malformed package, or limit.
     pub fn replace_table(&mut self, name: &str, table: &crate::content::Table) -> FamilyResult<()> {
-        self.stage_content(crate::content::Operation::ReplaceObject {
-            kind: crate::content::ObjectKind::Table,
+        self.stage_content(crate::content::Operation::PutTable {
+            page: None,
             name: name.to_string(),
-            new_name: table.name().to_string(),
-            xml: table.xml()?,
+            table: Box::new(table.clone()),
         })
         .map_err(PackageError::from)
     }

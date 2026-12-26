@@ -21,6 +21,7 @@ pub(crate) fn slide_style_name(slide: &Slide, index: usize) -> String {
 
 pub(crate) fn generate_transition_styles(slides: &[Slide]) -> String {
     let mut output = String::from(DEFAULT_DRAWING_PAGE_STYLE);
+    add_placeholder_styles(&mut output, slides.iter(), |_| false);
     for (index, slide) in slides.iter().enumerate() {
         push_transition_style(&mut output, slide, index);
     }
@@ -109,4 +110,27 @@ pub(crate) fn push_transition_style(target: &mut String, slide: &Slide, index: u
     }
     output.push_str("</style:style>");
     target.push_str(&output);
+}
+
+pub(crate) fn add_placeholder_styles<'a>(
+    output: &mut String,
+    slides: impl Iterator<Item = &'a Slide>,
+    defined: impl Fn(&str) -> bool,
+) {
+    let mut used = [false; 3];
+    for slide in slides {
+        used[0] |= slide.title.is_some();
+        used[1] |= !slide.text.is_empty();
+        used[2] |= slide.notes.as_deref().is_some_and(|s| !s.is_empty());
+    }
+    for (need, name) in used
+        .into_iter()
+        .zip(["Default-title", "Default-outline1", "Default-notes"])
+    {
+        if need && !defined(name) {
+            output.push_str(&format!(
+                r#"<style:style style:name="{name}" style:family="presentation"/>"#
+            ));
+        }
+    }
 }

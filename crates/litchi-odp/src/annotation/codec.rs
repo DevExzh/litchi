@@ -8,8 +8,8 @@ use super::validation::{
 };
 use crate::core::OwnedPackage;
 use litchi_core::{Error, Result};
-use litchi_odf_common::XmlStreamLimits;
 use litchi_odf_common::annotation::{Annotation, Builder};
+use litchi_odf_common::{XmlStreamLimits, namespace::OFFICEOOONS};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
@@ -118,7 +118,13 @@ pub(crate) fn comment_splice(
 ) -> Result<(std::ops::Range<usize>, String)> {
     let limits = XmlStreamLimits::default();
     let parsed = scan(xml, &limits)?;
-    let fragment = serialize(annotation, &limits)?;
+    let fragment = serialize_like(
+        annotation,
+        &limits,
+        index
+            .and_then(|i| parsed.records.get(i))
+            .or_else(|| parsed.records.first()),
+    )?;
     if let Some(index) = index {
         let record = parsed
             .records
@@ -152,7 +158,7 @@ pub(crate) fn add(
     let parsed = scan(content, limits)?;
     validate_new_name(&parsed, annotation.name())?;
     let site = site_for(&parsed, anchor.position())?;
-    let fragment = serialize(annotation, limits)?;
+    let fragment = serialize_like(annotation, limits, parsed.records.first())?;
     let updated = insert_child(content, site, &fragment)?;
     let index = parsed
         .records
@@ -186,7 +192,7 @@ pub(crate) fn replace(
         vec![Edit {
             start: record.span.start,
             end: record.span.end,
-            replacement: serialize(annotation, limits)?,
+            replacement: serialize_like(annotation, limits, Some(record))?,
         }],
     )?;
     scan(&updated, limits)?;
@@ -604,6 +610,35 @@ fn validate_new_name_except(scan: &Scan, name: Option<&str>, except: usize) -> R
     Ok(())
 }
 
+// The shared writer emits office:annotation. Preserve the producer's
+// namespace on replacements and use the same dialect for new comments.
+fn serialize_like(
+    annotation: &Annotation,
+    limits: &XmlStreamLimits,
+    model: Option<&Record>,
+) -> Result<String> {
+    let mut xml = serialize(annotation, limits)?;
+    let ns = model.and_then(|r| {
+        let prefix = r.span.qname.split_once(':').map_or("", |(p, _)| p);
+        r.annotation.namespaces().get(prefix)
+    });
+    let (prefix, uri) = if ns.is_some_and(|uri| uri == OFFICEOOONS) {
+        xml.insert_str(xml.len() - ":annotation>".len(), "ooo");
+        xml.insert_str("<office".len(), "ooo");
+        ("officeooo", OFFICEOOONS)
+    } else {
+        ("office", OFFICE)
+    };
+    let binding = format!(" xmlns:{prefix}=");
+    if !xml.split('>').next().unwrap_or_default().contains(&binding) {
+        xml.insert_str(
+            1 + prefix.len() + ":annotation".len(),
+            &format!(r#"{binding}"{uri}""#),
+        );
+    }
+    Ok(xml)
+}
+
 pub(super) fn serialize(annotation: &Annotation, limits: &XmlStreamLimits) -> Result<String> {
     let mut annotated = annotation.clone();
     for (prefix, uri) in [
@@ -746,7 +781,9 @@ fn attribute(
 
 fn namespace(resolved: &ResolveResult<'_>) -> NamespaceKind {
     match resolved {
-        ResolveResult::Bound(Namespace(namespace)) if *namespace == OFFICE_NS => {
+        ResolveResult::Bound(Namespace(namespace))
+            if *namespace == OFFICE_NS || *namespace == OFFICEOOONS.as_bytes() =>
+        {
             NamespaceKind::Office
         },
         ResolveResult::Bound(Namespace(namespace)) if *namespace == DRAW_NS => NamespaceKind::Draw,

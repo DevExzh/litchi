@@ -75,7 +75,7 @@ pub(crate) fn apply_changes(
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
     let scene = Scene::parse(content)?;
-    let plan = change::plan(content, &scene, changes)?;
+    let plan = change::plan_in(content, &scene, changes, Some(source))?;
     if plan.is_empty() {
         return Ok(None);
     }
@@ -280,6 +280,7 @@ impl Scene {
 /// One `draw:page`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
+    pub(crate) comments: bool,
     pub(crate) range: Range<usize>,
     pub(crate) start_tag: Range<usize>,
     pub(crate) empty: bool,
@@ -296,6 +297,12 @@ pub struct Page {
 }
 
 impl Page {
+    /// Whether an annotation element occurs on this page.
+    #[must_use]
+    pub fn has_comments(&self) -> bool {
+        self.comments
+    }
+
     /// The bytes of the whole element.
     #[must_use]
     pub fn range(&self) -> Range<usize> {
@@ -372,16 +379,18 @@ impl Notes {
 
     /// The position of the notes text frame among [`Self::objects`]: the
     /// first `presentation:class="notes"` object with a story, else the
-    /// first object with a story.
+    /// first unclassified text box with a story.
     #[must_use]
     pub fn text_object(&self) -> Option<usize> {
         self.objects
             .iter()
             .position(|object| object.class.as_deref() == Some("notes") && object.story.is_some())
             .or_else(|| {
-                self.objects
-                    .iter()
-                    .position(|object| object.story.is_some())
+                self.objects.iter().position(|object| {
+                    object.class.is_none()
+                        && object.content == FrameContent::TextBox
+                        && object.story.is_some()
+                })
             })
     }
 
