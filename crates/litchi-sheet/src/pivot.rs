@@ -180,7 +180,7 @@ pub struct Report {
 }
 
 pub mod cache;
-pub mod calculate;
+mod calculate;
 pub mod fields;
 pub mod keep;
 
@@ -298,4 +298,157 @@ impl AxisType {
             _ => Self::AxisRow,
         }
     }
+}
+
+mod grid;
+mod source;
+mod view;
+use crate::Cell as Address;
+use fields::Subtotal;
+pub use grid::{Grid, OutputCell, Value};
+use litchi_core::edit::{Refusal, RefusalKind};
+pub use source::{Input, Source, identity};
+pub use view::View;
+
+/// A problem in a report request or its worksheet data.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Refused(Refusal),
+    #[error("the pivot table would cover cell {0}, which is in use")]
+    Occupied(Address),
+    #[error("\"{name}\": {reason}")]
+    PivotField {
+        key: &'static str,
+        name: String,
+        reason: &'static str,
+    },
+    #[error(transparent)]
+    Coordinate(#[from] crate::CoordinateError),
+    #[error(transparent)]
+    Range(#[from] crate::RangeError),
+}
+type Result<T> = std::result::Result<T, Error>;
+#[cold]
+#[inline(never)]
+fn bad(key: &'static str, reason: &'static str) -> Error {
+    Error::Refused(Refusal::new(RefusalKind::InvalidValue, key, reason))
+}
+
+#[cold]
+#[inline(never)]
+fn unsupported(key: &'static str, reason: &'static str) -> Error {
+    Error::Refused(Refusal::new(RefusalKind::UnsupportedProperty, key, reason))
+}
+
+/// A pivot over a worksheet range, defined name or table. Field names
+/// identify source headings. Each value has its own aggregation function.
+#[derive(Default, Debug)]
+#[non_exhaustive]
+pub struct Create {
+    pub source: String,
+    /// Top left of the output, including any report filters.
+    pub position: Option<Address>,
+    pub rows: Vec<String>,
+    pub cols: Vec<String>,
+    pub filters: Vec<String>,
+    pub values: Vec<(String, Subtotal)>,
+    pub settings: Settings,
+    pub show_drill: Option<bool>,
+}
+
+impl Create {
+    /// Check the settings specific to a new report.
+    pub fn validate(&self) -> Result<()> {
+        for (key, text) in [
+            ("style", self.settings.style.name.as_deref()),
+            (
+                "grandTotalCaption",
+                self.settings.grand_total_caption.as_deref(),
+            ),
+        ] {
+            if let Some(text) = text
+                && (text.trim().is_empty()
+                    || text.encode_utf16().count() > 255
+                    || text.chars().any(char::is_control))
+            {
+                return Err(bad(
+                    key,
+                    "expected a nonempty pivot caption of at most 255 characters",
+                ));
+            }
+        }
+        for (key, option) in [
+            ("blankRows", self.settings.blank_rows),
+            ("repeatLabels", self.settings.repeat_labels),
+        ] {
+            if option.is_some() {
+                return Err(unsupported(key, "this setting requires an existing report"));
+            }
+        }
+        if self.settings.subtotals.is_some() && self.settings.default_subtotal.is_some() {
+            return Err(bad("subtotals", "use subtotals or defaultSubtotal"));
+        }
+
+        Ok(())
+    }
+    /// Starting cell including report filters.
+    pub fn anchor(&self, sheet: usize, source: &Source) -> Result<Address> {
+        let anchor = match self.position {
+            Some(at) => at,
+            None if source.sheet == sheet => {
+                Address::at(source.area.start().row().get(), source.area.end().1 + 1)
+                    .map_err(|_| bad("position", "no room after the source"))?
+            },
+            None => Address::at(0, 0)?,
+        };
+
+        Ok(anchor)
+    }
+    /// Complete the styling flags with the defaults used by Excel.
+    pub fn style(&self) -> Style {
+        let s = &self.settings;
+        let mut style = s.style.clone();
+        style.name.get_or_insert_with(|| "PivotStyleLight16".into());
+        // Absent flags mean false to Excel, which stores all five and turns
+        // on both headers and the last column in a new report.
+        for (flag, default) in [
+            (&mut style.show_row_headers, true),
+            (&mut style.show_col_headers, true),
+            (&mut style.show_row_stripes, false),
+            (&mut style.show_col_stripes, false),
+            (&mut style.show_last_column, true),
+        ] {
+            flag.get_or_insert(default);
+        }
+
+        style
+    }
+}
+/// Validate or allocate a workbook-unique report name.
+pub fn name(
+    names: &std::collections::HashSet<Box<str>>,
+    requested: Option<&str>,
+    key: fn(&str) -> Box<str>,
+) -> Result<String> {
+    if let Some(name) = requested {
+        if name.trim().is_empty()
+            || name.encode_utf16().count() > 255
+            || name.chars().any(char::is_control)
+            || names.contains(&key(name))
+        {
+            return Err(bad(
+                "name",
+                "expected a unique pivot name of at most 255 characters",
+            ));
+        }
+        return Ok(name.to_owned());
+    }
+    for i in 1..=names.len() + 1 {
+        let name = format!("PivotTable{i}");
+        if !names.contains(&key(&name)) {
+            return Ok(name);
+        }
+    }
+    Err(bad("name", "no available pivot name"))
 }

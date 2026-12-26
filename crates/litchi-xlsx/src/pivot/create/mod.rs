@@ -1,34 +1,18 @@
 //! Add a worksheet PivotTable and its saved result in the same package edit.
 
-pub(super) use litchi_sheet::pivot::{calculate, keep};
+pub(super) use litchi_sheet::pivot::keep;
 pub(super) mod grid;
 pub(super) mod occupied;
 pub(super) mod parts;
 pub(super) mod source;
-mod view;
+pub(super) mod view;
 
 use crate::part_edit::Staged;
-use crate::pivot::{Settings, fields::Subtotal};
 use crate::sheet::settings::Commit;
-use crate::{Address, EditOptions, Error, Package, Result};
+use crate::{EditOptions, Error, Package, Result};
 use litchi_core::edit::RefusalKind;
+pub use litchi_sheet::pivot::Create;
 use source::Source;
-
-/// A pivot over a worksheet range, defined name or table. Field names
-/// identify source headings. Each value has its own aggregation function.
-#[derive(Default, Debug)]
-#[non_exhaustive]
-pub struct Create {
-    pub source: String,
-    /// Top left of the output, including any report filters.
-    pub position: Option<Address>,
-    pub rows: Vec<String>,
-    pub cols: Vec<String>,
-    pub filters: Vec<String>,
-    pub values: Vec<(String, Subtotal)>,
-    pub settings: Settings,
-    pub show_drill: Option<bool>,
-}
 
 #[cold]
 #[inline(never)]
@@ -56,35 +40,7 @@ impl Package {
         request: &Create,
         options: EditOptions,
     ) -> Result<(Commit, usize)> {
-        for (key, text) in [
-            ("style", request.settings.style.name.as_deref()),
-            (
-                "grandTotalCaption",
-                request.settings.grand_total_caption.as_deref(),
-            ),
-        ] {
-            if let Some(text) = text
-                && (text.trim().is_empty()
-                    || text.encode_utf16().count() > 255
-                    || text.chars().any(char::is_control))
-            {
-                return Err(bad(
-                    key,
-                    "expected a nonempty pivot caption of at most 255 characters",
-                ));
-            }
-        }
-        for (key, option) in [
-            ("blankRows", request.settings.blank_rows),
-            ("repeatLabels", request.settings.repeat_labels),
-        ] {
-            if option.is_some() {
-                return Err(unsupported(key, "this setting requires an existing report"));
-            }
-        }
-        if request.settings.subtotals.is_some() && request.settings.default_subtotal.is_some() {
-            return Err(bad("subtotals", "use subtotals or defaultSubtotal"));
-        }
+        request.validate()?;
         let mut stage = Staged::new_with_options(self, "add_pivot", options)?;
         let uri = stage.worksheet(sheet)?;
         let book = self.workbook_ref();
@@ -92,24 +48,36 @@ impl Package {
             .sheet(sheet)?
             .ok_or_else(|| bad("position", "missing destination sheet"))?;
         occupied::ensure_unlocked(&target)?;
-        let source = Source::read(book, &target, request.source.trim(), &request.values)?;
-        let anchor = match request.position {
-            Some(at) => at,
-            None if source.sheet.position() == sheet => {
-                Address::at(source.area.start().row().get(), source.area.end().1 + 1)
-                    .map_err(|_| bad("position", "no room after the source"))?
-            },
-            None => Address::at(0, 0)?,
-        };
+        let source = source::read(book, &target, request.source.trim(), &request.values)?;
+        let anchor = request.anchor(sheet, &source)?;
         let name = parts::name(stage.opc(), request.settings.name.as_deref())?;
         let grid = grid::Grid::build(&source, request, &keep::Keep::default(), anchor)?;
         occupied::ensure_empty(&target, &source, &grid.areas, &[], None)?;
-        let xml =
-            crate::raw::worksheet::edit::rewrite(stage.blob(&uri)?, target.name(), grid.cells)?;
+        let xml = crate::raw::worksheet::edit::rewrite(
+            stage.blob(&uri)?,
+            target.name(),
+            grid.cells
+                .into_iter()
+                .map(grid::action)
+                .collect::<Result<std::collections::BTreeMap<_, _>>>()?,
+        )?;
         let (id, cache) = parts::cache(&mut stage, book, source)?;
-        let table = grid.view.xml(&name, id, request)?;
+        let table = view::xml(grid.view, &name, id, request)?;
         stage.replace_blob(&uri, xml)?;
         let index = parts::table(&mut stage, &uri, &cache, table)?;
         Ok((Commit::new(stage.commit()?), index))
+    }
+}
+
+impl From<litchi_sheet::pivot::Error> for Error {
+    fn from(value: litchi_sheet::pivot::Error) -> Self {
+        use litchi_sheet::pivot::Error as E;
+        match value {
+            E::Occupied(at) => Self::PivotOccupied(at),
+            E::Refused(e) => Self::Refused(e),
+            E::PivotField { key, name, reason } => Self::PivotField { key, name, reason },
+            E::Coordinate(e) => Self::Coordinate(e),
+            E::Range(e) => Self::Range(e),
+        }
     }
 }

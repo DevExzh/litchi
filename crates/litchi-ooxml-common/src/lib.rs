@@ -53,3 +53,22 @@ pub mod private {
 pub use error::{Error, LimitKind, Result};
 
 pub use xml::XmlError;
+
+/// Canonical Unicode key for Excel sheet, field and member names.
+pub fn excel_key(value: &str) -> Box<str> {
+    use caseless::Caseless;
+    use unicode_normalization::UnicodeNormalization;
+    // ASCII is already normalized and full case folding is ASCII lowercase.
+    // Allocate its exact byte count rather than growing then shrinking the
+    // general Unicode iterator's String for every admitted table column.
+    if value.is_ascii() {
+        return value.to_ascii_lowercase().into_boxed_str();
+    }
+    value
+        .chars()
+        .nfd()
+        .default_case_fold()
+        .nfd()
+        .collect::<String>()
+        .into_boxed_str()
+}
