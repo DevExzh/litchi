@@ -565,3 +565,14 @@ fn line_units_preserve_and_update_the_word_point_fallbacks() {
         assert_eq!(prop(&changed, PATH, "spaceBefore").as_deref(), Some("60pt"));
     }
 }
+
+#[test]
+fn conflicting_line_distances_name_the_second_spelling() {
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut values = [("SpaceAfter", "20pt"), ("SPaceAfterLINES", "50")];
+    for _ in 0..2 {
+        values.reverse();
+        let error = doc.set(PATH, Props::from_wire(values)).unwrap_err();
+        assert_eq!(error.property_wire(), Some(values[1].0));
+    }
+}

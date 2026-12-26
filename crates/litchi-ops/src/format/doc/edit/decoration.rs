@@ -215,9 +215,11 @@ pub(in crate::format::doc) fn spacing(layout: &mut Vec<V>, props: &Props<'_>) ->
             continue;
         };
         if twips != V::line_space_twips(lines) {
+            let points = if before { "spaceBefore" } else { "spaceAfter" };
             let key = props
                 .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .filter(|(k, _)| k.eq_ignore_ascii_case(name) || k.eq_ignore_ascii_case(points))
+                .nth(1)
                 .map_or(name, |(k, _)| k.as_str());
             return Err(unsupported(
                 key,
