@@ -125,7 +125,7 @@ impl<'a> Settings<'a> {
                         reader.page_border_lines(index).copied().unwrap_or_default(),
                     )
                 });
-            let values = section_values(props, borders, Some(&lines))?;
+            let values = section_values(props, borders, Some(&lines), None)?;
             let key = props.iter().next().map_or("", |(key, _)| key.as_str());
             let changed = self
                 .layout()

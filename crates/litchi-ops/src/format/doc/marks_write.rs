@@ -239,16 +239,21 @@ fn tab_props(stop: &mut TabStop, props: &Props<'_>) -> Result<()> {
     Ok(())
 }
 
-/// The section values `props` set.
+/// The section values `props` set or apply to an inserted break.
+#[inline(never)]
 pub(super) fn section_values(
     props: &Props<'_>,
     section: litchi_doc::section::borders::Borders,
     lines: Option<&[Option<litchi_doc::parts::pap::Border>; 4]>,
+    insert: Option<&litchi_doc::section::Section>,
 ) -> Result<Vec<SectionValue>> {
     let mut values = Vec::with_capacity(props.len());
-    let mut layout = section::Layout::new(section, lines);
+    let mut layout = section::Layout::new(section, lines, insert.is_some());
     for (key, value) in props.iter() {
         layout.apply(key.as_str(), value, &mut values)?;
+    }
+    if let Some(source) = insert {
+        layout.complete_break(source, &mut values, props)?;
     }
     layout.finish(&mut values, props)?;
     Ok(values)

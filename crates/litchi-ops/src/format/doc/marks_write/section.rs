@@ -55,36 +55,11 @@ pub(super) fn add(
         .ok_or_else(|| super::unsupported("the DOC has no final section"))?;
     let props = node.props();
     let key = props.iter().next().map_or("", |(key, _)| key.as_str());
-    let mut layout = Layout::new(
+    let values = super::section_values(
+        props,
         section.page_borders,
         reader.page_border_lines(reader.sections().len() - 1),
-    );
-    layout.adding = true;
-    let mut values = Vec::with_capacity(props.len() + 1);
-    let mut gap = None;
-    for (name, value) in props.iter() {
-        let seen = layout.seen;
-        layout.apply(name.as_str(), value, &mut values)?;
-        if (seen ^ layout.seen) & (1 << 12) != 0 {
-            gap = Some(name.as_str());
-        }
-    }
-    if let Some(key) = gap
-        && section.columns.equal().is_none()
-        && !values
-            .iter()
-            .any(|v| matches!(v, V::Columns(n) if usize::from(*n) != section.columns.count()))
-    {
-        return Err(refused(key, "unequal columns have individual gaps"));
-    }
-    if layout.seen & 1 == 0 {
-        values.push(V::Break(BreakKind::NewPage));
-    }
-    layout.finish(&mut values, props)?;
-    super::super::metadata::orient(
-        (section.page.width_twips, section.page.height_twips),
-        &mut values,
-        props,
+        Some(section),
     )?;
     let mut edit = doc.native_edit(limits).map_err(|e| state_error(e, key))?;
     let at = edit
@@ -219,7 +194,7 @@ pub(super) fn number_format(name: &str, key: &str) -> Result<NumberFormat> {
 
 pub(super) struct Layout<'a> {
     adding: bool,
-    seen: u64,
+    gap: Option<&'a str>,
     source: (ApplyTo, Depth, Offset),
     lines: Option<&'a Lines>,
     borders: Borders,
@@ -229,10 +204,10 @@ pub(super) struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    pub(super) fn new(source: Borders, lines: Option<&'a Lines>) -> Self {
+    pub(super) fn new(source: Borders, lines: Option<&'a Lines>, adding: bool) -> Self {
         Self {
-            adding: false,
-            seen: 0,
+            adding,
+            gap: None,
             source: (source.apply_to, source.depth, source.offset_from),
             lines,
             borders: source,
@@ -245,7 +220,7 @@ impl<'a> Layout<'a> {
     #[inline(never)]
     pub(super) fn apply(
         &mut self,
-        name: &str,
+        name: &'a str,
         value: &'a PropValue<'a>,
         out: &mut Vec<V>,
     ) -> Result<()> {
@@ -271,11 +246,11 @@ impl<'a> Layout<'a> {
             None
         };
         if self.adding {
-            let fields = (1u64 << i) | if columns.is_some() { 1 << 12 } else { 0 };
-            if self.seen & fields != 0 {
+            if self.first[i].replace(value).is_some()
+                || (i == 12 || columns.is_some()) && self.gap.replace(name).is_some()
+            {
                 return Err(refused(name, "repeated DOC section property"));
             }
-            self.seen |= fields;
             if i == 20
                 && name.eq_ignore_ascii_case("bidi")
                 && let Ok(rtl) = boolean(value, name)
@@ -283,10 +258,8 @@ impl<'a> Layout<'a> {
                 out.push(V::RightToLeft(rtl));
                 return Ok(());
             }
-        }
-        // The original page-setup setter accepts repeated assignments.
-        // Its SEPX encoder selects the last value of each property.
-        if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value, spec.ty)? {
+        } else if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value, spec.ty)?
+        {
             return Ok(());
         }
         let key = name;
@@ -514,6 +487,30 @@ impl<'a> Layout<'a> {
         };
         out.push(setting);
         Ok(())
+    }
+
+    pub(super) fn complete_break(
+        &self,
+        section: &Section,
+        values: &mut Vec<V>,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        if let Some(key) = self.gap
+            && section.columns.equal().is_none()
+            && !values
+                .iter()
+                .any(|v| matches!(v, V::Columns(n) if usize::from(*n) != section.columns.count()))
+        {
+            return Err(refused(key, "unequal columns have individual gaps"));
+        }
+        if self.first[0].is_none() {
+            values.push(V::Break(BreakKind::NewPage));
+        }
+        super::super::metadata::orient(
+            (section.page.width_twips, section.page.height_twips),
+            values,
+            props,
+        )
     }
 
     #[inline(never)]
