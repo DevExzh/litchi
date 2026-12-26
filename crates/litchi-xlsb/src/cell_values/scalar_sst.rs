@@ -40,6 +40,27 @@ pub(super) fn reconcile_with_limits(
     let drawing_load_policy = workbook.drawing_load_policy();
     let leniency = workbook.leniency();
     let raw_limits = workbook.raw_limits_value();
+    let worksheet_uris = sheet_uris(&workbook)?;
+    let mut package = workbook.into_opc_package();
+    reconcile_parts(
+        worksheet_uris,
+        &mut package,
+        worksheet_limits,
+        reference_delta,
+    )?;
+
+    let candidate = Workbook::reparse_candidate_with_policy(
+        package,
+        external_link_limits,
+        drawing_load_policy,
+        leniency,
+        raw_limits,
+    )?;
+    super::structure::validate_all_worksheets(&candidate)?;
+    Ok(candidate)
+}
+
+pub(crate) fn sheet_uris(workbook: &Workbook) -> Result<Vec<PackURI>> {
     let mut worksheet_uris = Vec::new();
     worksheet_uris
         .try_reserve_exact(workbook.worksheet_count())
@@ -50,9 +71,17 @@ pub(super) fn reconcile_with_limits(
     for index in 0..workbook.worksheet_count() {
         worksheet_uris.push(workbook.worksheet_uri(index)?);
     }
-    let mut package = workbook.into_opc_package();
-    validate_worksheet_uris(&package, &worksheet_uris)?;
-    let shared_strings_uri = shared_strings_uri(&package)?;
+    Ok(worksheet_uris)
+}
+
+pub(crate) fn reconcile_parts(
+    worksheet_uris: Vec<PackURI>,
+    package: &mut OpcPackage,
+    worksheet_limits: Limits,
+    reference_delta: i64,
+) -> Result<()> {
+    validate_worksheet_uris(package, &worksheet_uris)?;
+    let shared_strings_uri = shared_strings_uri(package)?;
     let shared_source = package.get_part(&shared_strings_uri)?.blob().to_vec();
     let table = SharedStringTable::parse(&shared_source, worksheet_limits.raw())?;
 
@@ -104,7 +133,7 @@ pub(super) fn reconcile_with_limits(
         }
         replacement_sizes.push((worksheet_uri.clone(), source.len()));
     }
-    check_replacement_limits(&package, &replacement_sizes)?;
+    check_replacement_limits(package, &replacement_sizes)?;
 
     package
         .get_part_mut(&shared_strings_uri)?
@@ -129,15 +158,7 @@ pub(super) fn reconcile_with_limits(
         }
     }
 
-    let candidate = Workbook::reparse_candidate_with_policy(
-        package,
-        external_link_limits,
-        drawing_load_policy,
-        leniency,
-        raw_limits,
-    )?;
-    super::structure::validate_all_worksheets(&candidate)?;
-    Ok(candidate)
+    Ok(())
 }
 
 fn validate_worksheet_uris(package: &OpcPackage, uris: &[PackURI]) -> Result<()> {
