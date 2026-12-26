@@ -9,7 +9,7 @@ pub(super) fn rows_and_cells(
     separate: bool,
 ) -> Result<()> {
     #[cfg(feature = "xlsx")]
-    let mut first = None;
+    let mut bands = super::xlsx::Rows::default();
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
@@ -18,13 +18,17 @@ pub(super) fn rows_and_cells(
                     out.format,
                     FileFormat::Ods | FileFormat::Xlsb | FileFormat::Xls
                 ) {
-                    let row_path = format!("/sheet[{index}]/{}", last_step(&child));
                     let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
-                    #[cfg(feature = "xlsx")]
-                    if !props.is_empty() && out.format == FileFormat::Xlsx {
-                        first.get_or_insert(out.items.len());
+                    if !props.is_empty() {
+                        #[cfg(feature = "xlsx")]
+                        if let Some(n) = child.as_xlsx().and_then(|node| node.number()) {
+                            bands.push(out, index, n, props);
+                        } else {
+                            out.set(&format!("/sheet[{index}]/{}", last_step(&child)), props);
+                        }
+                        #[cfg(not(feature = "xlsx"))]
+                        out.set(&format!("/sheet[{index}]/{}", last_step(&child)), props);
                     }
-                    out.set(&row_path, props);
                 }
                 for cell in children(&child) {
                     let cell = cell?;
@@ -40,9 +44,7 @@ pub(super) fn rows_and_cells(
         }
     }
     #[cfg(feature = "xlsx")]
-    if let Some(start) = first {
-        super::xlsx::rows(out, start, index);
-    }
+    super::xlsx::rows(out, &bands, index);
     Ok(())
 }
 

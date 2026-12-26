@@ -393,39 +393,43 @@ impl Sheets {
     }
 }
 
-/// If all row edits form one uniform band, replay it before the first
-/// value. Mixed rows keep the ordinary batch writer's single row pass.
-pub(super) fn rows(out: &mut Out, start: usize, sheet: usize) {
-    let row = |i: &BatchItem<'_>| {
-        i.path
-            .as_deref()?
-            .rsplit_once("/row[")?
-            .1
-            .strip_suffix(']')?
-            .parse::<u32>()
-            .ok()
-    };
-    let first = &out.items[start];
-    let Some(begin) = row(first) else { return };
-    let mut end = begin;
-    for item in &out.items[start + 1..] {
-        if let Some(n) = row(item) {
-            if item.props != first.props || n != end + 1 {
-                return;
-            }
-            end = n;
+/// Extend the last row command in place, even across cell assignments.
+/// Each command expands into one staged dimension assignment per row.
+#[derive(Default)]
+pub(super) struct Rows {
+    start: u32,
+    end: u32,
+    slot: usize,
+}
+
+impl Rows {
+    pub(super) fn push(&mut self, out: &mut Out, sheet: usize, n: u32, props: Props<'static>) {
+        let limit = SemanticLimits::default();
+        // A row stages 64 bytes plus height, outline and two visibility flags.
+        let max = limit
+            .max_expanded_targets()
+            .min(limit.max_staged_bytes() / 78);
+        if self.start > 0
+            && n == self.end + 1
+            && ((n - self.start) as usize) < max
+            && out.items[self.slot].props.as_ref() == Some(&props)
+        {
+            self.end = n;
+            return;
         }
+        rows(out, self, sheet);
+        *self = Self {
+            start: n,
+            end: n,
+            slot: out.items.len(),
+        };
+        out.set(&format!("/sheet[{sheet}]/row[{n}]"), props);
     }
-    if end == begin || end - begin >= SemanticLimits::default().max_operations() as u32 {
-        return;
+}
+
+pub(super) fn rows(out: &mut Out, run: &Rows, sheet: usize) {
+    if run.end > run.start {
+        out.items[run.slot].path =
+            Some(format!("/sheet[{sheet}]/{}:{}", run.start, run.end).into());
     }
-    out.items[start].path = Some(format!("/sheet[{sheet}]/{begin}:{end}").into());
-    let mut write = start + 1;
-    for i in start + 1..out.items.len() {
-        if row(&out.items[i]).is_none() {
-            out.items.swap(write, i);
-            write += 1;
-        }
-    }
-    out.items.truncate(write);
 }
