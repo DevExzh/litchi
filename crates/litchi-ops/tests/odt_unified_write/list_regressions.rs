@@ -656,3 +656,17 @@ fn omitted_master_definitions_warn_once_even_with_a_plain_body() {
             .any(|e| e.property_wire() == Some("numbering"))
     );
 }
+
+#[test]
+fn switching_a_single_level_paragraph_detaches_its_counter() {
+    let d = add("abstractNum", &[("type", "single"), ("start", "12")]);
+    let p = add("paragraph", &[("text", "Item"), ("numId", "1")]);
+    let doc = blank().batch([&d, &p, &p], BatchMode::Atomic).unwrap();
+    let edited = doc
+        .file()
+        .set("/body/p[1]", Props::from_wire([("numLevel", "1")]))
+        .unwrap();
+    let xml = part(&edited, "content.xml");
+    assert!(!xml.contains("text:continue-list="));
+    assert_eq!(prop(&edited, "/body/p[2]", "numId").as_deref(), Some("1"));
+}

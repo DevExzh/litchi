@@ -195,7 +195,11 @@ impl super::BodyEdits {
             match target {
                 Some(node) => node
                     .wrapper()
-                    .filter(|w| w.group != 0 && w.bullet == bullet)
+                    .filter(|w| {
+                        w.group != 0
+                            && w.bullet == bullet
+                            && !node.list_binding().is_some_and(|(_, id, _)| id.is_some())
+                    })
                     .map(|w| w.group)
                     .or_else(|| self.nearest(node.previous_block(), bullet, !node.is_numbered())),
                 None => self.styles.lists.append[kind].or_else(|| {
