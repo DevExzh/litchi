@@ -84,6 +84,7 @@ fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
             && warnings[0].message().contains("and 2 more")
     );
 }
+
 #[test]
 fn linked_shapes_retain_the_table_on_each_commit() {
     let file = deck()
@@ -118,6 +119,21 @@ fn linked_shapes_retain_the_table_on_each_commit() {
     assert!(has_table(&make(100)));
     let above = make(140);
     assert!(!has_table(&above));
+    // At the same box count an eight-column grid of short labels still fits.
+    let compact = rewrite(&above, |xml| {
+        let start = xml.find("<a:tblGrid>").unwrap();
+        let end = xml.find("</a:tbl>").unwrap();
+        let cols = r#"<a:gridCol w="1028700"/>"#.repeat(8);
+        let cells =
+            "<a:tc><a:txBody><a:p><a:r><a:t>Item 12</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"
+                .repeat(8);
+        let rows = format!(r#"<a:tr h="370840">{cells}</a:tr>"#).repeat(1000);
+        xml.replace(
+            &xml[start..end],
+            &format!("<a:tblGrid>{cols}</a:tblGrid>{rows}"),
+        )
+    });
+    assert!(has_table(&compact));
     assert!(replay(&above).get("/slide[1]/shape[140]").is_ok());
 }
 
@@ -151,6 +167,7 @@ fn an_oversized_table_does_not_discard_its_neighbour() {
         Some("keep")
     );
 }
+
 fn table_warnings(file: &File) -> Vec<String> {
     file.dump()
         .unwrap()
@@ -316,4 +333,47 @@ fn table_behind_a_title_stays_behind_it() {
         .unwrap()
         .kind();
     assert_eq!(first, litchi_ops::ElementKind::Table);
+}
+
+#[test]
+fn joining_runs_must_not_create_an_unpublishable_text_token() {
+    let file = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "2in")
+                .prop(Key::wire("height"), "1in")
+                .prop(Key::wire("text"), "RUN"),
+        )
+        .unwrap()
+        .file;
+    let half = "x".repeat(2 * 1024 * 1024);
+    for extra in ["", "x"] {
+        let source = rewrite(&file, |xml| {
+            xml.replace(
+                ">RUN<",
+                &format!(">{half}</a:t></a:r><a:r><a:t>{half}{extra}<"),
+            )
+        });
+        let result = replay(&source);
+        let text = result
+            .get("/slide[1]/shape[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap_or_default()
+            .len();
+        assert_eq!(text, if extra.is_empty() { 2 * half.len() } else { 0 });
+        assert_eq!(
+            source
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.property_wire() == Some("text")),
+            !extra.is_empty()
+        );
+        result.to_bytes().unwrap();
+    }
 }

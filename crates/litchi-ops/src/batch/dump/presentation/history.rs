@@ -212,8 +212,13 @@ fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a str> 
 fn grid_bytes(item: &BatchItem<'_>) -> usize {
     let data = property(item, "data").unwrap_or_default();
     let mut size = 1024 + property(item, "name").map_or(0, |name| 6 * name.len());
+    // The writer bounds the total height. A large grid cannot have
+    // the maximum number of height digits on every uniform row.
+    let rows = data.split(';').count() as i64;
+    let max_height = litchi_drawingml::coordinate::MAX_EMU / rows;
+    let row_bytes = r#"<a:tr h=""></a:tr>"#.len() + max_height.to_string().len();
     for (row, line) in data.split(';').enumerate() {
-        size += 34;
+        size += row_bytes;
         for cell in line.split(',') {
             if row == 0 {
                 size += 40;
