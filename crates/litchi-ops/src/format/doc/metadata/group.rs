@@ -73,10 +73,7 @@ impl<'a> Settings<'a> {
                 if let Some(landscape) = values.iter().find_map(|v| match *v {
                     V::Landscape(v) => Some(v),
                     _ => None,
-                }) && (landscape != self.paper.2
-                    || values
-                        .iter()
-                        .any(|v| matches!(v, V::PageWidth(_) | V::PageHeight(_))))
+                }) && paper(self.paper, &values) != self.paper
                 {
                     let (mut w, mut h, _) = self.paper;
                     if (w > h) != landscape {

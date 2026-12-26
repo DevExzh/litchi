@@ -443,6 +443,22 @@ fn equal_orientation_uses_the_staged_flag_not_the_dimensions() {
         let portrait = set("/", &[("orientation", "portrait")]);
         let first = blank.apply(&wide).unwrap();
         assert!(first.file().apply(&portrait).unwrap().patch().is_noop());
+        let mut explicit = [
+            ("orientation", "portrait"),
+            ("pageWidth", "12in"),
+            ("pageHeight", "11in"),
+        ];
+        for _ in 0..2 {
+            assert!(
+                first
+                    .file()
+                    .apply(set("/", &explicit))
+                    .unwrap()
+                    .patch()
+                    .is_noop()
+            );
+            explicit.reverse();
+        }
         let group = blank.batch(&[wide, portrait], BatchMode::Atomic).unwrap();
         assert_eq!(
             read(group.file(), "/section[1]", "pageWidth"),
