@@ -342,7 +342,7 @@ fn logarithmic_axes_refuse_what_excel_cannot_show() {
     let bounds = AxisChange::Bounds([Some(0.0), None]);
     assert!(refused(&sample, bounds).contains("greater than 0"));
     let bounds = AxisChange::Bounds([Some(50.0), Some(50.0)]);
-    assert!(refused(&sample, bounds).contains("less than its maximum"));
+    assert!(refused(&sample, bounds).contains("minimum below the maximum"));
 
     // A chart without extended records has no place for the chain.
     let mut classic = Sample::open("ole/xls/SimpleChart.xls", 1);
@@ -399,5 +399,82 @@ fn a_label_interval_ends_the_automatic_choice() {
         assert_eq!(sample.records()[labels].1[8] & 1, 0);
         let settings = &sample.chart().details.axes[0];
         assert_eq!(settings.label_interval, Some(n));
+    }
+}
+
+/// The numbers of the ValueRange record of the axis at `i`.
+fn numbers(sample: &Sample, i: usize) -> [f64; 5] {
+    let records = sample.records();
+    let data = &records[after(&records, i, 0x101f)].1;
+    std::array::from_fn(|i| f64::from_le_bytes(data[i * 8..][..8].try_into().unwrap()))
+}
+
+#[test]
+fn a_new_scale_leaves_no_number_of_the_old_one() {
+    let on = AxisChange::Logarithmic(true);
+    for at in [0.0, -0.0, -5.0] {
+        let mut sample = Sample::open(FAMILIES, 6);
+        axis(&mut sample, 0, AxisChange::Crossing(AxisCrossing::At(at)));
+        axis(&mut sample, 0, on);
+        let settings = &sample.chart().details.axes[0];
+        assert_eq!(settings.crossing, Some(AxisCrossing::Automatic));
+        assert_eq!(numbers(&sample, 0).map(f64::to_bits), [0; 5]);
+        axis(&mut sample, 0, AxisChange::Logarithmic(false));
+        assert_eq!(numbers(&sample, 0).map(f64::to_bits), [0; 5]);
+    }
+    // Automatic values and a crossing at the maximum are not converted.
+    let mut sample = Sample::open(FAMILIES, 6);
+    let at = sample.ranges()[after(&sample.records(), 0, 0x101f)].body_start;
+    for (i, n) in [f64::NAN, 1000.0, f64::INFINITY, -0.0, -3.0]
+        .into_iter()
+        .enumerate()
+    {
+        sample.stream[at + i * 8..][..8].copy_from_slice(&n.to_le_bytes());
+    }
+    sample.stream[at + 40] = 0x8f;
+    let mut linear = sample.stream.clone();
+    axis(&mut sample, 0, on);
+    assert_eq!(numbers(&sample, 0).map(f64::to_bits), [0; 5]);
+    std::mem::swap(&mut sample.stream, &mut linear);
+    axis(
+        &mut sample,
+        0,
+        AxisChange::Crossing(AxisCrossing::Automatic),
+    );
+    axis(&mut sample, 0, AxisChange::Bounds([Some(-0.0), None]));
+    assert!(numbers(&sample, 0).iter().all(|n| n.is_finite()));
+    assert_eq!(numbers(&sample, 0)[0].to_bits(), 0);
+
+    // Exponents outside the range of a number have no linear value.
+    axis(&mut sample, 0, AxisChange::Bounds([Some(1.0), None]));
+    axis(&mut sample, 0, on);
+    for (i, n) in [(1, 1000.0_f64), (4, 1000.0)] {
+        sample.stream[at + i * 8..][..8].copy_from_slice(&n.to_le_bytes());
+    }
+    sample.stream[at + 40] = 0x2d;
+    let settings = &sample.chart().details.axes[0];
+    assert_eq!((settings.bounds, settings.crossing), ([None; 2], None));
+    axis(&mut sample, 0, AxisChange::Logarithmic(false));
+    assert_eq!(numbers(&sample, 0).map(f64::to_bits), [0; 5]);
+    assert_eq!(
+        sample.chart().details.axes[0].crossing,
+        Some(AxisCrossing::Automatic)
+    );
+}
+
+#[test]
+fn every_power_of_ten_is_a_logarithmic_crossing() {
+    let mut sample = Sample::open(FAMILIES, 6);
+    axis(&mut sample, 0, AxisChange::Logarithmic(true));
+    for n in [-307, -23, -5, 0, 22, 23, 100, 300, 308] {
+        let value = format!("1e{n}").parse().unwrap();
+        let to = AxisCrossing::At(value);
+        axis(&mut sample, 0, AxisChange::Crossing(to));
+        assert_eq!(numbers(&sample, 0)[4], f64::from(n));
+        assert_eq!(sample.chart().details.axes[0].crossing, Some(to));
+    }
+    for n in [0.0, -1.0, f64::INFINITY, f64::NAN, 5e-324] {
+        let change = PlotChange::Axis(0, AxisChange::Crossing(AxisCrossing::At(n)));
+        plot_replacement(&sample.package, &sample.stream, &sample.location, change).unwrap_err();
     }
 }

@@ -56,11 +56,14 @@ impl<'a> Draft<'a> {
     }
 
     /// Replace the text of a stream record. Its checksum is stored after `head`
-    /// bytes, and is followed by the length of the text.
+    /// bytes, and is followed by the length of the text. Excel ignores the
+    /// classic records while the checksum of an empty stream matches them, so
+    /// that checksum is cleared.
     #[inline(never)]
     pub(super) fn stream(&mut self, r: &Range, head: usize, crc: u32, text: &str) {
         let mut data = body(self.input, r).to_vec();
         data.truncate(head);
+        let crc = if text.is_empty() { 0 } else { crc };
         data.extend_from_slice(&crc.to_le_bytes());
         data.extend_from_slice(&(text.len() as u32).to_le_bytes());
         data.extend_from_slice(text.as_bytes());

@@ -121,3 +121,44 @@ fn a_classic_line_needs_a_palette_color_and_width() {
     assert!(refuse(red(Some(19_050), LineDash::Solid)).contains("palette color"));
     assert!(refuse(red(None, LineDash::LongDash)).contains("long dashes"));
 }
+
+#[test]
+fn an_empty_stream_gives_way_to_the_classic_records() {
+    use crate::chart::FrameFill;
+    // Excel shows automatic lines and fills while the checksum of an empty
+    // stream matches the classic records.
+    let line = |target| PlotChange::Line(target, red(Some(25_400), LineDash::Solid));
+    let fill = FrameFill::Solid(Color::new(255, 255, 0));
+    for (change, owner, context) in [
+        (line(LineTarget::Chart), 0x1032, 0),
+        (line(LineTarget::MajorGridlines(1)), 0x1021, 1),
+        (line(LineTarget::Axis(1)), 0x1021, 0),
+        (
+            PlotChange::Line(LineTarget::Chart, LineChange::None),
+            0x1032,
+            0,
+        ),
+        (PlotChange::ChartFill(fill), 0x1032, 0),
+    ] {
+        let mut sample = Sample::open("ole/xls/WithThreeCharts.xls", 3);
+        let before = sample.records();
+        let start = match owner {
+            0x1032 => index(&before, owner),
+            _ => before
+                .iter()
+                .position(|r| r.0 == 0x101d && r.1[0] == 1)
+                .unwrap(),
+        };
+        let shape = before[start..]
+            .iter()
+            .position(|r| r.0 == SHAPE && r.1[12] == context)
+            .unwrap();
+        assert_eq!(before[start + shape].1.len(), 24);
+        sample.set(change);
+        let after = sample.records();
+        assert_eq!(after[start + shape].1[12..14], [context, 0]);
+        assert_eq!(after[start + shape].1[16..], [0; 8]);
+        let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 2);
+    }
+}

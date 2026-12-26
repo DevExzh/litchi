@@ -270,7 +270,8 @@ impl<'a> Axis<'a> {
                 Automatic
             } else {
                 let at = f64_at(v, 32).ok()?;
-                At(if flags & 0x20 != 0 { power(at) } else { at })
+                let at = if flags & 0x20 != 0 { power(at) } else { at };
+                return at.is_finite().then_some(At(at));
             });
         }
         let range = self.data(CAT_SER_RANGE, 8)?;
@@ -384,13 +385,9 @@ fn rotate(axis: &Axis<'_>, draft: &mut Draft<'_>, degrees: i8) -> Result<()> {
         return Ok(());
     }
     let (r, text) = axis.stream().ok_or_else(unsupported)?;
-    if text.is_empty() {
-        // Excel reads the angle of Tick when the checksum does not match.
-        draft.put(r.body_start + 12, &[0; 4]);
-        return Ok(());
-    }
     let value = (i32::from(degrees) * 60_000).to_string();
     let text = match angle(text) {
+        _ if text.is_empty() => String::new(),
         Some([head, _, tail]) => join(&[head, &value, tail]),
         None => {
             let (head, tail) = split(text, "<a:bodyPr").ok_or_else(unsupported)?;
@@ -418,7 +415,8 @@ fn cross(axis: &Axis<'_>, draft: &mut Draft<'_>, to: AxisCrossing) -> Result<()>
                 return Ok(());
             },
             Automatic => (0.0, flags | 0x10),
-            At(n) if !n.is_finite() || log && n <= 0.0 => {
+            At(n) if !storable(n) => return Err(refusal("cross an axis at a finite number")),
+            At(n) if log && n <= 0.0 => {
                 return Err(refusal(
                     "a logarithmic axis can only be crossed at a positive value",
                 ));
@@ -473,23 +471,47 @@ fn logarithmic(
             "use automatic major and minor units when changing between a linear and a logarithmic scale",
         ));
     }
-    if let Some(AxisCrossing::At(n)) = old.crossing {
-        let n = if base.is_some() { exponent(n)? } else { n };
-        draft.put(at + 32, &n.to_le_bytes());
+    let flags = scale(axis, draft, base, old.bounds, true)?;
+    match old.crossing {
+        Some(AxisCrossing::At(n)) if base.is_none() || n > 0.0 => {
+            let n = if base.is_some() { exponent(n)? } else { n };
+            draft.put(at + 32, &(n + 0.0).to_le_bytes());
+        },
+        Some(AxisCrossing::Automatic | AxisCrossing::Maximum) => (),
+        // A logarithmic axis has no place for zero and negative numbers.
+        _ => {
+            draft.put(at + 32, &[0; 8]);
+            draft.put(at + 40, &[flags | 0x10]);
+        },
     }
-    scale(axis, draft, base, old.bounds)
+    Ok(())
 }
 
-/// Store the base and the explicit bounds of a scale.
+/// Whether Excel reads this number from a chart.
+fn storable(n: f64) -> bool {
+    n == 0.0 || n.is_normal()
+}
+
+/// Store the base and the explicit bounds of a scale. A new kind of scale
+/// clears the automatic values, which are in the unit of the old one.
+/// Returns the new flags.
 #[inline(never)]
 fn scale(
     axis: &Axis<'_>,
     draft: &mut Draft<'_>,
     base: Option<f64>,
     bounds: [Option<f64>; 2],
-) -> Result<()> {
+    switched: bool,
+) -> Result<u8> {
     let at = axis.sized(VALUE_RANGE, 42)?;
     let mut flags = byte(axis.input, at + 40) & !0x20;
+    for i in 0..5 {
+        // The crossing also has no value of its own at the end of the axis.
+        let unused = flags >> i & 1 != 0 || i == 4 && flags & 0x80 != 0;
+        if unused && (switched || !f64_at(axis.input, at + i * 8)?.is_finite()) {
+            draft.put(at + i * 8, &[0; 8]);
+        }
+    }
     let mut chain = vec![0; 20];
     let mut push = |tag: u16, n: f64| {
         chain.extend_from_slice(&[3, 0, tag as u8, 0, 0, 0, 0, 0]);
@@ -497,10 +519,21 @@ fn scale(
     };
     let mut extended = base.is_some_and(|n| n != 10.0);
     for (i, tag) in [(1, MAXIMUM), (0, MINIMUM)] {
-        let Some(mut n) = bounds[i] else { continue };
+        let Some(mut n) = bounds[i] else {
+            // A stored bound without a usable value becomes automatic.
+            if flags >> i & 1 == 0 {
+                draft.put(at + i * 8, &[0; 8]);
+                flags |= 1 << i;
+            }
+            continue;
+        };
         if base.is_some() {
             if n <= 0.0 {
-                return Err(refusal("a logarithmic axis minimum must be greater than 0"));
+                return Err(refusal(if i == 0 {
+                    "a logarithmic axis minimum must be greater than 0"
+                } else {
+                    "a logarithmic axis maximum must be greater than 0"
+                }));
             }
             // Excel drops the fraction of an exponent and takes other bounds
             // from its extended chain, which then holds every explicit bound.
@@ -508,7 +541,8 @@ fn scale(
             extended |= exponent(n).is_err();
             n = ceiling(n);
         }
-        draft.put(at + i * 8, &n.to_le_bytes());
+        // Excel refuses to open files with a negative zero.
+        draft.put(at + i * 8, &(n + 0.0).to_le_bytes());
         flags &= !(1 << i);
     }
     if let Some(n) = base {
@@ -524,7 +558,7 @@ fn scale(
         if let Some(r) = old {
             draft.replace(r.start, r.end, &[]);
         }
-        return Ok(());
+        return Ok(flags);
     }
     let (start, end) = match old {
         Some(r) => (r.start, r.end),
@@ -544,20 +578,21 @@ fn scale(
     chain[18] = 1;
     chain.extend_from_slice(&[0; 4]);
     draft.records(start, end, &[(TOKENS, &chain)]);
-    Ok(())
+    Ok(flags)
 }
 
 /// Ten to a stored exponent, exact for whole exponents.
 fn power(n: f64) -> f64 {
     if n.fract() == 0.0 && n.abs() < 400.0 {
-        10_f64.powi(n as i32)
+        // Multiplication is inexact from 10^23 on.
+        format!("1e{n}").parse().unwrap_or(f64::NAN)
     } else {
         10_f64.powf(n)
     }
 }
 
-/// The exponent of a bound, rounded up as Excel stores it. Excel refuses to
-/// open files with a negative zero.
+/// The exponent of a bound, rounded up as Excel stores it, without a
+/// negative zero.
 fn ceiling(n: f64) -> f64 {
     exponent(n).unwrap_or_else(|_| n.log10().ceil()) + 0.0
 }
@@ -566,7 +601,8 @@ fn ceiling(n: f64) -> f64 {
 #[inline(never)]
 fn exponent(n: f64) -> Result<f64> {
     let whole = n.log10().round();
-    (power(whole) == n).then_some(whole).ok_or_else(|| {
+    let exact = n > 0.0 && n.is_finite() && power(whole) == n;
+    exact.then_some(whole).ok_or_else(|| {
         refusal("Excel crosses a logarithmic axis only at a power of ten, such as 0.1 or 100")
     })
 }
@@ -641,15 +677,15 @@ pub(super) fn patch(
                 return Ok(());
             }
             if matches!(bounds, [Some(a), Some(b)] if a >= b)
-                || bounds.iter().flatten().any(|n| !n.is_finite())
+                || bounds.iter().flatten().any(|&n| !storable(n))
             {
                 return Err(crate::Error::refused(
                     RefusalKind::InvalidValue,
                     "set chart plot",
-                    "the minimum of an axis must be less than its maximum",
+                    "use finite bounds with a minimum below the maximum",
                 ));
             }
-            return scale(&axis, draft, old.log_base, bounds);
+            return scale(&axis, draft, old.log_base, bounds, false).map(drop);
         },
         NumberFormat(id) => match axis.sized(NUMBER_FORMAT, 2) {
             Ok(at) => draft.put(at, &id.to_le_bytes()),
