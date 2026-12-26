@@ -1,0 +1,202 @@
+//! The Office fixture has three effects, one per body paragraph.
+use super::{TEXT, open, set};
+use litchi_ops::{BatchItem, File, Key, NewNode, Placement, Props};
+const BODY: &str = "/slide[2]/shape[2]";
+const FIRST: &str = "/slide[2]/shape[2]/paragraph[1]";
+
+fn ranges(file: &File) -> Vec<(u32, u32)> {
+    let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let pres = package.presentation().unwrap();
+    let slide = pres.slide_at(1).unwrap().unwrap();
+    // Inspect the live slide. Prior revisions remain in the compound file.
+    let word = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap());
+    slide
+        .record()
+        .data
+        .as_slice()
+        .windows(28)
+        .filter(|r| {
+            r[..8] == [0, 0, 0xfb, 0x2a, 20, 0, 0, 0]
+                && word(&r[8..12]) == 2
+                && word(&r[16..20]) == 5122
+        })
+        .map(|r| (word(&r[20..24]), word(&r[24..28])))
+        .collect()
+}
+
+#[test]
+fn inserted_text_preserves_the_original_animation_targets() {
+    let source = open(TEXT);
+    let original = [(0, 21), (21, 42), (42, 60)];
+    assert_eq!(ranges(&source), original);
+    for (at, text, expected) in [
+        (Placement::Start, "Prefix", [(7, 28), (28, 49), (49, 67)]),
+        (
+            Placement::after(FIRST).unwrap(),
+            "😀",
+            [(0, 21), (24, 45), (45, 63)],
+        ),
+        (Placement::End, "Last", original),
+    ] {
+        let change = source
+            .edit(|tx| {
+                tx.add(
+                    BODY,
+                    NewNode::wire("paragraph")
+                        .prop(Key::wire("text"), text)
+                        .at(at),
+                )
+            })
+            .unwrap();
+        assert_eq!(ranges(change.file()), expected);
+        assert!(
+            change
+                .patch()
+                .inverse()
+                .apply(change.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == source.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn changed_paragraph_lengths_move_the_corresponding_effects() {
+    let source = open(TEXT);
+    let shorter = set(&source, FIRST, &["text=Short"]);
+    assert_eq!(ranges(&shorter), [(0, 6), (6, 27), (27, 45)]);
+    let split = set(&source, FIRST, &["text=One\nTwo"]);
+    assert_eq!(ranges(&split), [(0, 8), (8, 29), (29, 47)]);
+    let other = set(
+        &source,
+        "/slide[2]/shape[1]/paragraph[1]",
+        &["text=Another title"],
+    );
+    assert_eq!(ranges(&other), ranges(&source));
+}
+
+#[test]
+fn find_across_animated_paragraphs_keeps_the_intermediate_boundaries() {
+    let source = open(TEXT);
+    let mut item = BatchItem::new("set");
+    item.path = Some(BODY.into());
+    item.props = Some(Props::from_wire([("find", "bullet"), ("replace", "😀")]));
+    let result = source.apply(&item).unwrap();
+    assert_eq!(result.value().matched(), Some(3));
+    assert_eq!(ranges(result.file()), [(0, 17), (17, 34), (34, 48)]);
+}
+
+#[test]
+fn moving_or_removing_text_keeps_each_surviving_target() {
+    let source = open(TEXT);
+    let moved = set(
+        &source,
+        BODY,
+        &["text=Third bullet: tea\rFirst bullet: apples\rSecond bullet: pears"],
+    );
+    assert_eq!(ranges(&moved), [(18, 39), (39, 60), (0, 18)]);
+    let restored = set(
+        &moved,
+        BODY,
+        &["text=First bullet: apples\rSecond bullet: pears\rThird bullet: tea"],
+    );
+    assert_eq!(ranges(&restored), ranges(&source));
+    let prefixed = source
+        .add(
+            BODY,
+            NewNode::wire("p")
+                .at(Placement::Start)
+                .prop(Key::wire("text"), "Prefix"),
+        )
+        .unwrap()
+        .file;
+    let without = set(
+        &prefixed,
+        BODY,
+        &["text=First bullet: apples\rSecond bullet: pears\rThird bullet: tea"],
+    );
+    assert_eq!(ranges(&without), ranges(&source));
+}
+
+#[test]
+fn a_lost_animation_target_refuses_the_text_property() {
+    let source = open(TEXT);
+    let err = source
+        .set(
+            BODY,
+            Props::from_wire([("TeXt", "Second bullet: pears\rThird bullet: tea")]),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("TeXt"));
+}
+
+#[test]
+fn the_implicit_last_mark_moves_with_a_run() {
+    let source = open(TEXT);
+    let added = source
+        .add(FIRST, NewNode::wire("run").prop(Key::wire("text"), "⚙"))
+        .unwrap();
+    assert_eq!(ranges(&added.file), [(0, 22), (22, 43), (43, 61)]);
+    let updated = set(
+        &source,
+        "/slide[2]/shape[2]/paragraph[3]/run[1]",
+        &["text=Last"],
+    );
+    assert_eq!(ranges(&updated), [(0, 21), (21, 42), (42, 47)]);
+}
+
+#[test]
+fn removing_an_unanimated_suffix_restores_the_implicit_mark() {
+    let source = open(TEXT);
+    let extended = source
+        .add(
+            BODY,
+            NewNode::wire("p").prop(Key::wire("text"), "Unanimated"),
+        )
+        .unwrap()
+        .file;
+    let restored = set(
+        &extended,
+        BODY,
+        &["text=First bullet: apples\rSecond bullet: pears\rThird bullet: tea"],
+    );
+    assert_eq!(ranges(&restored), ranges(&source));
+}
+
+#[test]
+fn repeated_effects_on_local_text_keep_the_legacy_build() {
+    let source = open("poi/test-data/slideshow/45543.ppt");
+    let after = source
+        .add(
+            "/slide[1]/shape[2]",
+            NewNode::wire("paragraph")
+                .at(Placement::Start)
+                .prop(Key::wire("text"), "Prefix"),
+        )
+        .unwrap()
+        .file;
+    let inspect = |file: &File, start: u32, end: u32| {
+        let pkg = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = pkg.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let expected: Vec<_> = [2u32, 1, 1028, start, end]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(
+            slide
+                .record()
+                .data
+                .as_slice()
+                .windows(20)
+                .filter(|b| *b == expected)
+                .count(),
+            3
+        );
+        litchi_ppt::animation::Hash10::from_animations(slide.animations().unwrap()).unwrap()
+    };
+    assert_eq!(inspect(&source, 2, 6), inspect(&after, 9, 13));
+}

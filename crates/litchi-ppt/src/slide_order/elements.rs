@@ -829,14 +829,14 @@ impl Transaction {
     ) -> Result<()> {
         let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
         self.stage_records(Some(target.slide()), true, |view| {
-            let (slide, document) = crate::text_edit::runs::rewrite(
+            let (slide, document) = crate::text_edit::runs::splice(
                 view.slide.ok_or_else(missing_record)?.bytes,
                 view.document.ok_or_else(missing_record)?,
                 persist_id,
                 id,
-                &|records| {
-                    crate::text_edit::runs::replace_run(records, range.clone(), text, limits)
-                },
+                range,
+                text,
+                limits,
             )?;
             Ok(Replacement { slide, document })
         })?;

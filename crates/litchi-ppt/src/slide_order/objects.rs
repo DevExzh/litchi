@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 
 /// The name belongs to the tag, not to its opaque data blob. Only the
 /// named Office extensions define a record sequence inside the blob.
-pub(super) fn tag_version(mut payload: &[u8]) -> Option<u8> {
+pub(crate) fn tag_version(mut payload: &[u8]) -> Option<u8> {
     while !payload.is_empty() {
         let field = wire::payload(payload).ok()?;
         if wire::record_type(payload).ok()? == T::CString.as_u16() {

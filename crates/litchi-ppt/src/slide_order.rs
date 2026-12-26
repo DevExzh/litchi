@@ -693,6 +693,7 @@ mod insert;
 mod layout;
 mod notes;
 mod objects;
+pub(crate) use objects::tag_version;
 mod order;
 mod photo_album;
 mod scheme;
@@ -6635,7 +6636,7 @@ fn scan_slide_relationships(root: &crate::Record) -> Result<SlideRelationships> 
 
 fn scan_ppt_record(record: &crate::Record, output: &mut SlideRelationships) -> Result<()> {
     if record.record_type == crate::RecordType::ProgBinaryTag
-        && objects::tag_version(&record.data).is_none()
+        && tag_version(&record.data).is_none()
     {
         return Ok(());
     }
@@ -7577,7 +7578,7 @@ fn rewrite_slide_relationships(
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
     if root.record_type == crate::RecordType::ProgBinaryTag
-        && objects::tag_version(&root.data).is_none()
+        && tag_version(&root.data).is_none()
     {
         return Ok(());
     }

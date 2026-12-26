@@ -939,6 +939,40 @@ pub(crate) fn replace_run(
     value: &str,
     limits: InteractionLimits,
 ) -> Result<Option<Vec<u8>>> {
+    splice_body(records, range, value, limits).map(|r| r.map(|(bytes, _)| bytes))
+}
+
+pub(crate) fn splice(
+    source: &[u8],
+    document: &[u8],
+    persist_id: u32,
+    id: u32,
+    range: std::ops::Range<usize>,
+    text: &str,
+    limits: InteractionLimits,
+) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
+    let mapping = std::cell::OnceCell::new();
+    let (mut slide, document) = rewrite(source, document, persist_id, id, &|records| {
+        let Some((bytes, change)) = splice_body(records, range.clone(), text, limits)? else {
+            return Ok(None);
+        };
+        mapping
+            .set(change)
+            .map_err(|_| Error::Refused(Refusal::AmbiguousTextbox))?;
+        Ok(Some(bytes))
+    })?;
+    if let Some(change) = mapping.get() {
+        super::timing::single(source, &mut slide, id, change)?;
+    }
+    Ok((slide, document))
+}
+
+fn splice_body(
+    records: &[&[u8]],
+    range: std::ops::Range<usize>,
+    value: &str,
+    limits: InteractionLimits,
+) -> Result<Option<(Vec<u8>, super::body::TextChange)>> {
     let body = parse_body(records.iter().copied(), limits)?;
     let old = body.text.encode_utf16().collect::<Vec<_>>();
     let selected = old
@@ -1003,7 +1037,7 @@ pub(crate) fn replace_run(
         &encoded,
         &change,
     )
-    .map(Some)
+    .map(|data| Some((data, change)))
 }
 
 /// Apply a direct style without disturbing other atoms or shortening the

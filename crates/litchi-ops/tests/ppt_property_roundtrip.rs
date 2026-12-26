@@ -10,6 +10,9 @@ mod tabs;
 #[path = "ppt_property_roundtrip/paragraphs.rs"]
 mod paragraphs;
 
+#[path = "ppt_property_roundtrip/timing.rs"]
+mod timing;
+
 #[path = "ppt_property_roundtrip/repeated_keys.rs"]
 mod repeated_keys;
 

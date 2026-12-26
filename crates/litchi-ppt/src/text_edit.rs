@@ -71,6 +71,7 @@ mod readback;
 mod readback_tests;
 pub(crate) mod runs;
 mod source_range;
+mod timing;
 pub(crate) use anchor::replace_shape_anchors;
 
 pub use family::{Commit, Diagnostics, Edit, LimitKind, Patch};
@@ -3031,7 +3032,13 @@ pub(crate) fn replace_shape_texts_batch(
             .map(Vec::as_slice)
             .or_else(|| original_slides.get(&persist).map(AsRef::as_ref))
             .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
-        if let Some(updated) = invalidate_outline_shapes(slide, &ids)? {
+        let mut updated = invalidate_outline_shapes(slide, &ids)?;
+        let edits: Vec<_> = outline
+            .range((persist, 0)..=(persist, usize::MAX))
+            .map(|(_, r)| *r)
+            .collect();
+        timing::grouped(slide, &mut updated, &edits)?;
+        if let Some(updated) = updated {
             staged_slides.insert(persist, updated);
         }
     }
@@ -4284,7 +4291,7 @@ fn rewrite_slide(
     after: &[u8],
 ) -> Result<Vec<u8>> {
     let mut drawing_count = 0usize;
-    let rewritten = rewrite_ppt_record(slide, 0, &mut |record| {
+    let mut rewritten = rewrite_ppt_record(slide, 0, &mut |record| {
         if record_type(record)? != RecordType::PPDrawing as u16 {
             return Ok(None);
         }
@@ -4305,6 +4312,19 @@ fn rewrite_slide(
         )
         .into());
     }
+    timing::grouped(
+        slide,
+        &mut rewritten,
+        &[ShapeTextRewrite {
+            shape_id,
+            kind,
+            before,
+            after_kind: kind,
+            after,
+            change: BodyChange::Replace,
+            mapping: None,
+        }],
+    )?;
     rewritten.ok_or(Error::Refused(Refusal::ShapeNotFound))
 }
 
@@ -4328,7 +4348,7 @@ fn rewrite_slide_grouped(slide: &[u8], replacements: &[ShapeTextRewrite<'_>]) ->
     for replacement in replacements {
         match_counts.entry(replacement.shape_id).or_insert(0);
     }
-    let rewritten = rewrite_ppt_record(slide, 0, &mut |record| {
+    let mut rewritten = rewrite_ppt_record(slide, 0, &mut |record| {
         if record_type(record)? != RecordType::PPDrawing as u16 {
             return Ok(None);
         }
@@ -4353,6 +4373,7 @@ fn rewrite_slide_grouped(slide: &[u8], replacements: &[ShapeTextRewrite<'_>]) ->
         // target first in wire order.
         let _ = shape_id;
     }
+    timing::grouped(slide, &mut rewritten, replacements)?;
     rewritten.ok_or(Error::Refused(Refusal::ShapeNotFound))
 }
 

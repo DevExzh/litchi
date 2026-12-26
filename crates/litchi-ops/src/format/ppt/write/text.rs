@@ -29,6 +29,22 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
     use litchi_ppt::package::edit::Error::Native;
     use litchi_ppt::slide_order::{Error::Refused, Refusal};
     let (key, reason, code) = match error {
+        Native(litchi_ppt::slide_order::Error::Text(ref cause))
+            if matches!(
+                cause.as_ref(),
+                litchi_ppt::text_edit::Error::Refused(
+                    litchi_ppt::text_edit::Refusal::TextRangeDependency {
+                        record: "VisualShapeAtom"
+                    }
+                )
+            ) =>
+        {
+            (
+                "text",
+                "the text edit would lose an animation target",
+                Code::UnsupportedProperty,
+            )
+        },
         Native(Refused(Refusal::UnsupportedElement {
             element:
                 key @ ("title" | "text" | "layout" | "src" | "gradient" | "opacity" | "fill" | "image"
