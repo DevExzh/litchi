@@ -427,9 +427,12 @@ pub(super) fn frame(
         );
     }
     body.push_str("</chart:axis>");
-    if !circular {
-        body.push_str(r#"<chart:axis chart:dimension="y" chart:name="primary-y" chart:style-name="axis"><chart:grid chart:class="major"/></chart:axis>"#);
-    }
+    body.push_str(if circular {
+        // Excel shows no pie without this axis, and neither program draws it.
+        r#"<chart:axis chart:dimension="y" chart:name="primary-y"/>"#
+    } else {
+        r#"<chart:axis chart:dimension="y" chart:name="primary-y" chart:style-name="axis"><chart:grid chart:class="major"/></chart:axis>"#
+    });
     // Without graphic properties Calc uses the same color for every
     // series. Pie slices and stock markers have their own drawing rules.
     static COLORS: [&str; 8] = [

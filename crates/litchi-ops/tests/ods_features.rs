@@ -963,3 +963,13 @@ mod sheet_views;
 
 #[path = "ods_features/sheet_references.rs"]
 mod sheet_references;
+
+#[path = "ods_features/definition_order.rs"]
+mod definition_order;
+
+#[path = "ods_features/definition_layouts.rs"]
+mod definition_layouts;
+#[path = "ods_features/excel_needs.rs"]
+mod excel_needs;
+#[path = "ods_features/formula_round_trip.rs"]
+mod formula_round_trip;

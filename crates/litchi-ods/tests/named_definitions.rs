@@ -51,7 +51,7 @@ fn named_definitions_round_trip_in_order_and_scope() {
             .iter()
             .map(Definition::name)
             .collect::<Vec<_>>(),
-        ["Revenue", "TaxRate", "Input"]
+        ["Input", "Revenue", "TaxRate"]
     );
     assert_eq!(spreadsheet.workbook().ranges().count(), 2);
     assert_eq!(spreadsheet.workbook().expressions().count(), 1);
@@ -83,7 +83,7 @@ fn named_definitions_round_trip_in_order_and_scope() {
             .iter()
             .map(Definition::name)
             .collect::<Vec<_>>(),
-        ["Revenue", "TaxRate", "Total", "Input"]
+        ["Input", "Revenue", "TaxRate", "Total"]
     );
 }
 
