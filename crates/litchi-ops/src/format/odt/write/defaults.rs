@@ -178,12 +178,16 @@ impl Odt {
             .0
             .defaults
             .get_or_init(|| {
-                let d = defaults?;
+                // An absent style projects to empty defaults. None means an
+                // existing declaration could not be resolved safely.
+                let unreadable = defaults.is_none();
+                let d = defaults.unwrap_or_default();
                 let mut visible = [const { None }; FIELDS.len()];
                 super::super::document::project(&mut visible, &mut |i| value(&d, i));
                 let mut scripts = Vec::new();
                 let [asian, complex] = d.text.script_fonts();
-                let mut omitted = d.text.has_unmapped_script_defaults()
+                let mut omitted = unreadable
+                    || d.text.has_unmapped_script_defaults()
                     || [d.text.font(), asian, complex]
                         .into_iter()
                         .zip(&visible)

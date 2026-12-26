@@ -740,3 +740,21 @@ fn layout_scopes_preserve_margins_and_warn_only_for_geometry() {
         }
     }
 }
+
+#[test]
+fn unreadable_settings_warn_once_per_group() {
+    let parts = r#"<o:styles><s:default-style s:family="paragraph"><s:text-properties f:font-size="9pt"/></s:default-style><s:default-style s:family="paragraph"><s:text-properties f:language="fr"/></s:default-style></o:styles><o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="1cm"/><s:footer-style><s:header-footer-properties f:min-height="22pt"/></s:footer-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="missing"/></o:master-styles>"#;
+    for file in settings_files(parts) {
+        let dump = file.dump().unwrap();
+        for key in ["pageLayout", "docDefaults"] {
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.property_wire() == Some(key))
+                    .count(),
+                1,
+                "{key}"
+            );
+        }
+    }
+}

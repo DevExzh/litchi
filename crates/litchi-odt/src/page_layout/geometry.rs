@@ -86,6 +86,10 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    pub(crate) fn has_layout(&self) -> bool {
+        !self.layouts.is_empty()
+    }
+
     pub(crate) fn defaults<'a>(
         &self,
         xml: Option<&'a str>,
