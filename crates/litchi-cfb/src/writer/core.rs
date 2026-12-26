@@ -288,6 +288,56 @@ pub(super) struct DirectoryMetadata {
     pub(super) modified_time: u64,
 }
 
+/// Where a compound file is written: only the calls that the writer makes,
+/// so that each kind of sink adds no more than these.
+trait Sink {
+    fn put(&mut self, bytes: &[u8]) -> io::Result<usize>;
+    fn put_slices(&mut self, slices: &[IoSlice<'_>]) -> io::Result<usize>;
+    fn finish(&mut self) -> io::Result<()>;
+    fn go_to(&mut self, position: SeekFrom) -> io::Result<u64>;
+}
+
+impl<T: Write + Seek> Sink for T {
+    fn put(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.write(bytes)
+    }
+
+    fn put_slices(&mut self, slices: &[IoSlice<'_>]) -> io::Result<usize> {
+        self.write_vectored(slices)
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        self.flush()
+    }
+
+    fn go_to(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.seek(position)
+    }
+}
+
+/// A sink of any kind as the one writer of the layout code.
+struct Output<'a>(&'a mut dyn Sink);
+
+impl Write for Output<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.put(bytes)
+    }
+
+    fn write_vectored(&mut self, slices: &[IoSlice<'_>]) -> io::Result<usize> {
+        self.0.put_slices(slices)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.finish()
+    }
+}
+
+impl Seek for Output<'_> {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.0.go_to(position)
+    }
+}
+
 /// OLE file writer
 ///
 /// Provides methods to create and modify OLE2 structured storage files.
@@ -1844,6 +1894,12 @@ impl OleWriter {
     /// too many sectors), if an allocation cannot grow, or if writing to
     /// `writer` fails.
     pub fn write_to<W: Write + Seek>(&mut self, writer: &mut W) -> Result<(), OleError> {
+        self.write_sectors(&mut Output(writer))
+    }
+
+    /// Compiled once for all sinks: the layout is planned here, and the sink
+    /// gets a few vectored writes.
+    fn write_sectors(&mut self, writer: &mut Output<'_>) -> Result<(), OleError> {
         for (_, data) in &self.streams {
             validate_stream_size(self.sector_size, data.len(), "user stream")?;
         }

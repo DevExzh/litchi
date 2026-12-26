@@ -56,6 +56,9 @@ pub(super) const WINDOW2: u16 = 0x023e;
 pub(super) const LBL: u16 = 0x0018;
 pub(super) const EXTERN_SHEET: u16 = 0x0017;
 pub(super) const SUP_BOOK: u16 = 0x01ae;
+const PANE: u16 = 0x0041;
+const SCL: u16 = 0x00a0;
+const PROTECT: u16 = 0x0012;
 pub(super) const PALETTE: u16 = 0x0092;
 
 /// The record types of a worksheet's cell table (`CELLTABLE`, 2.1.7.20.5).
@@ -201,6 +204,38 @@ pub(super) fn has_no_drawings(stream: &[u8], start: usize) -> Result<bool> {
         drawing |= record.kind == MSO_DRAWING;
     })?;
     Ok(dimensions && !drawing)
+}
+
+/// Record what a worksheet record says about the kinds of content of its sheet.
+pub(super) fn note_content(
+    stream: &[u8],
+    record: &Raw,
+    content: &mut litchi_sheet::content::Content,
+) {
+    match record.kind {
+        PANE => content.panes = true,
+        SCL => {
+            let data = record.payload(stream);
+            content.view |= data.len() >= 4 && data[..2] != data[2..4];
+        },
+        NOTE => content.notes = true,
+        HLINK => content.hyperlinks = true,
+        COND_FMT | COND_FMT12 => content.conditional_formatting = true,
+        DV => content.validation = true,
+        PROTECT => content.protection |= record.payload(stream).first() == Some(&1),
+        HORIZONTAL_PAGE_BREAKS | VERTICAL_PAGE_BREAKS => {
+            content.breaks |= record.payload(stream).iter().take(2).any(|b| *b != 0);
+        },
+        // The common object data opens with its type: 5 is a chart, 8 a
+        // picture, 20 a drop-down that a filter or a list draws, 25 a note.
+        OBJ => {
+            content.shapes |= record
+                .payload(stream)
+                .get(4)
+                .is_some_and(|kind| !matches!(kind, 5 | 8 | 20 | 25));
+        },
+        _ => {},
+    }
 }
 
 pub(super) fn visit_substream(

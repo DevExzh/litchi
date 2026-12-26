@@ -149,7 +149,8 @@ fn list_level_seed_applies_to_just_the_first_item() {
         r#"<text:list text:style-name="N"><text:list-item><text:p>A</text:p></text:list-item><text:list-item><text:p>B</text:p></text:list-item></text:list>"#,
     );
     let dump = src.dump().unwrap();
-    assert_eq!(dump.items().len(), 3);
+    assert_eq!(dump.items().len(), 4);
+    assert_eq!(dump.items()[1].kind.as_deref(), Some("abstractNum"));
     let blank = litchi_ops::create(FileFormat::Odt).unwrap();
     let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
     assert_eq!(

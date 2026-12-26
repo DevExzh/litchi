@@ -53,6 +53,16 @@ impl Biff8Function {
             .unwrap_or(Class::Value)
     }
 
+    /// Whether only a macro sheet can call the function. Excel shows an
+    /// error for it in a cell, and some of these run code.
+    #[must_use]
+    pub const fn macro_only(&self) -> bool {
+        matches!(
+            self.index,
+            53 | 55 | 79..=81 | 84 | 85 | 110 | 150 | 185..=188 | 225 | 238 | 257 | 262..=268
+        )
+    }
+
     /// Whether the function takes a fixed number of arguments.
     #[must_use]
     pub const fn fixed(&self) -> bool {

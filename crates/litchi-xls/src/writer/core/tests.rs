@@ -613,7 +613,7 @@ fn test_formula_round_trips_through_xls_reader() {
     let formula_cell = workbook.xls_worksheet(0).unwrap().get_cell(0, 2).unwrap();
 
     assert!(formula_cell.is_formula());
-    assert_eq!(formula_cell.formula(), Some("=SUM((A1:B1))"));
+    assert_eq!(formula_cell.formula(), Some("=SUM(A1:B1)"));
     assert!(!formula_cell.formula_bytes().unwrap().is_empty());
     assert_eq!(
         formula_cell.formula_metadata(),

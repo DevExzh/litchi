@@ -11,10 +11,17 @@ pub(super) mod runs;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let (document, skipped) = doc::replay_document(source);
+    if source.loses_default_spacing() {
+        warn_key(
+            out,
+            "DOC replay cannot preserve every root style's line spacing".to_owned(),
+            "docDefaults.lineSpacing",
+        );
+    }
     if skipped {
         warn(
             out,
-            "dump skipped DOC properties outside the OLE writer's range",
+            "dump skipped DOC properties that cannot be replayed on a blank document",
         );
     }
     let (section, skipped) = doc::replay_section(source);

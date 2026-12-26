@@ -295,6 +295,7 @@ impl SectionValue {
 
 fn document_values(
     dop: &[u8],
+    pointers: usize,
     values: crate::package::edit::DocumentSettings,
 ) -> Result<Option<Vec<u8>>> {
     use crate::section::LayoutField as F;
@@ -302,14 +303,53 @@ fn document_values(
     if values.default_tab_stop.is_some_and(|n| n > i16::MAX as u16) {
         return Err(Error::Refused(Refusal::InvalidProperty));
     }
+    if values.char_spacing_control.is_some_and(|n| n > 2) {
+        return Err(Error::Refused(Refusal::InvalidProperty));
+    }
     for (field, value) in [
         (F::FacingPages, values.facing_pages.map(u16::from)),
         (F::AutoHyphenation, values.auto_hyphenation.map(u16::from)),
         (F::MirrorMargins, values.mirror_margins.map(u16::from)),
         (F::TabStop, values.default_tab_stop),
+        (F::TrackRevisions, values.track_revisions.map(u16::from)),
+        (F::GutterAtTop, values.gutter_at_top.map(u16::from)),
+        (
+            F::BookFoldPrinting,
+            values.book_fold_printing.map(u16::from),
+        ),
+        (F::EmbedFonts, values.embed_fonts.map(u16::from)),
+        (
+            F::EmbedSystemFonts,
+            values.embed_system_fonts.map(u16::from),
+        ),
+        (F::SaveSubsetFonts, values.save_subset_fonts.map(u16::from)),
+        (
+            F::DisplayBackgroundShape,
+            values.display_background_shape.map(u16::from),
+        ),
+        (
+            F::RemovePersonalInformation,
+            values.remove_personal_information.map(u16::from),
+        ),
+        (
+            F::RemoveDateAndTime,
+            values.remove_date_and_time.map(u16::from),
+        ),
+        (F::PrintFormsData, values.print_forms_data.map(u16::from)),
+        (
+            F::CharSpacingControl,
+            values.char_spacing_control.map(u16::from),
+        ),
     ] {
         if let Some(value) = value
-            && !field.write(&mut updated, value)
+            && (!field.available(dop.len(), pointers)
+                // Word resets kana compression on open. Preserve an
+                // existing operand but do not promise to enable it.
+                || field==F::CharSpacingControl && value==2 && field.read(dop)!=Some(2)
+                || field == F::BookFoldPrinting
+                    && value == 0
+                    && dop.get(548).is_some_and(|b| b & 0x80 != 0)
+                || !field.write(&mut updated, value))
         {
             return Err(Error::Refused(Refusal::MissingLayoutField(field)));
         }
@@ -323,7 +363,11 @@ impl Edit {
         values: crate::package::edit::DocumentSettings,
     ) -> Result<()> {
         let dop = self.editor.dop_bytes().map_err(Error::Invalid)?;
-        if let Some(updated) = document_values(dop, values)? {
+        if let Some(updated) = document_values(
+            dop,
+            self.editor.dop_pointers().map_err(Error::Invalid)?,
+            values,
+        )? {
             self.ensure_operation_capacity()?;
             self.editor
                 .set_section_layout(None, Some(&updated))
