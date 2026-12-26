@@ -121,7 +121,7 @@ pub(in crate::format::xls) fn visible_label(
         }
         (key, value)
     };
-    let Some(text) = value.as_text().filter(|s| !s.is_empty()) else {
+    let Some(text) = value.as_text() else {
         return Ok(None);
     };
     super::super::write::validate_cell_text(text)?;
@@ -148,6 +148,9 @@ pub(in crate::format::xls) fn visible_label(
             }
             return Ok(None);
         }
+        if text.is_empty() {
+            return Ok(None);
+        }
         if !visible.is_empty()
             && ws.hyperlinks().iter().any(|h| {
                 h.range().first_row() == at.row()
@@ -165,5 +168,5 @@ pub(in crate::format::xls) fn visible_label(
             .with_property_wire(key.as_str()));
         }
     }
-    Ok(Some(text.to_owned()))
+    Ok((!text.is_empty()).then(|| text.to_owned()))
 }

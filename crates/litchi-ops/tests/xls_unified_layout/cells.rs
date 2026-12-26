@@ -208,3 +208,38 @@ fn link_display_is_visible_and_round_trips() {
         assert_eq!(property(&changed, at, "display").as_deref(), Some("Next"));
     }
 }
+
+#[test]
+fn empty_visible_value_keeps_the_hyperlink_label() {
+    let file = open_owner(&fixture(), true)
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "D1")
+                .prop(Key::wire("value"), "")
+                .prop(Key::wire("link"), "https://example.org/")
+                .prop(Key::wire("display"), "Visit"),
+        )
+        .unwrap()
+        .file;
+    let text = property(&file, "/Data/D1", "display").unwrap();
+    assert_eq!(text, "");
+    let same = file
+        .set("/Data/D1", props! {Key::wire("Display")=>text})
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+    for p in [
+        props! {Key::wire("display")=>"",Key::wire("tooltip")=>"Jump"},
+        props! {Key::wire("tooltip")=>"Jump",Key::wire("display")=>""},
+    ] {
+        let edit = file.set("/Data/D1", p).unwrap();
+        assert_eq!(
+            property(&edit, "/Data/hyperlink[1]", "display").as_deref(),
+            Some("Visit")
+        );
+        assert_eq!(
+            property(&edit, "/Data/D1", "tooltip").as_deref(),
+            Some("Jump")
+        );
+    }
+}
