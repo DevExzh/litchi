@@ -2405,8 +2405,8 @@ impl Parser<'_> {
             },
 
             // Paragraph additional properties
-            ControlWord::KeepTogether => state.paragraph.keep_together = true,
-            ControlWord::KeepNext => state.paragraph.keep_next = true,
+            ControlWord::KeepTogether(value) => state.paragraph.keep_together = *value,
+            ControlWord::KeepNext(value) => state.paragraph.keep_next = *value,
             ControlWord::SideBySide(value) => state.paragraph.side_by_side = *value,
             ControlWord::PageBreakBefore(value) => state.paragraph.page_break_before = *value,
             ControlWord::WidowControl => state.paragraph.widow_control = true,

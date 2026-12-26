@@ -45,11 +45,24 @@ pub(super) fn controls(
     if scope.close.is_some() {
         out.append(b"{")?;
     }
-    let (layout, _) = edit::paragraph_format::layout_controls(
+    let (mut layout, _) = edit::paragraph_format::layout_controls(
         *before,
         ParagraphLayout::from_raw(before),
         ParagraphLayout::from_raw(after),
     )?;
+    // These controls can turn off an inherited value without resetting
+    // the paragraph's style, list marker or unmodeled formatting.
+    for change in &mut layout {
+        use super::Property;
+        if change.control.is_empty() {
+            change.control.extend_from_slice(match change.property {
+                Property::KeepTogether => br"\keep0",
+                Property::KeepWithNext => br"\keepn0",
+                Property::PageBreakBefore => br"\pagebb0",
+                _ => continue,
+            });
+        }
+    }
     let b = before.shading;
     let a = after.shading;
     let mut delta = edit::paragraph_format::default_paragraph(source);

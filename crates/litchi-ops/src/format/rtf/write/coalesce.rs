@@ -108,6 +108,7 @@ struct RunMeta {
 
 #[derive(Debug)]
 struct SourceIndex {
+    dependent: bool,
     paragraphs: Box<[ParagraphMeta]>,
     runs: Box<[RunMeta]>,
     /// Native note indices of the footnotes and of the endnotes, in order,
@@ -185,7 +186,9 @@ impl SourceIndex {
         runs.try_reserve_exact(run_count)
             .map_err(|source| TransactionError::Allocation { source })?;
         let mut body_offset = 0usize;
+        let mut dependent = false;
         for paragraph in file.0.package.body().paragraphs() {
+            dependent |= super::appearance::dependent(paragraph);
             let text_start = body_offset;
             let text_end = text_start.saturating_add(paragraph.len());
             let run_start = runs.len();
@@ -239,6 +242,7 @@ impl SourceIndex {
         }
         Ok(Self {
             paragraphs: paragraphs.into_boxed_slice(),
+            dependent,
             runs: runs.into_boxed_slice(),
             notes: [footnotes.into_boxed_slice(), endnotes.into_boxed_slice()],
         })
@@ -746,7 +750,11 @@ fn make_plan(
         Target::Paragraph(position) => {
             let meta = source.get()?.paragraph(position)?;
             let properties = paragraph_properties(props)?;
-            if !properties.appearance.is_empty() {
+            if !properties.appearance.is_empty()
+                || (properties.pagination.is_some()
+                    && properties.text.is_none()
+                    && source.get()?.dependent)
+            {
                 return appearance::plan(file, target, meta, &properties, tables);
             }
             let current_text = source_text(file, &meta.text);

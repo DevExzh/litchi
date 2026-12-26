@@ -12,6 +12,7 @@ use litchi_rtf::edit::ParagraphAppearance;
 pub(super) enum Change {
     Style(Option<u16>),
     Fill(Option<u16>),
+    Pagination,
 }
 
 pub(super) fn plan(
@@ -24,6 +25,12 @@ pub(super) fn plan(
     let patch = appearance::parse(file, fields, tables)?;
     let (change, changed) = if let Some(id) = patch.style {
         (Change::Style(id), meta.style != id)
+    } else if fields.pagination.is_some() {
+        (
+            Change::Pagination,
+            patch.layout.changes(meta.layout)
+                || patch.alignment.is_some_and(|a| a != meta.alignment),
+        )
     } else {
         let fill = patch.fill.flatten();
         let colors = file.0.package.colors();
@@ -39,8 +46,8 @@ pub(super) fn plan(
         family: Family::Appearance(change),
         changed,
         text: None,
-        alignment: None,
-        layout: None,
+        alignment: fields.alignment,
+        layout: fields.layout,
         format: RunFormatPatch::new(),
         stable_run_text: false,
         structural_text: false,
@@ -62,6 +69,10 @@ pub(super) fn publish(
         match item.plan.family {
             Family::Appearance(Change::Style(id)) => patch.style = Some(id),
             Family::Appearance(Change::Fill(fill)) => patch.fill = Some(fill),
+            Family::Appearance(Change::Pagination) => {
+                patch.layout = item.plan.layout.unwrap_or_default();
+                patch.alignment = item.plan.alignment;
+            },
             _ => {
                 return Err(crate::Error::new(
                     crate::Code::InternalError,

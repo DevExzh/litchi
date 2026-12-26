@@ -36,6 +36,13 @@ pub(super) fn can_coalesce(props: &Props<'_>) -> bool {
     })
 }
 
+/// The ordinary layout editor cannot rewrite a body with style or list
+/// references. Apply pagination in the paragraph's own formatting scope.
+pub(super) fn dependent(p: litchi_rtf::text::Paragraph<'_>) -> bool {
+    let format = p.format();
+    format.style().is_some() || format.list_override().is_some() || format.list_level().is_some()
+}
+
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid RTF paragraph property")
 }
@@ -47,7 +54,7 @@ pub(super) fn key<'a>(fields: &ParagraphProperties<'a>) -> &'a str {
         .iter()
         .find(|(index, _, _)| *index == 10)
         .or_else(|| fields.appearance.first())
-        .map_or("style", |&(_, name, _)| name)
+        .map_or(fields.pagination.unwrap_or("style"), |&(_, name, _)| name)
 }
 
 #[cold]

@@ -681,7 +681,15 @@ fn set_properties(
     if lists::requested(&properties) {
         return lists::set(file, positions, &properties, limits);
     }
-    if !properties.appearance.is_empty() {
+    if !properties.appearance.is_empty()
+        || properties.pagination.is_some()
+            && file
+                .0
+                .package
+                .body()
+                .paragraphs()
+                .any(appearance::dependent)
+    {
         return appearance::set(file, positions, &properties, limits);
     }
     let ParagraphProperties {

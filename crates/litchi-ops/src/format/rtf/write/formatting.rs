@@ -387,6 +387,7 @@ pub(super) struct ParagraphProperties<'a> {
     pub(super) text: Option<&'a str>,
     pub(super) alignment: Option<Alignment>,
     pub(super) layout: Option<ParagraphLayoutPatch>,
+    pub(super) pagination: Option<&'a str>,
     pub(super) appearance: Vec<(usize, &'a str, &'a PropValue<'a>)>,
 }
 
@@ -401,6 +402,7 @@ pub(super) fn paragraph_fields<'a>(
     // Resolve each spelling once. Keep last-assignment semantics for
     // existing layout keys and preserve the order of color allocations.
     let mut values = [None; 19];
+    let mut pagination = None;
     let mut appearance = Vec::new();
     if initial.is_some() {
         super::scripts::validate(props, 0)?;
@@ -422,6 +424,15 @@ pub(super) fn paragraph_fields<'a>(
                     .with_property_wire("text")
                     .with_format(FileFormat::Rtf));
                 }
+            }
+            if matches!(index, 7..=9 | 14) {
+                if duplicate {
+                    return Err(super::appearance::unsupported(
+                        key.as_str(),
+                        "the RTF pagination property was assigned twice",
+                    ));
+                }
+                pagination.get_or_insert(key.as_str());
             }
             seen |= bit;
             if spec.access.set {
@@ -488,6 +499,7 @@ pub(super) fn paragraph_fields<'a>(
             text,
             alignment: None,
             layout: None,
+            pagination,
             appearance,
         });
     }
@@ -589,6 +601,7 @@ pub(super) fn paragraph_fields<'a>(
         text,
         alignment,
         layout: has_layout.then_some(layout),
+        pagination,
         appearance,
     })
 }
