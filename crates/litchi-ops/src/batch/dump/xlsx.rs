@@ -50,6 +50,7 @@ impl Band {
 #[derive(Default)]
 pub(super) struct Sheets {
     freeze: Option<litchi_sheet::Cell>,
+    protect: Vec<usize>,
     items: Vec<(usize, &'static str, BatchItem<'static>)>,
     columns: Vec<Band>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
@@ -195,6 +196,9 @@ impl Sheets {
         // topLeftCell follows scrolling. Only the splits count frozen
         // rows and columns, even when the origin is absent or far away.
         self.freeze = None;
+        if view.xlsx_verifier() {
+            self.skipped.insert((index, "protection password verifier"));
+        }
         if let Some(pane) = view.xlsx_pane() {
             let x = pane.horizontal.unwrap_or_default().get();
             let y = pane.vertical.unwrap_or_default().get();
@@ -311,9 +315,7 @@ impl Sheets {
                         settings.push(k, at.a1());
                     }
                 },
-                "protect" => {
-                    self.skipped.insert((index, "protection"));
-                },
+                "protect" => self.protect.push(index),
                 "printArea"
                     if !v.as_text().is_some_and(|s| {
                         s.split(',').all(|r| litchi_sheet::Rect::from_a1(r).is_ok())
@@ -362,7 +364,11 @@ impl Sheets {
                 self.skipped.insert((0, "content at the batch item limit"));
             }
         }
-        if !self.items.is_empty() || !self.columns.is_empty() || sheets > 1 {
+        if !self.items.is_empty()
+            || !self.columns.is_empty()
+            || !self.protect.is_empty()
+            || sheets > 1
+        {
             order = sheets > 1
                 && out.items.iter().any(|i| {
                     i.props
@@ -427,6 +433,16 @@ impl Sheets {
                     names.push(item);
                 } else {
                     out.items.push(item);
+                }
+            }
+            // Worksheet protection must follow every edit of its grid, but
+            // precede the final workbook lock.
+            for index in self.protect {
+                let props = Props::new().with(Key::wire("protect"), true);
+                if budget.admit(index, Some(&props), 0).is_some() {
+                    out.set(&format!("/sheet[{index}]"), props);
+                } else {
+                    self.skipped.insert((index, "protection"));
                 }
             }
         }

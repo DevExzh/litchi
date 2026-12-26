@@ -316,7 +316,7 @@ pub(crate) struct SheetSettings {
     fit_enabled: bool,
     pub(crate) pane: Option<litchi_sheet::view::Pane>,
     pub(crate) breaks: xlsx::page_breaks::PageBreaks,
-    protection: xlsx::sheet_protection::ProtectionDetails,
+    pub(crate) protection: xlsx::sheet_protection::ProtectionDetails,
 }
 
 fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value<'static>> {

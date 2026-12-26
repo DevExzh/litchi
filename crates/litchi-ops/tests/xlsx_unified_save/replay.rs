@@ -284,3 +284,17 @@ fn protected_dimensions_name_the_callers_key() {
         assert_eq!(err.property_wire(), Some(key));
     }
 }
+#[test]
+fn protection_follows_content_and_warns_for_verifiers() {
+    for password in ["", r#" password="1234""#] {
+        let file = source(&format!(
+            r#"<cols><col min="1" max="2" width="20"/></cols><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData><sheetProtection sheet="1"{password}/>"#
+        ));
+        let xml = replay(&file);
+        assert!(xml.contains("<sheetProtection") && xml.contains("width=\"20\""));
+        assert_eq!(
+            file.dump().unwrap().warnings().len(),
+            usize::from(!password.is_empty())
+        );
+    }
+}

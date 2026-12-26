@@ -478,6 +478,11 @@ impl<'a> Format<'a> {
     }
 
     #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_verifier(&self) -> bool {
+        matches!(&self.source,Source::Xlsx(crate::format::xlsx::Props::Sheet{settings,..}) if settings.protection.password_hash.is_some() || settings.protection.hash.is_some())
+    }
+
+    #[cfg(feature = "xlsx")]
     pub(crate) fn xlsx_pane(&self) -> Option<litchi_sheet::view::Pane> {
         match &self.source {
             Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => settings.pane,
