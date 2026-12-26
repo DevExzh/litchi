@@ -548,7 +548,7 @@ impl NumberingWriter {
     pub fn build_sttb_list_names(&self) -> Result<Option<Vec<u8>>, WriteError> {
         self.list_names
             .as_ref()
-            .map(ListNamesTable::to_bytes)
+            .map(|table| ListNamesTable::try_new(self.in_order(table.entries()))?.to_bytes())
             .transpose()
             .map_err(|error| WriteError::InvalidData(error.to_string()))
     }
@@ -556,9 +556,27 @@ impl NumberingWriter {
     pub fn build_sttb_rgtplc(&self) -> Result<Option<Vec<u8>>, WriteError> {
         self.list_templates
             .as_ref()
-            .map(ListTemplateTable::to_bytes)
+            .map(|table| ListTemplateTable::try_new(self.in_order(table.entries()))?.to_bytes())
             .transpose()
             .map_err(|error| WriteError::InvalidData(error.to_string()))
+    }
+
+    /// The indices of the lists by ascending identifier. Word searches the
+    /// list table by it, and repairs a document with another order.
+    fn order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.list_structures.len()).collect();
+        order.sort_by_key(|index| self.list_structures[*index].list_id as i32);
+        order
+    }
+
+    /// The entries of a table parallel to the lists, in the order of the list
+    /// table.
+    fn in_order<T: Clone>(&self, entries: &[T]) -> Vec<T> {
+        if entries.len() != self.list_structures.len() {
+            return entries.to_vec();
+        }
+        let order = self.order().into_iter();
+        order.map(|index| entries[index].clone()).collect()
     }
 
     /// Get number of list structures
@@ -597,7 +615,9 @@ impl NumberingWriter {
             .unwrap();
 
         // Each LSTF (fixed 28 bytes)
-        for (index, list) in self.list_structures.iter().enumerate() {
+        let order = self.order();
+        for &index in &order {
+            let list = &self.list_structures[index];
             header_buf.extend_from_slice(
                 &list.to_bytes_with_metadata(
                     self.list_metadata
@@ -609,9 +629,12 @@ impl NumberingWriter {
         }
 
         // LVL data for all lists
-        let mut formatted = self.level_formatting.iter().peekable();
-        for (index, list) in self.list_structures.iter().enumerate() {
-            if let Some((_, levels)) = formatted.next_if(|(list, _)| *list == index) {
+        for index in order {
+            let list = &self.list_structures[index];
+            // The formatted levels are in the order in which lists were added.
+            let formatted = &self.level_formatting;
+            if let Ok(at) = formatted.binary_search_by_key(&index, |(list, _)| *list) {
+                let levels = &formatted[at].1;
                 for number in 0..if list.levels.len() <= 1 { 1 } else { 9 } {
                     lvl_buf.extend(encode_level(list, levels, number, properties)?);
                 }
@@ -1105,5 +1128,22 @@ mod tests {
 
         let (header, _) = writer.build_plflst().unwrap();
         assert_eq!(header.len(), 2 + 2 * 28); // count + 2 LSTFs
+    }
+
+    /// Word looks lists up by a binary search over the signed identifiers.
+    #[test]
+    fn the_list_table_is_sorted_by_identifier() {
+        let mut writer = NumberingWriter::new();
+        for (id, start) in [(7, 1), (0x2000_0016, 2), (0xFFFF_FF89, 3), (9, 4)] {
+            let mut list = ListStructure::new(id);
+            list.add_level(ListLevel::new(start, NumberFormat::Decimal));
+            writer.add_list(list);
+        }
+        let (header, levels) = writer.build_plflst().unwrap();
+        let ids = header[2..].chunks(28).map(|lstf| lstf[..4].to_vec());
+        let expected = [0xFFFF_FF89u32, 7, 9, 0x2000_0016];
+        assert!(ids.eq(expected.map(|id| id.to_le_bytes().to_vec())));
+        let starts = levels.chunks(levels.len() / 4).map(|level| level[0]);
+        assert!(starts.eq([3, 1, 4, 2]));
     }
 }
