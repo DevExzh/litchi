@@ -416,7 +416,7 @@ struct Out {
     #[cfg(feature = "odt")]
     omitted_odt: u8,
     #[cfg(feature = "odt")]
-    list_counts: std::collections::HashMap<u32, u32>,
+    list_counts: Vec<u32>,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(feature = "xlsb")]

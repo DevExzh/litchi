@@ -281,7 +281,7 @@ impl<'a> Node<'a> {
     #[doc(hidden)]
     pub fn replay_start(
         self,
-        next: &mut std::collections::HashMap<u32, u32>,
+        next: &mut Vec<u32>,
         id: u32,
         depth: u8,
         start: Option<u32>,
@@ -302,9 +302,17 @@ impl<'a> Node<'a> {
         if depth != 0 {
             return if linked { Err(unknown()) } else { Ok(None) };
         }
-        // A group's first item without an override needs no storage.
+        // Reuse the document's sorted list index. Native group numbers
+        // need not be dense, and an untrusted id must not size an allocation.
+        let ids = &self.body.tree.list_ids;
+        let name = self.group_name(w).ok_or_else(unknown)?;
+        let slot = ids.len() - super::named(ids, &name).len();
+        if next.is_empty() {
+            next.resize(ids.len(), 0);
+        }
+        let counter = next.get_mut(slot).ok_or_else(unknown)?;
         let current = start
-            .or_else(|| next.get(&w.group).copied())
+            .or((*counter != 0).then_some(*counter))
             .unwrap_or_else(|| {
                 self.body
                     .list_parts()
@@ -314,7 +322,7 @@ impl<'a> Node<'a> {
                     .unwrap_or(1)
                     .saturating_add(1)
             });
-        next.insert(w.group, current.saturating_add(1));
+        *counter = current.saturating_add(1);
         if !linked || start.is_some() {
             return Ok(None);
         }

@@ -1,6 +1,5 @@
 //! Resolve label fonts once per edited part, including symbol-font character sets.
-use super::{Body, BodyEdits, Ns, Prefixes, Result, Splice, invalid, layout, push_attribute, xml};
-use quick_xml::{Reader, events::Event};
+use super::{Body, BodyEdits, Ns, Prefixes, Result, Splice, layout, push_attribute, xml};
 
 // Two newly created containers can share the insertion point immediately
 // before the body. Font declarations always precede the styles that use them.
@@ -40,55 +39,14 @@ fn declarations(
     flat: bool,
     edits: &mut Vec<Splice>,
 ) -> Result<()> {
-    let mut reader = Reader::from_str(source);
-    let offsets = crate::core::private::XmlOffsets::new(source);
     let mut present = super::HashSet::new();
-    let mut depth = 0usize;
-    let mut header = None;
-    let at = loop {
-        let at = offsets.position(reader.buffer_position())?;
-        let event = reader
-            .read_event()
-            .map_err(|_| invalid("invalid ODT font declarations"))?;
-        match &event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let empty = matches!(event, Event::Empty(_));
-                let end = offsets.position(reader.buffer_position())?;
-                match (depth, p.resolve(tag.name().as_ref())) {
-                    (1, Some((Ns::Office, b"font-face-decls"))) => {
-                        header = Some(&source[at..end]);
-                        if empty {
-                            break at;
-                        }
-                    },
-                    (
-                        1,
-                        Some((
-                            Ns::Office,
-                            b"styles" | b"automatic-styles" | b"master-styles" | b"body",
-                        )),
-                    ) => break at,
-                    (2, Some((Ns::Style, b"font-face"))) if header.is_some() => {
-                        if let Some(name) = xml::attribute(&source[at..end], p, Ns::Style, "name") {
-                            present.insert(name.into_owned());
-                        }
-                    },
-                    _ => {},
-                }
-                if !empty {
-                    depth += 1;
-                }
-            },
-            Event::End(_) => {
-                if depth == 2 && header.is_some() {
-                    break at;
-                }
-                depth = depth.saturating_sub(1);
-            },
-            Event::Eof => return Err(invalid("missing ODT styles or body")),
-            _ => {},
-        }
-    };
+    let (at, header) = xml::style_container(
+        source,
+        p,
+        "font-face-decls",
+        xml::AFTER_FONTS,
+        Some(&mut present),
+    )?;
     if flat && header.is_none() {
         return Ok(());
     }

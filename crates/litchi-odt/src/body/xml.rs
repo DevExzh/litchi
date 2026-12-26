@@ -8,6 +8,70 @@ use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
 
+pub(crate) static AFTER_FONTS: &[&[u8]] =
+    &[b"styles", b"automatic-styles", b"master-styles", b"body"];
+
+/// Locate a style container or its insertion point before the body.
+/// If font names are requested, scan through its closing tag as well.
+#[cold]
+pub(crate) fn style_container<'a>(
+    xml: &'a str,
+    prefixes: &Prefixes,
+    name: &str,
+    before: &[&[u8]],
+    mut faces: Option<&mut std::collections::HashSet<String>>,
+) -> Result<(usize, Option<&'a str>)> {
+    use quick_xml::events::Event;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut depth = 0usize;
+    let mut header = None;
+    loop {
+        let at = offsets.position(reader.buffer_position())?;
+        let event = reader
+            .read_event()
+            .map_err(|_| Error::InvalidFormat("invalid flat ODT style container".into()))?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let empty = matches!(event, Event::Empty(_));
+                match (depth, prefixes.resolve(tag.name().as_ref())) {
+                    (1, Some((Ns::Office, local))) if local == name.as_bytes() => {
+                        let end = offsets.position(reader.buffer_position())?;
+                        header = Some(&xml[at..end]);
+                        if empty || faces.is_none() {
+                            return Ok((at, header));
+                        }
+                    },
+                    (1, Some((Ns::Office, local))) if before.contains(&local) => {
+                        return Ok((at, None));
+                    },
+                    (2, Some((Ns::Style, b"font-face"))) if header.is_some() => {
+                        let end = offsets.position(reader.buffer_position())?;
+                        if let Some(names) = faces.as_mut()
+                            && let Some(name) =
+                                attribute(&xml[at..end], prefixes, Ns::Style, "name")
+                        {
+                            names.insert(name.into_owned());
+                        }
+                    },
+                    _ => {},
+                }
+                if !empty {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                if depth == 2 && header.is_some() {
+                    return Ok((at, header));
+                }
+                depth = depth.saturating_sub(1);
+            },
+            Event::Eof => return Err(Error::InvalidFormat("flat ODT has no office body".into())),
+            _ => {},
+        }
+    }
+}
+
 /// The OpenDocument namespaces the body index distinguishes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ns {

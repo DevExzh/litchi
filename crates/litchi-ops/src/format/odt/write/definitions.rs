@@ -170,7 +170,6 @@ impl super::Node<'_> {
                     continue 'style;
                 }
                 let mut seeds = Props::with_capacity(6);
-                let mut check = false;
                 use crate::PropValue;
                 use crate::node::Value;
                 for (j, index) in [2, 3, 1, 6, 7, 4, 5, 8, 9, 10, 11, 12]
@@ -194,11 +193,6 @@ impl super::Node<'_> {
                             {
                                 continue;
                             }
-                            check |= match index {
-                                1 => !(0..=32767).contains(&n),
-                                6 => !(-31680..=31680).contains(&n),
-                                _ => !(0..=31680).contains(&n),
-                            };
                             PropValue::Int(n)
                         },
                         Value::Token(t) => {
@@ -215,19 +209,6 @@ impl super::Node<'_> {
                                 v => v.to_string(),
                             };
                             left = left.saturating_sub(text.len());
-                            check |= match index {
-                                2 => levels::format(&text, "format").is_err(),
-                                3 => {
-                                    level.kind() != litchi_odt::body::parts::ListLevelKind::Number
-                                        || i != 0
-                                        || text.split_once("%1").is_none_or(|(pre, post)| {
-                                            pre.contains('%')
-                                                || post.contains('%')
-                                                || post.starts_with(|c: char| c.is_ascii_digit())
-                                        })
-                                },
-                                _ => true,
-                            };
                             PropValue::from(text)
                         },
                     };
@@ -237,8 +218,7 @@ impl super::Node<'_> {
                     skipped = true;
                     break 'style;
                 }
-                if check && levels::parse(self.odt, None, level.level(), &seeds, Some("1")).is_err()
-                {
+                if levels::parse(self.odt, None, level.level(), &seeds, Some("1")).is_err() {
                     skipped = true;
                     continue 'style;
                 }
