@@ -68,6 +68,7 @@
 | PivotTable views | ✅ | ✅ | ✅ |
 | Pivot charts | 🟡 | ✅ | 🟡 |
 | BIFF charts and chart sheets | 🟡 | ✅ | 🟡 |
+| Axes, lines and legends of existing charts | 🟡 | ✅ | 🟡 |
 | OfficeArt drawings and shape groups | 🟡 | ✅ | 🟡 |
 | OLE objects and form controls | 🟡 | ✅ | 🟡 |
 | Embedded packages and external payloads | 🟡 | ✅ | 🟡 |
