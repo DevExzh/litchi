@@ -8,7 +8,9 @@
 //! edit for consecutive new slides. Batches coalesce the same way
 //! ([`super::coalesce`]).
 
+mod cell;
 mod find;
+use cell::direct_cell;
 pub(crate) use find::find;
 
 use std::collections::BTreeMap;
@@ -1469,71 +1471,6 @@ fn table_cell_value(key: &str, value: &PropValue<'_>) -> Result<TableCellValue> 
         CellScalar::Boolean(flag) => TableCellValue::Boolean(flag),
         CellScalar::Empty => TableCellValue::Empty,
     })
-}
-
-/// A one-value set of a slide-table cell named by the direct path
-/// `/slide[N]/table[M]/tr[R]/tc[C]` (exactly those step names, each with one
-/// positional index), committed without reading the table: the slide's part
-/// locates the table's drawable through its stand-in, and the leaf writer
-/// checks the cell against the table. `None` sends any other target, and any
-/// failure, to the general route, which reports it (the leaf refuses a cell
-/// outside the table, `InvalidSpan`, so the general route reports the
-/// missing path).
-fn direct_cell(
-    file: &Iwork,
-    package: &Package,
-    target: &TargetArg<'_>,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Option<Commit> {
-    let mut entries = props.iter();
-    let (Some((key, value)), None) = (entries.next(), entries.next()) else {
-        return None;
-    };
-    let key = key.as_str();
-    if key != "text" && key != "value" {
-        return None;
-    }
-    let path = target.path()?.path();
-    let [slide, table, row, column] = path.steps() else {
-        return None;
-    };
-    if !path.is_absolute()
-        || slide.name() != "slide"
-        || table.name() != "table"
-        || row.name() != "tr"
-        || column.name() != "tc"
-    {
-        return None;
-    }
-    let [slide, table, row, column] =
-        [slide, table, row, column].map(|step| step.index().map(Position::get));
-    let (slide, table, row, column) = (slide?, table?, row?, column?);
-    bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets()).ok()?;
-    bound(LimitKind::Operations, 1, limits.max_operations()).ok()?;
-    file.checked_tree().ok()?;
-    let slide_at = file.kids(super::super::At::ROOT).get(slide)?;
-    let ordinal = crate::path::navigate::ElementKind::ordinal(super::Kind::Table);
-    let table_at = file
-        .kids(slide_at)
-        .iter()
-        .filter(|&child| file.kind_at(child) == ordinal)
-        .nth(table)?;
-    let mut pending = Pending::default();
-    let [slide, _, _, drawable] = file.stand_in(table_at).leaf().map(|value| value as usize);
-    let cell = table_cell_value(key, value).ok()?;
-    pending.cells.insert(
-        (
-            slide,
-            drawable,
-            u32::try_from(row).ok()?,
-            u32::try_from(column).ok()?,
-        ),
-        (cell, 0),
-    );
-    publish(file, package, pending, 1, limits)
-        .ok()
-        .map(|(commit, _)| commit)
 }
 
 /// The comment-only direct-path setter. Focused comment errors remain
