@@ -25,8 +25,9 @@ use crate::path::navigate::{Available, ElementKind, KindSet, Lookup, Navigate, R
 use crate::query::inspect::{HeaderBinding, HeaderKey, Inspect};
 
 /// The XLSB adapter: path resolution and query inspection over one handle.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) struct Nav<'f> {
+    labels: litchi_sheet::pivot::read::LabelBudget,
     file: &'f Xlsb,
     /// Direct mutation paths only need the checked coordinate and worksheet
     /// position.  Keep the normal navigation path read-capable while letting
@@ -39,6 +40,7 @@ impl<'f> Nav<'f> {
     pub(crate) const fn new(file: &'f Xlsb) -> Self {
         Self {
             file,
+            labels: litchi_sheet::pivot::read::LabelBudget::new(),
             cell_target: false,
         }
     }
@@ -46,11 +48,12 @@ impl<'f> Nav<'f> {
     pub(crate) const fn for_cell_target(file: &'f Xlsb) -> Self {
         Self {
             file,
+            labels: litchi_sheet::pivot::read::LabelBudget::new(),
             cell_target: true,
         }
     }
 
-    pub(super) fn file(self) -> &'f Xlsb {
+    pub(super) fn file(&self) -> &'f Xlsb {
         self.file
     }
 
@@ -60,7 +63,7 @@ impl<'f> Nav<'f> {
 
     /// Resolve a complete-catalog sheet selector. Unlike the legacy
     /// worksheet ordinal, this includes chart, dialog, macro and unbound tabs.
-    fn sheet(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+    fn sheet(&self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
         let file = self.file;
         let handle = match select {
             Select::Name { name, .. } => SheetHandle::named(file, name)?,
@@ -81,7 +84,7 @@ impl<'f> Nav<'f> {
         })
     }
 
-    fn named_range(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+    fn named_range(&self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
         let names = defined_names(self.file)?;
         let index = match select {
             Select::Ordinal(position) => Some(position.get()),
@@ -104,7 +107,7 @@ impl<'f> Nav<'f> {
     }
 
     /// Resolve a workbook-scope table in workbook tab order.
-    fn workbook_table(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+    fn workbook_table(&self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
         let file = self.file;
         let mut sheets = Vec::new();
         for position in 0..tab_count(file)? {
@@ -142,7 +145,7 @@ impl<'f> Nav<'f> {
     }
 
     fn in_sheet(
-        self,
+        &self,
         sheet: &Sheet,
         kind: Kind,
         select: Select<'_>,
@@ -150,7 +153,7 @@ impl<'f> Nav<'f> {
         let file = self.file;
         let position = sheet.position;
         if super::features::is_feature(kind) {
-            return super::features::lookup(file, sheet, kind, select);
+            return super::features::lookup(file, sheet, kind, select, &self.labels);
         }
         if kind == Kind::Chart {
             return super::chart::lookup(file, sheet, select);
@@ -453,7 +456,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Children<'f>> {
-        finish(self.file, || Children::walk(parent, kinds))
+        finish(self.file, || Children::walk(parent, kinds, &self.labels))
     }
 
     fn available(
@@ -480,6 +483,11 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 },
                 (Item::Chart(chart), Kind::Axis) => {
                     out.kind("axis", chart.summary()?.axes.len());
+                },
+                (Item::Sheet(sheet), Kind::PivotTable) => {
+                    let count =
+                        super::features::pivots(self.file, &sheet.handle, &self.labels)?.len();
+                    out.kind("pivottable", count);
                 },
                 (Item::Sheet(sheet), kind) if super::features::is_feature(kind) => {
                     out.kind(
@@ -518,7 +526,9 @@ impl<'f> Inspect<'f> for Nav<'f> {
     }
 
     fn early_children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Children<'f>> {
-        finish(self.file, || Children::walk_early(parent, kinds))
+        finish(self.file, || {
+            Children::walk_early(parent, kinds, &self.labels)
+        })
     }
 
     fn text<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
@@ -586,11 +596,11 @@ impl<'f> Inspect<'f> for Nav<'f> {
     }
 
     fn bind_header(&self, scope: &Node<'f>, keys: &[HeaderKey<'_>]) -> Result<HeaderBinding> {
-        finish(self.file, || header::bind(*self, scope, keys))
+        finish(self.file, || header::bind(self, scope, keys))
     }
 
     fn names_column(&self, scope: &Node<'f>, key: &str) -> Result<bool> {
-        finish(self.file, || header::names_column(*self, scope, key))
+        finish(self.file, || header::names_column(self, scope, key))
     }
 
     fn row_cell<'n>(

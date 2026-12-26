@@ -17,6 +17,7 @@ use crate::error::{Code, Error, Result};
 use crate::format::workbook::detected::{self, Area, Walk};
 use crate::node::ViewOptions;
 use crate::path::navigate::KindSet;
+use litchi_sheet::pivot::read::LabelBudget;
 
 /// How many coordinates a sparse cursor retains per refill.
 const BATCH: usize = 64;
@@ -62,6 +63,7 @@ enum State<'f> {
         rect: Rect,
         next: Option<Address>,
     },
+    Pivots(usize, super::features::Pivots<'f>),
     /// A worksheet's features.
     Features {
         sheet: usize,
@@ -227,7 +229,11 @@ impl<'f> Children<'f> {
     /// are wanted lists its cells through the leaf's cell cursor; everything
     /// else as [`Self::walk`]. A worksheet the cursor refuses before its
     /// first cell is read as [`Self::walk`] reads it.
-    pub(super) fn walk_early(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+    pub(super) fn walk_early(
+        node: &Node<'f>,
+        kinds: KindSet<Kind>,
+        labels: &LabelBudget,
+    ) -> Result<Self> {
         if let Item::Sheet(sheet) = node.item()
             && let SheetHandle::Source { sheet: leaf, .. } = &sheet.handle
             && sheet.handle.is_grid()
@@ -249,11 +255,15 @@ impl<'f> Children<'f> {
                 })),
             ));
         }
-        Self::walk(node, kinds)
+        Self::walk(node, kinds, labels)
     }
 
     /// Construct query-walk children for the requested kinds.
-    pub(super) fn walk(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+    pub(super) fn walk(
+        node: &Node<'f>,
+        kinds: KindSet<Kind>,
+        labels: &LabelBudget,
+    ) -> Result<Self> {
         let file = node.file();
         let cells = kinds.contains(Kind::Cell);
         let state = match node.item() {
@@ -273,12 +283,22 @@ impl<'f> Children<'f> {
                         || kinds.contains(Kind::Row)
                         || kinds.contains(Kind::Table)) =>
             {
-                // A walk scoped to worksheet features lists them.
+                // Query reachability includes the ancestors of the requested kind.
+                let wanted = super::features::KINDS
+                    .into_iter()
+                    .filter(|k| kinds.contains(*k));
+                if kinds.contains(Kind::PivotTable) && wanted.clone().nth(1).is_none() {
+                    let reports = super::features::pivots(file, &sheet.handle, labels)?;
+                    return Ok(Self::new(file, State::Pivots(sheet.position, reports)));
+                }
                 let mut items = Vec::new();
-                for kind in super::features::KINDS {
-                    if kinds.contains(kind) {
-                        items.extend(super::features::list(file, sheet, kind)?);
-                    }
+                for kind in wanted {
+                    items.extend(super::features::list_with(
+                        file,
+                        &sheet.handle,
+                        kind,
+                        labels,
+                    )?);
                 }
                 State::Features {
                     sheet: sheet.position,
@@ -390,6 +410,12 @@ impl<'f> Children<'f> {
                     }));
                 },
                 State::Done => return Ok(None),
+                State::Pivots(sheet, reports) => {
+                    return Ok(reports
+                        .next()
+                        .transpose()?
+                        .map(|f| Node::new_feature(file, *sheet, f)));
+                },
                 State::Features { sheet, items } => {
                     return Ok(items
                         .next()

@@ -1,28 +1,11 @@
-//! The children of XLSX nodes, read lazily.
+//! Lazy children of XLSX nodes. A node view lists populated or formatted
+//! rows, then populated cells. Rows selected by path or query list every
+//! stored cell. Ranges include empty cells only in a dense view.
 //!
-//! One iterator serves two readers:
-//!
-//! - **The node view** lists OfficeCLI's shape: a workbook's sheets, a
-//!   worksheet's rows, a row's cells, a column's cells, a range's cells. Like
-//!   OfficeCLI's bulk listing (`GetSheetChildNodes`), a sheet lists the rows
-//!   that hold content or carry row formatting, and such a row lists the
-//!   records that hold content; a row resolved by path or matched by a query
-//!   lists all its records, as OfficeCLI's row path does. A range lists its
-//!   stored records only, unless the view asks for dense stubs.
-//! - **The query walker** asks for the kinds it needs under the path tree of
-//!   the spec table: a workbook's sheets and defined names; a worksheet's
-//!   columns, then its rows and cells in row-major order, then its tables;
-//!   the cells of a row, column or range used as a query scope.
-//!
-//! Cells are listed from the worksheet's pinned grid: a worksheet's cells by
-//! walking its records in order, the cells of a row, column or range through
-//! a cursor that copies at most [`BATCH`] coordinates, each with its
-//! record's position, at a time out of one borrowed range scan. So the
-//! iterator owns no borrow, a cell costs one reference-count increment, its
-//! node reads its record again in O(1), and a walk that stops
-//! early has scanned at most one batch past its last match. Row numbers are
-//! collected once per worksheet walk that lists rows, because the leaf's row
-//! traversal cannot resume mid-way.
+//! Query walks follow the requested kinds in worksheet order. A pivot walk
+//! opens one view at a time. A cell cursor reads up to [`BATCH`] coordinates
+//! per borrowed range scan and stores record positions for O(1) lookup.
+//! Row numbers are collected once because the row traversal cannot resume.
 
 use litchi_xlsx::workbook::worksheet::TablePart;
 use litchi_xlsx::{self as xlsx, Address, Rect};
@@ -36,6 +19,7 @@ use crate::error::{Code, Error, Result};
 use crate::format::workbook::detected::{self, Area, Walk};
 use crate::node::ViewOptions;
 use crate::path::navigate::KindSet;
+use litchi_sheet::pivot::read::LabelBudget;
 
 /// How many coordinates one cursor refill copies.
 const BATCH: usize = 64;
@@ -69,6 +53,7 @@ enum State<'f> {
         rect: Rect,
         next: Option<Address>,
     },
+    Pivots(usize, super::features::Pivots<'f>),
     /// A worksheet's features.
     Features {
         sheet: usize,
@@ -236,7 +221,11 @@ impl<'f> Children<'f> {
     /// # Errors
     ///
     /// As [`Self::walk`].
-    pub(super) fn walk_early(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+    pub(super) fn walk_early(
+        node: &Node<'f>,
+        kinds: KindSet<Kind>,
+        labels: &LabelBudget,
+    ) -> Result<Self> {
         let file = node.file();
         if let Item::Sheet(sheet) = node.item()
             && let SheetHandle::Source { sheet: leaf } = &sheet.handle
@@ -268,7 +257,7 @@ impl<'f> Children<'f> {
                 })),
             ));
         }
-        Self::walk(node, kinds)
+        Self::walk(node, kinds, labels)
     }
 
     /// The node view's children of `node`: OfficeCLI's listing.
@@ -343,7 +332,11 @@ impl<'f> Children<'f> {
     /// # Errors
     ///
     /// The leaf's error when the node's worksheet cannot be read.
-    pub(super) fn walk(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+    pub(super) fn walk(
+        node: &Node<'f>,
+        kinds: KindSet<Kind>,
+        labels: &LabelBudget,
+    ) -> Result<Self> {
         let file = node.file();
         let cells = kinds.contains(Kind::Cell);
         let state = match node.item() {
@@ -364,12 +357,22 @@ impl<'f> Children<'f> {
                         || kinds.contains(Kind::Table)
                         || kinds.contains(Kind::Chart)) =>
             {
-                // A walk scoped to worksheet features lists them.
+                // Query reachability includes the ancestors of the requested kind.
+                let wanted = super::features::KINDS
+                    .into_iter()
+                    .filter(|k| kinds.contains(*k));
+                if kinds.contains(Kind::PivotTable) && wanted.clone().nth(1).is_none() {
+                    let reports = super::features::pivots(&sheet.handle, labels)?;
+                    return Ok(Self::new(file, State::Pivots(sheet.position, reports)));
+                }
                 let mut items = Vec::new();
-                for kind in super::features::KINDS {
-                    if kinds.contains(kind) {
-                        items.extend(super::features::list(file, sheet, kind)?);
-                    }
+                for kind in wanted {
+                    items.extend(super::features::list_with(
+                        file,
+                        &sheet.handle,
+                        kind,
+                        labels,
+                    )?);
                 }
                 State::Features {
                     sheet: sheet.position,
@@ -501,6 +504,12 @@ impl<'f> Children<'f> {
                     }));
                 },
                 State::Done => return Ok(None),
+                State::Pivots(sheet, reports) => {
+                    return Ok(reports
+                        .next()
+                        .transpose()?
+                        .map(|f| Node::new_feature(file, *sheet, f)));
+                },
                 State::Features { sheet, items } => {
                     return Ok(items
                         .next()

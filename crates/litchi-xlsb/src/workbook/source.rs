@@ -65,6 +65,7 @@ const CACHED_VALUE_CACHE_LIMITS: WorksheetCacheLimits = WorksheetCacheLimits {
 
 #[derive(Debug)]
 struct SheetMetadata {
+    has_pivots: bool,
     name: String,
     workbook_position: usize,
     partname: Option<PackURI>,
@@ -609,6 +610,7 @@ impl SourceBackedWorkbook {
                     name: name.clone(),
                     workbook_position,
                     partname: None,
+                    has_pivots: false,
                     kind: Kind::Unbound,
                     state,
                     tolerance: OnceCell::new(),
@@ -639,6 +641,7 @@ impl SourceBackedWorkbook {
                 ));
             }
             let sheet_part = package.part(&partname)?;
+            let mut has_pivots = false;
             let sheet_kind = if matches!(
                 relationship.reltype(),
                 relationship_type::WORKSHEET | relationship_type::STRICT_WORKSHEET
@@ -673,6 +676,7 @@ impl SourceBackedWorkbook {
                         relationship.reltype(),
                         relationship_type::PIVOT_TABLE | relationship_type::STRICT_PIVOT_TABLE
                     ) {
+                        has_pivots = true;
                         incomplete_formula_context = true;
                     }
                 }
@@ -708,6 +712,7 @@ impl SourceBackedWorkbook {
                 workbook_position,
                 partname: Some(partname),
                 kind: sheet_kind,
+                has_pivots,
                 state,
                 tolerance: OnceCell::new(),
                 cached_value_tolerance: OnceCell::new(),
