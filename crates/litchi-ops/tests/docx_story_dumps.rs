@@ -167,3 +167,21 @@ fn note_and_comment_ranges_survive_in_paragraphs_and_table_cells() {
         assert_eq!(source.text().unwrap(), copy.text().unwrap());
     }
 }
+
+#[test]
+fn embedded_files_keep_their_preview_and_their_place() {
+    let source = sample("poi/test-data/document/EmbeddedDocument.docx");
+    let copy = replay(&source);
+    for prefix in ["word/embeddings/", "word/media/"] {
+        let before = parts(&source, prefix);
+        assert!(!before.is_empty());
+        assert_eq!(parts(&copy, prefix), before);
+    }
+    assert_eq!(source.text().unwrap(), copy.text().unwrap());
+    let mut count = 0;
+    let xml = String::from_utf8(parts(&copy, "word/document.xml").pop().unwrap()).unwrap();
+    for tag in xml.split('<') {
+        count += usize::from(tag.starts_with("o:OLEObject"));
+    }
+    assert_eq!(count, 1);
+}

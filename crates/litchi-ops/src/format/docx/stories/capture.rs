@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{
     Docx, DocxOwner, Event, LIMIT, PARTS, PackURI, Props, Result, STANDARD, WORD, image_type,
-    invalid, root, rt,
+    invalid, root,
 };
 use crate::{BatchItem, Key};
 use base64::Engine;
@@ -20,6 +20,8 @@ pub(crate) struct Stories {
     bytes: usize,
     media: HashMap<String, String>,
     references: HashSet<String>,
+    resources: HashSet<String>,
+    pub(crate) drawings: bool,
 }
 
 impl Stories {
@@ -32,6 +34,9 @@ impl Stories {
         use super::super::{nav, parts};
         let headers = !parts::stories(doc)?.is_empty();
         let reference = memchr::memmem::Finder::new(b"Reference");
+        let drawing = memchr::memmem::Finder::new(b"drawing");
+        let pict = memchr::memmem::Finder::new(b"pict");
+        let object = memchr::memmem::Finder::new(b"OLEObject");
         let comment = memchr::memmem::Finder::new(b"commentRange");
         let mut stories = Box::<Self>::default();
         let mut index = 1;
@@ -47,7 +52,13 @@ impl Stories {
                 };
             let marks =
                 !section && (has_reference || comment.find(xml).is_some()) && stories.anchors(xml);
-            if layout || marks {
+            let shape = !section
+                && (drawing.find(xml).is_some()
+                    || pict.find(xml).is_some()
+                    || object.find(xml).is_some())
+                && has_object(xml);
+            if layout || marks || shape {
+                stories.drawings |= shape;
                 let key = if section {
                     "section".to_owned()
                 } else {
@@ -72,6 +83,16 @@ impl Stories {
             DocxOwner::Source(p) => Some(p.document_topology()?),
             DocxOwner::Eager(_) => None,
         };
+        if !stories.resources.is_empty() {
+            if let Some(graph) = &topology {
+                stories.images(doc, "body", graph.main_document_part()?.rels())?;
+            } else if let DocxOwner::Eager(p) = doc.owner() {
+                stories.images(doc, "body", p.opc_package().main_document_part()?.rels())?;
+            }
+            if !stories.resources.is_empty() {
+                return Err(invalid());
+            }
+        }
         for (index, story) in parts::stories(doc)?.iter().enumerate() {
             let entry = story.part();
             let id = entry.relationship_id();
@@ -178,9 +199,19 @@ impl Stories {
         let mut ordered: Vec<_> = rels.iter().collect();
         ordered.sort_unstable_by_key(|r| r.r_id());
         for rel in ordered {
-            if rel.is_external() || rel.reltype() != rt::IMAGE {
+            let body = owner == "body";
+            if body && !self.resources.remove(rel.r_id()) {
+                continue;
+            }
+            if rel.is_external() {
                 return Err(invalid());
             }
+            let kind = match rel.reltype().rsplit('/').next() {
+                Some("image") => "image",
+                Some("package") => "package",
+                Some("oleObject") => "ole",
+                _ => return Err(invalid()),
+            };
             let target = rel.target_partname()?;
             let path = target.as_str();
             let key = if let Some(key) = self.media.get(path) {
@@ -191,8 +222,16 @@ impl Stories {
                     .next()
                     .ok_or_else(invalid)?
                     .to_ascii_lowercase();
-                image_type(&ext).ok_or_else(invalid)?;
-                let key = format!("media/{}.{ext}", self.media.len() + 1);
+                let dir = if kind == "image" {
+                    image_type(&ext).ok_or_else(invalid)?;
+                    "media"
+                } else {
+                    if !super::ObjectContent::accepts_extension(&ext) {
+                        return Err(invalid());
+                    }
+                    "embeddings"
+                };
+                let key = format!("{dir}/{}.{ext}", self.media.len() + 1);
                 let bytes = super::super::parts::source_or(
                     doc,
                     |p| p.part_xml(path),
@@ -202,11 +241,36 @@ impl Stories {
                 if bytes.len() > LIMIT {
                     return Err(invalid());
                 }
-                self.push(key.clone(), STANDARD.encode(&*bytes))?;
+                let data = if kind == "image" {
+                    STANDARD.encode(&*bytes)
+                } else {
+                    let ct = match doc.owner() {
+                        DocxOwner::Eager(p) => {
+                            p.opc_package().get_part(&target)?.content_type().to_owned()
+                        },
+                        DocxOwner::Source(p) => p
+                            .document_topology()?
+                            .part(&target)?
+                            .content_type()
+                            .to_owned(),
+                    };
+                    if !super::ObjectContent::accepts_content_type(&ct) {
+                        return Err(invalid());
+                    }
+                    let mut data = format!("data:{ct};base64,");
+                    STANDARD.encode_string(&*bytes, &mut data);
+                    data
+                };
+                self.push(key.clone(), data)?;
                 self.media.insert(path.to_owned(), key.clone());
                 key
             };
-            self.push(format!("image/{owner}/{}", rel.r_id()), key)?;
+            let id = rel.r_id();
+            if !litchi_ooxml_common::xml_name::is_ncname(id) {
+                return Err(invalid());
+            }
+            let prefix = if body { "story" } else { "" };
+            self.push(format!("{kind}/{owner}/{prefix}{id}"), key)?;
         }
         Ok(())
     }
@@ -260,16 +324,22 @@ impl Stories {
                             number(id).to_string()
                         } else if main
                             && matches!(
-                                tag.local_name().as_ref(),
-                                b"headerReference" | b"footerReference"
+                                a.key.as_ref(),
+                                b"r:id" | b"r:embed" | b"r:link" | b"o:relid"
                             )
-                            && a.key.local_name().as_ref() == b"id"
                         {
                             let id = std::str::from_utf8(&a.value).map_err(|_| invalid())?;
                             if !litchi_ooxml_common::xml_name::is_ncname(id) {
                                 return Err(invalid());
                             }
-                            self.references.insert(id.to_owned());
+                            if matches!(
+                                tag.local_name().as_ref(),
+                                b"headerReference" | b"footerReference"
+                            ) {
+                                self.references.insert(id.to_owned());
+                            } else {
+                                self.resources.insert(id.to_owned());
+                            }
                             format!("story{id}")
                         } else {
                             continue;
@@ -303,5 +373,23 @@ impl Stories {
         item.kind = Some("wordStories".into());
         item.props = Some(self.props);
         item
+    }
+}
+
+fn has_object(xml: &[u8]) -> bool {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag))
+                if matches!(
+                    tag.local_name().as_ref(),
+                    b"OLEObject" | b"txbxContent" | b"wsp" | b"shape" | b"blip" | b"imagedata"
+                ) =>
+            {
+                return true;
+            },
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {},
+        }
     }
 }

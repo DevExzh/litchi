@@ -123,7 +123,9 @@ pub(super) fn finish(
             "dump writes characters of symbol fonts without their font".into(),
         );
     }
-    if has_element(body, &[b"blip", b"imagedata"], &[]) {
+    if !out.docx_stories.as_ref().is_some_and(|s| s.drawings)
+        && has_element(body, &[b"blip", b"imagedata"], &[])
+    {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped pictures in the DOCX body",

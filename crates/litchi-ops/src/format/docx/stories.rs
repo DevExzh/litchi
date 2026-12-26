@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use litchi_docx::document::ObjectContent;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, TargetMode};
 use quick_xml::events::Event;
@@ -99,7 +100,10 @@ impl Docx {
                 return Err(invalid());
             }
             let (kind, id) = key.split_once('/').unwrap_or((key, ""));
-            parts += usize::from(!matches!(kind, "block" | "section" | "image"));
+            parts += usize::from(!matches!(
+                kind,
+                "block" | "section" | "image" | "ole" | "package"
+            ));
             if parts > MAX_PARTS {
                 return Err(invalid());
             }
@@ -117,14 +121,27 @@ impl Docx {
                         return Err(invalid());
                     }
                 },
-                "media" => {
+                "media" | "embeddings" => {
                     let (n, ext) = id.split_once('.').ok_or_else(invalid)?;
-                    let ct = image_type(ext).ok_or_else(invalid)?;
+                    let (ct, value) = if kind == "media" {
+                        (image_type(ext).ok_or_else(invalid)?, value)
+                    } else {
+                        let (ct, data) = value
+                            .strip_prefix("data:")
+                            .and_then(|s| s.split_once(";base64,"))
+                            .ok_or_else(invalid)?;
+                        if !ObjectContent::accepts_content_type(ct)
+                            || !ObjectContent::accepts_extension(ext)
+                        {
+                            return Err(invalid());
+                        }
+                        (ct, data)
+                    };
                     let _: u32 = n.parse().map_err(|_| invalid())?;
                     let data = STANDARD.decode(value).map_err(|_| invalid())?;
                     opc.try_add_part(Box::new(BlobPart::new(part(key)?, ct.to_owned(), data)))?;
                 },
-                "image" => {},
+                "image" | "ole" | "package" => {},
                 _ => {
                     let &(_, expected, ct, rt) =
                         PARTS.iter().find(|p| p.0 == kind).ok_or_else(invalid)?;
@@ -148,15 +165,26 @@ impl Docx {
             }
         }
         for (key, value) in props.iter() {
-            if let Some(edge) = key.as_str().strip_prefix("image/") {
-                let (owner, id) = edge.split_once('/').ok_or_else(invalid)?;
-                let owner = names.get(owner).ok_or_else(invalid)?;
-                let target = value.as_text().ok_or_else(invalid)?;
-                if !target.starts_with("media/") || !seen.contains(target) {
-                    return Err(invalid());
-                }
-                relate(opc, owner, rt::IMAGE, target, id)?;
+            let Some((kind, edge)) = key.as_str().split_once('/') else {
+                continue;
+            };
+            let (relationship, prefix) = match kind {
+                "image" => (rt::IMAGE, "media/"),
+                "ole" => (rt::OLE_OBJECT, "embeddings/"),
+                "package" => (rt::PACKAGE, "embeddings/"),
+                _ => continue,
+            };
+            let (owner, id) = edge.split_once('/').ok_or_else(invalid)?;
+            let owner = if owner == "body" {
+                &document
+            } else {
+                names.get(owner).ok_or_else(invalid)?
+            };
+            let target = value.as_text().ok_or_else(invalid)?;
+            if !target.starts_with(prefix) || !seen.contains(target) {
+                return Err(invalid());
             }
+            relate(opc, owner, relationship, target, id)?;
         }
         let after = Arc::new(insert(&before, &blocks, section)?);
         if after == before {
