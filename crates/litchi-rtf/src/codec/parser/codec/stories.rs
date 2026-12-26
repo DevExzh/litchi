@@ -168,16 +168,15 @@ impl<'a> Parser<'a> {
                     self.current_hf_story_offset = self.current_hf_story_offset.saturating_add(1);
                     self.observe_header_footer_text(origin);
                 },
-                Token::Control(ControlWord::Unicode(code)) => {
-                    inert_section_format = false;
-                    if pending_paragraph_break {
-                        self.current_hf_story_offset =
-                            self.current_hf_story_offset.saturating_add(1);
-                        pending_paragraph_break = false;
-                    }
-                    let decoded =
-                        self.parse_destination_unicode_sequence_for_current_font(*code)?;
+                Token::Text(_) | Token::Control(ControlWord::Unicode(_)) => {
+                    let decoded = self.parse_story_text_run()?;
                     if !decoded.is_empty() {
+                        inert_section_format = false;
+                        if pending_paragraph_break {
+                            self.current_hf_story_offset =
+                                self.current_hf_story_offset.saturating_add(1);
+                            pending_paragraph_break = false;
+                        }
                         self.text_provenance.mixed_story_formatting |= observe_story_formatting(
                             &mut first_formatting,
                             self.current_state()
@@ -191,7 +190,9 @@ impl<'a> Parser<'a> {
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset =
                         self.current_hf_story_offset.saturating_add(decoded.len());
-                    self.observe_header_footer_text(origin);
+                    if !decoded.is_empty() {
+                        self.observe_header_footer_text(origin);
+                    }
                 },
                 Token::Control(control) if control_symbol_text(control).is_some() => {
                     inert_section_format = false;
@@ -238,33 +239,6 @@ impl<'a> Parser<'a> {
                 Token::Control(control) => {
                     self.pos += 1;
                     self.apply_control_word(control)?;
-                },
-                Token::Text(text) => {
-                    let decoded = self.decode_transport_text_for_current_font(text)?;
-                    self.pos += 1;
-                    if !decoded.is_empty() {
-                        inert_section_format = false;
-                        if pending_paragraph_break {
-                            self.current_hf_story_offset =
-                                self.current_hf_story_offset.saturating_add(1);
-                            pending_paragraph_break = false;
-                        }
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            &mut first_formatting,
-                            self.current_state()
-                                .ok()
-                                .unwrap_or(&default_state)
-                                .formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
-                    }
-                    text_buffer.extend_from_slice(decoded.as_bytes());
-                    self.current_hf_story_offset =
-                        self.current_hf_story_offset.saturating_add(decoded.len());
-                    if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin);
-                    }
                 },
                 Token::Binary(_) => {
                     self.pos += 1;
@@ -431,14 +405,13 @@ impl<'a> Parser<'a> {
                             self.current_hf_story_offset,
                         )));
                 },
-                Some(Token::Control(ControlWord::Unicode(code))) => {
-                    if *pending_paragraph_break {
+                Some(Token::Text(_) | Token::Control(ControlWord::Unicode(_))) => {
+                    let decoded = self.parse_story_text_run()?;
+                    if !decoded.is_empty() && *pending_paragraph_break {
                         self.current_hf_story_offset =
                             self.current_hf_story_offset.saturating_add(1);
                         *pending_paragraph_break = false;
                     }
-                    let code = *code;
-                    let decoded = self.parse_destination_unicode_sequence_for_current_font(code)?;
                     if !decoded.is_empty() {
                         self.text_provenance.mixed_story_formatting |= observe_story_formatting(
                             first_formatting,
@@ -449,7 +422,9 @@ impl<'a> Parser<'a> {
                     }
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset += decoded.len();
-                    self.observe_header_footer_text(origin);
+                    if !decoded.is_empty() {
+                        self.observe_header_footer_text(origin);
+                    }
                 },
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
                     if *pending_paragraph_break {
@@ -481,28 +456,6 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.apply_control_word(&control)?;
                 },
-                Some(Token::Text(text)) => {
-                    let decoded = self.decode_transport_text_for_current_font(text)?;
-                    self.pos += 1;
-                    if !decoded.is_empty() && *pending_paragraph_break {
-                        self.current_hf_story_offset =
-                            self.current_hf_story_offset.saturating_add(1);
-                        *pending_paragraph_break = false;
-                    }
-                    if !decoded.is_empty() {
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            first_formatting,
-                            self.current_state()?.formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
-                    }
-                    text_buffer.extend_from_slice(decoded.as_bytes());
-                    self.current_hf_story_offset += decoded.len();
-                    if !decoded.is_empty() {
-                        self.observe_header_footer_text(origin);
-                    }
-                },
                 Some(Token::Binary(_)) => {
                     self.states.pop();
                     return Err(crate::Error::MalformedDocument(
@@ -527,10 +480,17 @@ impl<'a> Parser<'a> {
         self.append_unicode_tail(decoded, remainder, encoding)
     }
 
-    pub(super) fn parse_destination_unicode_sequence_for_current_font(
-        &mut self,
-        first_code: i32,
-    ) -> crate::Result<String> {
+    /// Consume a text run in a formatted story. The bytes following the
+    /// \uc fallback still belong to the same font as the Unicode character.
+    pub(super) fn parse_story_text_run(&mut self) -> crate::Result<String> {
+        let first_code = match self.tokens.get(self.pos) {
+            Some(Token::Control(ControlWord::Unicode(code))) => *code,
+            Some(Token::Text(text)) => {
+                self.pos += 1;
+                return self.decode_transport_text_for_current_font(text);
+            },
+            _ => return Err(super::parser_classification_error()),
+        };
         let state = self.current_state()?;
         let encoding = self.effective_text_encoding(state)?;
         let skip = state.unicode_skip.max(0) as usize;
@@ -633,9 +593,8 @@ impl<'a> Parser<'a> {
                             self.current_note_buffer.len(),
                         )));
                 },
-                Token::Control(ControlWord::Unicode(code)) => {
-                    let decoded =
-                        self.parse_destination_unicode_sequence_for_current_font(*code)?;
+                Token::Text(_) | Token::Control(ControlWord::Unicode(_)) => {
+                    let decoded = self.parse_story_text_run()?;
                     if !decoded.is_empty() {
                         self.text_provenance.mixed_story_formatting |= observe_story_formatting(
                             &mut first_formatting,
@@ -673,20 +632,6 @@ impl<'a> Parser<'a> {
                 Token::Control(control) => {
                     self.pos += 1;
                     self.apply_control_word(control)?;
-                },
-                Token::Text(text) => {
-                    let decoded = self.decode_transport_text_for_current_font(text)?;
-                    self.pos += 1;
-                    if !decoded.is_empty() {
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            &mut first_formatting,
-                            self.current_state()?.formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
-                    }
-                    self.current_note_buffer
-                        .extend_from_slice(decoded.as_bytes());
                 },
                 Token::Binary(_) => {
                     self.pos += 1;
@@ -814,9 +759,8 @@ impl<'a> Parser<'a> {
                             self.current_note_buffer.len(),
                         )));
                 },
-                Some(Token::Control(ControlWord::Unicode(code))) => {
-                    let code = *code;
-                    let decoded = self.parse_destination_unicode_sequence_for_current_font(code)?;
+                Some(Token::Text(_) | Token::Control(ControlWord::Unicode(_))) => {
+                    let decoded = self.parse_story_text_run()?;
                     if !decoded.is_empty() {
                         self.text_provenance.mixed_story_formatting |= observe_story_formatting(
                             first_formatting,
@@ -856,20 +800,6 @@ impl<'a> Parser<'a> {
                     let control = *control;
                     self.pos += 1;
                     self.apply_control_word(&control)?;
-                },
-                Some(Token::Text(text)) => {
-                    let decoded = self.decode_transport_text_for_current_font(text)?;
-                    self.pos += 1;
-                    if !decoded.is_empty() {
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            first_formatting,
-                            self.current_state()?.formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
-                    }
-                    self.current_note_buffer
-                        .extend_from_slice(decoded.as_bytes());
                 },
                 Some(Token::Binary(_)) => {
                     self.states.pop();
