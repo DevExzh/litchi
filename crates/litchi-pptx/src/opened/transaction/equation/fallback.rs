@@ -4,21 +4,29 @@ use std::ops::Range;
 
 use litchi_drawingml::math::{linear_run, tag_name};
 
-use super::{Error, Result, Splice, invalid, sites};
+use super::{Block, Error, Result, Splice, cnvpr_id, invalid, sites};
+
+impl Block {
+    pub(super) fn choice_by_id(&self, xml: &[u8], id: u32) -> Result<Range<usize>> {
+        for shape in &self.choice_shapes {
+            if cnvpr_id(&xml[shape.clone()])? == Some(id) {
+                return Ok(shape.clone());
+            }
+        }
+        Err(invalid("the equation block has no matching Choice shape"))
+    }
+}
 
 /// The edit that gives block `index` of `xml` a text Fallback: a copy of
 /// its Choice shape in which every equation is a run of its linear form,
 /// with no picture fill. Office ignores the Fallback; other readers show
 /// the text.
-pub(super) fn text_fallback(xml: &[u8], index: usize) -> Result<(Range<usize>, String)> {
+pub(super) fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<usize>, String)> {
     let (sites, blocks) = sites::scan(xml)?;
     let block = blocks
         .get(index)
         .ok_or_else(|| invalid("the equation block disappeared"))?;
-    let shape = block
-        .choice_shape
-        .clone()
-        .ok_or_else(|| invalid("the equation block has no Choice shape"))?;
+    let shape = block.choice_by_id(xml, id)?;
     let mut copy = Splice::default();
     for site in sites
         .iter()
@@ -33,6 +41,16 @@ pub(super) fn text_fallback(xml: &[u8], index: usize) -> Result<(Range<usize>, S
     }
     let copy = String::from_utf8(copy.apply(&xml[shape], usize::MAX)?)
         .map_err(|error| Error::Xml(error.to_string()))?;
+    if block.shared {
+        // Only a corresponding fallback shape belongs to this equation.
+        // Never create or discard another drawing to make the branches match.
+        for target in &block.fallback_shapes {
+            if cnvpr_id(&xml[target.clone()])? == Some(id) {
+                return Ok((target.clone(), copy));
+            }
+        }
+        return Ok((0..0, String::new()));
+    }
     let block_name = tag_name(&xml[block.range.clone()])?;
     match (&block.fallback, &block.fallback_tag) {
         (Some((range, empty)), Some(tag)) => {

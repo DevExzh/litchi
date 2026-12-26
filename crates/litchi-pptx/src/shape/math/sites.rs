@@ -30,8 +30,8 @@ pub(crate) use litchi_drawingml::math::DEFAULT_INSETS;
 pub(crate) struct Block {
     /// The whole block.
     pub(crate) range: Range<usize>,
-    /// Whether the Choice branch is one `p:sp`.
-    pub(crate) shape_level: bool,
+    /// Whether either branch contains other drawings, including non-shapes.
+    pub(crate) shared: bool,
     /// The equations in the Choice branch's shape.
     pub(crate) equations: usize,
     /// Whether the Choice branch's shape holds text other than whitespace
@@ -42,8 +42,9 @@ pub(crate) struct Block {
     pub(crate) nested: bool,
     /// The `mc:Choice` branches of the block.
     pub(crate) choices: usize,
-    /// The Choice branch's `p:sp`.
-    pub(crate) choice_shape: Option<Range<usize>>,
+    /// Direct text shapes in each branch, in document order.
+    pub(crate) choice_shapes: Vec<Range<usize>>,
+    pub(crate) fallback_shapes: Vec<Range<usize>>,
     /// The `mc:Fallback` element, and whether it is empty (`<mc:Fallback/>`).
     pub(crate) fallback: Option<(Range<usize>, bool)>,
     /// The start tag of the `mc:Fallback` element.
@@ -62,6 +63,17 @@ pub(crate) struct Block {
     pub(crate) blip: Option<Range<usize>>,
     /// The whole `a:stretch` element of the Fallback shape's picture fill.
     pub(crate) stretch: Option<Range<usize>>,
+}
+
+impl Block {
+    /// The drawing enclosing this equation, even in a shared Choice.
+    pub(crate) fn drawing(&self, at: usize) -> Result<Range<usize>> {
+        self.choice_shapes
+            .iter()
+            .find(|shape| shape.contains(&at))
+            .cloned()
+            .ok_or_else(|| invalid("the equation has no enclosing shape"))
+    }
 }
 
 /// One equation (`a14:m`) of a slide.
@@ -216,6 +228,12 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     (Space::Dml, b"t", _) => Tag::Text,
                     _ => Tag::Other,
                 };
+                if let Some(branch) = parent
+                    && matches!(branch.tag, Tag::Choice | Tag::Fallback)
+                    && (tag != Tag::Shape || empty)
+                {
+                    blocks[branch.block].shared = true;
+                }
                 let mut block_index = 0;
                 match tag {
                     Tag::Block => {
@@ -228,6 +246,7 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     },
                     Tag::Choice | Tag::Fallback => {
                         let block = parent.map_or(0, |frame| frame.block);
+                        block_index = block;
                         if tag == Tag::Choice {
                             blocks[block].choices += 1;
                         } else {
@@ -238,19 +257,7 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     },
                     Tag::Paragraph => paragraph_align = None,
                     Tag::Shape => {
-                        // A branch's parent is its block.
-                        let block = stack
-                            .iter()
-                            .rev()
-                            .nth(1)
-                            .filter(|frame| frame.tag == Tag::Block)
-                            .map(|frame| frame.block)
-                            .ok_or_else(|| invalid("unbalanced slide XML"))?;
-                        let choice = parent_tag == Tag::Choice;
-                        if choice {
-                            blocks[block].shape_level = true;
-                        }
-                        owner = Some((block, choice));
+                        owner = parent.map(|branch| (branch.block, branch.tag == Tag::Choice));
                     },
                     _ => {},
                 }
@@ -375,10 +382,15 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     },
                     Tag::Block => blocks[frame.block].range = frame.start..end,
                     Tag::Shape => {
-                        if let Some((block, true)) = frame.owner
-                            && blocks[block].choice_shape.is_none()
-                        {
-                            blocks[block].choice_shape = Some(frame.start..end);
+                        if let Some((index, choice)) = frame.owner {
+                            let block = &mut blocks[index];
+                            let shapes = if choice {
+                                &mut block.choice_shapes
+                            } else {
+                                &mut block.fallback_shapes
+                            };
+                            block.shared |= !shapes.is_empty();
+                            shapes.push(frame.start..end);
                         }
                     },
                     Tag::Fallback => {
@@ -603,7 +615,7 @@ mod tests {
         assert_eq!(&xml[site.element.clone()], MATH);
         assert!(xml[site.content.clone()].starts_with("<m:oMath "));
         let block = &blocks[site.block.unwrap()];
-        assert!(block.shape_level && block.autofit && !block.other_content);
+        assert!(!block.shared && block.autofit && !block.other_content);
         assert_eq!(block.equations, 1);
         assert_eq!(block.insets, [10, 45_720, 91_440, 20]);
         assert_eq!(

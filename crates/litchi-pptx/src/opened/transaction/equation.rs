@@ -243,21 +243,18 @@ fn located(
         index,
         len: sites.len(),
     })?;
-    let block = site
-        .block
-        .filter(|block| blocks.get(*block).is_some_and(|block| block.shape_level))
-        .ok_or_else(|| {
-            refused(
-                operation,
-                "only an equation in the text of a shape-level markup-compatibility block is edited",
-            )
-        })?;
+    let block = site.block.ok_or_else(|| {
+        refused(
+            operation,
+            "only an equation in the text of a shape-level markup-compatibility block is edited",
+        )
+    })?;
     editable_block(&blocks[block], operation)?;
     Ok((site.clone(), block))
 }
 
 fn editable_block(block: &Block, operation: &'static str) -> Result<()> {
-    if block.nested || block.choices != 1 || block.choice_shape.is_none() {
+    if block.nested || block.choices != 1 {
         return Err(refused(
             operation,
             "the equation's shape holds markup-compatibility content of its own",
@@ -268,7 +265,7 @@ fn editable_block(block: &Block, operation: &'static str) -> Result<()> {
 
 /// Whether the block's shape holds this one equation and no other text.
 const fn equation_only(block: &Block) -> bool {
-    block.equations == 1 && !block.other_content
+    !block.shared && block.equations == 1 && !block.other_content
 }
 
 impl Edit {
@@ -579,13 +576,13 @@ impl Edit {
         let (_, dml, _) = conformance_namespaces(self.drawing_namespace(&xml)?);
         let (sites, blocks) = sites::scan(&xml)?;
         let mut held = None;
-        for (index, block) in blocks.iter().enumerate() {
-            if let Some(shape) = &block.choice_shape
-                && cnvpr_id(&xml[shape.clone()])? == Some(shape_id)
-            {
-                editable_block(block, OPERATION)?;
-                held = Some((index, shape.clone()));
-                break;
+        'search: for (index, block) in blocks.iter().enumerate() {
+            for shape in &block.choice_shapes {
+                if cnvpr_id(&xml[shape.clone()])? == Some(shape_id) {
+                    editable_block(block, OPERATION)?;
+                    held = Some((index, shape.clone()));
+                    break 'search;
+                }
             }
         }
         let (shape, wrapped) = match held {
@@ -648,15 +645,15 @@ impl Edit {
             held.as_ref().map(|(index, _)| *index)
         }
         .ok_or_else(|| invalid("the equation block disappeared"))?;
-        let (range, fallback) = text_fallback(&staged, block)?;
+        let (range, fallback) = text_fallback(&staged, block, shape_id)?;
         let mut splice = Splice::default();
         splice.replace(range, fallback);
         let next = splice.apply(&staged, shape_limits.output_bytes())?;
         let (after, after_blocks) = sites::scan(&next)?;
         let choice = after_blocks
             .get(block)
-            .and_then(|block| block.choice_shape.clone())
-            .ok_or_else(|| invalid("the equation block disappeared"))?;
+            .ok_or_else(|| invalid("the equation block disappeared"))?
+            .choice_by_id(&next, shape_id)?;
         let index = after
             .iter()
             .rposition(|site| choice.start <= site.element.start && site.element.end <= choice.end)
@@ -724,14 +721,16 @@ impl Edit {
             &bindings,
             max_patch_bytes,
         )?;
-        if xml[block.range.clone()].ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        if !block.shared
+            && xml[block.range.clone()]
+                .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
         {
             size_bare_math(&mut prepared, source, &run, dml, &bindings)?;
         }
         if prepared.omml == old.trim() {
             return Ok(None);
         }
-        let shape_id = cnvpr_id(&xml[block.range.clone()])?
+        let shape_id = cnvpr_id(&xml[block.drawing(site.element.start)?])?
             .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
         let candidate = if equation_only(&block) && block.blip.is_some() {
@@ -798,7 +797,7 @@ impl Edit {
         };
         let mut next = splice.apply(&xml, shape_limits.output_bytes())?;
         if !(equation_only(&block) && block.blip.is_some()) {
-            let (range, fallback) = text_fallback(&next, index)?;
+            let (range, fallback) = text_fallback(&next, index, shape_id)?;
             let mut splice = Splice::default();
             splice.replace(range, fallback);
             next = splice.apply(&next, shape_limits.output_bytes())?;
@@ -846,7 +845,7 @@ impl Edit {
         let (sites, blocks) = sites::scan(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, "remove_equation")?;
         let block = &blocks[index];
-        let shape_id = cnvpr_id(&xml[block.range.clone()])?
+        let shape_id = cnvpr_id(&xml[block.drawing(site.element.start)?])?
             .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
         if equation_only(block)
@@ -873,12 +872,9 @@ impl Edit {
         let staged_block = staged_blocks
             .get(index)
             .ok_or_else(|| invalid("the equation block disappeared"))?;
-        let choice_shape = staged_block
-            .choice_shape
-            .clone()
-            .ok_or_else(|| invalid("the equation block has no Choice shape"))?;
         let mut splice = Splice::default();
-        if staged_block.equations == 0 {
+        if !staged_block.shared && staged_block.equations == 0 {
+            let choice_shape = staged_block.drawing(site.element.start)?;
             // No equation is left: the shape stands without the block, with
             // the block's declarations it relies on.
             let shape = carry_declarations(
@@ -887,7 +883,7 @@ impl Edit {
             )?;
             splice.replace(staged_block.range.clone(), shape);
         } else {
-            let (range, fallback) = text_fallback(&staged, index)?;
+            let (range, fallback) = text_fallback(&staged, index, shape_id)?;
             splice.replace(range, fallback);
         }
         let next = splice.apply(&staged, shape_limits.output_bytes())?;

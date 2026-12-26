@@ -874,3 +874,37 @@ fn bare_omml_uses_the_requested_size_across_replacements() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn equation_edits_preserve_sibling_drawings_in_both_branches() -> Result<()> {
+    let label = r#"<p:sp><p:nvSpPr><p:cNvPr id="8" name="Label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Keep me</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    for (before, both) in [(false, false), (true, true), (false, true)] {
+        let mut body = block(&format!("<a:p>{MATH}</a:p>"));
+        if before {
+            body = body.replace(r#"Requires="a14">"#, &format!(r#"Requires="a14">{label}"#));
+        } else {
+            body = body.replace("</mc:Choice>", &format!("{label}</mc:Choice>"));
+        }
+        if both {
+            body = body.replace("<mc:Fallback>", &format!("<mc:Fallback>{label}"));
+        }
+        let pkg = with_slide(HANDOUT, "/ppt/slides/slide2.xml", &mixed_slide(&body));
+        let mut edit = pkg.edit()?;
+        assert_eq!(edit.remove_equation(1usize, 0)?, 5);
+        let removed = slide2(&edit.commit()?.into_package());
+        assert!(removed.contains(&body.split("</mc:Choice>").next().unwrap().replace(MATH, "")));
+        assert_eq!(removed.matches(label).count(), 1 + usize::from(both));
+
+        let mut edit = pkg.edit()?;
+        let write = edit
+            .set_equation(1usize, 0, EquationSource::Latex("yz"))?
+            .unwrap();
+        assert_eq!(write.shape_id, 5);
+        edit.add_equation_to_shape(1usize, 5, EquationSource::Latex("v"))?;
+        let replaced = slide2(&edit.commit()?.into_package());
+        assert_eq!(replaced.matches(label).count(), 1 + usize::from(both));
+        assert_eq!(latex_of(replaced.as_bytes()), ["yz", "v"]);
+        assert!(fallback(&replaced).contains(">yz<"));
+    }
+    Ok(())
+}
