@@ -1,0 +1,146 @@
+//! Intern each combination of an ordinary cell style and ordered rules.
+//! Copy the source style's properties, including attributes we don't model.
+
+use super::super::{append_automatic_styles, drawing};
+use super::{BTreeMap, OFFICE, Result, STYLE, Span, Splice, attribute, is_element, rule};
+use crate::advanced::{CellStyleNode, cell_style_open, replace_attribute_value};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(super) struct Styles {
+    // The open tag with an empty name, followed by all ordinary children.
+    bases: BTreeMap<String, String>,
+    names: BTreeMap<String, String>,
+    mapped: BTreeMap<String, usize>,
+    touched: BTreeSet<String>,
+    used: BTreeSet<String>,
+    added: String,
+    next: usize,
+}
+
+fn plain(parent: &str) -> Result<String> {
+    cell_style_open(&CellStyleNode {
+        name: String::new(),
+        parent: (!parent.is_empty()).then(|| parent.to_owned()),
+        data_style: None,
+        cell: Default::default(),
+        text: Default::default(),
+    })
+}
+
+impl Styles {
+    pub(super) fn read(
+        xml: &str,
+        spans: &[Span],
+        names: &BTreeMap<String, String>,
+    ) -> Result<Self> {
+        let mut styles = Self::default();
+        for (index, s) in spans.iter().enumerate() {
+            if !is_element(s, STYLE, "style")
+                || !s
+                    .parent
+                    .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
+            {
+                continue;
+            }
+            let Some(name) = attribute(xml, s, b"style:name")? else {
+                continue;
+            };
+            if attribute(xml, s, b"style:family")?.as_deref() != Some("table-cell") {
+                continue;
+            }
+            let mut base = replace_attribute_value(&xml[s.start..s.tag_end], "style:name", "")?;
+            if base.ends_with("/>") {
+                base.truncate(base.len() - 2);
+                base.push('>');
+            }
+            let mut end = s.tag_end;
+            let mut maps = String::new();
+            for i in drawing::direct(spans, index, STYLE, "map") {
+                let map = &spans[i];
+                let Some(test) = rule(xml, map)?.and_then(|r| super::render(&r, names)) else {
+                    continue;
+                };
+                maps.push_str(&test);
+                base.push_str(&xml[end..map.start]);
+                end = map.end;
+            }
+            if end < s.close_start {
+                base.push_str(&xml[end..s.close_start]);
+            }
+            if !maps.is_empty() {
+                styles.mapped.insert(name.clone(), index);
+            }
+            styles.bases.insert(name.clone(), base.clone());
+            base.push_str(&maps);
+            styles.names.entry(base).or_insert(name);
+        }
+        Ok(styles)
+    }
+
+    pub(super) fn mapped(&self, name: &str) -> bool {
+        self.mapped.contains_key(name)
+    }
+
+    pub(super) fn select(&mut self, current: &str, default: &str, maps: &str) -> Result<String> {
+        if maps.is_empty() && !self.mapped(current) {
+            return Ok(current.to_owned());
+        }
+        if self.mapped(current) {
+            self.touched.insert(current.to_owned());
+        }
+        let name = if current.is_empty() { default } else { current };
+        let mut base = match self.bases.get(name) {
+            Some(b) => b.clone(),
+            None => plain(name)?,
+        };
+        if maps.is_empty() && (base == plain("")? || base == plain(default)?) {
+            return Ok(String::new());
+        }
+        base.push_str(maps);
+        let selected = if let Some(name) = self.names.get(&base) {
+            name.clone()
+        } else {
+            let name = loop {
+                self.next += 1;
+                let name = format!("LitchiMap{}", self.next);
+                if !self.bases.contains_key(&name) {
+                    break name;
+                }
+            };
+            let markup = replace_attribute_value(&base, "style:name", &name)?;
+            self.added.push_str(&markup);
+            self.added.push_str("</style:style>");
+            self.names.insert(base, name.clone());
+            name
+        };
+        self.used.insert(selected.clone());
+        Ok(selected)
+    }
+
+    pub(super) fn finish(
+        self,
+        xml: &str,
+        old: &str,
+        spans: &[Span],
+        edits: &mut Vec<Splice>,
+    ) -> Result<()> {
+        for (name, index) in self.mapped {
+            let reference = format!(r#"table:style-name="{}""#, super::escape_xml(&name));
+            if !self.used.contains(&name)
+                && (self.touched.contains(&name)
+                    || old.contains(&reference) && !xml.contains(&reference))
+            {
+                let s = &spans[index];
+                edits.push((s.start..s.end, Vec::new()));
+            }
+        }
+        if !self.added.is_empty() {
+            let (range, style) = append_automatic_styles(xml, spans, self.added)?;
+            let style = String::from_utf8(style)
+                .map_err(|_| super::super::invalid_error("invalid automatic style"))?;
+            edits.push((range, super::super::layout::compact(style)?));
+        }
+        Ok(())
+    }
+}

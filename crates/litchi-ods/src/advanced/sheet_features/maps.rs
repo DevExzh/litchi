@@ -1,0 +1,335 @@
+//! Excel imports the ordered style maps on a cell. Calc owns the rules
+//! at sheet level. Import standalone maps before editing their ranges and
+//! project the final rules over the underlying cell formatting at publication.
+
+mod grid;
+mod styles;
+
+use super::{
+    Archive, CALCEXT, Format, OFFICE, Rect, Result, STYLE, Span, Splice, TABLE, address,
+    after_rows, attribute, bind, cell_runs, cf, children, escape_xml, format_spans, is_element,
+    parse_address, parse_format, row_runs, scan, splice_sheet, spreadsheet,
+};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+fn condition(value: &str) -> Option<String> {
+    let value = value.trim();
+    let value = value.strip_prefix("of:").unwrap_or(value);
+    if let Some(test) = value.strip_prefix("cell-content()") {
+        return Some(test.trim().to_owned());
+    }
+    if let Some(test) = value.strip_prefix("cell-content-is-")
+        && (test.starts_with("between(") || test.starts_with("not-between("))
+    {
+        return Some(test.to_owned());
+    }
+    value
+        .strip_prefix("is-true-formula(")
+        .map(|s| format!("formula-is({s}"))
+}
+
+fn expression(test: &str) -> Option<String> {
+    let test = test.trim();
+    if test.starts_with(['<', '>', '=']) || test.starts_with("!=") {
+        return Some(format!("cell-content(){test}"));
+    }
+    if test.starts_with("between(") || test.starts_with("not-between(") {
+        return Some(format!("cell-content-is-{test}"));
+    }
+    test.strip_prefix("formula-is(")
+        .map(|s| format!("is-true-formula({s}"))
+}
+
+fn rule(xml: &str, span: &Span) -> Result<Option<cf::Condition>> {
+    let Some(condition) = attribute(xml, span, b"style:condition")?.and_then(|s| condition(&s))
+    else {
+        return Ok(None);
+    };
+    let Some(apply_style_name) = attribute(xml, span, b"style:apply-style-name")? else {
+        return Ok(None);
+    };
+    Ok(Some(cf::Condition {
+        condition,
+        apply_style_name,
+        base_cell_address: attribute(xml, span, b"style:base-cell-address")?,
+    }))
+}
+
+fn merge_rect(rects: &mut Vec<Rect>, r: Rect) {
+    if let Some(last) = rects.last_mut() {
+        if last.0 == r.0 && last.2 == r.2 && last.3 + 1 == r.1 {
+            last.3 = r.3;
+            return;
+        }
+        if last.1 == r.1 && last.3 == r.3 && last.2 + 1 == r.0 {
+            last.2 = r.2;
+            return;
+        }
+    }
+    rects.push(r);
+}
+
+/// A map on an unreferenced style is not a worksheet rule. A single rule
+/// may be shared by several styles with different ordinary cell properties.
+pub(super) fn imported(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    sheet: &str,
+) -> Result<Vec<Format>> {
+    let mut by_name = BTreeMap::<String, Vec<usize>>::new();
+    let mut keys = BTreeMap::new();
+    let mut rules = Vec::new();
+    for (i, s) in spans.iter().enumerate().take(table) {
+        if !is_element(s, STYLE, "style")
+            || attribute(xml, s, b"style:family")?.as_deref() != Some("table-cell")
+        {
+            continue;
+        }
+        let Some(name) = attribute(xml, s, b"style:name")? else {
+            continue;
+        };
+        let mut list = Vec::new();
+        for child in super::drawing::direct(spans, i, STYLE, "map") {
+            let Some(mut rule) = rule(xml, &spans[child])? else {
+                continue;
+            };
+            if let Some((owner, rect)) = rule.base_cell_address.as_deref().and_then(parse_address) {
+                rule.base_cell_address = Some(address(owner.as_deref().unwrap_or(sheet), rect));
+            }
+            // The same rule may be first in one style and second in
+            // another. Only identical occurrences in one list need a tie-break.
+            let mut key = format!(
+                "{}\0{}\0{}",
+                rule.condition,
+                rule.apply_style_name,
+                rule.base_cell_address.as_deref().unwrap_or("")
+            );
+            while keys.get(&key).is_some_and(|i| list.contains(i)) {
+                key.push('\0');
+            }
+            let index = *keys.entry(key).or_insert_with(|| {
+                rules.push((rule, Vec::new()));
+                rules.len() - 1
+            });
+            list.push(index);
+        }
+        if !list.is_empty() {
+            by_name.insert(name, list);
+        }
+    }
+    let mut out = Vec::new();
+    if by_name.is_empty() {
+        return Ok(out);
+    }
+    let mut order = Vec::new();
+    for row in row_runs(xml, spans, table)? {
+        for cell in cell_runs(xml, spans, row.span)? {
+            let Some(name) = attribute(xml, &spans[cell.span], b"table:style-name")? else {
+                continue;
+            };
+            let Some(list) = by_name.get(&name) else {
+                continue;
+            };
+            for (position, &index) in list.iter().enumerate() {
+                let rects = &mut rules[index].1;
+                if rects.is_empty() {
+                    let at = order
+                        .iter()
+                        .position(|j| list[position + 1..].contains(j))
+                        .unwrap_or(order.len());
+                    order.insert(at, index);
+                }
+                merge_rect(
+                    rects,
+                    (
+                        row.first,
+                        cell.first,
+                        row.first.saturating_add(row.repeat) - 1,
+                        cell.first.saturating_add(cell.repeat) - 1,
+                    ),
+                );
+            }
+        }
+    }
+    for i in order {
+        let (condition, rects) = &mut rules[i];
+        rects.sort_unstable_by_key(|r| (r.1, r.3, r.0));
+        let mut areas = Vec::new();
+        for rect in rects.drain(..) {
+            merge_rect(&mut areas, rect);
+        }
+        areas.sort_unstable();
+        out.push(Format {
+            target_range_addresses: areas.into_iter().map(|r| address(sheet, r)).collect(),
+            rules: vec![cf::Rule::Condition(condition.clone())],
+        });
+    }
+    Ok(out)
+}
+
+pub(crate) fn source<'a>(
+    package: &Archive,
+    bytes: &'a [u8],
+    sheet: &str,
+    max: usize,
+) -> Result<Cow<'a, [u8]>> {
+    let xml = package.content_xml();
+    if xml.contains(":map") {
+        let spans = scan(xml)?;
+        let (table, container, _) = format_spans(xml, &spans, sheet)?;
+        if container.is_none() {
+            let formats = imported(xml, &spans, table, sheet)?;
+            if !formats.is_empty() {
+                let mut markup = String::new();
+                cf::write_conditional_formats(&mut markup, &formats)?;
+                let at = after_rows(&spans, table);
+                let edit = (at..at, bind(markup, xml, "calcext", CALCEXT).into_bytes());
+                return Ok(Cow::Owned(splice_sheet(bytes, vec![edit], max)?));
+            }
+        }
+    }
+    Ok(Cow::Borrowed(bytes))
+}
+
+#[derive(Default)]
+struct Rules {
+    ranges: Vec<(Rect, usize)>,
+    maps: Vec<String>,
+}
+
+// Normalize Calc's display names, optional formula prefix and absolute
+// address spelling before comparing a map to the desired rule.
+fn render(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<String> {
+    let test = expression(&rule.condition)?;
+    let name = names
+        .get(&rule.apply_style_name)
+        .unwrap_or(&rule.apply_style_name);
+    let mut map = format!(
+        r#"<style:map style:condition="of:{}" style:apply-style-name="{}""#,
+        escape_xml(&test),
+        escape_xml(name)
+    );
+    if let Some(base) = &rule.base_cell_address {
+        let normalized = parse_address(base).and_then(|(sheet, rect)| Some(address(&sheet?, rect)));
+        map.push_str(&format!(
+            r#" style:base-cell-address="{}""#,
+            escape_xml(normalized.as_deref().unwrap_or(base))
+        ));
+    }
+    map.push_str("/>");
+    Some(map)
+}
+
+impl Rules {
+    fn push(&mut self, format: &Format, names: &BTreeMap<String, String>) {
+        for rule in &format.rules {
+            let cf::Rule::Condition(rule) = rule else {
+                continue;
+            };
+            if !names.contains_key(&rule.apply_style_name) {
+                continue;
+            }
+            let Some(map) = render(rule, names) else {
+                continue;
+            };
+            for target in &format.target_range_addresses {
+                if let Some((_, rect)) = parse_address(target) {
+                    self.ranges.push((rect, self.maps.len()));
+                }
+            }
+            self.maps.push(map);
+        }
+    }
+}
+
+// Clear the map before checking whether its named style can go. This also
+// makes deleting the last map-only rule observable, even though promoting
+// it and dropping its extension leave identical sheet markup.
+pub(super) fn edited(bytes: Vec<u8>, sheet: &str, max: usize) -> Result<Vec<u8>> {
+    let package = Archive::from_bytes(bytes)?;
+    Ok(refresh(&package, &package, max, &|s| s == sheet)?.unwrap_or_else(|| package.into_bytes()))
+}
+
+pub(crate) fn refresh(
+    package: &Archive,
+    before: &Archive,
+    max: usize,
+    removed: &dyn Fn(&str) -> bool,
+) -> Result<Option<Vec<u8>>> {
+    let xml = package.content_xml();
+    let old = before.content_xml();
+    if !xml.contains(":conditional-format")
+        && !old.contains(":conditional-format")
+        && !old.contains(":map")
+    {
+        return Ok(None);
+    }
+    let spans = scan(xml)?;
+    let mut names = BTreeMap::new();
+    if let Some(styles) = package.styles_xml() {
+        for s in scan(styles)?
+            .iter()
+            .filter(|s| is_element(s, STYLE, "style"))
+        {
+            if attribute(styles, s, b"style:family")?.as_deref() == Some("table-cell")
+                && let Some(name) = attribute(styles, s, b"style:name")?
+            {
+                if let Some(display) = attribute(styles, s, b"style:display-name")? {
+                    names.entry(display).or_insert_with(|| name.clone());
+                }
+                names.insert(name.clone(), name);
+            }
+        }
+    }
+    let mut styles = styles::Styles::read(xml, &spans, &names)?;
+    let mut edits = Vec::new();
+    let mut previous = None;
+    let had_maps = old.contains(":map");
+    for table in children(&spans, spreadsheet(&spans)?, TABLE, "table") {
+        let mut rules = Rules::default();
+        let containers = children(&spans, table, CALCEXT, "conditional-formats");
+        if containers.is_empty() {
+            let Some(sheet) = attribute(xml, &spans[table], b"table:name")? else {
+                continue;
+            };
+            if !removed(&sheet) {
+                if !had_maps {
+                    continue;
+                }
+                if previous.is_none() {
+                    previous = Some(scan(old)?);
+                }
+                let Some(prev) = previous.as_deref() else {
+                    continue;
+                };
+                let Ok((original, None, _)) = format_spans(old, prev, &sheet) else {
+                    continue;
+                };
+                let formats = imported(old, prev, original, &sheet)?;
+                if formats.is_empty() {
+                    continue;
+                }
+                let mut markup = String::new();
+                cf::write_conditional_formats(&mut markup, &formats)?;
+                let at = after_rows(&spans, table);
+                edits.push((at..at, bind(markup, xml, "calcext", CALCEXT).into_bytes()));
+                for format in &formats {
+                    rules.push(format, &names);
+                }
+            }
+        }
+        for container in containers {
+            for i in children(&spans, container, CALCEXT, "conditional-format") {
+                rules.push(&parse_format(xml, &spans, i)?, &names);
+            }
+        }
+        grid::project(xml, &spans, table, &rules, &mut styles, &mut edits)?;
+    }
+    styles.finish(xml, old, &spans, &mut edits)?;
+    if edits.is_empty() {
+        return Ok(None);
+    }
+    splice_sheet(&package.shared_bytes_owner(), edits, max).map(Some)
+}

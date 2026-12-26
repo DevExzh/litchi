@@ -12,6 +12,7 @@ mod bands;
 mod structure;
 pub use structure::ColumnEdit;
 mod chart;
+mod conditional;
 mod drawing;
 
 use std::{
@@ -2349,7 +2350,7 @@ impl Edit {
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<usize> {
         let (bytes, position) = crate::advanced::sheet_features::add_format(
-            &self.candidate,
+            &self.rule_source(sheet)?,
             sheet,
             format,
             style,
@@ -2373,7 +2374,7 @@ impl Edit {
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<()> {
         let bytes = crate::advanced::sheet_features::set_format(
-            &self.candidate,
+            &self.rule_source(sheet)?,
             sheet,
             index,
             format,
@@ -2390,7 +2391,7 @@ impl Edit {
     /// Returns an error for a missing format, bounds, or splice failure.
     pub fn remove_sheet_format(&mut self, sheet: &str, index: usize) -> FamilyResult<()> {
         let bytes = crate::advanced::sheet_features::remove_format(
-            &self.candidate,
+            &self.rule_source(sheet)?,
             sheet,
             index,
             self.before.limits.package_bytes,
@@ -3197,7 +3198,7 @@ impl Edit {
         Ok(self.commit_core(policy)?)
     }
 
-    pub(crate) fn commit_core(self, policy: SecurityWritePolicy) -> CoreResult<Commit> {
+    pub(crate) fn commit_core(mut self, policy: SecurityWritePolicy) -> CoreResult<Commit> {
         // Resource admission belongs to the first operation on an edit, not
         // to edit construction.  This also covers an untouched edit whose
         // first operation is commit, before a no-op snapshot is published.
@@ -3211,6 +3212,7 @@ impl Edit {
                 diagnostics: Diagnostics::unchanged(self.steps.len()),
             });
         }
+        self.project_rules()?;
         let operation_count = self.steps.len();
         let content_provenance_spliced = self.spliced_parts.contains("content.xml");
         enforce_security_policy(&self.before, policy, &self.steps, &self.candidate)?;

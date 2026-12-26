@@ -1,0 +1,45 @@
+//! Keep rule edits and the cell assignments in their reversible package edit.
+use super::{CoreResult, Edit};
+use crate::advanced::sheet_features::maps;
+use std::borrow::Cow;
+
+impl Edit {
+    pub(super) fn rule_source(&self, sheet: &str) -> CoreResult<Cow<'_, [u8]>> {
+        maps::source(
+            &self.package,
+            &self.candidate,
+            sheet,
+            self.before.limits.package_bytes,
+        )
+    }
+
+    pub(super) fn project_rules(&mut self) -> CoreResult<()> {
+        // Removing a sheet does not change any remaining cell assignments.
+        // A rule replacement already projected before releasing named styles.
+        if self.steps.last().is_some_and(|s| {
+            matches!(
+                s.op.as_str(),
+                "sheet.remove" | "conditional-format.remove" | "conditional-format.set"
+            )
+        }) {
+            return Ok(());
+        }
+        if let Some(bytes) = maps::refresh(
+            &self.package,
+            &self.before.package,
+            self.before.limits.package_bytes,
+            &|name| {
+                self.steps.iter().any(|step| {
+                    step.target == name
+                        && matches!(
+                            step.op.as_str(),
+                            "conditional-format.remove" | "conditional-format.edit"
+                        )
+                })
+            },
+        )? {
+            self.stage_spliced("conditional-format.edit", "cells", bytes)?;
+        }
+        Ok(())
+    }
+}
