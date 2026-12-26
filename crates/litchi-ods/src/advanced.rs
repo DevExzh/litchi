@@ -1941,8 +1941,7 @@ pub(crate) fn copy_sheet(
         || package.styles_xml().is_some_and(|x| x.contains(":map"))
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
-                || is_element(s, TABLE, "named-expression")
-                    && xml[s.start..s.tag_end].contains(r#"table:name="Print_Titles""#)
+                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
                 || copy_at.is_none()
                     && (is_element(s, STYLE, "map")
                         || is_element(s, TABLE, "named-range")

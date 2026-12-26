@@ -10,7 +10,7 @@ use std::ops::Range;
 
 const NAME: &str = "Print_Titles";
 
-type Axes = [Option<Range<u32>>; 2];
+pub(super) type Axes = [Option<Range<u32>>; 2];
 
 fn bands(xml: &str, span: &Span, sheet: &str) -> Result<Option<Axes>> {
     let value = if span.local == "named-expression" {
@@ -205,17 +205,7 @@ pub(super) fn removal(xml: &str, spans: &[Span], span: &Span) -> Range<usize> {
 
 /// A title can disappear with its only row or column. Other names still
 /// follow the ordinary rules for deleting a referenced range.
-pub(super) fn remove_line(
-    sheet: &str,
-    name: Option<&str>,
-    formula: Option<&str>,
-    rows: bool,
-    at: u32,
-) -> Option<String> {
-    if !name?.eq_ignore_ascii_case(NAME) {
-        return None;
-    }
-    let mut axes = read(sheet, formula?)?;
+pub(super) fn remove_line(sheet: &str, mut axes: Axes, rows: bool, at: u32) -> Option<String> {
     if axes[usize::from(rows)].take()? != (at..at.checked_add(1)?) {
         return None;
     }
@@ -226,30 +216,49 @@ pub(super) fn remove_line(
     })
 }
 
+/// Excel writes a single band as a full-grid named range.
+pub(super) fn retarget(tag: &str, sheet: &str, axes: &Axes, range: bool) -> Result<String> {
+    let [cols, rows] = axes;
+    if !range {
+        let (_, formula) = expression(sheet, cols.as_ref(), rows.as_ref());
+        return set_attr(tag, "table:expression", Some(&formula));
+    }
+    let sheet = quoted_sheet(sheet);
+    let cols = cols.clone().unwrap_or(0..super::MAX_COLUMNS);
+    let rows = rows.clone().unwrap_or(0..super::MAX_ROWS);
+    let address = format!(
+        "{sheet}.${}${}:{sheet}.${}${}",
+        column_letters(cols.start),
+        rows.start + 1,
+        column_letters(cols.end - 1),
+        rows.end
+    );
+    set_attr(tag, "table:cell-range-address", Some(&address))
+}
+
 impl super::shift::Grid<'_> {
     /// Replace only the local name inside the copy, leaving the source intact.
     pub(in crate::advanced) fn copied_title(
         &self,
         destination: &str,
     ) -> Result<Option<super::super::Splice>> {
-        for host in children(self.spans, self.table, TABLE, "named-expressions") {
-            for i in children(self.spans, host, TABLE, "named-expression") {
-                let span = &self.spans[i];
-                if attribute(self.xml, span, b"table:name")?.as_deref() != Some(NAME) {
-                    continue;
-                }
-                if let Some(value) = attribute(self.xml, span, b"table:expression")?
-                    && let Some([cols, rows]) = read(self.sheet, &value)
-                {
-                    let (base, formula) = expression(destination, cols.as_ref(), rows.as_ref());
-                    let tag = set_attr(
-                        &self.xml[span.start..span.tag_end],
-                        "table:expression",
-                        Some(&formula),
-                    )?;
-                    let tag = set_attr(&tag, "table:base-cell-address", Some(&base))?;
-                    return Ok(Some((span.start..span.tag_end, tag.into_bytes())));
-                }
+        let table = &self.spans[self.table];
+        for span in &self.spans[self.table + 1..] {
+            if span.start >= table.end {
+                break;
+            }
+            if span.parent.and_then(|i| self.spans[i].parent) == Some(self.table)
+                && let Some(axes) = local(self.xml, self.spans, span)
+            {
+                let tag = retarget(
+                    &self.xml[span.start..span.tag_end],
+                    destination,
+                    &axes,
+                    span.local == "named-range",
+                )?;
+                let base = format!("{}.$A$1", quoted_sheet(destination));
+                let tag = set_attr(&tag, "table:base-cell-address", Some(&base))?;
+                return Ok(Some((span.start..span.tag_end, tag.into_bytes())));
             }
         }
         Ok(None)

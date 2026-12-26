@@ -402,3 +402,35 @@ fn moving_either_sheet_keeps_print_titles_local() {
         assert!(part(&moved, "content.xml").contains("[Sheet1.$1:.$2]"));
     }
 }
+
+#[test]
+fn excel_single_title_range_can_move_copy_and_disappear() {
+    for (address, copied, line) in [
+        ("S.$A$2:S.$XFD$2", "Copy.$A$2:Copy.$XFD$2", "row[2]"),
+        ("S.$B$1:S.$B$1048576", "Copy.$B$1:Copy.$B$1048576", "col[B]"),
+    ] {
+        let names = format!(
+            r#"<table:named-expressions><table:named-range table:name="Print_Titles" table:cell-range-address="{address}" table:base-cell-address="S.$A$1"/></table:named-expressions>"#
+        );
+        let rows = r#"<table:table-row table:number-rows-repeated="4"><table:table-cell table:number-columns-repeated="4"/></table:table-row>"#;
+        let file = super::structure::input("", "", rows, &names, "");
+        let mut copy = litchi_ops::BatchItem::new("add");
+        copy.parent = Some("/".into());
+        copy.from = Some("/S".into());
+        copy.props = Some(litchi_ops::Props::from_wire([("name", "Copy")]));
+        let book = file.apply(copy).must().into_file();
+        let xml = part(&book, "content.xml");
+        assert!(xml.contains(copied) && xml.contains(address), "{xml}");
+        let removed = book.remove(format!("/Copy/{line}").as_str()).must();
+        let xml = part(&removed, "content.xml");
+        assert_eq!(xml.matches("Print_Titles").count(), 1);
+        assert!(xml.contains(address));
+        assert!(
+            !part(
+                &file.remove(format!("/S/{line}").as_str()).must(),
+                "content.xml"
+            )
+            .contains("Print_Titles")
+        );
+    }
+}

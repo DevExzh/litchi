@@ -236,6 +236,15 @@ impl Grid<'_> {
                     .find(|(k, _)| k == name)
                     .map(|(_, v)| v.as_str())
             };
+            let title = if named && selected {
+                super::titles::local(xml, spans, s)
+            } else {
+                None
+            };
+            if title.is_some() && matches!(change, Change::Copy(_)) {
+                // Only the destination fragment receives the new sheet name.
+                continue;
+            }
             let mut deleted = false;
             if selected
                 && let Change::Line {
@@ -243,14 +252,8 @@ impl Grid<'_> {
                     action: Action::Remove(at),
                 } = change
             {
-                if named
-                    && let Some(formula) = super::titles::remove_line(
-                        self.sheet,
-                        attr("table:name"),
-                        attr("table:expression"),
-                        rows,
-                        at,
-                    )
+                if let Some(axes) = title
+                    && let Some(formula) = super::titles::remove_line(self.sheet, axes, rows, at)
                 {
                     if formula.is_empty() {
                         put(edits, super::titles::removal(xml, spans, s), String::new());
