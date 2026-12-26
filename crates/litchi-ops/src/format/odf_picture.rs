@@ -107,7 +107,7 @@ mod placement {
 
     /// Degrees from zero up to a full turn, at the precision PPTX has.
     pub(crate) fn normalize(degrees: f64) -> f64 {
-        ((degrees * 60_000.0).round() / 60_000.0).rem_euclid(360.0)
+        ((degrees.rem_euclid(360.) * 60_000.0).round() / 60_000.0).rem_euclid(360.0)
     }
 
     pub(crate) fn read_transform(

@@ -442,3 +442,12 @@ fn remove_all_image_representations_only_at_last_use() {
     let gone = kept.remove(PIC).must();
     assert!(!part(&gone, "META-INF/manifest.xml").contains("image/"));
 }
+
+#[test]
+fn large_finite_angles_never_emit_nan() {
+    let rotated = anchored()
+        .set(PIC, props! {Key::wire("RoTation")=>1e308})
+        .must();
+    assert!(!part(&rotated, "content.xml").contains("NaN"));
+    assert_eq!(prop(&rotated, PIC, "rotation").as_deref(), Some("296"));
+}
