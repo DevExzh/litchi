@@ -56,11 +56,11 @@ use super::super::{
     StyleBlock, StyleSheet, StyleType, TabAlignment, TabLeader, TabStop, Table,
     TableAutoformatFlag, TableCellBorders, TableCellMergeRole, TableCellTextFlow,
     TableCellVerticalAlignment, TableDistanceUnit, TableEdgeDistances, TableHorizontalPosition,
-    TableHorizontalReference, TableIndentUnit, TablePreferredWidth, TablePreferredWidthUnit,
-    TableRowAlignment, TableRowBandIndex, TableRowBorders, TableRowCellDefaults, TableRowGeometry,
-    TableRowHeight, TableShading, TableVerticalPosition, TableVerticalReference, TextDirection,
-    Timestamp, UnderlineStyle, UserProperty, VerticalAlignment, XmlNamespace, annotation,
-    document_variable, field, form_field, navigation_entry, section, user_property,
+    TableHorizontalReference, TablePreferredWidth, TablePreferredWidthUnit, TableRowAlignment,
+    TableRowBandIndex, TableRowBorders, TableRowCellDefaults, TableRowGeometry, TableRowHeight,
+    TableShading, TableVerticalPosition, TableVerticalReference, TextDirection, Timestamp,
+    UnderlineStyle, UserProperty, VerticalAlignment, XmlNamespace, annotation, document_variable,
+    field, form_field, navigation_entry, section, user_property,
 };
 use crate::model::document::Tree;
 use litchi_codepage::Mbcs;

@@ -152,6 +152,7 @@ impl TableChange<'_> {
                     indent,
                     ..Default::default()
                 },
+                None,
             )?;
         }
         for i in 0..count {

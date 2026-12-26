@@ -872,7 +872,7 @@ struct State {
     table_trailing_width_unit: Option<crate::TablePreferredWidthUnit>,
     table_trailing_width_value: Option<i32>,
     table_indent_value: Option<i32>,
-    table_indent_unit: Option<crate::TableIndentUnit>,
+    table_indent_unit: Option<i32>,
     pending_cell_padding: crate::TableEdgeDistances,
     pending_cell_spacing: crate::TableEdgeDistances,
     pending_cell_layout: crate::TableCellLayout,
@@ -1065,20 +1065,6 @@ fn table_width_unit(parameter: Option<i32>) -> crate::Result<crate::TablePreferr
         )),
     }
 }
-fn table_indent_unit(parameter: Option<i32>) -> crate::Result<crate::TableIndentUnit> {
-    match parameter {
-        Some(0) => Ok(crate::TableIndentUnit::Auto),
-        Some(1) => Ok(crate::TableIndentUnit::Twips),
-        Some(2) => Ok(crate::TableIndentUnit::Nil),
-        Some(3) => Ok(crate::TableIndentUnit::Percent),
-        None => Err(crate::Error::MalformedDocument(
-            "RTF tblindtype requires a parameter".to_string(),
-        )),
-        Some(_) => Err(crate::Error::MalformedDocument(
-            "RTF tblindtype must be in 0..=3".to_string(),
-        )),
-    }
-}
 /// Clamp a table width value into `0..=maximum`, noting the repair.
 ///
 /// Word writes percentage widths above 100% (`\trftsWidth2\trwWidth6199`)
@@ -1195,13 +1181,10 @@ fn resolve_row_geometry(
         repaired,
     )?);
     if state.table_indent_value.is_some() || state.table_indent_unit.is_some() {
-        let unit = state
-            .table_indent_unit
-            .unwrap_or(crate::TableIndentUnit::Twips);
-        geometry.set_indent(Some(crate::TableIndent::new(
-            unit,
+        geometry.read_indent(
+            state.table_indent_unit.unwrap_or(3),
             state.table_indent_value.unwrap_or(0),
-        )?));
+        );
     }
     geometry.validate()?;
     Ok(geometry)

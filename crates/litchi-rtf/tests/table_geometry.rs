@@ -14,7 +14,7 @@ fn write(document: &Tree<'_>) -> String {
 
 #[test]
 fn parses_owned_geometry_widths_height_semantics_and_canonical_round_trip() {
-    let source = r"{\rtf1\trowd\trgaph108\trleft-108\trrh240\trftsWidth2\trwWidth2500\trautofit1\tblind-120\tblindtype1\clftsWidth3\clwWidth900\clmgf\cellx900\clftsWidth2\clwWidth2500\clmrg\cellx2100\intbl A\cell B\cell\row\trowd\trrh-300\trftsWidth1\trautofit0\tblind0\tblindtype2\clftsWidth0\clwWidth0\cellx1200\intbl C\cell\row}";
+    let source = r"{\rtf1\trowd\trgaph108\trleft-108\trrh240\trftsWidth2\trwWidth2500\trautofit1\tblind-120\tblindtype3\clftsWidth3\clwWidth900\clmgf\cellx900\clftsWidth2\clwWidth2500\clmrg\cellx2100\intbl A\cell B\cell\row\trowd\trrh-300\trftsWidth1\trautofit0\tblind0\tblindtype2\clftsWidth0\clwWidth0\cellx1200\intbl C\cell\row}";
     let document = Tree::parse(source, litchi_rtf::read::OpenOptions::default()).unwrap();
     let rows = document.tables()[0].rows();
     let geometry = rows[0].geometry();
@@ -53,7 +53,7 @@ fn parses_owned_geometry_widths_height_semantics_and_canonical_round_trip() {
         TablePreferredWidthUnit::Null
     );
     let first = write(&document);
-    assert!(first.contains("\\trgaph108\\trleft-108\\trrh240\\trftsWidth2\\trwWidth2500\\trautofit1\\tblind-120\\tblindtype1"));
+    assert!(first.contains("\\trgaph108\\trleft-108\\trrh240\\trftsWidth2\\trwWidth2500\\trautofit1\\tblind-120\\tblindtype3"));
     assert!(first.contains("\\clftsWidth3\\clwWidth900\\clmgf\\cellx900"));
     assert!(first.contains("\\trrh-300\\trftsWidth1\\tblind0\\tblindtype2"));
     let second = write(&Tree::parse(&first, litchi_rtf::read::OpenOptions::default()).unwrap());
@@ -128,10 +128,6 @@ fn rejects_missing_invalid_unpaired_and_out_of_range_controls() {
         "trftsWidth1\\trwWidth1",
         "tblind31681",
         "tblindtype",
-        "tblindtype4",
-        "tblind1\\tblindtype0",
-        "tblind1\\tblindtype2",
-        "tblind5001\\tblindtype3",
         "trrh31681",
         "trrh-31681",
     ];

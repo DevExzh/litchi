@@ -216,7 +216,7 @@ fn text_before_the_first_cell_stays_in_front() {
 
 #[test]
 fn aligned_and_indented_tables_replay_each_row() {
-    let input=br"{\rtf1\ansi\trowd\trqr\tblind180\tblindtype1\cellx1440\pard\intbl one\cell\row\trowd\trqr\tblind180\tblindtype1\cellx1440\pard\intbl two\cell\row}";
+    let input=br"{\rtf1\ansi\trowd\trqr\tblind180\tblindtype3\cellx1440\pard\intbl one\cell\row\trowd\trqr\tblind180\tblindtype3\cellx1440\pard\intbl two\cell\row}";
     let file = replay(input);
     let bytes = file.to_bytes().unwrap();
     let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();
@@ -261,7 +261,7 @@ fn table_indent_moves_the_grid_without_resizing_columns() {
 
 #[test]
 fn a_grid_outside_the_indent_limits_dumps_without_the_indent() {
-    let input = br"{\rtf1\ansi\trowd\trgaph108\trleft0\tblind30000\tblindtype1\cellx4320\pard\intbl text\cell\row}";
+    let input = br"{\rtf1\ansi\trowd\trgaph108\trleft0\tblind30000\tblindtype3\cellx4320\pard\intbl text\cell\row}";
     assert_eq!(table_warnings(&open_bytes(input.to_vec()).unwrap()), 1);
     let file = replay(input);
     assert_eq!(cells(&file), ["text"]);
@@ -269,4 +269,58 @@ fn a_grid_outside_the_indent_limits_dumps_without_the_indent() {
         .set(TABLE, Props::new().with(Key::wire("IndeNT"), "-31680"))
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
+}
+
+#[test]
+fn word_table_indents_follow_the_grid_except_for_twips() {
+    let indent = |file: &File| {
+        file.get(TABLE)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "indent")
+            .map(|p| p.to_string())
+    };
+    for unit in [0, 1, 2, 3, 42] {
+        let input = format!(
+            r"{{\rtf1\ansi\trowd\trgaph108\trleft612\tblind720\tblindtype{unit}\cellx2052\pard\intbl x\cell\row\pard\par}}"
+        );
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        let set = |n| Props::new().with(Key::wire("IndEnt"), n);
+        if unit == 42 {
+            assert_eq!(indent(&file), None);
+            assert_eq!(table_warnings(&file), 1);
+            let e = file.set(TABLE, set(108)).unwrap_err();
+            assert_eq!(e.code(), Code::UnsupportedProperty);
+            assert_eq!(e.property_wire(), Some("IndEnt"));
+            let edited = file
+                .set(TABLE, Props::new().with(Key::wire("align"), "center"))
+                .unwrap();
+            assert!(
+                String::from_utf8(edited.to_bytes().unwrap())
+                    .unwrap()
+                    .contains(r"\tblind720\tblindtype42")
+            );
+            continue;
+        }
+        assert_eq!(indent(&file).as_deref(), Some("720"));
+        assert_eq!(
+            file.set(TABLE, set(720)).unwrap().to_bytes().unwrap(),
+            input.as_bytes()
+        );
+        assert_eq!(indent(&replay(input.as_bytes())), indent(&file));
+        let edited = file.set(TABLE, set(-180)).unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        assert_eq!(indent(&replay(&bytes)).as_deref(), Some("-180"));
+        assert_eq!(
+            edited.set(TABLE, set(-180)).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        assert!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .contains(r"\tblind-180\tblindtype3")
+        );
+    }
 }

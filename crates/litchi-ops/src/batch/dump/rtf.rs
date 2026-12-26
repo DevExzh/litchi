@@ -157,6 +157,7 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
             && row.direction().is_none()
             && geometry.height() == TableRowHeight::Automatic
             && geometry.left_edge_twips().unwrap_or(0) == replay_left
+            && !geometry.has_unresolved_indent()
             && geometry.indent() == indent
             && geometry.half_gap_twips() == Some(ADDED_HALF_GAP)
             && row.positioning().is_empty()

@@ -287,37 +287,49 @@ pub(super) fn set(
                 )
                 .with_property_wire(key.as_str().to_owned())
             })?;
+        if matches!(target, Target::Table(_)) && index == 3 && patch.indent.is_some() {
+            return Err(super::appearance::unsupported(
+                key.as_str(),
+                "the RTF table indent was assigned twice",
+            ));
+        }
         value
             .with_coerced(spec.ty, |v| {
                 assign(file, &mut patch, &targets, index, v.ok_or_else(invalid)?)
             })
-            .map_err(|e| e.with_property_wire(spec.name))?;
+            .map_err(|e| e.with_property_wire(key.as_str()))?;
     }
-    if let Some(n) = patch.indent
-        && n < 0
-    {
+    if let Some(n) = patch.indent {
+        let key = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("indent"))
+            .ok_or_else(invalid)?
+            .0;
         for target in &targets {
             let Target::Table(t) = *target else {
                 return Err(invalid());
             };
             let table = file.0.package.tables().get(t).ok_or_else(invalid)?;
-            if table.rows().iter().any(|row| {
-                let gap = i32::from(row.geometry().half_gap_twips().unwrap_or_default());
-                matches!(
+            for row in table.rows() {
+                let geometry = row.geometry();
+                if geometry.has_unresolved_indent() {
+                    return Err(super::appearance::unsupported(
+                        key.as_str(),
+                        "cannot change an unrecognized RTF table indent unit",
+                    ));
+                }
+                if matches!(
                     patch.alignment.or(row.layout().alignment),
                     None | Some(Align::Left)
-                ) && n - gap < -31680
-            }) {
-                let key = props
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case("indent"))
-                    .ok_or_else(invalid)?
-                    .0;
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "RTF row edge outside table limits",
-                )
-                .with_property_wire(key.as_str().to_owned()));
+                ) {
+                    let left = n - i32::from(geometry.half_gap_twips().unwrap_or_default());
+                    if left < -31680 {
+                        return Err(super::appearance::unsupported(
+                            key.as_str(),
+                            "RTF row edge outside table limits",
+                        ));
+                    }
+                }
             }
         }
     }

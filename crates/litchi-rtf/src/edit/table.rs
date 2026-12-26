@@ -323,7 +323,12 @@ impl Controls {
         Ok(())
     }
 
-    fn row(&mut self, words: &[Word<'_>], patch: &TableFormat) -> Result<(), Error> {
+    fn row(
+        &mut self,
+        words: &[Word<'_>],
+        patch: &TableFormat,
+        current: Option<i32>,
+    ) -> Result<(), Error> {
         self.distances(words, &ROW_PADDING, patch.padding);
         self.distances(words, &ROW_SPACING, [patch.spacing; 4]);
         self.borders(&ROW_BORDERS, patch.borders)?;
@@ -341,11 +346,14 @@ impl Controls {
             );
         }
         if let Some(n) = patch.indent
-            && (number(words, "tblind") != Some(n) || number(words, "tblindtype") != Some(1))
+            && !match number(words, "tblindtype") {
+                Some(0..=2) => current == Some(n),
+                _ => number(words, "tblind") == Some(n),
+            }
         {
             self.set(
                 &["tblind", "tblindtype"],
-                &format!("\\tblind{n}\\tblindtype1"),
+                &format!("\\tblind{n}\\tblindtype3"),
             );
         }
         if let Some(n) = patch.height {
@@ -446,9 +454,14 @@ impl Rewrite<'_> {
     ) -> Result<(), Error> {
         let (start, words) = definition.split_first().ok_or_else(ambiguous)?;
         let patch = self.patch;
+        if patch.indent.is_some() && row.geometry().has_unresolved_indent() {
+            return Err(Error::unsupported_source(
+                "unrecognized RTF table indent unit",
+            ));
+        }
         let mut row_edit = Controls::default();
         if selected.is_empty() {
-            row_edit.row(words, patch)?;
+            row_edit.row(words, patch, row.geometry().indent().map(|i| i.value()))?;
         }
         let original = number(words, "trleft").unwrap_or(0);
         let left = left_edge(
