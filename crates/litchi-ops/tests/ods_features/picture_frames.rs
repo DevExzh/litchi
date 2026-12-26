@@ -148,13 +148,26 @@ fn broken_member_cannot_be_reused_or_dumped() {
 use super::prop;
 const SHAPE: &str = "/Sheet1/shape[1]";
 
+fn repeated(rows: u32, cols: u32, objects: &str) -> File {
+    modify(&anchored(), |xml| {
+        let mut xml = xml.to_owned();
+        let row = xml.rfind("<table:table-row").unwrap() + "<table:table-row".len();
+        xml.insert_str(row, &format!(r#" table:number-rows-repeated="{rows}""#));
+        let cell = xml.find("<table:table-cell><draw:frame ").unwrap();
+        xml.insert_str(cell + "<table:table-cell>".len(), objects);
+        xml.insert_str(cell+"<table:table-cell".len(),&format!(r#" table:number-columns-repeated="{cols}" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0""#));
+        xml
+    })
+}
+
 #[test]
 fn splitting_repeats_keeps_anchored_content_once() {
     for (rows, cols) in [(1, 3), (3, 1), (3, 3)] {
-        let file = modify(&anchored(), |xml| {
-            xml.replace("<table:table-row><table:table-cell table:number-columns-repeated=\"2\"",&format!("<table:table-row table:number-rows-repeated=\"{rows}\"><table:table-cell table:number-columns-repeated=\"2\""))
-        .replace("<table:table-cell><draw:frame ",&format!(r#"<table:table-cell table:number-columns-repeated="{cols}" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:annotation/><draw:rect draw:name="Stamp"/><draw:frame draw:name="Sales"><draw:object xlink:href="./Sales"/></draw:frame><draw:frame "#))
-        });
+        let file = repeated(
+            rows,
+            cols,
+            r#"<office:annotation/><draw:rect draw:name="Stamp"/><draw:frame draw:name="Sales"><draw:object xlink:href="./Sales"/></draw:frame>"#,
+        );
         let target = if rows == 1 {
             "D3:E5"
         } else if cols == 1 {
@@ -470,11 +483,7 @@ fn relative_path_survives_equal_bytes() {
 
 #[test]
 fn line_edits_split_only_the_repeated_data() {
-    let file = modify(&anchored(), |xml| {
-        xml.replace("<table:table-row><table:table-cell table:number-columns-repeated=\"2\"",
-                    "<table:table-row table:number-rows-repeated=\"3\"><table:table-cell table:number-columns-repeated=\"2\"")
-            .replace("<table:table-cell><draw:frame ", "<table:table-cell table:number-columns-repeated=\"3\"><office:annotation/><draw:frame ")
-    });
+    let file = repeated(3, 3, r#"<draw:rect draw:name="Badge"/>"#);
     let at = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
     for (kind, later, axis) in [
         ("row", "/Sheet1/row[4]", "y"),
@@ -483,12 +492,7 @@ fn line_edits_split_only_the_repeated_data() {
         let check = |book: &File, origin: &str| {
             assert_eq!(book.query("picture").must().count(), 1, "{kind}");
             assert_eq!(prop(book, PIC, axis).as_deref(), Some(origin));
-            assert_eq!(
-                part(book, "content.xml")
-                    .matches("<office:annotation")
-                    .count(),
-                1
-            );
+            assert_eq!(part(book, "content.xml").matches("<draw:rect").count(), 1);
         };
         check(
             &file
@@ -499,6 +503,15 @@ fn line_edits_split_only_the_repeated_data() {
         );
         check(&file.move_to(later, at(0)).must(), "3");
         check(&file.move_to(later, at(2)).must(), "3");
+        check(&file.remove(later).must(), "2");
+        let first = if kind == "row" {
+            "/Sheet1/row[3]"
+        } else {
+            "/Sheet1/col[C]"
+        };
+        let removed = file.remove(first).must();
+        assert_eq!(removed.query("picture").must().count(), 0);
+        assert!(!part(&removed, "content.xml").contains("<draw:rect"));
     }
 }
 

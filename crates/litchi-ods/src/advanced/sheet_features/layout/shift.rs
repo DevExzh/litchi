@@ -472,7 +472,7 @@ pub(in crate::advanced) fn shift(
             })
             .map_or(s.start, |prev| prev.start);
         let inner = columns::nested(s, &mut edits);
-        let repeat = |n| grid.fragment(run, n, "table:number-rows-repeated", inner);
+        let repeat = |n, keep| grid.fragment(run, n, "table:number-rows-repeated", inner, keep);
         if let Some(mut data) = insert {
             if filtered(xml, s)? && data == sf::row_markup(1, &[], "", None) {
                 data = data.replacen(
@@ -481,22 +481,22 @@ pub(in crate::advanced) fn shift(
                     1,
                 );
             }
-            if run.repeat < MAX_ROWS && data == repeat(1)? {
-                markup = repeat(run.repeat + 1)?;
+            if run.repeat < MAX_ROWS && data == repeat(1, true)? {
+                markup = repeat(run.repeat + 1, true)?;
                 columns::consume(inner);
                 s.start..s.end
             } else if at == run.first {
                 markup = data;
                 start..start
             } else {
-                markup = repeat(at - run.first)?;
+                markup = repeat(at - run.first, true)?;
                 markup.push_str(&data);
-                markup.push_str(&repeat(run.repeat - (at - run.first))?);
+                markup.push_str(&repeat(run.repeat - (at - run.first), false)?);
                 columns::consume(inner);
                 s.start..s.end
             }
         } else if run.repeat > 1 {
-            markup = repeat(run.repeat - 1)?;
+            markup = repeat(run.repeat - 1, at != run.first)?;
             columns::consume(inner);
             s.start..s.end
         } else {
