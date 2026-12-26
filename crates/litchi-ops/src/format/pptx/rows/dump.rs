@@ -51,6 +51,13 @@ pub(crate) struct Cell {
 }
 
 impl Node<'_> {
+    pub(crate) fn dump_table_index(&self) -> Option<&litchi_pptx::table::shape::TableIndex> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        tree.table_index().ok()
+    }
+
     pub(crate) fn replay_table(
         &self,
         props: &mut Props<'static>,

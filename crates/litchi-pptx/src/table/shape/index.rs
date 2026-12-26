@@ -61,6 +61,14 @@ impl TableIndex {
         Span::from(&self.spans.table).get(self.frame.view().xml()?)
     }
 
+    /// Read the frame with the shape tree's cached namespace bindings.
+    #[doc(hidden)]
+    pub fn frame_reader(&self) -> Result<quick_xml::NsReader<&[u8]>> {
+        let mut reader = quick_xml::NsReader::from_reader(self.frame.view().xml()?);
+        *reader.resolver_mut() = self.frame.table_scope()?;
+        Ok(reader)
+    }
+
     /// Read the table properties with the frame's inherited namespaces.
     #[doc(hidden)]
     pub fn properties(&self) -> Result<Option<&super::Properties>> {

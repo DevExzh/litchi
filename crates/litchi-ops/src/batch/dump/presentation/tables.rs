@@ -5,6 +5,8 @@ use super::{
 use crate::Key;
 use crate::format::pptx::fits_attribute;
 use litchi_drawingml::text::body::RunKind;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::events::Event;
 
 #[derive(Default)]
 pub(super) struct Tables(Vec<Entry>);
@@ -171,10 +173,13 @@ fn write(
     let Some((rows, cols)) = table.replay_table(&mut add, &mut flags.style) else {
         return Ok(false);
     };
+    if let Some(index) = table.dump_table_index() {
+        flags.inspect(index.frame_reader()?);
+    }
     let loss = &mut flags.formatting;
     if let Some(shape) = table.shape() {
         let frame = shape.view();
-        flags.frame = frame.name().is_none_or(str::is_empty)
+        flags.frame |= frame.name().is_none_or(str::is_empty)
             || frame.transform()?.is_some_and(|t| {
                 t.flip_horizontal() || t.flip_vertical() || t.rotation().value() != 0
             });
@@ -315,4 +320,164 @@ fn write(
         out.set(&path, props);
     }
     Ok(true)
+}
+
+impl Loss {
+    // Inspect the entire graphic frame. A table's visibility and click
+    // actions live outside the grid. Stop once both kinds of loss are known.
+    fn inspect(&mut self, mut reader: quick_xml::NsReader<&[u8]>) {
+        let mut stack: Vec<quick_xml::events::BytesStart<'_>> = Vec::new();
+        let mut grid = None;
+        loop {
+            let Ok((namespace, event)) = reader.read_resolved_event() else {
+                self.frame = true;
+                break;
+            };
+            let open = matches!(event, Event::Start(_));
+            let tag = match event {
+                Event::Start(tag) | Event::Empty(tag) => tag,
+                Event::End(_) => {
+                    stack.pop();
+                    if grid == Some(stack.len()) {
+                        grid = None;
+                    }
+                    continue;
+                },
+                Event::Eof => break,
+                _ => continue,
+            };
+            let name = tag.local_name();
+            if name.as_ref() == b"tbl" && open {
+                grid.get_or_insert(stack.len());
+            }
+            let parent = stack.last().map(|t| t.local_name());
+            let allowed = attributes(
+                namespace,
+                parent.as_ref().map_or(b"", |n| n.as_ref()),
+                name.as_ref(),
+            );
+            let mut lost = allowed.is_none();
+            for attr in tag.checked_attributes() {
+                let Ok(attr) = attr else {
+                    lost = true;
+                    continue;
+                };
+                let key = attr.key.as_ref();
+                if key == b"xmlns" || key.starts_with(b"xmlns:") {
+                    continue;
+                }
+                lost |= !allowed.unwrap_or_default().contains(&key);
+            }
+            if grid.is_some() {
+                self.formatting |= lost;
+            } else {
+                self.frame |= lost;
+            }
+            if self.frame && self.formatting {
+                break;
+            }
+            if open {
+                stack.push(tag);
+            }
+        }
+    }
+}
+
+// Accept the table and cell writers' markup and inert producer metadata.
+// The parent distinguishes a paragraph run from the contents of a field.
+fn attributes(
+    namespace: quick_xml::name::ResolveResult<'_>,
+    parent: &[u8],
+    name: &[u8],
+) -> Option<&'static [&'static [u8]]> {
+    use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
+    let quick_xml::name::ResolveResult::Bound(ns) = namespace else {
+        return None;
+    };
+    Some(match ns.as_ref() {
+        DRAWINGML_NAMESPACE | STRICT_DRAWINGML_NAMESPACE => match (parent, name) {
+            (b"graphicFrame", b"graphic")
+            | (b"graphicData", b"tbl")
+            | (b"tbl", b"tblGrid")
+            | (b"tblPr", b"tableStyleId")
+            | (b"tc", b"txBody")
+            | (b"txBody", b"lstStyle" | b"p")
+            | (b"p", b"br" | b"r")
+            | (b"pPr", b"lnSpc" | b"spcBef" | b"spcAft" | b"buNone")
+            | (
+                b"tcPr" | b"rPr" | b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr",
+                b"solidFill" | b"noFill",
+            )
+            | (b"pPr", b"tabLst")
+            | (b"cNvPr" | b"gridCol" | b"tr", b"extLst") => &[],
+            (b"graphic", b"graphicData") | (b"extLst", b"ext") => &[b"uri"],
+            (b"xfrm", b"off") => &[b"x", b"y"],
+            (b"xfrm", b"ext") => &[b"cx", b"cy"],
+            (b"cNvGraphicFramePr", b"graphicFrameLocks") => &[b"noGrp"],
+            (b"tbl", b"tblPr") => &[
+                b"firstRow",
+                b"lastRow",
+                b"firstCol",
+                b"lastCol",
+                b"bandRow",
+                b"bandCol",
+            ],
+            (b"tr", b"tc") => &[b"gridSpan", b"rowSpan", b"hMerge", b"vMerge"],
+            (b"tc", b"tcPr") => &[b"marL", b"marR", b"marT", b"marB", b"anchor", b"vert"],
+            (b"tcPr", b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr") => &[b"w"],
+            (b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr", b"prstDash")
+            | (b"solidFill", b"srgbClr" | b"schemeClr")
+            | (b"srgbClr" | b"schemeClr", b"alpha")
+            | (b"lnSpc" | b"spcBef" | b"spcAft", b"spcPct" | b"spcPts") => &[b"val"],
+            (b"p", b"pPr") => &[b"algn", b"lvl", b"indent", b"marL", b"marR", b"rtl"],
+            (b"pPr", b"buChar") => &[b"char"],
+            (b"txBody", b"bodyPr") => &[b"wrap"],
+            (b"rPr", b"latin") => &[b"typeface"],
+            (b"tblGrid", b"gridCol") => &[b"w"],
+            (b"tbl", b"tr") => &[b"h"],
+            (b"r", b"t") => &[b"xml:space"],
+            (b"r", b"rPr") => &[
+                b"lang",
+                b"dirty",
+                b"err",
+                b"smtClean",
+                b"b",
+                b"i",
+                b"sz",
+                b"u",
+                b"strike",
+                b"baseline",
+            ],
+            (b"br", b"rPr") | (b"p", b"endParaRPr") | (b"pPr", b"defRPr") => {
+                &[b"lang", b"dirty", b"err", b"smtClean"]
+            },
+            _ => return None,
+        },
+        b"http://schemas.openxmlformats.org/presentationml/2006/main"
+        | b"http://purl.oclc.org/ooxml/presentationml/main" => match (parent, name) {
+            (b"", b"graphicFrame")
+            | (b"graphicFrame", b"nvGraphicFramePr")
+            | (b"nvGraphicFramePr", b"cNvGraphicFramePr" | b"nvPr")
+            | (b"nvPr", b"extLst") => &[],
+            (b"nvGraphicFramePr", b"cNvPr") => &[b"id", b"name", b"descr"],
+            (b"graphicFrame", b"xfrm") => &[b"rot", b"flipH", b"flipV"],
+            (b"nvPr", b"ph") => &[b"idx"],
+            (b"extLst", b"ext") => &[b"uri"],
+            _ => return None,
+        },
+        // PowerPoint assigns these identities to plain tables when saving.
+        b"http://schemas.microsoft.com/office/drawing/2014/main" if parent == b"ext" => {
+            match name {
+                b"creationId" => &[b"id"],
+                b"rowId" | b"colId" => &[b"val"],
+                _ => return None,
+            }
+        },
+        b"http://schemas.microsoft.com/office/powerpoint/2010/main"
+            if parent == b"ext" && name == b"modId" =>
+        {
+            &[b"val"]
+        },
+        _ => return None,
+    })
 }
