@@ -234,16 +234,6 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         let added = out.items.get_mut(first..).unwrap_or_default();
         let start = added.partition_point(|item| item.index.is_some());
         added[..start].reverse();
-        // So does each note behind one run.
-        for notes in added[start..].chunk_by_mut(|a, b| a.parent == b.parent) {
-            if notes.first().is_some_and(|item| {
-                item.parent
-                    .as_deref()
-                    .is_some_and(|parent| parent.contains("/r["))
-            }) {
-                notes.reverse();
-            }
-        }
     }
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(

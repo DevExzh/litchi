@@ -199,7 +199,7 @@ impl Ordinals {
             self.anchor = anchor;
             self.before = count;
         }
-        // Start and run insertions precede their peers. Appends follow them.
+        // Only explicit leading insertions precede their peers.
         Some(if anchor.is_multiple_of(2) {
             self.before
         } else {
@@ -353,8 +353,8 @@ impl Objects {
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let i = self.items.len();
         let key = match at {
-            At::End => (place.offset() * 2 + 1, i),
-            _ => (place.offset() * 2, !i),
+            At::Leading(_) => (place.offset() * 2, !i),
+            At::Run(_) | At::End => (place.offset() * 2 + 1, i),
         };
         let under = matches!(kind, Kind::Picture | Kind::Hyperlink | Kind::Break);
         let (axis, name) = match kind {

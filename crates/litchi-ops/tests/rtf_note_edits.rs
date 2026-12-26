@@ -243,3 +243,36 @@ fn repeated_leading_notes_stay_inside_the_document() {
     assert_eq!(text(&next, "/footnote[2]"), "First");
     assert_eq!(text(&next, "/body/p[1]"), "One");
 }
+
+#[test]
+fn repeated_run_anchors_match_separate_commands() {
+    let base = open(br"{\rtf1\ansi\pard A{\b B}C\par}");
+    for (kind, path) in [
+        ("footnote", "/footnote"),
+        ("endnote", "/endnote"),
+        ("comment", "/comments/comment"),
+    ] {
+        for parent in [
+            r#""parent":"/body/p[1]/r[1]""#,
+            r#""parent":"/body/p[1]","index":1"#,
+        ] {
+            let json = format!(
+                r#"[
+                {{"command":"add",{parent},"type":"{kind}","props":{{"text":"Alpha"}}}},
+                {{"command":"add",{parent},"type":"{kind}","props":{{"text":"Beta"}}}},
+                {{"command":"set","path":"{path}[2]","props":{{"text":"Edited"}}}}
+            ]"#
+            );
+            let result = run(&base, &json);
+            let dump = result.dump().unwrap();
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            for file in [&result, replay.file()] {
+                assert_eq!(text(file, &format!("{path}[1]")), "Alpha");
+                assert_eq!(text(file, &format!("{path}[2]")), "Edited");
+            }
+        }
+    }
+}
