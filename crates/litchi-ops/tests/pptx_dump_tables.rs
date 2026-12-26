@@ -393,3 +393,27 @@ fn joining_runs_must_not_create_an_unpublishable_text_token() {
         result.to_bytes().unwrap();
     }
 }
+
+#[test]
+fn a_slide_full_of_tables_keeps_the_grids_that_fit() {
+    let file = rewrite(&deck(), |xml| {
+        let start = xml.find("<p:graphicFrame").unwrap();
+        let end = xml.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len();
+        let frame = &xml[start..end];
+        let frames = (2..702)
+            .map(|i| frame.replace(r#"id="2""#, &format!(r#"id="{i}""#)))
+            .collect::<String>();
+        xml.replace(frame, &frames)
+    });
+    let dump = file.dump().unwrap();
+    let kept = dump
+        .items()
+        .iter()
+        .filter(|item| item.kind.as_deref() == Some("table"))
+        .count();
+    assert!((1..700).contains(&kept), "{kept}");
+    assert!(dump.warnings().iter().any(|w| {
+        w.message()
+            .contains(&format!("omitted {} tables", 700 - kept))
+    }));
+}

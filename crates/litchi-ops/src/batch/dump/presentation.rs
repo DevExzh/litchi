@@ -580,8 +580,10 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
+    let more_drawings = have_pictures || !groups.is_empty() || charts;
+    #[cfg(feature = "pptx")]
     if _selected.is_empty()
-        && let Some(selected) = tables.select(out, &sizes, animations.len())
+        && let Some(selected) = tables.select(out, &mut sizes, animations.len(), !more_drawings)
     {
         // Groups and connector targets can refer to later table ordinals.
         out.items.truncate(start.0);
@@ -589,61 +591,61 @@ fn slides_by_layout(
         return slides_by_layout(out, root, format, by_type, &selected);
     }
     #[cfg(feature = "pptx")]
-    if !tables.is_empty() || have_pictures || !groups.is_empty() || charts {
-        if out.items.len() + animations.len()
+    if more_drawings
+        && (out.items.len() + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
-            || !history::fits(out, &sizes)
-        {
-            tables.omit_all();
-            if charts {
-                charts = false;
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        "dump omitted charts to fit the batch limits",
-                    )
-                    .with_property_wire("chart"),
-                );
-            }
-            if have_pictures {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        "dump omitted pictures to fit the batch limits",
-                    )
-                    .with_property_wire("picture"),
-                );
-            }
-            if !groups.is_empty() {
-                out.warnings.push(Error::new(
+            || !history::fits(out, &sizes))
+    {
+        tables.omit_all();
+        if charts {
+            charts = false;
+            out.warnings.push(
+                Error::new(
                     Code::UnsupportedProperty,
-                    "dump omitted groups and connectors to fit the batch limits",
-                ));
-            }
-            let mut ranges = groups.into_iter().peekable();
-            let mut index = 0;
-            out.items.retain(|item| {
-                ranges.next_if(|range| range.end == index);
-                let keep = ranges.peek().is_none_or(|range| index < range.start);
-                index += 1;
-                keep && !matches!(item.kind.as_deref(), Some("table" | "picture" | "chart"))
-                    && !item
-                        .path
-                        .as_ref()
-                        .or(item.parent.as_ref())
-                        .is_some_and(|p| p.contains("/table[") || p.contains("/picture["))
-            });
-            let mut slides = sizes.iter_mut();
-            for (i, item) in out.items.iter().enumerate() {
-                if item.kind.as_deref() == Some("slide")
-                    && let Some(slide) = slides.next()
-                {
-                    slide.first = i;
-                }
+                    "dump omitted charts to fit the batch limits",
+                )
+                .with_property_wire("chart"),
+            );
+        }
+        if have_pictures {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "dump omitted pictures to fit the batch limits",
+                )
+                .with_property_wire("picture"),
+            );
+        }
+        if !groups.is_empty() {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump omitted groups and connectors to fit the batch limits",
+            ));
+        }
+        let mut ranges = groups.into_iter().peekable();
+        let mut index = 0;
+        out.items.retain(|item| {
+            ranges.next_if(|range| range.end == index);
+            let keep = ranges.peek().is_none_or(|range| index < range.start);
+            index += 1;
+            keep && !matches!(item.kind.as_deref(), Some("table" | "picture" | "chart"))
+                && !item
+                    .path
+                    .as_ref()
+                    .or(item.parent.as_ref())
+                    .is_some_and(|p| p.contains("/table[") || p.contains("/picture["))
+        });
+        let mut slides = sizes.iter_mut();
+        for (i, item) in out.items.iter().enumerate() {
+            if item.kind.as_deref() == Some("slide")
+                && let Some(slide) = slides.next()
+            {
+                slide.first = i;
             }
         }
-        tables.warn(out);
     }
+    #[cfg(feature = "pptx")]
+    tables.warn(out);
     #[cfg(feature = "pptx")]
     if charts {
         out.warnings.push(Error::new(Code::UnsupportedProperty,"dump rebuilds charts from cached values and omits original workbooks, formulas, plot settings and custom styling").with_property_wire("chart"));

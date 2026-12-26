@@ -191,7 +191,7 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
             || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()
             || history.saturating_add(extra) > limits.max_snapshot_bytes()
         {
-            keep[grid.index] = false;
+            keep[grid.index..grid.index + grid.items].fill(false);
             continue;
         }
         prior += grid.edits.bytes;
@@ -253,6 +253,7 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         // The first item adds the slide.
         let items = &out.items[slide.first + 1..end];
         let mut drawing = false;
+        let mut table = false;
         let mut size = SLIDE;
         let mut steps = 0usize;
         let mut adding = false;
@@ -260,6 +261,7 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         for item in items {
             let growth = growth(item);
             size = size.saturating_add(growth);
+            table |= item.kind.as_deref() == Some("table");
             drawing |= matches!(
                 item.kind.as_deref(),
                 Some("table" | "picture" | "connector" | "group" | "chart")
@@ -282,13 +284,18 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             let cell = cell_edit(item);
             steps = steps.saturating_add(if add && adding || cell.is_some() && cell == cells {
                 growth
+            } else if table {
+                // The newly inserted markup occurs only in the postimage.
+                size.saturating_mul(2).saturating_sub(growth)
             } else {
                 size.saturating_mul(2)
             });
             adding = add;
             cells = cell;
         }
-        let last = size.max(slide.content);
+        // Table selection already charged the markup of the retained
+        // grids. The source may contain much larger grids we skipped.
+        let last = if table { size } else { size.max(slide.content) };
         if drawing && size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {
             return false;
         }

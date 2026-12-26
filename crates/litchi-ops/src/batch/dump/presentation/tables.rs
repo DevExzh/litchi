@@ -51,21 +51,48 @@ impl Tables {
     }
 
     pub(super) fn select(
-        &self,
-        out: &Out,
-        slides: &[history::Slide],
+        &mut self,
+        out: &mut Out,
+        slides: &mut [history::Slide],
         effects: usize,
+        independent: bool,
     ) -> Option<Vec<bool>> {
         if self.is_empty() {
             return None;
         }
         let keep = history::select(out, slides, effects);
-        keep.contains(&false).then(|| {
+        let first = keep.iter().position(|&k| !k)?;
+        // Removing a suffix of the grids cannot change any surviving
+        // table paths. Keep their assignments without another projection.
+        if independent
+            && !self
+                .0
+                .iter()
+                .filter_map(|e| e.add)
+                .any(|i| i > first && keep[i])
+        {
+            for entry in &mut self.0 {
+                if entry.add.is_some_and(|i| !keep[i]) {
+                    entry.add = None;
+                }
+            }
+            let mut old = 0;
+            let mut new = 0;
+            for slide in slides {
+                new += keep[old..slide.first].iter().filter(|&&k| k).count();
+                old = slide.first;
+                slide.first = new;
+            }
+            let mut keep = keep.into_iter();
+            out.items.retain(|_| keep.next().unwrap_or_default());
+            return None;
+        }
+        Some(
             self.0
                 .iter()
                 .map(|entry| entry.add.is_none_or(|i| keep[i]))
-                .collect()
-        })
+                .collect(),
+        )
     }
 
     pub(super) fn omit_all(&mut self) {
