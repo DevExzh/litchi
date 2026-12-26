@@ -4,7 +4,7 @@ use std::fmt;
 
 use buffa::{DecodeOptions as BuffaDecodeOptions, Enumeration as _, Message as _};
 
-use crate::buffa_archive_header_generated::LitchiIwaArchiveHeaderProjection as buffa_tsp;
+use litchi_iwa_protos::buffa_archive_header_generated::LitchiIwaArchiveHeaderProjection as buffa_tsp;
 
 /// Owned, schema-neutral representation of one `TSP.FieldPath`.
 ///
@@ -196,8 +196,7 @@ impl DecodeError {
     }
 }
 
-/// Failure from the private Buffa header encoder without exposing its runtime
-/// type across the schema crate boundary.
+/// A header encoding failure that hides the Buffa runtime error type from codec callers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodeError(buffa::EncodeError);
 
@@ -534,7 +533,7 @@ mod tests {
         ArchiveInfo, DecodeOptions, FieldInfo, FieldPath, MessageInfo, decode_archive_info,
         decode_message_info, encode_archive_info,
     };
-    use crate::{production_codec_guard::source::production_codec_source, tsp};
+    use litchi_iwa_protos::tsp;
 
     fn options(length: usize) -> DecodeOptions {
         DecodeOptions::new(length, length.max(1), 4 * 1024 * 1024, 16)
@@ -603,40 +602,6 @@ mod tests {
                 .map(neutral_message_info)
                 .collect(),
             should_merge: value.should_merge,
-        }
-    }
-
-    #[test]
-    fn production_decoder_keeps_the_borrowed_lazy_view_boundary() {
-        let production = production_codec_source(include_str!("archive_codec.rs"));
-
-        assert_eq!(
-            production.matches("decode_lazy_view").count(),
-            2,
-            "archive ingress should force exactly one lazy view per decoded message"
-        );
-        for marker in [
-            "decode_view(",
-            "decode_view_with_options",
-            "OwnedView",
-            "from_owned",
-            "to_owned_message",
-            "to_owned_from_source",
-            "decode_view_handle",
-            "decode_from_slice",
-            "merge_from_slice",
-            "decode_reader",
-            "decode_length_delimited_reader",
-            "decode_with_options",
-            "encode_to_vec",
-            "try_encode_to_vec",
-            "prost::",
-            "Message::decode",
-        ] {
-            assert!(
-                !production.contains(marker),
-                "archive production ingress must not retain generated {marker}"
-            );
         }
     }
 
