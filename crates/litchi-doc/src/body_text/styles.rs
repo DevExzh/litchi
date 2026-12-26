@@ -205,17 +205,15 @@ impl StyleEdits<'_> {
         self.stage_style(index, change, None, false)
     }
 
-    /// Whether the ASCII font in the staged Normal style and stylesheet
-    /// already agrees with the supplied default.
+    /// Whether the effective ASCII face already matches the supplied default.
     #[must_use]
     pub fn has_default_font(&self, name: &str) -> bool {
-        let matches = |i| self.fonts.font_index(name, Some(i)).ok() == Some(i);
-        self.sheet.default_fonts()[0].is_some_and(matches)
-            && self
-                .sheet
-                .character_settings(0)
-                .and_then(|(p, _, _)| p.font_index)
-                .is_none_or(matches)
+        self.sheet
+            .character_settings(0)
+            .and_then(|(p, _, _)| p.font_index)
+            .filter(|&i| self.fonts.named(i))
+            .or(self.sheet.default_fonts()[0])
+            .is_some_and(|i| self.fonts.font_index(name, Some(i)).ok() == Some(i))
     }
 
     /// Set document defaults in Normal and in the stylesheet font slots.

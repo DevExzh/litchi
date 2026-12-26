@@ -528,3 +528,19 @@ fn empty_default_font_records_are_not_reported() {
         }
     }
 }
+
+#[test]
+fn reassigning_ascii_does_not_broadcast_over_other_faces() {
+    let file = open_bytes(include_bytes!("../../../../test-data/govdocs1/doc/102760.doc").to_vec())
+        .unwrap();
+    let face = read(&file, "/", "docDefaults.font").unwrap();
+    for script in ["eastAsia", "hAnsi", "complexScript"] {
+        let script = format!("docDefaults.font.{script}");
+        let before = read(&file, "/", &script);
+        let after = file
+            .apply(set("/", &[("docDefaults.font", &face)]))
+            .unwrap();
+        assert_eq!(read(after.file(), "/", &script), before);
+        assert!(after.patch().is_noop());
+    }
+}
