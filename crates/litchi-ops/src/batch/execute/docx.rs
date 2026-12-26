@@ -153,7 +153,7 @@ pub(super) fn stories(
         .props
         .as_ref()
         .ok_or_else(|| super::missing("missing Word stories"))?;
-    let (_, changed) = edit.isolated(|edit| edit.docx_stories(props))?;
+    let (_, changed) = edit.isolated(|edit| edit.docx_stories(props, &lists.ids))?;
     Ok(Applied {
         path: None,
         changed,

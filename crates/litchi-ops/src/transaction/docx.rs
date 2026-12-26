@@ -36,12 +36,16 @@ impl Edit {
 
 impl Edit {
     /// Publish a group of inserted DOCX parts as one reversible change.
-    pub(crate) fn docx_stories(&mut self, props: &crate::Props<'_>) -> Result<()> {
+    pub(crate) fn docx_stories(
+        &mut self,
+        props: &crate::Props<'_>,
+        lists: &HashMap<i64, i64>,
+    ) -> Result<()> {
         self.admit_docx_operation()?;
         let File::Docx(base) = &self.current else {
             return Err(super::pending());
         };
-        let commit = base.import_stories(props)?;
+        let commit = base.import_stories(props, lists)?;
         let mut step = docx_step(base, commit, false);
         for (key, value) in props.iter() {
             step.snapshot_bytes = step

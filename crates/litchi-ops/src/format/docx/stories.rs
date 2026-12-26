@@ -105,7 +105,11 @@ fn relate(opc: &mut OpcPackage, owner: &PackURI, kind: &str, target: &str, id: &
 }
 
 impl Docx {
-    pub(crate) fn import_stories(&self, props: &Props<'_>) -> Result<Commit> {
+    pub(crate) fn import_stories(
+        &self,
+        props: &Props<'_>,
+        lists: &std::collections::HashMap<i64, i64>,
+    ) -> Result<Commit> {
         self.edit_policy()?;
         let package = match self.owner() {
             DocxOwner::Eager(p) => p.clone(),
@@ -123,6 +127,27 @@ impl Docx {
         let main = opc.main_document_part()?;
         let before = main.blob_arc();
         let document = main.partname().clone();
+        let mut remapped;
+        let props = if lists.is_empty() {
+            props
+        } else {
+            remapped = props.clone();
+            let mut result = Ok(());
+            remapped.retain(&mut |key, value| {
+                if result.is_ok()
+                    && let Some(xml) = value.as_text().filter(|s| s.starts_with('<'))
+                {
+                    match renumber(xml, lists) {
+                        Ok(Some(s)) => *value = s.into(),
+                        Ok(None) => {},
+                        Err(e) => result = Err(e.with_property_wire(key)),
+                    }
+                }
+                true
+            });
+            result?;
+            &remapped
+        };
         let mut names = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut blocks = Vec::new();
@@ -343,4 +368,49 @@ impl Docx {
                 .zip(blank.iter())
                 .all(|(a, b)| a.xml_bytes() == b.xml_bytes()))
     }
+}
+
+// A catalogue collision changes every use of a list, including nested
+// tables in a note or header. Preserve the rest of the XML verbatim.
+fn renumber(xml: &str, lists: &std::collections::HashMap<i64, i64>) -> Result<Option<String>> {
+    use quick_xml::name::ResolveResult;
+    use std::fmt::Write as _;
+    let word = |ns: ResolveResult<'_>| matches!(ns, ResolveResult::Bound(uri) if uri.as_ref()==WORD.as_bytes());
+    let mut reader = quick_xml::reader::NsReader::from_str(xml);
+    let mut rewritten = String::new();
+    let mut copied = 0;
+    loop {
+        match reader.read_event().map_err(|_| invalid())? {
+            Event::Start(tag) | Event::Empty(tag)
+                if tag.local_name().as_ref() == b"numId"
+                    && word(reader.resolver().resolve_element(tag.name()).0) =>
+            {
+                for attr in tag.attributes() {
+                    let a = attr.map_err(|_| invalid())?;
+                    let (ns, local) = reader.resolver().resolve_attribute(a.key);
+                    if local.as_ref() != b"val" || !word(ns) {
+                        continue;
+                    }
+                    let id = std::str::from_utf8(&a.value)
+                        .ok()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .ok_or_else(invalid)?;
+                    if let Some(new) = lists.get(&id) {
+                        let start = (a.value.as_ptr() as usize)
+                            .checked_sub(xml.as_ptr() as usize)
+                            .ok_or_else(invalid)?;
+                        rewritten.push_str(xml.get(copied..start).ok_or_else(invalid)?);
+                        write!(rewritten, "{new}").unwrap();
+                        copied = start + a.value.len();
+                    }
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok((copied > 0).then(|| {
+        rewritten.push_str(&xml[copied..]);
+        rewritten
+    }))
 }

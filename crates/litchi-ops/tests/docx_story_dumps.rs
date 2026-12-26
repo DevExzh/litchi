@@ -294,3 +294,6 @@ fn paragraph(text: &str) -> String {
 
 #[path = "docx_story_dumps/staged.rs"]
 mod staged;
+
+#[path = "docx_story_dumps/lists.rs"]
+mod lists;
