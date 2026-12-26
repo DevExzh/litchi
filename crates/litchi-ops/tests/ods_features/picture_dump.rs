@@ -27,7 +27,7 @@ fn picture_dump_shares_one_payload_across_sheets() {
             .prop(Key::wire("alt"), "Alt")
             .prop(Key::wire("title"), "Title")
             .prop(Key::wire("contrast"), 15)
-            .prop(Key::wire("cropLeft"), if name == "Cell" { 10 } else { 20 });
+            .prop(Key::wire("cropLeft"), if name == "Cell" { 40 } else { 20 });
         if name == "Page" {
             node = node.prop(Key::wire("x"), "359999emu");
         } else {
@@ -43,7 +43,7 @@ fn picture_dump_shares_one_payload_across_sheets() {
         prop(&file, "/Sheet1/picture[1]", "x").as_deref(),
         Some("359999emu")
     );
-    for (path, expected) in [("/Sheet1/picture[1]", "20"), ("/Sheet1/picture[2]", "10")] {
+    for (path, expected) in [("/Sheet1/picture[1]", "20"), ("/Sheet1/picture[2]", "40")] {
         assert_eq!(prop(&file, path, "cropLeft").as_deref(), Some(expected));
     }
     let json = serde_json::to_string(dump.items()).unwrap();
