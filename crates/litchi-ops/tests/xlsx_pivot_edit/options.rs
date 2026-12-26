@@ -553,3 +553,19 @@ fn percent_difference_with_an_error_base_leaves_numeric_results_empty() {
     let diff = set(&file, r#""showDataAs":"difference""#);
     assert_eq!(cells(&diff, "C7:E7"), [["#N/A", "-40", "#N/A"]]);
 }
+
+#[test]
+fn filtered_empty_columns_keep_heading_space_without_a_total_label() {
+    for mode in ["rows", "none"] {
+        let file = add(&format!(
+            r#""grandTotals":"{mode}","labelFilter":"Region:equals:Absent""#
+        ));
+        assert_eq!(cells(&file, "C5:C5"), [[""]]);
+        let xml = part(&file, "/xl/pivotTables/pivotTable1.xml");
+        assert!(!xml.contains("<colItems"));
+        assert_eq!(
+            prop(&file, PATH, "location").unwrap(),
+            if mode == "rows" { "B4:C6" } else { "B4:C5" }
+        );
+    }
+}

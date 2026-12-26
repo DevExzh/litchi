@@ -230,7 +230,7 @@ impl Grid {
         if nr > 0 && s.row_grand_totals == Some(false) && row_ids.last() == Some(&0) {
             row_ids.pop();
         }
-        if totals && nc > 0 && s.col_grand_totals == Some(false) {
+        if nc > 0 && s.col_grand_totals == Some(false) && col_ids.last() == Some(&0) {
             col_ids.pop();
         }
         let left = anchor.column().get() as usize;
@@ -247,7 +247,8 @@ impl Grid {
         // The heading of several measures without column fields can be hidden.
         let headless = keep.headless && multi && nc == 0;
         let dy = 1 + nc + usize::from(multi && !headless);
-        let width = dx + col_ids.len() * measures;
+        // Keep room for the heading even when the last column total is hidden.
+        let width = dx + (col_ids.len() * measures).max(1);
         let blank_after = |i: usize| {
             nr > 1
                 && s.blank_rows == Some(true)
