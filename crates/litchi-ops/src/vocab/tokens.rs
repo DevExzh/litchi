@@ -58,20 +58,22 @@ token_enum! {
         Right => "right",
         /// `justify`
         Justify => "justify",
-        /// `start`
-        Start => "start",
-        /// `end`
-        End => "end",
         /// `distribute`
         Distribute => "distribute",
         /// `mediumKashida`
         MediumKashida => "mediumKashida",
+        /// `indented`
+        Indented => "indented",
         /// `highKashida`
         HighKashida => "highKashida",
         /// `lowKashida`
         LowKashida => "lowKashida",
         /// `thaiDistribute`
         ThaiDistribute => "thaiDistribute",
+        /// `start`
+        Start => "start",
+        /// `end`
+        End => "end",
         /// `numTab`
         NumTab => "numTab",
     }
@@ -173,12 +175,12 @@ token_enum! {
 token_enum! {
     /// The values of `charSpacingControl`.
     CharSpacingControl {
+        /// `doNotCompress`
+        DoNotCompress => "doNotCompress",
         /// `compressPunctuation`
         CompressPunctuation => "compressPunctuation",
         /// `compressPunctuationAndJapaneseKana`
         CompressPunctuationAndJapaneseKana => "compressPunctuationAndJapaneseKana",
-        /// `doNotCompress`
-        DoNotCompress => "doNotCompress",
     }
 }
 token_enum! {
@@ -877,6 +879,15 @@ token_enum! {
         Page => "page",
         /// `text`
         Text => "text",
+    }
+}
+token_enum! {
+    /// The values of `oleKind`.
+    OleKind {
+        /// `package`
+        Package => "package",
+        /// `object`
+        Object => "object",
     }
 }
 token_enum! {
@@ -1938,6 +1949,10 @@ pub mod num {
     pub use super::Justification;
     pub use super::Suff;
     pub use super::Type;
+}
+
+pub mod ole {
+    pub use super::OleKind;
 }
 
 pub mod paragraph {

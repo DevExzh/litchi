@@ -469,6 +469,11 @@ impl Docx {
             Ok(commit) => return Ok(O::from_commit(commit)),
             Err(editor) => editor,
         };
+        if !nodes.is_empty() && nodes.iter().all(|node| node.kind == Kind::Ole) {
+            return self
+                .set_embedded_objects(editor, &nodes, &props)
+                .map(O::from_commit);
+        }
         if let Some(first) = nodes.first()
             && matches!(first.kind, Kind::Shape | Kind::TextBox)
             && nodes.iter().all(|n| n.kind == first.kind)

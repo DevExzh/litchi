@@ -975,6 +975,17 @@ const RECIPES: &[Recipe] = &[
         props: &[("src", PNG), ("alt", "Logo")],
         start: false,
     },
+    Recipe {
+        format: "docx",
+        element: "ole",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[
+            ("src", "data:text/plain;base64,TGl0Y2hp"),
+            ("embedExt", "txt"),
+        ],
+        start: false,
+    },
     // An equation takes its content from one of `latex` and `omml`.
     Recipe {
         format: "docx",

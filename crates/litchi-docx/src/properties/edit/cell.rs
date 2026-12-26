@@ -259,6 +259,17 @@ pub(crate) fn cell_text(
     paragraphs(xml, inherited, mode, &tree.children, "cell format", false)
 }
 
+/// The error of a read-only visit.
+pub(crate) fn text_error(error: SpliceError) -> crate::document::Error {
+    match error {
+        SpliceError::Document(error) => error.into(),
+        SpliceError::Transaction(error) => error,
+        SpliceError::Refused(_) => {
+            cell_refusal("check the cell's text properties before reading them").into()
+        },
+    }
+}
+
 /// Visit a single paragraph with the same wrapper and namespace rules as a cell.
 pub(crate) fn paragraph_runs(
     xml: &[u8],

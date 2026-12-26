@@ -55,6 +55,24 @@ pub fn is_equation_prog_id(prog_id: &str) -> bool {
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Equation.DSMT"))
 }
 
+/// Whether `prog_id` can name a program: at most 39 letters, digits, `.`,
+/// `_` and `-`, not starting with a digit.
+///
+/// ```
+/// use litchi_docx::object::is_prog_id;
+///
+/// assert!(is_prog_id("Excel.Sheet.12"));
+/// assert!(!is_prog_id("Excel Sheet"));
+/// ```
+#[must_use]
+pub fn is_prog_id(prog_id: &str) -> bool {
+    (1..=39).contains(&prog_id.len())
+        && !prog_id.starts_with(|c: char| c.is_ascii_digit())
+        && prog_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// An OLE equation object of a paragraph, as its markup describes it.
 ///
 /// Its embedded compound file is the internal part the story part relates
@@ -186,6 +204,14 @@ enum Open {
 /// paragraphs), in document order: each `w:object` whose `o:OLEObject`
 /// names an equation ProgID.
 pub(crate) fn equation_spans(xml: &[u8]) -> Result<Vec<EquationSpan>> {
+    object_spans(xml, |span| is_equation_prog_id(&span.prog_id))
+}
+
+/// Every `w:object` of `xml` that `wanted` accepts, in document order.
+pub(crate) fn object_spans(
+    xml: &[u8],
+    wanted: fn(&EquationSpan) -> bool,
+) -> Result<Vec<EquationSpan>> {
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let invalid = |message: &str| Error::InvalidFormat(format!("equation object scan: {message}"));
@@ -222,7 +248,7 @@ pub(crate) fn equation_spans(xml: &[u8]) -> Result<Vec<EquationSpan>> {
                             && at == depth
                         {
                             span.object = opened..end;
-                            if is_equation_prog_id(&span.prog_id) {
+                            if wanted(&span) {
                                 if let Some((run_depth, properties, position)) = runs.last() {
                                     span.run_properties.clone_from(properties);
                                     span.position.clone_from(position);
