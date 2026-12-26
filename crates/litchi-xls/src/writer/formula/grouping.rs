@@ -37,7 +37,7 @@ fn grouped_arithmetic_is_identical_across_formula_owners() {
     let conditional = crate::writer::ConditionalFormatType::Formula {
         formula: text.into(),
     };
-    assert_eq!(conditional.to_biff_payload().unwrap().2, expected);
+    assert_eq!(conditional.to_biff_payload(None).unwrap().2, expected);
     assert_eq!(
         crate::sheet_features::edit::compile_formula(text).unwrap(),
         expected

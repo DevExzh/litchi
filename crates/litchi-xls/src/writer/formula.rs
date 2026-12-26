@@ -21,9 +21,14 @@
 //! ```
 
 mod array_range;
+mod cell;
+#[cfg(test)]
+mod functions;
 #[cfg(test)]
 mod grouping;
 mod numbers;
+
+pub(crate) use cell::needs_repair;
 
 use super::super::Error;
 use super::string_limits::{FORMULA_STRING_UNITS, checked_utf16_len, u8_len};
@@ -122,15 +127,6 @@ impl Ref {
     #[must_use]
     pub const fn is_col_rel(self) -> bool {
         self.col_rel
-    }
-
-    fn as_cell_ref(self) -> litchi_sheet::formula::CellRef {
-        litchi_sheet::formula::CellRef::new(
-            self.row.into(),
-            self.col.into(),
-            !self.row_rel,
-            !self.col_rel,
-        )
     }
 
     const fn col_flags(self) -> u16 {
@@ -357,9 +353,6 @@ const FUNCTIONS: [(&str, u16); 14] = [
 pub struct FormulaTokenizer {
     /// Built-in function names to indices
     functions: &'static [(&'static str, u16)],
-    /// Whether every other built-in worksheet function is admitted too
-    /// (for conditional-format and validation formulas).
-    extended: bool,
 }
 
 /// The public Ptg vocabulary excludes union and intersection. On either
@@ -409,35 +402,16 @@ impl FormulaTokenizer {
     pub const fn new() -> Self {
         Self {
             functions: &FUNCTIONS,
-            extended: false,
         }
     }
 
-    /// A tokenizer that also admits every built-in worksheet function of the
-    /// BIFF8 function table except the ones that call code or other
-    /// applications (`CALL`, `REGISTER.ID`, `EXEC`). Its token streams are
-    /// encoded with [`encode_ptg_tokens_by_arity`].
-    pub(crate) const fn extended() -> Self {
-        Self {
-            functions: &FUNCTIONS,
-            extended: true,
-        }
-    }
-
-    /// The Excel function-table index of the upper-case function `name`:
-    /// the tokenizer's own table first, then, for an extended tokenizer,
-    /// every other admitted built-in function.
+    /// The Excel function-table index of the upper-case function `name` in
+    /// the tokenizer's own table.
     fn function_index(&self, name: &str) -> Option<u16> {
         self.functions
             .iter()
             .find(|(function, _)| *function == name)
             .map(|(_, index)| *index)
-            .or_else(|| {
-                if !self.extended || matches!(name, "CALL" | "REGISTER.ID" | "EXEC") {
-                    return None;
-                }
-                crate::formula::built_in_function(name).map(|(index, _, _)| index)
-            })
     }
 
     /// Tokenize a formula string to RPN tokens
@@ -461,20 +435,6 @@ impl FormulaTokenizer {
             ));
         }
         Ok(output.pending)
-    }
-
-    pub(crate) fn compile_cell(&self, formula: &str) -> Result<Vec<u8>, Error> {
-        let mut output = self.parse(formula)?;
-        if output.ends_in_reference_operator() {
-            // PtgMemFunc supplies the value class for a reference at the
-            // root of a cell formula ([MS-XLS] 2.5.198.3 and 2.5.198.72).
-            let length = u16::try_from(output.bytes.len())
-                .map_err(|_| Error::InvalidFormula("Reference expression exceeds u16".into()))?;
-            let [lo, hi] = length.to_le_bytes();
-            output.bytes.splice(..0, [0x49, lo, hi]);
-        }
-        output.flush()?;
-        Ok(output.bytes)
     }
 
     fn parse(&self, formula: &str) -> Result<Rpn, Error> {
@@ -729,7 +689,7 @@ impl FormulaTokenizer {
     }
 
     fn push_operator(&self, output: &mut Rpn, op: &str) -> Result<(), Error> {
-        if matches!(op, " " | ",") || (op == ":" && !self.extended) {
+        if matches!(op, " " | "," | ":") {
             output.require_reference()?;
         }
         let ptg = match op {
@@ -799,7 +759,7 @@ impl FormulaTokenizer {
             operators.pop();
             self.push_operator(output, top)?;
         }
-        if matches!(op, " " | ",") || (op == ":" && !self.extended) {
+        if matches!(op, " " | "," | ":") {
             output.require_reference()?;
         }
         if op == "%" {
@@ -1267,60 +1227,6 @@ fn try_encode_array_tokens(
                     "unsupported token in authored array formula".to_string(),
                 ));
             },
-        }
-    }
-    Ok(bytes)
-}
-
-/// Encode an extended tokenizer's tokens: a function outside the
-/// tokenizer's own table is a `PtgFunc` when its arity is fixed and a
-/// `PtgFuncVar` otherwise, with an argument count the function takes; every
-/// other token as [`encode_ptg_tokens`] encodes it.
-pub(crate) fn encode_ptg_tokens_by_arity(
-    tokens: &[Ptg],
-    origin: Option<(u32, u32)>,
-) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    for token in tokens {
-        match token {
-            Ptg::Ref(cell) => {
-                crate::formula_expr::push_reference(
-                    &mut bytes,
-                    cell.as_cell_ref(),
-                    None,
-                    0x20,
-                    None,
-                    origin,
-                );
-            },
-            Ptg::Area(area) => {
-                crate::formula_expr::push_reference(
-                    &mut bytes,
-                    area.first().as_cell_ref(),
-                    Some(area.last().as_cell_ref()),
-                    0x20,
-                    None,
-                    origin,
-                );
-            },
-            Ptg::Func(index, arguments) if !FUNCTIONS.iter().any(|(_, held)| held == index) => {
-                let (min, max) = crate::formula::function_arity_range(*index).ok_or_else(|| {
-                    Error::InvalidFormula(format!("function {index} is not a built-in function"))
-                })?;
-                if *arguments < min || *arguments > max {
-                    return Err(Error::InvalidFormula(format!(
-                        "function {index} takes {min} to {max} arguments"
-                    )));
-                }
-                if min == max {
-                    bytes.push(0x41); // PtgFunc, value operand class
-                } else {
-                    bytes.push(0x42); // PtgFuncVar, value operand class
-                    bytes.push(*arguments);
-                }
-                bytes.extend_from_slice(&index.to_le_bytes());
-            },
-            token => bytes.extend(encode_ptg_tokens(std::slice::from_ref(token))?),
         }
     }
     Ok(bytes)

@@ -1329,7 +1329,7 @@ pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 /// `numCount` (int, read only): numbering in doc, docx, odm, odt, oth.
 pub const NUM_COUNT: PropKey<i64> = PropKey::new("numCount");
 
-/// `numId` (int | string): paragraph, style in doc, docx, rtf.
+/// `numId` (int | string): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const NUM_ID: PropKey<i64> = PropKey::new("numId");
 
 /// `numLevel` (int | string): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -2210,11 +2210,11 @@ pub mod abstract_num {
     use super::*;
 
     /// `format` (string), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
     /// `indent` (int), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("indent");
 
     /// `levels` (int, read only), scoped to the `abstractNum` element.
@@ -2230,7 +2230,7 @@ pub mod abstract_num {
     pub const NUM_STYLE_LINK: PropKey<Text> = PropKey::new("numStyleLink");
 
     /// `start` (int), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `styleLink` (string), scoped to the `abstractNum` element.
@@ -2242,7 +2242,7 @@ pub mod abstract_num {
     pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 
     /// `text` (string), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (enum), scoped to the `abstractNum` element.
@@ -2250,35 +2250,35 @@ pub mod abstract_num {
     pub const TYPE: PropKey<tokens::abstract_num::Type> = PropKey::new("type");
 
     /// `level0.bold` (bool), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level0.bold");
 
     /// `level0.color` (color), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level0.color");
 
     /// `level0.font` (string), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level0.font");
 
     /// `level0.hanging` (int), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level0.hanging");
 
     /// `level0.italic` (bool), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level0.italic");
 
     /// `level0.justification` (enum), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const JUSTIFICATION: PropKey<tokens::abstract_num::Justification> = PropKey::new("level0.justification");
 
     /// `level0.size` (font-size), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level0.size");
 
     /// `level0.suff` (enum), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SUFF: PropKey<tokens::abstract_num::Suff> = PropKey::new("level0.suff");
 }
 
@@ -6045,6 +6045,10 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
 
+    /// `numId` (string), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
+
     /// `numLevel` (string), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -6448,34 +6452,34 @@ pub mod level {
 pub mod level0 {
     use super::*;
 
-    /// `level0.bold` (bool): abstractNum, num in doc, docx.
+    /// `level0.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level0.bold");
 
-    /// `level0.color` (color): abstractNum, num in doc, docx.
+    /// `level0.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level0.color");
 
-    /// `level0.font` (string): abstractNum, num in doc, docx.
+    /// `level0.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level0.font");
 
-    /// `level0.format` (string): abstractNum, num in doc, docx.
+    /// `level0.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level0.format");
 
-    /// `level0.hanging` (int): abstractNum, num in doc, docx.
+    /// `level0.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level0.hanging");
 
-    /// `level0.indent` (int): abstractNum, num in doc, docx.
+    /// `level0.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level0.indent");
 
-    /// `level0.italic` (bool): abstractNum, num in doc, docx.
+    /// `level0.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level0.italic");
 
-    /// `level0.size` (font-size): abstractNum, num in doc, docx.
+    /// `level0.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level0.size");
 
-    /// `level0.start` (int): abstractNum, num in doc, docx.
+    /// `level0.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level0.start");
 
-    /// `level0.text` (string): abstractNum, num in doc, docx.
+    /// `level0.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level0.text");
 }
 
@@ -6483,34 +6487,34 @@ pub mod level0 {
 pub mod level1 {
     use super::*;
 
-    /// `level1.bold` (bool): abstractNum, num in doc, docx.
+    /// `level1.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level1.bold");
 
-    /// `level1.color` (color): abstractNum, num in doc, docx.
+    /// `level1.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level1.color");
 
-    /// `level1.font` (string): abstractNum, num in doc, docx.
+    /// `level1.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level1.font");
 
-    /// `level1.format` (string): abstractNum, num in doc, docx.
+    /// `level1.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level1.format");
 
-    /// `level1.hanging` (int): abstractNum, num in doc, docx.
+    /// `level1.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level1.hanging");
 
-    /// `level1.indent` (int): abstractNum, num in doc, docx.
+    /// `level1.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level1.indent");
 
-    /// `level1.italic` (bool): abstractNum, num in doc, docx.
+    /// `level1.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level1.italic");
 
-    /// `level1.size` (font-size): abstractNum, num in doc, docx.
+    /// `level1.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level1.size");
 
-    /// `level1.start` (int): abstractNum, num in doc, docx.
+    /// `level1.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level1.start");
 
-    /// `level1.text` (string): abstractNum, num in doc, docx.
+    /// `level1.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level1.text");
 }
 
@@ -6518,34 +6522,34 @@ pub mod level1 {
 pub mod level2 {
     use super::*;
 
-    /// `level2.bold` (bool): abstractNum, num in doc, docx.
+    /// `level2.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level2.bold");
 
-    /// `level2.color` (color): abstractNum, num in doc, docx.
+    /// `level2.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level2.color");
 
-    /// `level2.font` (string): abstractNum, num in doc, docx.
+    /// `level2.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level2.font");
 
-    /// `level2.format` (string): abstractNum, num in doc, docx.
+    /// `level2.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level2.format");
 
-    /// `level2.hanging` (int): abstractNum, num in doc, docx.
+    /// `level2.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level2.hanging");
 
-    /// `level2.indent` (int): abstractNum, num in doc, docx.
+    /// `level2.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level2.indent");
 
-    /// `level2.italic` (bool): abstractNum, num in doc, docx.
+    /// `level2.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level2.italic");
 
-    /// `level2.size` (font-size): abstractNum, num in doc, docx.
+    /// `level2.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level2.size");
 
-    /// `level2.start` (int): abstractNum, num in doc, docx.
+    /// `level2.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level2.start");
 
-    /// `level2.text` (string): abstractNum, num in doc, docx.
+    /// `level2.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level2.text");
 }
 
@@ -6553,34 +6557,34 @@ pub mod level2 {
 pub mod level3 {
     use super::*;
 
-    /// `level3.bold` (bool): abstractNum, num in doc, docx.
+    /// `level3.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level3.bold");
 
-    /// `level3.color` (color): abstractNum, num in doc, docx.
+    /// `level3.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level3.color");
 
-    /// `level3.font` (string): abstractNum, num in doc, docx.
+    /// `level3.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level3.font");
 
-    /// `level3.format` (string): abstractNum, num in doc, docx.
+    /// `level3.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level3.format");
 
-    /// `level3.hanging` (int): abstractNum, num in doc, docx.
+    /// `level3.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level3.hanging");
 
-    /// `level3.indent` (int): abstractNum, num in doc, docx.
+    /// `level3.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level3.indent");
 
-    /// `level3.italic` (bool): abstractNum, num in doc, docx.
+    /// `level3.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level3.italic");
 
-    /// `level3.size` (font-size): abstractNum, num in doc, docx.
+    /// `level3.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level3.size");
 
-    /// `level3.start` (int): abstractNum, num in doc, docx.
+    /// `level3.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level3.start");
 
-    /// `level3.text` (string): abstractNum, num in doc, docx.
+    /// `level3.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level3.text");
 }
 
@@ -6588,34 +6592,34 @@ pub mod level3 {
 pub mod level4 {
     use super::*;
 
-    /// `level4.bold` (bool): abstractNum, num in doc, docx.
+    /// `level4.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level4.bold");
 
-    /// `level4.color` (color): abstractNum, num in doc, docx.
+    /// `level4.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level4.color");
 
-    /// `level4.font` (string): abstractNum, num in doc, docx.
+    /// `level4.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level4.font");
 
-    /// `level4.format` (string): abstractNum, num in doc, docx.
+    /// `level4.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level4.format");
 
-    /// `level4.hanging` (int): abstractNum, num in doc, docx.
+    /// `level4.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level4.hanging");
 
-    /// `level4.indent` (int): abstractNum, num in doc, docx.
+    /// `level4.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level4.indent");
 
-    /// `level4.italic` (bool): abstractNum, num in doc, docx.
+    /// `level4.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level4.italic");
 
-    /// `level4.size` (font-size): abstractNum, num in doc, docx.
+    /// `level4.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level4.size");
 
-    /// `level4.start` (int): abstractNum, num in doc, docx.
+    /// `level4.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level4.start");
 
-    /// `level4.text` (string): abstractNum, num in doc, docx.
+    /// `level4.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level4.text");
 }
 
@@ -6623,34 +6627,34 @@ pub mod level4 {
 pub mod level5 {
     use super::*;
 
-    /// `level5.bold` (bool): abstractNum, num in doc, docx.
+    /// `level5.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level5.bold");
 
-    /// `level5.color` (color): abstractNum, num in doc, docx.
+    /// `level5.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level5.color");
 
-    /// `level5.font` (string): abstractNum, num in doc, docx.
+    /// `level5.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level5.font");
 
-    /// `level5.format` (string): abstractNum, num in doc, docx.
+    /// `level5.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level5.format");
 
-    /// `level5.hanging` (int): abstractNum, num in doc, docx.
+    /// `level5.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level5.hanging");
 
-    /// `level5.indent` (int): abstractNum, num in doc, docx.
+    /// `level5.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level5.indent");
 
-    /// `level5.italic` (bool): abstractNum, num in doc, docx.
+    /// `level5.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level5.italic");
 
-    /// `level5.size` (font-size): abstractNum, num in doc, docx.
+    /// `level5.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level5.size");
 
-    /// `level5.start` (int): abstractNum, num in doc, docx.
+    /// `level5.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level5.start");
 
-    /// `level5.text` (string): abstractNum, num in doc, docx.
+    /// `level5.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level5.text");
 }
 
@@ -6658,34 +6662,34 @@ pub mod level5 {
 pub mod level6 {
     use super::*;
 
-    /// `level6.bold` (bool): abstractNum, num in doc, docx.
+    /// `level6.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level6.bold");
 
-    /// `level6.color` (color): abstractNum, num in doc, docx.
+    /// `level6.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level6.color");
 
-    /// `level6.font` (string): abstractNum, num in doc, docx.
+    /// `level6.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level6.font");
 
-    /// `level6.format` (string): abstractNum, num in doc, docx.
+    /// `level6.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level6.format");
 
-    /// `level6.hanging` (int): abstractNum, num in doc, docx.
+    /// `level6.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level6.hanging");
 
-    /// `level6.indent` (int): abstractNum, num in doc, docx.
+    /// `level6.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level6.indent");
 
-    /// `level6.italic` (bool): abstractNum, num in doc, docx.
+    /// `level6.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level6.italic");
 
-    /// `level6.size` (font-size): abstractNum, num in doc, docx.
+    /// `level6.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level6.size");
 
-    /// `level6.start` (int): abstractNum, num in doc, docx.
+    /// `level6.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level6.start");
 
-    /// `level6.text` (string): abstractNum, num in doc, docx.
+    /// `level6.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level6.text");
 }
 
@@ -6693,34 +6697,34 @@ pub mod level6 {
 pub mod level7 {
     use super::*;
 
-    /// `level7.bold` (bool): abstractNum, num in doc, docx.
+    /// `level7.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level7.bold");
 
-    /// `level7.color` (color): abstractNum, num in doc, docx.
+    /// `level7.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level7.color");
 
-    /// `level7.font` (string): abstractNum, num in doc, docx.
+    /// `level7.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level7.font");
 
-    /// `level7.format` (string): abstractNum, num in doc, docx.
+    /// `level7.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level7.format");
 
-    /// `level7.hanging` (int): abstractNum, num in doc, docx.
+    /// `level7.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level7.hanging");
 
-    /// `level7.indent` (int): abstractNum, num in doc, docx.
+    /// `level7.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level7.indent");
 
-    /// `level7.italic` (bool): abstractNum, num in doc, docx.
+    /// `level7.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level7.italic");
 
-    /// `level7.size` (font-size): abstractNum, num in doc, docx.
+    /// `level7.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level7.size");
 
-    /// `level7.start` (int): abstractNum, num in doc, docx.
+    /// `level7.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level7.start");
 
-    /// `level7.text` (string): abstractNum, num in doc, docx.
+    /// `level7.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level7.text");
 }
 
@@ -6728,34 +6732,34 @@ pub mod level7 {
 pub mod level8 {
     use super::*;
 
-    /// `level8.bold` (bool): abstractNum, num in doc, docx.
+    /// `level8.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level8.bold");
 
-    /// `level8.color` (color): abstractNum, num in doc, docx.
+    /// `level8.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level8.color");
 
-    /// `level8.font` (string): abstractNum, num in doc, docx.
+    /// `level8.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level8.font");
 
-    /// `level8.format` (string): abstractNum, num in doc, docx.
+    /// `level8.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level8.format");
 
-    /// `level8.hanging` (int): abstractNum, num in doc, docx.
+    /// `level8.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level8.hanging");
 
-    /// `level8.indent` (int): abstractNum, num in doc, docx.
+    /// `level8.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level8.indent");
 
-    /// `level8.italic` (bool): abstractNum, num in doc, docx.
+    /// `level8.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level8.italic");
 
-    /// `level8.size` (font-size): abstractNum, num in doc, docx.
+    /// `level8.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level8.size");
 
-    /// `level8.start` (int): abstractNum, num in doc, docx.
+    /// `level8.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level8.start");
 
-    /// `level8.text` (string): abstractNum, num in doc, docx.
+    /// `level8.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level8.text");
 }
 
@@ -7646,7 +7650,7 @@ pub mod paragraph {
     pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
 
     /// `numId` (int | string), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const NUM_ID: PropKey<i64> = PropKey::new("numId");
 
     /// `numLevel` (int | string), scoped to the `paragraph` element.
@@ -14207,6 +14211,9 @@ pub mod odm {
         /// `listStyle` in `odm`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `odm`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `odm`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -14483,6 +14490,9 @@ pub mod odt {
         /// `listStyle` in `odt`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `odt`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `odt`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -14594,6 +14604,9 @@ pub mod oth {
         /// `listStyle` in `oth`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `oth`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `oth`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");

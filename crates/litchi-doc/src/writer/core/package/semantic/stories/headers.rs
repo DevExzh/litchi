@@ -255,7 +255,7 @@ impl Builder {
                         // PICF location for callers that explicitly provide
                         // one, but do not invent a duplicate Data-stream
                         // image for native floating pictures.
-                        let mut grpprl = codec::build_chpx_grpprl(formatting, font_builder);
+                        let mut grpprl = codec::build_chpx_grpprl(formatting, font_builder)?;
                         let picture_index = run.picture_index.or(match anchor_kind {
                             Some(FloatingAnchorKind::Picture(index)) => Some(index),
                             _ => None,

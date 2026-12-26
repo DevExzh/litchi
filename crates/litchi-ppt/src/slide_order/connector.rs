@@ -257,40 +257,64 @@ impl Transaction {
         let (reader, pos) = self.located(slide)?;
         let page = reader.slide_at(pos)?.ok_or_else(unsupported)?;
         use crate::shapes::ShapeEnum;
-        if !page.shapes()?.iter().any(|s| {
+        let shapes = page.shapes()?;
+        let media = shapes
+            .iter()
+            .any(|s| s.id() == id && s.as_media_frame().is_some());
+        if !shapes.iter().any(|s| {
             s.id() == id
-                && matches!(
+                && (matches!(
                     s,
                     ShapeEnum::Line(_) | ShapeEnum::AutoShape(_) | ShapeEnum::TextBox(_)
-                )
+                ) || s
+                    .as_picture()
+                    .is_some_and(|frame| frame.external_object_id().is_some()))
         }) {
             return Err(fixed(
-                "only lines, connectors and text shapes directly on a slide can be removed",
+                "only lines, connectors, text shapes and external object frames directly on a slide can be removed",
             ));
         }
         let refs = super::scan_slide_relationships(page.record())?;
         if refs.other_shape_reference_ids.contains(&id)
-            || page.animations()?.iter().any(|a| a.shape_id == id)
+            || (!media && page.animations()?.iter().any(|a| a.shape_id == id))
         {
             return Err(fixed(ANIMATED));
         }
         self.stage_records(Some(slide), true, |view| {
             let old = view.slide.ok_or_else(unsupported)?.bytes;
+            let without_playback = if media {
+                super::objects::without_playback(old, id)?
+            } else {
+                None
+            };
+            let old = without_playback.as_deref().unwrap_or(old);
             // BuildAtom and VisualShapeAtom both carry the shape ID at
             // offset 8 in their payload. Do not refuse unrelated animations.
-            for child in wire::children(old)? {
-                let child = child?;
-                if matches!(
-                    RecordType::from(wire::record_type(child)?),
-                    RecordType::ProgTags | RecordType::BuildList
-                ) && child.windows(20).any(|w| {
+            let mentions_target = |records: &[u8]| {
+                records.windows(20).any(|w| {
                     w[16..] == id.to_le_bytes()
                         && matches!(
                             RecordType::from(u16::from_le_bytes([w[2], w[3]])),
                             RecordType::VisualShapeAtom | RecordType::BuildAtom
                         )
-                }) {
-                    return Err(fixed(ANIMATED));
+                })
+            };
+            for child in wire::children(old)? {
+                let child = child?;
+                match RecordType::from(wire::record_type(child)?) {
+                    RecordType::BuildList if mentions_target(child) => return Err(fixed(ANIMATED)),
+                    RecordType::ProgTags => {
+                        for tag in wire::children(child)? {
+                            let tag = tag?;
+                            if wire::record_type(tag)? == RecordType::ProgBinaryTag.as_u16()
+                                && super::objects::tag_version(wire::payload(tag)?) == Some(10)
+                                && mentions_target(tag)
+                            {
+                                return Err(fixed(ANIMATED));
+                            }
+                        }
+                    },
+                    _ => {},
                 }
             }
             let dg = drawing(old)?;

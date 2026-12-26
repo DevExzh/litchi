@@ -2350,7 +2350,7 @@ def add_keynote_slide_media_lifecycle_canonical_scaffold(root: Path) -> None:
         "#[doc(hidden)]\npub mod media_lifecycle;\n",
         encoding="utf-8",
     )
-    build = root / "crates/litchi-iwa-protos/build.rs"
+    build = root / boundaries.KEYNOTE_MEDIA_CREATION_BUILD_SOURCE
     build.parent.mkdir(parents=True, exist_ok=True)
     build.write_text(
         "let buffa_keynote_media_lifecycle_out_directory = out_dir.join("

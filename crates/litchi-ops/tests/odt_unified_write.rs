@@ -5,6 +5,8 @@
 
 #[path = "odt_unified_write/character_assignments.rs"]
 mod character_assignments;
+#[path = "odt_unified_write/definitions.rs"]
+mod definitions;
 #[path = "odt_unified_write/drawing.rs"]
 mod drawing;
 #[path = "odt_unified_write/layout_warnings.rs"]
@@ -13,6 +15,8 @@ mod layout_warnings;
 mod list_groups;
 #[path = "odt_unified_write/list_identity.rs"]
 mod list_identity;
+#[path = "odt_unified_write/list_regressions.rs"]
+mod list_regressions;
 #[path = "odt_unified_write/list_replay.rs"]
 mod list_replay;
 #[path = "odt_unified_write/mark_dumps.rs"]

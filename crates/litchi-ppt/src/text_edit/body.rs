@@ -89,6 +89,7 @@ pub(super) struct TextChange {
     resized: bool,
     old_len: usize,
     new_units: Vec<u16>,
+    inserted_run: bool,
 }
 
 impl TextChange {
@@ -98,6 +99,7 @@ impl TextChange {
             old_len: old.len(),
             resized: old.len() != new.len(),
             new_units: new.to_vec(),
+            inserted_run: false,
         }
     }
 
@@ -107,6 +109,7 @@ impl TextChange {
             old_len: old.len(),
             resized: old.len() != new.len(),
             new_units: new.to_vec(),
+            inserted_run: prefix + suffix == old.len(),
         }
     }
 
@@ -148,6 +151,7 @@ impl TextChange {
             edits,
             old_len: old.len(),
             new_units: new,
+            inserted_run: false,
         })
     }
 
@@ -256,22 +260,48 @@ impl TextChange {
         if !paired_interaction(info, anchor)? {
             return Ok(false);
         }
-        let range = drawing_payload(anchor)?;
-        let begin = u32::from_le_bytes(
-            range[..4]
-                .try_into()
-                .map_err(|_| PackageError::Corrupted("invalid interaction start".into()))?,
-        ) as usize;
-        let end = u32::from_le_bytes(
-            range[4..]
-                .try_into()
-                .map_err(|_| PackageError::Corrupted("invalid interaction end".into()))?,
-        ) as usize;
+        let (begin, end) = interaction_bounds(anchor)?;
         if self.removed_interaction(begin, end).is_none() {
             return Ok(false);
         }
         // A malformed action is never discarded as an empty hyperlink.
         crate::Interaction::parse_bytes(info, &crate::InteractionLimits::default())?;
+        Ok(true)
+    }
+
+    /// A new run is independent even if a click or hover covers the
+    /// paragraph mark after its neighbour. If the link has visible text on
+    /// both sides, keep two disjoint ranges on the same definition.
+    pub(super) fn separate_run(
+        &self,
+        info: &[u8],
+        anchor: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<bool> {
+        if !self.inserted_run || !paired_interaction(info, anchor)? {
+            return Ok(false);
+        }
+        let edit = &self.edits[0];
+        let (begin, end) = interaction_bounds(anchor)?;
+        if !(begin < edit.start && edit.start < end) {
+            return Ok(false);
+        }
+        let (_, end, _) = self
+            .range(begin, end)
+            .ok_or(Error::Refused(Refusal::DependencyClosure))?;
+        let mut write = |start: usize, end: usize| {
+            out.extend_from_slice(info);
+            out.extend_from_slice(&anchor[..8]);
+            out.extend_from_slice(&(start as u32).to_le_bytes());
+            out.extend_from_slice(&(end as u32).to_le_bytes());
+        };
+        write(begin, edit.new_start);
+        if self.new_units[edit.new_end..end.min(self.new_len())]
+            .iter()
+            .any(|c| !matches!(*c, 11 | PARAGRAPH_MARK))
+        {
+            write(edit.new_end, end);
+        }
         Ok(true)
     }
 
@@ -686,6 +716,16 @@ pub(super) fn new_textbox_records(
     data.extend_from_slice(&18_u32.to_le_bytes());
     data.extend_from_slice(&style);
     Ok(data)
+}
+
+fn interaction_bounds(anchor: &[u8]) -> Result<(usize, usize)> {
+    let &[a, b, c, d, e, f, g, h] = drawing_payload(anchor)? else {
+        return Err(PackageError::Corrupted("invalid interaction range".into()).into());
+    };
+    Ok((
+        u32::from_le_bytes([a, b, c, d]) as usize,
+        u32::from_le_bytes([e, f, g, h]) as usize,
+    ))
 }
 
 fn paired_interaction(info: &[u8], anchor: &[u8]) -> Result<bool> {

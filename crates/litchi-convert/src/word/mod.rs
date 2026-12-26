@@ -5,6 +5,7 @@
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
 mod bridge;
+mod cascade;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod cells;
 #[cfg(any(feature = "rtf", feature = "odt"))]
@@ -12,6 +13,9 @@ mod direction;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod equivalence;
 mod from_doc;
+#[cfg(any(feature = "rtf", feature = "odt"))]
+mod highlight;
+mod loss;
 #[cfg(feature = "odt")]
 mod odt;
 #[cfg(any(feature = "odt", feature = "rtf"))]
@@ -20,6 +24,8 @@ mod retained;
 mod revision;
 #[cfg(feature = "rtf")]
 mod rtf;
+mod table_format;
+mod table_text;
 mod to_doc;
 #[cfg(any(feature = "odt", feature = "rtf"))]
 mod verified;
@@ -285,6 +291,7 @@ fn read_docx_for_doc(
     recorder: &mut Recorder<'_>,
 ) -> Result<model::Composition> {
     let (mut document, resources) = read_docx(source, recorder)?;
+    table_text::apply(&mut document);
     match litchi_ooxml_common::properties::app::read(source.opc_package()) {
         Ok(Some(app)) => document.metadata.hyperlink_base = app.hyperlink_base,
         Ok(None) => {},
@@ -1030,7 +1037,9 @@ fn read_ir(
                 docx_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            read_docx(&package, recorder)
+            let (mut document, resources) = read_docx(&package, recorder)?;
+            table_text::apply(&mut document);
+            Ok((document, resources))
         },
         #[cfg(feature = "odt")]
         FileFormat::Odt => odt::read::read(input, target, recorder),

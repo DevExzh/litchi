@@ -1281,15 +1281,13 @@ fn rejects_ambiguous_and_non_stream_workbook_entries() {
         &[],
     );
     let report = validate_source(source(both_names), Limits::default()).expect("validation report");
-    assert_eq!(report.issues()[0].code(), "xls.workbook.stream_ambiguous");
-    assert!(matches!(
-        status(&report, "xls.workbook.stream"),
-        CheckStatus::Complete
-    ));
-    assert!(matches!(
-        status(&report, "xls.biff.parse"),
-        CheckStatus::Blocked { .. }
-    ));
+    assert!(!report.has_errors());
+    let damaged = cfb_with_streams(
+        &[("Workbook", vec![1, 0, 0, 0]), ("Book", workbook.clone())],
+        &[],
+    );
+    let report = validate_source(source(damaged), Limits::default()).expect("validation report");
+    assert!(report.has_errors());
 
     let non_stream = cfb_with_streams(&[("Book", workbook)], &["Workbook"]);
     let report = validate_source(source(non_stream), Limits::default()).expect("validation report");
@@ -1781,6 +1779,7 @@ fn bound_sheet_substream_lifecycle_is_reported_per_sequence() {
         output
     };
     let bof = || frame(0x0809, &bof_payload(0x0010, 16));
+    let chart = || frame(0x0809, &bof_payload(0x0020, 16));
     let eof = || frame(0x000A, &[]);
     let other = || frame(0x7777, &[0xAA]);
     const ONE: u32 = 20 + 13 + 4;
@@ -1811,6 +1810,48 @@ fn bound_sheet_substream_lifecycle_is_reported_per_sequence() {
         ("end without a begin", &[ONE], vec![eof()], BIFF),
         ("target is not a BOF", &[ONE], vec![other(), eof()], BIFF),
         ("nested begin", &[ONE], vec![bof(), bof(), eof()], BIFF),
+        (
+            "a chart on the sheet",
+            &[ONE],
+            vec![bof(), chart(), other(), eof(), other(), eof()],
+            CLEAN,
+        ),
+        (
+            "a chart on the sheet, not ended",
+            &[ONE],
+            vec![bof(), chart(), eof()],
+            BIFF,
+        ),
+        (
+            "a chart in the chart of a sheet",
+            &[ONE],
+            vec![bof(), chart(), chart(), eof(), eof(), eof()],
+            BIFF,
+        ),
+        (
+            "zeros up to the end",
+            &[ONE],
+            vec![bof(), eof(), vec![0; 1023]],
+            CLEAN,
+        ),
+        (
+            "zeros before the end of the sheet",
+            &[ONE],
+            vec![bof(), vec![0; 1023]],
+            BIFF,
+        ),
+        (
+            "content after zeros",
+            &[ONE],
+            vec![bof(), eof(), vec![0; 8], other()],
+            BIFF,
+        ),
+        (
+            "a sheet after zeros",
+            &[TWO, TWO + 28],
+            vec![bof(), eof(), vec![0; 4], bof(), eof()],
+            BIFF,
+        ),
         (
             "records after the end",
             &[ONE],
@@ -1860,4 +1901,22 @@ fn bound_sheet_substream_lifecycle_is_reported_per_sequence() {
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// Workbooks that Excel wrote: a chart on a sheet, a stream filled up with
+/// zeros, one with the streams of two versions, and one with a module sheet.
+#[test]
+fn workbooks_of_excel_pass() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    for name in [
+        "ole/xls/WithThreeCharts.xls",
+        "ole/xls/Simple.xls",
+        "ole/xls/SimpleWithPrintArea.xls",
+        "microsoft-office/excel/excel-chart-families.xls",
+        "govdocs1/xls/980710.xls",
+    ] {
+        let bytes = std::fs::read(root.join(name)).unwrap();
+        let report = validate_source(source(bytes), Limits::default()).unwrap();
+        assert!(!report.has_errors(), "{name}: {:?}", report.issues());
+    }
 }
