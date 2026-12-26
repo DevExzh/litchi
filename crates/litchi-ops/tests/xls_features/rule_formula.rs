@@ -56,7 +56,7 @@ const LIST: &[u8] = &[
     0x25, 0, 0, 4, 0, 0, 0, 0, 0, 0x19, 0x08, 3, 0, 0x22, 3, 1, 0,
 ];
 
-fn validation(kind: &str, first: &str, second: Option<&str>) -> NewNode {
+fn validation<'a>(kind: &'a str, first: &'a str, second: Option<&'a str>) -> NewNode<'a> {
     let node = NewNode::wire("validation")
         .prop(Key::wire("type"), kind)
         .prop(Key::wire("ref"), "D1")
