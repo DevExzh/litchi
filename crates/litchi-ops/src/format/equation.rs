@@ -9,6 +9,15 @@ use std::borrow::Cow;
 /// the caller gave it, so that it can be left out: when another source is
 /// given too, or when this build does not write LaTeX (`writes_latex`).
 pub(super) fn inputs<'a>(props: &'a Props<'_>, writes_latex: bool) -> Result<Cow<'a, Props<'a>>> {
+    // An unavailable object source cannot compete with an available native
+    // one. Warning mode must see the object key first, in either key order.
+    #[cfg(not(feature = "equation"))]
+    if let Some((key, _)) = props
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("mtef") || key.eq_ignore_ascii_case("progId"))
+    {
+        return Err(unavailable(key.as_str()));
+    }
     let Some(formula) = props.get(Key::wire("formula")) else {
         return Ok(Cow::Borrowed(props));
     };
@@ -41,4 +50,14 @@ pub(super) fn inputs<'a>(props: &'a Props<'_>, writes_latex: bool) -> Result<Cow
         }
     }
     Ok(Cow::Owned(result))
+}
+
+#[cfg(not(feature = "equation"))]
+pub(super) fn unavailable(key: &str) -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "writing this equation property needs the equation feature",
+    )
+    .with_property_wire(key)
+    .with_suggestion("build litchi-cli with --features equation")
 }

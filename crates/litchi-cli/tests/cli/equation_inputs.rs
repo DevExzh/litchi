@@ -133,3 +133,63 @@ fn shape_geometry_is_skipped_by_name_but_invalid_sizes_fail() {
         }
     }
 }
+
+#[cfg(not(feature = "equation"))]
+#[test]
+fn unsupported_mtef_never_masks_a_native_source() {
+    const MTEF: &str = "HAAAAAIAbcENAAAAAAAAAAAAAAAAAAAAAAAAAAMBAQMACgECiDIAAAA=";
+    let dir = tempfile::tempdir().unwrap();
+    for add in [true, false] {
+        for key in ["FoRmUlA", "LaTeX", "OmMl"] {
+            let value = if key == "OmMl" {
+                "<m:oMath><m:r><m:t>z</m:t></m:r></m:oMath>"
+            } else {
+                "z"
+            };
+            for first in [true, false] {
+                let source = format!("{key}={value}");
+                let disabled = format!("MteF={MTEF}");
+                let (a, b) = if first {
+                    (&source, &disabled)
+                } else {
+                    (&disabled, &source)
+                };
+                for mode in ["single", "atomic", "best"] {
+                    let path = scratch(dir.path(), "math.pptx", Some(MCE));
+                    let file = arg(&path);
+                    let mut item = if add {
+                        json!({"command":"add","type":"equation","parent":SLIDE})
+                    } else {
+                        json!({"command":"set","path":EQUATION})
+                    };
+                    item["props"] = if first {
+                        json!({(key):value,"MteF":MTEF})
+                    } else {
+                        json!({"MteF":MTEF,(key):value})
+                    };
+                    let commands = json!([item]).to_string();
+                    let mut args = match mode {
+                        "single" if add => vec![
+                            "add", file, SLIDE, "--type", "equation", "--prop", a, "--prop", b,
+                        ],
+                        "single" => vec!["set", file, EQUATION, "--prop", a, "--prop", b],
+                        "best" => vec!["batch", file, "--commands", &commands, "--best-effort"],
+                        _ => vec!["batch", file, "--commands", &commands],
+                    };
+                    args.extend(["--unsupported", "warn", "--json"]);
+                    let result = expect(9, args).json();
+                    let warnings = result["results"][0]["warnings"].as_array().unwrap();
+                    assert_eq!(warnings.len(), 1, "{result}");
+                    assert_eq!(warnings[0]["property"], "MteF");
+                    let target = if add {
+                        "/slide[1]/equation[2]"
+                    } else {
+                        EQUATION
+                    };
+                    let value = expect(0, ["get", file, target, "--json"]).json();
+                    assert_eq!(value["format"]["latex"], "z", "{value}");
+                }
+            }
+        }
+    }
+}
