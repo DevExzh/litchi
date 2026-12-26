@@ -526,12 +526,12 @@ class Schema(TypedDict):
     """``schema(format)``: the format's property registry."""
 
     format: FormatName
+    batchReplay: NotRequired[WordStoriesReplay]
     elements: List[SchemaElement]
     gaps: List[Gap]
     pending: NotRequired[Support]
     """Present when this build has no reader for the format: why, and the
     follow-up."""
-    batchReplay: NotRequired[WordStoriesReplay]
     setKeywords: NotRequired[SetKeywords]
     """Present when the format has a reader."""
 
