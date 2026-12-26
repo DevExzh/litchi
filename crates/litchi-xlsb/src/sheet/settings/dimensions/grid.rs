@@ -7,8 +7,8 @@ mod records;
 mod reorder;
 
 use super::{
-    Edit, Encoder, Error, Limits, Records, Result, column_slot, emit, height, kind,
-    read_u32_le_at as get, row_slot, width,
+    Edit, Encoder, Error, Limits, Records, Result, column_slot, emit, height, kind, read_u32_le_at,
+    row_slot, width,
 };
 use crate::binary_index::is_cell_kind;
 use crate::package::formula::Context;
@@ -57,6 +57,14 @@ fn outside() -> Error {
     refused("the edit would move content outside the worksheet")
 }
 
+// A worksheet edit reads and writes coordinates in dozens of places. One
+// copy of the bounds checks and their errors keeps the record loop small.
+#[inline(never)]
+fn get(data: &[u8], at: usize) -> Result<u32> {
+    Ok(read_u32_le_at(data, at)?)
+}
+
+#[inline(never)]
 fn put(data: &mut [u8], at: usize, value: u32) -> Result<()> {
     data.get_mut(at..at + 4)
         .ok_or(Error::InvalidFormat("short worksheet coordinate"))?
@@ -178,6 +186,7 @@ impl Shift<'_> {
         self.action == Action::Delete && (self.at..self.at + self.count).contains(&n)
     }
 
+    #[inline(never)]
     fn interval(&self, a: u32, b: u32) -> Result<Option<(u32, u32)>> {
         if let Action::Move(to) = self.action {
             let (lo, hi) = (self.at.min(to), self.at.max(to));
@@ -205,6 +214,7 @@ impl Shift<'_> {
         ))
     }
 
+    #[inline(never)]
     fn point(&self, n: u32) -> Result<u32> {
         self.interval(n, n)?
             .map(|p| p.0)

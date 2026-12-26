@@ -59,6 +59,7 @@ impl Shift<'_> {
         }
     }
 
+    #[inline(never)]
     fn range(&self, p: &mut [u8], offset: usize, rigid: bool) -> Result<()> {
         let (a, b) = (get(p, offset)?, get(p, offset + 4)?);
         if a > b || b >= self.limit() {
@@ -90,11 +91,13 @@ impl Shift<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn address(&self, p: &mut [u8], at: usize) -> Result<()> {
         let n = get(p, at)?;
         put(p, at, self.point(n)?)
     }
 
+    #[inline(never)]
     fn view_point(&self, p: &mut [u8], at: usize) -> Result<()> {
         if self.removed(get(p, at)?) {
             put(p, at, self.at)
