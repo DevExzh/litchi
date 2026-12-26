@@ -291,8 +291,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             if shape.kind() == ElementKind::Table {
                 // Tables have their own ordinal axis, so inserting one
                 // below a placeholder leaves text and effect paths intact.
-                let order =
-                    (_before < kept_placeholders).then_some(_before + count - kept_placeholders);
+                // Ordinary boxes are appended above the placeholders.
+                let order = (_before < kept_placeholders).then_some(_before);
                 tables.push(out, &shape, &path, order);
                 continue;
             }
