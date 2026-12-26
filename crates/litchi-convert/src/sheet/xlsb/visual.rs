@@ -177,7 +177,8 @@ pub(super) fn to_xml(rule: &bin::Rule) -> Option<VisualRule> {
         },
         bin::RuleType::IconSet => {
             let icons = rule.icon_set.as_ref()?;
-            let set = *crate::sheet::xls::visual::SETS.get(usize::from(icons.icon_set_type))?;
+            let set =
+                *crate::sheet::xls::visual::ICON_SETS.get(usize::from(icons.icon_set_type))?;
             if usize::from(set.len()) != icons.cfvos.len() {
                 return None;
             }

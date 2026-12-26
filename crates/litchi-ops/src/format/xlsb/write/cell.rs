@@ -6,6 +6,7 @@ use super::{
     caller_value_error, staged_limit,
 };
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::cell_type::{self, CellType};
 use crate::format::workbook::{fill::normalize_fill_pattern_value, spec::FILL_PATTERN};
 use crate::props::Props;
 use crate::registry::Operation;
@@ -45,12 +46,15 @@ pub(in crate::format::xlsb) fn run_font(
     Ok(admit_cell_properties(props, limits)?.format)
 }
 
-/// The value, `clear` or formula key of a cell write, as the caller spelled it.
+/// The key of a cell write that gives its content, as the caller spelled it.
 pub(super) fn value_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
     props.iter().map(|(key, _)| key.as_str()).find(|key| {
-        CELL_WRITE_TABLE
-            .lookup(key)
-            .is_some_and(|(_, entry)| matches!(entry.spec.name, "value" | "clear" | "formula"))
+        CELL_WRITE_TABLE.lookup(key).is_some_and(|(_, entry)| {
+            matches!(
+                entry.spec.name,
+                "value" | "clear" | "formula" | "type" | "runs"
+            )
+        })
     })
 }
 
@@ -60,11 +64,13 @@ pub(super) fn admit_cell_properties(
 ) -> Result<CellAssignments> {
     let mut assignments = CellAssignments {
         value: None,
+        retype: None,
         formula: None,
         format: NativeFormat::default(),
         staged_bytes: WRITE_ENTRY_OVERHEAD,
     };
     let mut clear = false;
+    let (mut kind, mut runs) = (None, None);
     let mut seen = Vec::<CellSetter>::new();
     // `border.all` fans out to the four sides; a side named in the same set
     // overrides it. Colors need a line style in the same set.
@@ -103,6 +109,26 @@ pub(super) fn admit_cell_properties(
                             .checked_add(bytes)
                             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
                         assignments.value = Some(scalar);
+                    },
+                    CellSetter::Type => {
+                        let named = CellType::of(value)
+                            .ok_or_else(|| invalid_cell_value(property, cell_type::UNKNOWN))?;
+                        kind = Some(named);
+                        assignments.staged_bytes += size_of::<NativeScalar>();
+                    },
+                    CellSetter::Runs => {
+                        let Some(Scalar::Text(text)) = value else {
+                            return Err(invalid_cell_value(property, cell_type::RUNS));
+                        };
+                        assignments.staged_bytes =
+                            assignments.staged_bytes.saturating_add(text.len());
+                        if assignments.staged_bytes > limits.max_staged_bytes() {
+                            return Err(staged_limit(
+                                assignments.staged_bytes,
+                                limits.max_staged_bytes(),
+                            ));
+                        }
+                        runs = Some(super::content::parse_runs(text, limits)?);
                     },
                     CellSetter::Clear => {
                         let Some(Scalar::Bool(true)) = value else {
@@ -333,11 +359,13 @@ pub(super) fn admit_cell_properties(
         .with_format(FileFormat::Xlsb)
         .with_property_wire("formula"));
     }
+    super::content::combine(&mut assignments, kind, runs)?;
     assignments
         .format
         .validate()
         .map_err(|error| caller_value_error(error, "format"))?;
     if assignments.value.is_none()
+        && assignments.retype.is_none()
         && assignments.formula.is_none()
         && assignments.format.is_empty()
         && !props.is_empty()
@@ -479,7 +507,7 @@ pub(super) fn format_error(
     super::native_error(error)
 }
 
-fn invalid_cell_value(property: &'static str, message: &'static str) -> Error {
+pub(super) fn invalid_cell_value(property: &'static str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Xlsb)
         .with_property_wire(property)
@@ -522,7 +550,7 @@ fn native_scalar(value: Scalar<'_>) -> Result<NativeScalar> {
     }
 }
 
-fn validate_cell_text(value: &str) -> Result<()> {
+pub(super) fn validate_cell_text(value: &str) -> Result<()> {
     if value.encode_utf16().count() > 32_767 || !litchi_core::xml::is_xml_text(value) {
         return Err(Error::new(
             Code::InvalidValue,
@@ -537,11 +565,12 @@ fn validate_cell_text(value: &str) -> Result<()> {
 fn native_scalar_bytes(value: &NativeScalar) -> usize {
     match value {
         NativeScalar::Text(value) => value.len(),
+        // The JSON text of the runs was counted with the property.
         _ => 8,
     }
 }
 
-fn duplicate_cell_property(property: &'static str) -> Error {
+pub(in crate::format::xlsb) fn duplicate_cell_property(property: &'static str) -> Error {
     Error::new(
         Code::InvalidArgument,
         "the same XLSB cell property was supplied more than once",

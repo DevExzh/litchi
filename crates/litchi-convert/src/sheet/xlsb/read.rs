@@ -732,8 +732,9 @@ pub(crate) fn read(
             super::rules::read(
                 worksheet,
                 index,
+                target,
+                &mut objects,
                 &mut sheet,
-                (target == FileFormat::Xlsx).then_some(&mut objects),
                 (source, &mut differentials),
                 recorder,
             )?;

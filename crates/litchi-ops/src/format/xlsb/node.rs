@@ -1258,6 +1258,8 @@ pub(crate) enum Props<'a> {
         active_tab: Option<usize>,
         first_sheet: Option<usize>,
         calculation: Option<&'a xlsb::calc::Props>,
+        flags: xlsb::workbook::Flags,
+        theme: Option<Box<litchi_drawingml::theme::direct::Fields>>,
     },
     Sheet {
         settings: Box<super::setup::Settings>,
@@ -1317,7 +1319,24 @@ impl<'a> Props<'a> {
                 active_tab,
                 first_sheet,
                 calculation,
+                flags,
+                theme,
             } => match WORKBOOK_PROPS.get(index)?.name {
+                // The flags are reported when they differ from Excel's default.
+                "workbook.filterPrivacy" => flags.filter_privacy.filter(|on| *on).map(Value::Bool),
+                "workbook.lockStructure" => flags.lock_structure.filter(|on| *on).map(Value::Bool),
+                "workbook.lockWindows" => flags.lock_windows.filter(|on| *on).map(Value::Bool),
+                "workbook.showObjects" => match flags.show_objects? {
+                    xlsb::workbook::ShowObjects::All => None,
+                    xlsb::workbook::ShowObjects::Placeholders => Some(Value::Token("placeholders")),
+                    xlsb::workbook::ShowObjects::None => Some(Value::Token("none")),
+                },
+                _ if index >= super::spec::THEME_START => {
+                    crate::format::workbook::settings::theme_value(
+                        theme.as_ref()?,
+                        index - super::spec::THEME_START,
+                    )
+                },
                 "firstSheet" => first_sheet
                     .and_then(|index| i64::try_from(index).ok())
                     .map(Value::Int),
@@ -1376,6 +1395,11 @@ impl<'a> Props<'a> {
             Self::Chart(chart, kind) => chart.value(*kind, index),
             Self::NamedRange { entry, scope } => match NamedRangeKey::at(index)? {
                 NamedRangeKey::Hidden => entry.hidden.then_some(Value::Bool(true)),
+                NamedRangeKey::Volatile => entry
+                    .formula
+                    .as_deref()
+                    .is_some_and(crate::format::workbook::volatile)
+                    .then_some(Value::Bool(true)),
                 NamedRangeKey::Comment => entry.comment.clone().map(|s| Value::Text(Cow::Owned(s))),
                 NamedRangeKey::Name => Some(Value::Text(Cow::Owned(entry.name.clone()))),
                 NamedRangeKey::Ref => entry
@@ -1448,7 +1472,9 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
     use crate::format::workbook::settings::wants;
     // The enclosing property read fences this snapshot. A request for one
     // setting need not observe the source for unrelated settings.
-    let (date_1904, active_tab, first_sheet, calculation) = match &file.0.owner {
+    let wants_theme = requested.is_none_or(|key| key.starts_with("theme."));
+    // A damaged optional theme must not hide independent properties.
+    let (date_1904, active_tab, first_sheet, calculation, flags, theme) = match &file.0.owner {
         XlsbOwner::Source(source) => {
             let book = source.workbook();
             (
@@ -1468,6 +1494,12 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
                 } else {
                     None
                 },
+                if requested.is_none_or(|key| key.starts_with("workbook.")) {
+                    book.flags()?
+                } else {
+                    Default::default()
+                },
+                wants_theme.then(|| book.theme_fields().ok()).flatten(),
             )
         },
         XlsbOwner::Eager(package) => {
@@ -1477,6 +1509,8 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
                 book.active_catalog_position(),
                 book.first_catalog_position(),
                 Some(book.calc()),
+                book.flags(),
+                wants_theme.then(|| book.theme_fields().ok()).flatten(),
             )
         },
     };
@@ -1486,6 +1520,8 @@ fn workbook_props<'a>(file: &'a Xlsb, requested: Option<&str>) -> Result<Props<'
         active_tab,
         first_sheet,
         calculation,
+        flags,
+        theme: theme.map(Box::new),
     })
 }
 

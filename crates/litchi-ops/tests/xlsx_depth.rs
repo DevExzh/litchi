@@ -580,21 +580,11 @@ fn rule_priority_moves_competing_rules_without_reordering_their_addresses() {
 
 #[test]
 fn linked_data_bar_settings_are_bound_to_their_classic_rule() {
-    for (bytes, xml) in [
-        (
-            include_bytes!(
-                "../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsx"
-            )
+    for bytes in [
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsx")
             .as_slice(),
-            true,
-        ),
-        (
-            include_bytes!(
-                "../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsb"
-            )
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsb")
             .as_slice(),
-            false,
-        ),
     ] {
         let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
         let path = file
@@ -618,13 +608,6 @@ fn linked_data_bar_settings_are_bound_to_their_classic_rule() {
         let change = |f: &File| {
             f.set(&path,props!{Key::wire("negativeColor")=>"#156AA3",Key::wire("axisColor")=>"#DD2211",Key::wire("axisPosition")=>"middle"})
         };
-        if !xml {
-            assert_eq!(
-                change(&file).unwrap_err().code(),
-                litchi_ops::Code::UnsupportedProperty
-            );
-            continue;
-        }
         let after = change(&file).unwrap();
         for mode in [SourceMode::Auto, SourceMode::Eager] {
             let read = reopen(&after, mode);

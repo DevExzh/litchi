@@ -8,10 +8,12 @@ use crate::sheet::formula::{Expr, Target, text};
 use crate::sheet::model::{
     CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Range, Sheet, Validation,
 };
+use litchi_core::FileFormat;
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::{
     conditional_formatting as cf, data_validation as dv, formula::ParsedFormula, raw::Limits,
 };
+use litchi_xlsx::authoring::ObjectParts;
 use std::collections::{HashMap, HashSet};
 
 fn ranges<'a>(refs: impl Iterator<Item = &'a str>) -> Option<Vec<Range>> {
@@ -180,8 +182,9 @@ fn differentials(book: &litchi_xlsb::Workbook) -> Styles {
 pub(super) fn read(
     source: &litchi_xlsb::sheet::Worksheet,
     sheet: usize,
+    to: FileFormat,
+    objects: &mut ObjectParts,
     target: &mut Sheet,
-    objects: Option<&mut litchi_xlsx::authoring::ObjectParts>,
     (book, styles): (&litchi_xlsb::Workbook, &mut Option<Styles>),
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
@@ -210,7 +213,6 @@ pub(super) fn read(
         *styles = Some(differentials(book));
     }
     let styles = styles.as_deref().unwrap_or_default();
-    let mut objects = objects;
     let mut formats = Vec::new();
     for (index, g, v) in rules {
         let category = Category::ConditionalFormatting;
@@ -219,22 +221,29 @@ pub(super) fn read(
             formats.push(index);
             target.conditional_formats.push(format);
             lossy
-        } else if let Some(objects) = objects.as_deref_mut()
+        } else if to != FileFormat::Ods
             && !g.pivot_only
             && v.extension14.is_none()
             && let Some(visual) = super::visual::to_xml(v)
+            && (to != FileFormat::Xls || super::super::xls::visual::leaf_icons(&visual).is_some())
             && let Some(ranges) = ranges(g.ranges.iter().map(String::as_str))
         {
             let position = target.conditional_formats.len();
             objects.add_visual_rule(sheet, position, ranges, visual, v.stop_if_true);
             // The Office 2010 part of a data bar stays behind.
-            v.classic_extension_guid.is_some()
+            let mut lossy = v.classic_extension_guid.is_some();
+            if to == FileFormat::Xls {
+                // The BIFF8 writer numbers the rules of both kinds together.
+                formats.push(index);
+                lossy |= v.stop_if_true;
+            }
+            lossy
         } else {
             // This rule only extends a data bar that has its own record.
             let linked = v
                 .extension14
                 .is_some_and(|extra| extra.linked_classic_priority.is_some());
-            if !linked || objects.is_none() {
+            if !linked || to != FileFormat::Xlsx {
                 rec.dropped(category, location, Reason::NotRepresentable)?;
             }
             continue;

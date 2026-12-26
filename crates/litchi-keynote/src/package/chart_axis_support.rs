@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 use litchi_core::Position;
 use litchi_iwa_archive::{SourceCatalog, package::Entry};
+use litchi_iwa_codecs::package::metadata as package_metadata_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     varint::encoded_len,
@@ -21,7 +22,6 @@ use litchi_iwa_core::{
     ArchiveReferencePolicy, ArchiveReferenceScope, ArchiveReferenceVisitor, RawMessage,
     SnappyStream,
 };
-use litchi_iwa_protos::package_metadata_codec;
 
 use super::{Package, PhysicalSource};
 use crate::{Axis, ChartSelector, SlideSelector};
@@ -2625,10 +2625,11 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
-    use litchi_iwa_protos::package_metadata_codec::{
-        self, ComponentDescriptor, PackageMetadataVisitor, RewriteError, RewriteOptions,
+    use litchi_iwa_codecs::package::metadata::{
+        self as package_metadata_codec, ComponentDescriptor, PackageMetadataVisitor, RewriteError,
+        RewriteOptions,
     };
+    use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 
     use super::metadata_component_matches_physical;
 

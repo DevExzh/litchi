@@ -9,9 +9,9 @@
 
 use std::collections::{HashMap, HashSet, hash_map::Entry as HashMapEntry};
 
-use litchi_iwa_protos::package_metadata_codec::{
-    self, ComponentRemovalBatch, ComponentSelector, DataMetadataMapRemoval,
-    DataReferenceOwnerRemoval as CodecDataReferenceOwnerRemoval,
+use litchi_iwa_codecs::package::metadata::{
+    self as package_metadata_codec, ComponentRemovalBatch, ComponentSelector,
+    DataMetadataMapRemoval, DataReferenceOwnerRemoval as CodecDataReferenceOwnerRemoval,
     ExternalReferenceRemoval as CodecExternalReferenceRemoval, ObjectUuidRemoval,
     PackageMetadataVisitor, RemovalBatch, RemovalSaveTokenBatch, RewriteError, RewriteOptions,
     SaveTokenBatch,

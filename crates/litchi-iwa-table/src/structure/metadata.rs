@@ -9,8 +9,7 @@
 //! covers every new identifier. The transition is applied through the
 //! shared strict codec, which preserves every unselected raw record.
 
-use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     AdditionSaveTokenBatch, Batch, CombinedBatch, CombinedSaveTokenBatch, ComponentDescriptor,
     ComponentRemovalBatch, ComponentSelector, DataReferenceOwnerDescriptor,
     ExternalReferenceAddition, ExternalReferenceDescriptor, ExternalReferenceRemoval,
@@ -22,8 +21,9 @@ use litchi_iwa_protos::package_metadata_codec::{
     rewrite_package_metadata_component_removals, rewrite_package_metadata_removals_and_save_tokens,
     rewrite_package_metadata_save_tokens,
 };
+use litchi_iwa_core::RawMessage;
 
-use litchi_iwa_protos::package_metadata_media_codec::{
+use litchi_iwa_codecs::package::media::{
     self as media, DataInfoRemoval, DataInfoSnapshot, MediaRewriteBatch,
     PackageMetadataMediaVisitor,
 };
