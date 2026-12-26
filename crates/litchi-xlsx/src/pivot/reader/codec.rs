@@ -407,14 +407,18 @@ impl PivotTableParser {
     }
 }
 
-fn parse_pivot_table_definition(xml: &str, sheet_name: &str) -> SheetResult<Option<PivotTable>> {
-    parse_pivot_table_definition_with_cache(xml, sheet_name, None)
+pub(crate) fn parse_pivot_table_definition(
+    xml: &str,
+    labels: &litchi_sheet::pivot::read::LabelBudget,
+) -> SheetResult<Option<PivotTable>> {
+    parse_pivot_table_definition_with_cache(xml, "", None, labels)
 }
 
 pub(super) fn parse_pivot_table_definition_with_cache(
     xml: &str,
     sheet_name: &str,
     cache_fields: Option<&[Field]>,
+    labels: &litchi_sheet::pivot::read::LabelBudget,
 ) -> SheetResult<Option<PivotTable>> {
     let parser = PivotTableParser::parse(xml, sheet_name)?;
     parser
@@ -422,13 +426,16 @@ pub(super) fn parse_pivot_table_definition_with_cache(
             if let Some(cache_fields) = cache_fields {
                 parser.apply_cache_fields(cache_fields)?;
             }
+            if !parser.admit(labels) {
+                return Ok(parser.binding());
+            }
             parser.build()
         })
         .transpose()
 }
 
 pub fn read_pivot_table_definition(xml: &str) -> SheetResult<Option<PivotTable>> {
-    parse_pivot_table_definition(xml, "")
+    parse_pivot_table_definition(xml, &Default::default())
 }
 
 impl PivotCacheParser {
