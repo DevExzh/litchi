@@ -582,32 +582,36 @@ fn plan_set(
             "one PPT write cannot mix target classes",
         ));
     }
-    if class == TargetClass::Paragraph
-        && props.len() == 1
-        && props
-            .iter()
-            .any(|(key, _)| key.eq_ignore_ascii_case("text"))
-    {
-        return Ok(Prepared {
-            plans: build_paragraph_plans(nodes, props, limits)?,
-            spans: Vec::new(),
-            fonts,
-        });
-    }
-    // Keep paragraph replacements on the same body together, and prepare
-    // each distinct subset against the original immutable presentation.
-    let mut groups = std::collections::BTreeMap::<u128, Vec<Node<'_>>>::new();
-    for (node, mask) in nodes.iter().cloned().zip(masks.iter()) {
-        groups.entry(*mask).or_default().push(node);
-    }
+    // Format the original ranges first. Keep every text splice on the
+    // same body in one replacement even if only some of its paragraphs
+    // need a particular formatting change.
     let mut plans = Vec::new();
+    let mut text_mask = 0;
+    if class == TargetClass::Paragraph && props.len() <= 128 {
+        for (i, (key, _)) in props.iter().enumerate() {
+            if key.eq_ignore_ascii_case("text") {
+                text_mask |= 1u128 << i;
+            }
+        }
+        if text_mask != 0 {
+            let text = pending.subset(text_mask);
+            plans = build_paragraph_plans(nodes, &text, limits, Some((masks, text_mask)))?;
+        }
+    }
+    let mut groups = std::collections::BTreeMap::<u128, Vec<Node<'_>>>::new();
+    for (node, mask) in nodes.iter().zip(masks) {
+        let mask = mask & !text_mask;
+        if mask != 0 || text_mask == 0 {
+            groups.entry(mask).or_default().push(node.clone());
+        }
+    }
     let mut spans = Vec::new();
     for (mask, nodes) in groups {
         let requested = pending.subset(mask);
         let requested = ruler_plans(&nodes, &requested, &mut plans, limits)?;
 
-        let formatting =
-            elements::body_formats(&nodes, &requested, limits, &mut plans, &mut fonts)?;
+        let formatting = elements::body_formats(&nodes, &requested, limits, &mut plans, &mut fonts)
+            .map_err(|e| text::authored_key(e, props))?;
         let ordinary = if let Some((rest, extra)) = formatting {
             spans.extend(extra);
             rest
@@ -1439,7 +1443,7 @@ fn build_plans(
     }
     match class {
         TargetClass::Notes => return build_notes_plans(&nodes, props, limits),
-        TargetClass::Paragraph => return build_paragraph_plans(&nodes, props, limits),
+        TargetClass::Paragraph => return build_paragraph_plans(&nodes, props, limits, None),
         TargetClass::Slide | TargetClass::Shape => {},
     }
     let shape = class == TargetClass::Shape;
@@ -1819,13 +1823,20 @@ fn build_paragraph_plans(
     nodes: &[Node<'_>],
     props: &Props<'_>,
     limits: &SemanticLimits,
+    selection: Option<(&[u128], u128)>,
 ) -> Result<Vec<Plan>> {
     if props.is_empty() {
         return Ok(Vec::new());
     }
-    let text = admit_text_prop(props, &PARAGRAPH_WRITE_TABLE, limits)?;
+    let mut text = admit_text_prop(props, &PARAGRAPH_WRITE_TABLE, limits)?;
+    if text.contains('\n') {
+        text = text.replace("\r\n", "\r").replace('\n', "\r");
+    }
     let mut by_shape = std::collections::BTreeMap::new();
-    for node in nodes {
+    for (i, node) in nodes.iter().enumerate() {
+        if selection.is_some_and(|(masks, text)| masks[i] & text == 0) {
+            continue;
+        }
         let (Some(target), Some(index)) = (node.native_shape_target(), node.paragraph_index())
         else {
             return Err(unsupported_target(
@@ -2481,60 +2492,34 @@ fn stage_plans(
             .map_err(native_edit_error)?;
     }
     let paragraphs = matches!(plans.first(), Some(Plan::Paragraphs { .. }));
-    if paragraphs
-        || plans.len() > 1
-            && plans.iter().all(|plan| {
-                matches!(
-                    plan,
-                    Plan::Shape(ShapePlan {
-                        text: Some(_),
-                        anchor: None,
-                        flips: [None, None],
-                        drawing,
-                        ..
-                    }) if drawing.is_empty()
-                )
-            })
-    {
-        let mut replacements = Vec::new();
+    let batch_shapes = plans.len() > 1
+        && plans.iter().all(|plan| {
+            matches!(
+                plan,
+                Plan::Shape(ShapePlan {
+                    text: Some(_),
+                    anchor: None,
+                    flips: [None, None],
+                    drawing,
+                    ..
+                }) if drawing.is_empty()
+            )
+        });
+    let mut replacements = Vec::new();
+    if paragraphs || batch_shapes {
         replacements
             .try_reserve_exact(plans.len())
             .map_err(|source| allocation(source, "PPT text batch"))?;
-        for plan in plans {
-            replacements.push(match plan {
-                Plan::Paragraphs { replacement, .. } => replacement,
-                Plan::Shape(ShapePlan {
-                    target,
-                    text: Some(text),
-                    ..
-                }) => ShapeTextReplacement::new(target, text),
-                _ => {
-                    return Err(unsupported_target(
-                        "set paragraph text separately from formatting",
-                    ));
-                },
-            });
-        }
-        let chunks = replacements
-            .chunks(litchi_ppt::slide_order::MAX_SHAPE_TEXT_REPLACEMENTS)
-            .collect::<Vec<_>>();
-        edit.set_shape_text_chunks(&chunks).map_err(|error| {
-            let error = native_edit_error(error);
-            if paragraphs && error.code() == Code::UnsupportedCapability {
-                error
-                    .with_suggestion("Check the selected paragraphs for dependent fields or links.")
-            } else {
-                error
-            }
-        })?;
-        return edit.commit().map_err(native_edit_error);
     }
     for plan in plans {
         match plan {
-            Plan::Paragraphs { .. } => {
-                return Err(unsupported_target(
-                    "set paragraph text separately from formatting",
-                ));
+            Plan::Paragraphs { replacement, .. } => replacements.push(replacement),
+            Plan::Shape(ShapePlan {
+                target,
+                text: Some(text),
+                ..
+            }) if batch_shapes => {
+                replacements.push(ShapeTextReplacement::new(target, text));
             },
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
@@ -2566,7 +2551,21 @@ fn stage_plans(
                 indent,
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
-                .map_err(native_edit_error)?,
+                .map_err(|e| {
+                    let e = native_edit_error(e);
+                    if paragraph.is_some() {
+                        presentation::named_error(
+                            e,
+                            if indent.is_some() {
+                                "indent"
+                            } else {
+                                "marginLeft"
+                            },
+                        )
+                    } else {
+                        e
+                    }
+                })?,
             Plan::MasterName(id, name) => edit
                 .set_master_name(id, &name)
                 .map_err(|e| presentation::named_error(native_edit_error(e), "name"))?,
@@ -2635,6 +2634,20 @@ fn stage_plans(
                 .set_notes_text(plan.position, plan.text)
                 .map_err(native_edit_error)?,
         }
+    }
+    if !replacements.is_empty() {
+        let chunks = replacements
+            .chunks(litchi_ppt::slide_order::MAX_SHAPE_TEXT_REPLACEMENTS)
+            .collect::<Vec<_>>();
+        edit.set_shape_text_chunks(&chunks).map_err(|error| {
+            let error = native_edit_error(error);
+            if paragraphs && error.code() == Code::UnsupportedCapability {
+                error
+                    .with_suggestion("Check the selected paragraphs for dependent fields or links.")
+            } else {
+                error
+            }
+        })?;
     }
     edit.commit().map_err(native_edit_error)
 }

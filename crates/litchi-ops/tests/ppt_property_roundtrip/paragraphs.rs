@@ -1,0 +1,114 @@
+use super::{RECT, SHAPES, open, props, same, set, text};
+use litchi_ops::props::wire_entries;
+
+const FIRST: &str = "/slide[1]/shape[3]/paragraph[1]";
+const SECOND: &str = "/slide[1]/shape[3]/paragraph[2]";
+
+#[test]
+fn formatted_text_uses_native_paragraph_marks_and_keeps_neighbors() {
+    let original = set(&open(SHAPES), RECT, &["text=First\rSecond\rLast"]);
+    let last = "/slide[1]/shape[3]/paragraph[3]";
+    let moved = "/slide[1]/shape[3]/paragraph[5]";
+    let before = set(&original, last, &["align=right", "size=24pt"]);
+    let mut args = [
+        "text=Two 📊\r\nThree\nFour",
+        "bold=true",
+        "align=center",
+        "list=dash",
+        "level=2",
+        "size=22pt",
+        "lineSpacing=120%",
+        "marginLeft=18pt",
+        "indent=-6pt",
+    ];
+    for _ in 0..2 {
+        args.reverse();
+        let edit = before
+            .edit(|tx| tx.set(SECOND, wire_entries(&args[..])))
+            .unwrap();
+        let out = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        for (n, expected) in ["Two 📊", "Three", "Four"].iter().enumerate() {
+            let path = format!("{RECT}/paragraph[{}]", n + 2);
+            assert_eq!(text(&out, &path), *expected);
+            let format = props(&out, &path);
+            for arg in args {
+                let (k, v) = arg.split_once('=').unwrap();
+                if k != "text" {
+                    assert_eq!(format[k], v, "{path} {k}");
+                }
+            }
+        }
+        assert_eq!(props(&out, FIRST), props(&before, FIRST));
+        assert_eq!(props(&out, moved), props(&before, last));
+        assert_eq!(text(&out, moved), "Last");
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(&out)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn paragraph_ruler_text_and_style_share_an_edit() {
+    let mut args = [
+        "text=Updated",
+        "tabs=720:center",
+        "bold=true",
+        "marginLeft=18pt",
+        "indent=-6pt",
+    ];
+    let original = open(SHAPES);
+    for _ in 0..2 {
+        args.reverse();
+        let out = set(&original, FIRST, &args);
+        assert_eq!(text(&out, FIRST), "Updated");
+        assert_eq!(props(&out, FIRST)["tabs"], "720:center");
+        same(&out, FIRST, &args);
+        let restored = out
+            .edit(|edit| {
+                edit.set(
+                    FIRST,
+                    wire_entries(
+                        &[
+                            "text=Next",
+                            "bold=false",
+                            "marginLeft=9pt",
+                            "tabs=1440:right",
+                        ][..],
+                    ),
+                )?;
+                edit.set(FIRST, wire_entries(&args[..]))
+            })
+            .unwrap();
+        assert_eq!(props(restored.file(), FIRST), props(&out, FIRST));
+        assert_eq!(text(restored.file(), FIRST), "Updated");
+    }
+}
+
+#[test]
+fn paragraph_query_groups_the_text_across_different_format_masks() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::query::Query;
+    let source = set(&open(SHAPES), RECT, &["text=Short\rKeep\rLong long\rSame"]);
+    let source = set(&source, FIRST, &["align=right"]);
+    let source = set(&source, SECOND, &["bold=true"]);
+    let query = Query::parse("paragraph[text!=Keep]")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(Path::parse(RECT).unwrap())));
+    let args = ["align=right", "text=Same", "italic=true"];
+    let out = source.set(query, wire_entries(&args[..])).unwrap();
+    assert_eq!(props(&out, SECOND), props(&source, SECOND));
+    assert_eq!(text(&out, SECOND), "Keep");
+    for n in [1, 3, 4] {
+        let path = format!("{RECT}/paragraph[{n}]");
+        assert_eq!(text(&out, &path), "Same");
+        assert_eq!(props(&out, &path)["align"], "right");
+        assert_eq!(props(&out, &path)["italic"], "true");
+        same(&out, &path, &args);
+    }
+}
