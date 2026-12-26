@@ -37,14 +37,14 @@ pub(super) fn append(
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| invalid(raw))
         };
-        if raw.eq_ignore_ascii_case("type") {
+        if levels::is_key(raw, "type") {
             let value = spec::MULTI_LEVEL_TYPE
                 .get(text()?)
                 .ok_or_else(|| invalid(raw))?;
             if value == "hybridMultilevel" || kind.replace(value).is_some() {
                 return Err(unsupported(raw));
             }
-        } else if raw.eq_ignore_ascii_case("name") {
+        } else if levels::is_key(raw, "name") {
             let value = text()?;
             if !litchi_odt::body::ListLevelUpdate::valid_text(value) {
                 return Err(invalid(raw));
@@ -59,7 +59,7 @@ pub(super) fn append(
             {
                 index / 12
             } else if super::paragraph::matches_any(raw, "format text start indent") {
-                if raw.eq_ignore_ascii_case("format") {
+                if levels::is_key(raw, "format") {
                     format = Some(levels::format(text()?, raw)?);
                 }
                 0

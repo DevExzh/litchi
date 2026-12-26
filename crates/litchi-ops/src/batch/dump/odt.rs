@@ -238,6 +238,7 @@ fn literal(text: &str) -> bool {
 
 /// A literal list item without a paragraph style has only its label
 /// and text to emit. Avoid materializing and then folding a separate run.
+#[inline(never)]
 pub(super) fn plain_item(out: &mut Out, node: &Node<'_>) -> bool {
     use litchi_odt::body::{Kind, Numbering};
     let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {

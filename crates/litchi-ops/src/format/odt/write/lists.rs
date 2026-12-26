@@ -55,10 +55,10 @@ pub(super) fn request(
     let binding = leaf.and_then(|p| p.list_binding());
     let original = binding.map_or(Numbering::None, |v| v.0);
     let old = binding.and_then(|v| v.1);
-    let mut id = if let Some((key, _)) = props
+    let supplied_id = props
         .iter()
-        .find(|(k, _)| k.as_str().eq_ignore_ascii_case("numId"))
-    {
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case("numId"));
+    let mut id = if let Some((key, _)) = supplied_id {
         Some(
             add_int(props, "numId")
                 .and_then(|n| {
@@ -105,7 +105,7 @@ pub(super) fn request(
         let raw = coerce_text(v, "listStyle")?.unwrap_or_else(|| "none".to_owned());
         let name = raw.trim();
         if matches_any(name, "none clear remove") {
-            if find_prop(props, "numId").is_some() {
+            if supplied_id.is_some() {
                 return Err(unsupported("numId"));
             }
             if depth.is_some() || first.is_some() {
@@ -139,7 +139,7 @@ pub(super) fn request(
     // A generic kind or depth edit may leave an inherited definition.
     // A supplied id must support the requested level.
     if let Some(index) = id {
-        let pinned = find_prop(props, "numId").is_some();
+        let pinned = supplied_id.is_some();
         let target = body.explicit_list(index, level);
         if !pinned
             && (kind.is_some() || depth.is_some())
@@ -180,7 +180,7 @@ pub(super) fn request(
     } else {
         Numbering::Ordered(level, start)
     };
-    if after == original && (id == old || find_prop(props, "numId").is_none()) {
+    if after == original && (id == old || supplied_id.is_none()) {
         return Ok(None);
     }
     if restricted() {

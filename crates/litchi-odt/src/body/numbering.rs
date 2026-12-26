@@ -279,6 +279,7 @@ impl<'a> Node<'a> {
     /// # Errors
     /// Returns an error when a single restart cannot represent the link.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn replay_start(
         self,
         next: &mut Vec<u32>,

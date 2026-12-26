@@ -693,3 +693,19 @@ fn replay_separates_native_lists_with_generated_style_names() {
         Some("1")
     );
 }
+
+#[test]
+fn multilevel_template_keeps_a_numeric_suffix() {
+    let doc = blank()
+        .apply(&add("abstractNum", &[("level1.text", "%1.%23")]))
+        .unwrap();
+    let level = "/numbering/abstractNum[2]/level[2]";
+    assert_eq!(
+        prop(doc.file(), level, "lvlText").as_deref(),
+        Some("%1.%23")
+    );
+    assert_eq!(
+        prop(&replay(doc.file()), level, "lvlText").as_deref(),
+        Some("%1.%23")
+    );
+}

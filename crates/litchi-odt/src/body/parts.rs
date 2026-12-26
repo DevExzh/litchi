@@ -837,19 +837,21 @@ impl<'a> PartsView<'a> {
     /// Paragraph bindings continue to use the body-only style index.
     #[doc(hidden)]
     pub fn definitions(self) -> impl ExactSizeIterator<Item = ListStyle<'a>> + 'a {
-        let body = self.parts.lists.len();
-        let masters = self.parts.master_lists.len();
+        (0..self.parts.lists.len() + self.parts.master_lists.len()).map(move |i| self.definition(i))
+    }
+
+    #[inline(never)]
+    fn definition(self, i: usize) -> ListStyle<'a> {
         let at = self.parts.master_position;
-        (0..body + masters).map(move |i| {
-            let index = if i < at {
-                i
-            } else if i < at + masters {
-                body + (i - at)
-            } else {
-                i - masters
-            };
-            ListStyle { view: self, index }
-        })
+        let masters = self.parts.master_lists.len();
+        let index = if i < at {
+            i
+        } else if i < at + masters {
+            self.parts.lists.len() + (i - at)
+        } else {
+            i - masters
+        };
+        ListStyle { view: self, index }
     }
 
     /// The list style named `name`, automatic styles first (the lookup

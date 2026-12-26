@@ -584,6 +584,7 @@ pub(super) fn num_format(format: &str) -> Cow<'static, str> {
     })
 }
 
+#[inline(never)]
 pub(super) fn label_style_value(level: ListLevel<'_>, index: usize) -> Option<Value<'_>> {
     if !(8..=12).contains(&index) {
         return None;
@@ -595,6 +596,7 @@ pub(super) fn label_style_value(level: ListLevel<'_>, index: usize) -> Option<Va
     super::props::character(style.resolved_properties().1, [6, 4, 5, 0, 1][index - 8])
 }
 
+#[inline(never)]
 pub(super) fn level_value(level: ListLevel<'_>, index: usize) -> Option<Value<'_>> {
     direct_level_value(level, index).or_else(|| label_style_value(level, index))
 }

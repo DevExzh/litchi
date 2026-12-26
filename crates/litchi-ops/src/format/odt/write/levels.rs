@@ -22,6 +22,7 @@ pub(super) fn invalid(key: &str) -> Error {
     refusal(Code::InvalidValue, "invalid list level value").with_property_wire(key)
 }
 
+#[inline(never)]
 pub(super) fn format(value: &str, key: &str) -> Result<&'static str> {
     static NAMES: crate::value::Tokens = crate::value::Tokens::new(
         "list format",
@@ -58,42 +59,42 @@ pub(super) fn format(value: &str, key: &str) -> Result<&'static str> {
     Err(invalid(key))
 }
 
-static MARKERS: [&str; 10] = ["%1", "%2", "%3", "%4", "%5", "%6", "%7", "%8", "%9", "%10"];
-
 // ODF shows consecutive levels separated by dots, ending at the level itself.
-fn label(text: &str, level: u16, raw: &str) -> Result<(String, u16, String)> {
-    let first = text
-        .as_bytes()
-        .windows(2)
-        .position(|w| w[0] == b'%' && w[1].is_ascii_digit());
-    let Some(first) = first else {
-        return Err(unsupported(raw));
-    };
+#[inline(never)]
+fn label(text: &str, level: u16) -> Option<(String, u16, String)> {
+    let first = text.as_bytes().windows(2).position(marker)?;
     let mut tail = &text[first..];
-    let digits = tail[1..].bytes().take_while(u8::is_ascii_digit).count();
-    let start = tail[1..1 + digits]
-        .parse::<u16>()
-        .map_err(|_| unsupported(raw))?;
+    let start = if tail.starts_with("%10") {
+        10
+    } else {
+        u16::from(tail.as_bytes()[1] - b'0')
+    };
     if start == 0 || start > level || level > 10 {
-        return Err(unsupported(raw));
+        return None;
     }
-    for i in start..=level {
-        if i != start {
-            tail = tail.strip_prefix('.').ok_or_else(|| unsupported(raw))?;
+    for n in start..=level {
+        if n != start {
+            tail = tail.strip_prefix('.')?;
         }
-        tail = tail
-            .strip_prefix(MARKERS[usize::from(i) - 1])
-            .ok_or_else(|| unsupported(raw))?;
+        tail = tail.strip_prefix('%')?;
+        tail = if n == 10 {
+            tail.strip_prefix("10")?
+        } else {
+            tail.strip_prefix(char::from(b'0' + n as u8))?
+        };
+        if n == start && tail.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
     }
     let shown = level - start + 1;
-    if tail
-        .as_bytes()
-        .windows(2)
-        .any(|w| w[0] == b'%' && w[1].is_ascii_digit())
-    {
-        return Err(unsupported(raw));
+    if tail.as_bytes().windows(2).any(marker) {
+        return None;
     }
-    Ok((text[..first].to_owned(), shown, tail.to_owned()))
+    Some((text[..first].to_owned(), shown, tail.to_owned()))
+}
+
+fn marker(w: &[u8]) -> bool {
+    w[0] == b'%' && w[1].is_ascii_digit()
 }
 
 #[inline(never)]
@@ -132,12 +133,12 @@ pub(super) fn parse(
         let raw = key.as_str();
         let alias = if level.is_none() {
             let field = raw.split_once('.').map_or(raw, |(_, f)| f);
-            if field.eq_ignore_ascii_case("text") {
+            if is_key(field, "text") {
                 "lvlText"
             } else {
                 field
             }
-        } else if raw.eq_ignore_ascii_case("font.latin") {
+        } else if is_key(raw, "font.latin") {
             "font"
         } else {
             raw
@@ -241,7 +242,7 @@ pub(super) fn parse(
         } else if none {
             update.label = Some((String::new(), 1, s));
         } else {
-            update.label = Some(label(&s, number, raw)?);
+            update.label = Some(label(&s, number).ok_or_else(|| unsupported(raw))?);
         }
     } else if changed || level.is_none() {
         if bullet {
@@ -272,6 +273,7 @@ pub(super) fn parse(
     Ok(update)
 }
 
+#[inline(never)]
 pub(super) fn prepare(file: &Odt, props: &Props<'_>) -> Result<Option<Odt>> {
     let Some(flat) = file.flat() else {
         return Ok(None);
@@ -281,7 +283,7 @@ pub(super) fn prepare(file: &Odt, props: &Props<'_>) -> Result<Option<Odt>> {
     for (key, _) in props {
         let key = key.as_str();
         let name = key.rsplit('.').next().unwrap_or(key);
-        font |= name.eq_ignore_ascii_case("font") || key.eq_ignore_ascii_case("font.latin");
+        font |= is_key(name, "font") || is_key(key, "font.latin");
         label |= paragraph::matches_any(name, "size color bold italic");
     }
     let common = if font || label {
@@ -302,4 +304,9 @@ pub(super) fn prepare(file: &Odt, props: &Props<'_>) -> Result<Option<Odt>> {
         .or(common)
         .map(|doc| Odt::from_flat_document(doc, file.origin().cloned()))
         .transpose()
+}
+
+#[inline(never)]
+pub(super) fn is_key(s: &str, k: &str) -> bool {
+    s.eq_ignore_ascii_case(k)
 }
