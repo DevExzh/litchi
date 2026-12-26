@@ -58,20 +58,22 @@ token_enum! {
         Right => "right",
         /// `justify`
         Justify => "justify",
-        /// `start`
-        Start => "start",
-        /// `end`
-        End => "end",
         /// `distribute`
         Distribute => "distribute",
         /// `mediumKashida`
         MediumKashida => "mediumKashida",
+        /// `indented`
+        Indented => "indented",
         /// `highKashida`
         HighKashida => "highKashida",
         /// `lowKashida`
         LowKashida => "lowKashida",
         /// `thaiDistribute`
         ThaiDistribute => "thaiDistribute",
+        /// `start`
+        Start => "start",
+        /// `end`
+        End => "end",
         /// `numTab`
         NumTab => "numTab",
     }
@@ -173,12 +175,12 @@ token_enum! {
 token_enum! {
     /// The values of `charSpacingControl`.
     CharSpacingControl {
+        /// `doNotCompress`
+        DoNotCompress => "doNotCompress",
         /// `compressPunctuation`
         CompressPunctuation => "compressPunctuation",
         /// `compressPunctuationAndJapaneseKana`
         CompressPunctuationAndJapaneseKana => "compressPunctuationAndJapaneseKana",
-        /// `doNotCompress`
-        DoNotCompress => "doNotCompress",
     }
 }
 token_enum! {

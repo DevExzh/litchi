@@ -21,15 +21,7 @@ impl Default for Location {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Style {
-    pub name: Option<String>,
-    pub show_row_headers: Option<bool>,
-    pub show_col_headers: Option<bool>,
-    pub show_row_stripes: Option<bool>,
-    pub show_col_stripes: Option<bool>,
-    pub show_last_column: Option<bool>,
-}
+pub use litchi_sheet::pivot::Style;
 
 /// Placement, captions and layout of an authored PivotTable.
 #[derive(Debug, Clone)]
