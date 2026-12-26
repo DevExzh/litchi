@@ -2,6 +2,7 @@
 
 use crate::DateTime;
 use crate::encryption::{EncryptionProfile, validate_writer_password};
+use crate::parts::numbering::ListStructureMetadata;
 use crate::parts::pap::{
     Borders as ParagraphBorders, DropCap, FontAlignment, FrameAnchor, FrameHeight,
     FrameHorizontalPosition, FrameTextFlow, FrameTextWrap, FrameVerticalPosition,
@@ -12,6 +13,7 @@ use crate::parts::{list_names::ListNamesTable, list_templates::ListTemplateTable
 use crate::writer::bookmarks::BookmarkEntry;
 use crate::writer::comments::CommentEntry;
 use crate::writer::footnotes::FootnoteEntry;
+use crate::writer::list_levels::ListLevelFormatting;
 use crate::writer::numbering::{ListFormatOverride, ListStructure, NumberingWriter};
 use crate::writer::revisions::{
     DisplayFieldRevision, FormattingRevision, NumberingRevision, TextRevision,

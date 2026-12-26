@@ -20,7 +20,7 @@ use std::io::Cursor;
 
 use litchi_core::sheet::{Cell as _, CellValue as ReadValue};
 use litchi_xls::autofilter::FilterValue;
-use litchi_xls::writer::formula::encode_ptg_tokens;
+use litchi_xls::writer::formula::Ptg;
 use litchi_xls::writer::{
     AutoFilterConditionWrite, Builder, CellStyle, Font, FormattingManager, FormulaTokenizer,
     HorizontalAlignment, VerticalAlignment,
@@ -249,7 +249,7 @@ enum ExpectedValue {
     String(String),
     Number(f64),
     Boolean(bool),
-    Formula(Vec<u8>),
+    Formula(Vec<Ptg>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -282,11 +282,19 @@ fn record(expected: &mut Expected, call: &Call, accepted: &Accepted) {
                 .insert((*sheet, *row, *col), (ExpectedValue::Boolean(*value), 0));
         },
         (Call::Formula(sheet, row, col, formula), _) => {
-            let tokens = FormulaTokenizer::new().tokenize(formula).unwrap();
-            let encoded = encode_ptg_tokens(&tokens).unwrap();
+            let mut tokens = FormulaTokenizer::new().tokenize(formula).unwrap();
+            for token in &mut tokens {
+                // A whole number is stored as one, however it is spelled.
+                if let Ptg::Num(number) = token
+                    && number.fract() == 0.0
+                    && (0.0..=65_535.0).contains(number)
+                {
+                    *token = Ptg::Int(*number as u16);
+                }
+            }
             expected
                 .cells
-                .insert((*sheet, *row, *col), (ExpectedValue::Formula(encoded), 0));
+                .insert((*sheet, *row, *col), (ExpectedValue::Formula(tokens), 0));
         },
         (Call::Hyperlink(sheet, row, col, url), _) => {
             // Surrounding whitespace is not part of a target, and an empty
@@ -700,11 +708,9 @@ fn compare(seed: u64, workbook: &Reader, expected: &Expected) {
                 assert_eq!(cell.value(), &ReadValue::Bool(*flag), "seed {seed:#x}");
             },
             ExpectedValue::Formula(tokens) => {
-                assert_eq!(
-                    cell.formula_bytes(),
-                    Some(tokens.as_slice()),
-                    "seed {seed:#x}"
-                );
+                // Tokens without operand classes, which the text implies.
+                let read = FormulaTokenizer::new().tokenize(cell.display_formula().unwrap());
+                assert_eq!(&read.unwrap(), tokens, "seed {seed:#x}");
             },
         }
         check_style(seed, workbook, cell.xf_index(), *style, expected);

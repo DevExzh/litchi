@@ -20,4 +20,7 @@ pub struct Header {
     pub rounded_corners: Option<bool>,
     /// First title run with its paragraph defaults, when formatted.
     pub title_font: Option<Box<crate::chart::edit::formatting::Font>>,
+    /// The stored text of each series name that refers to a cell, with the
+    /// index (`c:idx`) of its series. The chart model keeps the reference.
+    pub series_names: Vec<(u32, String)>,
 }

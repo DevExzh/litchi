@@ -21,6 +21,8 @@ use crate::compose::vocab;
 pub(super) struct Ids {
     pub(super) styles: HashMap<String, usize>,
     pub(super) lists: HashMap<u32, usize>,
+    pub(super) theme: super::theme::ThemeFonts,
+    pub(super) unread: super::unread::Unread,
 }
 
 /// An on/off property: present without `w:val`, or with a true value.
@@ -28,19 +30,19 @@ pub(super) fn toggle(node: Node<'_>, name: &str) -> Option<bool> {
     node.child(name).map(enabled)
 }
 
-fn enabled(element: Node<'_>) -> bool {
+pub(super) fn enabled(element: Node<'_>) -> bool {
     !matches!(element.attr("val"), Some("0" | "false" | "off"))
 }
 
 // Match each direct child once. Choose the first occurrence before
 // decoding it, even if that occurrence has no usable value.
 macro_rules! properties {
-    ($parent:expr; $($key:literal => $slot:ident),+ $(,)?) => {
+    ($parent:expr, $other:expr; $($key:literal => $slot:ident),+ $(,)?) => {
         $(let mut $slot = None;)+
         for child in $parent.elements() {
             match child.name() {
                 $($key => { $slot.get_or_insert(child); },)+
-                _ => {},
+                _ => $other(child),
             }
         }
     };
@@ -61,12 +63,18 @@ fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
     }
 }
 
-/// A border element.
+/// A border element. A line that is switched off hides that of a style.
 pub(super) fn border(node: Option<Node<'_>>) -> Option<Border> {
     let node = node?;
     let style = vocab::parse_border(node.attr("val")?)?;
     if style == crate::compose::model::BorderStyle::None {
-        return None;
+        return Some(Border {
+            style,
+            width: 0,
+            space: 0,
+            color: None,
+            shadow: false,
+        });
     }
     Some(Border {
         style,
@@ -105,7 +113,8 @@ pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
     let Some(node) = node else {
         return RunProps::default();
     };
-    properties!(node;
+    let other = |child| ids.unread.element(Aspect::CharacterFormatting, child);
+    properties!(node, other;
         "b" => bold,
         "bCs" => bold_cs,
         "i" => italic,
@@ -140,6 +149,12 @@ pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
         "rFonts" => fonts,
         "lang" => language,
     );
+    // The text effect of later Word versions has the name of the plain shadow.
+    let effect = shadow.filter(|node| node.any_attr(|name| name == "blurRad"));
+    if let Some(effect) = effect {
+        other(effect);
+        shadow = None;
+    }
     let mut props = RunProps {
         style: style
             .and_then(val)
@@ -190,10 +205,20 @@ pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
         _ => VerticalAlign::Baseline,
     });
     if let Some(fonts) = fonts {
-        props.fonts.ascii = fonts.attr("ascii").map(str::to_owned);
-        props.fonts.high_ansi = fonts.attr("hAnsi").map(str::to_owned);
-        props.fonts.east_asia = fonts.attr("eastAsia").map(str::to_owned);
-        props.fonts.complex_script = fonts.attr("cs").map(str::to_owned);
+        // A theme slot replaces the font named beside it.
+        let themed = !ids.theme.is_empty() && fonts.any_attr(|name| name.ends_with("heme"));
+        let font = |name, slot| {
+            themed
+                .then(|| fonts.attr(slot))
+                .flatten()
+                .and_then(|slot| ids.theme.font(slot))
+                .or_else(|| fonts.attr(name))
+                .map(str::to_owned)
+        };
+        props.fonts.ascii = font("ascii", "asciiTheme");
+        props.fonts.high_ansi = font("hAnsi", "hAnsiTheme");
+        props.fonts.east_asia = font("eastAsia", "eastAsiaTheme");
+        props.fonts.complex_script = font("cs", "cstheme");
         props.fonts.hint = fonts.attr("hint").map(|hint| match hint {
             "eastAsia" => FontHint::EastAsia,
             "cs" => FontHint::ComplexScript,
@@ -208,12 +233,23 @@ pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
     props
 }
 
+/// A `w:numPr`. List 0 switches numbering off.
+pub(super) fn numbering_ref(node: Node<'_>, ids: &Ids) -> Option<NumberingRef> {
+    let level = number(node.child_val("ilvl")).unwrap_or(0u8).min(8);
+    let instance = match number(node.child_val("numId"))? {
+        0 => None,
+        id => Some(*ids.lists.get(&id)?),
+    };
+    Some(NumberingRef { instance, level })
+}
+
 /// A `w:pPr`.
 pub(super) fn paragraph(node: Option<Node<'_>>, ids: &Ids) -> ParaProps {
     let Some(node) = node else {
         return ParaProps::default();
     };
-    properties!(node;
+    let other = |child| ids.unread.element(Aspect::ParagraphFormatting, child);
+    properties!(node, other;
         "keepNext" => keep_next,
         "keepLines" => keep_lines,
         "pageBreakBefore" => page_break_before,
@@ -263,21 +299,7 @@ pub(super) fn paragraph(node: Option<Node<'_>>, ids: &Ids) -> ParaProps {
         shading: shading(fill),
         ..ParaProps::default()
     };
-    if let Some(numbering) = numbering {
-        let level = number(numbering.child_val("ilvl")).unwrap_or(0u8).min(8);
-        let id: Option<u32> = number(numbering.child_val("numId"));
-        props.numbering = match id {
-            Some(0) => Some(NumberingRef {
-                instance: None,
-                level,
-            }),
-            Some(id) => ids.lists.get(&id).map(|instance| NumberingRef {
-                instance: Some(*instance),
-                level,
-            }),
-            None => None,
-        };
-    }
+    props.numbering = numbering.and_then(|node| numbering_ref(node, ids));
     if let Some(borders) = borders {
         props.borders = ParagraphBorders {
             top: border(borders.child("top")),
@@ -373,7 +395,7 @@ fn width(node: Option<Node<'_>>) -> Option<Width> {
     })
 }
 
-fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
+pub(super) fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
     match width(node)? {
         Width::Twips(value) => Some(value),
         Width::Auto | Width::Percent(_) => None,
@@ -384,13 +406,19 @@ fn table_borders(node: Option<Node<'_>>) -> TableBorders {
     let Some(node) = node else {
         return TableBorders::default();
     };
+    // Word keeps the line of the table where a cell states `none`; only
+    // `nil` switches it off.
+    let cell = node.name() == "tcBorders";
+    let line = |line: Option<Node<'_>>| {
+        border(line.filter(|line| !(cell && line.attr("val") == Some("none"))))
+    };
     TableBorders {
-        top: border(node.child("top")),
-        left: border(node.child("left").or_else(|| node.child("start"))),
-        bottom: border(node.child("bottom")),
-        right: border(node.child("right").or_else(|| node.child("end"))),
-        inside_horizontal: border(node.child("insideH")),
-        inside_vertical: border(node.child("insideV")),
+        top: line(node.child("top")),
+        left: line(node.child("left").or_else(|| node.child("start"))),
+        bottom: line(node.child("bottom")),
+        right: line(node.child("right").or_else(|| node.child("end"))),
+        inside_horizontal: line(node.child("insideH")),
+        inside_vertical: line(node.child("insideV")),
     }
 }
 
@@ -411,6 +439,7 @@ pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
     let Some(node) = node else {
         return TableProps::default();
     };
+    ids.unread.all(Aspect::Tables, node);
     TableProps {
         style: node
             .child_val("tblStyle")
@@ -435,10 +464,11 @@ pub(super) fn table(node: Option<Node<'_>>, ids: &Ids) -> TableProps {
 }
 
 /// A `w:trPr`.
-pub(super) fn row(node: Option<Node<'_>>) -> RowProps {
+pub(super) fn row(node: Option<Node<'_>>, ids: &Ids) -> RowProps {
     let Some(node) = node else {
         return RowProps::default();
     };
+    ids.unread.all(Aspect::Tables, node);
     RowProps {
         height: node.child("trHeight").and_then(|height| {
             let value = number(height.attr("val"))?;
@@ -453,13 +483,14 @@ pub(super) fn row(node: Option<Node<'_>>) -> RowProps {
 }
 
 /// A `w:tcPr`.
-pub(super) fn cell(node: Option<Node<'_>>) -> CellProps {
+pub(super) fn cell(node: Option<Node<'_>>, ids: &Ids) -> CellProps {
     let Some(node) = node else {
         return CellProps {
             grid_span: 1,
             ..CellProps::default()
         };
     };
+    ids.unread.all(Aspect::Tables, node);
     CellProps {
         width: twips_width(node.child("tcW")),
         grid_span: number(node.child_val("gridSpan")).unwrap_or(1u16).max(1),
@@ -498,8 +529,10 @@ fn text_direction(value: &str) -> Option<CellTextDirection> {
 pub(super) fn section(
     node: Node<'_>,
     index: usize,
+    ids: &Ids,
     recorder: &mut Recorder,
 ) -> crate::Result<SectionProps> {
+    ids.unread.all(Aspect::Sections, node);
     let mut props = SectionProps::default();
     if let Some(kind) = node.child_val("type") {
         props.start = match kind {
@@ -578,7 +611,9 @@ pub(super) fn section(
     if let Some(numbering) = node.child("lnNumType") {
         props.line_numbering = Some(LineNumbering {
             count_by: number(numbering.attr("countBy")).unwrap_or(1),
-            start: number::<u16>(numbering.attr("start")).unwrap_or(0) + 1,
+            start: number(numbering.attr("start"))
+                .unwrap_or(0u16)
+                .saturating_add(1),
             distance: number(numbering.attr("distance")).unwrap_or(0),
             restart: match numbering.attr("restart") {
                 Some("newSection") => LineNumberRestart::EachSection,
@@ -604,6 +639,8 @@ fn repeated_properties_keep_the_first_even_if_its_value_is_missing() {
     let ids = Ids {
         styles: HashMap::new(),
         lists: HashMap::new(),
+        theme: Default::default(),
+        unread: Default::default(),
     };
     let tree = super::dom::parse(br#"<root><rPr><b val="0"/><b/><sz/><sz val="12"/><rFonts ascii="a"/><rFonts ascii="b"/></rPr><pPr><jc/><jc val="left"/><keepNext/><keepNext val="0"/></pPr></root>"#).unwrap();
     let run = run(tree.root().child("rPr"), &ids);
