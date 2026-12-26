@@ -124,7 +124,7 @@ fn a_shared_hyperlink_survives_until_the_last_click_is_removed() {
 }
 
 #[test]
-fn removing_a_slide_releases_its_outline_links_only() {
+fn removing_a_slide_releases_its_outline_and_notes_links() {
     let source = Package::from_bytes(include_bytes!(
         "../../../test-data/poi/test-data/slideshow/WithLinks.ppt"
     ))
@@ -140,7 +140,22 @@ fn removing_a_slide_releases_its_outline_links_only() {
         .unwrap();
     assert_eq!(
         links.hyperlinks.iter().map(|l| l.id).collect::<Vec<_>>(),
-        [3, 4]
+        [3]
+    );
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert!(undo.package().to_bytes().unwrap() == source.to_bytes().unwrap());
+    let mut edit = source.edit().unwrap();
+    edit.remove_notes_page(FIRST).unwrap();
+    let detached = edit.commit().unwrap();
+    let links = detached
+        .package()
+        .presentation()
+        .unwrap()
+        .hyperlinks()
+        .unwrap();
+    assert_eq!(
+        links.hyperlinks.iter().map(|l| l.id).collect::<Vec<_>>(),
+        [1, 2, 3]
     );
 }
 
@@ -343,3 +358,40 @@ fn opaque_slide_tags_survive_without_hiding_object_deletions() {
 
 #[path = "object_removal/sounds.rs"]
 mod sounds;
+
+#[test]
+fn notes_and_object_cleanup_share_one_publication() {
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/45543.ppt"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(FIRST).unwrap();
+    let commit = edit.commit().unwrap();
+    let limits = PatchLimits::new(
+        BlobLimits::new(100, 1 << 24, 1 << 26),
+        1 << 20,
+        64,
+        16,
+        4096,
+        8 << 20,
+    );
+    let patch = commit.patch().to_durable(limits).unwrap();
+    assert_eq!(patch.operations().len(), 2);
+    let replay = source.apply_durable(&patch).unwrap();
+    assert!(replay.package().to_bytes().unwrap() == commit.package().to_bytes().unwrap());
+    let undo = replay.package().apply_durable(&patch.inverse()).unwrap();
+    assert_eq!(
+        undo.package()
+            .presentation()
+            .unwrap()
+            .slide_at(0)
+            .unwrap()
+            .unwrap()
+            .speaker_notes()
+            .unwrap()
+            .unwrap()
+            .notes_id(),
+        256
+    );
+}
