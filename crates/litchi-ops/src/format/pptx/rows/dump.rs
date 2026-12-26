@@ -143,6 +143,8 @@ impl Node<'_> {
             props.push(Key::wire("fill"), "none");
         }
         let mut value = String::new();
+        #[cfg(test)]
+        super::super::node::body_reads::note();
         if let Some(body) = cell.display_text_body()? {
             // New cells already wrap. A redundant wrap can prevent a batch
             // of adjacent cells from sharing an edit.

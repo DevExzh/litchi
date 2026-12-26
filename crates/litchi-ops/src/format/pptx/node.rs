@@ -2973,7 +2973,7 @@ pub(super) mod body_reads {
         static READS: Cell<usize> = const { Cell::new(0) };
     }
 
-    pub(super) fn note() {
+    pub(in crate::format::pptx) fn note() {
         READS.with(|reads| reads.set(reads.get() + 1));
     }
 

@@ -167,9 +167,17 @@ fn write(
     let Some((rows, cols)) = table.replay_table(&mut add, &mut flags.style) else {
         return Ok(false);
     };
-    if let Some(index) = table.dump_table_index() {
-        flags.inspect(index.frame_reader()?);
+    // Even an empty grid needs a text body in each cell. Do not project
+    // rich cells for a frame whose minimum markup exceeds the replay limit.
+    if rows.saturating_mul(cols) > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes / 100
+    {
+        return Ok(false);
     }
+    let Some(grid) = table.dump_table_index() else {
+        return Ok(false);
+    };
+    let mut data = String::new();
+    let plain = flags.inspect(grid.frame_reader()?, &mut data, cols);
     let loss = &mut flags.formatting;
     if let Some(shape) = table.shape() {
         let frame = shape.view();
@@ -184,8 +192,7 @@ fn write(
     }
     let uniform = add.get(Key::wire("rowHeight")).is_some();
     let path = format!("{slide}/table[{index}]");
-    let mut data = String::new();
-    let mut covered_until = vec![0; cols];
+
     let max_items = crate::transaction::SemanticLimits::default().max_operations();
     let mut formats = Vec::new();
     let mut merges = Vec::new();
@@ -200,6 +207,14 @@ fn write(
             flags.alt = true;
         }
     }
+    if plain && uniform {
+        add.push(Key::wire("data"), data);
+        out.add(slide, ElementKind::Table, add);
+        out.items[start..].rotate_right(1);
+        return Ok(true);
+    }
+    data.clear();
+    let mut covered_until = vec![0; cols];
     for (r, row) in children(node).enumerate() {
         let row = row?;
         let tr = format!("{path}/tr[{}]", r + 1);
@@ -319,18 +334,55 @@ fn write(
 impl Loss {
     // Inspect the entire graphic frame. A table's visibility and click
     // actions live outside the grid. Stop once both kinds of loss are known.
-    fn inspect(&mut self, mut reader: quick_xml::NsReader<&[u8]>) {
+    fn inspect(
+        &mut self,
+        mut reader: quick_xml::NsReader<&[u8]>,
+        data: &mut String,
+        cols: usize,
+    ) -> bool {
+        // The frame scan already sees the plain cell text in grid order.
+        // Switch to the indexed rich reader for formatting, multiple runs,
+        // escaped text and values the data grammar would split or trim.
+        let mut plain = true;
+        let mut cells = 0;
+        let mut in_cell = false;
+        let mut paragraph = false;
+        let mut run = false;
         let mut stack: Vec<quick_xml::events::BytesStart<'_>> = Vec::new();
         let mut grid = None;
         loop {
             let Ok((namespace, event)) = reader.read_resolved_event() else {
                 self.frame = true;
-                break;
+                return false;
             };
             let open = matches!(event, Event::Start(_));
             let tag = match event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
-                Event::End(_) => {
+                Event::Text(text)
+                    if plain
+                        && in_cell
+                        && stack
+                            .last()
+                            .is_some_and(|tag| tag.local_name().as_ref() == b"t") =>
+                {
+                    let Ok(text) = std::str::from_utf8(&text) else {
+                        plain = false;
+                        continue;
+                    };
+                    plain = text.trim() == text && !text.contains([',', ';', '\n', '\r', '&']);
+                    if plain {
+                        data.push_str(text);
+                    }
+                    continue;
+                },
+                Event::CData(_) | Event::GeneralRef(_) if in_cell => {
+                    plain = false;
+                    continue;
+                },
+                Event::End(end) => {
+                    if in_cell && end.local_name().as_ref() == b"tc" {
+                        in_cell = false;
+                    }
                     stack.pop();
                     if grid == Some(stack.len()) {
                         grid = None;
@@ -343,6 +395,28 @@ impl Loss {
             let name = tag.local_name();
             if name.as_ref() == b"tbl" && open {
                 grid.get_or_insert(stack.len());
+            }
+            if plain && grid.is_some() {
+                match name.as_ref() {
+                    b"tc" => {
+                        if cells != 0 {
+                            data.push(if cells % cols == 0 { ';' } else { ',' });
+                        }
+                        cells += 1;
+                        in_cell = open;
+                        paragraph = false;
+                        run = false;
+                        plain = tag.attributes_raw().is_empty();
+                    },
+                    b"p" if in_cell => plain = !std::mem::replace(&mut paragraph, true),
+                    b"r" if in_cell => plain = !std::mem::replace(&mut run, true),
+                    b"txBody" | b"t" => {},
+                    b"bodyPr" | b"tcPr" | b"endParaRPr" | b"lstStyle" => {
+                        plain = tag.attributes_raw().is_empty()
+                    },
+                    _ if in_cell => plain = false,
+                    _ => {},
+                }
             }
             let parent = stack.last().map(|t| t.local_name());
             let allowed = attributes(
@@ -373,6 +447,7 @@ impl Loss {
             }
             if grid.is_some() {
                 self.formatting |= lost;
+                plain &= !lost;
             } else {
                 self.frame |= lost;
             }
@@ -383,6 +458,7 @@ impl Loss {
                 stack.push(tag);
             }
         }
+        plain && cells > 0
     }
 }
 
