@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSB users can create pivot tables from worksheet ranges, tables and defined names, then refresh the saved results in Excel. XLSB workbooks with VBA procedures that omit their description fields now open.
+- XLSB users can create pivot tables from worksheet ranges, tables and defined names, then refresh the saved results in Excel. Times and early dates keep their order on refresh, and renaming a source sheet updates its pivot caches. XLSB workbooks with VBA procedures that omit their description fields now open.
 - RTF users can add, format, edit, remove and replay default, first-page and even-page headers and footers in every section, change the text of existing footnotes and endnotes, and remove them. The character formatting of text in a named paragraph style, as in most headers from Word, cannot be changed in place yet.
 - PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
 - XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
