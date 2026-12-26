@@ -117,19 +117,11 @@ pub(super) fn finish(
             "dump skipped a DOCX watermark that cannot be replayed".to_owned(),
         ),
     }
-    if has_element(body, &[b"sym"], &[b"del", b"moveFrom"]) {
+    if has_symbol(body) {
         warn(
             out,
             "dump writes characters of symbol fonts without their font".into(),
         );
-    }
-    if !out.docx_stories.as_ref().is_some_and(|s| s.drawings)
-        && has_element(body, &[b"blip", b"imagedata"], &[])
-    {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            "dump skipped pictures in the DOCX body",
-        ));
     }
     Lists::finish(out, docx)
 }
@@ -424,28 +416,25 @@ impl Table {
     }
 }
 
-// The ordinary paragraph view lists runs, not pictures. Inspect only the
-// cached visible blocks, without resolving image relationships or media, and
-// leave out what is inside an `except` element.
-fn has_element(blocks: &litchi_docx::Blocks, names: &[&[u8]], except: &[&[u8]]) -> bool {
+// Ignore symbols in deleted or moved text.
+fn has_symbol(blocks: &litchi_docx::Blocks) -> bool {
     use quick_xml::events::Event;
     blocks.iter().any(|block| {
         let xml = block.xml_bytes();
-        if names
-            .iter()
-            .all(|name| memchr::memmem::find(xml, name).is_none())
-        {
+        if memchr::memmem::find(xml, b"sym").is_none() {
             return false;
         }
         let mut reader = quick_xml::Reader::from_reader(xml);
         loop {
             match reader.read_event() {
                 Ok(Event::Start(tag) | Event::Empty(tag))
-                    if names.contains(&tag.local_name().as_ref()) =>
+                    if tag.local_name().as_ref() == b"sym" =>
                 {
                     return true;
                 },
-                Ok(Event::Start(tag)) if except.contains(&tag.local_name().as_ref()) => {
+                Ok(Event::Start(tag))
+                    if matches!(tag.local_name().as_ref(), b"del" | b"moveFrom") =>
+                {
                     if reader.read_to_end(tag.name()).is_err() {
                         return false;
                     }

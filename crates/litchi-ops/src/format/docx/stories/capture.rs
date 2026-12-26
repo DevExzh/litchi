@@ -21,7 +21,6 @@ pub(crate) struct Stories {
     media: Vec<(PackURI, String, String)>,
     references: HashSet<String>,
     resources: Vec<String>,
-    pub(crate) drawings: bool,
 }
 
 impl Stories {
@@ -57,7 +56,6 @@ impl Stories {
                     ))
             {
                 let layout = flags & (SECTION | HEADER) != 0;
-                stories.drawings |= flags & DRAWING != 0;
                 for (n, flag) in [FOOTNOTE, ENDNOTE, COMMENT].into_iter().enumerate() {
                     stories.notes[n] |= flags & flag != 0;
                 }
@@ -460,7 +458,8 @@ pub(crate) fn losses(blocks: &litchi_docx::Blocks, warn: &mut dyn FnMut(&'static
         (HEADER, "headers and footers"),
         (COMMENT, "comments"),
         (OBJECT, "embedded objects"),
-        (DRAWING, "drawings"),
+        (DRAWING, "pictures and drawings"),
+        (CONTROL, "inline content controls"),
         (BOOKMARK, "bookmarks"),
         (LINK, "hyperlinks"),
         (FIELD, "fields"),
