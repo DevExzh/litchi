@@ -546,7 +546,11 @@ fn proofing_metadata_and_empty_properties_are_not_table_losses() {
 /// A producer can supply a slide whose grid already exceeds the string
 /// budget used when appending the next drawing.
 fn grids(rows: &[usize], trailing_box: bool) -> File {
-    let mut source = deck();
+    grids_after(deck(), rows, trailing_box)
+}
+
+/// Replace the table of `source` with grids of ten columns.
+fn grids_after(mut source: File, rows: &[usize], trailing_box: bool) -> File {
     if trailing_box {
         source = source
             .add(
@@ -639,5 +643,116 @@ fn table_prefix_accepts_the_exact_string_limit() {
             xml.replacen(">λ<", &format!(">{}λ<", "x".repeat(padding)), 1)
         });
         assert_eq!(replay(&source).get(TABLE).is_ok(), padding == 851);
+    }
+}
+
+/// The deck of the grids with a text box ahead of its table.
+fn boxed(text: &str, format: &[(&'static str, &str)]) -> File {
+    let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+    let slide = NewNode::wire("slide").prop(Key::wire("layout"), "Blank");
+    let mut node = NewNode::wire("shape")
+        .prop(Key::wire("width"), "3in")
+        .prop(Key::wire("height"), "1in")
+        .prop(Key::wire("text"), text);
+    for (key, value) in format {
+        node = node.prop(Key::wire(*key), *value);
+    }
+    let file = blank.add("/", slide).unwrap().file;
+    let file = file.add(SLIDE, node).unwrap().file;
+    let table = NewNode::wire("table").prop(Key::wire("data"), "A,B;C,D");
+    rewrite(&file.add(SLIDE, table).unwrap().file, |xml| {
+        // The grids look for the frame of a deck without a box.
+        let at = xml.find("<p:graphicFrame ").unwrap();
+        xml[..at].to_owned() + &xml[at..].replacen(r#"id="3""#, r#"id="2""#, 1)
+    })
+}
+
+/// Each line of a box repeats its formatting, which the dump writes once.
+#[test]
+fn formatting_repeated_on_every_line_counts_before_the_next_drawing() {
+    let font = &[("font", "Arial"), ("color", "336699")][..];
+    let link = &[("link", "https://example.org/")][..];
+    for (lines, format, kept, omitted) in [
+        (2000, font, 400, 600),
+        (1000, link, 700, 800),
+        (300, &[("list", "bullet")][..], 850, 870),
+    ] {
+        let source = boxed(&vec!["x"; lines].join("\n"), format);
+        for rows in [kept, omitted] {
+            let file = grids_after(source.clone(), &[rows], true);
+            assert_eq!(replay(&file).get(TABLE).is_ok(), rows == kept, "{format:?}");
+            assert_eq!(table_warnings(&file).len(), usize::from(rows != kept));
+        }
+    }
+}
+
+#[test]
+fn a_long_formatted_placeholder_does_not_displace_a_small_table() {
+    let slide = NewNode::wire("slide")
+        .prop(Key::wire("layout"), "Title and Content")
+        .prop(Key::wire("text"), vec!["x"; 1300].join("\n"));
+    let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+    let mut file = blank.add("/", slide).unwrap().file;
+    for (key, value) in [("font", "Arial"), ("color", "336699")] {
+        let props = litchi_ops::Props::new().with(Key::wire(key), value);
+        file = file.set("/slide[1]/shape[2]", props).unwrap();
+    }
+    let table = NewNode::wire("table").prop(Key::wire("data"), "A,B");
+    let after = NewNode::wire("shape")
+        .prop(Key::wire("width"), "3in")
+        .prop(Key::wire("height"), "1in");
+    let file = file.add(SLIDE, table).unwrap().file;
+    let file = file.add(SLIDE, after).unwrap().file;
+    assert!(table_warnings(&file).is_empty());
+    assert!(replay(&file).get(TABLE).is_ok());
+}
+
+/// The last byte that the dump admits replays, and one more does not: with
+/// this byte in the table the replay itself refuses the next drawing.
+#[test]
+fn tables_beside_formatted_boxes_reach_the_exact_string_limit() {
+    let mixed = [
+        ("name", "A & B"),
+        ("link", "https://example.org/?a=1&b=2"),
+        ("tooltip", "more \"text\""),
+        ("lineSpacing", "1.5x"),
+    ];
+    let shape = [
+        ("fill", "#FF0000"),
+        ("bold", "true"),
+        ("geometry", "ellipse"),
+    ];
+    for (text, format, rows, length) in [
+        ("a\nb\u{b}c & d\n\n".repeat(20), &mixed[..], 881, 4384),
+        ("λ".to_owned(), &shape[..], 892, 4156),
+    ] {
+        let source = grids_after(boxed(&text, format), &[rows], true);
+        let pad = |n: usize| {
+            rewrite(&source, |xml| {
+                xml.replacen(
+                    ">λ</a:t></a:r></a:p></a:txBody><a:tcPr/>",
+                    &format!(">{}</a:t></a:r></a:p></a:txBody><a:tcPr/>", "x".repeat(n)),
+                    1,
+                )
+            })
+        };
+        assert!(replay(&pad(length)).get(TABLE).is_ok());
+        assert!(replay(&pad(length + 1)).get(TABLE).is_err());
+        let mut items = pad(length).dump().unwrap().into_items();
+        for item in &mut items {
+            if item.kind.as_deref() == Some("table")
+                && let Some(props) = &mut item.props
+            {
+                *props = std::mem::take(props)
+                    .into_iter()
+                    .map(|(key, value)| match value.as_text() {
+                        Some(data) if key.as_str() == "data" => (key, format!("x{data}").into()),
+                        _ => (key, value),
+                    })
+                    .collect();
+            }
+        }
+        let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+        assert!(blank.batch(&items, BatchMode::Atomic).is_err());
     }
 }

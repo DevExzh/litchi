@@ -8,6 +8,7 @@ use super::{Out, Props};
 use crate::batch::BatchItem;
 use crate::transaction::SemanticLimits;
 
+mod measure;
 mod strings;
 
 /// A blank slide with its placeholders.
@@ -16,8 +17,12 @@ const SLIDE: usize = 1400;
 /// added, and what each slide before it contributes to them.
 const PRESENTATION: usize = 17_300;
 const LISTED: usize = 1120;
+/// What the patch of a commit holds beside the changed parts.
+const PATCH: usize = 520;
 /// The time nodes of a usual effect.
 const EFFECT: usize = 1500;
+
+const MAX_STRINGS: usize = litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes;
 
 /// Where the items of a slide begin and what the source holds for it.
 pub(super) struct Slide {
@@ -26,84 +31,114 @@ pub(super) struct Slide {
     pub(super) content: usize,
     pub(super) timing: usize,
     pub(super) effects: usize,
+    /// The placeholders its layout creates, before any is removed.
     pub(super) placeholders: usize,
 }
 
-/// The non-table replay is the baseline. At each grid remember the slide
-/// bytes already written and how many later edits must retain that grid.
-/// The two passes never run the batch or rescan previous tables.
-#[derive(Default)]
+/// The replay of one slide without its tables is the baseline. At each grid
+/// remember the slide bytes already written and how many later edits must
+/// retain that grid. No pass rescans previous tables.
 struct Charge {
     bytes: usize,
+    /// Decoded strings the last append of a drawing reads, without grids.
     strings: usize,
+    /// What it also reads unless it adds all of the adjacent boxes at once.
+    joined: usize,
+    /// The strings of a slide that relied on this and did replay.
+    proven: usize,
+    /// The highest shape identity ahead of that append, without grids.
+    id: usize,
     commits: usize,
     history: usize,
-}
-
-impl Charge {
-    fn step(&mut self, added: usize, joined: bool) {
-        if !joined {
-            self.commits += 1;
-            self.history = self.history.saturating_add(self.bytes.saturating_mul(2));
-        }
-        self.bytes = self.bytes.saturating_add(added);
-        self.history = self.history.saturating_add(added);
-    }
+    grids: Vec<Grid>,
+    measured: bool,
 }
 
 struct Grid {
-    slide: usize,
     index: usize,
     alt: Option<usize>,
     ordered: bool,
     before: usize,
     commits: usize,
     bytes: usize,
-    strings: usize,
+    /// None after the last append, which nothing reads any more.
+    strings: Option<usize>,
 }
 
 pub(super) fn table_set(item: &BatchItem<'_>) -> bool {
     item.path.as_deref().is_some_and(|p| p.contains("/table["))
 }
 
-/// Each selected table consumes one operation and an independent slide
-/// patch. Its XML then occurs in both images of every later slide patch.
-pub(super) fn select(
-    out: &Out,
-    slides: &[Slide],
-    effects: usize,
-    order: &[Option<usize>],
-) -> Vec<bool> {
-    let mut charges = Vec::with_capacity(slides.len());
-    let mut grids = Vec::new();
-    let mut history = 0usize;
-    for (i, slide) in slides.iter().enumerate() {
-        let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
-        let first_grid = grids.len();
-        let mut cost = Charge {
-            bytes: SLIDE,
-            ..Charge::default()
+/// The replayed baseline of a slide: exact figures in place of the bounds.
+struct Exact {
+    /// The slide without its text boxes, and each of these in turn.
+    rest: usize,
+    boxes: Vec<usize>,
+    strings: usize,
+    joined: usize,
+    id: usize,
+    commits: usize,
+    history: usize,
+}
+
+impl Charge {
+    fn read(
+        out: &Out,
+        slides: &[Slide],
+        i: usize,
+        order: &[Option<usize>],
+        exact: Option<&Exact>,
+    ) -> Self {
+        let slide = &slides[i];
+        let items = &out.items[range(out, slides, i)];
+        // Every append checks the slide before the insertion. Neither a
+        // description set nor animation timing runs that reader.
+        let last = last_drawing(items);
+        let mut boxes = exact.map(|e| e.boxes.iter());
+        let mut cost = Self {
+            bytes: exact.map_or_else(|| strings::blank(slide.placeholders), |e| e.rest),
+            strings: 0,
+            joined: exact.map_or(0, |e| e.joined),
+            proven: 0,
+            // Seven digits are more than the items of a batch can reach.
+            id: exact.map_or(9_000_000, |e| e.id),
+            commits: 0,
+            history: 0,
+            grids: Vec::new(),
+            measured: exact.is_some(),
         };
+        // The slide itself has properties, too.
+        cost.strings = cost.bytes;
+        let mut bound = strings::Bound::default();
+        if exact.is_none() {
+            let own = bound.item(&items[0]);
+            cost.bytes += own;
+            cost.strings += own;
+        }
         let mut previous_link = None;
+        let mut links = 400usize;
         let mut adding = false;
         let mut run_end = 0;
         let mut separate = false;
-        for (index, item) in out.items.iter().enumerate().take(end).skip(slide.first + 1) {
+        // Whether a grid separates two additions that would share a commit,
+        // and what such commits add to the measured history.
+        let mut parted = false;
+        let (mut parts, mut parted_history) = (0, 0usize);
+        for (index, item) in items.iter().enumerate().skip(1) {
             if item.kind.as_deref() == Some("table") {
-                grids.push(Grid {
-                    slide: i,
-                    index,
-                    ordered: order[index].is_some(),
-                    alt: out
-                        .items
-                        .get(index + 1)
-                        .filter(|i| table_set(i))
-                        .map(|i| growth(i) * 6),
+                let alt = items.get(index + 1).filter(|i| table_set(i));
+                let alt = alt.map(strings::description);
+                let size = strings::grid(item);
+                cost.grids.push(Grid {
+                    index: slide.first + index,
+                    ordered: order[slide.first + index].is_some(),
+                    alt: alt.as_ref().map(|a| a.bytes),
                     before: cost.bytes,
                     commits: cost.commits,
-                    bytes: grid_bytes(item),
-                    strings: 0,
+                    bytes: size.bytes,
+                    strings: (index < last).then(|| size.strings + alt.map_or(0, |a| a.strings)),
                 });
+                parted |= adding;
                 adding = false;
                 continue;
             }
@@ -117,132 +152,224 @@ pub(super) fn select(
             if shape && index >= run_end {
                 run_end = index;
                 separate = false;
-                while run_end < end && out.items[run_end].kind.as_deref() == Some("shape") {
-                    separate |= property(&out.items[run_end], "link").is_some();
+                while run_end < items.len() && items[run_end].kind.as_deref() == Some("shape") {
+                    separate |= property(&items[run_end], "link").is_some();
                     run_end += 1;
                 }
             }
             let join = shape && !separate;
-            let mut bytes = growth(item);
-            if shape {
-                // A new drawing, text body, and (for links) two click actions.
-                bytes += 160;
-            }
-            if let Some(url) = link {
-                bytes += 220;
-                if previous_link != link {
-                    bytes += 192 + url.len() * 5;
-                    previous_link = link;
+            let added = match &mut boxes {
+                // The text of a box follows in an item of its own.
+                Some(boxes) if shape => boxes.next().copied().unwrap_or_default(),
+                Some(_) => 0,
+                None => {
+                    let added = bound.item(item);
+                    if index < last {
+                        cost.strings = cost.strings.saturating_add(added);
+                    }
+                    added
+                },
+            };
+            if !(adding && join) {
+                cost.commits += 1;
+                let before = cost.bytes.saturating_mul(2).saturating_add(PATCH);
+                cost.history = cost.history.saturating_add(before);
+                if parted && join {
+                    parts += 1;
+                    parted_history = parted_history.saturating_add(before);
                 }
             }
-            cost.step(bytes, adding && join);
+            parted = false;
+            cost.bytes = cost.bytes.saturating_add(added);
+            cost.history = cost.history.saturating_add(added);
+            if let Some(url) = link
+                && previous_link != link
+            {
+                // The commit also retains the relationships of the slide.
+                links = links.saturating_add(192 + url.len() * 5);
+                cost.history = cost.history.saturating_add(links.saturating_mul(2));
+                previous_link = link;
+            }
             adding = join;
         }
-        if grids.len() > first_grid {
-            cost.strings = strings::prefix(
-                &out.items[slide.first..end],
-                slide.placeholders,
-                &mut grids[first_grid..],
-            );
+        if let Some(exact) = exact {
+            cost.strings = exact.strings;
+            cost.history = exact.history.saturating_add(parted_history);
+            // A long run of additions takes more than one commit.
+            cost.commits += (exact.commits + parts).saturating_sub(cost.commits);
         }
         if slide.effects != 0 {
-            cost.step(
-                slide.timing.max(slide.effects.saturating_mul(EFFECT)),
-                false,
-            );
+            let timing = slide.timing.max(slide.effects.saturating_mul(EFFECT));
+            cost.commits += 1;
+            cost.history = cost
+                .history
+                .saturating_add(cost.bytes.saturating_mul(2))
+                .saturating_add(timing + PATCH);
+            cost.bytes = cost.bytes.saturating_add(timing);
         }
-        history = history
-            .saturating_add(PRESENTATION + LISTED * (i + 1))
-            .saturating_add(cost.history);
-        charges.push(cost);
+        cost.history = cost.history.saturating_add(PRESENTATION + LISTED * (i + 1));
+        cost
     }
-    let limits = SemanticLimits::default();
-    let mut operations =
-        out.items.len() - grids.len() - grids.iter().filter(|g| g.alt.is_some()).count() + effects;
-    let mut keep = vec![true; out.items.len()];
-    let mut prior = 0;
-    let mut last_slide = None;
-    for grid in grids {
-        if last_slide != Some(grid.slide) {
-            prior = 0;
-            last_slide = Some(grid.slide);
-        }
-        let cost = &mut charges[grid.slide];
-        let added = grid.bytes + grid.alt.unwrap_or_default();
-        let edits = 1 + usize::from(grid.alt.is_some());
-        let size = cost.bytes.saturating_add(added);
-        let strings = cost.strings.saturating_add(grid.strings);
-        let later = cost.commits - grid.commits;
-        // The new XML is retained once by this add, then twice for
-        // each later commit. Future tables pay for their own preimages.
-        let extra = grid
-            .before
-            .saturating_add(prior)
-            .saturating_mul(2 * edits)
-            .saturating_add(added.saturating_mul(1 + 2 * later))
-            .saturating_add(if grid.alt.is_some() {
-                2 * grid.bytes
-            } else {
-                0
-            });
-        // A zorder on add moves the new frame in a second native patch.
-        let extra = if grid.ordered {
-            extra.saturating_add(2 * size)
-        } else {
-            extra
+}
+
+fn range(out: &Out, slides: &[Slide], i: usize) -> std::ops::Range<usize> {
+    slides[i].first..slides.get(i + 1).map_or(out.items.len(), |s| s.first)
+}
+
+/// The index of the item that adds the last drawing.
+fn last_drawing(items: &[BatchItem<'_>]) -> usize {
+    items
+        .iter()
+        .rposition(|i| matches!(i.kind.as_deref(), Some("shape" | "table")))
+        .unwrap_or_default()
+}
+
+/// Each selected table consumes one operation and an independent slide
+/// patch. Its XML then occurs in both images of every later slide patch.
+///
+/// Bounds that are certain settle almost every deck. Only where they pass a
+/// limit, the slide concerned is replayed once without its tables, so that a
+/// table is left out only if it does not fit.
+pub(super) fn select(
+    out: &Out,
+    slides: &[Slide],
+    effects: usize,
+    order: &[Option<usize>],
+) -> Vec<bool> {
+    let mut costs: Vec<_> = (0..slides.len())
+        .map(|i| Charge::read(out, slides, i, order, None))
+        .collect();
+    loop {
+        let plan = admit(out, &costs, effects);
+        let next = match plan.over {
+            Over::Nothing => None,
+            Over::Slide(i) => Some(i),
+            Over::History => (0..costs.len())
+                .filter(|&i| !costs[i].measured)
+                .max_by_key(|&i| costs[i].history),
         };
-        if operations + edits > limits.max_operations()
-            || strings > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
-            // Retain the conservative serialized bound even for the final
-            // grid. It can join several runs into a single text token.
-            || size > super::XML_TOKEN_BYTES
-            || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()
-            || history.saturating_add(extra) > limits.max_snapshot_bytes()
-        {
-            keep[grid.index..grid.index + edits].fill(false);
+        let Some(i) = next else {
+            let Some((i, strings)) = plan.joined else {
+                return plan.keep;
+            };
+            let cost = &mut costs[i];
+            if measure::replays(out, slides, i, &plan.keep) {
+                cost.proven = strings;
+            } else {
+                cost.strings += std::mem::take(&mut cost.joined);
+            }
             continue;
+        };
+        let exact = measure::slide(out, slides, i);
+        if let Some(exact) = &exact {
+            costs[i] = Charge::read(out, slides, i, order, Some(exact));
         }
-        prior += added;
-        history += extra;
-        operations += edits;
-        cost.bytes = size;
-        cost.strings = strings;
+        costs[i].measured = true;
     }
-    keep
+}
+
+/// What to measure before a table is left out.
+enum Over {
+    Nothing,
+    Slide(usize),
+    History,
+}
+
+struct Plan {
+    /// The items to emit.
+    keep: Vec<bool>,
+    over: Over,
+    /// A slide whose tables fit only if its last boxes form one append, with
+    /// its strings.
+    joined: Option<(usize, usize)>,
+    /// What the replay retains.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the tests compare it with the replay")
+    )]
+    history: usize,
+}
+
+fn admit(out: &Out, costs: &[Charge], effects: usize) -> Plan {
+    let limits = SemanticLimits::default();
+    let mut history = costs
+        .iter()
+        .fold(0, |n: usize, cost| n.saturating_add(cost.history));
+    let grids = || costs.iter().flat_map(|c| &c.grids);
+    let mut operations =
+        out.items.len() - grids().count() - grids().filter(|g| g.alt.is_some()).count() + effects;
+    let mut keep = vec![true; out.items.len()];
+    let (mut over, mut joined) = (Over::Nothing, None);
+    for (i, cost) in costs.iter().enumerate() {
+        let (mut bytes, mut strings, mut id, mut prior) = (cost.bytes, cost.strings, cost.id, 0);
+        for grid in &cost.grids {
+            let added = grid.bytes + grid.alt.unwrap_or_default();
+            let edits = 1 + usize::from(grid.alt.is_some());
+            let size = bytes.saturating_add(added);
+            let read = grid.strings.map_or(strings, |n| {
+                strings.saturating_add(n + strings::digits(id as i64 + 1))
+            });
+            let later = cost.commits - grid.commits;
+            // The new XML is retained once by this add, then twice for
+            // each later commit. Future tables pay for their own preimages.
+            let mut extra = grid
+                .before
+                .saturating_add(prior)
+                .saturating_mul(2 * edits)
+                .saturating_add(PATCH * edits)
+                .saturating_add(added.saturating_mul(1 + 2 * later))
+                .saturating_add(if grid.alt.is_some() {
+                    2 * grid.bytes
+                } else {
+                    0
+                });
+            // A zorder on add moves the new frame in a second native patch.
+            if grid.ordered {
+                extra = extra.saturating_add(2 * size + PATCH);
+            }
+            let crowded = read > MAX_STRINGS
+                // Retain the conservative serialized bound even for the final
+                // grid. It can join several runs into a single text token.
+                || size > super::XML_TOKEN_BYTES
+                || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes();
+            let retained = history.saturating_add(extra) > limits.max_snapshot_bytes();
+            if crowded || retained || operations + edits > limits.max_operations() {
+                keep[grid.index..grid.index + edits].fill(false);
+                if crowded && !cost.measured {
+                    over = Over::Slide(i);
+                    return Plan {
+                        keep,
+                        over,
+                        joined: None,
+                        history,
+                    };
+                }
+                if retained {
+                    over = Over::History;
+                }
+                continue;
+            }
+            prior += added;
+            history += extra;
+            operations += edits;
+            bytes = size;
+            strings = read;
+            id += usize::from(grid.strings.is_some());
+        }
+        if prior != 0 && strings + cost.joined > MAX_STRINGS && strings > cost.proven {
+            joined = Some((i, strings));
+        }
+    }
+    Plan {
+        keep,
+        over,
+        joined,
+        history,
+    }
 }
 
 fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a str> {
     item.props.as_ref()?.get(crate::Key::wire(name))?.as_text()
-}
-
-/// Bound the frame, grid columns, rows and cell bodies emitted by add_table.
-/// Empty texts also get a paragraph mark.
-fn grid_bytes(item: &BatchItem<'_>) -> usize {
-    let data = property(item, "data").unwrap_or_default();
-    let mut size = 1024 + property(item, "name").map_or(0, |name| 6 * name.len());
-    // The writer bounds the total height. A large grid cannot have
-    // the maximum number of height digits on every uniform row.
-    let rows = data.split(';').count() as i64;
-    let max_height = litchi_drawingml::coordinate::MAX_EMU / rows;
-    let row_bytes = r#"<a:tr h=""></a:tr>"#.len() + max_height.to_string().len();
-    for (row, line) in data.split(';').enumerate() {
-        size += row_bytes;
-        for cell in line.split(',') {
-            if row == 0 {
-                size += 40;
-            }
-            size += 100 + if cell.is_empty() { 15 } else { 0 };
-            for b in cell.bytes() {
-                size += match b {
-                    b'&' => 5,
-                    b'<' | b'>' => 4,
-                    b'"' | b'\'' => 6,
-                    _ => 1,
-                };
-            }
-        }
-    }
-    size
 }
 
 /// Whether the replay retains both the items and the animations.
@@ -252,14 +379,12 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
         // The first item adds the slide.
         let items = &out.items[slide.first + 1..end];
-        let mut table = false;
         let mut size = SLIDE;
         let mut steps = 0usize;
         let mut adding = false;
         for item in items {
             let growth = growth(item);
             size = size.saturating_add(growth);
-            table |= item.kind.as_deref() == Some("table");
             let add = item.kind.as_deref() == Some("shape") && property(item, "link").is_none();
             // Only consecutive shape additions share a commit.
             steps = steps.saturating_add(if add && adding {
@@ -270,12 +395,6 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             adding = add;
         }
         let last = size.max(slide.content);
-        if table
-            && strings::prefix(&out.items[slide.first..end], slide.placeholders, &mut [])
-                > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
-        {
-            return false;
-        }
         // Spread what the source has beyond the properties over the items.
         let steps = (steps as u64).saturating_mul(last as u64) / size as u64;
         bytes = bytes
@@ -293,7 +412,7 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
 /// The markup an item adds to its slide.
 fn growth(item: &BatchItem<'_>) -> usize {
     if item.kind.as_deref() == Some("table") {
-        return grid_bytes(item);
+        return strings::grid(item).bytes;
     }
     let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
     let mut bytes = if item.kind.is_some() { 180 } else { 0 };
@@ -314,49 +433,4 @@ fn growth(item: &BatchItem<'_>) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vocab::ElementKind;
-    use litchi_core::FileFormat;
-
-    /// A dump of slides that hold `shapes` text boxes each.
-    fn dump(count: usize, shapes: usize, effects: usize) -> bool {
-        let mut out = Out::new(FileFormat::Pptx);
-        let mut slides = Vec::new();
-        let props = |keys: &[&'static str]| {
-            keys.iter().fold(Props::new(), |props, key| {
-                props.with(crate::Key::wire(*key), "Title and Content")
-            })
-        };
-        for i in 1..=count {
-            slides.push(Slide {
-                first: out.items.len(),
-                content: 1900,
-                timing: effects * 800,
-                effects,
-                placeholders: 0,
-            });
-            out.add("/", ElementKind::Slide, props(&["layout"]));
-            let path = format!("/slide[{i}]");
-            out.set(&path, props(&["name"]));
-            for shape in 1..=shapes {
-                out.add(&path, ElementKind::Shape, props(&["name", "x", "y"]));
-                out.set(&format!("{path}/shape[{shape}]"), props(&["text"]));
-            }
-        }
-        fits(&out, &slides)
-    }
-
-    #[test]
-    fn animations_yield_to_a_deck_near_the_history_limit() {
-        assert!(dump(1, 1, 2000));
-        assert!(dump(300, 1, 10));
-        assert!(dump(500, 1, 15));
-        // The slides alone replay up to 675; a dump of 640 has room for more.
-        assert!(dump(640, 1, 9));
-        assert!(!dump(670, 1, 9));
-        // Each text of a crowded slide retains the whole slide twice.
-        assert!(dump(1, 400, 9));
-        assert!(!dump(1, 1000, 9));
-    }
-}
+mod tests;

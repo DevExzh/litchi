@@ -289,7 +289,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let kept_placeholders = count;
         #[cfg(feature = "pptx")]
         if let Some(slide) = sizes.last_mut() {
-            slide.placeholders = kept_placeholders;
+            slide.placeholders = placeholders.len();
         }
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
