@@ -1,0 +1,290 @@
+use super::{File, Must, NewNode, PNG, props, workbook};
+use litchi_ops::Key;
+
+fn picture() -> NewNode<'static> {
+    NewNode::wire("picture").prop(Key::wire("src"), PNG)
+}
+
+fn anchored() -> File {
+    workbook()
+        .add("/Sheet1", picture().prop(Key::wire("anchor"), "C3:E6"))
+        .must()
+        .file
+}
+
+fn modify(file: &File, update: impl FnOnce(&str) -> String) -> File {
+    use std::io::{Cursor, Read as _, Write as _};
+    let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().must())).unwrap();
+    let mut dest = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut update = Some(update);
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).unwrap();
+        if entry.name().unwrap() != "content.xml" {
+            dest.raw_copy_file(entry).unwrap();
+            continue;
+        }
+        let mut raw = String::new();
+        entry.read_to_string(&mut raw).unwrap();
+        dest.start_file("content.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        dest.write_all(update.take().unwrap()(&raw).as_bytes())
+            .unwrap();
+    }
+    litchi_ops::open_bytes(dest.finish().unwrap().into_inner()).must()
+}
+
+#[test]
+fn previews_are_never_pictures() {
+    let file = litchi_ops::open(format!(
+        "{}/../../test-data/odf/charts/shared-axis.ods",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .must();
+    assert_eq!(file.query("chart").must().count(), 1);
+    assert_eq!(file.query("picture").must().count(), 0);
+    let path = "/sheet[1]/picture[1]";
+    assert!(file.get(path).is_err());
+    assert!(file.remove(path).is_err());
+    assert!(file.set(path, props! {Key::wire("src")=>PNG}).is_err());
+    for owner in [
+        "object",
+        "object-ole",
+        "control",
+        "text-box",
+        "plugin",
+        "applet",
+        "floating-frame",
+    ] {
+        let other = modify(&anchored(), |x| {
+            x.replace("<draw:frame ",r#"<draw:g xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><draw:frame "#)
+            .replace("</draw:frame>",&format!("<draw:{owner}/></draw:frame></draw:g>"))
+        });
+        assert_eq!(other.query("picture").must().count(), 0, "{owner}");
+        assert!(other.remove("/Sheet1/picture[1]").is_err());
+        assert!(
+            other
+                .dump()
+                .must()
+                .items()
+                .iter()
+                .all(|i| i.kind.as_deref() != Some("picture"))
+        );
+    }
+}
+use super::part;
+const PIC: &str = "/Sheet1/picture[1]";
+
+#[test]
+fn validate_every_source_before_replacement() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let file = anchored();
+    let bytes = file.to_bytes().must();
+    let mut buf = STANDARD.decode(PNG.split_once(',').unwrap().1).unwrap();
+    let truncated = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(&buf[..buf.len() - 12])
+    );
+    buf[16..20].copy_from_slice(&32768u32.to_be_bytes());
+    buf[20..24].copy_from_slice(&8193u32.to_be_bytes());
+    let huge = format!("data:image/png;base64,{}", STANDARD.encode(&buf));
+    for bad in [
+        "data:image/png;base64,iVBORw0KGgo=",
+        "data:image/gif;base64,R0lGODlh",
+        "data:image/jpeg;base64,/9j/",
+        &truncated,
+        &huge,
+        &PNG.replace("png", "jpeg"),
+    ] {
+        let err = file
+            .set(
+                PIC,
+                props! {Key::wire("Image")=>bad,Key::wire("name")=>"Changed"},
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("Image"));
+        assert!(
+            file.add(
+                "/Sheet1",
+                NewNode::wire("picture").prop(Key::wire("src"), bad)
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().must(), bytes);
+    }
+}
+
+#[test]
+fn broken_member_cannot_be_reused_or_dumped() {
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer
+        .add_file("content.xml", part(&anchored(), "content.xml").as_bytes())
+        .unwrap();
+    writer
+        .add_file_with_media_type("Pictures/image1.png", b"\x89PNG\r\n\x1a\n", "image/png")
+        .unwrap();
+    let file = litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must();
+    assert!(
+        file.add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("PaTh"), "cid:Pictures/image1.png")
+        )
+        .is_err()
+    );
+    let dump = file.dump().must();
+    assert!(
+        dump.items()
+            .iter()
+            .all(|item| item.kind.as_deref() != Some("picture"))
+    );
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.to_string().contains("pictures"))
+    );
+}
+use super::prop;
+const SHAPE: &str = "/Sheet1/shape[1]";
+
+#[test]
+fn splitting_repeats_keeps_anchored_content_once() {
+    for (rows, cols) in [(1, 3), (3, 1), (3, 3)] {
+        let file = modify(&anchored(), |xml| {
+            xml.replace("<table:table-row><table:table-cell table:number-columns-repeated=\"2\"",&format!("<table:table-row table:number-rows-repeated=\"{rows}\"><table:table-cell table:number-columns-repeated=\"2\""))
+        .replace("<table:table-cell><draw:frame ",&format!(r#"<table:table-cell table:number-columns-repeated="{cols}" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:annotation/><draw:rect draw:name="Stamp"/><draw:frame draw:name="Sales"><draw:object xlink:href="./Sales"/></draw:frame><draw:frame "#))
+        });
+        let target = if rows == 1 {
+            "D3:E5"
+        } else if cols == 1 {
+            "H4:I6"
+        } else {
+            "D4:E6"
+        };
+        let check = |book: &File| {
+            let xml = part(book, "content.xml");
+            for mark in [
+                "<office:annotation",
+                "draw:name=\"Stamp\"",
+                "draw:name=\"Sales\"",
+                "draw:name=\"Picture 1\"",
+            ] {
+                assert_eq!(xml.matches(mark).count(), 1, "{rows}x{cols} {mark} {xml}");
+            }
+            assert_eq!(prop(book, SHAPE, "x").as_deref(), Some("2"));
+            assert_eq!(prop(book, SHAPE, "y").as_deref(), Some("2"));
+        };
+        check(&file);
+        let added = file
+            .add(
+                "/Sheet1",
+                picture()
+                    .prop(Key::wire("anchor"), target)
+                    .prop(Key::wire("name"), "Added"),
+            )
+            .must();
+        check(&added.file);
+        assert_eq!(added.file.query("picture").must().count(), 2);
+        assert_eq!(
+            prop(&added.file, &added.path.to_string(), "name").as_deref(),
+            Some("Added")
+        );
+        let moved = file.set(PIC, props! {Key::wire("X")=>3}).must();
+        check(&moved);
+        assert_eq!(prop(&moved, PIC, "x").as_deref(), Some("3"));
+    }
+}
+use litchi_ops::BatchMode;
+
+#[test]
+fn omitted_column_width_cannot_break_picture_replay() {
+    let book = workbook()
+        .set("/Sheet1/col[A]", props! {Key::wire("width")=>"5mm"})
+        .must()
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("width"), 4429)
+                .prop(Key::wire("height"), 1),
+        )
+        .must()
+        .file;
+    let dump = book.dump().must();
+    let replay = litchi_ops::create(litchi_core::FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert!(
+        replay.query("picture").must().count() == 1
+            || dump
+                .warnings()
+                .iter()
+                .any(|e| e.to_string().contains("picture"))
+    );
+}
+
+#[test]
+fn offset_loss_names_first_picture() {
+    for one in [true, false] {
+        let book = modify(&anchored(), |s| {
+            if one {
+                s.replace(
+                    r#" table:end-cell-address="Sheet1.F7" table:end-x="0cm" table:end-y="0cm""#,
+                    "",
+                )
+                .replace(r#"svg:x="0cm""#, r#"svg:x="0.5cm""#)
+            } else {
+                s.replace(r#"table:end-y="0cm""#, r#"table:end-y="0.25cm""#)
+            }
+        });
+        assert!(
+            book.dump()
+                .must()
+                .warnings()
+                .iter()
+                .any(|e| e.to_string().contains("/sheet[1]/picture[1]"))
+        );
+    }
+}
+
+#[test]
+fn anchored_shape_follows_the_grid() {
+    let file = workbook()
+        .set("/Sheet1/H12", props! {Key::wire("value")=>1})
+        .must()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "Hi")
+                .prop(Key::wire("anchor"), "C3:E6")
+                .prop(Key::wire("rotation"), 30),
+        )
+        .must()
+        .file;
+    let at = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
+    for (path, key, kind) in [
+        ("/Sheet1/row[1]", "y", "row"),
+        ("/Sheet1/col[A]", "x", "col"),
+    ] {
+        let inserted = file
+            .add("/Sheet1", NewNode::wire(kind).at(at(0)))
+            .must()
+            .file;
+        assert_eq!(prop(&inserted, SHAPE, key).as_deref(), Some("3"));
+        let back = inserted.remove(path).must();
+        assert_eq!(prop(&back, SHAPE, key).as_deref(), Some("2"));
+        let moved = back.move_to(path, at(4)).must();
+        assert_eq!(prop(&moved, SHAPE, key).as_deref(), Some("1"));
+    }
+    let renamed = file
+        .set("/Sheet1", props! {Key::wire("name")=>"Other"})
+        .must();
+    assert!(part(&renamed, "content.xml").contains("Other.F7"));
+    let mut item = litchi_ops::BatchItem::new("add");
+    item.parent = Some("/".into());
+    item.from = Some("/Sheet1".into());
+    item.props = Some(litchi_ops::Props::from_props(props! {Key::wire("name")=>"Copy"}).must());
+    assert!(part(file.apply(item).must().file(), "content.xml").contains("Copy.F7"));
+}

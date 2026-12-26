@@ -219,7 +219,7 @@ impl Grid<'_> {
                 continue;
             }
             if parent.is_some()
-                && sf::is_element(s, sf::DRAW, "frame")
+                && s.namespace.as_deref() == Some(sf::DRAW)
                 && self.picture(index, change, selected, &mut positions, edits)?
             {
                 database_end = s.end;

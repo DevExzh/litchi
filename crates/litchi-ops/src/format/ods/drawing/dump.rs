@@ -38,28 +38,32 @@ impl Pictures {
         mut slots: usize,
         mut remaining: usize,
         mut bytes: usize,
-        send: &mut dyn FnMut(usize, Option<Props<'static>>),
+        send: &mut dyn FnMut(usize, Option<Props<'static>>, Option<u32>),
     ) {
         for (file, sheet, count) in std::mem::take(&mut self.sheets) {
             // Bound all repeated parsing and publication by the same replay budget.
             let xml = file.format_xml().map_or(usize::MAX, str::len);
             let cost = bytes.max(xml).saturating_mul(count).saturating_mul(2);
             if cost > remaining || count > slots {
-                send(sheet, None);
+                send(sheet, None, None);
                 continue;
             }
             remaining -= cost;
             let Ok(frames) = features::list(&file, (sheet - 1) as u32, Kind::Picture) else {
-                send(sheet, None);
+                send(sheet, None, None);
                 continue;
             };
             let mut skip = frames.len() != count;
+            let mut offset = None;
             let mut names = std::collections::HashSet::new();
             for feature in &frames {
                 let Data::Drawing(frame) = &feature.data else {
                     continue;
                 };
                 let d = &frame.drawing;
+                if offset.is_none() && frame.has_offsets() {
+                    offset = Some(feature.index + 1);
+                }
                 let Some(name) = d
                     .name
                     .as_deref()
@@ -129,10 +133,10 @@ impl Pictures {
                 remaining -= cost;
                 slots -= 1;
                 bytes += growth;
-                send(sheet, Some(props));
+                send(sheet, Some(props), None);
             }
-            if skip {
-                send(sheet, None);
+            if skip || offset.is_some() {
+                send(sheet, None, offset);
             }
         }
     }
@@ -146,7 +150,7 @@ impl Pictures {
             .ok()?
             .resource(path.strip_prefix("./").unwrap_or(path))
             .ok()??;
-        let format = Format::sniff(image.as_bytes())?;
+        let format = super::validate(&image).ok()?;
         if let Some((_, cid)) = self
             .members
             .iter()
@@ -171,6 +175,29 @@ impl Pictures {
 }
 
 impl super::Frame {
+    fn has_offsets(&self) -> bool {
+        use super::A;
+        let d = &self.drawing;
+        if d.cell.is_none() {
+            return false;
+        }
+        if d.frame[..2].iter().flatten().any(|n| n.abs() > 0.00001) {
+            return true;
+        }
+        if d.end_cell.is_none() {
+            return false;
+        }
+        let raw = |k| self.format.iter().find(|p| p.0 == k).map(|p| p.1.as_str());
+        let cm = litchi_ods::advanced::sheet_features::length_cm;
+        let translation = raw(A::Transform)
+            .and_then(|s| litchi_odf_common::drawing::transform::Motion::parse(s, cm))
+            .map_or([0., 0.], |motion| motion.offset);
+        [A::EndX, A::EndY]
+            .into_iter()
+            .zip(translation)
+            .any(|(k, n)| (raw(k).and_then(cm).unwrap_or_default() - n).abs() > 0.00001)
+    }
+
     fn usable(&self) -> bool {
         let d = &self.drawing;
         if d.frame
@@ -182,7 +209,12 @@ impl super::Frame {
         }
         if let Some((r, c)) = d.cell
             && let Some((end, right)) = d.end_cell
-            && (end <= r || right <= c)
+            // The dump omits explicit grid sizes. Both the replayed physical
+            // box and Calc's default grid must fit the drawing size bound.
+            && (end <= r || right <= c
+                || end >= litchi_sheet::ROWS || right >= litchi_sheet::COLUMNS
+                || f64::from(right-c)*2.258 > 10_000.
+                || f64::from(end-r)*(15.*2.54/72.) > 10_000.)
         {
             return false;
         }

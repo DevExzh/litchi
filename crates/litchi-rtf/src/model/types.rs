@@ -636,8 +636,11 @@ impl<'a> FontTable<'a> {
                 additional,
                 "font table definition flags",
             )?;
-            self.fonts
-                .resize(required_len, Font::new(Cow::Borrowed(""), FontFamily::Nil));
+            // Word numbers its theme fonts from 31500. Building every unused
+            // entry in place is several times cheaper than cloning one.
+            self.fonts.resize_with(required_len, || {
+                Font::new(Cow::Borrowed(""), FontFamily::Nil)
+            });
             self.defined.resize(required_len, false);
         }
 

@@ -9,31 +9,91 @@ fn containing(runs: &[RowRun], n: u32) -> Option<&RowRun> {
     runs.iter().find(|r| n >= r.first && n - r.first < r.repeat)
 }
 
+// Repetition applies to cell data. Drawings and annotations live only
+// at the first logical occurrence, including when both axes repeat.
 fn within(
     xml: &str,
-    span: &Span,
+    spans: &[Span],
     run: &RowRun,
     n: u32,
-    repeat: &str,
+    first_row: bool,
     change: Splice,
 ) -> Result<Splice> {
     if run.repeat == 1 {
         return Ok(change);
     }
-    let mut raw = xml[span.start..span.end].to_owned();
-    let (range, bytes) = change;
-    raw.replace_range(
-        range.start - span.start..range.end - span.start,
-        &String::from_utf8_lossy(&bytes),
-    );
-    let split = span.tag_end - span.start - usize::from(xml[..span.tag_end].ends_with("/>"));
-    let group = Group {
-        first: n,
-        length: 1,
-        body: raw.split_off(split),
-        tag: raw,
+    let span = &spans[run.span];
+    let repeat = if span.local == "table-row" {
+        "table:number-rows-repeated"
+    } else {
+        "table:number-columns-repeated"
     };
-    let markup = run_markup(xml, span, run.first, run.repeat, repeat, &[group])?;
+    let tag = &xml[span.start..span.tag_end];
+    let body = &xml[span.tag_end..span.end];
+    let mut plain = String::new();
+    let mut cursor = span.tag_end;
+    let (range, bytes) = change;
+    let mut shifted = range.start - span.start;
+    let mut replaced = 0;
+    for (_, s) in super::descendants(spans, run.span) {
+        if s.start < cursor
+            || !(s.namespace.as_deref() == Some(super::DRAW)
+                || super::is_element(s, super::OFFICE, "annotation")
+                || super::is_element(s, super::OFFICE, "annotation-end"))
+        {
+            continue;
+        }
+        plain.push_str(&xml[cursor..s.start]);
+        if s.end <= range.start {
+            shifted -= s.end - s.start;
+        } else if s.end <= range.end {
+            replaced += s.end - s.start;
+        }
+        cursor = s.end;
+    }
+    plain.push_str(&xml[cursor..span.end]);
+    let mut parts = Vec::new();
+    let mut add = |first, length, raw: &str, text: &str| {
+        if length > 0 {
+            parts.push(Group {
+                first,
+                length,
+                tag: raw.to_owned(),
+                body: text.to_owned(),
+            });
+        }
+    };
+    let first = run.first;
+    if n > first && first_row && plain.len() != body.len() {
+        add(first, 1, tag, body);
+        add(first + 1, n - first - 1, tag, &plain);
+    } else {
+        add(first, n - first, tag, &plain);
+    }
+    let mut raw = if range.start == span.start {
+        String::from_utf8_lossy(&bytes).into_owned()
+    } else if n == first && first_row {
+        [
+            &xml[span.start..range.start],
+            &String::from_utf8_lossy(&bytes),
+            &xml[range.end..span.end],
+        ]
+        .concat()
+    } else {
+        // A nested cell replacement may itself cover objects removed
+        // from the plain row. Its trailing bytes are still unchanged.
+        let mut raw = tag.to_owned() + &plain;
+        raw.replace_range(
+            shifted..shifted + range.len() - replaced,
+            &String::from_utf8_lossy(&bytes),
+        );
+        raw
+    };
+    let split = tag.len() - usize::from(tag.ends_with("/>"));
+    let rest = raw.split_off(split);
+    add(n, 1, &raw, &rest);
+    add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
+    let markup = run_markup(xml, span, run.first, run.repeat, repeat, &parts)?;
     Ok((span.start..span.end, runs::split_markup(markup)?))
 }
 
@@ -69,7 +129,7 @@ pub(in crate::advanced::sheet_features) fn insert(
                 return invalid("the anchor is a covered cell");
             }
             let change = super::insert(xml, cell, cell.close_start, element)?;
-            within(xml, cell, c, col, "table:number-columns-repeated", change)?
+            within(xml, spans, c, col, row == r.first, change)?
         } else {
             let at = cells.last().map_or(s.close_start, |c| spans[c.span].end);
             super::insert(
@@ -79,7 +139,7 @@ pub(in crate::advanced::sheet_features) fn insert(
                 format!("{markup}<table:table-cell>{element}</table:table-cell>"),
             )?
         };
-        return within(xml, s, r, row, "table:number-rows-repeated", edit);
+        return within(xml, spans, r, row, true, edit);
     }
     let gap = if row > after(&rows) {
         row_markup(row - after(&rows), &[], "", None)
@@ -119,13 +179,18 @@ pub(crate) fn relocate(
             "cannot detach a grouped picture".into(),
         ));
     }
-    let insertion = insert(
-        &xml,
-        &spans,
-        table,
-        cell,
-        xml[span.start..span.end].to_owned(),
-    )?;
+    let markup = xml[span.start..span.end].to_owned();
+    let insertion = insert(&xml, &spans, table, cell, markup.clone())?;
+    if insertion.0.contains(&span.start) {
+        // Both changes occupy a single repeated cell or row. Split its
+        // content after detaching the frame, then publish one replacement.
+        let mut detached = xml.clone();
+        detached.replace_range(span.start..span.end, "");
+        let detached_spans = super::scan(&detached)?;
+        let mut moved = insert(&detached, &detached_spans, table, cell, markup)?;
+        moved.0.end += span.end - span.start;
+        return splice_sheet(source, vec![moved], limit);
+    }
     splice_sheet(
         source,
         vec![(span.start..span.end, Vec::new()), insertion],

@@ -461,6 +461,8 @@ impl MiniStreamEnd {
     }
 }
 
+mod open;
+
 /// The header fields an open has validated, before any table is loaded.
 struct HeaderPlan {
     header: [u8; 512],
@@ -485,7 +487,7 @@ impl HeaderPlan {
     /// Reads and validates the header. The source length is checked
     /// immediately after the reader reports it, before any CFB metadata can
     /// cause an allocation or index traversal.
-    fn read<R: Read + Seek>(reader: &mut R, limits: OleFileLimits) -> Result<Self, OleError> {
+    fn read(reader: &mut dyn open::Source, limits: OleFileLimits) -> Result<Self, OleError> {
         // Get file size
         let file_size = reader.seek(SeekFrom::End(0))?;
         if file_size > limits.max_input_bytes() {
@@ -1430,45 +1432,31 @@ impl<R: Read + Seek> OleFile<R> {
         mut reader: R,
         limits: OleFileLimits,
     ) -> Result<Self, OpenFailure<R>> {
-        let plan = match HeaderPlan::read(&mut reader, limits) {
-            Ok(plan) => plan,
+        let parsed = match open::parse(&mut reader, limits) {
+            Ok(parsed) => parsed,
             Err(error) => return Err(OpenFailure { error, reader }),
         };
-        let sector_roles = match try_filled_vec(
-            plan.physical_sector_count,
-            PhysicalSectorRole::Unclaimed,
-            "physical sector roles",
-        ) {
-            Ok(roles) => roles,
-            Err(error) => return Err(OpenFailure { error, reader }),
-        };
-        let mut ole = OleFile {
+        // Retain the concrete reader for subsequent stream reads.
+        Ok(Self {
+            file_size: parsed.file_size,
+            sector_size: parsed.sector_size,
+            mini_sector_size: parsed.mini_sector_size,
+            mini_stream_cutoff: parsed.mini_stream_cutoff,
+            fat: parsed.fat,
+            minifat: parsed.minifat,
+            root_chain: parsed.root_chain,
+            first_dir_sector: parsed.first_dir_sector,
+            root: parsed.root,
+            dir_entries: parsed.dir_entries,
+            dir_name_data: parsed.dir_name_data,
+            ministream: parsed.ministream,
+            sector_roles: parsed.sector_roles,
+            stream_chain: parsed.stream_chain,
+            tolerance: parsed.tolerance,
+            misordered_siblings: parsed.misordered_siblings,
+            unreadable_streams: parsed.unreadable_streams,
             reader,
-            file_size: plan.file_size,
-            sector_size: plan.sector_size,
-            mini_sector_size: plan.mini_sector_size,
-            mini_stream_cutoff: plan.mini_stream_cutoff,
-            fat: Vec::new(),
-            minifat: Vec::new(),
-            root_chain: Vec::new(),
-            first_dir_sector: plan.first_dir_sector,
-            root: None,
-            dir_entries: Vec::new(),
-            dir_name_data: Vec::new(),
-            ministream: None,
-            sector_roles,
-            stream_chain: EndChainScratch::default(),
-            tolerance: ToleranceReport::default(),
-            misordered_siblings: false,
-            unreadable_streams: Vec::new(),
-        };
-        match ole.load_tables(&plan, limits) {
-            Ok(()) => Ok(ole),
-            Err(error) => Err(OpenFailure {
-                error,
-                reader: ole.reader,
-            }),
-        }
+        })
     }
 
     /// Loads and validates the allocation tables, directory and stream
@@ -4039,62 +4027,12 @@ impl<R: Read + Seek> OleFile<R> {
 
     /// Find a directory entry by path
     fn find_entry(&self, path: &[&str]) -> Result<&DirectoryEntry, OleError> {
-        if path.is_empty() {
-            return self.root.as_ref().ok_or(OleError::StreamNotFound);
-        }
-
-        // Start from root
-        let root = self.root.as_ref().ok_or(OleError::StreamNotFound)?;
-        let mut current_sid = root.sid_child;
-
-        // Traverse path
-        for (i, &name) in path.iter().enumerate() {
-            let entry = self.find_child_by_name(current_sid, name)?;
-
-            // If this is the last component, return it
-            if i == path.len() - 1 {
-                return Ok(entry);
-            }
-
-            // Otherwise, move to its children
-            current_sid = entry.sid_child;
-        }
-
-        Err(OleError::StreamNotFound)
-    }
-
-    /// Find a child entry by name in the validated sibling tree.
-    ///
-    /// Directory validation establishes strict MS-CFB name ordering, so lookup
-    /// can descend through one branch at each node. Limit the number of visited
-    /// nodes as a final defense against a malformed in-memory graph.
-    fn find_child_by_name(&self, sid: u32, name: &str) -> Result<&DirectoryEntry, OleError> {
-        match ascii_lookup_key(name) {
-            Ok(Some(target_name)) => {
-                return self
-                    .find_child_by_name_with(sid, |entry_name| target_name.compare(entry_name));
-            },
-            Ok(None) | Err(DirectoryNameError::ForbiddenCharacter(_)) => {},
-            Err(_) => return Err(OleError::StreamNotFound),
-        }
-        // A stored name may carry a character MS-CFB forbids writers to use;
-        // such a query can only match such an entry.
-        let target_name = directory_name_data_allowing_forbidden(name)
-            .map_err(|_error| OleError::StreamNotFound)?;
-        self.find_child_by_name_with(sid, |entry_name| target_name.compare(entry_name))
-    }
-
-    #[inline]
-    fn find_child_by_name_with<C>(&self, sid: u32, compare: C) -> Result<&DirectoryEntry, OleError>
-    where
-        C: Fn(&DirectoryNameData) -> Ordering,
-    {
-        find_sibling_by_name(
+        find_entry(
+            self.root.as_ref(),
             &self.dir_entries,
             &self.dir_name_data,
-            sid,
             self.misordered_siblings,
-            compare,
+            path,
         )
     }
 
@@ -4581,6 +4519,35 @@ fn read_u32_le(bytes: &[u8], description: &str) -> Result<u32, OleError> {
     Ok(u32::from_le_bytes(value))
 }
 
+/// Look up a path in the same validated directory for cursor and positional reads.
+pub(crate) fn find_entry<'a>(
+    root: Option<&'a DirectoryEntry>,
+    entries: &'a [Option<DirectoryEntry>],
+    names: &[Option<DirectoryNameData>],
+    misordered: bool,
+    path: &[&str],
+) -> Result<&'a DirectoryEntry, OleError> {
+    let mut entry = root.ok_or(OleError::StreamNotFound)?;
+    for &name in path {
+        let sid = entry.sid_child;
+        entry = match ascii_lookup_key(name) {
+            Ok(Some(target)) => find_sibling_by_name(entries, names, sid, misordered, |stored| {
+                target.compare(stored)
+            })?,
+            // A stored name can contain a character forbidden to writers.
+            Ok(None) | Err(DirectoryNameError::ForbiddenCharacter(_)) => {
+                let target = directory_name_data_allowing_forbidden(name)
+                    .map_err(|_error| OleError::StreamNotFound)?;
+                find_sibling_by_name(entries, names, sid, misordered, |stored| {
+                    target.compare(stored)
+                })?
+            },
+            Err(_) => return Err(OleError::StreamNotFound),
+        };
+    }
+    Ok(entry)
+}
+
 /// Finds the entry `compare` reports equal in the sibling tree rooted at
 /// `tree_root`.
 ///
@@ -4590,7 +4557,7 @@ fn read_u32_le(bytes: &[u8], description: &str) -> Result<u32, OleError> {
 /// order instead, as POI's linear name lookup does, and the first match
 /// wins. Both forms visit at most one node per directory entry, a final
 /// defense against a malformed in-memory graph.
-pub(crate) fn find_sibling_by_name<'a, C>(
+fn find_sibling_by_name<'a, C>(
     dir_entries: &'a [Option<DirectoryEntry>],
     dir_name_data: &[Option<DirectoryNameData>],
     tree_root: u32,

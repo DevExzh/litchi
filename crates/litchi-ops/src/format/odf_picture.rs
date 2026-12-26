@@ -1,17 +1,13 @@
 //! Shared OpenDocument raster validation and physical frame size.
-#[cfg(any(feature = "odt", feature = "odp"))]
 use crate::{Code, Error, Result};
 use crate::{format::odf_units::odf_length, value::Length};
 use litchi_imgconv::density::{jpeg_dpi, png_dpi};
-#[cfg(any(feature = "odt", feature = "odp"))]
 use litchi_odf_common::media::authoring::{Format, validate_payload};
 
-#[cfg(any(feature = "odt", feature = "odp"))]
 fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
-#[cfg(any(feature = "odt", feature = "odp"))]
 pub(super) fn payload(
     src: &str,
     maximum: usize,
@@ -19,8 +15,16 @@ pub(super) fn payload(
 ) -> Result<(Vec<u8>, Format, [u32; 2])> {
     let (bytes, media) =
         crate::format::picture_source::read(src, maximum.min(64 * 1024 * 1024), format)?;
-    let format =
-        validate_payload(&bytes).map_err(|_| invalid("expected a PNG, JPEG or GIF picture"))?;
+    let format = validate_payload(&bytes).map_err(|_| {
+        if format == litchi_core::FileFormat::Ods {
+            Error::new(
+                Code::UnsupportedProperty,
+                "the ODS picture editor embeds PNG, JPEG and GIF images",
+            )
+        } else {
+            invalid("expected a PNG, JPEG or GIF picture")
+        }
+    })?;
     if let Some(media) = media
         && !format.media_type().eq_ignore_ascii_case(media)
         && !(format == Format::Jpeg && media.eq_ignore_ascii_case("image/jpg"))
@@ -33,7 +37,6 @@ pub(super) fn payload(
     Ok((bytes, format, size))
 }
 
-#[cfg(any(feature = "odt", feature = "odp"))]
 pub(crate) fn dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
     let size = litchi_imgconv::frame::dimensions(bytes)
         .ok_or_else(|| invalid("invalid or incomplete picture header"))?;
