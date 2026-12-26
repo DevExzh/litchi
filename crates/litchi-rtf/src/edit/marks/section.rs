@@ -188,7 +188,6 @@ impl SectionValue {
     }
 }
 
-/// Visible body section breaks in source order, including formatting groups.
 /// The controls of the sections that `wanted` accepts.
 pub(super) fn controls(
     source: &Source<'_>,
@@ -438,13 +437,14 @@ pub(super) struct Region {
     inherited_by_next: bool,
 }
 
-/// Where the content of each section starts, behind its section break.
+/// Visible body section breaks in source order, including formatting groups.
 fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
     controls(source, |word| {
         matches!(word, crate::lexer::ControlWord::Section)
     })
 }
 
+/// Where the content of each section starts, behind its section break.
 pub(super) fn starts(package: &Package, source: &Source<'_>) -> Vec<Option<usize>> {
     let breaks = section_breaks(source);
     let mut result = vec![None; package.sections().len()];

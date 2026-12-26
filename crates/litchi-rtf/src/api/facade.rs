@@ -239,6 +239,10 @@ impl Package {
         Ok(Self::assemble(model, options, Some(base.clone())))
     }
 
+    pub(crate) fn borrows_tables(&self) -> bool {
+        self.inner.tables.is_some()
+    }
+
     /// The model with the header tables.
     fn tables_model(&self) -> &Tree<'static> {
         let tables = self.inner.tables.as_ref();

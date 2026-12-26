@@ -380,6 +380,11 @@ fn long_header_runs_keep_their_paragraph_positions() {
     }
     input.push_str("}Body}");
     let file = open(input.as_bytes());
+    for (path, count) in [("/header[1]", 65), ("/header[1]/p[33]", 2)] {
+        let node = file.get(path).unwrap();
+        assert_eq!(node.view().child_count().unwrap(), Some(count));
+        assert_eq!(node.children().count(), count as usize);
+    }
     for i in [65, 16, 17, 18, 1, 32, 33] {
         assert_eq!(
             text(&file, &format!("/header[1]/p[{i}]/r[1]")),

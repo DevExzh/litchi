@@ -247,8 +247,14 @@ impl<W: Write> Writer<W> {
     /// Serialize an immutable package snapshot.
     ///
     /// # Errors
-    /// Returns an error when writing to the underlying output fails.
+    /// Returns an error if the package is a borrowed story view or writing fails.
     pub fn write(&mut self, document: &crate::Package) -> io::Result<()> {
+        if document.borrows_tables() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an RTF story view borrows document tables, use StoryPlaces::document to save it",
+            ));
+        }
         if self.options == Options::default()
             && let Some(source) = document.model().preserved_source()
         {

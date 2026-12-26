@@ -1190,8 +1190,10 @@ impl<'f> Project<'f> for Node<'f> {
                     .saturating_add(super::stories::hyperlinks(self.doc, anchors.clone()).count())
                     .saturating_add(super::stories::pictures(self.doc, anchors).count())
             },
-            // Only a listing of the runs needs the document of the story.
-            (Kind::Paragraph, None) => return Ok(None),
+            (Kind::Header | Kind::Footer, _) => match self.item {
+                Item::Story { value, .. } => value.paragraphs.len(),
+                _ => 0,
+            },
             _ => Children::of(self).count(),
         };
         Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))

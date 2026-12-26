@@ -301,7 +301,8 @@ impl StoryPlaces {
     }
 
     /// The document of a story for reading. It shares the header tables of
-    /// the whole document and takes no edits.
+    /// the whole document and cannot be edited or saved. Use [Self::document]
+    /// to obtain a self-contained package.
     ///
     /// # Errors
     /// Refuses a story that does not read the same on its own.
