@@ -812,7 +812,8 @@ fn encode_border80_fallback(border: Option<BorderStyle>) -> Result<[u8; 4], TapB
         return Ok([0; 4]);
     };
     if border.border_type == BorderType::None {
-        return Ok([0; 4]);
+        // The cell switches the line off.
+        return Ok([0xFF; 4]);
     }
     if border.spacing > 31 {
         return Err(TapBuildError::InvalidBorderSpacing(border.spacing));

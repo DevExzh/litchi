@@ -153,13 +153,21 @@ fn decodes_tc80_layout_bits_and_width_type() {
     assert!(cell.hide_mark);
     assert!(cell.direct_style.vertical_alignment);
     assert!(cell.direct_style.no_wrap);
-    assert!(cell.direct_style.border_top);
-    assert!(cell.direct_style.border_left);
-    assert!(cell.direct_style.border_bottom);
-    assert!(cell.direct_style.border_right);
     let width = cell.preferred_width.unwrap();
     assert_eq!(width.value, 1440);
     assert_eq!(width.width_type, WidthType::Twips);
+}
+
+#[test]
+fn a_cell_switches_off_only_the_lines_that_are_all_ones() {
+    let arena = Bump::new();
+    let mut grpprl = single_cell_definition_grpprl(0, 1440);
+    let borders = grpprl.len() - 16;
+    grpprl[borders..borders + 4].fill(0xFF);
+    let tap = TapParser::new(&arena).parse_tap(&grpprl).unwrap();
+    let cell = &tap.cell_properties[0];
+    assert!(cell.borders.top.is_none() && cell.direct_style.border_top);
+    assert!(cell.borders.left.is_none() && !cell.direct_style.border_left);
 }
 
 /// Word writes 1 for the first cell of a merge, MS-DOC says 2.

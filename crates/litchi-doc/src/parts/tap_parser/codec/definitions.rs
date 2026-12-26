@@ -205,10 +205,12 @@ impl TapParser<'_> {
         props.borders.left = Self::parse_border_code(data, offset + 8, opcode, tolerance)?;
         props.borders.bottom = Self::parse_border_code(data, offset + 12, opcode, tolerance)?;
         props.borders.right = Self::parse_border_code(data, offset + 16, opcode, tolerance)?;
-        props.direct_style.border_top = data[offset + 4..offset + 8] != [0xFF; 4];
-        props.direct_style.border_left = data[offset + 8..offset + 12] != [0xFF; 4];
-        props.direct_style.border_bottom = data[offset + 12..offset + 16] != [0xFF; 4];
-        props.direct_style.border_right = data[offset + 16..offset + 20] != [0xFF; 4];
+        // Word writes zeros for a line that the cell does not state, and ones
+        // for a line that the cell switches off.
+        props.direct_style.border_top = data[offset + 4..offset + 8] != [0; 4];
+        props.direct_style.border_left = data[offset + 8..offset + 12] != [0; 4];
+        props.direct_style.border_bottom = data[offset + 12..offset + 16] != [0; 4];
+        props.direct_style.border_right = data[offset + 16..offset + 20] != [0; 4];
 
         Ok(props)
     }
