@@ -139,7 +139,12 @@ fn an_oversized_table_does_not_discard_its_neighbour() {
                 .prop(Key::wire("name"), "Small"),
         )
         .unwrap()
-        .file;
+        .file
+        .set(
+            "/slide[1]/table[2]",
+            litchi_ops::props! {Key::wire("alt")=>"Keep this description"},
+        )
+        .unwrap();
     let file = rewrite(&file, |xml| {
         ["a", "b", "c", "d"]
             .into_iter()
@@ -148,6 +153,17 @@ fn an_oversized_table_does_not_discard_its_neighbour() {
             })
     });
     let output = replay(&file);
+    let table = output.get(TABLE).unwrap();
+    assert_eq!(
+        table
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "alt")
+            .unwrap()
+            .to_string(),
+        "Keep this description"
+    );
     assert_eq!(
         output
             .get("/slide[1]/table[1]/tr[1]/tc[1]")
