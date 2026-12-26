@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and XLSX conversion report omitted pivot tables.
+- XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
 - PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
@@ -888,6 +888,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX and XLSB pivot lookups now load only the requested view. Queries limit memory used by repeated field labels and still list pivots whose labels exceed the limit or whose caches cannot be unpacked.
 - Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.

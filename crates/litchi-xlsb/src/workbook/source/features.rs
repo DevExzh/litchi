@@ -11,6 +11,7 @@ use crate::conditional_formatting::edit::DifferentialStyle;
 use crate::drawing::edit::Element;
 use crate::package::error::{Error, Result};
 use crate::sheet::{FeatureSet, Features, Kind};
+use litchi_sheet::pivot::read::{LabelBudget, Reports};
 
 impl SourceBackedWorksheet {
     /// Extended properties of a rich-text run's font.
@@ -172,16 +173,25 @@ impl SourceBackedWorksheet {
 
     /// Reports on this worksheet, with cache headings but without saved data rows.
     pub fn pivot_reports(&self) -> Result<Vec<litchi_sheet::pivot::Report>> {
+        self.iter_pivot_reports(LabelBudget::new())?.collect()
+    }
+
+    /// Iterate in worksheet relationship order, loading each view on demand.
+    #[doc(hidden)]
+    pub fn iter_pivot_reports(&self, labels: LabelBudget) -> Result<Reports<'static, Error>> {
         use super::super::pivots;
-        self.fenced(|| {
+        let names = self.fenced(|| {
             if !self.has_pivot_tables() {
                 return Ok(Vec::new());
             }
-            let package = &self.inner.package;
-            let sheet = package.part(self.physical_partname()?)?;
-            let mut reports = Vec::new();
-            for uri in pivots::tables(sheet.rels())? {
-                let part = package.part(&uri)?;
+            let sheet = self.inner.package.part(self.physical_partname()?)?;
+            pivots::tables(sheet.rels())
+        })?;
+        let owner = self.clone();
+        Ok(Reports::new(names.len(), move |index| {
+            owner.fenced(|| {
+                let package = &owner.inner.package;
+                let part = package.part(&names[index])?;
                 require_content_type(&part, "application/vnd.ms-excel.pivotTable")?;
                 let data = part.data()?;
                 let cache = pivots::cache(part.rels())
@@ -194,24 +204,23 @@ impl SourceBackedWorksheet {
                     Err(litchi_opc::OpcError::ZipError(_)) => {
                         let view = crate::Workbook::parse_pivot_view(
                             data.as_bytes(),
-                            self.metadata().workbook_position,
-                            self.inner.raw_limits,
+                            owner.metadata().workbook_position,
+                            owner.inner.raw_limits,
                             None,
                         )?;
-                        reports.push(pivots::binding(&view, &self.metadata().name));
-                        continue;
+                        return Ok(pivots::binding(&view, &owner.metadata().name));
                     },
                     Err(error) => return Err(error.into()),
                 };
-                reports.push(pivots::read(
+                pivots::read(
                     data.as_bytes(),
                     cache.as_ref().map(|d| d.as_bytes()),
-                    &self.metadata().name,
-                    self.inner.raw_limits,
-                )?);
-            }
-            Ok(reports)
-        })
+                    &owner.metadata().name,
+                    owner.inner.raw_limits,
+                    &labels,
+                )
+            })
+        }))
     }
 
     /// Slicers owned by one worksheet, in relationship and record order.

@@ -1,5 +1,8 @@
 //! Worksheet pivot reports shared by the XML and binary Excel formats.
 
+#[doc(hidden)]
+pub mod read;
+
 use std::collections::HashMap;
 
 /// The worksheet area occupied by a pivot field.

@@ -1667,16 +1667,17 @@ impl Worksheet {
     ///
     /// Returns a package, XML or limit error if a report cannot be read.
     pub fn pivot_reports(&self) -> Result<Vec<crate::pivot::Report>> {
-        crate::pivot::reader::reports::eager(&self.owner.package, &self.data.part_uri, self.name())
+        self.iter_pivot_reports(Default::default())?.collect()
     }
 
     /// PivotTable definitions belonging to this worksheet, in relationship order.
     pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
         use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+        let labels = litchi_sheet::pivot::read::LabelBudget::new();
         self.read_related(
             &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
             ct::SML_PIVOT_TABLE,
-            worksheet::parse_pivot,
+            |xml| worksheet::parse_pivot_with(xml, &labels),
         )
     }
 
@@ -1707,7 +1708,7 @@ impl Worksheet {
         &self,
         types: &[&str],
         content_type: &str,
-        parse: fn(&[u8]) -> Result<T>,
+        parse: impl Fn(&[u8]) -> Result<T>,
     ) -> Result<Vec<T>> {
         let part = self.owner.package.get_part(&self.data.part_uri)?;
         worksheet::related_names(part.rels(), types)?

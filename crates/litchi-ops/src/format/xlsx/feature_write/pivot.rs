@@ -80,13 +80,18 @@ impl Xlsx {
         let base = self.editor_for_write_with_snapshot_limit(maximum)?;
         let mut keys = props.iter().map(|(key, _)| key.as_str());
         let first = keys.find(|key| self::index(key, false).is_some_and(rebuilds));
-        let mut reports = Vec::new();
+        let mut report = None;
         if first.is_some()
             && let Some(sheet) = base.workbook_ref().sheet(sheet).map_err(authored)?
         {
-            reports = sheet.pivot_reports().map_err(authored)?;
+            report = sheet
+                .iter_pivot_reports(Default::default())
+                .map_err(authored)?
+                .nth(index)
+                .transpose()
+                .map_err(authored)?;
         }
-        let request = parse(FileFormat::Xlsx, props, false, reports.get(index))?;
+        let request = parse(FileFormat::Xlsx, props, false, report.as_ref())?;
         let options = part_edit_options(&base, maximum);
         let commit = match first {
             Some(first) => base
