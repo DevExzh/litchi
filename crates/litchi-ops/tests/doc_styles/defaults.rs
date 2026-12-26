@@ -427,7 +427,10 @@ fn a_missing_revision_flag_preserves_the_alias_in_warning_mode() {
                 &Options::new().unsupported(Unsupported::Warn),
             )
             .unwrap();
-        check(change.file(), "/", "title", "Kept");
+        // A truncated DOP also prevents verifying document protection.
+        // Metadata writes are independently refused for either spelling.
+        assert!(change.patch().is_noop());
+        assert_eq!(change.value().warnings[1].property_wire(), Some("title"));
         assert_eq!(change.value().warnings[0].property_wire(), Some(name));
     }
 }
