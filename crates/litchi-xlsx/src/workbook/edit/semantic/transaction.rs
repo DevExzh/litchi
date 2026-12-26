@@ -6987,6 +6987,9 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Allocation { .. } => JoinNormalization::Allocation,
         Error::Refused(_)
         | Error::UncalculatedSortKey(_)
+        | Error::PivotOccupied(_)
+        | Error::PivotContent(_)
+        | Error::PivotField { .. }
         | Error::PartialTableSort(_)
         | Error::FormControl(_)
         | Error::SheetNameConflict { .. }
