@@ -403,7 +403,7 @@ fn dump_reports_omitted_text_styles_and_fills_once_per_slide() {
                     .prop(Key::wire("text"), "abc")
                     .prop(Key::wire("width"), "8cm")
                     .prop(Key::wire("height"), "3cm")
-                    .prop(Key::wire("fill"), "123456")
+                    .prop(Key::wire("image"), PNG)
                     .prop(Key::wire("italic"), true),
             )
             .unwrap()

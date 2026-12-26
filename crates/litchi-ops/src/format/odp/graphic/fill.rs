@@ -316,3 +316,31 @@ pub(in crate::format::odp) fn pattern(text: &str, out: &mut Vec<(Attr, String)>)
         spacing,
     })
 }
+
+pub(super) fn dump(
+    file: &Odp,
+    style: &GraphicProperties<'_>,
+    props: &mut crate::Props<'static>,
+) -> bool {
+    use crate::{Key, PropValue};
+    let (key, attr) = match style.get(Attr::Fill).as_deref() {
+        Some("bitmap") => return true,
+        Some("gradient") => ("gradient", Attr::FillGradientName),
+        Some("hatch") => ("pattern", Attr::FillHatchName),
+        _ => ("fill", Attr::Fill),
+    };
+    let value = if attr == Attr::Fill {
+        super::read(style, attr)
+    } else {
+        read(file, style, attr)
+    };
+    if let Some(Value::Text(text)) = value {
+        props.push(Key::canonical(key), PropValue::Text(text));
+    } else if attr != Attr::Fill {
+        return true;
+    }
+    if let Some(Value::Number(n)) = super::read(style, Attr::Opacity) {
+        props.push(Key::canonical("opacity"), PropValue::Number(n));
+    }
+    false
+}

@@ -114,11 +114,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
     let outlines = xml.contains(":stroke") || xml.contains(":marker-");
+    let fills = xml.contains(":fill") || xml.contains(":opacity");
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
         let mut lost = [false; 7];
         let mut styled_text = false;
         let mut styled_shape = false;
+        let mut lost_fill = false;
         let mut omitted = page.notes().is_some() || page.style_name().is_some();
         let mut props = Props::new();
         if let Some(name) = page
@@ -241,8 +243,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
-            if !line && outlines && object.style_name().is_some() {
-                crate::format::odp::dump_outline(file, xml, object, &mut props);
+            if !line
+                && (outlines || fills)
+                && object.style_name().or(object.text_style_name()).is_some()
+            {
+                lost_fill |= crate::format::odp::dump_graphic(
+                    file, xml, object, &mut props, outlines, fills,
+                );
             }
             // The first insertion can expand an empty page or publish
             // the preceding run. Subsequent appends of that kind share a splice.
@@ -307,7 +314,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             warn(out, "text formatting", &path);
         }
         if styled_shape {
-            warn(out, "shape styles including fills", &path);
+            warn(out, "other shape styles", &path);
+        }
+        if lost_fill {
+            warn(out, "picture or unsupported fills", &path);
         }
         if omitted {
             warn(out, "unsupported content or formatting", &path);

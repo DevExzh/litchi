@@ -28,7 +28,7 @@ mod text;
 pub(crate) mod views;
 pub(crate) mod write;
 
-pub(crate) use graphic::outline::dump_outline;
+pub(crate) use graphic::outline::dump_graphic;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;

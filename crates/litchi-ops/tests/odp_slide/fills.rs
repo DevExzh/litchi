@@ -59,7 +59,12 @@ fn replace_only_the_last_reference_and_undo() {
             .unwrap();
         let after = changed.file();
         check(after, B, "pattern", HATCH);
-        assert!(!styles(after).contains(":gradient "));
+        // The packaged fixture has a second automatic style in
+        // styles.xml. Flat documents have just one style.
+        assert_eq!(
+            styles(after).contains(":gradient "),
+            after.to_bytes().unwrap().starts_with(b"PK")
+        );
         assert_eq!(styles(after).matches(":hatch ").count(), 1);
         assert_eq!(xml(after).matches("d:shadow=\"hidden\"").count(), 2);
         assert_eq!(
@@ -135,6 +140,12 @@ fn pictures_reuse_the_package_member_and_have_no_payload_in_reads() {
     check(&file, A, "image", "true");
     check(&file, A, "fillRect", "10000,0,10000,30000");
     assert_eq!(styles(&file).matches(":fill-image ").count(), 1);
+    let last = file
+        .set(A, props! {Key::wire("fill")=>"none"})
+        .unwrap()
+        .set("/slide[1]/shape[3]", props! {Key::wire("fill")=>"red"})
+        .unwrap();
+    assert!(!styles(&last).contains(":fill-image "));
     for image in ["true", PNG] {
         let same = file.set(A, props! {Key::wire("image")=>image}).unwrap();
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
@@ -151,7 +162,10 @@ fn solid_replaces_nested_gradients_and_conflicts_in_both_orders() {
         let a = file.set(A, Props::from_wire([solid])).unwrap();
         check(&a, B, "gradient", LINEAR);
         let b = a.set(B, props! {Key::wire("fill")=>"none"}).unwrap();
-        assert!(!styles(&b).contains(":gradient "));
+        assert_eq!(
+            styles(&b).contains(":gradient "),
+            b.to_bytes().unwrap().starts_with(b"PK")
+        );
         for pair in [[solid, ("Gradient", LINEAR)], [("Gradient", LINEAR), solid]] {
             let mut item = BatchItem::new("set");
             item.path = Some(A.into());
@@ -175,4 +189,38 @@ fn solid_replaces_nested_gradients_and_conflicts_in_both_orders() {
             assert!(xml(&changed).contains("50.1961%"));
         }
     }
+}
+
+#[test]
+fn dump_adds_paint_in_one_operation_per_shape() {
+    let new = || litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    let mut file = new();
+    let paints = [
+        ("fill", "#112233"),
+        ("gradient", LINEAR),
+        ("pattern", HATCH),
+        ("gradient", LINEAR),
+    ];
+    for (key, value) in paints {
+        file = file
+            .add(
+                FIRST,
+                NewNode::wire("shape")
+                    .prop(Key::wire("width"), "4cm")
+                    .prop(Key::wire("height"), "1cm")
+                    .prop(Key::wire(key), value)
+                    .prop(Key::wire("opacity"), "70%"),
+            )
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    let replay = new().batch(dump.items(), BatchMode::Atomic).unwrap();
+    for (i, (key, value)) in paints.into_iter().enumerate() {
+        let path = format!("/slide[1]/shape[{}]", i + 1);
+        check(replay.file(), &path, key, value);
+        check(replay.file(), &path, "opacity", "0.7");
+    }
+    assert_eq!(styles(replay.file()).matches(":gradient ").count(), 1);
+    assert_eq!(dump.items(), replay.file().dump().unwrap().items());
 }

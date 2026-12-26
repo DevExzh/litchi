@@ -288,7 +288,17 @@ impl Run {
                 if node.props().iter().all(|(key, _)| {
                     matches!(
                         key.as_str(),
-                        "name" | "x" | "y" | "width" | "height" | "text" | "rotation"
+                        "name"
+                            | "x"
+                            | "y"
+                            | "width"
+                            | "height"
+                            | "text"
+                            | "rotation"
+                            | "fill"
+                            | "opacity"
+                            | "gradient"
+                            | "pattern"
                     ) || super::super::graphic::OUTLINE
                         .iter()
                         .any(|(_, s)| key.eq_ignore_ascii_case(s.name))
