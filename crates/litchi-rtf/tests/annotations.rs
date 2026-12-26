@@ -259,3 +259,11 @@ fn pending_annotation_metadata_refuses_repeats_missing_markers_and_orphans() {
         Err("duplicate pending RTF annotation initials"),
     );
 }
+
+#[test]
+fn comment_font_and_unicode_fallback_are_scoped() {
+    let input = r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset177 Arial;}{\f2\fcharset204 Arial;}}\pard A\chatn{\*\annotation {\f1 \'f9\'ec{\f2 \'c0}\'e5\'ed}{\uc0\u945}\'e9}\u946?}";
+    let doc = Tree::parse(input, litchi_rtf::read::OpenOptions::default()).unwrap();
+    assert_eq!(doc.annotations()[0].text, "שלАוםαé");
+    assert_eq!(doc.text(), "Aβ");
+}
