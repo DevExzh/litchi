@@ -143,12 +143,6 @@ impl super::node::Node<'_> {
         })
     }
 
-    pub(crate) fn dump_omits_conditional_formats(&self) -> bool {
-        self.file()
-            .layout_index()
-            .is_some_and(|idx| idx.has_conditional_formats(self.sheet_position() as usize))
-    }
-
     pub(crate) fn dump_omits_layout(&self) -> Result<bool> {
         let sheet = self.sheet()?;
         Ok(self
