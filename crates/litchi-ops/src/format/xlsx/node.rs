@@ -1832,20 +1832,10 @@ impl<'a> Props<'a> {
                     "calc.iterateDelta" => calc.delta.and_then(Value::number),
                     "calc.fullPrecision" => calc.full_precision.map(Value::Bool),
                     _ if index >= super::spec::THEME_START => {
-                        let theme = theme.as_ref()?;
-                        let slot = index - super::spec::THEME_START;
-                        match slot {
-                            0..12 => theme.colors[slot]
-                                .map(|[r, g, b]| Value::Color(Color::rgb(r, g, b))),
-                            12..16 => theme.fonts[slot - 12]
-                                .clone()
-                                .map(|s| Value::Text(s.into())),
-                            _ => theme
-                                .names
-                                .get(slot - 16)?
-                                .clone()
-                                .map(|s| Value::Text(s.into())),
-                        }
+                        crate::format::workbook::settings::theme_value(
+                            theme.as_ref()?,
+                            index - super::spec::THEME_START,
+                        )
                     },
                     _ => workbook_value(file, WorkbookKey::at(index)?),
                 }

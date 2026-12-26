@@ -33,7 +33,7 @@ use crate::format::workbook::runs::RunSetter;
 pub(crate) use crate::format::workbook::runs::{RUN_PROPS, RUN_WRITE_TABLE};
 use crate::node::Value;
 use crate::path::navigate::{Lookup, Select};
-use crate::props::{PropValue, Props};
+use crate::props::Props;
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
@@ -290,53 +290,13 @@ fn invalid(name: &'static str, message: &'static str) -> Error {
 /// Parse a cell's `runs` value: a JSON array of run objects, each with
 /// `text` and run keys (OfficeCLI's `ApplyRichTextToCell`).
 pub(super) fn parse_runs(value: &str, key: &str) -> Result<xlsx::RichText> {
-    let refused = |message: String| {
-        Error::new(Code::InvalidValue, message)
-            .with_property_wire(key.to_owned())
-            .with_format(FileFormat::Xlsx)
-    };
-    let parsed: serde_json::Value = serde_json::from_str(value)
-        .map_err(|error| refused(format!("`runs` is not JSON: {error}")))?;
-    let serde_json::Value::Array(items) = parsed else {
-        return Err(refused(
-            "`runs` must be a JSON array of run objects".to_owned(),
-        ));
-    };
-    if items.is_empty() {
-        return Err(refused("`runs` needs at least one run".to_owned()));
-    }
-    let mut runs = Vec::with_capacity(items.len());
-    for item in &items {
-        let serde_json::Value::Object(object) = item else {
-            return Err(refused(
-                "each run in `runs` must be a JSON object".to_owned(),
-            ));
-        };
-        let mut props = Props::new();
-        for (name, value) in object {
-            let value = match value {
-                serde_json::Value::Null => PropValue::Null,
-                serde_json::Value::Bool(value) => PropValue::Bool(*value),
-                serde_json::Value::Number(number) => match number.as_i64() {
-                    Some(value) => PropValue::Int(value),
-                    None => PropValue::Number(number.as_f64().unwrap_or(f64::NAN)),
-                },
-                serde_json::Value::String(text) => PropValue::from(text.as_str()),
-                _ => {
-                    return Err(refused(format!(
-                        "run key `{name}` in `runs` must be a scalar"
-                    )));
-                },
-            };
-            props.push(crate::Key::wire(name.as_str()), value);
-        }
-        let assignments = admit(&props, Operation::Add).map_err(|error| {
-            let inner = error.property_wire().unwrap_or_default().to_owned();
-            refused(format!("run key `{inner}` in `runs`: {}", error.message()))
-        })?;
-        runs.push(assignments.run()?);
-    }
-    Ok(xlsx::RichText::new(runs))
+    let mut runs = Vec::new();
+    crate::format::workbook::runs::parse_json(value, key, FileFormat::Xlsx, &mut |props| {
+        runs.push(admit(props, Operation::Add)?);
+        Ok(())
+    })?;
+    let runs = runs.iter().map(RunAssignments::run);
+    Ok(xlsx::RichText::new(runs.collect::<Result<_>>()?))
 }
 
 /// The cell's runs to edit: its rich text, or its plain text as one

@@ -670,6 +670,13 @@ fn existing_theme_changes_only_selected_rgb_and_preserves_all_references() {
                     let start = text.find(marker).unwrap() + marker.len();
                     before[start..start + 6].copy_from_slice(b"1177AA");
                 }
+                if name == "xl/workbook.xml" {
+                    // The theme is no longer the default one of a version.
+                    let text = String::from_utf8(before).unwrap();
+                    before = text
+                        .replace(" defaultThemeVersion=\"166925\"", "")
+                        .into_bytes();
+                }
                 assert_eq!(current, before, "{name}");
             }
         }
