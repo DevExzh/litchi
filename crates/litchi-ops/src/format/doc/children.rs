@@ -185,12 +185,24 @@ impl<'f> Children<'f> {
     }
 }
 
-/// The root's children: the body, then each non-empty header and footer
-/// story, each footnote and endnote, and the comment collection.
+/// As in DOCX, the sections closed by breaks precede the body, which
+/// contains the final section. The other stories follow the body.
 fn root_children<'f>(doc: &'f Doc, wants: &dyn Fn(Kind) -> bool) -> Result<Vec<Node<'f>>> {
     let below = wants;
     let reader = doc.reader()?;
     let mut nodes = Vec::new();
+    if wants(Kind::Section)
+        && let Some((_, earlier)) = reader.sections().split_last()
+    {
+        for (index, section) in earlier.iter().enumerate() {
+            nodes.push(Node::top(
+                doc,
+                Kind::Section,
+                Item::Section(section),
+                Position::new(index),
+            ));
+        }
+    }
     if wants(Kind::Body) {
         nodes.push(Node::body(doc));
     }
