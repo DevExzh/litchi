@@ -3,8 +3,7 @@
 use super::wire;
 use crate::package::error::{Error, Result};
 use crate::package::pivot::{
-    PivotCacheDateTime, PivotCacheDefinition, PivotCacheField, PivotCacheRange,
-    PivotCacheSharedItemsStats, PivotCacheWorksheetSource,
+    PivotCacheDateTime, PivotCacheRange, PivotCacheSharedItemsStats, PivotCacheWorksheetSource,
 };
 use crate::raw::{Encoder, Limits, kind};
 use litchi_sheet::pivot::{
@@ -12,24 +11,20 @@ use litchi_sheet::pivot::{
     cache::{Item, SharedItemTypes},
 };
 
+#[inline(never)]
 pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut out = Encoder::new(Vec::new(), limits);
     let count = source.area.rows() - 1;
-    let definition = PivotCacheDefinition {
-        version_created: 3,
-        version_last_refresh: 8,
-        version_refreshable_min: 3,
-        save_data: true,
-        enable_refresh: true,
-        ghost_items_max: -1,
-        records_rel_id: Some("rId1".into()),
-        record_count: count,
-        ..Default::default()
-    };
-    out.write_record(
-        kind::BEGIN_PIVOT_CACHE_DEF,
-        &wire::definition_payload(&definition),
-    )?;
+    // A saved worksheet cache always has a records relationship and no
+    // refresh author. Reuse the payload buffer for the field dictionaries.
+    let mut payload = vec![8, 3, 3, wire::DEF_SAVE_DATA | wire::DEF_ENABLE_REFRESH];
+    payload.extend_from_slice(&(-1i32).to_le_bytes());
+    payload.extend_from_slice(&0f64.to_le_bytes());
+    payload.push(wire::DEF_LOAD_REL_ID_RECORDS);
+    payload.extend_from_slice(&count.to_le_bytes());
+    wire::write_wide_string(&mut payload, "rId1");
+    payload.extend_from_slice(&[0; 4]);
+    out.write_record(kind::BEGIN_PIVOT_CACHE_DEF, &payload)?;
     out.write_record(kind::BEGIN_PCD_SOURCE, &[0; 8])?;
     let area = source.area;
     let cache = source.definition();
@@ -52,27 +47,15 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
     out.write_record(kind::END_PCDS_RANGE, &[])?;
     out.write_record(kind::END_PCD_SOURCE, &[])?;
     out.write_record(kind::BEGIN_PCD_FIELDS, &area.columns().to_le_bytes())?;
-    let mut payload = Vec::new();
     for f in &cache.cache_fields {
-        let field = PivotCacheField {
-            name: f.name.clone(),
-            caption: None,
-            number_format: Some(f.num_fmt_id.unwrap_or(0)),
-            sql_type: 0,
-            hierarchy_index: 0,
-            level: 0,
-            member_property_fields: vec![],
-            member_property_name: None,
-            formula: None,
-            server_based: false,
-            cant_get_unique_items: false,
-            source_field: true,
-            olap_member_property_field: false,
-            ignore: false,
-            shared_items: Default::default(),
-            grouping: None,
-        };
-        out.write_record(kind::BEGIN_PCD_FIELD, &wire::field_payload(&field)?)?;
+        // BrtBeginPCDField has no optional members for a local source.
+        // SQL type, hierarchy, level and property count are all zero.
+        payload.clear();
+        payload.extend_from_slice(&wire::FIELD_SRC_FIELD.to_le_bytes());
+        payload.extend_from_slice(&f.num_fmt_id.unwrap_or(0).to_le_bytes());
+        payload.extend_from_slice(&[0; 14]);
+        wire::write_wide_string(&mut payload, &f.name);
+        out.write_record(kind::BEGIN_PCD_FIELD, &payload)?;
         let mut types = SharedItemTypes::default();
         for item in &f.shared_items {
             types.include(item);

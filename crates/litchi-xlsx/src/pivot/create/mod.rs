@@ -53,14 +53,9 @@ impl Package {
         let name = parts::name(stage.opc(), request.settings.name.as_deref())?;
         let grid = grid::Grid::new(&source, request, anchor)?;
         occupied::ensure_empty(&target, &source, &grid.areas, &[], None)?;
-        let xml = crate::raw::worksheet::edit::rewrite(
-            stage.blob(&uri)?,
-            target.name(),
-            grid.cells
-                .into_iter()
-                .map(grid::action)
-                .collect::<Result<std::collections::BTreeMap<_, _>>>()?,
-        )?;
+        let mut cells = std::collections::BTreeMap::new();
+        grid::apply(&mut cells, grid.cells)?;
+        let xml = crate::raw::worksheet::edit::rewrite(stage.blob(&uri)?, target.name(), cells)?;
         let (id, cache) = parts::cache(&mut stage, book, source)?;
         let table = view::xml(&grid.view, &name, id, request)?;
         stage.replace_blob(&uri, xml)?;
@@ -70,6 +65,8 @@ impl Package {
 }
 
 impl From<litchi_sheet::pivot::Error> for Error {
+    #[cold]
+    #[inline(never)]
     fn from(value: litchi_sheet::pivot::Error) -> Self {
         use litchi_sheet::pivot::Error as E;
         match value {

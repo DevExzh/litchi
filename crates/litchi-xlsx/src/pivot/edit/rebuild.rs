@@ -10,7 +10,7 @@ use crate::pivot::create::{
 };
 use crate::pivot::reader::reports::{apply, eager};
 use crate::pivot::{Create, PivotFieldRole, Report};
-use crate::raw::worksheet::edit::{Action, rewrite};
+use crate::raw::worksheet::edit::rewrite;
 use crate::sheet::equivalent;
 use crate::sheet::settings::{Commit, attrs};
 use crate::{EditOptions, Package};
@@ -107,14 +107,7 @@ impl Package {
         let grid = Grid::build(&source, new, &stored.keep, anchor)?;
         occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index))?;
         let mut cells = vacated(&target, &old)?;
-        for cell in grid.cells {
-            let (at, mut action) = grid::action(cell)?;
-            // A cell of the old report must not pass its format on.
-            if cells.contains_key(&at) {
-                action.merge(Action::reset_style());
-            }
-            cells.insert(at, action);
-        }
+        grid::apply(&mut cells, grid.cells)?;
         let xml = rewrite(stage.blob(&owner)?, target.name(), cells)?;
         stage.replace_blob(&owner, xml)?;
         deselect(&mut stage, &owner, &pivot.uri)?;

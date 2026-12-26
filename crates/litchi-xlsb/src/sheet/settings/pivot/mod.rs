@@ -17,6 +17,8 @@ use litchi_sheet::{
 };
 
 impl From<pivot::Error> for Error {
+    #[cold]
+    #[inline(never)]
     fn from(e: pivot::Error) -> Self {
         match e {
             pivot::Error::Refused(r) => Self::Refused(r),
@@ -67,11 +69,10 @@ impl Package {
         }
         let source = source::read(&book, sheet, request)?;
         let anchor = request.anchor(sheet, &source)?;
-        let names = book
-            .pivot_views()
-            .iter()
-            .map(|p| excel_key(p.name()))
-            .collect();
+        let mut names = std::collections::HashSet::new();
+        for view in book.pivot_views() {
+            names.insert(excel_key(view.name()));
+        }
         let name = pivot::name(&names, request.settings.name.as_deref(), excel_key)?;
         let grid = Grid::new(&source, request, anchor)?;
         let ordinal = book
