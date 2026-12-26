@@ -163,3 +163,38 @@ fn connector_ends_follow_the_reordered_shapes() {
         Some("a\nb")
     );
 }
+
+#[test]
+fn unsupported_groups_are_counted_across_slides() {
+    let mut file = deck("Blank");
+    for i in 1..=2 {
+        if i == 2 {
+            file = add(file, "slide", &[("layout", "Blank")]);
+        }
+        let path = format!("/slide[{i}]");
+        for _ in 0..2 {
+            file = file
+                .add(
+                    &path,
+                    NewNode::wire("picture").prop(Key::wire("src"), IMAGE),
+                )
+                .unwrap()
+                .file;
+        }
+        file = file
+            .add(
+                &path,
+                NewNode::wire("group").prop(Key::wire("shapes"), "1,2"),
+            )
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    let messages: Vec<_> = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("group"))
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].message().contains(GROUP) && messages[0].message().contains("and 1 more"));
+}

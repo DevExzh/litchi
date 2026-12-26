@@ -19,8 +19,7 @@ pub(super) struct Siblings {
     connectors: usize,
     groups: usize,
     ids: HashMap<u32, (ElementKind, usize)>,
-    ends: Vec<(usize, [u32; 4])>,
-    pub(super) omitted: bool,
+    ends: Vec<(usize, [u32; 4], String)>,
     pub(super) connected: bool,
 }
 
@@ -53,7 +52,13 @@ impl Siblings {
         }
     }
 
-    pub(super) fn connector(&mut self, out: &mut Out, node: &Node<'_>, path: &str) -> Result<()> {
+    pub(super) fn connector(
+        &mut self,
+        out: &mut Out,
+        node: &Node<'_>,
+        path: &str,
+        loss: &mut Omissions,
+    ) -> Result<()> {
         let mut props = out.props(node, ElementKind::Connector, Command::Add, &["zorder"])?;
         // The line writer accepts RGB. An unstyled connector already
         // has the theme's text colour.
@@ -63,7 +68,9 @@ impl Siblings {
                 && !color.starts_with('#')
                 && color != "none"
             {
-                self.omitted |= color != "text1";
+                if color != "text1" {
+                    loss.note(node, "line color");
+                }
                 return false;
             }
             true
@@ -80,13 +87,15 @@ impl Siblings {
         out.add(path, ElementKind::Connector, props);
         self.connectors += 1;
         if ends[0] != 0 || ends[2] != 0 {
-            self.ends.push((self.connectors, ends));
+            self.ends
+                .push((self.connectors, ends, node.positional_path().to_string()));
         }
         Ok(())
     }
 
-    pub(super) fn attach(&mut self, out: &mut Out, path: &str) {
-        for (index, ends) in &self.ends {
+    pub(super) fn attach(&mut self, out: &mut Out, path: &str, loss: &mut Omissions) {
+        for (index, ends, original) in &self.ends {
+            let mut detached = false;
             let mut props = Props::new();
             for (i, reference, site) in [(0, "from", "fromIdx"), (2, "to", "toIdx")] {
                 let id = ends[i];
@@ -94,15 +103,18 @@ impl Siblings {
                     continue;
                 }
                 let Some(&(kind, n)) = self.ids.get(&id) else {
-                    self.omitted = true;
+                    detached = true;
                     continue;
                 };
                 if i == 2 && id == ends[0] {
-                    self.omitted = true;
+                    detached = true;
                     continue;
                 }
                 props.push(Key::wire(reference), format!("{path}/{kind}[{n}]"));
                 props.push(Key::wire(site), i64::from(ends[i + 1]));
+            }
+            if detached {
+                loss.record(ElementKind::Connector, "connections", original);
             }
             out.set(&format!("{path}/connector[{index}]"), props);
         }
@@ -140,7 +152,7 @@ impl Siblings {
                     inner.record(&child, count);
                     super::add_shape(out, loss, &child, path, count, None)?;
                 },
-                ElementKind::Connector => inner.connector(out, &child, path)?,
+                ElementKind::Connector => inner.connector(out, &child, path, loss)?,
                 ElementKind::Group => {
                     if !inner.group(out, &child, path, count, other + count - shapes, loss)? {
                         return Ok(false);
@@ -157,8 +169,7 @@ impl Siblings {
         if n < 2 {
             return Ok(false);
         }
-        inner.attach(out, path);
-        self.omitted |= inner.omitted;
+        inner.attach(out, path, loss);
         let mut props = out.props(
             node,
             ElementKind::Group,
@@ -170,5 +181,56 @@ impl Siblings {
         self.groups += 1;
         self.record(node, self.groups);
         Ok(true)
+    }
+}
+
+pub(super) struct Loss {
+    kind: ElementKind,
+    reason: &'static str,
+    first: String,
+    count: usize,
+}
+
+impl Omissions {
+    pub(super) fn note(&mut self, node: &Node<'_>, reason: &'static str) {
+        self.record(node.kind(), reason, &node.positional_path().to_string());
+    }
+
+    fn record(&mut self, kind: ElementKind, reason: &'static str, path: &str) {
+        if let Some(loss) = self
+            .losses
+            .iter_mut()
+            .find(|l| l.kind == kind && l.reason == reason)
+        {
+            loss.count += 1;
+        } else {
+            self.losses.push(Loss {
+                kind,
+                reason,
+                first: path.to_owned(),
+                count: 1,
+            });
+        }
+    }
+}
+
+impl Loss {
+    pub(super) fn warn(&self, out: &mut Out) {
+        let Self {
+            kind,
+            reason,
+            first,
+            count,
+        } = self;
+        let plural = if *count == 1 { "" } else { "s" };
+        out.warnings.push(
+            super::Error::new(
+                super::Code::UnsupportedProperty,
+                format!(
+                    "dump omitted content from {count} {kind}{plural} ({reason}), first at {first}"
+                ),
+            )
+            .with_property_wire(kind.as_str()),
+        );
     }
 }

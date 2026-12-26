@@ -15,11 +15,13 @@ struct Omissions {
     paint: bool,
     paragraphs: bool,
     geometry: bool,
+    #[cfg(feature = "pptx")]
+    losses: Vec<drawings::Loss>,
     long_text: Option<(String, usize)>,
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
-    slides_by_layout(out, root, format, cfg!(feature = "pptx"), &[])
+    slides_by_layout(out, root, format, cfg!(feature = "pptx"), true, &[])
 }
 
 fn slides_by_layout(
@@ -27,6 +29,7 @@ fn slides_by_layout(
     root: &Node<'_>,
     format: FileFormat,
     by_type: bool,
+    _extras: bool,
     _selected: &[bool],
 ) -> Result<()> {
     #[cfg(feature = "pptx")]
@@ -46,7 +49,7 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let mut have_pictures = false;
     #[cfg(feature = "pptx")]
-    let mut groups = Vec::new();
+    let mut have_groups = false;
     #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
     #[cfg(feature = "pptx")]
@@ -363,6 +366,16 @@ fn slides_by_layout(
                 skip(&mut skipped, &shape);
                 continue;
             }
+            #[cfg(feature = "pptx")]
+            if !_extras
+                && matches!(
+                    shape.kind(),
+                    ElementKind::Picture | ElementKind::Group | ElementKind::Connector
+                )
+            {
+                omitted.note(&shape, "batch limits");
+                continue;
+            }
             // Every retained drawing occupies one slot. The shape path counts
             // text boxes and placeholders only, independently of other frames.
             let ordinal = count - placeholders_kept + _before + 1;
@@ -384,14 +397,14 @@ fn slides_by_layout(
                         )
                         .unwrap_or(false)
                 } else {
-                    layer.connector(out, &shape, &path).is_ok()
+                    layer.connector(out, &shape, &path, &mut omitted).is_ok()
                 };
                 if done {
                     drawings::place(out, order);
-                    groups.push(start..out.items.len());
+                    have_groups = true;
                 } else {
                     out.items.truncate(start);
-                    layer.omitted = true;
+                    skip(&mut skipped, &shape);
                 }
                 continue;
             }
@@ -457,15 +470,8 @@ fn slides_by_layout(
         }
         #[cfg(feature = "pptx")]
         {
-            let first = out.items.len();
             layer.placeholders(&targets[..slots]);
-            layer.attach(out, &path);
-            if first != out.items.len() {
-                groups.push(first..out.items.len());
-            }
-            if layer.omitted {
-                out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump omitted groups, connectors or connections on {path} that cannot be replayed")));
-            }
+            layer.attach(out, &path, &mut omitted);
         }
         #[cfg(feature = "pptx")]
         if timed && let Some(slide) = child.as_pptx() {
@@ -537,6 +543,10 @@ fn slides_by_layout(
             );
         }
     }
+    #[cfg(feature = "pptx")]
+    for loss in &omitted.losses {
+        loss.warn(out);
+    }
     if let Some((first, count)) = omitted.long_text {
         let plural = if count == 1 { "" } else { "s" };
         out.warnings.push(
@@ -569,7 +579,7 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
-    let more_drawings = have_pictures || !groups.is_empty();
+    let more_drawings = have_pictures || have_groups;
     #[cfg(feature = "pptx")]
     if _selected.is_empty()
         && let Some(selected) = tables.select(out, &mut sizes, animations.len(), !more_drawings)
@@ -577,7 +587,7 @@ fn slides_by_layout(
         // Groups and connector targets can refer to later table ordinals.
         out.items.truncate(start.0);
         out.warnings.truncate(start.1);
-        return slides_by_layout(out, root, format, by_type, &selected);
+        return slides_by_layout(out, root, format, by_type, _extras, &selected);
     }
     #[cfg(feature = "pptx")]
     if more_drawings
@@ -585,43 +595,11 @@ fn slides_by_layout(
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes))
     {
-        tables.omit_all();
-        if have_pictures {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "dump omitted pictures to fit the batch limits",
-                )
-                .with_property_wire("picture"),
-            );
-        }
-        if !groups.is_empty() {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump omitted groups and connectors to fit the batch limits",
-            ));
-        }
-        let mut ranges = groups.into_iter().peekable();
-        let mut index = 0;
-        out.items.retain(|item| {
-            ranges.next_if(|range| range.end == index);
-            let keep = ranges.peek().is_none_or(|range| index < range.start);
-            index += 1;
-            keep && !matches!(item.kind.as_deref(), Some("table" | "picture"))
-                && !item
-                    .path
-                    .as_ref()
-                    .or(item.parent.as_ref())
-                    .is_some_and(|p| p.contains("/table[") || p.contains("/picture["))
-        });
-        let mut slides = sizes.iter_mut();
-        for (i, item) in out.items.iter().enumerate() {
-            if item.kind.as_deref() == Some("slide")
-                && let Some(slide) = slides.next()
-            {
-                slide.first = i;
-            }
-        }
+        // The omitted drawings may have changed both z-order and the
+        // ordinals of later targets. Rebuild from the same source paths.
+        out.items.truncate(start.0);
+        out.warnings.truncate(start.1);
+        return slides_by_layout(out, root, format, by_type, false, &[]);
     }
     #[cfg(feature = "pptx")]
     tables.warn(out);
@@ -634,7 +612,7 @@ fn slides_by_layout(
     {
         out.items.truncate(start.0);
         out.warnings.truncate(start.1);
-        return slides_by_layout(out, root, format, false, &[]);
+        return slides_by_layout(out, root, format, false, _extras, &[]);
     }
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.

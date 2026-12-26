@@ -98,12 +98,6 @@ impl Tables {
         )
     }
 
-    pub(super) fn omit_all(&mut self) {
-        for entry in &mut self.0 {
-            entry.add = None;
-        }
-    }
-
     pub(super) fn warn(self, out: &mut Out) {
         let mut counts = [(0usize, None); 5];
         for entry in &self.0 {
