@@ -720,3 +720,28 @@ fn removing_math_keeps_an_existing_empty_shape() {
         }
     }
 }
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn explicit_extents_override_resizing_when_the_equation_changes() {
+    let original = owners(HANDOUT)[0]
+        .add(
+            "/slide[1]",
+            NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+        )
+        .unwrap()
+        .file;
+    let path = "/slide[1]/equation[1]";
+    for key in ["width", "height"] {
+        let length = prop(&original, path, key).unwrap();
+        let source = ("formula", r"\frac{a+b+c+d}{n}");
+        let extent = (key, length.as_str());
+        for fields in [[extent, source], [source, extent]] {
+            let changed = original
+                .set(path, litchi_ops::Props::from_wire(fields))
+                .unwrap();
+            assert_eq!(prop(&changed, path, key).as_deref(), Some(length.as_str()));
+            assert_ne!(prop(&changed, path, "latex").as_deref(), Some("x"));
+        }
+    }
+}
