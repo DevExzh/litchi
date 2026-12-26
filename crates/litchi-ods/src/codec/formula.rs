@@ -27,6 +27,7 @@ pub mod evaluation;
 /// Strict, inert OpenFormula 1.4 expression grammar and flat syntax tree.
 pub mod expression;
 mod functions;
+pub mod pieces;
 pub mod reference;
 
 use functions::{MAX_STANDARD_FUNCTION_NAME_BYTES, STANDARD_FORMULA_FUNCTIONS};

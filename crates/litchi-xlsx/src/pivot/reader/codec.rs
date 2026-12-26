@@ -732,11 +732,15 @@ impl PivotCacheParser {
                             .unwrap_or(default),
                     )
                 };
+                let text = flag(b"containsString", true)?;
+                let date = flag(b"containsDate", false)?;
+                // Beside a date, only the mixed types tell of a number.
+                let mixed = date && !text && flag(b"containsMixedTypes", false)?;
                 field.inline_value_types = Some(super::super::cache::SharedItemTypes {
-                    text: flag(b"containsString", true)?,
-                    number: flag(b"containsNumber", false)?,
+                    text,
+                    number: flag(b"containsNumber", false)? || mixed,
                     integer: flag(b"containsInteger", false)?,
-                    date: flag(b"containsDate", false)?,
+                    date,
                     blank: flag(b"containsBlank", false)?,
                     long_text: flag(b"longText", false)?,
                 });

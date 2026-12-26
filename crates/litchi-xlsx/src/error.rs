@@ -287,6 +287,22 @@ pub enum Error {
     /// A structural edit would leave a formula on another sheet stale.
     #[error("{0} has a formula referencing the edited sheet")]
     TableFormulaReference(String),
+    /// A PivotTable would cover a cell that something else needs.
+    #[error("the pivot table would cover cell {0}, which is in use")]
+    PivotOccupied(Address),
+    /// A PivotTable property names a field that it cannot use.
+    #[error("\"{name}\": {reason}")]
+    PivotField {
+        /// The property.
+        key: &'static str,
+        /// The field as it was given.
+        name: String,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// A PivotTable holds something that writing it again would lose.
+    #[error("the pivot table has {0}, which would be lost; only its settings can be changed")]
+    PivotContent(String),
     /// A table heading cannot be renamed because formulas that may use its
     /// column cannot be read.
     #[error("{place} may use this table column but cannot be read: {reason}")]

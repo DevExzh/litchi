@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use jiff::{SignedDuration, civil};
 use litchi_sheet::formula::text::number;
 
-use super::{numfmt::Kind, styles::Styles};
+use super::{notes::Notes, numfmt::Kind, styles::Styles};
 use crate::shared::odf::xml::{is_xml_char, push_attribute};
 use crate::sheet::{
     model::*,
@@ -18,8 +18,11 @@ pub(super) struct Cells<'a> {
     pub iso_dates: &'a std::collections::HashSet<u32>,
     pub styles: &'a Styles,
     pub sheet: usize,
+    /// The stored cells, with one for every note.
+    pub cells: &'a [Cell],
     pub runs: &'a [(usize, u32)],
     pub storage: Option<&'a SheetStorage>,
+    pub notes: Notes<'a>,
 }
 
 pub(super) struct CellRun {
@@ -252,7 +255,7 @@ impl Cells<'_> {
     }
 }
 
-fn push_run_text(out: &mut String, text: &str) {
+pub(super) fn push_run_text(out: &mut String, text: &str) {
     if text.chars().all(is_xml_char) {
         out.push_str(&litchi_odf_common::text::inline(text));
     } else {
