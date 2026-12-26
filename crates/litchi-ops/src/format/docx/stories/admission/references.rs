@@ -1,5 +1,6 @@
 //! A reference and its definition share one typed name within their
 //! owner. The order of the keys and the order of uses do not matter.
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::collections::HashMap;
 
 use quick_xml::events::Event;
@@ -103,7 +104,7 @@ impl<'a> Graph<'a> {
             let mut id = None;
             let mut separator = false;
             let mut anchor = false;
-            for attr in tag.attributes() {
+            for attr in tag.checked_attributes() {
                 let a = attr.map_err(|_| bad())?;
                 let (ns, attr) = reader.resolver().resolve_attribute(a.key);
                 if matches!(ns,ResolveResult::Bound(n) if n.as_ref()==REL || n.as_ref()==OFFICE && attr.as_ref()==b"relid")

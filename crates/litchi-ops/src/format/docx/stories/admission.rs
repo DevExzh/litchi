@@ -118,8 +118,8 @@ pub(super) fn check<'a>(
                         return Err(bad());
                     }
                 } else if ext != "svg"
-                    && !litchi_docx::ImageFormat::detect_from_bytes(&data)
-                        .is_some_and(|format| format.mime_type() == ct)
+                    && litchi_docx::ImageFormat::detect_from_bytes(&data)
+                        .is_none_or(|format| format.mime_type() != ct)
                 {
                     return Err(bad());
                 }

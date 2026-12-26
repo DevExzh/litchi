@@ -1,4 +1,5 @@
 //! Collect only the parts referenced by the selected Word blocks.
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{
@@ -372,7 +373,7 @@ impl Stories {
             match reader.read_event().map_err(|_| invalid())? {
                 Event::Start(tag) | Event::Empty(tag) => {
                     let is_number = tag.local_name().as_ref() == b"numId";
-                    for a in tag.attributes() {
+                    for a in tag.checked_attributes() {
                         let a = a.map_err(|_| invalid())?;
                         let (ns, local) = reader.resolver().resolve_attribute(a.key);
                         let relationship = matches!(ns, ResolveResult::Bound(uri) if matches!(uri.as_ref(), b"http://schemas.openxmlformats.org/officeDocument/2006/relationships" | b"http://purl.oclc.org/ooxml/officeDocument/relationships"));

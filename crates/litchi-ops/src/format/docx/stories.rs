@@ -2,6 +2,7 @@
 //! them together, after the ordinary paragraph, table and list commands.
 //! Only the template's final section may be replaced. Every other block,
 //! part and relationship is an insertion.
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -263,7 +264,7 @@ fn renumber(xml: &str, lists: &std::collections::HashMap<i64, i64>) -> Result<Op
                 if tag.local_name().as_ref() == b"numId"
                     && word(reader.resolver().resolve_element(tag.name()).0) =>
             {
-                for attr in tag.attributes() {
+                for attr in tag.checked_attributes() {
                     let a = attr.map_err(|_| invalid())?;
                     let (ns, local) = reader.resolver().resolve_attribute(a.key);
                     if local.as_ref() != b"val" || !word(ns) {

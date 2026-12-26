@@ -1,5 +1,6 @@
 //! Standalone fragments for replaying many independent blocks.
 use super::{IndexedBlock, Result, self_contained};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 
 impl IndexedBlock {
@@ -12,17 +13,17 @@ impl IndexedBlock {
     pub fn compact_xml(&self) -> Result<Vec<u8>> {
         let xml = self.xml_bytes();
         let mut reader = quick_xml::Reader::from_reader(xml);
-        let mut used: Vec<Vec<u8>> = Vec::new();
+        let mut used = std::collections::HashSet::new();
         let mut remember = |prefix: &[u8]| {
-            if !used.iter().any(|s| s == prefix) {
-                used.push(prefix.to_vec());
+            if !used.contains(prefix) {
+                used.insert(prefix.to_vec());
             }
         };
         loop {
             match reader.read_event()? {
                 Event::Start(t) | Event::Empty(t) => {
                     remember(t.name().prefix().map_or(&[], |p| p.into_inner()));
-                    for a in t.attributes() {
+                    for a in t.checked_attributes() {
                         let a = a.map_err(quick_xml::Error::from)?;
                         if let Some(prefix) = a.key.prefix() {
                             remember(prefix.as_ref());
@@ -47,8 +48,6 @@ impl IndexedBlock {
                 _ => {},
             }
         }
-        self_contained(xml, &self.entry.namespaces, &|prefix| {
-            used.iter().any(|s| s == prefix)
-        })
+        self_contained(xml, &self.entry.namespaces, &|prefix| used.contains(prefix))
     }
 }
