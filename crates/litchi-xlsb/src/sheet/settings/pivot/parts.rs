@@ -81,22 +81,30 @@ pub(super) fn cache(stage: &mut Staged, source: &Source) -> Result<(u32, PackURI
     link(stage, &uri, &records, rt::PIVOT_CACHE_RECORDS)?;
     let rid = link(stage, &owner, &uri, rt::PIVOT_CACHE_DEFINITION)?;
     let old = stage.blob(&owner)?;
-    // BrtBeginPivotCacheIDs follows calculation settings and precedes
-    // recovery and future records. Append inside an existing collection.
+    // [MS-XLSB] 2.1.7.61 places the cache list after BrtOleSize and all
+    // BrtUserBookView records. Append inside an existing collection.
     let mut at = None;
     let mut present = false;
     let mut records = Records::new(old, limits);
-    while let Some(record) = records.next() {
+    let mut depth = 0usize;
+    while let Some(record) = records.step() {
         let r = record?;
         match r.kind() {
+            kind::AC_BEGIN | kind::FRT_BEGIN => depth += 1,
+            kind::AC_END | kind::FRT_END => depth = depth.saturating_sub(1),
+            _ if depth != 0 => {},
             kind::END_PIVOT_CACHE_IDS => {
                 at = Some(r.offset());
                 present = true;
                 break;
             },
-            kind::END_BUNDLE_SHS | kind::END_EXTERNALS | kind::NAME | kind::CALC_PROP => {
-                at = Some(records.offset())
-            },
+            kind::END_BUNDLE_SHS
+            | kind::END_FN_GROUP
+            | kind::END_EXTERNALS
+            | kind::NAME
+            | kind::CALC_PROP
+            | kind::OLE_SIZE
+            | kind::USER_BOOK_VIEW => at = Some(records.offset()),
             _ => {},
         }
     }
@@ -114,4 +122,61 @@ pub(super) fn cache(stage: &mut Staged, source: &Source) -> Result<(u32, PackURI
     }
     stage.replace_blob(&owner, splice(old, at..at, &out.finish()))?;
     Ok((id, uri))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raw::{Kind, Limits};
+    use litchi_sheet::pivot::{Input, cache::Item};
+
+    #[test]
+    fn cache_list_follows_function_groups_ole_size_and_all_custom_views() {
+        let mut input = Input::new(
+            0,
+            litchi_sheet::Rect::from_a1("A1:A2").unwrap(),
+            Some("Sheet1".into()),
+            None,
+            false,
+            litchi_ooxml_common::excel_key,
+        )
+        .unwrap();
+        input.item(Item::String("N".into())).unwrap();
+        input.item(Item::Number(1.0)).unwrap();
+        let source = input.finish().unwrap();
+        let view = Kind::new(397).unwrap();
+        for tail in [
+            vec![kind::END_FN_GROUP],
+            vec![kind::CALC_PROP, kind::OLE_SIZE],
+            vec![kind::CALC_PROP, view, view],
+        ] {
+            let mut stage = Staged::of_package(&crate::Package::new().unwrap()).unwrap();
+            let owner = stage.opc().main_document_part().unwrap().partname().clone();
+            let mut data = Encoder::new(Vec::new(), Limits::DEFAULT);
+            data.write_record(kind::END_BUNDLE_SHS, &[]).unwrap();
+            for &k in &tail {
+                data.write_record(k, &[]).unwrap();
+            }
+            let prefix = data.finish();
+            let mut data = Encoder::new(prefix.clone(), Limits::DEFAULT);
+            data.write_record(kind::END_BOOK, &[]).unwrap();
+            stage.replace_blob(&owner, data.finish()).unwrap();
+            cache(&mut stage, &source).unwrap();
+            let bytes = stage.blob(&owner).unwrap();
+            assert!(bytes.starts_with(&prefix), "{tail:?}");
+            let kinds = Records::new(&bytes[prefix.len()..], Limits::DEFAULT)
+                .map(|r| r.unwrap().kind())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                kinds,
+                [
+                    kind::BEGIN_PIVOT_CACHE_IDS,
+                    kind::BEGIN_PIVOT_CACHE_ID,
+                    kind::END_PIVOT_CACHE_ID,
+                    kind::END_PIVOT_CACHE_IDS,
+                    kind::END_BOOK
+                ]
+            );
+        }
+    }
 }
