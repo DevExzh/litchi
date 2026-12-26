@@ -2,8 +2,8 @@
 //! without a parent. Compare the original operands before editing any root.
 
 use super::{
-    CharacterValue, INVALID, ParagraphValue, Result, StyleDefinition, StyleEdits, StyleKind,
-    StyleSheet, StyleUpdate,
+    CharacterValue, INVALID, Result, StyleDefinition, StyleEdits, StyleKind, StyleSheet,
+    StyleUpdate,
 };
 use crate::sprm::Grpprl;
 use crate::sprm_operations as op;
@@ -16,49 +16,101 @@ fn roots(sheet: &StyleSheet) -> impl Iterator<Item = &StyleDefinition> {
         .filter(|s| s.kind == StyleKind::Paragraph && s.base_style.is_none())
 }
 
-impl StyleSheet {
-    /// The paragraph style carrying the document defaults in a Word export.
-    /// Word puts the font slots in STSHI. When Normal has its own face, a
-    /// parentless paragraph style still using STSHI supplies the defaults.
-    #[must_use]
-    pub fn default_paragraph_style(&self) -> u16 {
-        let has_face = |s: &StyleDefinition| {
-            s.character_properties()
-                .and_then(|g| Grpprl::parse(g).ok())
-                .is_some_and(|g| {
-                    g.iter().any(|r| {
-                        matches!(
-                            r.opcode,
-                            op::SPRM_C_RG_FTC0
-                                | op::SPRM_C_RG_FTC1
-                                | op::SPRM_C_RG_FTC2
-                                | op::SPRM_C_FTC_BI
-                        )
-                    })
-                })
-        };
-        if self.get(0).is_some_and(has_face) {
-            return roots(self).find(|s| !has_face(s)).map_or(0, |s| s.index);
+// Only these settings are projected from paragraph roots. The first
+// opcode is the one used by the setter. Compare its compatibility operands
+// as well, including presence: an absent value and an explicit one need
+// not follow the same future changes.
+static PROPERTIES: &[(&str, &[u16])] = &[
+    ("docDefaults.fontSize", &[op::SPRM_C_HPS]),
+    ("docDefaults.color", &[op::SPRM_C_ICO, op::SPRM_C_CV]),
+    ("docDefaults.bold", &[op::SPRM_C_F_BOLD]),
+    ("docDefaults.italic", &[op::SPRM_C_F_ITALIC]),
+    ("docDefaults.rtl", &[op::SPRM_P_F_BI_DI]),
+    (
+        "docDefaults.alignment",
+        &[op::SPRM_P_JC_LOGICAL, op::SPRM_P_JC],
+    ),
+    (
+        "docDefaults.spaceBefore",
+        &[
+            op::SPRM_P_DYA_BEFORE,
+            op::SPRM_P_DYL_BEFORE,
+            op::SPRM_P_F_DYA_BEFORE_AUTO,
+        ],
+    ),
+    (
+        "docDefaults.spaceAfter",
+        &[
+            op::SPRM_P_DYA_AFTER,
+            op::SPRM_P_DYL_AFTER,
+            op::SPRM_P_F_DYA_AFTER_AUTO,
+        ],
+    ),
+    ("docDefaults.lineSpacing", &[op::SPRM_P_DYA_LINE]),
+    ("autoSpaceDE", &[op::SPRM_P_F_AUTO_SPACE_DE]),
+    ("autoSpaceDN", &[op::SPRM_P_F_AUTO_SPACE_DN]),
+    ("kinsoku", &[op::SPRM_P_F_KINSOKU]),
+    ("overflowPunct", &[op::SPRM_P_F_OVERFLOW_PUNCT]),
+];
+
+// Decode each group once. Keep the last operand of every encoding.
+type Operands<'a> = [[Option<&'a [u8]>; 3]; PROPERTIES.len()];
+fn operands(style: &StyleDefinition) -> Option<Operands<'_>> {
+    let mut values = [[None; 3]; PROPERTIES.len()];
+    // Older records can end after the paragraph group. An absent
+    // group contributes no settings to the other property family.
+    for group in [style.character_properties(), style.paragraph_sprms()]
+        .into_iter()
+        .flatten()
+    {
+        for s in Grpprl::parse(group).ok()?.iter() {
+            for (value, (_, ops)) in values.iter_mut().zip(PROPERTIES) {
+                if let Some(i) = ops.iter().position(|&op| op == s.opcode) {
+                    value[i] = Some(s.operand_bytes());
+                    break;
+                }
+            }
         }
-        0
     }
+    Some(values)
 }
 
-fn matches(a: Option<&[u8]>, b: Option<&[u8]>, ops: &[u16]) -> bool {
-    let (Ok(a), Ok(b)) = (
-        Grpprl::parse(a.unwrap_or_default()),
-        Grpprl::parse(b.unwrap_or_default()),
-    ) else {
-        return false;
-    };
-    let relevant = |r: &crate::sprm::SprmRef<'_>| ops.contains(&r.opcode);
-    a.iter()
-        .filter(relevant)
-        .map(|x| (x.opcode, x.operand_bytes()))
-        .eq(b
+impl StyleSheet {
+    /// Properties for which the paragraph roots disagree. Binary Word
+    /// carries no separate default for these values, so a reader cannot
+    /// distinguish a default from a style's own override.
+    #[must_use]
+    pub fn conflicting_defaults(&self) -> Vec<&'static str> {
+        let mut others = roots(self)
+            .filter(|s| s.index != self.default_paragraph_style())
+            .peekable();
+        if others.peek().is_none() {
+            return Vec::new();
+        }
+        let normal = self.get(self.default_paragraph_style()).and_then(operands);
+        let mut conflict = [false; PROPERTIES.len()];
+        for other in others {
+            let (Some(base), Some(values)) = (&normal, operands(other)) else {
+                conflict.fill(true);
+                break;
+            };
+            for (i, value) in values.iter().enumerate() {
+                conflict[i] |= base[i] != *value;
+            }
+        }
+        PROPERTIES
             .iter()
-            .filter(relevant)
-            .map(|x| (x.opcode, x.operand_bytes())))
+            .zip(conflict)
+            .filter_map(|(&(name, _), diff)| diff.then_some(name))
+            .collect()
+    }
+
+    /// Normal is the fixed default paragraph style. Other parentless
+    /// styles never replace it, even if they inherit a stylesheet font.
+    #[must_use]
+    pub const fn default_paragraph_style(&self) -> u16 {
+        0
+    }
 }
 
 impl StyleEdits<'_> {
@@ -72,6 +124,25 @@ impl StyleEdits<'_> {
             .filter(|s| s.index != source)
             .map(|s| s.index)
             .collect::<Vec<_>>();
+        if !other.is_empty() {
+            let conflicts = self.sheet.conflicting_defaults();
+            for &(name, ops) in PROPERTIES {
+                if conflicts.contains(&name)
+                    && (change
+                        .character
+                        .iter()
+                        .any(|v| v.property().opcodes().first() == ops.first())
+                        || change
+                            .paragraph
+                            .iter()
+                            .any(|v| v.opcodes().first() == ops.first())
+                        || (line.is_some() && ops[0] == op::SPRM_P_DYA_LINE))
+                {
+                    self.property = Some(name);
+                    return Err(INVALID);
+                }
+            }
+        }
         let emphasis = change
             .character
             .iter()
@@ -81,72 +152,28 @@ impl StyleEdits<'_> {
         }
         // A failed item must not publish an earlier root in a settings batch.
         let before = self.sheet.clone();
-        let result = self
-            .update_roots(&before, source, change, line, &other)
-            .and_then(|changed| {
-                if changed && emphasis {
-                    let effects = deltas(&before, &mut self.sheet)?;
-                    if let Err(mask) = self.edit.editor.preserve_emphasis(&effects, &before) {
-                        self.property = Some(if mask & 1 != 0 {
-                            "docDefaults.bold"
-                        } else {
-                            "docDefaults.italic"
-                        });
-                        return Err(INVALID);
-                    }
+        let result = (|| {
+            let mut changed = self.stage_style(source, change, line, true)?;
+            for index in other {
+                changed |= self.stage_style(index, change, line, true)?;
+            }
+            if changed && emphasis {
+                let effects = deltas(&before, &mut self.sheet)?;
+                if let Err(mask) = self.edit.editor.preserve_emphasis(&effects, &before) {
+                    self.property = Some(if mask & 1 != 0 {
+                        "docDefaults.bold"
+                    } else {
+                        "docDefaults.italic"
+                    });
+                    return Err(INVALID);
                 }
-                Ok(changed)
-            });
+            }
+            Ok(changed)
+        })();
         if result.is_err() {
             self.sheet = before;
         }
         result
-    }
-
-    fn update_roots(
-        &mut self,
-        before: &StyleSheet,
-        source: u16,
-        change: &StyleUpdate<'_>,
-        line: Option<i16>,
-        other: &[u16],
-    ) -> Result<bool> {
-        let base = before.get(source).ok_or(INVALID)?;
-        let mut changed = false;
-        for &index in other {
-            let current = before.get(index).ok_or(INVALID)?;
-            let same_pap = |ops| matches(base.paragraph_sprms(), current.paragraph_sprms(), ops);
-            let character = change
-                .character
-                .iter()
-                .copied()
-                .filter(|v: &CharacterValue<'_>| {
-                    matches(
-                        base.character_properties(),
-                        current.character_properties(),
-                        v.property().opcodes(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let paragraph = change
-                .paragraph
-                .iter()
-                .copied()
-                .filter(|v: &ParagraphValue| same_pap(v.opcodes()))
-                .collect::<Vec<_>>();
-            let line = line.filter(|_| same_pap(&[op::SPRM_P_DYA_LINE]));
-            if character.is_empty() && paragraph.is_empty() && line.is_none() {
-                continue;
-            }
-            let update = StyleUpdate {
-                character: &character,
-                paragraph: &paragraph,
-                ..Default::default()
-            };
-            changed |= self.stage_style(index, &update, line, true)?;
-        }
-        changed |= self.stage_style(source, change, line, true)?;
-        Ok(changed)
     }
 }
 

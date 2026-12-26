@@ -569,30 +569,29 @@ fn word_root_styles_distinguish_normal_overrides() {
     let source =
         open_bytes(include_bytes!("../../../../test-data/word/defaults/override.doc").to_vec())
             .unwrap();
-    check(&source, "/", "docDefaults.fontSize", "11pt");
-    let item = set(
-        "/",
-        &[
-            ("docDefaults.fontSize", "16pt"),
-            ("docDefaults.font", "Georgia"),
-            ("docDefaults.spaceAfter", "8pt"),
-            ("docDefaults.color", "#336699"),
-            ("docDefaults.alignment", "center"),
-        ],
-    );
+    for (key, value) in [
+        ("docDefaults.fontSize", "16pt"),
+        ("docDefaults.spaceAfter", "8pt"),
+        ("docDefaults.color", "#336699"),
+        ("docDefaults.alignment", "center"),
+        ("docDefaults.bold", "false"),
+        ("docDefaults.italic", "true"),
+        ("docDefaults.lineSpacing", "1.5x"),
+    ] {
+        assert_eq!(read(&source, "/", key), None);
+        let e = source.apply(set("/", &[(key, value)])).unwrap_err();
+        assert_eq!(
+            (e.code(), e.property_wire()),
+            (Code::UnsupportedProperty, Some(key))
+        );
+    }
+    let item = set("/", &[("docDefaults.font", "Georgia")]);
     let after = source.apply(&item).unwrap();
     let saved = open_bytes(after.file().to_bytes().unwrap()).unwrap();
-    for (key, own, inherited) in [
-        ("size", "14pt", "16pt"),
-        ("spaceAfter", "7pt", "8pt"),
-        ("color", "#990011", "#336699"),
-        ("align", "right", "center"),
-    ] {
-        check(&saved, NORMAL, key, own);
-        check(&saved, "/styles/Independent", key, inherited);
-    }
     check(&saved, NORMAL, "font", "Verdana");
     check(&saved, "/", "docDefaults.font", "Georgia");
+    check(&saved, NORMAL, "size", "14pt");
+    check(&saved, "/styles/Independent", "size", "11pt");
     check(&saved, "/styles/Repeat", "size", "11pt");
     assert!(saved.apply(&item).unwrap().patch().is_noop());
 }
@@ -632,8 +631,12 @@ fn relative_named_and_direct_emphasis_survives_default_changes() {
 fn relative_off_and_duplicate_style_toggles_preserve_their_last_setting() {
     let bytes = include_bytes!("../../../../test-data/word/defaults/inherited.doc");
     let source = open_bytes(bytes.to_vec()).unwrap();
+    let both = [("bold", "true"), ("italic", "true")];
     let prior = source
-        .apply(set(NORMAL, &[("bold", "true"), ("italic", "true")]))
+        .batch(
+            &[set(NORMAL, &both), set("/styles/Independent", &both)],
+            BatchMode::Atomic,
+        )
         .unwrap();
     check(prior.file(), "/body/p[6]/r[1]", "bold", "false");
     let changed = prior
