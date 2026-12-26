@@ -1,4 +1,6 @@
 //! The property vocabulary and read projection of worksheet pivots.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[path = "pivot/request.rs"]
 pub(crate) mod request;
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{
@@ -117,6 +119,27 @@ pub(crate) static ORDERS: &[(&str, Order)] = &[
     ("value-desc", Order::ValueDescending),
 ];
 
+// BIFF8 exposes the read-only report keys followed by the original
+// cache and source properties.
+#[cfg(feature = "xls")]
+pub(crate) static XLS: &[PropSpec] = &{
+    let mut props = [PROPS[0]; 39];
+    let mut i = 0;
+    while i < 32 {
+        let p = &PROPS[i];
+        props[i] = PropSpec::new(p.name, p.ty);
+        i += 1;
+    }
+    props[32] = PropSpec::new("cacheIndex", Int);
+    props[33] = PropSpec::new("cacheRecordCount", Int);
+    props[34] = PropSpec::new("cacheSaved", Bool);
+    props[35] = PropSpec::new("cacheFields", ValueType::List);
+    props[36] = PropSpec::new("sourceSheet", Text);
+    props[37] = PropSpec::new("sourceRange", Text);
+    props[38] = PropSpec::new("sourceName", Text);
+    props
+};
+
 fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
     let mut joined = String::new();
     for i in 0..len {
@@ -153,7 +176,7 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
     let t = &r.table;
     let s = &r.settings;
     // A binding without details must not imply default settings or empty axes.
-    if s.layout.is_none() && !matches!(index, 0 | 14..=16) {
+    if s.layout.is_none() && s.name.is_none() && !matches!(index, 0 | 14..=16) {
         return None;
     }
     let style = &s.style;

@@ -14,7 +14,7 @@ pub(in crate::sheet) fn xls(package: &litchi_xls::Package, rec: &mut Recorder<'_
         let loc = Location::Sheet { sheet };
         if reader
             .xls_worksheet(index)
-            .is_ok_and(|ws| !ws.pivot_tables().is_empty())
+            .is_ok_and(|ws| ws.source_pivot_table_count() != 0)
         {
             rec.dropped(Category::Pivots, loc, Reason::NotYetSupported)?;
         }
