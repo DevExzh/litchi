@@ -1,7 +1,16 @@
 //! Emits one append-only PPT `UserEdit` transaction.
+//!
+//! The appended edit is complete in itself: its persist directory names every
+//! live object, and it links to no earlier edit. `PowerPoint` refuses a file
+//! whose chain of edits names one object offset in two persist directories,
+//! which a complete directory that still links to its predecessor always does.
+//! Starting a new chain also leaves the directories of a file with that fault
+//! behind, and drops an object that the edit removes, which a chain cannot
+//! express. The earlier edits stay in the stream as unreferenced bytes.
 
 use super::super::{EditState, Editor, Result, SourceDirectory, mapping, rewrite};
 use crate::package::Error;
+use crate::writer::persist::MAX_RUN;
 use crate::writer::{PersistPtrBuilder, UserEditAtom};
 use litchi_cfb::{OleFile, OleWriter};
 use std::collections::BTreeMap;
@@ -100,9 +109,7 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
         .next_back()
         .copied()
         .unwrap_or(editor.document_persist_id);
-    let mut edit =
-        UserEditAtom::new_minimal(persist_dir_offset, editor.document_persist_id, max_id, 0);
-    edit.offset_last_edit = editor.current_edit_offset;
+    let edit = UserEditAtom::new_minimal(persist_dir_offset, editor.document_persist_id, max_id, 0);
     append_checked(
         &mut appended,
         &edit.generate_record(),
@@ -332,13 +339,16 @@ fn append_checked(output: &mut Vec<u8>, bytes: &[u8], maximum: usize) -> Result<
 
 fn persist_directory_record_len(mappings: &BTreeMap<u32, u32>) -> Result<usize> {
     let mut runs = 0usize;
+    let mut run = 0usize;
     let mut prior: Option<u32> = None;
     for id in mappings.keys().copied() {
-        if prior.is_none_or(|value| value.checked_add(1) != Some(id)) {
+        if run == MAX_RUN || prior.is_none_or(|value| value.checked_add(1) != Some(id)) {
             runs = runs.checked_add(1).ok_or_else(|| {
                 Error::ResourceLimit("PowerPoint persist directory size overflows".into())
             })?;
+            run = 0;
         }
+        run += 1;
         prior = Some(id);
     }
     mappings
@@ -554,9 +564,8 @@ mod candidate_finish_tests {
             .next_back()
             .copied()
             .unwrap_or(editor.document_persist_id);
-        let mut edit =
+        let edit =
             UserEditAtom::new_minimal(persist_dir_offset, editor.document_persist_id, max_id, 0);
-        edit.offset_last_edit = editor.current_edit_offset;
         append_checked(
             &mut appended,
             &edit.generate_record(),
