@@ -362,3 +362,29 @@ fn batch_uses_the_staged_threshold_and_restores_the_original_package() {
         );
     }
 }
+
+#[test]
+fn blank_sheet_and_empty_catalog_own_their_first_rule() {
+    for (file, sheet) in [
+        (
+            litchi_ops::create(litchi_core::FileFormat::Ods).must(),
+            "/Sheet1",
+        ),
+        (
+            input("", "", "", "<calcext:conditional-formats/>", ""),
+            "/S",
+        ),
+    ] {
+        let added = file
+            .add(sheet, comparison("A1:A5", "greaterThan", "1", "#FF0000"))
+            .must()
+            .file;
+        let reopened = reopen(&added, true);
+        assert_eq!(reopened.query("cf").must().count(), 1);
+        assert_eq!(
+            prop(&reopened, &format!("{sheet}/cf[1]"), "ref").as_deref(),
+            Some("A1:A5")
+        );
+        assert!(xml(&reopened).contains("<style:map "));
+    }
+}

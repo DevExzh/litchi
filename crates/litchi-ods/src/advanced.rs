@@ -6520,6 +6520,11 @@ fn set_sheet_container(
     if existing.len() > 1 {
         return invalid("ODS sheet extension container is duplicated");
     }
+    if !markup.is_empty() && is_self_closing_span(&xml, &spans[table])? {
+        let s = &spans[table];
+        let bytes = expanded_self_closing_owner(xml.as_bytes(), s, markup.as_bytes(), max_output)?;
+        return splice_content(source, s.start..s.end, bytes, max_output);
+    }
     let range = existing.first().copied().map_or_else(
         || {
             let insertion = sheet_features::after_rows(&spans, table);

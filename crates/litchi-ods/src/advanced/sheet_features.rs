@@ -1262,13 +1262,9 @@ fn put_format_style(
     }
     let office_styles =
         office_styles.ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
-    let at = spans[office_styles].close_start;
-    let bytes = splice_part(
-        source,
-        "styles.xml",
-        vec![(at..at, markup.into_bytes())],
-        max_output,
-    )?;
+    let owner = &spans[office_styles];
+    let edit = insert_child(styles, owner, owner.close_start, markup, max_output)?;
+    let bytes = splice_part(source, "styles.xml", vec![edit], max_output)?;
     Ok((bytes, name))
 }
 
@@ -1364,26 +1360,45 @@ pub(crate) fn add_format(
     let (xml, spans) = content(&source)?;
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
     let markup = cf::styled_markup(format, &style_name)?;
-    let edit = match container {
-        Some(container) => {
-            let at = spans[container].close_start;
-            (at..at, bind(markup, &xml, "calcext", CALCEXT).into_bytes())
-        },
-        None => {
-            let at = after_rows(&spans, table);
-            let markup = bind(
-                format!("<calcext:conditional-formats>{markup}</calcext:conditional-formats>"),
-                &xml,
-                "calcext",
-                CALCEXT,
-            );
-            (at..at, markup.into_bytes())
-        },
-    };
+    let edit = insert_formats(&xml, &spans, table, container, markup, max_output)?;
     Ok((
         splice_part(&source, "content.xml", vec![edit], max_output)?,
         formats.len(),
     ))
+}
+
+fn insert_child(xml: &str, owner: &Span, at: usize, markup: String, max: usize) -> Result<Splice> {
+    if is_self_closing_span(xml, owner)? {
+        let bytes =
+            super::expanded_self_closing_owner(xml.as_bytes(), owner, markup.as_bytes(), max)?;
+        return Ok((owner.start..owner.end, bytes));
+    }
+    Ok((at..at, markup.into_bytes()))
+}
+
+fn insert_formats(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    container: Option<usize>,
+    markup: String,
+    max: usize,
+) -> Result<Splice> {
+    let (owner, at, markup) = match container {
+        Some(i) => (i, spans[i].close_start, markup),
+        None => (
+            table,
+            after_rows(spans, table),
+            format!("<calcext:conditional-formats>{markup}</calcext:conditional-formats>"),
+        ),
+    };
+    insert_child(
+        xml,
+        &spans[owner],
+        at,
+        bind(markup, xml, "calcext", CALCEXT),
+        max,
+    )
 }
 
 /// Where a sheet extension element goes: after the last column, row or
