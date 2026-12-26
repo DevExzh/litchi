@@ -172,3 +172,24 @@ fn legacy_opposite_breaks_keep_writers_last_boundary() {
         }
     }
 }
+
+#[test]
+fn implicit_breaks_and_restarts_are_visible() {
+    for extra in ["", r#"fo:break-before="page""#] {
+        let file = document(
+            &format!(
+                r#"<style:style style:name="First" style:family="paragraph" style:master-page-name="First_20_Page"><style:paragraph-properties style:page-number="5" {extra}/></style:style>"#
+            ),
+            r#"<text:p>one</text:p><text:p text:style-name="First">two</text:p>"#,
+        );
+        check(&file, "/body/p[2]/break[1]", &[("breakType", "page")]);
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("page number"))
+        );
+        let rebuilt = apply(&create(FileFormat::Odt).unwrap(), dump.items());
+        check(&rebuilt, "/body/p[2]/break[1]", &[("breakType", "page")]);
+    }
+}

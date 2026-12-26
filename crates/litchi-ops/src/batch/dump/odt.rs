@@ -85,6 +85,13 @@ pub(super) fn omitted(
             dropped.push("listStyle");
         }
     }
+    if *warned & 8 == 0
+        && let Some(style) = p.style_name().and_then(|name| p.formatting_style(&name))
+        && style.resolved_properties().0.has_page_transition()
+    {
+        *warned |= 8;
+        dropped.push("page-number");
+    }
     if *warned & 6 != 6
         && let Some(name) = p.style_name()
         && let Some(style) = p.formatting_style(&name)
