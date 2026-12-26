@@ -279,6 +279,7 @@ pub(super) struct Changes<'a> {
     layout: Layout,
     view: sf::ViewChange,
     bands: [Option<sf::layout::Bands>; 2],
+    titles: [Option<std::ops::Range<u32>>; 2],
     filter: Option<Option<sf::Rect>>,
     level: Option<u32>,
     collapsed: Option<bool>,
@@ -548,6 +549,14 @@ impl<'a> Changes<'a> {
                     unsupported(self.band_key(i).unwrap_or("outline"), &e.to_string())
                 })?;
             }
+        }
+        if let Some(key) = self.names[11].or(self.names[12]) {
+            edit.set_sheet_print_title_name(
+                sheet,
+                self.titles[0].as_ref(),
+                self.titles[1].as_ref(),
+            )
+            .map_err(|e| unsupported(key, &e.to_string()))?;
         }
         if let Some(filter) = self.filter {
             edit.set_sheet_auto_filter(sheet, filter)

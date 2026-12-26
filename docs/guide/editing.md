@@ -121,6 +121,10 @@ ranges, tables or another report. Choose `layout` from `compact`,
 `outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
 A dump retains the displayed cells and warns that it omitted the pivot.
 
+If an XLSX or XLSB pivot would take a command over its 32 MiB label budget,
+only the name, cache ID and location are shown, so filters on other
+properties do not match it.
+
 ## Changing or removing an XLSX pivot table
 
 Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or

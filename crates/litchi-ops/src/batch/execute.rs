@@ -4,6 +4,8 @@ mod ods;
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "docx")]
+mod docx;
 #[cfg(feature = "ppt")]
 mod ppt;
 #[cfg(feature = "doc")]
@@ -405,6 +407,8 @@ impl File {
             let mut items = source.peekable();
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
+            #[cfg(feature = "docx")]
+            let mut lists = None;
             loop {
                 #[cfg(feature = "xlsb")]
                 let next = if matches!(self, File::Xlsb(_)) {
@@ -415,6 +419,8 @@ impl File {
                 #[cfg(not(feature = "xlsb"))]
                 let next = items.next();
                 let Some((index, item)) = next else { break };
+                #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
+                let mut item = item;
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
                     // attributing a later wire-item limit failure.
@@ -437,8 +443,6 @@ impl File {
                 {
                     continue;
                 }
-                #[cfg(any(feature = "xlsx", feature = "xls"))]
-                let mut item = item;
                 #[cfg(feature = "xls")]
                 if verb == Verb::Add
                     && matches!(self, File::Xls(_))
@@ -483,6 +487,22 @@ impl File {
                     }
                     doc::apply(edit, &group, options, results)?;
                     continue;
+                }
+                #[cfg(feature = "docx")]
+                if index == 0 && verb == Verb::Meta && matches!(self, File::Docx(_)) {
+                    lists = Some(docx::Lists::default());
+                } else if let Some(lists) = &mut lists {
+                    if docx::candidate(&item) {
+                        let mut group = vec![item];
+                        while let Some((_, next)) = items.next_if(|(n, next)| {
+                            *n < limits.max_operations() && docx::candidate(next)
+                        }) {
+                            group.push(next);
+                        }
+                        lists.apply(edit, &group, options, results)?;
+                        continue;
+                    }
+                    lists.rename(&mut item);
                 }
                 #[cfg(feature = "rtf")]
                 if coalesce
