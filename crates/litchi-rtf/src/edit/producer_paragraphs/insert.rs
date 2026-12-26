@@ -188,6 +188,11 @@ impl edit::Edit {
         let mut order: Vec<_> = (0..count).map(Slot::Source).collect();
         order.insert(index, Slot::New(text));
         order.extend(rest.iter().map(|(text, _)| Slot::New(text)));
+        let snapshot = if index < count {
+            super::labels::after_structure(&source, snapshot, &order)?
+        } else {
+            snapshot
+        };
         verify(&source, &snapshot, &order, None)?;
         let inserted = snapshot
             .body()

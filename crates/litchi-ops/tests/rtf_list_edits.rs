@@ -390,3 +390,42 @@ fn an_explicit_id_never_resolves_someone_elses_reference() {
         }
     }
 }
+
+#[test]
+fn structural_edits_invalidate_only_affected_list_counters() {
+    for marker in ["listtext", "pntext"] {
+        let mut source = three_items();
+        for (i, text) in ["A", "B", "C"].iter().enumerate() {
+            source = source.replace(
+                &format!("{{{text}}}"),
+                &format!(r"{{\{marker} {}.\tab}}{{{text}}}", i + 1),
+            );
+        }
+        let source = open_bytes(source.into_bytes()).unwrap();
+        for command in [
+            r#"{"command":"move","path":"/body/p[1]","index":2}"#,
+            r#"{"command":"remove","path":"/body/p[1]"}"#,
+            r#"{"command":"add","parent":"/body","type":"p","index":1,"props":{"text":"Inserted","numId":1}}"#,
+            r#"{"command":"swap","path":"/body/p[1]","path2":"/body/p[3]"}"#,
+        ] {
+            let result = edit(&source, &format!("[{command}]"));
+            let output = String::from_utf8(result.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                output.matches(marker).count(),
+                usize::from(command.contains("Inserted")),
+                "{output}"
+            );
+        }
+        let original = edit(
+            &source,
+            r#"[{"command":"set","path":"/body/p[1]","props":{"text":"Edited"}}]"#,
+        );
+        assert_eq!(
+            String::from_utf8(original.to_bytes().unwrap())
+                .unwrap()
+                .matches(marker)
+                .count(),
+            3
+        );
+    }
+}
