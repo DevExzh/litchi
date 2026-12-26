@@ -292,6 +292,11 @@ pub(super) fn child_element_text<'a>(node: Node<'a>, ns: Ns, local: &str) -> Opt
                     capture.push_str(std::str::from_utf8(text.as_ref()).ok()?);
                 }
             },
+            Event::CData(data) => {
+                if let Some(capture) = capture.as_mut() {
+                    capture.push_str(std::str::from_utf8(data.as_ref()).ok()?);
+                }
+            },
             Event::GeneralRef(reference) => {
                 if let Some(capture) = capture.as_mut() {
                     let entity = format!("&{};", std::str::from_utf8(reference.as_ref()).ok()?);

@@ -99,10 +99,12 @@ fn read(props: &Props<'_>, held: Option<LeafNode<'_>>) -> Result<(NewComment, Op
                         1 => &mut new.fields.author,
                         2 => &mut new.fields.date,
                         3 => &mut new.fields.initials,
-
                         _ => return Err(wrong(key)),
                     };
-                    if index > 1 && text.is_empty()
+                    if index > 1
+                        && text.is_empty()
+                        && !(index == 3
+                            && held.is_some_and(|node| node.initials().as_deref() == Some("")))
                         || index == 2 && litchi_odf_common::value::parse_date_time(&text).is_err()
                     {
                         return Err(wrong(key));

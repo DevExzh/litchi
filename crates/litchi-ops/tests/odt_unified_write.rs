@@ -7,6 +7,8 @@
 mod breaks;
 #[path = "odt_unified_write/character_assignments.rs"]
 mod character_assignments;
+#[path = "odt_unified_write/comment_fields.rs"]
+mod comment_fields;
 #[path = "odt_unified_write/drawing.rs"]
 mod drawing;
 #[path = "odt_unified_write/layout_warnings.rs"]
