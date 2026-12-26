@@ -754,6 +754,7 @@ fn dump_keeps_mixed_runs_paragraphs_and_soft_breaks() {
     let source = open(&fixture(),false)
         .set(cell, props!{Key::wire("padding.left")=>"2pt",Key::wire("padding.bottom")=>"3pt"}).unwrap()
         .set(&first, props!{Key::wire("text")=>" one ;, ",Key::wire("bold")=>true,Key::wire("align")=>"center"}).unwrap()
+        .set(&first,props!{Key::wire("indent")=>"5pt"}).unwrap()
         .add(&first,NewNode::wire("run").prop(Key::wire("text"),"two").prop(Key::wire("italic"),true)).unwrap().file
         .add(cell,NewNode::wire("paragraph").prop(Key::wire("text"),"three\nfour").prop(Key::wire("align"),"right")).unwrap().file;
     let dump = source.dump().unwrap();
@@ -767,6 +768,7 @@ fn dump_keeps_mixed_runs_paragraphs_and_soft_breaks() {
         (cell.to_owned(), "padding.bottom"),
         (format!("{first}/run[1]"), "bold"),
         (format!("{first}/run[2]"), "italic"),
+        (first.clone(), "indent"),
         (first, "align"),
         (second, "align"),
     ] {

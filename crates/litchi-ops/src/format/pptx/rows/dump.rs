@@ -186,7 +186,7 @@ fn character(run: &Run, props: &mut Props<'static>) {
 }
 
 impl Cell {
-    pub(crate) fn paragraph(&self, para: &Paragraph, loss: &mut bool) -> Props<'static> {
+    pub(crate) fn paragraph(&self, para: &Paragraph, loss: &mut bool) -> (Props<'static>, String) {
         let mut props = Props::new();
         for &(key, name) in PARAGRAPH {
             if let Some(v) = text::paragraph_value(para, key) {
@@ -215,8 +215,7 @@ impl Cell {
                 text.push_str(&first.text);
             }
         }
-        props.push(Key::wire("text"), text);
-        props
+        (props, text)
     }
 
     pub(crate) fn run(&self, run: &Run, loss: &mut bool) -> Props<'static> {

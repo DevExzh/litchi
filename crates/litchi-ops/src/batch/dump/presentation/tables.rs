@@ -81,11 +81,18 @@ pub(super) fn write(
                     return Ok(false);
                 }
                 let path = format!("{tc}/paragraph[{}]", i + 1);
-                let props = cell.paragraph(para, loss);
+                let (props, text) = cell.paragraph(para, loss);
                 if i == 0 {
+                    // Replacing the seeded paragraph's text is a separate
+                    // operation from setting its indent or bullet list.
+                    out.set(&path, Props::new().with(Key::wire("text"), text));
                     out.set(&path, props)
                 } else {
-                    out.add(&tc, ElementKind::Paragraph, props)
+                    out.add(
+                        &tc,
+                        ElementKind::Paragraph,
+                        props.with(Key::wire("text"), text),
+                    )
                 }
                 let mut n = 0;
                 let mut lines = para
