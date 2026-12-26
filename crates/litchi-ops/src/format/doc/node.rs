@@ -681,6 +681,7 @@ pub(crate) enum NodeProps<'a> {
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
         omit: Option<u8>,
+        mark: Option<&'a litchi_doc::parts::chp::CharacterProperties>,
         flags: Option<litchi_doc::parts::pap::ParagraphFlags>,
         doc: &'a Doc,
     },
@@ -753,10 +754,17 @@ impl<'a> NodeProps<'a> {
                 doc,
                 ref mut flags,
                 omit,
+                mark,
             } => {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
+                    2..=6 | 23
+                        if omit.is_some_and(|v| v & paragraph::DUMP != 0)
+                            && paragraph::alternate(properties, index) =>
+                    {
+                        None
+                    },
                     1 => Some(Value::Token(spec::alignment_name(
                         properties.alignment_in_text_direction(),
                     ))),
@@ -780,6 +788,8 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
+                    97 if omit.is_some_and(|mask| mask & paragraph::DUMP != 0) => None,
+                    75.. => paragraph::mark(doc, mark?, index - 75),
                     66 => doc
                         .parsed()
                         .paragraph_list_binding(paragraph)
@@ -789,7 +799,7 @@ impl<'a> NodeProps<'a> {
                     },
                     23..=33 => super::parts::paragraph_layout(properties, index),
                     53..=58 => super::parts::paragraph_layout(properties, index - 28),
-                    59..=65 => super::edit::decoration::read(properties, index),
+                    59..=65 | 67..=74 => super::edit::decoration::read(properties, index),
                     34 => properties
                         .indent_first_line
                         .filter(|&n| n < 0)

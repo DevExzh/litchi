@@ -1,0 +1,236 @@
+use crate::{Code, File, NewNode, layout, prop, reopen};
+use litchi_ops::{Key, Props, create};
+
+const PATH: &str = "/body/p[1]";
+const VALUES: [(&str, &str); 8] = [
+    ("lineSpacing", "16pt"),
+    ("lineRule", "atLeast"),
+    ("spaceBeforeLines", "50"),
+    ("spaceAfterLines", "75"),
+    ("leftChars", "200"),
+    ("rightChars", "100"),
+    ("hangingChars", "50"),
+    ("textAlignment", "center"),
+];
+
+fn check(doc: &File) {
+    for (key, value) in VALUES {
+        assert_eq!(prop(doc, PATH, key).as_deref(), Some(value), "{key}");
+    }
+}
+
+#[test]
+fn paragraph_units_are_local_and_replayable() {
+    let doc = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .set(PATH, Props::from_wire([("text", "before")]))
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "after"),
+        )
+        .unwrap()
+        .file;
+    let mut values = VALUES;
+    for _ in 0..2 {
+        values.reverse();
+        let changed = doc
+            .edit(|tx| tx.set(PATH, Props::from_wire(values)))
+            .unwrap();
+        let saved = reopen(changed.file());
+        check(&saved);
+        check(&layout::replay(&saved));
+        assert_eq!(prop(&saved, "/body/p[2]", "leftChars"), None);
+        assert_eq!(
+            saved
+                .set(PATH, Props::from_wire(values))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved.to_bytes().unwrap()
+        );
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            doc.to_bytes().unwrap()
+        );
+        let again = saved
+            .edit(|tx| {
+                tx.set(
+                    PATH,
+                    Props::from_wire([
+                        ("lineSpacing", "150%"),
+                        ("spaceBeforeLines", "25"),
+                        ("spaceAfterLines", "0"),
+                        ("leftChars", "0"),
+                        ("rightChars", "0"),
+                        ("firstLineChars", "25"),
+                        ("textAlignment", "auto"),
+                    ]),
+                )?;
+                tx.set(PATH, Props::from_wire(values))
+            })
+            .unwrap();
+        check(&reopen(again.file()));
+    }
+}
+
+#[test]
+fn adding_a_formatted_paragraph_keeps_the_initial_text() {
+    let mut props = Props::from_wire(VALUES);
+    props.push(Key::wire("text"), "hello");
+    let doc = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").with_props(props).unwrap(),
+        )
+        .unwrap()
+        .file;
+    let saved = reopen(&doc);
+    assert_eq!(crate::text(&saved, "/body/p[2]"), "hello");
+    for (key, value) in VALUES {
+        assert_eq!(
+            prop(&saved, "/body/p[2]", key).as_deref(),
+            Some(value),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn units_conflict_before_staging_in_either_order() {
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    for mut values in [
+        [("firstLineChars", "100"), ("hangingChars", "25")],
+        [("lineSpacing", "2x"), ("lineRule", "exact")],
+        [("spaceBefore", "12pt"), ("spaceBeforeLines", "100")],
+    ] {
+        for _ in 0..2 {
+            values.reverse();
+            let error = doc.set(PATH, Props::from_wire(values)).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert!(
+                values
+                    .iter()
+                    .any(|(key, _)| Some(*key) == error.property_wire())
+            );
+        }
+    }
+}
+
+#[test]
+fn paragraph_mark_formatting_is_independent_of_adjacent_text() {
+    let values = [
+        ("markRPr.bold", "true"),
+        ("markRPr.size", "18pt"),
+        ("markRPr.italic", "true"),
+        ("markRPr.underline", "double"),
+    ];
+    let doc = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .set(PATH, Props::from_wire([("text", "before")]))
+        .unwrap();
+    let result = doc
+        .edit(|tx| {
+            tx.add(
+                "/body",
+                NewNode::wire("paragraph")
+                    .prop(Key::wire("text"), "after")
+                    .prop(Key::wire("markRPr.size"), "24pt"),
+            )?;
+            tx.set(PATH, Props::from_wire(values))
+        })
+        .unwrap();
+    let file = reopen(result.file());
+    for (key, v) in values {
+        assert_eq!(prop(&file, PATH, key).as_deref(), Some(v), "{key}");
+    }
+    assert_eq!(
+        prop(&file, "/body/p[2]", "markRPr.size").as_deref(),
+        Some("24pt")
+    );
+    for run in ["/body/p[1]/r[1]", "/body/p[2]/r[1]"] {
+        assert_ne!(prop(&file, run, "bold").as_deref(), Some("true"), "{run}");
+        assert_ne!(prop(&file, run, "size").as_deref(), Some("18pt"));
+    }
+    assert_eq!(
+        file.set(PATH, Props::from_wire(values))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        doc.to_bytes().unwrap()
+    );
+    let copy = layout::replay(&file);
+    assert_eq!(prop(&copy, PATH, "markRPr.bold").as_deref(), Some("true"));
+}
+
+#[test]
+fn switching_character_style_keeps_explicit_off_even_when_initially_plain() {
+    let doc = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .add(
+            "/styles",
+            NewNode::wire("style")
+                .prop(Key::wire("name"), "Emphatic")
+                .prop(Key::wire("type"), "character")
+                .prop(Key::wire("bold"), true),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "First"),
+        )
+        .unwrap()
+        .file;
+    let mut values = [("rStyle", "Emphatic"), ("bold", "false")];
+    for _ in 0..2 {
+        values.reverse();
+        let props = Props::from_wire(values);
+        let edited = doc.set("/body/p[2]", props.clone()).unwrap();
+        let saved = reopen(&edited);
+        assert_eq!(
+            prop(&saved, "/body/p[2]/r[1]", "rStyle").as_deref(),
+            Some("Emphatic")
+        );
+        assert_eq!(
+            prop(&saved, "/body/p[2]/r[1]", "bold").as_deref(),
+            Some("false")
+        );
+        assert_eq!(
+            saved.set("/body/p[2]", props).unwrap().to_bytes().unwrap(),
+            saved.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn setting_mark_and_text_on_an_empty_paragraph_does_not_format_the_text() {
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut keys = [("text", "Test"), ("markRPr.bold", "true")];
+    for _ in 0..2 {
+        keys.reverse();
+        let saved = reopen(&doc.set(PATH, Props::from_wire(keys)).unwrap());
+        assert_eq!(prop(&saved, PATH, "markRPr.bold").as_deref(), Some("true"));
+        assert_ne!(
+            prop(&saved, "/body/p[1]/r[1]", "bold").as_deref(),
+            Some("true")
+        );
+    }
+}

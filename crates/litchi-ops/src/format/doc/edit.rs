@@ -19,6 +19,7 @@ mod assignment;
 pub(crate) mod decoration;
 pub(crate) mod headers;
 pub(super) mod lists;
+mod mark;
 pub(super) mod notes;
 pub(crate) mod numbering;
 mod run;
@@ -985,8 +986,8 @@ impl Doc {
                 });
                 limit(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
             }
-            let mut assignment = Assignment::parse(&props, replay)?;
-            if assignment.len() == 0 {
+            let (mut assignment, mark) = mark::Mark::parse(self, &props, replay)?;
+            if assignment.len() + mark.len() == 0 {
                 return Err(Error::new(
                     Code::InvalidArgument,
                     "a DOC write needs at least one property",
@@ -1004,13 +1005,14 @@ impl Doc {
             {
                 assignment.run_style_alias(self, &props, false)?;
             }
-            let paragraph_style = assignment.resolve_styles(self)?;
+            let character_style = assignment.run_style.is_some();
+            let paragraph_style = assignment.resolve_text_styles(self, &props)?;
             let numbering = matches!(assignment.layout.first(), Some(ParagraphValue::List { .. }));
             let mut targets = resolve_targets(
                 self,
                 &target,
                 limits.max_expanded_targets(),
-                !assignment.formats.is_empty() && paragraph_style.is_none(),
+                !assignment.formats.is_empty() && (paragraph_style.is_none() || character_style),
             )
             .map_err(|e| {
                 if numbering
@@ -1036,8 +1038,20 @@ impl Doc {
             }
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
                 decoration::check_keys(&props)?;
+                if character_style
+                    && targets.iter().any(
+                        |target| matches!(target, Target::Paragraph{runs,..} if runs.is_empty()),
+                    )
+                {
+                    return Err(run::refused(
+                        &props,
+                        "rStyle",
+                        "a paragraph character style requires text",
+                    ));
+                }
                 assignment.paragraph_overrides();
             }
+            mark.check_targets(&targets)?;
             let run_key = assignment.formats.iter().find_map(Format::run_only_key);
             if let Some(key) = run_key {
                 if matches!(targets.first(), Some(Target::Paragraph { .. }))
@@ -1067,6 +1081,9 @@ impl Doc {
             }
             let reader = self.reader()?;
             let per_run = run_key.is_some()
+                || character_style
+                    && assignment.text.is_none()
+                    && matches!(targets.first(), Some(Target::Paragraph { .. }))
                 || (!replay
                     && assignment.text.is_none()
                     && targets
@@ -1079,16 +1096,16 @@ impl Doc {
                 .iter()
                 .find(|f| matches!(f, Format::Underline(_)))
                 .map(std::slice::from_ref);
-            let run_style = assignment.formats.first().filter(|f| {
-                matches!(f, Format::Style(_))
-                    && assignment.formats.len() > 1
-                    && matches!(targets.first(), Some(Target::Run { .. }))
-            });
+            let run_style = assignment
+                .formats
+                .first()
+                .filter(|f| matches!(f, Format::Style(_)) && assignment.formats.len() > 1);
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
             // Keep the original view positions even when the editor omits
             // section marks from its paragraph numbering.
             let mut view_positions = Vec::new();
             if !assignment.layout.is_empty()
+                || mark.len() != 0
                 || mixed_style.is_some()
                 || per_run && matches!(targets.first(), Some(Target::Paragraph { .. }))
             {
@@ -1102,7 +1119,7 @@ impl Doc {
                         )
                         .with_format(FileFormat::Doc));
                     };
-                    if mixed_style.is_some() || underline.is_some() || per_run {
+                    if mixed_style.is_some() || underline.is_some() || per_run || mark.len() != 0 {
                         view_positions.push(*position);
                     }
                     *position = self.edit_position(*position)?;
@@ -1122,7 +1139,7 @@ impl Doc {
             }
             limit(
                 LimitKind::Operations,
-                targets.len().saturating_mul(assignment.len()),
+                targets.len().saturating_mul(assignment.len() + mark.len()),
                 limits.max_operations(),
             )?;
             if let Some(text) = &assignment.text {
@@ -1222,7 +1239,10 @@ impl Doc {
                 if let Some(text) = &assignment.text {
                     match target {
                         Target::Paragraph { position, .. } => {
-                            let slot = if assignment.layout.is_empty() && mixed_style.is_none() {
+                            let slot = if assignment.layout.is_empty()
+                                && mixed_style.is_none()
+                                && mark.len() == 0
+                            {
                                 self.edit_position(*position)?
                             } else {
                                 *position
@@ -1238,6 +1258,16 @@ impl Doc {
                         },
                     }
                 }
+            }
+            if mark.len() != 0 {
+                mark.stage_targets(
+                    self,
+                    &mut edit,
+                    &targets,
+                    &view_positions,
+                    assignment.text.is_some(),
+                )?;
+                operations += mark.len() * targets.len();
             }
             let candidate = self.publish(edit, operations, limits)?;
             if per_run || run_style.is_some() || mixed_style.is_some() || underline.is_some() {
@@ -1510,9 +1540,10 @@ impl Doc {
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, Path<'static>)> {
         for (key, _) in props.iter() {
-            if !super::spec::PARAGRAPH_PROPS
-                .iter()
-                .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
+            if !mark::named(key.as_str())
+                && !super::spec::PARAGRAPH_PROPS
+                    .iter()
+                    .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
             {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
@@ -1523,21 +1554,29 @@ impl Doc {
             }
         }
         decoration::check_keys(props)?;
-        let mut assignment = Assignment::parse(props, false)?;
+        let (mut assignment, mark) = mark::Mark::parse(self, props, false)?;
         if let Some(ParagraphValue::List { adding, .. }) = assignment.layout.first_mut() {
             *adding = true;
         }
         assignment.default_underline();
         assignment.paragraph_overrides();
-        let style = assignment.resolve_styles(self)?;
+        let character_style = assignment.run_style.is_some();
+        let style = assignment.resolve_text_styles(self, props)?;
         let text = assignment.text.as_deref().unwrap_or_default();
+        if text.is_empty() && character_style {
+            return Err(run::refused(
+                props,
+                "rStyle",
+                "a paragraph character style requires text",
+            ));
+        }
         if text.is_empty() && !assignment.formats.is_empty() {
             return Err(invalid(
                 "character formatting on an added DOC paragraph requires non-empty text",
                 "text",
             ));
         }
-        let operations = assignment.len() + usize::from(assignment.text.is_none());
+        let operations = assignment.len() + mark.len() + usize::from(assignment.text.is_none());
         limit(LimitKind::Operations, operations, limits.max_operations())?;
         limit(
             LimitKind::StagedBytes,
@@ -1554,6 +1593,7 @@ impl Doc {
         };
         edit.insert_paragraph(slot, text)?;
         assignment.stage_paragraph(&mut edit, slot, style, props)?;
+        mark.stage(&mut edit, slot, None)?;
         if !assignment.formats.is_empty() {
             let span = TextTarget::BodySpan {
                 paragraph: slot,

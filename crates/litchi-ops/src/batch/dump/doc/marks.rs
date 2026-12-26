@@ -236,6 +236,34 @@ pub(in crate::batch::dump) fn covers(
     Ok(false)
 }
 
+/// Set paragraph marks after creating all paragraphs. Otherwise the next
+/// insertion would take its text formatting from the preceding mark.
+pub(in crate::batch::dump) fn paragraph_end(
+    out: &mut Out,
+    path: &str,
+    mut props: Props<'static>,
+) -> Props<'static> {
+    if out.format == litchi_core::FileFormat::Doc
+        && props
+            .iter()
+            .any(|(k, _)| k.as_str().starts_with("markRPr."))
+    {
+        let mut mark = Props::new();
+        props.retain(&mut |key, value| {
+            if key.starts_with("markRPr.") {
+                mark.push(Key::wire(key.to_owned()), value.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if !out.doc_marks.skip {
+            set(&mut out.doc_marks.items, path.to_owned(), mark);
+        }
+    }
+    props
+}
+
 /// Format the first run of a paragraph, whose text the caller has written.
 pub(in crate::batch::dump) fn format(out: &mut Out, path: &str, lead: Lead) {
     if !lead.text.is_empty() {

@@ -11,6 +11,21 @@ use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
 impl Assignment {
+    pub(super) fn resolve_text_styles(
+        &mut self,
+        doc: &super::Doc,
+        props: &Props<'_>,
+    ) -> Result<Option<u16>> {
+        let character_only = self.run_style.is_some() && self.styles.is_empty();
+        self.resolve_styles(doc).map_err(|error| {
+            if character_only && error.code() == Code::NotFound {
+                run::refused(props, "rStyle", error.message())
+            } else {
+                error
+            }
+        })
+    }
+
     pub(super) fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
         let mut assignment = Self::default();
         // Remember the original spelling for diagnostics. Each format
@@ -186,6 +201,7 @@ impl Assignment {
                 .formats
                 .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
         }
+        decoration::spacing(&mut assignment.layout, props)?;
         Ok(assignment)
     }
 
@@ -228,7 +244,7 @@ impl Format {
         }
     }
 
-    fn same_property(&self, other: &Self) -> bool {
+    pub(super) fn same_property(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Effect(a, _), Self::Effect(b, _)) => a == b,
             (Self::Character(a), Self::Character(b)) => a.property() == b.property(),

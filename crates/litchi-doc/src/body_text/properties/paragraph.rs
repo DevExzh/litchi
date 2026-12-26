@@ -46,6 +46,23 @@ pub enum ParagraphValue {
     /// Change the spacing rule, keeping the magnitude of the existing LSPD
     /// (default 240). The multiple-line types all select automatic spacing.
     LineRule(LineSpacingType),
+    /// Line height in twips or 240ths of a line. An omitted rule keeps an
+    /// existing minimum height rule and otherwise selects exact spacing.
+    LineSpacing(u16, Option<LineSpacingType>),
+    /// Space before the paragraph in hundredths of a line.
+    SpaceBeforeLines(i16),
+    /// Space after the paragraph in hundredths of a line.
+    SpaceAfterLines(i16),
+    /// Leading indent in hundredths of a character.
+    LeftChars(i16),
+    /// Trailing indent in hundredths of a character.
+    RightChars(i16),
+    /// First line indent in hundredths of a character, negative for hanging.
+    FirstLineChars(i16),
+    /// Vertical alignment of the characters on each line.
+    TextAlignment(crate::parts::pap::FontAlignment),
+    /// Which lines in a text box allow tight wrapping.
+    TextboxTightWrap(crate::parts::pap::TextBoxTightWrap),
     /// Clear background shading with an explicit RGB fill.
     Fill([u8; 3]),
     /// Top, left, bottom, right, between or bar border (indices 0 through 5).
@@ -82,6 +99,14 @@ pub enum ParagraphValue {
     KeepLines(bool),
     /// Start the paragraph on a new page.
     PageBreakBefore(bool),
+}
+
+fn line_rule(rule: Option<LineSpacingType>, p: &ParagraphProperties) -> LineSpacingType {
+    rule.unwrap_or(if p.line_spacing_type == LineSpacingType::AtLeast {
+        LineSpacingType::AtLeast
+    } else {
+        LineSpacingType::Exactly
+    })
 }
 
 impl ParagraphValue {
@@ -124,6 +149,14 @@ impl ParagraphValue {
             || matches!(
                 self,
                 Self::List { .. }
+                    | Self::LineSpacing(..)
+                    | Self::SpaceBeforeLines(_)
+                    | Self::SpaceAfterLines(_)
+                    | Self::LeftChars(_)
+                    | Self::RightChars(_)
+                    | Self::FirstLineChars(_)
+                    | Self::TextAlignment(_)
+                    | Self::TextboxTightWrap(_)
                     | Self::Border(..)
                     | Self::SnapToGrid(_)
                     | Self::AdjustRightIndent(_)
@@ -152,7 +185,14 @@ impl ParagraphValue {
             | Self::Background(_)
             | Self::Foreground(_)
             | Self::Tab(_) => &[],
-            Self::LineRule(_) => &[crate::sprm_operations::SPRM_P_DYA_LINE],
+            Self::LineRule(_) | Self::LineSpacing(..) => &[crate::sprm_operations::SPRM_P_DYA_LINE],
+            Self::SpaceBeforeLines(_) => &[crate::sprm_operations::SPRM_P_DYL_BEFORE],
+            Self::SpaceAfterLines(_) => &[crate::sprm_operations::SPRM_P_DYL_AFTER],
+            Self::LeftChars(_) => &[crate::sprm_operations::SPRM_P_DXC_LEFT],
+            Self::RightChars(_) => &[crate::sprm_operations::SPRM_P_DXC_RIGHT],
+            Self::FirstLineChars(_) => &[crate::sprm_operations::SPRM_P_DXC_LEFT1],
+            Self::TextAlignment(_) => &[crate::sprm_operations::SPRM_P_W_ALIGN_FONT],
+            Self::TextboxTightWrap(_) => &[crate::sprm_operations::SPRM_P_TTWO],
             Self::Alignment(_) => &[SPRM_P_JC_LOGICAL, SPRM_P_JC],
             Self::SpaceBefore(_) => &[SPRM_P_DYA_BEFORE],
             Self::SpaceAfter(_) => &[SPRM_P_DYA_AFTER],
@@ -191,6 +231,13 @@ impl ParagraphValue {
             crate::body_text::append_fill(output, self.opcodes(), rgb);
             return Ok(());
         }
+        if let Self::LineSpacing(n, rule) = self {
+            if !(1..=31680).contains(&n) {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            return Self::LineRule(rule.unwrap_or(LineSpacingType::Exactly))
+                .encode(output, Some(n as i16));
+        }
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
             Self::List {
@@ -212,6 +259,13 @@ impl ParagraphValue {
                 output.extend_from_slice(&height.to_le_bytes());
                 output.extend_from_slice(&multiple.to_le_bytes());
             },
+            Self::SpaceBeforeLines(v @ -20..=31680)
+            | Self::SpaceAfterLines(v @ -20..=31680)
+            | Self::LeftChars(v)
+            | Self::RightChars(v)
+            | Self::FirstLineChars(v) => output.extend(v.to_le_bytes()),
+            Self::TextAlignment(v) => output.extend((v as u16).to_le_bytes()),
+            Self::TextboxTightWrap(v) => output.push(v as u8),
             Self::OutlineLevel(level) if level <= 9 => output.push(level),
             Self::Alignment(value) => output.push(value as u8),
             Self::SnapToGrid(value)
@@ -297,6 +351,15 @@ impl ParagraphValue {
                 },
                 Some(_) => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
             },
+            Self::LineSpacing(n, rule) => Ok(p.line_spacing.is_some_and(|v| v.unsigned_abs() == n)
+                && Self::LineRule(line_rule(rule, p)).holds(p, values)?),
+            Self::SpaceBeforeLines(v) => Ok(p.space_before_lines == Some(v)),
+            Self::SpaceAfterLines(v) => Ok(p.space_after_lines == Some(v)),
+            Self::FirstLineChars(v) => Ok(p.indent_first_line_chars == Some(v)),
+            Self::LeftChars(v) => Ok(p.indent_left_chars == Some(v)),
+            Self::RightChars(v) => Ok(p.indent_right_chars == Some(v)),
+            Self::TextAlignment(v) => Ok(p.font_align == Some(v)),
+            Self::TextboxTightWrap(v) => Ok(p.text_box_tight_wrap == Some(v)),
             Self::LineRule(rule) => {
                 let mode = |r| match r {
                     LineSpacingType::Exactly | LineSpacingType::AtLeast => r,
@@ -615,7 +678,12 @@ impl Edit {
                 } else {
                     &mut encoded
                 };
-                value.encode(output, properties.line_spacing)?;
+                if let ParagraphValue::LineSpacing(n, rule) = value {
+                    ParagraphValue::LineSpacing(n, Some(line_rule(rule, properties)))
+                        .encode(output, None)?;
+                } else {
+                    value.encode(output, properties.line_spacing)?;
+                }
                 remove.extend_from_slice(value.opcodes());
             }
         }

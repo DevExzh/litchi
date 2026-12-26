@@ -9,6 +9,16 @@ const EDGES: usize = 53;
 const TABS: usize = 63;
 
 fn visible(p: &ParagraphProperties) -> usize {
+    if p.space_before_lines.is_some()
+        || p.space_after_lines.is_some()
+        || p.indent_first_line_chars.is_some()
+        || p.indent_left_chars.is_some()
+        || p.indent_right_chars.is_some()
+        || p.font_align.is_some()
+        || p.text_box_tight_wrap.is_some()
+    {
+        return 75;
+    }
     let b = &p.borders;
     if p.shading.is_none()
         && p.tab_stops.is_empty()
@@ -43,7 +53,13 @@ impl Node<'_> {
         let p = paragraph.properties();
         let len = visible(p);
         let reading = dump.is_none();
-        let omit = if len < EDGES {
+        let mut dump = dump;
+        if p.line_spacing == Some(0)
+            && let Some((dropped, _)) = dump.as_mut()
+        {
+            dropped.push("lineSpacing");
+        }
+        let mut omit = if len < EDGES {
             // The same mask that omits duplicate names on replay also
             // skips all eight empty border and colour getters on reads.
             Some(0)
@@ -75,13 +91,22 @@ impl Node<'_> {
         } else {
             None
         };
+        if !reading {
+            *omit.get_or_insert(0) |= DUMP;
+        }
+        let mark = self
+            .paragraph_position()
+            .and_then(|_| self.doc.parsed().paragraph_mark(paragraph));
         let source = NodeProps::Paragraph {
+            mark,
             paragraph,
             doc: self.doc,
             flags: None,
             omit,
         };
-        let len = if reading && p.list_format_override.is_some() {
+        let len = if mark.is_some() {
+            75 + 23
+        } else if reading && len < 67 && p.list_format_override.is_some() {
             67
         } else {
             len
@@ -98,6 +123,20 @@ impl Node<'_> {
     }
 }
 
+pub(super) const DUMP: u8 = 1 << 7;
+
+pub(super) fn alternate(p: &ParagraphProperties, index: usize) -> bool {
+    match index {
+        2 => p.space_before_lines.is_some(),
+        3 => p.space_after_lines.is_some(),
+        4 => p.indent_left_chars.is_some(),
+        5 => p.indent_right_chars.is_some(),
+        6 => p.indent_first_line_chars.is_some(),
+        23 => p.line_spacing == Some(0),
+        _ => false,
+    }
+}
+
 const OMIT_TABS: u8 = 1 << 6;
 
 // Replay only the pbdr spelling and separate shading channels. The numeric
@@ -109,4 +148,75 @@ pub(super) fn skip(index: usize, mask: u8) -> bool {
         TABS => mask & OMIT_TABS != 0,
         _ => false,
     }
+}
+
+pub(super) fn mark<'a>(
+    doc: &'a super::Doc,
+    p: &litchi_doc::parts::chp::CharacterProperties,
+    index: usize,
+) -> Option<crate::node::Value<'a>> {
+    use crate::{
+        node::Value,
+        value::{Color, Length},
+    };
+    let size = |n: u16| {
+        (2..=3276)
+            .contains(&n)
+            .then(|| Value::Length(Length::from_half_points(n.into())))
+    };
+    Some(match index {
+        0 => Value::Bool(p.is_bold?),
+        1 => Value::Bool(p.is_italic?),
+        2 => Value::Bool(p.is_strikethrough?),
+        3 => return size(p.font_size?),
+        4 => {
+            let (r, g, b) = p.color?;
+            Value::Color(Color::rgb(r, g, b))
+        },
+        5 if p.underline != litchi_doc::parts::chp::UnderlineStyle::None => {
+            Value::Token(spec::underline_name(p.underline))
+        },
+        6 => Value::Token(super::super::parts::highlight(p.highlight?)),
+        7 => Value::Bool(p.is_bidi?),
+        8 => Value::Int(p.kerning.filter(|v| *v <= 3276)?.into()),
+        9 => Value::Bool(p.is_bold_bidi?),
+        10 => Value::Bool(p.is_italic_bidi?),
+        11 => return size(p.font_size_bidi?),
+        12 => Value::Length(Length::from_twips(p.char_spacing?.into())),
+        13..=16 => Value::Text(
+            doc.parsed()
+                .font_name(
+                    [
+                        p.font_index,
+                        p.font_index_other,
+                        p.font_index_fe,
+                        p.font_index_bidi,
+                    ][index - 13]?,
+                )
+                .ok()??
+                .into(),
+        ),
+        17..=19 => Value::Text(
+            litchi_core::language::language_tag(
+                [p.language_id, p.language_id_fe, p.language_id_bidi][index - 17]?,
+            )?
+            .into(),
+        ),
+        20 => Value::Text(doc.style_id(p.style_index?)?.into()),
+        21 => {
+            use litchi_doc::parts::chp::CharacterScriptHint as Hint;
+            Value::Token(
+                crate::format::word::FONT_HINT.values()[match p.script_hint? {
+                    Hint::Default => 0,
+                    Hint::FarEast => 1,
+                    Hint::ComplexScript => 2,
+                    _ => return None,
+                }],
+            )
+        },
+        22 if p.font_index == p.font_index_other => {
+            Value::Text(doc.parsed().font_name(p.font_index?).ok()??.into())
+        },
+        _ => return None,
+    })
 }

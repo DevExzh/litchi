@@ -224,6 +224,26 @@ impl Document {
         }))
     }
 
+    /// Separate character formatting of the paragraph mark, when its own run starts there.
+    #[must_use]
+    pub fn paragraph_mark(
+        &self,
+        paragraph: &Paragraph,
+    ) -> Option<&crate::parts::chp::CharacterProperties> {
+        let end = paragraph.cp_range()?.end();
+        let at = paragraph.content_cp_range()?.end();
+        if at == end {
+            return None;
+        }
+        let run = self
+            .0
+            .chp_bin_table
+            .as_ref()?
+            .stored_runs_in_range(at, end)
+            .first()?;
+        (run.start_cp == at && !run.direct_grpprl.is_empty()).then_some(&run.properties)
+    }
+
     /// The start CP and text span of every ordinary body paragraph, built
     /// once so that each edit lookup is a binary search.
     fn body_paragraph_spans(&self) -> Result<&[(u32, std::ops::Range<usize>)]> {

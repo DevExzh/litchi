@@ -916,7 +916,8 @@ impl Out {
         props: Props<'static>,
         styles: &[String],
     ) -> Props<'static> {
-        let reference = |key: &str| matches!(key, "style" | "styleId" | "rStyle");
+        let reference =
+            |key: &str| matches!(key, "style" | "styleId" | "rStyle" | "markRPr.rStyle");
         if !props.iter().any(|(key, value)| {
             reference(key.as_str())
                 && value
@@ -1308,6 +1309,15 @@ fn doc_layout(key: &str) -> bool {
             | "suppressOverlap"
             | "direction"
             | "lineRule"
+            | "lineSpacing"
+            | "spaceBeforeLines"
+            | "spaceAfterLines"
+            | "firstLineChars"
+            | "hangingChars"
+            | "leftChars"
+            | "rightChars"
+            | "textAlignment"
+            | "textboxTightWrap"
             | "shading.pattern"
             | "shading.fill"
             | "shading.color"
@@ -1685,6 +1695,8 @@ fn paragraph(
     // if the paragraph will acquire a different style on replay.
     let settings = |out: &mut Out, props| {
         let props = out.known_styles(node, props, &doc.styles);
+        #[cfg(feature = "doc")]
+        let props = doc::marks::paragraph_end(out, path, props);
         if out.format != FileFormat::Doc || props.get(crate::Key::wire("styleId")).is_some() {
             return props;
         }

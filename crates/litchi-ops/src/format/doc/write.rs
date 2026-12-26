@@ -144,6 +144,7 @@ impl Doc {
                 return Ok(None);
             }
             super::edit::decoration::check_keys(props)?;
+            super::edit::decoration::spacing(&mut layout, props)?;
             let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
             return Ok(node.paragraph_position().map(|position| Plan {
                 position,

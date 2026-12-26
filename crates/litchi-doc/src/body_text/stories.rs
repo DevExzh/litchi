@@ -509,7 +509,7 @@ impl Edit {
     }
 
     /// Stage one direct character property on text of a header, a footer or
-    /// a note, paragraph marks and field characters included.
+    /// a note, or on a body paragraph mark.
     pub(crate) fn format_story_text(
         &mut self,
         start: u32,
@@ -522,7 +522,20 @@ impl Edit {
             .editor
             .story_range(slot as usize)
             .map_err(Error::Invalid)?;
-        if slot == StorySlot::Main || start >= end || end > limit {
+        if start >= end
+            || end > limit
+            || slot == StorySlot::Main
+                && (end - start != 1
+                    || self
+                        .editor
+                        .decode_text_range(start, end)
+                        .map_err(Error::Invalid)?
+                        != "\r"
+                    || self
+                        .editor
+                        .is_in_table_at_cp(start)
+                        .map_err(Error::Invalid)?)
+        {
             return Err(dependency);
         }
         self.refuse_tracked(start, end)?;
