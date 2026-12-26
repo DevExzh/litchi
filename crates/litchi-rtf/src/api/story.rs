@@ -117,6 +117,17 @@ impl<'a> Story<'a> {
         }
     }
 
+    /// Read the character format that a header, a footer or a note retains,
+    /// using this story's font and color tables.
+    #[must_use]
+    pub const fn retained_format(self, format: &'a crate::types::Formatting) -> Format<'a> {
+        Format {
+            raw: format,
+            fonts: self.fonts,
+            colors: self.colors,
+        }
+    }
+
     /// Write flattened plain text without allocating an intermediate string.
     ///
     /// # Errors
@@ -805,6 +816,12 @@ pub struct ParagraphFormat<'a> {
 }
 
 impl<'a> ParagraphFormat<'a> {
+    /// Read the paragraph format that a header or footer retains.
+    #[must_use]
+    pub const fn retained(raw: &'a RawParagraph) -> Self {
+        Self { raw }
+    }
+
     pub(crate) const fn raw(self) -> &'a RawParagraph {
         self.raw
     }

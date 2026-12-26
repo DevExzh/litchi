@@ -15,8 +15,6 @@
 //!   Litchi requires one.
 //! - `remove` deletes the picture (the ordinary shape removal).
 
-use std::sync::Arc;
-
 use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_pptx::media_parts::{Kind as MediaKind, Summary};
@@ -27,8 +25,8 @@ use litchi_pptx::time::{Offset, Unit};
 use super::node::{Item, TreeContainer, TreeItem};
 use super::spec::{Kind, MEDIA_WRITE_TABLE, MediaSetter, Playback};
 use super::structure::{bound, error};
-use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, validate_text};
-use super::{Editable, Nav, Pptx, steps};
+use super::write::{Commit, validate_text};
+use super::{Nav, Pptx, steps};
 use crate::path::PathArg;
 use crate::registry::Operation;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -364,10 +362,7 @@ impl Pptx {
             geometry[3].unwrap_or(DEFAULT_BOUNDS.3),
         );
         let source = self.editable_owner()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut native = self.native_edit(&source, limits)?;
         let id = native.add_media(
             slide,
             kind,
@@ -391,10 +386,9 @@ impl Pptx {
                 .set_media_playback(slide, shape.get(), &playback)
                 .map_err(|e| playback_error(e, node.props()))?;
         }
-        let (target, patch) = native.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
-        let published = after
+        let commit = self.commit_native(source, native)?;
+        let published = commit
+            .after
             .slide_scene(slide)?
             .ok_or_else(|| error(Code::PathNotFound, "the media slide is missing"))?;
         let (ordinal, _) = select(published.roots(), element)?
@@ -411,17 +405,10 @@ impl Pptx {
             Step::new(element.name_static())
                 .with(Predicate::Index(Position::new(ordinal as usize))),
         ]);
-        after.verify_inserted_drawing(&path, element, id, 0)?;
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        commit
+            .after
+            .verify_inserted_drawing(&path, element, id, 0)?;
+        Ok((commit, path))
     }
 }
 

@@ -21,6 +21,51 @@ pub(crate) enum ChartKey {
     VaryColors,
     #[cfg(feature = "xls")]
     Plot(u8),
+    #[cfg(feature = "xls")]
+    Axis(AxisKey),
+    #[cfg(feature = "xls")]
+    Series(SeriesKey),
+}
+
+/// Chart keys that apply to all of its series.
+#[cfg(feature = "xls")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeriesKey {
+    LineWidth,
+    LineDash,
+    Marker,
+    MarkerSize,
+    MarkerColor,
+    ShowMarker,
+    Smooth,
+    InvertIfNegative,
+    Colors,
+    Categories,
+}
+
+/// Settings of one or more axes, and the borders with the same line grammar.
+#[cfg(feature = "xls")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AxisKey {
+    CatVisible,
+    ValVisible,
+    Visible,
+    Line,
+    CatLine,
+    ValLine,
+    Major,
+    Minor,
+    Labels,
+    Crosses,
+    CrossesAt,
+    Between,
+    LogBase,
+    Format,
+    Rotation,
+    Offset,
+    Skip,
+    ChartBorder,
+    PlotBorder,
 }
 
 static ORDER: Tokens = Tokens::new(
