@@ -368,3 +368,29 @@ fn unavailable_writers_name_the_source_and_build_option() {
         }
     }
 }
+
+#[test]
+fn word_conversion_errors_preserve_the_source_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = scratch(
+        dir.path(),
+        "math.docx",
+        Some("microsoft-office/word/word-math-navigation.docx"),
+    );
+    for (key, text) in [("LaTeX", r"\frac{x}"), ("OmML", "<m:oMath>")] {
+        let assignment = format!("{key}={text}");
+        let run = expect(
+            4,
+            [
+                "set",
+                arg(&source),
+                "/body/oMathPara[1]",
+                "--prop",
+                &assignment,
+                "--json",
+            ],
+        );
+        let error: serde_json::Value = serde_json::from_str(&run.stderr).unwrap();
+        assert_eq!(error["property"], key);
+    }
+}
