@@ -432,3 +432,33 @@ fn comment_dump_skips_escaped_payloads_above_the_event_budget() {
         text(&replay(dump), "/body/p[1]")
     }
 }
+
+#[test]
+fn comment_dump_preserves_a_full_link_and_warns_for_an_inner_endpoint() {
+    let start = r#"<office:annotation office:name="A"><text:p>c</text:p></office:annotation>"#;
+    let end = r#"<office:annotation-end office:name="A"/>"#;
+    let link = r#"<text:a xlink:href="http://example.com">link</text:a>"#;
+    let exact =
+        super::regressions::document("", &format!("<text:p>{start}{link}text{end}</text:p>"));
+    let dump = exact.dump().unwrap();
+    let copy = replay(&dump);
+    let native = copy.get("/body/p[1]").unwrap();
+    let xml = native.as_odt().unwrap().leaf().unwrap().xml();
+    assert!(
+        xml.find("office:annotation").unwrap() < xml.find("text:a").unwrap(),
+        "{xml}"
+    );
+    for body in [
+        format!("<text:p>A{start}<text:span>B{end}C</text:span></text:p>"),
+        format!("<text:p>A{start}{link}{end}tail</text:p>"),
+    ] {
+        let file = super::regressions::document("", &body);
+        let dump = file.dump().unwrap();
+        assert!(warned(&dump, "comment"));
+        check(
+            &replay(&dump),
+            "/body/p[1]/comment[1]",
+            &[("range", "false"), ("runStart", "1")],
+        );
+    }
+}

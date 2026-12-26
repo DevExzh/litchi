@@ -4,7 +4,14 @@ use crate::body::{lookup, names::sort_names};
 use std::ops::Range;
 use std::sync::OnceLock;
 
-pub(in crate::body) type RunIndex = OnceLock<Vec<(u32, OnceLock<Vec<u32>>)>>;
+pub(in crate::body) type RunIndex = OnceLock<Vec<(u32, OnceLock<Boundaries>)>>;
+
+#[derive(Debug, Default)]
+pub(in crate::body) struct Boundaries {
+    // Run identity and the last content byte before that insertion.
+    runs: Vec<(u32, usize)>,
+    end: usize,
+}
 
 #[derive(Debug, Default)]
 pub(in crate::body) struct Index {
@@ -241,7 +248,7 @@ impl<'a> Node<'a> {
                 return count;
             }
             if i == 12 {
-                return self.runs().partition_point(|&id| {
+                return self.boundaries().runs.partition_point(|&(id, _)| {
                     self.body().tree().nodes[id as usize].start < offset as u32
                 });
             }
@@ -250,7 +257,7 @@ impl<'a> Node<'a> {
         count
     }
 
-    fn runs(self) -> &'a [u32] {
+    fn boundaries(self) -> &'a Boundaries {
         let parents = self.body().tree().comment_runs.get_or_init(|| {
             let mut list = Vec::new();
             for p in self.body().nodes().filter(|p| p.kind().holds_runs()) {
@@ -259,25 +266,55 @@ impl<'a> Node<'a> {
             list
         });
         let Ok(i) = parents.binary_search_by_key(&self.id().0, |p| p.0) else {
-            return &[];
+            static EMPTY: Boundaries = Boundaries {
+                runs: Vec::new(),
+                end: 0,
+            };
+            return &EMPTY;
         };
         parents[i].1.get_or_init(|| {
-            self.children()
-                .filter(|n| n.kind().is_run())
-                .map(|run| run.id().0)
-                .collect()
+            let mut result = Boundaries::default();
+            for child in self.children() {
+                if child.kind().is_run() {
+                    result.runs.push((child.id().0, result.end));
+                }
+                if child.kind() != Kind::Annotation && child.kind() != Kind::Bookmark {
+                    result.end = result.end.max(child.range().end);
+                }
+            }
+            result
         })
+    }
+
+    fn at_boundary(self, count: usize, offset: usize) -> bool {
+        let map = self.boundaries();
+        offset >= map.runs.get(count).map_or(map.end, |run| run.1)
+    }
+
+    /// Whether the start and end can be replayed before the next run.
+    /// A negative start result can still use the paragraph start.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn replay_boundaries(self, start: usize, end: Option<usize>) -> (bool, bool) {
+        let aligned = self
+            .parent()
+            .is_some_and(|p| p.at_boundary(start, self.range().start));
+        let closes = end.is_none_or(|n| {
+            self.comment_end()
+                .is_some_and(|(p, r)| p.at_boundary(n, r.start))
+        });
+        (aligned, closes)
     }
 
     /// Number of runs available as comment boundaries.
     #[must_use]
     pub fn comment_runs(self) -> usize {
-        self.runs().len()
+        self.boundaries().runs.len()
     }
 
     pub(super) fn boundary(self, count: usize) -> Result<Placement> {
-        let runs = self.runs();
-        if let Some(&id) = runs.get(count) {
+        let runs = &self.boundaries().runs;
+        if let Some(&(id, _)) = runs.get(count) {
             return Ok(Placement::Before(NodeId(id)));
         }
         if count == runs.len() {

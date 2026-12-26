@@ -15,6 +15,7 @@ pub(in crate::batch::dump) struct Marks {
     // Place comments after the text so both endpoints and reply IDs resolve.
     comments: Vec<(String, Props<'static>)>,
     names: std::collections::HashMap<u32, i64>,
+    threaded: Option<bool>,
     /// Original body paragraph count and cumulative list paragraphs.
     pub(super) lists: Vec<(usize, usize)>,
 }
@@ -288,37 +289,48 @@ fn comment(
     }
     let start = leaf.comment_start_run().unwrap_or_default();
     let end = leaf.comment_range_end();
-    if leaf.range().end < run {
+    let (aligned, closes) = leaf.replay_boundaries(start, end.map(|v| v.0));
+    // A range starting before a leading link or note uses the paragraph
+    // start. runStart=0 would insert it just before the first text run.
+    let whole_start = !aligned
+        && leaf
+            .parent()
+            .is_some_and(|p| p.content_range().start == leaf.range().start);
+    let exact = leaf.range().end >= run
+        && (aligned || whole_start && end.is_some())
+        && closes
+        && start <= 1 << 20
+        && end.is_none_or(|(n, p)| {
+            n <= 1 << 20 && p.is_none_or(|i| i > 0 && i <= 1 << 20 && path.starts_with("/body/p["))
+        });
+    if !exact {
         warn(
             out,
             2048,
-            "dump moved an ODT comment to the end of its enclosing run",
+            "dump kept ODT comments as points where their range or position could not be replayed",
         );
     }
-    if start <= 1 << 20
-        && end.is_none_or(|(n, p)| {
-            n <= 1 << 20 && p.is_none_or(|i| i > 0 && i <= 1 << 20 && path.starts_with("/body/p["))
-        })
-    {
+    let end = end.filter(|_| exact);
+    if whole_start && end.is_some() {
+        props.push(crate::Key::wire("range"), true);
+    } else if start <= 1 << 20 {
         props.push(crate::Key::wire("runStart"), start as i64);
-        // runEnd implies a range. A point needs the explicit off switch.
         if end.is_none() {
             props.push(crate::Key::wire("range"), false);
         }
-        if let Some((n, p)) = end {
-            props.push(crate::Key::wire("runEnd"), n as i64);
-            if let Some(i) = p {
-                props.push(crate::Key::wire("endParagraph"), i as i64);
-            }
-        }
-    } else {
-        warn(
-            out,
-            4096,
-            "dump kept ODT comments without unsupported ranges",
-        );
     }
-    if let Some(id) = leaf.comment_id() {
+    if let Some((n, p)) = end {
+        props.push(crate::Key::wire("runEnd"), n as i64);
+        if let Some(i) = p {
+            props.push(crate::Key::wire("endParagraph"), i as i64);
+        }
+    }
+    if *out
+        .marks
+        .threaded
+        .get_or_insert_with(|| leaf.body().root().xml().contains(":parent-name"))
+        && let Some(id) = leaf.comment_id()
+    {
         out.marks
             .names
             .insert(id, out.marks.comments.len() as i64 + 1);
