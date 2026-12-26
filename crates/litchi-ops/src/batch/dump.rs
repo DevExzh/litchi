@@ -1157,6 +1157,14 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {
+            #[cfg(feature = "docx")]
+            if out
+                .docx_stories
+                .as_ref()
+                .is_some_and(|s| s.notes[usize::from(child.kind() == ElementKind::Endnotes)])
+            {
+                continue;
+            }
             out.skip(&child);
         }
         #[cfg(feature = "doc")]

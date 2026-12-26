@@ -25,6 +25,9 @@ const MAX_PARTS: usize = 128;
 static PARTS: &[(&str, &str, &str, &str)] = &[
     ("header", "hdr", ct::WML_HEADER, rt::HEADER),
     ("footer", "ftr", ct::WML_FOOTER, rt::FOOTER),
+    ("footnotes", "footnotes", ct::WML_FOOTNOTES, rt::FOOTNOTES),
+    ("endnotes", "endnotes", ct::WML_ENDNOTES, rt::ENDNOTES),
+    ("comments", "comments", ct::WML_COMMENTS, rt::COMMENTS),
 ];
 
 fn invalid() -> Error {
@@ -128,7 +131,11 @@ impl Docx {
                     if root(value)? != expected {
                         return Err(invalid());
                     }
-                    let target = format!("{kind}{}.xml", names.len() + 1);
+                    let target = if kind == expected {
+                        format!("{kind}.xml")
+                    } else {
+                        format!("{kind}{}.xml", names.len() + 1)
+                    };
                     let name = part(&target)?;
                     opc.try_add_owned_xml_part_bytes(
                         name.clone(),

@@ -133,3 +133,37 @@ fn tables_and_drawings_in_a_header_keep_their_markup() {
         assert_eq!(parts(&copy, prefix), parts(&source, prefix));
     }
 }
+
+#[test]
+fn note_and_comment_ranges_survive_in_paragraphs_and_table_cells() {
+    for (file, part, mark) in [
+        ("footnotes.docx", "footnotes", "footnoteReference"),
+        ("table_footnotes.docx", "footnotes", "footnoteReference"),
+        ("endnotes.docx", "endnotes", "endnoteReference"),
+        ("testComment.docx", "comments", "commentReference"),
+    ] {
+        let source = sample(&format!("ooxml/docx/{file}"));
+        let copy = replay(&source);
+        let prefix = format!("word/{part}.");
+        let expected = parts(&source, &prefix);
+        assert!(!expected.is_empty());
+        assert_eq!(parts(&copy, &prefix), expected, "{file}");
+        let contents = |file: &File| {
+            String::from_utf8(parts(file, "word/document.xml").pop().unwrap()).unwrap()
+        };
+        let a = contents(&source);
+        let b = contents(&copy);
+        let tag = format!("<w:{mark} ");
+        assert_eq!(a.matches(&tag).count(), b.matches(&tag).count());
+        let id = a
+            .split_once(&tag)
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0
+            .trim_end_matches('/');
+        assert!(b.contains(&format!("{tag}{id}")), "{file}");
+        assert_eq!(source.text().unwrap(), copy.text().unwrap());
+    }
+}
