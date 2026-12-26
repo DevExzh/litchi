@@ -204,3 +204,84 @@ fn shortcut_formatting_cannot_bypass_link_admission() {
         assert_eq!(err.property_wire(), Some("ItAlIc"));
     }
 }
+
+#[test]
+fn nested_link_edit_orders_keep_private_attributes_and_their_scope() {
+    let nested = r#"<text:span text:style-name="T1"><text:a xmlns:u="urn:private" xlink:href="https://example.org"><text:span u:flag="keep" xml:id="marker">Read </text:span><text:span>docs</text:span></text:a></text:span>"#;
+    let source = deck(nested);
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let mut file = source.clone();
+        let mut label = "Read docs";
+        let mut url = URL;
+        for step in order {
+            file = match step {
+                0 => file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+                1 => {
+                    url = TARGET;
+                    file.set(LINK, props! {Key::wire("url")=>url}).unwrap()
+                },
+                _ => {
+                    label = "New\tdocs";
+                    file.set(FIRST, props! {Key::wire("text")=>label}).unwrap()
+                },
+            };
+            let raw = markup(&file);
+            assert!(
+                raw.contains(r#"u:flag="keep""#) && raw.contains(r#"xml:id="marker""#),
+                "{order:?}"
+            );
+            assert!(
+                raw.split_once("u:flag=")
+                    .unwrap()
+                    .0
+                    .contains(r#"xmlns:u="urn:private""#)
+            );
+            visible(&file, label, url);
+        }
+        let no_link = file.remove(LINK).unwrap();
+        assert!(markup(&no_link).contains(r#"xmlns:u="urn:private""#));
+    }
+}
+
+#[test]
+fn link_attribute_aliases_do_not_match_foreign_names() {
+    let file = deck(
+        r#"<text:a xmlns:z="urn:custom" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="http://www.w3.org/1999/xlink" z:style-name="keep" z:href="retain" t:style-name="T1" x:href="https://example.org">Read docs</text:a>"#,
+    );
+    let next = file.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap();
+    let updated = next.set(FIRST, props! {Key::wire("italic")=>true}).unwrap();
+    let raw = markup(&updated);
+    assert!(raw.contains(r#"z:style-name="keep""#) && raw.contains(r#"z:href="retain""#));
+    visible(&updated, "Read docs", TARGET);
+    assert_eq!(prop(&updated, FIRST, "bold").as_deref(), Some("true"));
+}
+
+#[test]
+fn removing_a_bare_link_keeps_plain_text() {
+    for f in [
+        deck(r#"<text:a xlink:href="https://example.org">Read &amp; learn</text:a>"#),
+        deck(
+            r#"<text:span><text:a xlink:href="https://example.org">Read &amp; learn</text:a></text:span>"#,
+        ),
+    ] {
+        let unlinked = f.remove(LINK).unwrap();
+        assert_eq!(
+            unlinked
+                .get(FIRST)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Read & learn")
+        );
+        assert_eq!(prop(&unlinked, FIRST, "link"), None);
+    }
+}

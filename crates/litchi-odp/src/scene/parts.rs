@@ -488,7 +488,7 @@ pub fn link_title(xml: &str, run: &Run) -> Option<String> {
     let mut reader = reader(tag);
     match reader.read_event().ok()? {
         Event::Start(tag) | Event::Empty(tag) => {
-            qualified_attribute(&tag, b"office:title").or_else(|| attribute(&tag, b"title"))
+            qualified_attribute(&tag, run.link_keys.as_ref()?[2].as_ref()?.as_bytes())
         },
         _ => None,
     }

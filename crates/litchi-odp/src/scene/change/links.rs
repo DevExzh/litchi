@@ -92,13 +92,12 @@ impl<'a> Planner<'a> {
                 Some(StartTag::parse(raw)?)
             };
             let mut updates = Vec::new();
-            if let Some(tag) = &link
-                && let Some(key) = tag.key_of_local("style-name")
-            {
+            let keys = run.link_keys.as_deref();
+            if let Some(key) = keys.and_then(|k| k[1].as_ref()) {
                 updates.push((key.to_owned(), None));
             }
             if let Some(href) = edit.href {
-                let key = link.as_ref().and_then(|tag| tag.key_of_local("href"));
+                let key = keys.and_then(|k| k[0].as_deref());
                 if key.is_none() {
                     updates.push((
                         "xmlns:xlink".into(),
@@ -108,7 +107,7 @@ impl<'a> Planner<'a> {
                 }
                 updates.push((key.unwrap_or("xlink:href").into(), Some(href.into())));
                 if let Some(title) = edit.title {
-                    let key = link.as_ref().and_then(|tag| tag.key_of_local("title"));
+                    let key = keys.and_then(|k| k[2].as_deref());
                     if key.is_none() && title.is_some() {
                         updates.push((
                             "xmlns:office".into(),
@@ -152,7 +151,7 @@ impl<'a> Planner<'a> {
             }
             // Bindings local to an old text:a used to be in scope for its
             // children. Retain them on the promoted span, also on unlink.
-            if run.wrapped.is_none() && !raw.is_empty() && (outer.is_some() || body.contains('<')) {
+            if !raw.is_empty() && (outer.is_some() || body.contains('<')) {
                 for (k, v) in raw_attributes(&raw.as_bytes()[1..]) {
                     if k.starts_with(b"xmlns:") || k == b"xmlns" {
                         attrs.push((unescape(k), Some(unescape(v))));
@@ -172,16 +171,18 @@ impl<'a> Planner<'a> {
             if let Some(outer) = &outer {
                 out.push_str(&outer.write(&attrs, false, false));
             }
-            if let Some(value) = replacement {
-                writer.emit(&mut out, &value.markup)?;
-            } else {
-                writer.emit(&mut out, body)?;
-            }
+            writer.emit(
+                &mut out,
+                body,
+                replacement.as_ref().map(|e| e.markup.as_str()),
+            )?;
             if let Some(outer) = outer {
                 out.push_str(&format!("</{}>", outer.name));
             }
             let fragment = if out.is_empty() {
                 Fragment::Delete
+            } else if !out.contains('<') {
+                Fragment::Text(out)
             } else {
                 Fragment::Markup(out)
             };
@@ -220,7 +221,8 @@ impl Pieces {
         out.push_str(text);
         out.push_str(&self.close);
     }
-    fn emit(&mut self, out: &mut String, body: &str) -> Result<()> {
+    fn emit(&mut self, out: &mut String, body: &str, mut new_text: Option<&str>) -> Result<()> {
+        let replacing = new_text.is_some();
         let mut reader = Reader::from_str(body);
         let mut cursor = 0;
         loop {
@@ -232,23 +234,34 @@ impl Pieces {
                 continue;
             }
             if start > cursor {
-                self.text(out, &body[cursor..start]);
+                if let Some(value) = new_text.take() {
+                    self.emit(out, value, None)?;
+                } else if !replacing {
+                    self.text(out, &body[cursor..start]);
+                }
             }
             cursor = reader.buffer_position() as usize;
             match event {
                 Event::Start(ref e) | Event::Empty(ref e) => {
-                    if e.local_name().as_ref() != b"a" {
+                    if e.local_name().as_ref() != b"a"
+                        && (!replacing || e.local_name().as_ref() == b"span")
+                    {
                         let tag = StartTag::parse(&body[start..cursor])?;
                         out.push_str(&tag.write(&[], matches!(event, Event::Empty(_)), false));
                     }
                 },
-                Event::End(e) if e.local_name().as_ref() == b"a" => {},
+                Event::End(ref e)
+                    if e.local_name().as_ref() == b"a"
+                        || (replacing && e.local_name().as_ref() != b"span") => {},
+                Event::CData(_) if replacing => {},
                 Event::Eof => break,
                 Event::CData(_) => self.text(out, &body[start..cursor]),
                 _ => out.push_str(&body[start..cursor]),
             }
         }
-        if self.first {
+        if let Some(value) = new_text {
+            self.emit(out, value, None)?;
+        } else if self.first {
             self.text(out, "");
         }
         Ok(())
@@ -260,5 +273,5 @@ pub(crate) fn linked_text(out: &mut String, text: &str, href: &str) -> Result<()
         r#"<text:a xlink:type="simple" xlink:href="{}">"#,
         escape_attribute(href)
     );
-    Pieces::new(&StartTag::parse(&raw)?, &[], true).emit(out, &encode("text", text)?.markup)
+    Pieces::new(&StartTag::parse(&raw)?, &[], true).emit(out, &encode("text", text)?.markup, None)
 }

@@ -205,6 +205,7 @@ struct ParagraphBuilder {
 
 struct RunBuilder {
     protected: bool,
+    link_keys: Option<Box<[Option<String>; 3]>>,
     outside: bool,
     link_depth: usize,
     first_link: Option<super::WrappedInline>,
@@ -240,6 +241,7 @@ impl RunBuilder {
     fn new(kind: RunKind, start: usize, content_start: usize, content_end: usize) -> Self {
         Self {
             protected: false,
+            link_keys: None,
             outside: false,
             link_depth: 0,
             first_link: None,

@@ -264,7 +264,7 @@ fn link_and_field_runs_take_formatting() {
     );
     assert!(changed.contains(r#"style:parent-style-name="Internet_20_link""#));
     assert!(
-        changed.contains(r#"text:style-name="T3"><text:a xlink:href="https://example.com" text:style-name="Internet_20_link">site</text:a></text:span>"#),
+        changed.contains(r#"text:style-name="T3"><text:a xlink:href="https://example.com">site</text:a></text:span>"#),
         "{changed}"
     );
     let scene = Scene::parse(&changed).unwrap();

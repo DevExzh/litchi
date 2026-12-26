@@ -35,6 +35,25 @@ impl Projection {
 }
 
 impl Scanner<'_> {
+    // Remember the actual qualified names while the reader still has all
+    // inherited bindings. A producer may also use extension attributes
+    // with the same local names.
+    fn link_keys(&self, element: &BytesStart<'_>) -> Result<Box<[Option<String>; 3]>> {
+        let mut keys = Box::new([None, None, None]);
+        for attr in element.attributes() {
+            let attr = attr.map_err(|e| invalid(e.to_string()))?;
+            let (uri, local) = self.reader.resolver().resolve_attribute(attr.key);
+            let i = match (super::namespace(&uri), local.as_ref()) {
+                (Some(XLINK_NS), b"href") => 0,
+                (Some(TEXT_NS), b"style-name") => 1,
+                (Some(super::OFFICE_NS), b"title") => 2,
+                _ => continue,
+            };
+            keys[i] = Some(String::from_utf8_lossy(attr.key.as_ref()).into_owned());
+        }
+        Ok(keys)
+    }
+
     pub(super) fn open_run_child(
         &mut self,
         ns: Option<&[u8]>,
@@ -46,6 +65,11 @@ impl Scanner<'_> {
         let link = ns == Some(TEXT_NS) && local == b"a";
         let span = ns == Some(TEXT_NS) && local == b"span";
         let control = self.is_control(ns, local);
+        let keys = if link {
+            Some(self.link_keys(element)?)
+        } else {
+            None
+        };
         let href = if link {
             self.attribute(element, XLINK_NS, b"href")?
         } else {
@@ -69,6 +93,7 @@ impl Scanner<'_> {
                 } else {
                     run.link_depth = self.frames.len() + 1;
                     run.href = href;
+                    run.link_keys = keys;
                     run.first_link.get_or_insert(WrappedInline {
                         range: start..0,
                         start_tag: start..end,
@@ -226,9 +251,15 @@ impl Scanner<'_> {
         } else {
             (RunKind::Field, None, None)
         };
+        let keys = if kind == RunKind::Link {
+            Some(self.link_keys(element)?)
+        } else {
+            None
+        };
         if let Some(paragraph) = &mut self.paragraph {
             let mut run = RunBuilder::new(kind, start, end, end);
             run.style_name = style_name;
+            run.link_keys = keys;
             run.href = href;
             paragraph.run = Some(run);
         }
@@ -245,6 +276,7 @@ impl Scanner<'_> {
                 Run {
                     kind: RunKind::Text,
                     protected: false,
+                    link_keys: None,
                     range: plain.start..plain.content_end,
                     content: plain.content_start..plain.content_end,
                     start_tag: plain.start..plain.start,
@@ -322,6 +354,7 @@ impl Scanner<'_> {
                     &mut paragraph.runs,
                     Run {
                         kind,
+                        link_keys: run.link_keys,
                         protected: run.protected || (kind != RunKind::Link && run.href.is_some()),
                         range: run.start..end,
                         content: run.content_start..run.content_end.max(run.content_start),
