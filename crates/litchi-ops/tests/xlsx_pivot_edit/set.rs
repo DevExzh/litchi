@@ -637,3 +637,21 @@ fn excel_saved_filters_can_be_changed() {
     let edited = set(&file, r#""values":"Units:sum","topN":"""#);
     assert_eq!(cells(&edited, "E6:E6"), [["5"]]);
 }
+
+#[test]
+fn preserve_both_filter_operands_across_a_rebuild() {
+    const TABLE: &str = "/xl/pivotTables/pivotTable1.xml";
+    let between = set(&pivot(), r#""labelFilter":"Region:between:A:Z""#);
+    let file = changed(
+        &between,
+        TABLE,
+        r#"stringValue1="A""#,
+        r#"stringValue1="A:2""#,
+    );
+    let edited = set(&file, r#""values":"Units:sum""#);
+    assert!(part(&edited, TABLE).contains(r#"stringValue1="A:2" stringValue2="Z""#));
+    assert_eq!(
+        refused(&pivot(), r#""labelFilter":"Region:between:08:00:17:00""#).code(),
+        Code::UnsupportedProperty
+    );
+}

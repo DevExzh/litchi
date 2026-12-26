@@ -2,7 +2,9 @@
 //! when enumerating pivots. Saved cache records and worksheet cells stay lazy.
 
 use super::super::{
-    Display, Order, PivotTable, Selection, create::selection::LABELS, styles::Style,
+    Display, Order, PivotTable, Selection,
+    create::selection::{Caption, LABELS},
+    styles::Style,
 };
 use super::codec::optional_xstring;
 use super::model::PivotTableParser;
@@ -493,17 +495,29 @@ impl Report {
                     count = kind == "count"
                         && fld == row
                         && attr(b"iMeasureFld").as_deref() == Some("0");
-                    if let Some(&(name, _, _)) = LABELS.iter().find(|l| l.1 == kind)
+                    if let Some(op) = LABELS.iter().position(|l| l.1 == kind)
                         && let Some(column) =
                             fld.and_then(|i| self.table.field_names.get(i as usize))
                         && let Some(a) = text(b"stringValue1")
                     {
-                        let mut expression = format!("{column}:{name}:{a}");
-                        if let Some(b) = text(b"stringValue2") {
-                            expression.push(':');
-                            expression.push_str(&b);
+                        let b = text(b"stringValue2").unwrap_or_default();
+                        let name = LABELS[op].0;
+                        if op < 10 {
+                            self.selection.label_filter = Some(format!("{column}:{name}:{a}"));
+                        } else if !a.contains([':', ','])
+                            && !b.contains([':', ','])
+                            && !b.is_empty()
+                        {
+                            self.selection.label_filter = Some(format!("{column}:{name}:{a}:{b}"));
+                        } else {
+                            self.custom_items = true;
                         }
-                        self.selection.label_filter = Some(expression);
+                        self.selection.saved = Some(Caption {
+                            column: column.clone(),
+                            op,
+                            first: a,
+                            second: b,
+                        });
                     }
                 },
                 Tag::Top

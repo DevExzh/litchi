@@ -72,7 +72,10 @@ impl Package {
         if request.selection.top_n.is_some() || request.selection.clear_top {
             selection.top_n = request.selection.top_n;
         }
-        if let Some(filter) = &request.selection.label_filter {
+        if let Some(filter) = &request.selection.label_filter
+            && selection.label_filter.as_ref() != Some(filter)
+        {
+            selection.saved = None;
             selection.label_filter = (!filter.is_empty()).then(|| filter.clone());
         }
         if (request.displays.is_empty()

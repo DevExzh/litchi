@@ -51,6 +51,16 @@ pub struct Selection {
     pub clear_top: bool,
     /// A row field, comparison and one or two operands separated by colons.
     pub label_filter: Option<String>,
+    pub(in crate::pivot) saved: Option<Caption>,
+}
+
+/// Preserve separate operands even when they contain wire delimiters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::pivot) struct Caption {
+    pub column: String,
+    pub op: usize,
+    pub first: String,
+    pub second: String,
 }
 
 // Excel's built-in English custom lists. Other labels retain their lexical order.
@@ -109,17 +119,43 @@ impl<'a> Label<'a> {
             .position(|l| l.0.eq_ignore_ascii_case(kind))
             .ok_or_else(invalid)?;
         let (first, second) = if op >= 10 {
-            value
+            let pair = value
                 .split_once([':', ','])
                 .filter(|(_, b)| !b.is_empty())
-                .ok_or_else(invalid)?
+                .ok_or_else(invalid)?;
+            if pair.1.contains([':', ',']) {
+                return Err(unsupported(
+                    "labelFilter",
+                    "a between filter needs two unambiguous bounds",
+                ));
+            }
+            pair
         } else {
             (value, "")
+        };
+        Self::bind(source, view, name, op, first, second)
+    }
+    fn bind(
+        source: &Source,
+        view: &View,
+        name: &str,
+        op: usize,
+        first: &'a str,
+        second: &'a str,
+    ) -> Result<Self> {
+        let invalid = || {
+            bad(
+                "labelFilter",
+                "expected a row heading and a nonempty caption",
+            )
         };
         if first.is_empty() {
             return Err(invalid());
         }
-        if value.contains(['*', '?', '~']) || value.encode_utf16().count() > 255 {
+        if [first, second]
+            .iter()
+            .any(|v| v.contains(['*', '?', '~']) || v.encode_utf16().count() > 255)
+        {
             return Err(unsupported(
                 "labelFilter",
                 "expected a short literal caption",
@@ -181,12 +217,17 @@ impl Selection {
         if order != Order::Manual && view.rows.is_empty() && view.cols.is_empty() {
             return Err(unsupported("sort", "sorting needs a row or column field"));
         }
-        let label = self
-            .label_filter
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|text| Label::parse(source, view, text))
-            .transpose()?;
+        let label = if let Some(c) = &self.saved {
+            Some(Label::bind(
+                source, view, &c.column, c.op, &c.first, &c.second,
+            )?)
+        } else {
+            self.label_filter
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|text| Label::parse(source, view, text))
+                .transpose()?
+        };
         let top = self.top_n;
         let mut visible = Vec::new();
         if let Some(label) = &label {

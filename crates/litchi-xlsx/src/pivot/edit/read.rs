@@ -311,7 +311,7 @@ impl Existing {
 
         if let Some(filters) = root.child("filters") {
             let n = usize::from(report.selection.top_n.is_some())
-                + usize::from(report.selection.label_filter.is_some());
+                + usize::from(report.selection.saved.is_some());
             if n == 0
                 || n != filters.children.len()
                 || (n > 1 && !root.flag("multipleFieldFilters", true))
