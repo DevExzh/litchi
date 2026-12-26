@@ -41,7 +41,8 @@ where
     'a: 'static,
 {
     /// Text for addressing this shape's paragraphs. Leading blank paragraphs
-    /// are retained even when [`Self::text`] suppresses outer whitespace.
+    /// and outer line breaks are retained even when [`Self::text`] suppresses
+    /// outer whitespace.
     /// Reading it does not require a valid character formatting table.
     #[must_use]
     pub fn paragraph_text(&self) -> Option<&str> {

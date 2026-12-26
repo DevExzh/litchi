@@ -191,6 +191,7 @@ fn unsupported_run_values_warn_and_invalid_values_fail() {
         ("LANG", "eo-001"),
         ("FoNt", "A typeface name of more than thirty-one units"),
         ("BAseline", "10.5%"),
+        ("BAseline", " 10.5% "),
         ("BaSeLiNe", "super"),
     ] {
         let json = format!(
@@ -212,6 +213,8 @@ fn unsupported_run_values_warn_and_invalid_values_fail() {
         ("LaNg", "en--GB"),
         ("LANG", "123"),
         ("LaNg", "en GB"),
+        ("BaseLine", "100.5%"),
+        ("BaseLine", "ten%"),
     ] {
         let json = format!(
             r#"[{{"command":"add","type":"run","parent":"{BODY}","props":{{"text":"Other","{key}":"{val}"}}}}]"#
@@ -220,6 +223,25 @@ fn unsupported_run_values_warn_and_invalid_values_fail() {
         let error = src.apply_with(&items[0], &options).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn a_whole_baseline_percentage_can_have_a_decimal_point_and_spaces() {
+    let src = super::eager(&fixture("ole/ppt/text_shapes.ppt"));
+    for (value, expected) in [("10.0%", "10%"), (" -25% ", "-25%"), (" 40.00 ", "40%")] {
+        for text_first in [true, false] {
+            let (text, baseline) = (Key::wire("text"), Key::wire("BaseLine"));
+            let node = NewNode::wire("run");
+            let node = if text_first {
+                node.prop(text, "Up").prop(baseline, value)
+            } else {
+                node.prop(baseline, value).prop(text, "Up")
+            };
+            let file = reopen(&src.add(BODY, node).unwrap().file);
+            let run = format!("{BODY}/run[2]");
+            assert_eq!(prop(&file, &run, "baseline").as_deref(), Some(expected));
+        }
     }
 }
 
@@ -266,7 +288,7 @@ fn insert_beside_a_break_checks_the_utf16_position_and_parent() {
         .unwrap();
         let added = src.add(BODY, node().at(placement)).unwrap();
         let out = reopen(&added.file);
-        assert_eq!(text(&out, BODY), expected.trim_start());
+        assert_eq!(text(&out, BODY), expected);
         assert_eq!(super::paths(&out, "linebreak").len(), 4);
         let native = litchi_ppt::Package::from_bytes(&out.to_bytes().unwrap()).unwrap();
         let presentation = native.presentation().unwrap();
@@ -284,7 +306,17 @@ fn insert_beside_a_break_checks_the_utf16_position_and_parent() {
         assert_eq!(text(&out, &added.path.to_string()), "X");
         assert_eq!(text(&out, "/slide[1]/shape[3]/paragraph[2]"), "C\u{b}D");
     }
+    // A break is all of the last paragraph.
+    let last = src
+        .set("/slide[1]/shape[3]", wire_entries(&["text=abc\r\u{b}"][..]))
+        .unwrap();
+    let last = reopen(&last);
     let other = "/slide[1]/shape[3]/paragraph[2]/linebreak[1]";
+    assert_eq!(super::paths(&last, "linebreak"), [other]);
+    let second = "/slide[1]/shape[3]/paragraph[2]";
+    let add = node().at(Placement::after(other).unwrap());
+    let out = reopen(&last.add(second, add).unwrap().file);
+    assert_eq!(text(&out, second), "\u{b}X");
     let trailing = src
         .set("/slide[1]/shape[3]", wire_entries(&["text=A\u{b}"][..]))
         .unwrap();

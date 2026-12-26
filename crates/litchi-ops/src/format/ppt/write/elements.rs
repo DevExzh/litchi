@@ -851,7 +851,9 @@ fn admit_run(
                             && !name.contains(char::is_control)
                             && name.encode_utf16().count() > 31
                         {
-                            return Err(unsupported("PPT typefaces are limited to 31 UTF-16 units"));
+                            return Err(unsupported(
+                                "PPT typefaces are limited to 31 UTF-16 units",
+                            ));
                         }
                         let index = fonts.index(file, name)?;
                         let slot = if entry.spec.name == "font.ea" {
@@ -869,14 +871,23 @@ fn admit_run(
                         }
                         let n = match value {
                             Scalar::Text(s) => {
-                                let number = s.strip_suffix('%').unwrap_or(s);
-                                if matches!(s.trim(), "super" | "sub" | "none" | "false") ||
-                                    crate::value::parse_number(number).is_ok_and(|n| n.fract() != 0.0 && n.abs() <= 100.0) {
-                                    return Err(unsupported("PPT baseline requires a whole percentage"));
+                                let value = s.trim();
+                                let number = value.strip_suffix('%').unwrap_or(value);
+                                let n = crate::value::parse_number(number)
+                                    .ok()
+                                    .filter(|n| n.abs() <= 100.0);
+                                if matches!(value, "super" | "sub" | "none" | "false")
+                                    || n.is_some_and(|n| n.fract() != 0.0)
+                                {
+                                    return Err(unsupported(
+                                        "PPT baseline requires a whole percentage",
+                                    ));
                                 }
-                                crate::value::parse_integer(number).ok()
-                                    .filter(|n| (-100..=100).contains(n))
-                                    .ok_or_else(|| invalid("baseline is an integral percentage between -100 and 100"))? as i16
+                                n.ok_or_else(|| {
+                                    invalid(
+                                        "baseline is an integral percentage between -100 and 100",
+                                    )
+                                })? as i16
                             },
                             Scalar::Bool(enabled) => {
                                 script = Some(Script {

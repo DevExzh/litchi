@@ -65,8 +65,9 @@ fn differences<'a>(
 
 /// The stored patch of `operations`, whose undo starts with the record states.
 ///
-/// Without room for them the operations stand alone if their undo works. An
-/// undo that needs the states is refused with the limit they exceed.
+/// Without room for them, or for a source with two presentation formats, the
+/// operations stand alone if their undo works. An undo that needs the states
+/// is refused with the reason they are missing.
 pub(super) fn store(
     patch: &Patch,
     limits: PatchLimits,
@@ -87,7 +88,7 @@ pub(super) fn store(
             complete.push(ReversibleOperation::new(last.forward().clone(), inverse));
             build(complete, forward.clone(), reverse)
         });
-    let Err(error @ (PatchError::BlobLimit { .. } | PatchError::JsonLimit { .. })) = stored else {
+    let Err(error) = stored else {
         return stored;
     };
     let stored = build(operations, forward, reverse)?;
