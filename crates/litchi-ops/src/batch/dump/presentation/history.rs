@@ -8,6 +8,8 @@ use super::{Out, Props};
 use crate::batch::BatchItem;
 use crate::transaction::SemanticLimits;
 
+mod strings;
+
 /// A blank slide with its placeholders.
 const SLIDE: usize = 1400;
 /// The presentation, its relationships and the content types when a slide is
@@ -24,6 +26,7 @@ pub(super) struct Slide {
     pub(super) content: usize,
     pub(super) timing: usize,
     pub(super) effects: usize,
+    pub(super) placeholders: usize,
 }
 
 /// The non-table replay is the baseline. At each grid remember the slide
@@ -32,6 +35,7 @@ pub(super) struct Slide {
 #[derive(Default)]
 struct Charge {
     bytes: usize,
+    strings: usize,
     commits: usize,
     history: usize,
 }
@@ -55,6 +59,7 @@ struct Grid {
     before: usize,
     commits: usize,
     bytes: usize,
+    strings: usize,
 }
 
 pub(super) fn table_set(item: &BatchItem<'_>) -> bool {
@@ -74,6 +79,7 @@ pub(super) fn select(
     let mut history = 0usize;
     for (i, slide) in slides.iter().enumerate() {
         let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
+        let first_grid = grids.len();
         let mut cost = Charge {
             bytes: SLIDE,
             ..Charge::default()
@@ -96,6 +102,7 @@ pub(super) fn select(
                     before: cost.bytes,
                     commits: cost.commits,
                     bytes: grid_bytes(item),
+                    strings: 0,
                 });
                 adding = false;
                 continue;
@@ -131,6 +138,13 @@ pub(super) fn select(
             cost.step(bytes, adding && join);
             adding = join;
         }
+        if grids.len() > first_grid {
+            cost.strings = strings::prefix(
+                &out.items[slide.first..end],
+                slide.placeholders,
+                &mut grids[first_grid..],
+            );
+        }
         if slide.effects != 0 {
             cost.step(
                 slide.timing.max(slide.effects.saturating_mul(EFFECT)),
@@ -157,6 +171,7 @@ pub(super) fn select(
         let added = grid.bytes + grid.alt.unwrap_or_default();
         let edits = 1 + usize::from(grid.alt.is_some());
         let size = cost.bytes.saturating_add(added);
+        let strings = cost.strings.saturating_add(grid.strings);
         let later = cost.commits - grid.commits;
         // The new XML is retained once by this add, then twice for
         // each later commit. Future tables pay for their own preimages.
@@ -177,7 +192,10 @@ pub(super) fn select(
             extra
         };
         if operations + edits > limits.max_operations()
-            || size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
+            || strings > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
+            // Retain the conservative serialized bound even for the final
+            // grid. It can join several runs into a single text token.
+            || size > super::XML_TOKEN_BYTES
             || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()
             || history.saturating_add(extra) > limits.max_snapshot_bytes()
         {
@@ -188,6 +206,7 @@ pub(super) fn select(
         history += extra;
         operations += edits;
         cost.bytes = size;
+        cost.strings = strings;
     }
     keep
 }
@@ -251,7 +270,10 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             adding = add;
         }
         let last = size.max(slide.content);
-        if table && last > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {
+        if table
+            && strings::prefix(&out.items[slide.first..end], slide.placeholders, &mut [])
+                > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
+        {
             return false;
         }
         // Spread what the source has beyond the properties over the items.
@@ -312,6 +334,7 @@ mod tests {
                 content: 1900,
                 timing: effects * 800,
                 effects,
+                placeholders: 0,
             });
             out.add("/", ElementKind::Slide, props(&["layout"]));
             let path = format!("/slide[{i}]");

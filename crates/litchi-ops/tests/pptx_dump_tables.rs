@@ -542,3 +542,102 @@ fn proofing_metadata_and_empty_properties_are_not_table_losses() {
     assert!(table_warnings(&office).is_empty());
     assert!(replay(&office).get("/slide[3]/table[1]").is_ok());
 }
+
+/// A producer can supply a slide whose grid already exceeds the string
+/// budget used when appending the next drawing.
+fn grids(rows: &[usize], trailing_box: bool) -> File {
+    let mut source = deck();
+    if trailing_box {
+        source = source
+            .add(
+                SLIDE,
+                NewNode::wire("shape")
+                    .prop(Key::wire("width"), "3in")
+                    .prop(Key::wire("height"), "1in")
+                    .prop(Key::wire("text"), "After"),
+            )
+            .unwrap()
+            .file;
+    }
+    rewrite(&source, |xml| {
+        let start = xml.find("<p:graphicFrame ").unwrap();
+        let end = xml.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len();
+        let frame = &xml[start..end];
+        let grid = &frame[frame.find("<a:tblGrid>").unwrap()..frame.find("</a:tbl>").unwrap()];
+        let cols = r#"<a:gridCol w="200000"/>"#.repeat(10);
+        let cells = "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>λ</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>".repeat(10);
+        let row = format!(r#"<a:tr h="350000">{cells}</a:tr>"#);
+        let mut frames = String::new();
+        for (i, &n) in rows.iter().enumerate() {
+            let part = frame
+                .replace(r#"id="2""#, &format!(r#"id="{}""#, i + 20))
+                .replace("Table 1", &format!("Table {}", i + 1))
+                .replace(
+                    r#"cx="8229600" cy="741680""#,
+                    &format!(r#"cx="2000000" cy="{}""#, 350000 * n),
+                )
+                .replace(
+                    grid,
+                    &format!("<a:tblGrid>{cols}</a:tblGrid>{}", row.repeat(n)),
+                );
+            frames.push_str(&part);
+        }
+        xml.replace(frame, &frames)
+    })
+}
+
+#[test]
+fn budget_decoded_grid_strings_before_the_next_drawing() {
+    for (rows, trailing_box, omitted) in [
+        (&[900][..], true, Some(1)),
+        (&[880], true, None),
+        (&[1000], false, None),
+        (&[1000, 2], false, Some(1)),
+        (&[500, 500], false, None),
+        (&[500, 500, 500], false, Some(2)),
+        (&[300, 300, 300], true, Some(3)),
+    ] {
+        let source = grids(rows, trailing_box);
+        let result = replay(&source);
+        let kept = rows.len() - usize::from(omitted.is_some());
+        assert!(result.get(&format!("{SLIDE}/table[{}]", kept + 1)).is_err());
+        if kept != 0 {
+            assert!(
+                result.get(&format!("{SLIDE}/table[{kept}]")).is_ok(),
+                "{rows:?}"
+            );
+        }
+        if trailing_box {
+            assert_eq!(
+                result
+                    .get("/slide[1]/shape[1]")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("After")
+            );
+        }
+        let warnings = table_warnings(&source);
+        assert_eq!(warnings.len(), usize::from(omitted.is_some()), "{rows:?}");
+        if let Some(index) = omitted {
+            assert!(
+                warnings[0].contains(&format!("omitted 1 table, first at {SLIDE}/table[{index}]"))
+            );
+        }
+    }
+}
+
+#[test]
+fn table_prefix_accepts_the_exact_string_limit() {
+    // The blank slide and this grid leave 851 decoded bytes before the
+    // append. Exercise the inclusive boundary with multibyte cell text.
+    let input = grids(&[893], true);
+    for padding in [851, 852] {
+        let source = rewrite(&input, |xml| {
+            xml.replacen(">λ<", &format!(">{}λ<", "x".repeat(padding)), 1)
+        });
+        assert_eq!(replay(&source).get(TABLE).is_ok(), padding == 851);
+    }
+}

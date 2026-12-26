@@ -126,6 +126,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 content,
                 timing,
                 effects: 0,
+                placeholders: 0,
             });
         }
         out.add("/", ElementKind::Slide, props);
@@ -286,6 +287,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
         #[cfg(feature = "pptx")]
         let kept_placeholders = count;
+        #[cfg(feature = "pptx")]
+        if let Some(slide) = sizes.last_mut() {
+            slide.placeholders = kept_placeholders;
+        }
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
@@ -443,15 +448,17 @@ fn skip(skipped: &mut Vec<(ElementKind, String, usize)>, node: &Node<'_>) {
     }
 }
 
+/// The OPC publication audit bounds each XML token independently.
+const XML_TOKEN_BYTES: usize = 4 * 1024 * 1024;
+
 fn shape_text(shape: &Node<'_>, long_text: &mut Option<(String, usize)>) -> Result<String> {
     let flat = text(shape)?;
     // Joining individually valid runs can exceed the OPC publication
     // limit for one XML token. Breaks and entity references split tokens.
-    const TOKEN: usize = 4 * 1024 * 1024;
-    if flat.len() > TOKEN
+    if flat.len() > XML_TOKEN_BYTES
         && flat
             .split(['\n', '\r', '\u{b}', '&', '<', '>', '"', '\''])
-            .any(|s| s.len() > TOKEN)
+            .any(|s| s.len() > XML_TOKEN_BYTES)
     {
         let (_, count) = long_text.get_or_insert_with(|| (shape.positional_path().to_string(), 0));
         *count += 1;
