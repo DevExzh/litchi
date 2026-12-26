@@ -890,7 +890,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
-- Excel reads common statistical formulas and print titles in ODS files. Editing or copying a sheet keeps its print titles, and area chart series keep their labels and colors in Excel.
+- Excel calculates common statistical formulas in ODS files, including `BETA.DIST` with a computed cumulative argument. Print titles follow sheet and line edits, and Excel shows area charts in the intended series order, including percent-stacked charts.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
 - Excel opens XLSX files with a pivot table whose source column holds both dates and numbers. Files that earlier versions wrote with such a column did not open.
 - XLSX pivot tables show the same results as Excel after a refresh when the source has logical values, errors or text among its numbers.
