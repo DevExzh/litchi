@@ -298,3 +298,26 @@ fn added_mtef_keeps_the_kind_its_version_names() {
         assert_eq!(prop(&read, &path, "latex"), prop(&file, source, "latex"));
     }
 }
+
+#[cfg(feature = "equation")]
+#[test]
+fn reapplying_word_equation_sources_preserves_the_native_object() {
+    for file in owners(TRIGONOMETRIC_RATIOS) {
+        let paths = equation_paths(&file);
+        for path in &paths[..2] {
+            for (key, read) in [("LaTeX", "latex"), ("formula", "latex"), ("MTEF", "mtef")] {
+                let value = prop(&file, path, read).unwrap();
+                let set = file
+                    .set(
+                        path,
+                        props! { litchi_ops::Key::wire(key) => value.as_str() },
+                    )
+                    .unwrap();
+                assert!(
+                    set.to_bytes().unwrap() == TRIGONOMETRIC_RATIOS,
+                    "{path} {key}"
+                );
+            }
+        }
+    }
+}
