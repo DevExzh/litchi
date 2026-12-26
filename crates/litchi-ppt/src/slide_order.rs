@@ -6617,8 +6617,7 @@ fn scan_slide_relationships(root: &crate::Record) -> Result<SlideRelationships> 
 }
 
 fn scan_ppt_record(record: &crate::Record, output: &mut SlideRelationships) -> Result<()> {
-    if record.record_type == crate::RecordType::ProgBinaryTag
-        && tag_version(&record.data).is_none()
+    if record.record_type == crate::RecordType::ProgBinaryTag && tag_version(&record.data).is_none()
     {
         return Ok(());
     }
@@ -7559,9 +7558,7 @@ fn rewrite_slide_relationships(
     pictures: &BTreeMap<u32, u32>,
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
-    if root.record_type == crate::RecordType::ProgBinaryTag
-        && tag_version(&root.data).is_none()
-    {
+    if root.record_type == crate::RecordType::ProgBinaryTag && tag_version(&root.data).is_none() {
         return Ok(());
     }
     if root.record_type == crate::RecordType::InteractiveInfoAtom {
