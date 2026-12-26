@@ -41,29 +41,32 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
         lists.undefined = nums.to_vec();
         return Ok(lists);
     };
-    let mut places = HashMap::new();
+    // All maps are of one type, which is compiled once.
+    let mut places: HashMap<u32, usize> = HashMap::new();
     for (place, definition) in catalog.abstract_nums().iter().enumerate() {
         places.entry(definition.id()).or_insert(place);
     }
-    let mut by_id = HashMap::new();
-    for num in catalog.nums() {
-        by_id.entry(num.id()).or_insert(num);
+    let mut by_id: HashMap<u32, usize> = HashMap::new();
+    for (at, num) in catalog.nums().iter().enumerate() {
+        by_id.entry(num.id()).or_insert(at);
     }
+    // An instance, and the place and the identifier of its definition.
     let found = |num: u32| {
-        let num = by_id.get(&num)?;
-        Some((num, *places.get(&num.abstract_num_id()?)?))
+        let num = catalog.nums().get(*by_id.get(&num)?)?;
+        let definition = num.abstract_num_id()?;
+        Some((num, *places.get(&definition)?, definition))
     };
-    let mut users: HashMap<usize, usize> = HashMap::new();
-    for (_, place) in nums.iter().filter_map(|num| found(*num)) {
-        *users.entry(place).or_default() += 1;
+    let mut users: HashMap<u32, usize> = HashMap::new();
+    for (_, _, definition) in nums.iter().filter_map(|num| found(*num)) {
+        *users.entry(definition).or_default() += 1;
     }
-    let mut losses = HashMap::new();
-    // The new identifier of a definition, or of the one that an instance
-    // with levels of its own gets.
-    let mut definitions: HashMap<(usize, Option<u32>), i64> = HashMap::new();
+    let mut losses: HashMap<u32, usize> = HashMap::new();
+    // The new definitions that instances without levels of their own share.
+    let mut shared: HashMap<u32, usize> = HashMap::new();
+    let mut count = 0;
     let mut instances = Vec::new();
     for (&wanted, number) in nums.iter().zip(FIRST..) {
-        let Some((num, place)) = found(wanted) else {
+        let Some((num, place, id)) = found(wanted) else {
             lists.numbers.push(0);
             lists.undefined.push(wanted);
             continue;
@@ -75,18 +78,23 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
         });
         // Word counts on through all instances of a definition, also through
         // those with levels of their own, which become a definition here.
-        if replaced.is_some() && users.get(&place).is_some_and(|users| *users > 1) {
+        if replaced.is_some() && users.get(&id).is_some_and(|users| *users > 1) {
             lost.push("lvlOverride");
         }
-        let next = FIRST + definitions.len() as i64;
-        let key = (place, replaced.is_some().then_some(wanted));
-        let definition = *definitions.entry(key).or_insert(next);
-        if definition == next {
+        // An instance with levels of its own gets a definition of its own.
+        let new = if replaced.is_some() {
+            count
+        } else {
+            *shared.entry(id).or_insert(count)
+        };
+        let definition = FIRST + new as i64;
+        if new == count {
+            count += 1;
             let source = &catalog.abstract_nums()[linked(catalog, place)];
             lists.define(catalog, source, replaced.as_ref(), definition, &mut lost);
         }
         if !lost.is_empty() {
-            let known = losses.entry(place).or_insert(lists.losses.len());
+            let known = losses.entry(id).or_insert(lists.losses.len());
             match lists.losses.get_mut(*known) {
                 Some((_, known)) => {
                     lost.retain(|key| !known.contains(key));
