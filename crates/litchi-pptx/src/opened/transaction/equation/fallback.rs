@@ -19,14 +19,29 @@ impl Block {
 
 /// The edit that gives block `index` of `xml` a text Fallback: a copy of
 /// its Choice shape in which every equation is a run of its linear form,
-/// with no picture fill. Office ignores the Fallback; other readers show
+/// preserving any background picture. Office ignores the Fallback; other readers show
 /// the text.
 pub(super) fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<usize>, String)> {
     let (sites, blocks) = sites::scan(xml)?;
     let block = blocks
         .get(index)
         .ok_or_else(|| invalid("the equation block disappeared"))?;
-    let shape = block.choice_by_id(xml, id)?;
+    let mut shape = block.choice_by_id(xml, id)?;
+    // A background picture is user content. Preserve its whole shape,
+    // refreshing only the linear text from the corresponding Choice.
+    let mut body = None;
+    if block.blip.is_some() && !block.preview() {
+        let text = |range: &Range<usize>| block.bodies.iter().find(|b| range.contains(&b.start));
+        for target in &block.fallback_shapes {
+            if cnvpr_id(&xml[target.clone()])? == Some(id)
+                && let (Some(from), Some(to)) = (text(&shape), text(target))
+            {
+                shape = from.clone();
+                body = Some(to.clone());
+                break;
+            }
+        }
+    }
     let mut copy = Splice::default();
     for site in sites
         .iter()
@@ -41,6 +56,9 @@ pub(super) fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<
     }
     let copy = String::from_utf8(copy.apply(&xml[shape], usize::MAX)?)
         .map_err(|error| Error::Xml(error.to_string()))?;
+    if let Some(target) = body {
+        return Ok((target, copy));
+    }
     if block.shared {
         // Only a corresponding fallback shape belongs to this equation.
         // Never create or discard another drawing to make the branches match.

@@ -442,7 +442,7 @@ fn block(paragraphs: &str) -> String {
         concat!(
             r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">"#,
             r#"<mc:Choice Requires="a14"><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{}</p:txBody></p:sp></mc:Choice>"#,
-            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
+            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"><a:spLocks noTextEdit="1" noMove="1" noResize="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
         ),
         paragraphs
     )
@@ -667,7 +667,7 @@ fn a_picture_follows_the_paragraph_alignment() -> Result<()> {
         concat!(
             r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">"#,
             r#"<mc:Choice Requires="a14"><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="3000000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr anchor="b"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>{}</a:p></p:txBody></p:sp></mc:Choice>"#,
-            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="3000000"/></a:xfrm><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
+            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"><a:spLocks noTextEdit="1" noMove="1" noResize="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="3000000"/></a:xfrm><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
         ),
         MATH
     );
@@ -905,6 +905,32 @@ fn equation_edits_preserve_sibling_drawings_in_both_branches() -> Result<()> {
         assert_eq!(replaced.matches(label).count(), 1 + usize::from(both));
         assert_eq!(latex_of(replaced.as_bytes()), ["yz", "v"]);
         assert!(fallback(&replaced).contains(">yz<"));
+    }
+    Ok(())
+}
+
+#[test]
+fn picture_fills_are_not_equation_previews() -> Result<()> {
+    let fill =
+        r#"<a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
+    for shared in [true, false] {
+        let mut body = block(&format!("<a:p>{MATH}</a:p>"))
+            .replace(r#"<a:spLocks noTextEdit="1" noMove="1" noResize="1"/>"#, "")
+            .replace("<a:p/>", "<a:p><a:r><a:t>x</a:t></a:r></a:p>");
+        if shared {
+            body = body.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
+        }
+        let pkg = with_slide(HANDOUT, "/ppt/slides/slide2.xml", &mixed_slide(&body));
+        let mut edit = pkg.edit()?;
+        edit.set_equation(1usize, 0, EquationSource::Latex("yz"))?;
+        let after = edit.commit()?.into_package();
+        let xml = slide2(&after);
+        assert!(fallback(&xml).contains(">yz<"));
+        assert_eq!(xml.matches(fill).count(), 1 + usize::from(shared));
+        assert_eq!(
+            image_targets(&pkg, "/ppt/slides/slide2.xml"),
+            image_targets(&after, "/ppt/slides/slide2.xml")
+        );
     }
     Ok(())
 }

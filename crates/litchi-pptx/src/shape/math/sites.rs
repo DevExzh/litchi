@@ -61,11 +61,21 @@ pub(crate) struct Block {
     pub(crate) insets: [i64; 4],
     /// The `a:blip` start tag of the Fallback shape's picture fill.
     pub(crate) blip: Option<Range<usize>>,
+    /// A picture on the native shape belongs to that drawing.
+    pub(crate) choice_picture: bool,
+    /// The edit and placement locks PowerPoint puts on rendered previews.
+    pub(crate) preview_locks: bool,
+    /// Text bodies used to refresh a fallback without changing its fill.
+    pub(crate) bodies: Vec<Range<usize>>,
     /// The whole `a:stretch` element of the Fallback shape's picture fill.
     pub(crate) stretch: Option<Range<usize>>,
 }
 
 impl Block {
+    pub(crate) const fn preview(&self) -> bool {
+        self.blip.is_some() && self.preview_locks && !self.choice_picture
+    }
+
     /// The drawing enclosing this equation, even in a shared Choice.
     pub(crate) fn drawing(&self, at: usize) -> Result<Range<usize>> {
         self.choice_shapes
@@ -281,6 +291,15 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                         (Space::Dml, b"spAutoFit", Tag::BodyProperties) if choice => {
                             record.autofit = true;
                         },
+                        (Space::Dml, b"spLocks", _) if !choice && in_shape(3) => {
+                            record.preview_locks =
+                                [b"noTextEdit".as_slice(), b"noMove", b"noResize"]
+                                    .iter()
+                                    .all(|key| integer_attribute(element, key) == Some(1));
+                        },
+                        (Space::Dml, b"blipFill", Tag::ShapeProperties) if choice => {
+                            record.choice_picture = true;
+                        },
                         (Space::Dml, b"blip", Tag::BlipFill)
                             if !choice && record.blip.is_none() =>
                         {
@@ -391,6 +410,11 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                             };
                             block.shared |= !shapes.is_empty();
                             shapes.push(frame.start..end);
+                        }
+                    },
+                    Tag::TextBody => {
+                        if let Some((block, _)) = frame.owner {
+                            blocks[block].bodies.push(frame.start..end);
                         }
                     },
                     Tag::Fallback => {

@@ -733,7 +733,7 @@ impl Edit {
         let shape_id = cnvpr_id(&xml[block.drawing(site.element.start)?])?
             .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
-        let candidate = if equation_only(&block) && block.blip.is_some() {
+        let candidate = if equation_only(&block) && block.preview() {
             let inherited = self.placeholder_inheritance(&selected.part_name, &xml, shape_id)?;
             let picture = render(
                 &prepared.omml,
@@ -796,7 +796,7 @@ impl Edit {
             self.working.clone()
         };
         let mut next = splice.apply(&xml, shape_limits.output_bytes())?;
-        if !(equation_only(&block) && block.blip.is_some()) {
+        if !(equation_only(&block) && block.preview()) {
             let (range, fallback) = text_fallback(&next, index, shape_id)?;
             let mut splice = Splice::default();
             splice.replace(range, fallback);
