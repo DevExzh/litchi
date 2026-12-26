@@ -13,11 +13,15 @@ pub(super) fn update(
     rename: Option<&str>,
     moving: bool,
 ) -> Result<()> {
-    let tab = scope
-        .checked_sub(1)
-        .and_then(|i| globals.bounds.get(usize::from(i)))
-        .and_then(|sheet| crate::sheet_features::read::sheet_name(sheet.record.payload(bytes)));
+    let tab_name = |scope: u16| {
+        scope
+            .checked_sub(1)
+            .and_then(|i| globals.bounds.get(usize::from(i)))
+            .and_then(|sheet| crate::sheet_features::read::sheet_name(sheet.record.payload(bytes)))
+    };
+    let tab = tab_name(scope);
     let mut ambiguous = false;
+    let mut locals = std::collections::BTreeSet::new();
     for label in globals.records.iter().filter(|r| r.kind == stream::LBL) {
         let p = label.payload(bytes);
         if p.len() >= 15
@@ -26,7 +30,11 @@ pub(super) fn update(
             && crate::defined_names::unicode_name_eq(&user_name(p)?, old)
         {
             ambiguous = true;
-            break;
+            if scope == 0
+                && let Some(sheet) = tab_name(stream::u16_at(p, 8))
+            {
+                locals.insert(crate::sheet_name::key(&sheet));
+            }
         }
     }
 
@@ -41,6 +49,11 @@ pub(super) fn update(
         }
         if let Some(sheet) = prefix.strip_suffix('!') {
             let sheet = unquote(sheet);
+            // A qualified destination binds to the local spelling before
+            // the workbook name. Never change it on a global edit.
+            if !locals.is_empty() && locals.contains(&crate::sheet_name::key(&sheet)) {
+                return Ok(None);
+            }
             if tab
                 .as_ref()
                 .is_some_and(|t| !crate::sheet_name::equivalent(t, &sheet))
@@ -60,7 +73,7 @@ pub(super) fn update(
                 "a hyperlink refers to this defined name",
             ));
         };
-        if ambiguous && (prefix.is_empty() || tab.is_none()) {
+        if ambiguous && prefix.is_empty() {
             return Err(field_refusal(
                 "name",
                 "the hyperlink destination has more than one possible name scope",

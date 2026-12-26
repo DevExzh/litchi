@@ -454,3 +454,40 @@ fn sheet_removal_checks_only_surviving_links() {
         .remove("/Data")
         .unwrap();
 }
+
+#[test]
+fn qualified_link_resolves_local_before_global() {
+    let mut book = two_sheets();
+    for scope in ["workbook", "Data"] {
+        book = book
+            .add(
+                "/",
+                NewNode::wire("namedrange")
+                    .prop(Key::wire("name"), "Budget")
+                    .prop(Key::wire("scope"), scope)
+                    .prop(Key::wire("ref"), "Data!$A$1"),
+            )
+            .unwrap()
+            .file;
+    }
+    let book = link(&book, "/Other", "A1", "#Data!Budget");
+    let global = book
+        .set(
+            "/namedrange[1]",
+            props! {Key::wire("name")=>"GeneralBudget"},
+        )
+        .unwrap();
+    assert_eq!(
+        property(&global, "/Other/A1", "link").as_deref(),
+        Some("#Data!Budget")
+    );
+    let local = book
+        .set("/namedrange[2]", props! {Key::wire("name")=>"LocalBudget"})
+        .unwrap();
+    assert_eq!(
+        property(&local, "/Other/A1", "link").as_deref(),
+        Some("#Data!LocalBudget")
+    );
+    assert!(book.remove("/namedrange[2]").is_err());
+    book.remove("/namedrange[1]").unwrap();
+}
