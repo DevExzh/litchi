@@ -77,6 +77,8 @@ const AFTER_POSITION: [&[u8]; 17] = [
 pub(crate) struct ObjectMarkup<'a> {
     /// The object's ProgID.
     pub(crate) prog_id: &'a str,
+    /// Whether the object is shown as an icon, not as its contents.
+    pub(crate) icon: bool,
     /// The number of the VML shape, `_x0000_i{shape}`.
     pub(crate) shape: u32,
     /// The number of the object, `_{object}`.
@@ -87,6 +89,8 @@ pub(crate) struct ObjectMarkup<'a> {
     pub(crate) preview_relationship: &'a str,
     /// The shown size in points.
     pub(crate) size_pt: (f64, f64),
+    /// The decimals of the shown size, as in [`restyled`].
+    pub(crate) decimals: usize,
     /// How far the run is lowered, in half-points.
     pub(crate) lowering: u32,
 }
@@ -100,9 +104,9 @@ pub(crate) struct ObjectRewrite<'a> {
     pub(crate) object_relationship: Option<&'a str>,
 }
 
-/// A size in points as VML writes it: at most two decimals.
-fn points(value: f64) -> String {
-    let text = format!("{value:.2}");
+/// A size in points as VML writes it, with at most `decimals` decimals.
+fn points(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text.is_empty() || text == "-" {
         "0".to_owned()
@@ -121,28 +125,29 @@ fn twips(value: f64) -> u32 {
     (value * 20.0).round().clamp(1.0, f64::from(i32::MAX)) as u32
 }
 
-/// The `style` of an object's shape with its width and height replaced (or
-/// appended), every other declaration kept.
-fn restyled(style: &str, (width, height): (f64, f64)) -> String {
+/// The `style` of an object's shape with the given width and height
+/// replaced (or appended), every other declaration kept. Word writes two
+/// decimals; five keep a length that was given in centimetres.
+pub(super) fn restyled(
+    style: &str,
+    (width, height): (Option<f64>, Option<f64>),
+    decimals: usize,
+) -> String {
     let mut declarations: Vec<String> = Vec::new();
-    let (mut wrote_width, mut wrote_height) = (false, false);
+    let mut sizes = [("width", width), ("height", height)];
     for declaration in style.split(';') {
         let name = declaration.split(':').next().unwrap_or("").trim();
-        if name == "width" {
-            declarations.push(format!("width:{}pt", points(width)));
-            wrote_width = true;
-        } else if name == "height" {
-            declarations.push(format!("height:{}pt", points(height)));
-            wrote_height = true;
+        let size = sizes.iter_mut().find(|(size, _)| *size == name);
+        if let Some(value) = size.and_then(|(_, value)| value.take()) {
+            declarations.push(format!("{name}:{}pt", points(value, decimals)));
         } else if !declaration.trim().is_empty() {
             declarations.push(declaration.to_owned());
         }
     }
-    if !wrote_width {
-        declarations.push(format!("width:{}pt", points(width)));
-    }
-    if !wrote_height {
-        declarations.push(format!("height:{}pt", points(height)));
+    for (name, value) in sizes {
+        if let Some(value) = value {
+            declarations.push(format!("{name}:{}pt", points(value, decimals)));
+        }
     }
     declarations.join(";")
 }
@@ -438,7 +443,26 @@ impl Edit {
         at: Option<Position>,
         markup: &ObjectMarkup<'_>,
     ) -> Result<Position> {
-        self.ensure_unmanaged("insert_equation_object_at")?;
+        self.insert_object_markup_at(paragraph, at, markup)?;
+        let shape = format!("_x0000_i{}", markup.shape);
+        let (_, spans) = self.paragraph_objects(paragraph)?;
+        spans
+            .iter()
+            .position(|span| span.shape_id.as_deref() == Some(shape.as_str()))
+            .map(Position::new)
+            .ok_or_else(|| super::invalid("the inserted equation object did not read back"))
+    }
+
+    /// Insert a run holding the object `markup` into the paragraph at
+    /// `paragraph`, before its direct run `at` (after its last child for
+    /// `None`).
+    pub(super) fn insert_object_markup_at(
+        &mut self,
+        paragraph: &ElementPath,
+        at: Option<Position>,
+        markup: &ObjectMarkup<'_>,
+    ) -> Result<()> {
+        self.ensure_unmanaged("insert_object_at")?;
         if self.is_strict() {
             // Strict WordprocessingML has no VML (ISO/IEC 29500-1 holds it
             // in Part 4, Transitional Migration Features).
@@ -482,21 +506,21 @@ impl Edit {
                 "{shapetype}",
                 r##"<v:shape id="{shape}" type="#_x0000_t75" style="width:{width}pt;height:{height}pt" o:ole="">"##,
                 r#"<v:imagedata r:id="{preview}" o:title=""/></v:shape>"#,
-                r#"<o:OLEObject Type="Embed" ProgID="{prog_id}" ShapeID="{shape}" DrawAspect="Content" "#,
+                r#"<o:OLEObject Type="Embed" ProgID="{prog_id}" ShapeID="{shape}" DrawAspect="{aspect}" "#,
                 r#"ObjectID="_{object}" r:id="{relationship}"/>"#
             ),
             shapetype = shapetype,
             shape = shape,
-            width = points(width),
-            height = points(height),
+            width = points(width, markup.decimals),
+            height = points(height, markup.decimals),
             preview = preview_relationship,
             prog_id = prog_id,
+            aspect = if markup.icon { "Icon" } else { "Content" },
             object = markup.object,
             relationship = object_relationship,
         );
         let (dxa, dya) = (twips(width), twips(height));
         let lowering = markup.lowering;
-        let shape_id = shape.clone();
         self.insert_inline_counted(paragraph, at, b"r", false, |prefix| {
             let (prefix, declare) = if prefix.is_empty() {
                 (b"w".as_slice(), true)
@@ -530,12 +554,7 @@ impl Edit {
             xml.extend_from_slice(format!("</{w}:object></{w}:r>").as_bytes());
             Ok(xml)
         })?;
-        let (_, spans) = self.paragraph_objects(paragraph)?;
-        spans
-            .iter()
-            .position(|span| span.shape_id.as_deref() == Some(shape_id.as_str()))
-            .map(Position::new)
-            .ok_or_else(|| super::invalid("the inserted equation object did not read back"))
+        Ok(())
     }
 
     /// Rewrite the size, lowering and preview of the equation object at
@@ -573,7 +592,11 @@ impl Edit {
         edits.push((span.object_tag.clone(), object_tag));
         // `v:shape`: its shown size.
         if let Some(range) = &span.shape_tag {
-            let style = restyled(span.style.as_deref().unwrap_or(""), rewrite.size_pt);
+            let style = restyled(
+                span.style.as_deref().unwrap_or(""),
+                (Some(width), Some(height)),
+                2,
+            );
             let tag = with_attribute(slice(range)?, "style", &style).ok_or_else(unreadable)?;
             edits.push((range.clone(), tag));
         }
@@ -659,6 +682,17 @@ impl Edit {
             .get(index.get())
             .ok_or_else(|| refusal(Refusal::EquationNotFound))?
             .clone();
+        self.remove_object_span(paragraph, &before, &span)?;
+        Ok(span)
+    }
+
+    /// Remove the object `span` of the paragraph `before` at `paragraph`.
+    pub(super) fn remove_object_span(
+        &mut self,
+        paragraph: &ElementPath,
+        before: &Arc<Vec<u8>>,
+        span: &EquationSpan,
+    ) -> Result<()> {
         if span.alternate {
             return Err(refusal(Refusal::ComplexContent));
         }
@@ -701,13 +735,13 @@ impl Edit {
         after.extend_from_slice(before.get(..range.start).ok_or_else(unreadable)?);
         after.extend_from_slice(&replacement);
         after.extend_from_slice(before.get(range.end..).ok_or_else(unreadable)?);
-        self.replace_element(paragraph, &before, &Arc::new(after))?;
-        Ok(span)
+        self.replace_element(paragraph, before, &Arc::new(after))?;
+        Ok(())
     }
 }
 
 /// The `o:OLEObject` start tag of the object at `object` of `xml`.
-fn ole_object_tag(xml: &[u8], object: &Range<usize>) -> Result<Range<usize>> {
+pub(super) fn ole_object_tag(xml: &[u8], object: &Range<usize>) -> Result<Range<usize>> {
     let bytes = xml
         .get(object.clone())
         .ok_or_else(|| super::invalid("equation object outside its XML"))?;
@@ -804,14 +838,21 @@ mod tests {
 
     #[test]
     fn sizes_and_styles_are_written_as_word_writes_them() {
-        assert_eq!(points(30.849_999), "30.85");
-        assert_eq!(points(12.0), "12");
+        assert_eq!(points(30.849_999, 2), "30.85");
+        assert_eq!(points(12.0, 2), "12");
         assert_eq!(twips(30.85), 617);
         assert_eq!(
-            restyled("width:1pt;height:2pt;mso-position:x", (3.5, 4.25)),
+            restyled(
+                "width:1pt;height:2pt;mso-position:x",
+                (Some(3.5), Some(4.25)),
+                2
+            ),
             "width:3.5pt;height:4.25pt;mso-position:x"
         );
-        assert_eq!(restyled("", (1.0, 2.0)), "width:1pt;height:2pt");
+        assert_eq!(
+            restyled("", (Some(1.0), Some(2.0)), 2),
+            "width:1pt;height:2pt"
+        );
     }
 
     #[test]
