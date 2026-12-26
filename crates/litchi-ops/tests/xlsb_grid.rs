@@ -648,3 +648,20 @@ fn named_column_obstacle_reports_table_and_can_skip_only_the_name() {
         assert_eq!(err.property_wire(), Some("nAmE"));
     }
 }
+
+#[test]
+fn move_refusal_names_the_filter_and_its_location() {
+    let seed = new()
+        .apply(add(
+            "autofilter",
+            None,
+            props! {Key::wire("range")=>"C3:D4"},
+        ))
+        .unwrap();
+    let err = seed.file().move_to("/Sheet1/row[2]", 2usize).unwrap_err();
+    assert!(
+        err.message()
+            .contains("cannot split an auto-filter at Sheet1!C3:D4"),
+        "{err}"
+    );
+}

@@ -6,8 +6,6 @@ use super::{Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, p
 use crate::cell_values::worksheet::append_spans;
 use crate::raw::Kind;
 
-const SPLIT: &str = "cannot split a dependent range";
-
 #[cold]
 fn unhandled(part: &str, k: Kind) -> super::Error {
     super::blocked(part, &format!("cannot shift BIFF12 record {}", k.get()))
@@ -48,15 +46,15 @@ impl Shift<'_> {
             name = t.display_name();
         }
         let reference = range.to_a1();
-        let split = reason.reason() == SPLIT;
-        let action = if split {
-            "cannot split"
+        let split = reason.kind() == litchi_core::edit::RefusalKind::UnsupportedTarget;
+        let location = format_args!("{what}{name} at {sheet}!{reference} in {part}");
+        let message = if split {
+            format!("cannot split {location}")
         } else {
-            reason.reason()
+            format!("{} ({location})", reason.reason())
         };
         super::Error::GridDependency {
-            reason: format!("{action} {what}{name} at {sheet}!{reference} in {part}")
-                .into_boxed_str(),
+            reason: message.into_boxed_str(),
             placement: split,
         }
     }
@@ -76,7 +74,7 @@ impl Shift<'_> {
             && (last - first != b - a
                 || matches!(self.action,Action::Move(to) if a<=self.at.min(to) && b>=self.at.max(to)))
         {
-            return Err(refused(SPLIT));
+            return Err(super::split());
         }
         if last >= self.limit() {
             return Err(outside());

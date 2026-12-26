@@ -44,6 +44,15 @@ fn blocked(part: &str, reason: &str) -> Error {
     }
 }
 
+#[cold]
+fn split() -> Error {
+    Error::refused(
+        RefusalKind::UnsupportedTarget,
+        "edit worksheet grid",
+        "the edit would split a referenced range",
+    )
+}
+
 fn outside() -> Error {
     refused("the edit would move content outside the worksheet")
 }
@@ -179,7 +188,7 @@ impl Shift<'_> {
                 return Ok(Some((to, to)));
             }
             if a < lo || b > hi || (a..=b).contains(&self.at) {
-                return Err(refused("the move would split a referenced range"));
+                return Err(split());
             }
             return Ok(Some(if to > self.at {
                 (a - 1, b - 1)
