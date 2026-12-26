@@ -511,6 +511,58 @@ accepted for a new break too.
 A new `level` of an `abstractNum` takes `direction`, `ltr` or `rtl`, for lists
 in languages written from right to left.
 
+Dumps carry the lists of paragraphs and styles: every definition and instance
+in use, with its levels, formats, indents, fonts and restarts. A replay gives
+a list a new number where the document already uses its old one. Dumps warn
+about what they leave out, such as picture bullets and links to numbering
+styles. Lists that share one definition but have levels of their own count
+separately after a replay.
+
+## DOCX paragraph text and contents tables
+
+On a paragraph, `font.latin`, `font.ea`, `font.cs`, the theme fonts
+(`font.asciiTheme`, `font.hAnsiTheme`, `font.eaTheme`, `font.csTheme`),
+`size.cs`, `bold.cs`, `italic.cs`, `underline.color` and `rStyle` format all
+of its text. Reading one returns a value only when all the text has it.
+
+`title` on a `toc` is the heading of a contents table. Set it to add or change
+the heading, and to `null` to remove it.
+
+## DOCX embedded objects
+
+Add an `ole` to a paragraph, or to `/body` for a paragraph of its own. `src`
+is the path of a file or a base64 `data:` URI. The program that opens it
+follows from the file, or from `progId`. Word, Excel and
+PowerPoint files open in Office. Any other file becomes a package, which
+Windows opens with the program for that type of file.
+
+```rust
+use litchi::{props, Key};
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let file = litchi::create(litchi::FileFormat::Docx)?;
+    let notes = "data:text/plain;base64,TGl0Y2hp";
+    let added = file.add("/body", ("ole", props! {
+        Key::wire("src") => notes,
+        Key::wire("embedExt") => "txt",
+        Key::wire("width") => "4cm",
+    }))?;
+    let path = added.path.to_string();
+    let file = added.into_file();
+    let file = file.set(path.as_str(), props! { Key::wire("height") => "2cm" })?;
+    let _document = file.to_bytes()?;
+    Ok(())
+}
+```
+
+An object is shown as a picture. `preview` gives that picture, and without one
+the object gets a plain placeholder. When you change `src`, the object keeps
+its picture until you open and save it in Word. `contentType`, `embedExt` and
+`oleKind` say what a new file is when its name does not. Reads report the
+program, size, content type and file size, never the file itself. Removing an
+object also removes its file and picture, unless something else uses them.
+Dumps do not carry embedded objects.
+
 ## DOCX section breaks
 
 Adding a `section` under `/body` or `/` appends a break after the existing
@@ -681,7 +733,10 @@ LibreOffice can display the same stored page-number format differently when impo
 
 When you add or set an equation, `formula` is another spelling of `latex`.
 Giving both with different values is refused. Reading an equation returns
-`latex`.
+`latex`. In DOCX, `mode` marks an equation as `display`, for a line of its own,
+or `inline`. Word follows it only where the place allows: it shows an equation
+that is alone in its paragraph on its own line, and one with other text beside
+it in the text.
 
 With the `equation` feature, `litchi::equation` converts MathType, Equation
 Editor and Office Math (OMML) equations to LaTeX:
