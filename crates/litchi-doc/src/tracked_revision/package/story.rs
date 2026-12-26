@@ -862,6 +862,31 @@ mod tests {
     use litchi_core::Position;
 
     #[test]
+    fn word_relative_toggles_on_both_marks_are_byte_exact_noops() {
+        let mut builder = crate::Builder::new();
+        builder.add_paragraph("Body").unwrap();
+        builder.set_odd_header("Title");
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        builder.build().unwrap().write_to(&mut bytes).unwrap();
+        let mut editor = RevisionEditor::open(bytes.into_inner(), Limits::default()).unwrap();
+        let at = editor.main_ccp - 1;
+        let op = crate::sprm_operations::SPRM_C_F_BOLD;
+        for cp in [at, editor.document_mark().unwrap()] {
+            editor
+                .stage_character_sprms(cp, cp + 1, &[op], &[0x35, 0x08, 0x81], true)
+                .unwrap();
+        }
+        editor.commit().unwrap();
+        let before = editor.finish().unwrap();
+        let doc = crate::Package::from_bytes(&before).unwrap();
+        let mut edit = doc.edit().unwrap();
+        let mark = crate::CpRange::new(at, at + 1).unwrap();
+        edit.format_story_text(mark, CharacterValue::Bold(true))
+            .unwrap();
+        assert!(edit.commit().unwrap().package().to_bytes().unwrap() == before);
+    }
+
+    #[test]
     fn word_reads_the_final_body_mark_after_the_header_story() {
         for header_first in [false, true] {
             let mut builder = crate::Builder::new();

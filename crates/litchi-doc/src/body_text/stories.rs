@@ -508,6 +508,42 @@ impl Edit {
         self.splice_part(slot, part, (start, end), &StoryText::default())
     }
 
+    // Word often saves 0x80 or 0x81 instead of an absolute toggle. Test
+    // the current style as well as the direct CHPX, since the same edit
+    // can change the paragraph or character style.
+    fn mark_toggle_matches(&self, body: u32, cp: u32, value: CharacterValue<'_>) -> Result<bool> {
+        use crate::parts::chp::CharacterProperties;
+        use crate::parts::paragraph_extractor::cascade_character_properties_with_table;
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        let papx = self.editor.paragraph_grpprl(body).map_err(Error::Invalid)?;
+        let style = super::properties::papx_style(&papx)?;
+        let baseline = sheet
+            .resolve_paragraph_style_sprms(style)
+            .map_err(Error::Invalid)?
+            .2;
+        let direct = self
+            .editor
+            .character_grpprl_at(cp)
+            .map_err(Error::Invalid)?;
+        let p = cascade_character_properties_with_table(
+            Some(&sheet),
+            &[],
+            &baseline,
+            &CharacterProperties::default(),
+            &direct,
+        )
+        .map_err(Error::Invalid)?;
+        Ok(match value {
+            CharacterValue::Bold(v) => p.is_bold == Some(v),
+            CharacterValue::Italic(v) => p.is_italic == Some(v),
+            CharacterValue::RightToLeft(v) => p.is_bidi == Some(v),
+            CharacterValue::ComplexBold(v) => p.is_bold_bidi == Some(v),
+            CharacterValue::ComplexItalic(v) => p.is_italic_bidi == Some(v),
+            CharacterValue::Effect(effect, v) => effect.value(&p) == Some(v),
+            _ => false,
+        })
+    }
+
     /// Stage one direct character property on text of a header, a footer or
     /// a note, or on a body paragraph mark.
     pub(crate) fn format_story_text(
@@ -556,13 +592,18 @@ impl Edit {
             self.refuse_tracked(cp, cp + 1)?;
             ranges.push((cp, cp + 1));
         }
+        let body_mark = start;
         let mut changed = false;
         for (start, end) in ranges {
             let same = self
                 .editor
                 .uniform_character_sprms(start, end, ops)
                 .map_err(Error::Invalid)?;
-            if same.as_deref() == Some(&fragment) {
+            if same.as_deref() == Some(&fragment)
+                || slot == StorySlot::Main
+                    && matches!(same.as_deref(), Some([_, _, 0x80 | 0x81]))
+                    && self.mark_toggle_matches(body_mark, start, value)?
+            {
                 continue;
             }
             if !self
