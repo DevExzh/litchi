@@ -37,17 +37,10 @@ pub(in crate::pivot) struct View {
 /// ones follow.
 #[inline(never)]
 fn order(source: &Source, i: usize, kept: Option<&Kept>, sort: Order) -> Vec<u32> {
-    let mut sorted = source.sorted(i, sort != Order::Manual && sort.custom(), &[]);
+    let mut sorted = source.sorted(i, sort, &[]);
     if sort != Order::Manual {
         if sort.direction() == crate::pivot::SortType::Descending {
-            let blank = sorted.last().is_some_and(|&idx| {
-                matches!(
-                    source.cache.cache_fields[i].shared_items[idx as usize],
-                    crate::pivot::cache::Item::Missing
-                )
-            });
-            let end = sorted.len() - usize::from(blank);
-            sorted[..end].reverse();
+            sorted.reverse();
         }
         return sorted;
     }

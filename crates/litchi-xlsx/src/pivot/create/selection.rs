@@ -322,7 +322,7 @@ impl Selection {
                     *score = -*score;
                 }
             }
-            let ranked = source.sorted(field, false, &values);
+            let ranked = source.sorted(field, Order::Manual, &values);
             if let Some(n) = top {
                 items.measure_filter = Some(true);
                 if n == 0 {

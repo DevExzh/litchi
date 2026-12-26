@@ -420,3 +420,43 @@ fn label_changes_keep_an_excel_cache_with_inline_records() {
         prop(&result, "/Sheet2/pivottable[1]", "location")
     );
 }
+
+#[test]
+fn automatic_descending_puts_blank_first() {
+    let source = run(
+        &sales(),
+        r#"[{"command":"set","path":"/Sheet1/A4","props":{"value":null}}]"#,
+    );
+    let file = run(&source, &format!("[{PIVOT}]"));
+    for mode in ["desc", "locale-desc"] {
+        let sorted = set(&file, &format!(r#""sort":"{mode}""#));
+        assert_eq!(cells(&sorted, "B6:B6"), [["(blank)"]]);
+    }
+}
+
+#[test]
+fn automatic_date_labels_follow_text_and_keep_date_order() {
+    let file = sales()
+        .edit(|tx| {
+            for (row, n) in [(2, 45201), (3, 45200), (4, 45202)] {
+                tx.set(
+                    format!("/Sheet1/B{row}").as_str(),
+                    props! {Key::wire("value")=>n,Key::wire("numFmt")=>"yyyy-mm-dd"},
+                )?;
+            }
+            tx.set("/Sheet1/B5", props! {Key::wire("value")=>"t"})?;
+            tx.set("/Sheet1/B6", props! {Key::wire("value")=>5})?;
+            Ok(())
+        })
+        .unwrap()
+        .into_file();
+    let file = run(&file, &format!("[{PIVOT}]"));
+    let file = set(&file, r#""rows":"Year","cols":"","sort":"asc""#);
+    assert_eq!(cells(&file, "B5:B6"), [["5"], ["t"]]);
+    let asc = cells(&file, "B7:B9");
+    let rev = set(&file, r#""sort":"desc""#);
+    assert_eq!(
+        cells(&rev, "B5:B7"),
+        asc.into_iter().rev().collect::<Vec<_>>()
+    );
+}

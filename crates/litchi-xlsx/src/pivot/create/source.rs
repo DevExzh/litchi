@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use super::{bad, unsupported};
+use super::{bad, selection::Order, unsupported};
 use crate::cell::{Cell, Value};
 use crate::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
 use crate::pivot::fields::Subtotal;
@@ -171,13 +171,14 @@ impl Source {
     /// The members of a field in the order in which Excel lists them:
     /// numbers and dates, text without regard to case, false, true, errors
     /// and blanks.
-    pub(super) fn sorted(&self, field: usize, calendar: bool, scores: &[f64]) -> Vec<u32> {
+    pub(super) fn sorted(&self, field: usize, sort: Order, scores: &[f64]) -> Vec<u32> {
         // The bits of a float in the order of `f64::total_cmp`.
         let bits = |n: f64| {
             let bits = n.to_bits().cast_signed();
             bits ^ ((bits >> 63) & i64::MAX)
         };
         // A heap yields the order with far less code than another sort.
+        let automatic = sort != Order::Manual;
         let mut order = BinaryHeap::new();
         for (item, index) in self.cache.cache_fields[field]
             .shared_items
@@ -186,17 +187,19 @@ impl Source {
         {
             let (rank, number, text) = match item {
                 Item::Number(n) => (0, bits(*n), None),
+                Item::DateTime(d) if automatic => (3, 0, Some(d)),
                 Item::DateTime(d) => match self.serials[field].get(index as usize) {
                     Some(Some((n, _))) => (0, bits(*n), None),
                     _ => (1, 0, Some(d)),
                 },
                 Item::String(s) => (2, 0, Some(s)),
-                Item::Boolean(b) => (3, i64::from(*b), None),
-                Item::Missing => (5, 0, None),
-                _ => (4, 0, None),
+                Item::Boolean(b) => (4, i64::from(*b), None),
+                Item::Missing => (6, 0, None),
+                Item::Error(e) if automatic && e == "#N/A" => (5, -1, None),
+                _ => (5, 0, None),
             };
             let number = match item {
-                Item::String(s) if calendar => super::selection::calendar(s),
+                Item::String(s) if automatic && sort.custom() => super::selection::calendar(s),
                 _ => number,
             };
             let score = scores.get(index as usize).map_or(0, |n| bits(*n));
