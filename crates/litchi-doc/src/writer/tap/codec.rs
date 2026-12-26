@@ -17,9 +17,9 @@ use crate::sprm_operations::{
     SPRM_T_CELL_BRC_TR2BL_STYLE, SPRM_T_CELL_NO_WRAP_STYLE, SPRM_T_CELL_PADDING_STYLE,
     SPRM_T_CELL_SHD_STYLE, SPRM_T_CELL_VERT_ALIGN_STYLE, SPRM_T_CNF, SPRM_T_DXA_ABS,
     SPRM_T_DXA_FROM_TEXT, SPRM_T_DXA_FROM_TEXT_RIGHT, SPRM_T_DYA_ABS, SPRM_T_DYA_FROM_TEXT,
-    SPRM_T_DYA_FROM_TEXT_BOTTOM, SPRM_T_F_AUTOFIT, SPRM_T_F_BI_DI, SPRM_T_F_BI_DI90,
-    SPRM_T_F_CANT_SPLIT, SPRM_T_F_CANT_SPLIT90, SPRM_T_F_KEEP_FOLLOW, SPRM_T_F_NO_ALLOW_OVERLAP,
-    SPRM_T_IPGP, SPRM_T_ISTD, SPRM_T_JC, SPRM_T_JC90, SPRM_T_PC, SPRM_T_PROP_RMARK, SPRM_T_RSID,
+    SPRM_T_DYA_FROM_TEXT_BOTTOM, SPRM_T_F_AUTOFIT, SPRM_T_F_BI_DI, SPRM_T_F_CANT_SPLIT,
+    SPRM_T_F_CANT_SPLIT90, SPRM_T_F_KEEP_FOLLOW, SPRM_T_F_NO_ALLOW_OVERLAP, SPRM_T_IPGP,
+    SPRM_T_ISTD, SPRM_T_JC, SPRM_T_JC90, SPRM_T_PC, SPRM_T_PROP_RMARK, SPRM_T_RSID,
     SPRM_T_TABLE_HEADER, SPRM_T_TABLE_WIDTH, SPRM_T_TLP, SPRM_T_WALL, SPRM_T_WIDTH_AFTER,
     SPRM_T_WIDTH_BEFORE, SPRM_T_WIDTH_INDENT,
 };
@@ -524,8 +524,8 @@ fn generate_current_row_sprms(row: &TableRow) -> Result<Vec<u8>, TapBuildError> 
         );
     }
     if row.right_to_left {
+        // With sprmTFBiDi90, Word cannot save the document as DOCX.
         builder.add_word(SPRM_T_F_BI_DI, 1);
-        builder.add_word(SPRM_T_F_BI_DI90, 1);
     }
     if !row.allow_overlap {
         builder.add_bool(SPRM_T_F_NO_ALLOW_OVERLAP, true);
@@ -556,10 +556,11 @@ fn generate_current_row_sprms(row: &TableRow) -> Result<Vec<u8>, TapBuildError> 
         operand.extend_from_slice(&boundary.to_le_bytes());
     }
     for (index, width) in effective_widths.into_iter().enumerate() {
+        // Word marks the first cell of a merge with 1 and the others with 2.
         let horizontal_merge = if row.cells[index].merged {
-            1
-        } else if row.cells.get(index + 1).is_some_and(|cell| cell.merged) {
             2
+        } else if row.cells.get(index + 1).is_some_and(|cell| cell.merged) {
+            1
         } else {
             0
         };

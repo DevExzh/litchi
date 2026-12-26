@@ -162,6 +162,29 @@ fn decodes_tc80_layout_bits_and_width_type() {
     assert_eq!(width.width_type, WidthType::Twips);
 }
 
+/// Word writes 1 for the first cell of a merge, MS-DOC says 2.
+#[test]
+fn merged_cells_read_alike_in_either_order_of_the_marks() {
+    let arena = Bump::new();
+    let parser = TapParser::new(&arena);
+    for marks in [[1u16, 2, 1, 2, 2, 0], [2, 1, 2, 1, 1, 0]] {
+        let mut operand = vec![6];
+        for boundary in 0..=6i16 {
+            operand.extend_from_slice(&(boundary * 100).to_le_bytes());
+        }
+        for mark in marks {
+            operand.extend_from_slice(&mark.to_le_bytes());
+            operand.extend_from_slice(&[0; 18]);
+        }
+        let tap = parser
+            .parse_tap(&table_definition_grpprl(&operand))
+            .unwrap();
+        let read = tap.cell_properties.iter().map(|cell| cell.merge_status);
+        use CellMergeStatus::{First, Merged, None};
+        assert!(read.eq([First, Merged, First, Merged, Merged, None]));
+    }
+}
+
 /// MS-DOC 2.9.313 places no reader-side rejection on the unused TC80
 /// encodings: each reads as the field's neutral member, recorded against the
 /// cell index, and the rest of the row is decoded unchanged.
@@ -210,7 +233,7 @@ fn repairs_unused_tc80_layout_values() {
 
     // The other fields of a repaired descriptor still decode.
     let (cell, _) = parse((2 << 2) | 0x2000 | 1, 1440);
-    assert_eq!(cell.merge_status, CellMergeStatus::Merged);
+    assert_eq!(cell.merge_status, CellMergeStatus::First);
     assert!(cell.no_wrap);
 
     // Defined encodings record nothing.
