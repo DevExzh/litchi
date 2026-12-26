@@ -608,3 +608,43 @@ fn a_grid_overflow_keeps_the_valid_prefix_grouped() {
     );
     assert_eq!(text(best.file(), "/Sheet1/XFD1").as_deref(), Some("edge"));
 }
+
+#[test]
+fn named_column_obstacle_reports_table_and_can_skip_only_the_name() {
+    let book=new().apply(add("table",None,props!{Key::wire("name")=>"Sales",Key::wire("range")=>"C3:D6",Key::wire("columns")=>"Price,Quantity"})).unwrap();
+    for props in [
+        props! {Key::wire("nAmE")=>"D",Key::wire("HiDdEn")=>true},
+        props! {Key::wire("HiDdEn")=>true,Key::wire("nAmE")=>"D"},
+    ] {
+        let item = add("column", None, props);
+        let err = book.file().apply(item.clone()).unwrap_err();
+        assert_eq!(err.property_wire(), Some("nAmE"));
+        for word in ["Sales", "C3:D6", "Sheet1"] {
+            assert!(err.message().contains(word), "{err}");
+        }
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let one = book.file().apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(
+            read(one.file(), "/Sheet1/col[E]", "hidden").as_deref(),
+            Some("true")
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = book
+                .file()
+                .batch_with([item.clone()], &warn.mode(mode))
+                .unwrap();
+            assert!(
+                matches!(&result.value()[0],ItemResult::Applied(a) if a.warnings[0].property_wire()==Some("nAmE"))
+            );
+            assert_eq!(
+                read(result.file(), "/Sheet1/col[E]", "hidden").as_deref(),
+                Some("true")
+            );
+        }
+        let mut conflict = item;
+        conflict.index = Some(1);
+        let err = book.file().apply_with(conflict, &warn).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert_eq!(err.property_wire(), Some("nAmE"));
+    }
+}

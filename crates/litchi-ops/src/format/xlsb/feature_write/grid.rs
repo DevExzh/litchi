@@ -28,7 +28,7 @@ fn grid_error(err: litchi_xlsb::package::PackageError) -> Error {
     }
 }
 
-fn plan(node: &NewNode<'_>, rows: bool) -> Result<(Option<u32>, Line)> {
+fn plan<'a>(node: &'a NewNode<'_>, rows: bool) -> Result<(Option<u32>, Line, Option<&'a str>)> {
     let table = if rows {
         &spec::ROW_WRITE_TABLE
     } else {
@@ -37,6 +37,7 @@ fn plan(node: &NewNode<'_>, rows: bool) -> Result<(Option<u32>, Line)> {
     let mut seen = [false; 3];
     let mut line = Line::default();
     let mut position = None;
+    let mut name = None;
     for (key, value) in node.props().iter() {
         let k = key.as_str();
         let bad = || {
@@ -67,6 +68,7 @@ fn plan(node: &NewNode<'_>, rows: bool) -> Result<(Option<u32>, Line)> {
             .with_property_wire(k));
         }
         if extra && !rows {
+            name = Some(k);
             position = Some(
                 Column::from_a1(value.as_text().ok_or_else(bad)?)
                     .map_err(|_| bad())?
@@ -124,17 +126,19 @@ fn plan(node: &NewNode<'_>, rows: bool) -> Result<(Option<u32>, Line)> {
             ));
         },
     };
-    if position.is_some() && position != at {
+    if let Some(key) = name
+        && position != at
+    {
         return Err(Error::new(
             Code::InvalidArgument,
             "column name conflicts with insertion index",
         )
-        .with_property_wire("name"));
+        .with_property_wire(key));
     }
     if at.is_some_and(|at| at >= if rows { ROWS } else { COLUMNS }) {
         return Err(outside());
     }
-    Ok((at, line))
+    Ok((at, line, name))
 }
 
 fn tail(parent: &Node<'_>, rows: bool) -> Result<u32> {
@@ -177,13 +181,14 @@ impl Xlsb {
         rows: bool,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
-        let (at, line) = plan(node, rows)?;
+        let (at, line, name) = plan(node, rows)?;
         let at = match at {
             Some(i) => i,
             None => tail(parent, rows)?,
         };
         let sheet = parent.sheet_position();
-        let commit = self.insert_lines(sheet, rows, at, &[line], limits)?;
+        let key = name.filter(|_| matches!(node.placement(), None | Some(NodePlacement::End)));
+        let commit = self.insert_lines(sheet, rows, at, &[line], limits, key)?;
         Ok((commit, path(sheet, rows, at)))
     }
 
@@ -194,13 +199,24 @@ impl Xlsb {
         at: u32,
         lines: &[Line],
         limits: &SemanticLimits,
+        key: Option<&str>,
     ) -> Result<Commit> {
         write::check_remove_limits(lines.iter().map(|v| v.cells.max(1) as usize).sum(), limits)?;
         let budget = limits.max_snapshot_bytes();
         let editor = self.editor_for_write()?;
         let mut edit = Edit::open(&editor, budget)?;
-        edit.insert_lines(sheet, rows, at, lines)
-            .map_err(grid_error)?;
+        edit.insert_lines(sheet, rows, at, lines).map_err(|err| {
+            if let Some(key) = key
+                && let litchi_xlsb::package::PackageError::GridDependency {
+                    placement: true,
+                    reason,
+                } = err
+            {
+                return super::error(Code::UnsupportedProperty, String::from(reason))
+                    .with_property_wire(key);
+            }
+            grid_error(err)
+        })?;
         self.publish(edit, lines.len(), budget)
     }
 }
@@ -223,7 +239,7 @@ impl Insertions {
             return false;
         };
         let rows = node.kind_name().eq_ignore_ascii_case("row");
-        let Ok((n, line)) = plan(&node, rows) else {
+        let Ok((n, line, _)) = plan(&node, rows) else {
             return false;
         };
         let cells = self.cells.saturating_add(line.cells.max(1) as usize);
@@ -286,7 +302,7 @@ impl Xlsb {
             } else {
                 &run.lines[..n]
             };
-            self.insert_lines(sheet, run.rows, start, lines, limits)
+            self.insert_lines(sheet, run.rows, start, lines, limits, None)
         };
         // A stored cell can reach the grid edge before the run ends. Find
         // the last editable prefix before falling back to single commands.

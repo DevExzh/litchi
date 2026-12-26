@@ -6,12 +6,61 @@ use super::{Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, p
 use crate::cell_values::worksheet::append_spans;
 use crate::raw::Kind;
 
+const SPLIT: &str = "cannot split a dependent range";
+
 #[cold]
 fn unhandled(part: &str, k: Kind) -> super::Error {
     super::blocked(part, &format!("cannot shift BIFF12 record {}", k.get()))
 }
 
 impl Shift<'_> {
+    #[cold]
+    fn obstacle(&self, error: super::Error, k: Kind, p: &[u8], part: &str) -> super::Error {
+        let super::Error::Refused(reason) = error else {
+            return error;
+        };
+        let sheet = self
+            .context
+            .worksheet_names
+            .get(self.sheet)
+            .map_or("", String::as_str);
+        let what = match k {
+            kind::BEGIN_LIST => "a table ",
+            kind::BEGIN_A_FILTER => "an auto-filter",
+            kind::SHR_FMLA => "a shared formula",
+            kind::ARR_FMLA => "an array formula",
+            kind::MERGE_CELL => "a merge",
+            kind::H_LINK => "a hyperlink",
+            _ => return super::blocked(part, reason.reason()),
+        };
+        let Ok(range) = crate::formula::Range::parse_binary(p, self.limits) else {
+            return error;
+        };
+        let mut name = "";
+        if k == kind::BEGIN_LIST
+            && let Ok(id) = get(p, 20)
+            && let Some(t) = self
+                .context
+                .tables
+                .iter()
+                .find(|t| t.table_id() == id && t.sheet_index() == self.sheet)
+        {
+            name = t.display_name();
+        }
+        let reference = range.to_a1();
+        let split = reason.reason() == SPLIT;
+        let action = if split {
+            "cannot split"
+        } else {
+            reason.reason()
+        };
+        super::Error::GridDependency {
+            reason: format!("{action} {what}{name} at {sheet}!{reference} in {part}")
+                .into_boxed_str(),
+            placement: split,
+        }
+    }
+
     fn range(&self, p: &mut [u8], offset: usize, rigid: bool) -> Result<()> {
         let (a, b) = (get(p, offset)?, get(p, offset + 4)?);
         if a > b || b >= self.limit() {
@@ -27,7 +76,7 @@ impl Shift<'_> {
             && (last - first != b - a
                 || matches!(self.action,Action::Move(to) if a<=self.at.min(to) && b>=self.at.max(to)))
         {
-            return Err(refused("cannot split a table, filter or formula group"));
+            return Err(refused(SPLIT));
         }
         if last >= self.limit() {
             return Err(outside());
@@ -285,9 +334,12 @@ impl Shift<'_> {
             out.extend_from_slice(&data[r.offset()..end]);
             let offset = out.len() - p.len();
             let bytes = &mut out[offset..];
-            self.formulas(k, bytes, local)?;
+            self.formulas(k, bytes, local)
+                .map_err(|error| self.obstacle(error, k, p, part))?;
             if local {
-                self.adjust(k, bytes, row_break)?;
+                if let Err(error) = self.adjust(k, bytes, row_break) {
+                    return Err(self.obstacle(error, k, p, part));
+                }
                 if !matches!(k, kind::SEL | kind::BEGIN_WS_VIEW) {
                     content_changed |= bytes != p;
                 }
