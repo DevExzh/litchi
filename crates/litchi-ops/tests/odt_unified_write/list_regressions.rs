@@ -2,6 +2,7 @@ use super::{File, FileFormat, open_bytes, prop, regressions::document};
 use litchi_ops::{BatchItem, BatchMode, Code, Key, NewNode, Props};
 use std::io::{Cursor, Read, Write};
 
+const SECOND: &str = "/numbering/abstractNum[2]/level[1]";
 const FIRST: &str = "/numbering/abstractNum[1]/level[1]";
 fn blank() -> File {
     litchi_ops::create(FileFormat::Odt).unwrap()
@@ -233,6 +234,30 @@ fn a_matching_style_name_does_not_pin_a_generic_edit() {
                 prop(&updated, path, assignment.0).as_deref(),
                 Some(assignment.1)
             );
+        }
+    }
+}
+
+#[test]
+fn edited_implicit_styles_remain_bound_after_replay() {
+    let p = add("paragraph", &[("listStyle", "ordered"), ("text", "One")]);
+    let doc = blank().batch([&p, &p], BatchMode::Atomic).unwrap();
+    for (fmt, text) in [("decimal", "Part %1:"), ("upperRoman", "(%1)")] {
+        let file = doc
+            .file()
+            .set(
+                SECOND,
+                Props::from_wire([("start", "12"), ("format", fmt), ("lvlText", text)]),
+            )
+            .unwrap();
+        for f in [&file, &replay(&file)] {
+            for path in ["/body/p[1]", "/body/p[2]"] {
+                assert_eq!(prop(f, path, "numId").as_deref(), Some("1"));
+                assert_eq!(prop(f, path, "numFmt").as_deref(), Some(fmt));
+            }
+            assert_eq!(prop(f, SECOND, "start").as_deref(), Some("12"));
+            f.set("/body/p[1]", Props::from_wire([("listStyle", "none")]))
+                .unwrap();
         }
     }
 }

@@ -270,9 +270,7 @@ impl super::BodyEdits {
                 (label.group, label.bullet, label.nested)
             } else {
                 let w = n.wrapper()?;
-                if w.tag(n.body())
-                    .contains(crate::body::numbering::LIST_PREFIX)
-                {
+                if n.list_binding().is_some_and(|v| v.1.is_some()) {
                     break;
                 }
                 (w.group, w.bullet, w.nested(n))

@@ -78,6 +78,7 @@ impl Span {
 
 #[derive(Clone, Debug)]
 struct ListData {
+    explicit: std::sync::OnceLock<bool>,
     part: StylePart,
     span: Span,
     levels: Vec<LevelData>,
@@ -263,6 +264,7 @@ fn scan_styles(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> 
                             && list.is_none() =>
                     {
                         list = Some(ListData {
+                            explicit: Default::default(),
                             part: StylePart::Common,
                             span,
                             levels: Vec::new(),
@@ -533,6 +535,7 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
                 },
                 Some((Ns::Text, b"list-style")) if parent == Open::AutomaticStyles => {
                     list = Some(ListData {
+                        explicit: Default::default(),
                         part: StylePart::Automatic,
                         span,
                         levels: Vec::new(),
@@ -901,6 +904,18 @@ impl std::fmt::Debug for ListStyle<'_> {
 }
 
 impl<'a> ListStyle<'a> {
+    // A generic style is recreated by paragraph adds only while its
+    // declaration still matches the default. Check that once per style.
+    pub(in crate::body) fn edited_default(self, name: &str) -> bool {
+        matches!(
+            name.trim_end_matches('_'),
+            "litchi_Decimal" | "litchi_Bullet"
+        ) && *self
+            .data()
+            .explicit
+            .get_or_init(|| !self.view.body.implicit_list(name))
+    }
+
     fn data(self) -> &'a ListData {
         &self.view.parts.lists[self.index]
     }

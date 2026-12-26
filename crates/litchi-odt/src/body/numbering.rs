@@ -61,7 +61,7 @@ impl Body<'_> {
     pub fn explicit_list(&self, index: u32, depth: u8) -> Option<(String, bool)> {
         let style = self.list_parts()?.list_styles().nth(index as usize)?;
         let name = style.name()?;
-        if !explicit_name(&name) {
+        if !explicit_name(&name) && !style.edited_default(&name) {
             return None;
         }
         let kind = style.level(u16::from(depth) + 1)?.kind();
@@ -188,7 +188,8 @@ impl<'a> Node<'a> {
             (name?, level, item.raw_attribute(Ns::Text, "start-value"))
         };
         let style = self.body.list_parts()?.list_style(&name)?;
-        let id = explicit_name(&name).then_some(style.index() as u32);
+        let id =
+            (explicit_name(&name) || style.edited_default(&name)).then_some(style.index() as u32);
         let entry = style.level(level)?;
         let depth = u8::try_from(level.checked_sub(1)?)
             .ok()
