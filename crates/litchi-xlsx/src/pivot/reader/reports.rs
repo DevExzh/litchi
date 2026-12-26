@@ -50,6 +50,7 @@ pub struct Settings {
     /// Apply a default subtotal to every row and column field on edit.
     pub default_subtotal: Option<bool>,
     /// Repeat outer item labels, or turn off repetition on both axes.
+    /// When reading, absent for field-specific repeat settings.
     pub repeat_labels: Option<bool>,
 }
 
@@ -207,7 +208,7 @@ fn read(
     // Keep the independently readable table in those cases.
     let mut parser = parse(xml, sheet)?;
     let row = parser.row_indexes.first().copied();
-    let outer = row.or_else(|| parser.column_indexes.first().copied());
+    let col = parser.column_indexes.first().copied();
     let mut cache = if let Some(bytes) = cache {
         validate_xml_limits(bytes, limits)?;
         cache_metadata(bytes).ok()
@@ -245,7 +246,7 @@ fn read(
         sorted_fields: Vec::new(),
         number_formats: Vec::new(),
     };
-    report.inspect(xml, row, outer)?;
+    report.inspect(xml, row, col)?;
     Ok(report)
 }
 
@@ -466,6 +467,37 @@ fn caption(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> 
     optional_xstring(e, key, e.decoder()).ok().flatten()
 }
 
+// One report setting can describe no repetition or exactly the first
+// field of each axis. Field order in pivotFields need not match axis order.
+struct Repeated {
+    pending: [Option<u32>; 2],
+    any: bool,
+    extra: bool,
+}
+
+impl Repeated {
+    fn new(pending: [Option<u32>; 2]) -> Self {
+        Self {
+            pending,
+            any: false,
+            extra: false,
+        }
+    }
+
+    fn mark(&mut self, index: u32) {
+        self.any = true;
+        if let Some(field) = self.pending.iter_mut().find(|field| **field == Some(index)) {
+            *field = None;
+        } else {
+            self.extra = true;
+        }
+    }
+
+    fn setting(&self) -> Option<bool> {
+        (!self.any || (!self.extra && self.pending == [None, None])).then_some(self.any)
+    }
+}
+
 impl Report {
     /// Whether one sort direction and scope describe the entire report.
     pub fn uniform_sort(&self) -> bool {
@@ -485,10 +517,12 @@ impl Report {
         }
     }
 
-    fn inspect(&mut self, xml: &[u8], row: Option<u32>, outer: Option<u32>) -> Result<()> {
+    fn inspect(&mut self, xml: &[u8], row: Option<u32>, col: Option<u32>) -> Result<()> {
         use super::super::SortType;
         let s = &mut self.settings;
         s.name = Some(self.table.name.clone());
+        let mut repeated = Repeated::new([row, col]);
+        let mut field = 0;
         let mut names = self.table.field_names.iter().enumerate();
         let mut field_name = None;
         let mut collapsed = false;
@@ -541,6 +575,7 @@ impl Report {
                 Tag::Field => {
                     let (index, name) =
                         names.next().ok_or_else(|| invalid("missing pivot field"))?;
+                    field = index as u32;
                     field_name = Some(name);
                     collapsed = false;
                     axis = matches!(attr(b"axis").as_deref(), Some("axisRow" | "axisCol"));
@@ -549,10 +584,10 @@ impl Report {
                         self.custom_items |=
                             subtotal.replace(current).is_some_and(|old| old != current);
                         self.axis_as_data_field |= flag(b"dataField") == Some(true);
-                        if outer == Some(index as u32) {
+                        if row.or(col) == Some(field) {
                             s.subtotals = Some(current);
                         }
-                        if row == Some(index as u32) {
+                        if row == Some(field) {
                             s.blank_rows = flag(b"insertBlankRow");
                         }
                         if let Some(direction) = attr(b"sortType")
@@ -619,7 +654,10 @@ impl Report {
                     self.custom_items = flag(b"h") == Some(true) || flag(b"s") == Some(true);
                 },
                 // [MS-XLSX] 2.6.31 places fillDownLabels on x14:pivotField.
-                Tag::Labels if axis => self.repeat_labels |= flag(b"fillDownLabels") == Some(true),
+                Tag::Labels if flag(b"fillDownLabels") == Some(true) => {
+                    repeated.mark(field);
+                    self.repeat_labels |= axis;
+                },
                 Tag::DataField => {
                     self.number_formats
                         .push(attr(b"numFmtId").and_then(|s| s.parse().ok()));
@@ -632,6 +670,8 @@ impl Report {
             }
             Ok(())
         })?;
+        s.repeat_labels = repeated.setting();
+        self.custom_items |= s.repeat_labels.is_none();
         self.custom_items |= filters
             != usize::from(self.selection.top_n.is_some())
                 + usize::from(self.selection.label_filter.is_some());

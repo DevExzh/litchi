@@ -331,32 +331,33 @@ fn label_extension(p: &str) -> String {
     format!(r#"<{p}ext uri="{FIELD_URI}">{LABELS}</{p}ext>"#)
 }
 
-// Report::repeat_labels is true if *any* axis field repeats. Check before
-// editing the root so an equal write preserves even an older updatedVersion.
-fn label_change(xml: &[u8], requested: Option<bool>) -> Result<Option<bool>> {
+// Check before editing the root so an equal write preserves even an
+// older updatedVersion. A partial selection is not an equal write.
+fn label_change(
+    xml: &[u8],
+    requested: Option<bool>,
+    outer: [Option<u32>; 2],
+) -> Result<Option<bool>> {
     let Some(value) = requested else {
         return Ok(None);
     };
-    let mut repeats = false;
-    let mut axis = false;
+    let mut repeated = super::Repeated::new(outer);
+    let mut fields = 0;
     visit(xml, &mut |tag, e, _| {
         let Some(e) = e else { return Ok(()) };
         match tag {
-            Tag::Field => {
-                axis = matches!(
-                    unqualified_attribute_value(e, b"axis", e.decoder())?.as_deref(),
-                    Some("axisRow" | "axisCol")
-                );
-            },
-            Tag::Labels if axis => {
-                repeats |= optional_bool(e, b"fillDownLabels", e.decoder(), "fillDownLabels")?
-                    == Some(true);
+            Tag::Field => fields += 1,
+            Tag::Labels
+                if optional_bool(e, b"fillDownLabels", e.decoder(), "fillDownLabels")?
+                    == Some(true) =>
+            {
+                repeated.mark(fields - 1);
             },
             _ => {},
         }
         Ok(())
     })?;
-    Ok((repeats != value).then_some(value))
+    Ok((repeated.setting() != requested).then_some(value))
 }
 
 pub(crate) fn rewrite(
@@ -364,7 +365,7 @@ pub(crate) fn rewrite(
     change: &Settings,
     outer: [Option<u32>; 2],
 ) -> Result<(Vec<u8>, bool)> {
-    let repeat_labels = label_change(xml, change.repeat_labels)?;
+    let repeat_labels = label_change(xml, change.repeat_labels, outer)?;
     let mut compact = change.layout.map(|l| l == Layout::Compact);
     let mut outline = change
         .layout
@@ -541,7 +542,7 @@ pub(crate) fn rewrite(
                 subtotal = change
                     .default_subtotal
                     .or(change.subtotals.filter(|_| first));
-                repeat = repeat_labels.filter(|&on| !on || first);
+                repeat = repeat_labels.map(|on| on && first);
                 if subtotal.is_some() || repeat.is_some() {
                     items = Items::default();
                     field_open = span.clone();

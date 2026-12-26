@@ -223,7 +223,7 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
         24 => Value::Bool(r.refresh_on_load?),
         25 => Value::Bool(r.data_on_rows),
         26 => Value::Text(r.data_caption.as_str().into()),
-        27 => Value::Bool(r.repeat_labels),
+        27 => Value::Bool(s.repeat_labels?),
         28 => Value::Bool(r.axis_as_data_field),
         29 => list(r.sorted_fields.len(), &mut |s, i| {
             let (name, sort) = &r.sorted_fields[i];

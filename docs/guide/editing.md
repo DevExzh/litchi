@@ -158,8 +158,13 @@ omitted the pivot.
 Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `position`,
 `sort`, `topN`, `labelFilter`, `mergeLabels`, `blankRows`, `repeatLabels` or
 `showDataAs` writes a supported report again from the present source cells.
-Unchanged fields retain their captions
-and number formats. This also works on pivots that Excel saved.
+Unchanged fields retain their captions and number formats. This also works on
+pivots that Excel saved.
+
+Excel can repeat labels on individual fields. If these flags differ from
+the outer fields that `repeatLabels` controls, `get` omits the property.
+Settings such as `style` keep those flags. To rewrite the report, explicitly
+set `repeatLabels` to replace the field-specific choices.
 
 ```rust
 use litchi::{keys::pivottable, props};

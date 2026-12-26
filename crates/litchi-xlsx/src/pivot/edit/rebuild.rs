@@ -82,7 +82,7 @@ impl Package {
         let labels_changed = request
             .settings
             .repeat_labels
-            .is_some_and(|on| on != report.repeat_labels)
+            .is_some_and(|on| Some(on) != report.settings.repeat_labels)
             || request
                 .settings
                 .blank_rows

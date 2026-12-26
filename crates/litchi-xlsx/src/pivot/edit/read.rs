@@ -377,6 +377,9 @@ impl Existing {
         if !report.uniform_sort() {
             return Err(unavailable("mixed sortType settings"));
         }
+        if report.settings.repeat_labels.is_none() {
+            return Err(unavailable("field-specific repeated labels"));
+        }
         let layout = layout_of(root, report.settings.layout);
         for (i, field) in fields.iter().enumerate() {
             if field.flag("insertBlankRow", false) && Some(&table.field_names[i]) != first {
@@ -527,7 +530,6 @@ impl Existing {
         let outer = table.row_fields.first().or(table.column_fields.first());
         let mut settings = Settings {
             layout: Some(layout),
-            repeat_labels: Some(report.repeat_labels),
             ..report.settings.clone()
         };
         let total = || {
