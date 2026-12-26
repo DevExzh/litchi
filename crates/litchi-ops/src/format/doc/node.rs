@@ -67,6 +67,11 @@ impl Steps {
 
     /// Step `index`, written as the path spells it.
     fn step<'f>(&self, index: usize, doc: &'f Doc) -> PathStep<'f> {
+        // The body has one section child. Store the logical ordinal for
+        // edits and border lookups, and spell its local path with index one.
+        if index == 1 && self.kinds[0] == Kind::Body && self.kinds[1] == Kind::Section {
+            return PathStep::at("section", Position::new(0));
+        }
         step_of(self.kinds[index], Position::new(self.positions[index]), doc)
     }
 

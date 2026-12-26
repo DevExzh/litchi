@@ -295,7 +295,6 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "endnote",
                 "bookmark",
                 "tab",
-                "section",
                 "revision",
                 "picture",
                 "img",
@@ -303,6 +302,7 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
             ]
             .iter()
             .any(|name| step.name().eq_ignore_ascii_case(name))
+                || section::section_name(step.name())
         })
 }
 
@@ -542,9 +542,7 @@ impl Doc {
         }
         if (matches!(parent.element_kind(), Kind::Document | Kind::Body)
             || parent.paragraph_position().is_some())
-            && ["section", "sectionbreak", "sectpr"]
-                .iter()
-                .any(|s| kind.eq_ignore_ascii_case(s))
+            && section::section_name(kind)
         {
             return section::add(self, parent.paragraph_position(), node, limits).map(Some);
         }

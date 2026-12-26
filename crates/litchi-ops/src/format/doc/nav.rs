@@ -20,11 +20,37 @@ use crate::query::inspect::Inspect;
 #[derive(Clone, Copy)]
 pub(crate) struct Nav<'f> {
     doc: &'f Doc,
+    body_section: bool,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(doc: &'f Doc) -> Self {
-        Self { doc }
+        Self {
+            doc,
+            body_section: false,
+        }
+    }
+
+    pub(crate) fn query<'q>(
+        mut self,
+        selector: impl crate::query::IntoQuery<'q>,
+    ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
+        let plan = selector.into_query()?.into_plan::<Self>()?;
+        // The final layout is already among the document's logical sections.
+        // Expose its body alias only when the query selects it through the body.
+        let section = 1u128 << Kind::Section as u8;
+        if plan.wanted & section != 0 {
+            self.body_section = matches!(&plan.scope, crate::query::ScopePlan::Path(p) if !p.steps().is_empty())
+                || (plan
+                    .compounds
+                    .iter()
+                    .any(|c| c.kinds == 1u128 << Kind::Body as u8)
+                    && !plan.top.iter().any(|&id| {
+                        let chain = &plan.chains[id as usize];
+                        chain.len == 1 && chain.kinds & section != 0
+                    }));
+        }
+        crate::query::walk::Walk::new(self, plan)
     }
 }
 
@@ -505,12 +531,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 Ok(found(index.and_then(|index| {
                     let index = base + index;
                     sections.get(index).map(|section| {
-                        Node::top(
-                            doc,
-                            Kind::Section,
-                            Item::Section(section),
-                            Position::new(index),
-                        )
+                        parent.child(Kind::Section, Item::Section(section), Position::new(index))
                     })
                 })))
             },
@@ -550,7 +571,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
             .iter()
             .any(|kind| kinds.contains(*kind));
         Ok(if wanted {
-            Children::filtered(parent, Some(kinds))
+            Children::filtered(parent, Some(kinds), self.body_section)
         } else {
             Children::empty(self.doc)
         })
@@ -690,6 +711,16 @@ pub(super) fn tail<'f>(
     }
     let doc = parent.doc;
     let mut nodes = Vec::new();
+    if wants(Kind::Section) {
+        let sections = doc.reader()?.sections();
+        if let Some(last) = sections.last() {
+            nodes.push(parent.child(
+                Kind::Section,
+                Item::Section(last),
+                Position::new(sections.len() - 1),
+            ));
+        }
+    }
     if wants(Kind::TextBox) {
         for (index, text_box) in super::marks::text_boxes(doc)?.into_iter().enumerate() {
             nodes.push(parent.child(
