@@ -176,6 +176,35 @@ Moving or resizing a target updates the attached end. Set `from=none` or
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection
 rule and leaves the line in place.
 
+## Shape fills in ODP and FODP
+
+Choose one paint for a shape such as `/slide[1]/shape[2]`. Use `fill=none`
+to remove the paint or `fill=#4472C4` for a solid color. Set `opacity` to a
+fraction or a percentage. The alpha in `fill=#FF000080` or `fill=80FF0000`
+also sets the opacity.
+
+- `gradient=linear;FF0000;0000FF;45` uses two opaque colors and a clockwise
+  angle in degrees. The short form `fill=red-blue-45` also works.
+  The other geometries are `axial`, `radial`, `ellipsoid`, `square` and
+  `rectangular`. Append `;border=10` for a ten percent border.
+  For centered gradients, use `;cx=25;cy=75` to move the center.
+  For example, `gradient=radial;FFFFFF;4472C4;0;cx=25;cy=75` places it a
+  quarter of the way across the shape. Radial gradients have no rotation.
+- `pattern=diagCross:4472C4:FFFFFF` draws a hatch over a white background.
+  Use `none` for a transparent background. Available line patterns include
+  `horz`, `vert`, `cross`, `upDiag`, `dnDiag` and `diagCross`.
+  For custom spacing, `pattern=triple@45@1.5:4472C4:none` draws three
+  sets of lines starting at 45 degrees, spaced 1.5 mm apart.
+- In a packaged ODP file, `image` accepts a PNG, JPEG or GIF path or data URI.
+  Reading an image fill returns `true`. Setting `image=true` keeps that image.
+  `fillRect=10000,0,10000,30000` insets the left and right edges by ten
+  percent and the bottom by thirty percent. Impress accepts whole percentage
+  sizes with either equal insets or one zero inset on each axis.
+  `fillRect=0,0,0,0` stretches the image across the shape.
+
+Named paints need an `office:styles` section. A dump includes solid
+colors, two-color gradients and hatches. It warns about omitted picture fills.
+
 ## Shape and picture outlines in ODP and FODP
 
 Use `line` (also accepted as `lineColor`) for an RGB color or `none`.

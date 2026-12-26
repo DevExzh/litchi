@@ -735,7 +735,7 @@ pub const FILL: PropKey<Color> = PropKey::new("fill");
 /// `fillBg` (color): cell, range in xls, xlsb, xlsx.
 pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
 
-/// `fillRect` (string): placeholder, shape in pptx.
+/// `fillRect` (string): placeholder, shape in odp, pptx.
 pub const FILL_RECT: PropKey<Text> = PropKey::new("fillRect");
 
 /// `filters` (string): pivottable in xlsx.
@@ -849,7 +849,7 @@ pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 /// `glow` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
-/// `gradient` (string): chart, placeholder, shape in docx, ppt, pptx, xlsb, xlsx.
+/// `gradient` (string): chart, placeholder, shape in docx, odp, ppt, pptx, xlsb, xlsx.
 pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
 /// `gradientFill` (string): shape in ods, xls, xlsb, xlsx.
@@ -939,7 +939,7 @@ pub const ID: PropKey<i64> = PropKey::new("id");
 /// `ilvl` (int): paragraph in doc.
 pub const ILVL: PropKey<i64> = PropKey::new("ilvl");
 
-/// `image` (string): placeholder, shape, tc, watermark in docx, ppt, pptx.
+/// `image` (string): placeholder, shape, tc, watermark in docx, odp, ppt, pptx.
 pub const IMAGE: PropKey<Text> = PropKey::new("image");
 
 /// `imprint` (bool): heading, paragraph, run in doc, docx, odm, odt, oth, rtf.
@@ -1443,7 +1443,7 @@ pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 /// `path` (string): animation in pptx.
 pub const PATH: PropKey<Text> = PropKey::new("path");
 
-/// `pattern` (string): placeholder, shape in ppt, pptx.
+/// `pattern` (string): placeholder, shape in odp, ppt, pptx.
 pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
 /// `pbdr` (string): style in docx.
@@ -8552,7 +8552,7 @@ pub mod placeholder {
     pub const FILL: PropKey<Text> = PropKey::new("fill");
 
     /// `fillRect` (string), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const FILL_RECT: PropKey<Text> = PropKey::new("fillRect");
 
     /// `flipH` (bool), scoped to the `placeholder` element.
@@ -8580,7 +8580,7 @@ pub mod placeholder {
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
     /// `gradient` (string), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
     /// `headEnd` (enum), scoped to the `placeholder` element.
@@ -8604,7 +8604,7 @@ pub mod placeholder {
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `image` (string), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const IMAGE: PropKey<Text> = PropKey::new("image");
 
     /// `indent` (length), scoped to the `placeholder` element.
@@ -8720,7 +8720,7 @@ pub mod placeholder {
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
     /// `pattern` (string), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
     /// `phIndex` (int, read only), scoped to the `placeholder` element.
@@ -11031,7 +11031,7 @@ pub mod shape {
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `fillRect` (string), scoped to the `shape` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const FILL_RECT: PropKey<Text> = PropKey::new("fillRect");
 
     /// `flip` (string), scoped to the `shape` element.
@@ -11071,7 +11071,7 @@ pub mod shape {
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
     /// `gradient` (string), scoped to the `shape` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
     /// `gradientFill` (string), scoped to the `shape` element.
@@ -11115,7 +11115,7 @@ pub mod shape {
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `image` (string), scoped to the `shape` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const IMAGE: PropKey<Text> = PropKey::new("image");
 
     /// `indent` (length), scoped to the `shape` element.
@@ -11231,7 +11231,7 @@ pub mod shape {
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
     /// `pattern` (string), scoped to the `shape` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
     /// `phType` (enum, read only), scoped to the `shape` element.
