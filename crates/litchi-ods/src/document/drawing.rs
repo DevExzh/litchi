@@ -21,3 +21,27 @@ impl Edit {
         self.stage_spliced_family("drawing.format", sheet, bytes)
     }
 }
+
+impl super::Package {
+    /// Size in bytes of an embedded picture without reading its payload.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid path or unavailable package metadata.
+    pub fn picture_size(&self, path: &str) -> FamilyResult<Option<u64>> {
+        Ok(self
+            .package
+            .package()
+            .package()?
+            .member_materialized_size(path)?)
+    }
+}
+
+impl crate::SourceBackedSpreadsheet {
+    /// Size in bytes of an embedded picture without reading its payload.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid path or unavailable package metadata.
+    pub fn picture_size(&self, path: &str) -> FamilyResult<Option<u64>> {
+        Ok(self.effective()?.package.member_materialized_size(path)?)
+    }
+}

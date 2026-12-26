@@ -255,3 +255,15 @@ pub(super) fn stage(
     }
     Ok(())
 }
+
+pub(super) fn picture_size(file: &super::Ods, path: &str) -> Option<i64> {
+    use super::OdsOwner;
+    let path = path.strip_prefix("./").unwrap_or(path);
+    let size = match file.owner() {
+        OdsOwner::Eager { package, .. } => package.picture_size(path),
+        #[cfg(any(unix, windows))]
+        OdsOwner::Source { spreadsheet, .. } => spreadsheet.picture_size(path),
+        OdsOwner::Flat(_) => return None,
+    };
+    i64::try_from(size.ok()??).ok()
+}

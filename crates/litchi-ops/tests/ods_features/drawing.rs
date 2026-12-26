@@ -265,6 +265,10 @@ fn dump_warns_once_per_sheet_with_drawings() {
 }
 
 fn styled(properties: &str, shape: &str) -> File {
+    with_sheet(properties, &format!("<table:shapes>{shape}</table:shapes>"))
+}
+
+fn with_sheet(properties: &str, contents: &str) -> File {
     let xml = format!(
         r#"<office:document office:version="1.3"
         office:mimetype="application/vnd.oasis.opendocument.spreadsheet"
@@ -277,7 +281,7 @@ fn styled(properties: &str, shape: &str) -> File {
         xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
         {properties}
         <office:body><office:spreadsheet><table:table table:name="Sheet1">
-        <table:shapes>{shape}</table:shapes>
+        {contents}
         <table:table-row><table:table-cell/></table:table-row>
         </table:table></office:spreadsheet></office:body></office:document>"#
     );
@@ -469,4 +473,55 @@ fn warn_applies_supported_assignments_with_unrepresentable_fonts_or_shadows() {
             .to_string()
             .contains("left, center, right or justify")
     );
+}
+
+#[test]
+fn pictures_follow_frame_order_through_groups_links_and_cells() {
+    let file = with_sheet(
+        "",
+        r#"<table:shapes><draw:g xmlns:xlink="http://www.w3.org/1999/xlink">
+        <draw:g><draw:a xlink:href="https://example.org/">
+        <draw:frame draw:name="First" svg:x="1cm" svg:width="3cm">
+        <draw:image xlink:href="Pictures/first.png"/><svg:desc>Badge</svg:desc>
+        </draw:frame></draw:a></draw:g></draw:g>
+        </table:shapes>
+        <table:table-row><table:table-cell table:number-columns-repeated="3"/>
+        <table:table-cell><draw:g><draw:frame draw:name="Second">
+        <draw:image/></draw:frame></draw:g></table:table-cell></table:table-row>"#,
+    );
+    assert_eq!(file.query("picture").must().count(), 2);
+    for (key, expected) in [
+        ("name", "First"),
+        ("alt", "Badge"),
+        ("src", "Pictures/first.png"),
+        ("x", "360000emu"),
+        ("width", "1080000emu"),
+    ] {
+        assert_eq!(
+            prop(&file, PICTURE, key).as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+    let second = "/Sheet1/picture[2]";
+    assert_eq!(prop(&file, second, "name").as_deref(), Some("Second"));
+    assert_eq!(prop(&file, second, "x").as_deref(), Some("3"));
+    assert_eq!(
+        prop(&file, second, "anchorMode").as_deref(),
+        Some("oneCell")
+    );
+}
+
+#[test]
+fn pictures_report_package_paths_and_sizes() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .must()
+        .file;
+    let src = prop(&file, PICTURE, "src").unwrap();
+    assert!(src.starts_with("Pictures/"));
+    assert_eq!(prop(&file, PICTURE, "fileSize").as_deref(), Some("70"));
 }

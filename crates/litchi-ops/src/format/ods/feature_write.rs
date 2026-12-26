@@ -951,7 +951,7 @@ pub(super) fn drawing_plan(
     feature: &Feature,
     props: &Props<'_>,
 ) -> Result<Option<sf::drawing::Assignment>> {
-    let Data::Drawing(_, original) = &feature.data else {
+    let Data::Drawing(_, original, _) = &feature.data else {
         return Ok(None);
     };
     let mut format = Vec::new();
@@ -984,7 +984,7 @@ fn set_drawing(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let Data::Drawing(drawing, original) = &feature.data else {
+    let Data::Drawing(drawing, original, _) = &feature.data else {
         return Err(error(
             Code::InternalError,
             "a drawing node holds no drawing",

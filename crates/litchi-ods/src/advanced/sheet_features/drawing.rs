@@ -93,6 +93,46 @@ pub(super) fn direct(spans: &[Span], i: usize, ns: &str, local: &str) -> Vec<usi
         .collect()
 }
 
+/// Keep navigation and splice targets in the same document order. A group
+/// or hyperlink inherits its enclosing anchor. Object preview images are
+/// not additional worksheet pictures.
+pub(super) fn locations<'a>(
+    spans: &'a [Span],
+    table: usize,
+    positions: &'a BTreeMap<usize, (u32, u32)>,
+) -> impl Iterator<Item = (usize, DrawingKind, Option<(u32, u32)>)> + 'a {
+    descendants(spans, table).filter_map(move |(index, span)| {
+        if span.namespace.as_deref() != Some(DRAW) {
+            return None;
+        }
+        let kind = match span.local.as_str() {
+            "frame" if !direct(spans, index, DRAW, "image").is_empty() => DrawingKind::Picture,
+            "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
+            _ => return None,
+        };
+        let mut parent = span.parent?;
+        loop {
+            let owner = &spans[parent];
+            if is_element(owner, TABLE, "shapes") && owner.parent == Some(table) {
+                return Some((index, kind, None));
+            }
+            if is_element(owner, TABLE, "table-cell") {
+                return Some((index, kind, Some(*positions.get(&parent)?)));
+            }
+            if kind != DrawingKind::Picture
+                || owner.namespace.as_deref() != Some(DRAW)
+                || !matches!(
+                    owner.local.as_str(),
+                    "g" | "a" | "custom-shape" | "rect" | "ellipse"
+                )
+            {
+                return None;
+            }
+            parent = owner.parent?;
+        }
+    })
+}
+
 struct Styles<'a> {
     xml: &'a str,
     spans: &'a [Span],

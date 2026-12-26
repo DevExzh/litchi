@@ -66,7 +66,7 @@ pub(crate) struct Feature {
 pub(crate) enum Data {
     Chart(Arc<super::charts::Chart>, Option<u32>),
     Hyperlink(Box<Link>),
-    Drawing(Box<sf::Drawing>, sf::drawing::Format),
+    Drawing(Box<sf::Drawing>, sf::drawing::Format, Option<i64>),
     Cf(Box<CfFeature>),
     Validation(Box<Validation>),
     Autofilter(AutoFilter),
@@ -152,7 +152,7 @@ impl Feature {
             } else {
                 link.text.as_str()
             }),
-            Data::Drawing(drawing, _) => match drawing.kind {
+            Data::Drawing(drawing, ..) => match drawing.kind {
                 DrawingKind::Shape => Cow::Borrowed(drawing.text.as_deref()?),
                 DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
             },
@@ -170,7 +170,7 @@ impl Feature {
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
             Data::Hyperlink(link) => Cow::Owned(link.reference()),
-            Data::Drawing(drawing, _) => Cow::Borrowed(drawing.name.as_deref()?),
+            Data::Drawing(drawing, ..) => Cow::Borrowed(drawing.name.as_deref()?),
             Data::Cf(format) => Cow::Owned(format!(
                 "{} {}",
                 format.rule.as_ref().map_or("", |rule| rule.kind.name()),
@@ -192,8 +192,8 @@ impl Feature {
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
         match &self.data {
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
-            Data::Drawing(drawing, format) => match self.kind {
-                Kind::Picture => picture_value(drawing, format, *PICTURE_KEYS.get(index)?),
+            Data::Drawing(drawing, format, size) => match self.kind {
+                Kind::Picture => picture_value(drawing, format, *size, *PICTURE_KEYS.get(index)?),
                 _ => shape_value(drawing, format, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(format) => cf_value(format, *CF_KEYS.get(index)?),
@@ -397,8 +397,15 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
             sf::drawing::read(file.format_xml()?, name).map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
         for (drawing, format) in data.drawings.drain(..).zip(formats) {
-            drawings[usize::from(drawing.kind == DrawingKind::Picture)]
-                .push(Data::Drawing(Box::new(drawing), format));
+            let size = drawing
+                .image
+                .as_deref()
+                .and_then(|path| super::drawing::picture_size(file, path));
+            drawings[usize::from(drawing.kind == DrawingKind::Picture)].push(Data::Drawing(
+                Box::new(drawing),
+                format,
+                size,
+            ));
         }
         Ok(SheetFeatures { data, drawings })
     })
@@ -1013,7 +1020,7 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS, [
     entry(write_only("flip", TEXT), Access::Gap(&PICTURE_FLIP_GAP)) => Pending,
     entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
     entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    entry(write_only("src", TEXT), Access::Add(PictureKey::Src)) => Src,
+    entry(read("src", TEXT), Access::Add(PictureKey::Src)) => Src,
     entry(write_only("anchor", TEXT), Access::Gap(&ANCHOR_GAP)) => Pending,
     entry(write_only("flipH", BOOL), Access::Gap(&PICTURE_FLIP_H_GAP)) => Pending,
     entry(write_only("flipV", BOOL), Access::Gap(&PICTURE_FLIP_V_GAP)) => Pending,
@@ -1179,6 +1186,7 @@ pub(super) fn media_type(path: &str) -> Option<&'static str> {
 fn picture_value<'a>(
     drawing: &'a sf::Drawing,
     format: &'a sf::drawing::Format,
+    size: Option<i64>,
     key: PictureKey,
 ) -> Option<Value<'a>> {
     match key {
@@ -1195,11 +1203,18 @@ fn picture_value<'a>(
             .as_deref()
             .and_then(media_type)
             .map(Value::Token),
-        PictureKey::Decorative
-        | PictureKey::Hyperlink
-        | PictureKey::FileSize
-        | PictureKey::Src
-        | PictureKey::Pending => None,
+        PictureKey::FileSize => size.map(int),
+        PictureKey::Src => drawing
+            .image
+            .as_deref()
+            .filter(|path| {
+                !path
+                    .trim_start()
+                    .get(..5)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
+            })
+            .map(text),
+        PictureKey::Decorative | PictureKey::Hyperlink | PictureKey::Pending => None,
         _ => super::drawing::value(format, key.attr()?),
     }
 }

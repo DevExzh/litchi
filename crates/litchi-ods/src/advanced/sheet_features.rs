@@ -580,37 +580,7 @@ fn read_spans(
     let mut out = Features::default();
     let positions = cell_positions(xml, spans, table)?;
     let graphics = style_properties(xml, spans, "graphic", "graphic-properties");
-    // Drawings: children of the sheet's table:shapes and of its cells.
-    for (index, span) in spans.iter().enumerate() {
-        if span.start < spans[table].start || span.end > spans[table].end {
-            continue;
-        }
-        let Some(parent) = span.parent else { continue };
-        let parent_span = &spans[parent];
-        let cell = if is_element(parent_span, TABLE, "shapes") && parent_span.parent == Some(table)
-        {
-            None
-        } else if is_element(parent_span, TABLE, "table-cell") {
-            match positions.get(&parent) {
-                Some(position) => Some(*position),
-                None => continue,
-            }
-        } else {
-            continue;
-        };
-        if span.namespace.as_deref() != Some(DRAW) {
-            continue;
-        }
-        let kind = match span.local.as_str() {
-            "frame" => {
-                if drawing::direct(spans, index, DRAW, "image").is_empty() {
-                    continue;
-                }
-                DrawingKind::Picture
-            },
-            "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
-            _ => continue,
-        };
+    for (index, kind, cell) in drawing::locations(spans, table, &positions) {
         drawings.push(index);
         out.drawings
             .push(drawing(xml, spans, index, kind, cell, &graphics)?);
@@ -2638,33 +2608,9 @@ fn cm(value: f64) -> String {
 fn drawing_spans(xml: &str, spans: &[Span], sheet: &str, kind: DrawingKind) -> Result<Vec<usize>> {
     let table = select_sheet(xml, spans, sheet)?;
     let positions = cell_positions(xml, spans, table)?;
-    let mut out = Vec::new();
-    for (index, span) in spans.iter().enumerate() {
-        if span.start < spans[table].start
-            || span.end > spans[table].end
-            || span.namespace.as_deref() != Some(DRAW)
-        {
-            continue;
-        }
-        let Some(parent) = span.parent else { continue };
-        let anchored = (is_element(&spans[parent], TABLE, "shapes")
-            && spans[parent].parent == Some(table))
-            || (is_element(&spans[parent], TABLE, "table-cell") && positions.contains_key(&parent));
-        if !anchored {
-            continue;
-        }
-        let this = match span.local.as_str() {
-            "frame" if !drawing::direct(spans, index, DRAW, "image").is_empty() => {
-                DrawingKind::Picture
-            },
-            "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
-            _ => continue,
-        };
-        if this == kind {
-            out.push(index);
-        }
-    }
-    Ok(out)
+    Ok(drawing::locations(spans, table, &positions)
+        .filter_map(|(index, this, _)| (kind == this).then_some(index))
+        .collect())
 }
 
 fn validate_geometry(frame: &[f64; 4]) -> Result<()> {
