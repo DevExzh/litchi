@@ -31,6 +31,7 @@ struct Functions {
     first: IsFunction,
     /// Among those without a translation.
     last: IsFunction,
+    expand_beta: bool,
 }
 
 /// The OpenFormula text of `expr` with its `of:=` prefix. Functions of Excel
@@ -55,9 +56,15 @@ pub fn formula_keeping(expr: &Expr, keeps: IsFunction, is_function: IsFunction) 
     let functions = Functions {
         first: keeps,
         last: is_function,
+        expand_beta: true,
     };
+    render(expr, functions)
+}
+
+fn render(expr: &Expr, functions: Functions) -> Printed<String> {
     let mut output = String::with_capacity(32);
     output.push_str("of:=");
+    let mut expanded = false;
     let mut pending = Vec::with_capacity(16);
     expression(&mut output, expr, 0, &mut pending, functions)?;
     while let Some(step) = pending.pop() {
@@ -79,17 +86,23 @@ pub fn formula_keeping(expr: &Expr, keeps: IsFunction, is_function: IsFunction) 
                 }
             },
             Step::BetaDensity(start) => {
-                // An inner distribution may itself have a computed flag. Copy
-                // the rendered arguments once and bound nested expansion by
-                // the ODS cell formula byte limit.
+                expanded = true;
                 let end = output.len();
-                if end + (end - start) > 16 * 1024 * 1024 {
-                    return Err(Untranslatable::Formula);
-                }
                 output.push_str("TRUE());");
                 output.extend_from_within(start..end);
                 output.push_str("FALSE())");
             },
+        }
+        // Nested branches duplicate their arguments. Retry once with the
+        // compact extension spelling before exceeding the formula budget.
+        if expanded && output.len() > 8_000 {
+            return render(
+                expr,
+                Functions {
+                    expand_beta: false,
+                    ..functions
+                },
+            );
         }
     }
     Ok(output)
@@ -393,6 +406,10 @@ fn function<'a>(
         // Excel moves the last token into the fourth argument on import.
         // A multi-token condition must stay outside the distribution.
         if !matches!(args[3], Expr::Bool(_) | Expr::Number(_) | Expr::Missing) {
+            if !functions.expand_beta {
+                out.push_str("COM.MICROSOFT.BETA.DIST");
+                return Ok(args);
+            }
             out.push_str("IF");
             pending.push(Step::Beta(args));
             return Ok(&args[3..4]);

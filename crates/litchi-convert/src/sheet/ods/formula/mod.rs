@@ -109,6 +109,24 @@ mod tests {
     }
 
     #[test]
+    fn nested_beta_distributions_fall_back_to_a_compact_formula() {
+        let mut call = "0.5".to_owned();
+        for depth in 1..=17 {
+            call = format!("BETA.DIST({call},2,3,A1>0)");
+            let stored = formula(&text::parse(&call).unwrap()).unwrap();
+            assert!(
+                stored.len() <= 8000,
+                "depth {depth}, {} bytes",
+                stored.len()
+            );
+            if depth >= 8 {
+                assert_eq!(stored.matches("COM.MICROSOFT.BETA.DIST(").count(), depth);
+                assert_eq!(stored.matches("[.A1]>0").count(), depth);
+            }
+        }
+    }
+
+    #[test]
     fn openformula_expressions() {
         let cases = [
             ("0", "0"),
