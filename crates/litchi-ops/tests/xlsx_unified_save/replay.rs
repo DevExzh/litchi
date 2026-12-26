@@ -329,3 +329,19 @@ fn a_skipped_filter_does_not_mask_other_columns() {
     let xml = replay(&file);
     assert!(xml.contains("greaterThan") && xml.contains("val=\"7\""));
 }
+
+#[test]
+fn a_covered_value_does_not_block_unrelated_merges() {
+    let file = source(
+        r#"<sheetData><row r="1"><c r="B1"><v>12</v></c></row></sheetData><mergeCells count="2"><mergeCell ref="A1:B1"/><mergeCell ref="C1:D1"/></mergeCells>"#,
+    );
+    let xml = replay(&file);
+    assert!(xml.contains("C1:D1") && !xml.contains("A1:B1") && xml.contains("<v>12</v>"));
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("merged ranges"))
+    );
+}

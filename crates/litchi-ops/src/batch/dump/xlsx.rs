@@ -267,6 +267,7 @@ impl Sheets {
         for (number, area) in merges.enumerate() {
             if number >= SemanticLimits::default().max_expanded_targets()
                 || (area.rows() == 1 && area.columns() == 1)
+                || !node.dump_merge_allowed(area)
             {
                 self.skipped.insert((index, "merged ranges"));
                 continue;
