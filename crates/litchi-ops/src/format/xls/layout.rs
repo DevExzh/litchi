@@ -182,7 +182,7 @@ pub(crate) fn add_axis(
     let mut commit = finish_commit(file, native, 1, limits)?;
     if !node.props().is_empty() || !moved || matches!(node.placement(), None | Some(Placement::End))
     {
-        commit = line.apply(commit, axis, sheet, index, limits)?;
+        commit = insertion::apply(&[line], commit, axis, sheet, index, limits)?;
     }
     Ok((commit, axis_path(sheet, axis, index)))
 }

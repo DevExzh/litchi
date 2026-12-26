@@ -178,3 +178,95 @@ fn append_ignores_the_default_column_sentinel() {
         .unwrap();
     assert!(appended.file.to_bytes().unwrap() == explicit.file.to_bytes().unwrap());
 }
+
+#[test]
+fn row_run_is_compact_and_reversible() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let book = litchi_ops::create(litchi_core::FileFormat::Xls).unwrap();
+    let mut single = book.clone();
+    let mut items = Vec::new();
+    for i in 0..64 {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Sheet1".into());
+        item.kind = Some("row".into());
+        let props = Props::from_props(
+            props! {Key::wire("cols")=>3,Key::wire("height")=>if i%2==0{"24pt"}else{"20pt"}},
+        )
+        .unwrap();
+        item.props = Some(props.clone());
+        items.push(item);
+        single = single
+            .add("/Sheet1", NewNode::wire("row").with_props(props).unwrap())
+            .unwrap()
+            .file;
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let grouped = book.batch(&items, mode).unwrap();
+        assert!(grouped.file().to_bytes().unwrap() == single.to_bytes().unwrap());
+        assert!(
+            grouped.diagnostics().snapshot_bytes() < 600_000,
+            "{}",
+            grouped.diagnostics().snapshot_bytes()
+        );
+        let undone = grouped.patch().inverse().apply(grouped.file()).unwrap();
+        assert!(undone.to_bytes().unwrap() == book.to_bytes().unwrap());
+        assert!(
+            grouped.patch().apply(&undone).unwrap().to_bytes().unwrap()
+                == single.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn long_row_batches_cross_native_and_storage_boundaries() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let book = litchi_ops::create(litchi_core::FileFormat::Xls).unwrap();
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/Sheet1".into());
+    item.kind = Some("row".into());
+    item.props =
+        Some(Props::from_props(props! {Key::wire("cols")=>3,Key::wire("height")=>"24pt"}).unwrap());
+    let grouped = book.batch(vec![item; 1536], BatchMode::Atomic).unwrap();
+    assert_eq!(grouped.value().len(), 1536);
+    let last = "/Sheet1/row[1536]";
+    assert_eq!(
+        property(grouped.file(), last, "height").as_deref(),
+        Some("24pt")
+    );
+    assert!(
+        grouped
+            .patch()
+            .inverse()
+            .apply(grouped.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == book.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn repeated_indices_and_invalid_rows_keep_batch_order() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let book = open_owner(&fixture(), true);
+    let row = |height: &'static str| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Data".into());
+        item.kind = Some("row".into());
+        item.index = Some(1);
+        item.props = Some(Props::new().with(Key::wire("height"), height));
+        item
+    };
+    let items = [row("15pt"), row("16pt"), row("-1pt"), row("18pt")];
+    assert_eq!(
+        book.batch(&items, BatchMode::Atomic).unwrap_err().item(),
+        Some(2)
+    );
+    let batch = book.batch(&items, BatchMode::BestEffort).unwrap();
+    for (n, height) in [(2, "18pt"), (3, "16pt"), (4, "15pt")] {
+        assert_eq!(
+            property(batch.file(), &format!("/Data/row[{n}]"), "height").as_deref(),
+            Some(height)
+        );
+    }
+}

@@ -9,6 +9,8 @@ use super::{
     Axis, BIFF8_COLUMNS, Code, LayoutAssignments, Result, SemanticLimits, WriteCommit,
     admit_layout, native_edit_error, refusal,
 };
+use super::{Path, Xls, axis_path};
+use crate::batch::{BatchItem, BatchOp};
 use crate::{NewNode, Props, registry::Operation, value::Scalar};
 use litchi_core::sheet::Worksheet as _;
 use litchi_xls::cell_values::{Reference, Value};
@@ -104,70 +106,161 @@ pub(super) fn tail(parent: &Item<'_>, axis: Axis) -> Result<usize> {
     })
 }
 
-impl Line {
-    pub(super) fn apply(
-        self,
-        shift: WriteCommit,
-        axis: Axis,
-        sheet: usize,
-        index: usize,
-        limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        let remaining = limits
+pub(super) fn apply(
+    lines: &[Line],
+    shift: WriteCommit,
+    axis: Axis,
+    sheet: usize,
+    index: usize,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let moved = !shift.before.same_snapshot(&shift.after);
+    let remaining = if moved {
+        limits
             .max_snapshot_bytes()
-            .saturating_sub(shift.snapshot_bytes);
-        let mut edit = shift
-            .after
-            .editable_package_with_snapshot_limit(remaining)?
-            .edit()
-            .map_err(native_edit_error)?;
-        match axis {
-            Axis::Row => {
+            .saturating_sub(shift.snapshot_bytes)
+    } else {
+        limits.max_snapshot_bytes()
+    };
+    let mut edit = shift
+        .after
+        .editable_package_with_snapshot_limit(remaining)?
+        .edit()
+        .map_err(native_edit_error)?;
+    match axis {
+        Axis::Row => {
+            for (offset, line) in lines.iter().enumerate() {
+                let index = index + offset;
                 let row = index as u16;
-                if self.layout.size.is_none() && self.layout.hidden != Some(true) {
+                if line.layout.size.is_none() && line.layout.hidden != Some(true) {
                     edit.ensure_row(sheet, row).map_err(native_edit_error)?;
                 } else {
-                    self.layout.apply_row(&mut edit, sheet, row)?;
+                    line.layout.apply_row(&mut edit, sheet, row)?;
                 }
-                for col in 0..self.cells {
+                for col in 0..line.cells {
                     let cell = Reference::new(index as u32, col as u32)?;
                     edit.insert_cell(sheet, cell, Value::Blank)
                         .map_err(native_edit_error)?;
                 }
-            },
-            Axis::Column => {
-                let col = index as u8;
-                if let Some(width) = self.layout.size {
-                    edit.set_column_width(sheet, col, width)
-                        .map_err(native_edit_error)?;
-                } else {
-                    edit.ensure_column(sheet, col).map_err(native_edit_error)?;
-                }
-                if let Some(hidden) = self.layout.hidden {
-                    edit.set_column_hidden(sheet, col, hidden)
-                        .map_err(native_edit_error)?;
-                }
-            },
-        }
-        let native = edit.commit().map_err(native_edit_error)?;
-        if !native.diagnostics().changed() {
-            if shift.before.same_snapshot(&shift.after) {
-                return Err(refusal(
-                    Code::NotFound,
-                    "no worksheet records or references would move",
-                ));
             }
-            return Ok(shift);
-        }
-        let mut result = finish_commit(
-            &shift.after,
-            native,
-            1,
-            &limits.with_snapshot_budget(remaining),
-        )?;
-        result.before = shift.before;
-        result.patch = StepPatch::Sequence(Box::new((shift.patch, result.patch)));
-        result.snapshot_bytes += shift.snapshot_bytes;
-        Ok(result)
+        },
+        Axis::Column => {
+            let line = &lines[0];
+            let col = index as u8;
+            if let Some(width) = line.layout.size {
+                edit.set_column_width(sheet, col, width)
+                    .map_err(native_edit_error)?;
+            } else {
+                edit.ensure_column(sheet, col).map_err(native_edit_error)?;
+            }
+            if let Some(hidden) = line.layout.hidden {
+                edit.set_column_hidden(sheet, col, hidden)
+                    .map_err(native_edit_error)?;
+            }
+        },
     }
+    let native = edit.commit().map_err(native_edit_error)?;
+    if !native.diagnostics().changed() {
+        if !moved {
+            return Err(refusal(
+                Code::NotFound,
+                "no worksheet records or references would move",
+            ));
+        }
+        return Ok(shift);
+    }
+    let mut result = finish_commit(
+        &shift.after,
+        native,
+        1,
+        &limits.with_snapshot_budget(remaining),
+    )?;
+    if !moved {
+        return Ok(result);
+    }
+    result.before = shift.before;
+    result.patch = StepPatch::Sequence(Box::new((shift.patch, result.patch)));
+    result.snapshot_bytes += shift.snapshot_bytes;
+    Ok(result)
+}
+
+impl Xls {
+    pub(crate) fn insert_row_run(
+        &self,
+        items: &[BatchItem<'_>],
+        limits: &SemanticLimits,
+    ) -> Result<(WriteCommit, Vec<Path<'static>>)> {
+        self.admit_edit_for_write()?;
+        let bad = || refusal(Code::InvalidArgument, "expected consecutive XLS rows");
+        let mut lines = Vec::with_capacity(items.len());
+        let mut sheet = 0;
+        let mut start = 0;
+        let mut paths = Vec::with_capacity(items.len());
+        let mut expanded = 0;
+        let reverse = items[0].index.is_some() && items[0].index == items[1].index;
+        for (i, item) in items.iter().enumerate() {
+            let BatchOp::Add { parent, node } = BatchOp::try_from(item)? else {
+                return Err(bad());
+            };
+            if i == 0 {
+                let parent = crate::path::resolve::get(&super::super::Nav::new(self), &parent)?;
+                if parent.element() != super::Kind::Sheet {
+                    return Err(bad());
+                }
+                sheet = parent.sheet_position();
+                start = match item.index {
+                    Some(n) => usize::try_from(n).map_err(|_| bad())?,
+                    None => tail(parent.item(), Axis::Row)?,
+                };
+                if start.saturating_add(items.len()) >= Axis::Row.size() {
+                    return Err(bad());
+                }
+            }
+            let line = parse(&node, Axis::Row)?;
+            expanded += line.cells.max(1);
+            super::super::structure::admit(expanded, 16 * (lines.len() + 1 + expanded), limits)?;
+            lines.push(line);
+            paths.push(axis_path(
+                sheet,
+                Axis::Row,
+                if reverse { start } else { start + i },
+            ));
+        }
+        if reverse {
+            lines.reverse();
+        }
+        let max = limits.max_snapshot_bytes();
+        self.preflight_snapshot_bytes(max, lines.len() * 16)?;
+        let mut edit = self
+            .editable_package_with_snapshot_limit(max)?
+            .edit()
+            .map_err(native_edit_error)?;
+        edit.insert_rows(sheet, start as u16, lines.len() as u16)
+            .map_err(native_edit_error)?;
+        let shift = finish_commit(
+            self,
+            edit.commit().map_err(native_edit_error)?,
+            lines.len(),
+            limits,
+        )?;
+        let commit = apply(&lines, shift, Axis::Row, sheet, start, limits)?;
+        // A switch from mini sectors to regular sectors leaves the last
+        // mini-stream image in the compound file. Isolate that insertion.
+        if small_stream(commit.patch.before()) && !small_stream(commit.patch.after()) {
+            return Err(bad());
+        }
+        Ok((commit, paths))
+    }
+}
+
+fn small_stream(bytes: &[u8]) -> bool {
+    litchi_cfb::OleFile::open(
+        std::io::Cursor::new(bytes),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .and_then(|file| {
+        file.stream_len(&["Workbook"])
+            .or_else(|_| file.stream_len(&["Book"]))
+    })
+    .is_ok_and(|n| n < 4096)
 }

@@ -31,6 +31,8 @@ mod ppt;
 mod pptx;
 mod refresh;
 mod steps;
+#[cfg(feature = "xls")]
+mod xls;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]

@@ -14,6 +14,8 @@ mod pptx;
 mod rtf;
 mod text;
 mod warnings;
+#[cfg(feature = "xls")]
+mod xls;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -435,8 +437,15 @@ impl File {
                 {
                     continue;
                 }
-                #[cfg(feature = "xlsx")]
+                #[cfg(any(feature = "xlsx", feature = "xls"))]
                 let mut item = item;
+                #[cfg(feature = "xls")]
+                if verb == Verb::Add
+                    && matches!(self, File::Xls(_))
+                    && xls::group(&mut items, &mut item, edit, options, results)?
+                {
+                    continue;
+                }
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)

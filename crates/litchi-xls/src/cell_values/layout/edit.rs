@@ -286,7 +286,22 @@ impl Edit {
                 Ok(())
             },
             None => {
-                let before = layout::row_state(self.sheet_stream(sheet)?, row)?;
+                // The source is immutable. A run of newly inserted rows
+                // shares one absent range and the same inherited height.
+                let before = match self.empty_layout_rows {
+                    Some((owner, first, last, state))
+                        if owner == sheet && (first..=last).contains(&row) =>
+                    {
+                        state
+                    },
+                    _ => {
+                        let (state, _, last) = layout::find_row(self.sheet_stream(sheet)?, 0, row)?;
+                        if !state.present {
+                            self.empty_layout_rows = Some((sheet, row, last, state));
+                        }
+                        state
+                    },
+                };
                 let mut after = before;
                 update(&mut after);
                 self.push_layout(layout::LayoutChange::Row {

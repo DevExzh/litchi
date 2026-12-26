@@ -186,8 +186,10 @@ pub(super) fn row_record_state(record: &[u8]) -> Result<RowState> {
 }
 
 /// Read the ROW and return the offset for the next ascending lookup.
-/// A search from the start also picks up the height for an absent row.
-pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowState, usize)> {
+/// A search from the start also picks up the default height and the end
+/// of a gap, inclusive. A match makes no claim about subsequent rows.
+pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowState, usize, u16)> {
+    let mut gap_end = u16::MAX;
     let mut height = None;
     for item in Records::new(&stream[offset..], litchi_biff::Limits::default())? {
         let record = item?;
@@ -196,10 +198,17 @@ pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowSta
             DEFAULT_ROW_HEIGHT if height.is_none() && record.payload().len() >= 4 => {
                 height = Some(binary::read_u16_le_at(record.payload(), 2)? & 0x7fff);
             },
-            ROW if binary::read_u16_le_at(record.payload(), 0)? == row => {
+            ROW => {
+                let stored = binary::read_u16_le_at(record.payload(), 0)?;
+                if stored > row {
+                    gap_end = gap_end.min(stored - 1);
+                }
+                if stored != row {
+                    continue;
+                }
                 let start = offset + record.offset();
                 let end = start + 4 + record.payload().len();
-                return Ok((row_record_state(&stream[start..end])?, end));
+                return Ok((row_record_state(&stream[start..end])?, end, row));
             },
             _ => {},
         }
@@ -213,6 +222,7 @@ pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowSta
             outline: Outline::default(),
         },
         stream.len(),
+        gap_end,
     ))
 }
 

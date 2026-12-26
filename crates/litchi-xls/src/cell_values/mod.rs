@@ -1332,6 +1332,7 @@ impl Snapshot {
             tab_change: None,
             layout_changes: Vec::new(),
             max_layout_row: None,
+            empty_layout_rows: None,
             source_strings: OnceLock::new(),
         }
     }
@@ -1954,6 +1955,7 @@ pub(crate) struct Edit {
     /// Row and column layout transitions, one per row or column.
     layout_changes: Vec<layout::LayoutChange>,
     max_layout_row: Option<(usize, u16)>,
+    empty_layout_rows: Option<(usize, u16, u16, layout::RowState)>,
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
 }
