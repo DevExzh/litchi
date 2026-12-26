@@ -495,7 +495,7 @@ impl Format {
             target_range_addresses,
             rules,
         };
-        validate_conditional_format(&format)?;
+        validate_conditional_format(&format, None)?;
         Ok(format)
     }
 
@@ -677,7 +677,7 @@ impl DateIs {
 }
 
 #[cold]
-pub(crate) fn validate_conditional_format(format: &Format) -> Result<()> {
+fn validate_conditional_format(format: &Format, style: Option<&str>) -> Result<()> {
     if format.target_range_addresses.is_empty() {
         return Err(Error::InvalidFormat(
             "conditional formats require at least one target range".to_string(),
@@ -702,7 +702,7 @@ pub(crate) fn validate_conditional_format(format: &Format) -> Result<()> {
         )));
     }
     for rule in &format.rules {
-        validate_rule(rule)?;
+        validate_rule(rule, style)?;
     }
     Ok(())
 }
@@ -717,24 +717,26 @@ pub fn validate_conditional_formats(formats: &[Format]) -> Result<()> {
         )));
     }
     for format in formats {
-        validate_conditional_format(format)?;
+        validate_conditional_format(format, None)?;
     }
     Ok(())
 }
 
 #[cold]
-pub(crate) fn validate_rule(rule: &Rule) -> Result<()> {
+fn validate_rule(rule: &Rule, style: Option<&str>) -> Result<()> {
     match rule {
-        Rule::Condition(condition) => validate_condition(condition),
+        Rule::Condition(condition) => {
+            validate_condition(condition, style.unwrap_or(&condition.apply_style_name))
+        },
         Rule::ColorScale(color_scale) => validate_color_scale(color_scale),
         Rule::DataBar(data_bar) => validate_data_bar(data_bar),
         Rule::IconSet(icon_set) => validate_icon_set(icon_set),
-        Rule::DateIs(date_is) => validate_date_is(date_is),
+        Rule::DateIs(date_is) => validate_date_is(style.unwrap_or(&date_is.style)),
     }
 }
 
 #[cold]
-pub(crate) fn validate_condition(condition: &Condition) -> Result<()> {
+fn validate_condition(condition: &Condition, style: &str) -> Result<()> {
     if condition.condition.is_empty() {
         return Err(Error::InvalidFormat(
             "calcext:condition requires a non-empty calcext:value".to_string(),
@@ -745,14 +747,14 @@ pub(crate) fn validate_condition(condition: &Condition) -> Result<()> {
         &condition.condition,
         MAX_CONDITIONAL_ATTRIBUTE_BYTES,
     )?;
-    if condition.apply_style_name.is_empty() {
+    if style.is_empty() {
         return Err(Error::InvalidFormat(
             "calcext:condition requires a non-empty calcext:apply-style-name".to_string(),
         ));
     }
     lexical::validate_byte_limit(
         "calcext:apply-style-name",
-        &condition.apply_style_name,
+        style,
         MAX_CONDITIONAL_ATTRIBUTE_BYTES,
     )?;
     if let Some(address) = &condition.base_cell_address {
@@ -847,17 +849,13 @@ pub(crate) fn validate_icon_set_entry(entry: &IconSetEntry) -> Result<()> {
     validate_entry_value(entry.entry_type, &entry.value)
 }
 
-pub(crate) fn validate_date_is(date_is: &DateIs) -> Result<()> {
-    if date_is.style.is_empty() {
+fn validate_date_is(style: &str) -> Result<()> {
+    if style.is_empty() {
         return Err(Error::InvalidFormat(
             "calcext:date-is requires a non-empty calcext:style".to_string(),
         ));
     }
-    lexical::validate_byte_limit(
-        "calcext:style",
-        &date_is.style,
-        MAX_CONDITIONAL_ATTRIBUTE_BYTES,
-    )?;
+    lexical::validate_byte_limit("calcext:style", style, MAX_CONDITIONAL_ATTRIBUTE_BYTES)?;
     Ok(())
 }
 
@@ -896,35 +894,52 @@ pub fn write_conditional_formats(out: &mut String, formats: &[Format]) -> Result
     }
     out.push_str("<calcext:conditional-formats>");
     for format in formats {
-        out.push_str("<calcext:conditional-format");
-        write_attribute(
-            out,
-            "calcext:target-range-address",
-            &format.target_range_addresses.join(" "),
-        );
-        out.push('>');
-        for rule in &format.rules {
-            write_rule(out, rule);
-        }
-        out.push_str("</calcext:conditional-format>");
+        write_format(out, format, None);
     }
     out.push_str("</calcext:conditional-formats>");
     Ok(())
 }
 
-fn write_rule(out: &mut String, rule: &Rule) {
+/// Emit one rule group with the selected named style. Validation and
+/// serialization use the same style without duplicating the rule catalog.
+#[cold]
+pub(crate) fn styled_markup(format: &Format, style: &str) -> Result<String> {
+    validate_conditional_format(format, Some(style))?;
+    let mut out = String::new();
+    write_format(&mut out, format, Some(style));
+    Ok(out)
+}
+
+#[inline(never)]
+fn write_format(out: &mut String, format: &Format, style: Option<&str>) {
+    out.push_str("<calcext:conditional-format");
+    write_attribute(
+        out,
+        "calcext:target-range-address",
+        &format.target_range_addresses.join(" "),
+    );
+    out.push('>');
+    for rule in &format.rules {
+        write_rule(out, rule, style);
+    }
+    out.push_str("</calcext:conditional-format>");
+}
+
+fn write_rule(out: &mut String, rule: &Rule, style: Option<&str>) {
     match rule {
-        Rule::Condition(condition) => write_condition(out, condition),
+        Rule::Condition(condition) => {
+            write_condition(out, condition, style.unwrap_or(&condition.apply_style_name))
+        },
         Rule::ColorScale(color_scale) => write_color_scale(out, color_scale),
         Rule::DataBar(data_bar) => write_data_bar(out, data_bar),
         Rule::IconSet(icon_set) => write_icon_set(out, icon_set),
-        Rule::DateIs(date_is) => write_date_is(out, date_is),
+        Rule::DateIs(date_is) => write_date_is(out, date_is, style.unwrap_or(&date_is.style)),
     }
 }
 
-fn write_condition(out: &mut String, condition: &Condition) {
+fn write_condition(out: &mut String, condition: &Condition, style: &str) {
     out.push_str("<calcext:condition");
-    write_attribute(out, "calcext:apply-style-name", &condition.apply_style_name);
+    write_attribute(out, "calcext:apply-style-name", style);
     write_attribute(out, "calcext:value", &condition.condition);
     if let Some(address) = &condition.base_cell_address {
         write_attribute(out, "calcext:base-cell-address", address);
@@ -1008,9 +1023,9 @@ fn write_icon_set(out: &mut String, icon_set: &IconSet) {
     out.push_str("</calcext:icon-set>");
 }
 
-fn write_date_is(out: &mut String, date_is: &DateIs) {
+fn write_date_is(out: &mut String, date_is: &DateIs, style: &str) {
     out.push_str("<calcext:date-is");
-    write_attribute(out, "calcext:style", &date_is.style);
+    write_attribute(out, "calcext:style", style);
     write_attribute(out, "calcext:date", date_is.date.as_str());
     out.push_str("/>");
 }

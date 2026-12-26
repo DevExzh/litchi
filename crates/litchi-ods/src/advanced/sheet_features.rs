@@ -1126,16 +1126,6 @@ pub(crate) fn set_attr(tag: &str, name: &str, value: Option<&str>) -> Result<Str
 // ---------------------------------------------------------------------------
 // Conditional formats
 
-fn format_markup(format: &Format) -> Result<String> {
-    let mut markup = String::new();
-    cf::write_conditional_formats(&mut markup, std::slice::from_ref(format))?;
-    let inner = markup
-        .strip_prefix("<calcext:conditional-formats>")
-        .and_then(|rest| rest.strip_suffix("</calcext:conditional-formats>"))
-        .ok_or_else(|| invalid_error("ODS conditional format markup is malformed"))?;
-    Ok(inner.to_owned())
-}
-
 /// The named cell style a conditional format applies, created in
 /// `styles.xml` when it differs from every existing one this editor wrote.
 #[cold]
@@ -1371,10 +1361,9 @@ pub(crate) fn add_format(
     max_output: usize,
 ) -> Result<(Vec<u8>, usize)> {
     let (source, style_name) = put_format_style(source, format, style, max_output)?;
-    let format = styled(format, &style_name);
     let (xml, spans) = content(&source)?;
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
-    let markup = format_markup(&format)?;
+    let markup = cf::styled_markup(format, &style_name)?;
     let edit = match container {
         Some(container) => {
             let at = spans[container].close_start;
@@ -1429,20 +1418,6 @@ pub(super) fn after_rows(spans: &[Span], table: usize) -> usize {
         .unwrap_or(spans[table].tag_end)
 }
 
-/// The format with every condition's style set (the editor's style replaces
-/// the placeholder a validated format carries) to `style`.
-fn styled(format: &Format, style: &str) -> Format {
-    let mut format = format.clone();
-    for rule in &mut format.rules {
-        match rule {
-            cf::Rule::Condition(condition) => condition.apply_style_name = style.to_owned(),
-            cf::Rule::DateIs(date) => date.style = style.to_owned(),
-            _ => {},
-        }
-    }
-    format
-}
-
 /// Replace the conditional format at `index`.
 #[cold]
 pub(crate) fn set_format(
@@ -1474,12 +1449,16 @@ pub(crate) fn set_format(
     } else {
         put_format_style(source, format, style, max_output)?
     };
-    let format = styled(format, &style_name);
     let previous: Vec<String> = editor_styles(&xml, &spans, at)
         .into_iter()
         .filter(|name| *name != style_name)
         .collect();
-    let markup = bind(format_markup(&format)?, &xml, "calcext", CALCEXT);
+    let markup = bind(
+        cf::styled_markup(format, &style_name)?,
+        &xml,
+        "calcext",
+        CALCEXT,
+    );
     let bytes = splice_part(
         &source,
         "content.xml",
