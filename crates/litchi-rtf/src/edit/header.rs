@@ -108,8 +108,9 @@ impl Scanner<'_> {
 pub(super) struct InfoLayout {
     pub(super) style_end: Option<usize>,
     pub(super) next_style: usize,
-    /// Highest \ls reference, including those in other stories.
     pub(super) highest_list: i32,
+    /// Reserved \ls references, including those in other stories.
+    pub(super) list_refs: std::collections::HashSet<i32>,
     pub(super) list_end: Option<usize>,
     pub(super) override_end: Option<usize>,
     pub(super) font_end: Option<usize>,
@@ -205,6 +206,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     // control there extends the header.
     let (mut style_end, mut next_style) = (None, 1);
     let mut highest_list = 0;
+    let mut list_refs = std::collections::HashSet::new();
     let (mut list_end, mut override_end) = (None, None);
     let (mut font_end, mut color_end, mut file_end) = (None, None, None);
     let mut font_at = insertion;
@@ -282,10 +284,14 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 let name = bytes.get(word.0..word.1).unwrap_or_default();
                 // Even unresolved references in styles and starred destinations
                 // must keep their meaning when a table grows.
-                if name == b"ls"
+                if matches!(name, b"ls" | b"listid")
+                    && bytes.get(word.1) != Some(&b'-')
                     && let Some(id) = index.and_then(|n| i32::try_from(n).ok())
                 {
                     highest_list = highest_list.max(id);
+                    if name == b"ls" {
+                        list_refs.insert(id);
+                    }
                 }
                 if let Some(id) = index.and_then(|n| u16::try_from(n).ok()) {
                     let next = usize::from(id) + 1;
@@ -371,6 +377,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     Ok(InfoLayout {
         style_end,
         next_style,
+        list_refs,
         highest_list,
         list_end,
         override_end,

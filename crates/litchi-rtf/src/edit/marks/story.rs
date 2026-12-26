@@ -159,18 +159,21 @@ impl StoryPlaces {
         let layout = header::layout(bytes)?;
         let head = layout.insertion;
         let tables = [bytes.get(..head).unwrap_or_default(), b"}"].concat();
-        let fonts = header::layout(&tables)?.next_font;
+        let head_layout = header::layout(&tables)?;
         let mut kept = Vec::new();
-        if layout.next_font > fonts
+        if layout.next_font > head_layout.next_font
             || layout.next_color > package.colors().len().max(1)
-            || layout.highest_list > 0
+            || layout.list_refs.len() > head_layout.list_refs.len()
         {
             let (font, color) = (layout.next_font - 1, layout.next_color - 1);
-            kept = [
-                KEPT,
-                format!(r"\f{font}\cf{color}\ls{}}}", layout.highest_list).as_bytes(),
-            ]
-            .concat();
+            kept.extend_from_slice(KEPT);
+            kept.extend_from_slice(format!(r"\f{font}\cf{color}").as_bytes());
+            // Keep unresolved references from other stories reserved while
+            // planning the isolated document. This group never gets published.
+            for id in layout.list_refs.difference(&head_layout.list_refs) {
+                kept.extend_from_slice(format!(r"\ls{id}").as_bytes());
+            }
+            kept.push(b'}');
         }
         let owned = run_transport(bytes)?;
         let view = match &owned {

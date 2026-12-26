@@ -113,7 +113,6 @@ pub(super) fn previous(
 #[derive(Default)]
 pub(super) struct Planner {
     added: HashMap<i32, [Option<Level>; 9]>,
-    next: i32,
 }
 
 impl Planner {
@@ -220,23 +219,19 @@ impl Planner {
             .flatten()
             .or_else(|| current.and_then(|c| at(c.0)).map(|l| l.0))
             .unwrap_or(false);
-        let n = if let Some(n) = id {
-            n
-        } else {
-            if self.next == 0 {
-                self.next = tables
-                    .highest_list_override()
-                    .map_err(|e| appearance::refusal(e, wire))?
-                    .max(catalog.keys().copied().max().unwrap_or(0));
-            }
-            self.next = self.next.saturating_add(1);
-            self.next
+        let wire = id_key.unwrap_or(wire);
+        let n = match id {
+            Some(n) => n,
+            None => tables
+                .highest_list_override()
+                .map_err(|e| appearance::refusal(e, wire))?
+                .checked_add(1)
+                .ok_or_else(|| appearance::unsupported(wire, "no free RTF list ID"))?,
         };
         let start = start.unwrap_or(1);
         tables
             .add_list(n, bullet, level, start)
             .map_err(|e| appearance::refusal(e, wire))?;
-        self.next = self.next.max(n);
         let mut levels = [Some((bullet, 1, true)); 9];
         levels[usize::from(level)] = Some((bullet, start, true));
         self.added.insert(n, levels);

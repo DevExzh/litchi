@@ -14,7 +14,7 @@ pub(super) struct Lists {
 }
 
 impl RunTables {
-    /// Highest list override referenced anywhere in the source, including
+    /// Highest list or override ID in the source and staged additions, including
     /// unresolved references in headers, notes and table cells.
     ///
     /// # Errors
@@ -29,6 +29,11 @@ impl RunTables {
     /// # Errors
     /// Refuses occupied IDs, invalid levels and exhausted list tables.
     pub fn add_list(&mut self, id: i32, bullet: bool, level: u8, start: i32) -> Result<(), Error> {
+        if id <= 0 || level > 8 || start < 0 || self.layout()?.list_refs.contains(&id) {
+            return Err(Error::unsupported_source(
+                "invalid or occupied RTF list number, level or start",
+            ));
+        }
         let lists = self.lists.get_or_insert_with(|| {
             let next = self
                 .source
@@ -43,16 +48,6 @@ impl RunTables {
                 ..Default::default()
             })
         });
-        if id <= 0
-            || self.source.raw().list_override_table().get(id).is_some()
-            || lists.overrides.get(id).is_some()
-            || level > 8
-            || start < 0
-        {
-            return Err(Error::unsupported_source(
-                "invalid RTF list number, level or start",
-            ));
-        }
         lists.next = lists
             .next
             .checked_add(1)
@@ -78,6 +73,10 @@ impl RunTables {
         }
         lists.overrides.add(ListOverride::new(id, list.id));
         lists.definitions.add(list);
+        let definition = lists.next;
+        let layout = self.layout()?;
+        layout.list_refs.insert(id);
+        layout.highest_list = layout.highest_list.max(id).max(definition);
         Ok(())
     }
 }

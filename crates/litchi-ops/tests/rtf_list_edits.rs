@@ -337,3 +337,56 @@ fn unresolved_list_keeps_the_only_label_on_the_next_paragraph() {
     assert!(!raw.contains("3."));
     assert!(raw.contains(r"{\pntext 4.\tab}"));
 }
+
+#[test]
+fn explicit_then_automatic_ids_match_separate_commands() {
+    for (id, definition) in [(2, 1), (7, 1), (7, 9)] {
+        let file = edit(
+            &create(FileFormat::Rtf).unwrap(),
+            &format!(
+                r#"[{{"command":"add","parent":"/body","type":"p","props":{{"text":"First","listStyle":"ordered","numId":{id}}}}}]"#
+            ),
+        );
+        let raw = String::from_utf8(file.to_bytes().unwrap())
+            .unwrap()
+            .replace(r"\listid1", &format!(r"\listid{definition}"));
+        let file = open_bytes(raw.into_bytes()).unwrap();
+        let first = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Explicit","listStyle":"ordered","numId":1}}"#;
+        let second = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Auto","listStyle":"bullet"}}"#;
+        let together = edit(&file, &format!("[{first},{second}]"));
+        let separate = edit(&edit(&file, &format!("[{first}]")), &format!("[{second}]"));
+        assert_eq!(prop(&together, 3, "numId"), prop(&separate, 3, "numId"));
+        assert_eq!(
+            prop(&together, 3, "numId"),
+            Some((id.max(definition + 1) + 1).to_string())
+        );
+    }
+}
+
+#[test]
+fn an_explicit_id_never_resolves_someone_elses_reference() {
+    for extra in [
+        r"{\header\pard\ls2 H\par}",
+        r"\pard\ls2 X\par",
+        r"{\super\chftn{\footnote\pard\ls2 N}}",
+        r"\trowd\cellx1440\pard\intbl\ls2 X\cell\row",
+    ] {
+        let source =
+            format!(r"{{\rtf1\ansi\sectd{{\footer\pard Footer\par}}{extra}\pard Body\par}}");
+        let file = open_bytes(source.into_bytes()).unwrap();
+        for path in ["/footer[1]/p[1]", "/body/p[1]"] {
+            let json = format!(
+                r#"[{{"command":"set","path":"{path}","props":{{"listStyle":"ordered","NuMiD":2}}}}]"#
+            );
+            let items =
+                batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+            let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+            assert_eq!(
+                error.code(),
+                litchi_ops::Code::UnsupportedProperty,
+                "{path} {extra}"
+            );
+            assert_eq!(error.property_wire(), Some("NuMiD"));
+        }
+    }
+}
