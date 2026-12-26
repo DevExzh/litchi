@@ -7,6 +7,7 @@ mod package;
 mod transaction;
 mod validation;
 
+pub(crate) use codec::write_page;
 pub use codec::{master_xml, write_text, write_text_with};
 pub(crate) use codec::{
     root_conformance_from_processed, root_conformance_with_limits, scan_xml_with_limits,
