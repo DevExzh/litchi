@@ -1690,17 +1690,18 @@ impl<'a> Planner<'a> {
             " {draw}:master-page-name=\"{}\"",
             escape_attribute(master)
         ));
-        if let (Some(layout), Some(presentation)) = (
-            content
-                .and_then(|c| c.layout.as_ref())
-                .or_else(|| model.and_then(|model| model.layout.as_ref()))
-                .filter(|s| !s.is_empty()),
-            self.scene.prefixes.presentation.as_ref(),
-        ) {
-            markup.push_str(&format!(
-                " {presentation}:presentation-page-layout-name=\"{}\"",
-                escape_attribute(layout)
-            ));
+        let layout = content
+            .and_then(|c| c.layout.as_deref())
+            .or_else(|| model.and_then(Page::layout))
+            .filter(|s| !s.is_empty());
+        if content.is_some() || layout.is_some() {
+            let presentation = self.bind_presentation(&mut markup);
+            if let Some(layout) = layout {
+                markup.push_str(&format!(
+                    r#" {presentation}:presentation-page-layout-name="{}""#,
+                    escape_attribute(layout)
+                ));
+            }
         }
         if let Some(content) = content {
             self.slide_body(&mut markup, content, draw)?;

@@ -700,3 +700,30 @@ fn impress_comments_keep_namespace_and_position_on_edit_and_append() {
         assert!(!xml(&added.file).contains("<office:annotation"));
     }
 }
+
+#[test]
+fn slide_layout_and_titles_work_without_a_root_binding() {
+    let source=FLAT.replace(" xmlns:p=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\"","")
+        .replace("<d:page d:name=\"One\"",r#"<d:page xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" d:name="One""#);
+    for file in presentations(&source) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("layout"), "Layout")
+                    .prop(Key::wire("name"), "Doc"),
+            )
+            .unwrap();
+        check(&added.file, "/slide[3]", "layout", "Layout");
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("TiTle"), "New")
+                    .prop(Key::wire("notes"), "Speaker"),
+            )
+            .unwrap();
+        check(&added.file, "/slide[3]", "title", "New");
+        check(&added.file, "/slide[3]", "notes", "Speaker");
+    }
+}
