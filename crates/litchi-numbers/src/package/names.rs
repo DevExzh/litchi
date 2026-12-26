@@ -13,6 +13,12 @@ use litchi_iwa_archive::{
     package::{Entry, EntryEdit, SharedBytes},
 };
 use litchi_iwa_codecs::numbers::names as numbers_names_codec;
+use litchi_iwa_codecs::package::metadata::RewriteError;
+use litchi_iwa_codecs::package::metadata::RewriteLimit;
+use litchi_iwa_codecs::package::metadata::RewriteOptions;
+use litchi_iwa_codecs::package::metadata::SaveTokenBatch;
+use litchi_iwa_codecs::package::metadata::inspect_package_metadata_with_visitor;
+use litchi_iwa_codecs::package::metadata::rewrite_package_metadata_save_tokens;
 use litchi_iwa_codecs::table::cells::dependency as dependency_codec;
 use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::{
@@ -24,10 +30,6 @@ use litchi_iwa_common::{
     },
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::{
-    RewriteOptions, SaveTokenBatch, inspect_package_metadata_with_visitor,
-    rewrite_package_metadata_save_tokens,
-};
 use thiserror::Error as ThisError;
 
 use super::{
@@ -2904,73 +2906,47 @@ fn map_dependency_codec_error(error: dependency_codec::DecodeError) -> Error {
     }
 }
 
-fn map_metadata_codec_error(
-    error: litchi_iwa_protos::package_metadata_codec::RewriteError,
-) -> Error {
+fn map_metadata_codec_error(error: RewriteError) -> Error {
     if let Some(amount) = error.allocation_request() {
         return Error::Allocation { amount };
     }
     match error.resource_limit() {
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::InputBytes {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::InputBytes { observed, maximum }) => Error::Limit {
             kind: LimitKind::WireBytes,
             observed: usize_as_u64(observed),
             maximum: usize_as_u64(maximum),
         },
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::OutputBytes {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::OutputBytes { observed, maximum }) => Error::Limit {
             kind: LimitKind::OutputBytes,
             observed: usize_as_u64(observed),
             maximum: usize_as_u64(maximum),
         },
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::Fields {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::Fields { observed, maximum }) => Error::Limit {
             kind: LimitKind::WireFields,
             observed: usize_as_u64(observed),
             maximum: usize_as_u64(maximum),
         },
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::Work {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::Work { observed, maximum }) => Error::Limit {
             kind: LimitKind::WireWork,
             observed: usize_as_u64(observed),
             maximum: usize_as_u64(maximum),
         },
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::Nesting {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::Nesting { observed, maximum }) => Error::Limit {
             kind: LimitKind::WireNesting,
             observed: u64::from(observed),
             maximum: u64::from(maximum),
         },
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::Components {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::Components { observed, maximum }) => Error::Limit {
             kind: LimitKind::PayloadItems,
             observed: usize_as_u64(observed),
             maximum: usize_as_u64(maximum),
         },
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::References {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::References { observed, maximum }) => Error::Limit {
             kind: LimitKind::PayloadReferences,
             observed: usize_as_u64(observed),
             maximum: usize_as_u64(maximum),
         },
-        Some(litchi_iwa_protos::package_metadata_codec::RewriteLimit::Additions {
-            observed,
-            maximum,
-        }) => Error::Limit {
+        Some(RewriteLimit::Additions { observed, maximum }) => Error::Limit {
             kind: LimitKind::PayloadItems,
             observed: usize_as_u64(observed),
             maximum: usize_as_u64(maximum),

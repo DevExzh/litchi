@@ -2,7 +2,8 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-// The schema crate still applies the same scanner to its remaining codecs.
+#[path = "source_rules/archive.rs"]
+mod archive;
 #[path = "source_rules/cells.rs"]
 mod cells;
 #[path = "source_rules/chart.rs"]
@@ -17,6 +18,8 @@ mod keynote;
 mod lexed_source;
 #[path = "source_rules/numbers.rs"]
 mod numbers;
+#[path = "source_rules/package.rs"]
+mod package;
 #[path = "source_rules/pages.rs"]
 mod pages;
 #[path = "source_rules/projections.rs"]
