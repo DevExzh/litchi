@@ -36,11 +36,26 @@ impl BodyTables {
         after: usize,
         change: TableChange<'_>,
     ) -> Result<usize, Error> {
+        self.push_with_position(edit, after, change, None, None)
+    }
+
+    /// Stage an appended table with alignment and an indent in twips.
+    ///
+    /// # Errors
+    /// Refuses invalid table data, invalid distances and oversized tables.
+    pub fn push_with_position(
+        &mut self,
+        edit: &Edit,
+        after: usize,
+        change: TableChange<'_>,
+        alignment: Option<super::Align>,
+        indent: Option<i32>,
+    ) -> Result<usize, Error> {
         let mut bytes = Vec::new();
         if self.0.last().is_some_and(|(prev, _)| prev.start == after) {
             bytes.extend_from_slice(br"{\pard\par }");
         }
-        change.write_table(edit, &mut bytes)?;
+        change.write_table(edit, &mut bytes, alignment, indent)?;
         let size = bytes.len();
         self.0.push((after..after, bytes));
         Ok(size)

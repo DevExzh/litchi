@@ -210,3 +210,18 @@ fn text_before_the_first_cell_stays_in_front() {
         assert!(text[..expected].contains("mid") && text[expected..].contains("end"));
     }
 }
+
+#[test]
+fn aligned_and_indented_tables_replay_each_row() {
+    let input=br"{\rtf1\ansi\trowd\trqr\tblind180\tblindtype1\cellx1440\pard\intbl one\cell\row\trowd\trqr\tblind180\tblindtype1\cellx1440\pard\intbl two\cell\row}";
+    let file = replay(input);
+    let bytes = file.to_bytes().unwrap();
+    let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    for row in native.tables()[0].rows() {
+        assert_eq!(
+            row.layout().alignment,
+            Some(litchi_rtf::TableRowAlignment::Right)
+        );
+        assert_eq!(row.geometry().indent().unwrap().value(), 180);
+    }
+}

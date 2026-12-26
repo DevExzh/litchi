@@ -775,8 +775,8 @@ pub(super) static CELL_FLOW: Tokens = Tokens::new(
 pub(crate) static TABLE_PROPS: &[PropSpec] = &[
     prop("rows", ValueType::Int, READ_ADD),
     prop("cols", ValueType::Int, READ_ADD),
-    prop("align", ValueType::Token(&TABLE_ALIGN), READ_SET),
-    prop("indent", ValueType::Int, READ_SET),
+    prop("align", ValueType::Token(&TABLE_ALIGN), READ_SET_ADD),
+    prop("indent", ValueType::Int, READ_SET_ADD),
     prop("width", ValueType::Length(SPACING), READ_SET),
     prop("colWidths", ValueType::Text, SET_ADD),
     prop("cellSpacing", ValueType::Int, READ_SET),

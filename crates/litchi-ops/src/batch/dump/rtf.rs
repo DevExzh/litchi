@@ -73,6 +73,33 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     let mut data = String::new();
     let mut extra = Vec::new();
     let mut props = Props::new();
+    let alignment = first.layout().alignment;
+    let indent = first.geometry().indent();
+    if let Some(align) =
+        alignment.filter(|&a| table.rows().iter().all(|r| r.layout().alignment == Some(a)))
+    {
+        use litchi_rtf::TableRowAlignment as Align;
+        props.push(
+            Key::wire("align"),
+            match align {
+                Align::Left => "left",
+                Align::Center => "center",
+                Align::Right => "right",
+            },
+        );
+    }
+    if let Some(n) = indent.filter(|n| {
+        n.unit() == litchi_rtf::TableIndentUnit::Twips
+            && (-31680..=31680).contains(&n.value())
+            && table
+                .rows()
+                .iter()
+                .all(|r| r.geometry().indent() == Some(*n))
+    }) {
+        props.push(Key::wire("indent"), n.value().to_string());
+    } else if indent.is_some() {
+        exact = false;
+    }
     let mut widths = String::new();
     let left = first.geometry().left_edge_twips().unwrap_or(0);
     let mut last = left;
@@ -124,11 +151,14 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
             && row.direction().is_none()
             && geometry.height() == TableRowHeight::Automatic
             && geometry.left_edge_twips().unwrap_or(0) == 0
-            && geometry.indent().is_none_or(|i| i.value() == 0)
+            && geometry.indent() == indent
             && geometry.half_gap_twips() == Some(ADDED_HALF_GAP)
             && row.positioning().is_empty()
             && row.shading() == Default::default()
-            && *row.layout() == Default::default();
+            && !row.layout().header
+            && !row.layout().keep_together
+            && !row.layout().keep_with_following
+            && row.layout().alignment == alignment;
         if r != 0 {
             data.push(';');
         }

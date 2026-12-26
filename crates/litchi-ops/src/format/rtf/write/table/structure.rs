@@ -77,6 +77,7 @@ fn missing(key: &'static str) -> Error {
 }
 
 struct Seed<'a> {
+    position: litchi_rtf::edit::TableFormat,
     rows: usize,
     widths: Vec<u16>,
     data: Vec<Vec<&'a str>>,
@@ -97,7 +98,11 @@ fn table(
     let mut resources = RunTables::new(&file.0.package);
     let seed = seed(file, props, limits, &mut resources)?;
     Ok(resources.commit(native_edit(file, limits)?, |edit| {
-        edit.commit_table_change(seed.change())
+        edit.commit_table_with_position(
+            seed.change(),
+            seed.position.alignment,
+            seed.position.indent,
+        )
     })?)
 }
 
@@ -115,10 +120,12 @@ pub(in crate::format::rtf::write) fn stage(
             Err(e) if e.code() == Code::UnsupportedProperty => return Ok(None),
             Err(e) => return Err(e.with_format(FileFormat::Rtf)),
         };
-        Ok(Some(tables.push(
+        Ok(Some(tables.push_with_position(
             &native_edit(file, limits)?,
             after,
             seed.change(),
+            seed.position.alignment,
+            seed.position.indent,
         )?))
     })
 }
@@ -129,6 +136,7 @@ fn seed<'a>(
     limits: &SemanticLimits,
     resources: &mut RunTables,
 ) -> Result<Seed<'a>> {
+    let mut position = litchi_rtf::edit::TableFormat::default();
     let mut rows = None;
     let mut cols = None;
     let mut data = Vec::new();
@@ -143,6 +151,9 @@ fn seed<'a>(
                 .find(|(_, p)| p.access.add && key.eq_ignore_ascii_case(p.name))
                 .ok_or_else(unsupported)?;
             if seen & (1 << index) != 0 {
+                if matches!(index, 2 | 3) {
+                    return Err(unsupported());
+                }
                 return Ok(());
             }
             seen |= 1 << index;
@@ -165,6 +176,15 @@ fn seed<'a>(
                         cols = Some(n as usize);
                     }
                 },
+                2 | 3 => value.with_coerced(entry.ty, |v| {
+                    super::assign(
+                        file,
+                        &mut position,
+                        &[Target::Table(0)],
+                        index,
+                        v.ok_or_else(invalid)?,
+                    )
+                })?,
                 5 => {
                     for width in text()?.split(',') {
                         if widths.len() >= MAX_TABLE_CELLS_PER_ROW {
@@ -262,6 +282,7 @@ fn seed<'a>(
         limits.max_staged_bytes(),
     )?;
     Ok(Seed {
+        position,
         rows,
         widths,
         data,
