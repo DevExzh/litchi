@@ -2173,11 +2173,11 @@
       "element": "comment",
       "parent": "comments",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2187,26 +2187,26 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "initials": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3835,15 +3835,6 @@
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
       "reason": "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "comment",
-      "context": "native-story-lifecycle",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "the native RTF editor cannot insert or remove comments"
     },
     {
       "subject": "operation",

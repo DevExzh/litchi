@@ -634,7 +634,9 @@ fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {
     }
     if matches!(
         target,
-        Target::DestinationPath(super::destination::DirectPath::Cell(..))
+        Target::DestinationPath(
+            super::destination::DirectPath::Cell(..) | super::destination::DirectPath::Comment(_)
+        )
     ) && props
         .iter()
         .any(|(key, _)| !key.eq_ignore_ascii_case("text"))

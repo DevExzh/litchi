@@ -30,7 +30,7 @@ pub struct InlinePlaces {
     paragraphs: Vec<Paragraph>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
-    ends: [Option<Vec<usize>>; 6],
+    ends: [Option<Vec<usize>>; 7],
     /// The end of the header.
     head: usize,
     /// Where the switch for footnotes goes, if the document has none.
@@ -108,6 +108,14 @@ impl InlinePlaces {
                     .then(|| marks.into_iter().map(|group| group.range.end).collect()),
                 (notes.len() == package.notes().len()).then_some(notes),
                 Some(breaks),
+                Some(
+                    source
+                        .groups
+                        .iter()
+                        .filter(|g| matches!(g.word.as_slice(), b"annotation" | b"atn"))
+                        .map(|g| g.range.end)
+                        .collect(),
+                ),
             ],
             head: layout.map_or(0, |l| l.insertion),
             switch: switch.filter(|_| !switched),

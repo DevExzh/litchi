@@ -924,6 +924,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "rtf",
+        element: "comment",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("text", "Review"), ("author", "Ada")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
         element: "break",
         fixture: "seed",
         parent: "/body/p[1]",

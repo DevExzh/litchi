@@ -26,6 +26,7 @@ use super::paragraph::named as name_eq;
 mod appearance;
 pub(crate) mod append;
 pub(crate) mod coalesce;
+mod comments;
 mod destination;
 mod find;
 mod formatting;
@@ -1151,6 +1152,12 @@ pub(crate) fn remove_with_limits<'p>(
             return marks::remove(file, targets.as_slice(), limits);
         },
         MutationTargets::Destination(targets) => {
+            if matches!(
+                targets.as_slice().first(),
+                Some(destination::Target::Comment(_))
+            ) {
+                return comments::change(file, targets.as_slice(), None, limits);
+            }
             return table::structure::remove(file, targets.as_slice(), limits);
         },
         MutationTargets::Run(targets) => {

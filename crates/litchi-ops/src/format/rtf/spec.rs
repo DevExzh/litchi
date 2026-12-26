@@ -876,11 +876,11 @@ pub(crate) static NOTE_PROPS: &[PropSpec] = &[
 ];
 
 /// Comment properties.
-pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET),
-    prop("author", ValueType::Text, Access::READ),
-    prop("initials", ValueType::Text, Access::READ),
-    prop("date", ValueType::Text, Access::READ),
+pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("author", ValueType::Text, READ_SET_ADD),
+    prop("initials", ValueType::Text, READ_SET_ADD),
+    prop("date", ValueType::Text, READ_SET_ADD),
 ];
 
 /// Main-story `HYPERLINK` field properties; the cached result is the text.
@@ -1600,6 +1600,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "footnote",
     "endnote",
     "break",
+    "comment",
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
@@ -1616,6 +1617,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "footer",
     "footnote",
     "endnote",
+    "comment",
 ];
 
 const fn operation_gap(
@@ -1649,7 +1651,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 25] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 24] = [
     operation_gap(
         "get",
         "metadata",
@@ -1761,13 +1763,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 25] = [
         "native-source-closure",
         STORY_EDITOR,
         "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note",
-    ),
-    operation_gap(
-        "add",
-        "comment",
-        "native-story-lifecycle",
-        STORY_EDITOR,
-        "the native RTF editor cannot insert or remove comments",
     ),
     operation_gap(
         "set",

@@ -30,6 +30,7 @@ fn kind(node: &NewNode<'_>) -> Option<Kind> {
     let name = node.kind_name();
     match node.kind() {
         Some(K::Hyperlink) => Some(Kind::Hyperlink),
+        Some(K::Comment) => Some(Kind::Comment),
         Some(K::Break) => Some(Kind::Break),
         _ if ["columnbreak", "linebreak", "pagebreak", "br"]
             .iter()
@@ -73,7 +74,7 @@ fn at(node: &NewNode<'_>) -> Option<At> {
         None | Some(Placement::End) => Some(At::End),
         Some(Placement::Start) => Some(At::Leading(0)),
         Some(Placement::Position(position)) => Some(match (kind(node), position.get()) {
-            (Some(Kind::Note | Kind::Break), run @ 1..) => At::Run(run),
+            (Some(Kind::Note | Kind::Break | Kind::Comment), run @ 1..) => At::Run(run),
             (_, index) => At::Leading(index),
         }),
         _ => None,
@@ -90,7 +91,7 @@ pub(super) fn target(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<Place> 
     match coalesce::direct_target(parent.path())? {
         coalesce::Target::Paragraph(p) if !matches!(at, At::Leading(1..)) => Some((p.get(), at)),
         coalesce::Target::Run { paragraph, run }
-            if matches!(kind, Kind::Note | Kind::Break) && at == At::End =>
+            if matches!(kind, Kind::Note | Kind::Break | Kind::Comment) && at == At::End =>
         {
             Some((paragraph.get(), At::Run(run.get() + 1)))
         },
@@ -110,7 +111,7 @@ pub(super) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let note = matches!(kind(node), Some(Kind::Note | Kind::Break));
+    let note = matches!(kind(node), Some(Kind::Note | Kind::Break | Kind::Comment));
     let at = at(node).ok_or_else(|| refusal(Code::UnsupportedCapability, PLACES))?;
     let place = match (parent.paragraph_position(), parent.run_position()) {
         (Some(p), None) if parent.body_paragraph().is_some() => Some((p.get(), at)),
@@ -276,6 +277,7 @@ impl Objects {
                 super::picture::create(node.props(), limits.max_staged_bytes())?,
                 false,
             ),
+            Kind::Comment => (super::comments::create(node.props())?, false),
             Kind::Break => (super::super::breaks::parse(node)?.object(), false),
             Kind::Bookmark => (self.bookmark(node.props())?, false),
             Kind::Field | Kind::Hyperlink => field::create(node)?,
@@ -322,6 +324,7 @@ impl Objects {
         };
         let position = count + rank + 1;
         let name = match kind {
+            Kind::Comment => "comment",
             Kind::Break => "break",
             Kind::Picture => "picture",
             Kind::Hyperlink => "hyperlink",
@@ -330,7 +333,9 @@ impl Objects {
             Kind::Note if footnote => "footnote",
             Kind::Note => "endnote",
         };
-        let path = if under {
+        let path = if kind == Kind::Comment {
+            format!("/comments/comment[{position}]")
+        } else if under {
             format!("/body/p[{}]/{name}[{position}]", p + 1)
         } else {
             format!("/{name}[{position}]")

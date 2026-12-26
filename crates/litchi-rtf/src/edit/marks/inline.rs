@@ -10,7 +10,9 @@ use std::ops::Range;
 
 mod bookmark;
 mod breaks;
+mod comments;
 pub use breaks::BreakKind;
+pub use comments::CommentPatch;
 mod field;
 mod story_text;
 pub use story_text::StoryText;
@@ -47,6 +49,8 @@ pub enum InlineKind {
     Note,
     /// A page, column or line break.
     Break,
+    /// A point comment.
+    Comment,
 }
 
 /// A complete, escaped group to insert into a body paragraph.
@@ -63,6 +67,7 @@ enum Expected {
     Bookmark(String),
     Note(bool, String),
     Break(BreakKind),
+    Comment(Box<crate::Annotation<'static>>),
 }
 
 impl InlineObject {
@@ -297,7 +302,7 @@ impl Edit {
 
 /// The native index and the text position of every picture, field, bookmark
 /// and note of the body and its cells.
-fn positions(package: &Package) -> [Vec<(usize, usize)>; 4] {
+fn positions(package: &Package) -> [Vec<(usize, usize)>; 5] {
     let fields = package.fields().iter().enumerate();
     let marks = package.model().bookmarks().bookmarks().iter().enumerate();
     [
@@ -318,6 +323,12 @@ fn positions(package: &Package) -> [Vec<(usize, usize)>; 4] {
             .enumerate()
             .map(|(i, note)| (i, note.position))
             .collect(),
+        package
+            .annotations()
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i, a.range_end))
+            .collect(),
     ]
 }
 
@@ -328,7 +339,7 @@ fn verify(
     items: &[(InlinePlace, InlineObject)],
 ) -> Result<(), Error> {
     let after = positions(new);
-    let mut added = [0; 4];
+    let mut added = [0; 5];
     let mut lines = 0;
     let mut breaks = None;
     let mut count = 0;
@@ -338,6 +349,7 @@ fn verify(
             Expected::Field(..) => (1, InlineKind::Field),
             Expected::Bookmark(_) => (2, InlineKind::Bookmark),
             Expected::Note(..) => (3, InlineKind::Note),
+            Expected::Comment(_) => (4, InlineKind::Comment),
             Expected::Break(kind) => {
                 let all = breaks.get_or_insert_with(|| BreakKind::in_body(new));
                 let actual = places
@@ -390,6 +402,13 @@ impl Expected {
                 .bookmarks()
                 .get(index)
                 .is_some_and(|mark| mark.content.is_empty() && mark.name == *name),
+            Self::Comment(c) => package.annotations().get(index).is_some_and(|a| {
+                a.text == c.text
+                    && a.author == c.author
+                    && a.initials == c.initials
+                    && a.date == c.date
+                    && a.position == a.range_end
+            }),
             Self::Break(_) => false,
             Self::Note(footnote, text) => package
                 .notes()

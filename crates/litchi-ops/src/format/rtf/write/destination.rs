@@ -379,6 +379,13 @@ pub(super) fn publish_texts(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if matches!(targets.first(), Some(Target::Comment(_)))
+        && props
+            .iter()
+            .any(|(key, _)| !key.eq_ignore_ascii_case("text"))
+    {
+        return super::comments::change(file, targets, Some(props), limits);
+    }
     if matches!(targets.first(), Some(Target::Grid(_)))
         && props
             .iter()

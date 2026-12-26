@@ -142,7 +142,8 @@ pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsB
 pub use marks::{
     SectionValue,
     inline::{
-        BreakKind, InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces, StoryText,
+        BreakKind, CommentPatch, InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces,
+        StoryText,
     },
     picture::PicturePatch,
     story::{StoryContent, StoryId, StoryPlaces, StoryUpdate},

@@ -17,6 +17,7 @@ enum Object {
     Bookmark(usize),
     Picture(usize),
     Note(usize),
+    Comment(usize),
     Break(litchi_rtf::edit::BreakKind),
 }
 
@@ -49,6 +50,10 @@ fn objects(file: &Rtf) -> Vec<(usize, Object)> {
             Event::BookmarkStart(i) => bookmarks
                 .get(i)
                 .map(|mark| (mark.position, Object::Bookmark(i))),
+            Event::AnnotationEnd(i) => package
+                .annotations()
+                .get(i)
+                .map(|a| (a.range_end, Object::Comment(i))),
             Event::Note(i) => package
                 .notes()
                 .get(i)
@@ -78,6 +83,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         && package.pictures().is_empty()
         && raw.bookmarks().bookmarks().is_empty()
         && package.notes().is_empty()
+        && package.annotations().is_empty()
         && file.breaks().is_empty()
     {
         return;
@@ -106,8 +112,10 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             let at_no_lines = at.saturating_sub(lines);
             let line = matches!(object, Object::Break(litchi_rtf::edit::BreakKind::Line));
             lines += usize::from(line);
-            let run = if matches!(object, Object::Note(_) | Object::Break(_))
-                && at_no_lines > range.start
+            let run = if matches!(
+                object,
+                Object::Note(_) | Object::Comment(_) | Object::Break(_)
+            ) && at_no_lines > range.start
                 && at + usize::from(line) < range.end
             {
                 while end < at_no_lines {
@@ -148,6 +156,36 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                         Some((ElementKind::Break, props))
                     },
                     Object::Break(_) => None,
+                    Object::Comment(i) => package
+                        .annotations()
+                        .get(i)
+                        .filter(|a| {
+                            path == "/body"
+                                && a.position == a.range_end
+                                && !a.text.is_empty()
+                                && a.story_events.is_empty()
+                                && !a
+                                    .text
+                                    .chars()
+                                    .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+                                && !a
+                                    .author
+                                    .chars()
+                                    .chain(a.initials.chars())
+                                    .any(char::is_control)
+                                && a.date
+                                    .as_deref()
+                                    .is_none_or(|date| date.parse::<i32>().is_ok())
+                        })
+                        .map(|a| {
+                            let mut props = Props::new();
+                            push(&mut props, "text", Some(&a.text));
+                            push(&mut props, "author", Some(&a.author));
+                            push(&mut props, "initials", Some(&a.initials));
+                            push(&mut props, "date", a.date.as_deref());
+                            *exact &= a.parent_id.is_none() && a.time.is_none() && a.icon.is_none();
+                            (ElementKind::Comment, props)
+                        }),
                     Object::Note(i) => blank
                         .as_ref()
                         .filter(|_| placed)
@@ -202,7 +240,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, objects, breaks or notes with settings that replay cannot write, or those beyond its limits",
+            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, comments, breaks or notes with settings that replay cannot write, or those beyond its limits",
         ));
     }
 }
