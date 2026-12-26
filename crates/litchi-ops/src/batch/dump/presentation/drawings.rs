@@ -37,6 +37,14 @@ impl Siblings {
         self.groups + self.connectors
     }
 
+    pub(super) fn placeholders(&mut self, targets: &[(u32, usize, usize)]) {
+        if self.connected {
+            for &(id, slot, _) in targets {
+                self.ids.insert(id, (ElementKind::Shape, slot));
+            }
+        }
+    }
+
     pub(super) fn record(&mut self, node: &Node<'_>, index: usize) {
         if self.connected
             && let Some(id) = node.as_pptx().and_then(|p| p.shape()?.view().id())
@@ -130,7 +138,7 @@ impl Siblings {
                 ElementKind::Shape => {
                     count += 1;
                     inner.record(&child, count);
-                    super::add_shape(out, loss, &child, path, count)?;
+                    super::add_shape(out, loss, &child, path, count, None)?;
                 },
                 ElementKind::Connector => inner.connector(out, &child, path)?,
                 ElementKind::Group => {

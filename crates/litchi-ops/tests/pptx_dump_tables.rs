@@ -419,7 +419,7 @@ fn a_slide_full_of_tables_keeps_the_grids_that_fit() {
 }
 
 #[test]
-fn table_behind_a_placeholder_ignores_boxes_appended_above_it() {
+fn a_table_between_a_box_and_a_placeholder_keeps_its_order() {
     let file = litchi_ops::create(FileFormat::Pptx)
         .unwrap()
         .add(
@@ -451,6 +451,10 @@ fn table_behind_a_placeholder_ignores_boxes_appended_above_it() {
     let mut children = slide
         .view_with(litchi_ops::node::ViewOptions::DEFAULT.depth(2))
         .children();
+    assert_eq!(
+        children.next().unwrap().unwrap().kind(),
+        litchi_ops::ElementKind::Shape
+    );
     assert_eq!(
         children.next().unwrap().unwrap().kind(),
         litchi_ops::ElementKind::Table

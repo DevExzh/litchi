@@ -215,10 +215,9 @@ fn slides_by_layout(
         #[cfg(feature = "pptx")]
         let mut layer = drawings::Siblings::default();
         #[cfg(feature = "pptx")]
-        let mut targets = child
-            .as_pptx()
-            .filter(|s| s.has_timing())
-            .map(|_| Vec::new());
+        let timed = child.as_pptx().is_some_and(|s| s.has_timing());
+        #[cfg(feature = "pptx")]
+        let mut targets = Vec::new();
         for shape in children(&child) {
             let shape = shape?;
             match shape.kind() {
@@ -312,9 +311,7 @@ fn slides_by_layout(
                     }
                     let text = shape_text(&shape, &mut omitted.long_text)?;
                     #[cfg(feature = "pptx")]
-                    if let Some(targets) = &mut targets
-                        && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
-                    {
+                    if let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id()) {
                         targets.push((id, slot, text.split_terminator('\n').count()));
                     }
                     if !text.is_empty() {
@@ -344,19 +341,18 @@ fn slides_by_layout(
         }
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
         #[cfg(feature = "pptx")]
-        if let Some(targets) = &mut targets {
-            for (_, slot, _) in targets.iter_mut() {
-                *slot = placeholders[..=*slot]
-                    .iter()
-                    .filter(|(_, used)| *used)
-                    .count();
-            }
+        for (_, slot, _) in &mut targets {
+            *slot = placeholders[..=*slot]
+                .iter()
+                .filter(|(_, used)| *used)
+                .count();
         }
+        #[cfg(feature = "pptx")]
+        let slots = targets.len();
         #[cfg(feature = "pptx")]
         let mut picture_count = 0;
         #[cfg(feature = "pptx")]
         let mut table_count = 0;
-        #[cfg(feature = "pptx")]
         let placeholders_kept = count;
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
@@ -367,11 +363,12 @@ fn slides_by_layout(
                 skip(&mut skipped, &shape);
                 continue;
             }
-            // Text boxes are appended above the placeholders. Only drawings
-            // already placed below them contribute to this insertion position.
+            // Every retained drawing occupies one slot. The shape path counts
+            // text boxes and placeholders only, independently of other frames.
+            let ordinal = count - placeholders_kept + _before + 1;
             #[cfg(feature = "pptx")]
             let order = (_before < placeholders_kept)
-                .then_some((_before + picture_count + table_count + layer.drawings() + 1) as i64);
+                .then_some((ordinal + picture_count + table_count + layer.drawings()) as i64);
             #[cfg(feature = "pptx")]
             if matches!(shape.kind(), ElementKind::Group | ElementKind::Connector) {
                 let start = out.items.len();
@@ -439,19 +436,29 @@ fn slides_by_layout(
                 continue;
             }
             count += 1;
-            let _paragraphs = add_shape(out, &mut omitted, &shape, &path, count)?;
+            #[cfg(not(feature = "pptx"))]
+            let order = None;
+            let _paragraphs = add_shape(out, &mut omitted, &shape, &path, ordinal, order)?;
             #[cfg(feature = "pptx")]
-            layer.record(&shape, count);
+            layer.record(&shape, ordinal);
             #[cfg(feature = "pptx")]
-            if let Some(targets) = &mut targets
-                && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
             {
-                targets.push((id, count, _paragraphs));
+                if order.is_some() {
+                    for (_, slot, _) in &mut targets[..slots] {
+                        if *slot >= ordinal {
+                            *slot += 1;
+                        }
+                    }
+                }
+                if timed && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id()) {
+                    targets.push((id, ordinal, _paragraphs));
+                }
             }
         }
         #[cfg(feature = "pptx")]
         {
             let first = out.items.len();
+            layer.placeholders(&targets[..slots]);
             layer.attach(out, &path);
             if first != out.items.len() {
                 groups.push(first..out.items.len());
@@ -461,9 +468,7 @@ fn slides_by_layout(
             }
         }
         #[cfg(feature = "pptx")]
-        if let Some(targets) = targets
-            && let Some(slide) = child.as_pptx()
-        {
+        if timed && let Some(slide) = child.as_pptx() {
             let first = out.items.len();
             let complete = slide.dump_animations(&mut |id, paragraph, props| {
                 let Some((_, i, paragraphs)) = targets.iter().find(|t| t.0 == id) else {
@@ -663,6 +668,7 @@ fn add_shape(
     shape: &Node<'_>,
     path: &str,
     count: usize,
+    order: Option<i64>,
 ) -> Result<usize> {
     let mut props = shape_props(
         out,
@@ -673,6 +679,9 @@ fn add_shape(
         // The outline names its color and width.
         &["text", "textOutline.color", "textOutline.width"],
     )?;
+    if let Some(order) = order {
+        props.push(crate::Key::wire("zorder"), order);
+    }
     let text = shape_text(shape, &mut omitted.long_text)?;
     let mut paragraphs = usize::from(!text.is_empty());
     #[cfg(feature = "pptx")]

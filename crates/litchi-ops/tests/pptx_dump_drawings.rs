@@ -2,10 +2,11 @@
 #![cfg(feature = "pptx")]
 
 use litchi_core::FileFormat;
-use litchi_ops::{BatchMode, File, Key, NewNode};
+use litchi_ops::{BatchMode, File, Key, NewNode, props};
 
 const SLIDE: &str = "/slide[1]";
 const GROUP: &str = "/slide[1]/group[1]";
+const IMAGE: &str = "data:image/png;base64,iVBORw0KGgo=";
 
 fn add(file: File, kind: &'static str, props: &[(&str, &str)]) -> File {
     let mut node = NewNode::wire(kind);
@@ -31,6 +32,16 @@ fn replay(file: &File) -> File {
         .batch(file.dump().unwrap().into_items(), BatchMode::Atomic)
         .unwrap_or_else(|e| panic!("{e}"));
     litchi_ops::open_bytes(output.file().to_bytes().unwrap()).unwrap()
+}
+
+fn prop(file: &File, path: &str, key: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.to_string())
 }
 
 fn shape(file: File, name: &str, x: &str) -> File {
@@ -82,5 +93,73 @@ fn malformed_group_geometry_is_omitted() {
             .warnings()
             .iter()
             .any(|e| e.property_wire() == Some("geometry"))
+    );
+}
+
+#[test]
+fn boxes_and_pictures_stay_below_placeholders() {
+    let file = add(
+        shape(deck("Title Only"), "Box", "1in"),
+        "picture",
+        &[("src", IMAGE), ("name", "Photo")],
+    )
+    .set("/slide[1]/shape[2]", props! {Key::wire("zorder")=>"back"})
+    .unwrap()
+    .set("/slide[1]/picture[1]", props! {Key::wire("zorder")=>2})
+    .unwrap();
+    let output = replay(&file);
+    for path in [
+        "/slide[1]/shape[1]",
+        "/slide[1]/picture[1]",
+        "/slide[1]/shape[2]",
+    ] {
+        for key in ["name", "zorder"] {
+            assert_eq!(
+                prop(&output, path, key),
+                prop(&file, path, key),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn connector_ends_follow_the_reordered_shapes() {
+    let file = shape(deck("Title Only"), "Box", "1in")
+        .set("/slide[1]/shape[2]", props! {Key::wire("text")=>"a\nb"})
+        .unwrap();
+    let file = add(
+        file,
+        "connector",
+        &[
+            ("from", "/slide[1]/shape[1]"),
+            ("to", "/slide[1]/shape[2]"),
+            ("x", "1in"),
+            ("y", "1in"),
+            ("width", "1in"),
+            ("height", "1in"),
+        ],
+    )
+    .set("/slide[1]/shape[2]", props! {Key::wire("zorder")=>"back"})
+    .unwrap();
+    let output = replay(&file);
+    for (key, path) in [
+        ("startShape", "/slide[1]/shape[2]"),
+        ("endShape", "/slide[1]/shape[1]"),
+    ] {
+        assert_eq!(
+            prop(&output, "/slide[1]/connector[1]", key),
+            prop(&output, path, "id")
+        );
+    }
+    assert_eq!(
+        output
+            .get("/slide[1]/shape[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("a\nb")
     );
 }
