@@ -97,7 +97,7 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 15, 1> = Table::new(
         },
         Entry {
             spec: workbook::SHEET_PROPS[1],
-            access: Access::Set(SheetSetter::Hidden),
+            access: Access::SetAndAdd(SheetSetter::Hidden),
             constraint: Constraint::None,
             clear: false,
         },

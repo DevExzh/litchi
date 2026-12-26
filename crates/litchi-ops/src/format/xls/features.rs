@@ -1264,6 +1264,7 @@ pub(crate) enum ValidationKey {
     Prompt,
     ErrorStyle,
     InCellDropdown,
+    ShowDropDown,
     Choices,
 }
 
@@ -1282,6 +1283,7 @@ keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDAT
     clearable(read("prompt", TEXT), Access::SetAndAdd(ValidationKey::Prompt)) => Prompt,
     entry(read("errorStyle", TEXT), Access::SetAndAdd(ValidationKey::ErrorStyle)) => ErrorStyle,
     entry(read("inCellDropdown", BOOL), Access::SetAndAdd(ValidationKey::InCellDropdown)) => InCellDropdown,
+    entry(write_only("showDropDown", BOOL), Access::SetAndAdd(ValidationKey::ShowDropDown)) => ShowDropDown,
     entry(read("choices", ValueType::List), Access::Set(ValidationKey::Choices)) => Choices,
 ], [alias("range", 0), alias("sqref", 0)]);
 
@@ -1342,6 +1344,7 @@ fn validation_value<'a>(
             .get(usize::from(validation.error_style))
             .map(|name| Value::Token(name)),
         // `fSuppressCombo` hides the in-cell arrow.
+        ValidationKey::ShowDropDown => None,
         ValidationKey::InCellDropdown => Some(Value::Bool(!validation.suppress_dropdown)),
     }
 }

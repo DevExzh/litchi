@@ -195,8 +195,9 @@ macro_rules! publish {
     }};
 }
 
-pub(super) mod filter;
 mod cell_link;
+mod dropdown;
+pub(super) mod filter;
 #[path = "name_write.rs"]
 mod name_write;
 pub(super) mod picture;
@@ -2702,8 +2703,15 @@ impl DvState {
         }
     }
 
-    fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
-        for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
+    fn apply(
+        &mut self,
+        file: &Xls,
+        sheet: usize,
+        props: &Props<'_>,
+        operation: Operation,
+    ) -> Result<()> {
+        let admitted = dropdown::admit_fields(file, sheet, props, operation)?;
+        for (key, name, arg) in admitted {
             let text = || arg.text().unwrap_or_default();
             match key {
                 ValidationKey::Choices => {
@@ -2771,6 +2779,7 @@ impl DvState {
                         })?;
                 },
                 ValidationKey::InCellDropdown => self.dropdown = arg.flag(),
+                ValidationKey::ShowDropDown => self.dropdown = !arg.flag(),
             }
         }
         for (formula, key) in [(&self.formula1, "formula1"), (&self.formula2, "formula2")] {
@@ -2905,7 +2914,7 @@ impl Xls {
             error_title: None,
             error: None,
         };
-        state.apply(props, Operation::Add)?;
+        state.apply(self, parent.sheet, props, Operation::Add)?;
         let existing = self.features_of(parent.sheet, Kind::DataValidation)?;
         if existing.iter().any(|feature| match &feature.data {
             Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
@@ -2941,7 +2950,16 @@ impl Xls {
             ));
         };
         let mut state = DvState::of(current);
-        state.apply(props, Operation::Set)?;
+        state.apply(self, sheet, props, Operation::Set)?;
+        if state.dropdown != current.suppress_dropdown
+            && props.iter().all(|(k, _)| {
+                k.eq_ignore_ascii_case("showDropDown") || k.eq_ignore_ascii_case("inCellDropdown")
+            })
+        {
+            let edit = self.feature_edit(limits.max_snapshot_bytes())?;
+            let commit = self.publish_features(edit.commit().map_err(native)?, limits)?;
+            return Ok(commit);
+        }
         if let Some(items) = state.choices {
             let (commit, ()) = publish!(self, limits, |edit| edit
                 .set_validation_choices(sheet, &current.ranges, &items)

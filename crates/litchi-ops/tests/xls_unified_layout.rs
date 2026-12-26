@@ -18,6 +18,8 @@ mod cells;
 mod insertion;
 #[path = "xls_unified_layout/names.rs"]
 mod names;
+#[path = "xls_unified_layout/dropdown.rs"]
+mod dropdown;
 #[path = "xls_unified_layout/item_limit.rs"]
 mod item_limit;
 #[path = "xls_unified_layout/replay.rs"]
