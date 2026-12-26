@@ -545,10 +545,17 @@ impl Edit {
             fragment.extend(ops[0].to_le_bytes());
             fragment.push(0);
         }
-        let ranges = self
+        let mut ranges = self
             .editor
             .formatted_ranges(start, end)
             .map_err(Error::Invalid)?;
+        if slot == StorySlot::Main
+            && end == limit
+            && let Some(cp) = self.editor.document_mark()
+        {
+            self.refuse_tracked(cp, cp + 1)?;
+            ranges.push((cp, cp + 1));
+        }
         let mut changed = false;
         for (start, end) in ranges {
             let same = self
@@ -560,7 +567,7 @@ impl Edit {
             }
             if !self
                 .editor
-                .owns_story_text(start, end, limit)
+                .owns_story_text(start, end, limit.max(end))
                 .map_err(Error::Invalid)?
             {
                 return Err(dependency);
@@ -568,14 +575,14 @@ impl Edit {
             self.editor
                 .stage_character_sprms(start, end, ops, &fragment, true)
                 .map_err(super::character_edit_error)?;
+            changed = true;
+        }
+        if changed {
             if slot == StorySlot::Main {
                 self.editor
                     .separate_paragraph_mark(start)
                     .map_err(Error::Invalid)?;
             }
-            changed = true;
-        }
-        if changed {
             self.ensure_operation_capacity()?;
             self.auxiliary_changed = true;
             self.auxiliary_operations += 1;

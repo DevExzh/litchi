@@ -166,6 +166,13 @@ const RANGE_PAIRS: [(usize, usize, usize); 6] = [
 ];
 
 impl RevisionEditor {
+    /// With subdocuments Word reads the last body paragraph's mark
+    /// formatting from the extra CR after all the stories.
+    pub(crate) fn document_mark(&self) -> Option<u32> {
+        let end = self.pieces.last()?.end;
+        (end > self.main_ccp).then(|| end - 1)
+    }
+
     /// Keep an explicit paragraph mark distinct even if the text on its
     /// left ended up with the same CHPX during this edit.
     pub(crate) fn separate_paragraph_mark(&mut self, cp: u32) -> Result<()> {
@@ -546,8 +553,14 @@ impl RevisionEditor {
         let last = self.pieces.last().map_or(0, |p| p.end);
         let alone = start == last;
         let mut text = StoryText::default();
-        for _ in 0..=u32::from(alone) {
-            text.paragraph(&[], &[0, 0])?;
+        text.paragraph(&[], &[0, 0])?;
+        if alone {
+            let mark = self
+                .main_ccp
+                .checked_sub(1)
+                .and_then(|cp| self.character_grpprl_at(cp).ok())
+                .unwrap_or_default();
+            text.paragraph(&mark, &[0, 0])?;
         }
         self.splice_story(work, slot, parts, (start, start), &text)?;
         put_u32(&mut self.word, FIB_CCP_TEXT + slot as usize * 4, 1)?;
@@ -838,5 +851,59 @@ impl RevisionEditor {
         }
         self.patch_sizes()?;
         self.commit()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body_text::{CharacterValue, StoryParagraph};
+    use crate::tracked_revision::Limits;
+    use litchi_core::Position;
+
+    #[test]
+    fn word_reads_the_final_body_mark_after_the_header_story() {
+        for header_first in [false, true] {
+            let mut builder = crate::Builder::new();
+            builder.add_paragraph("Body").unwrap();
+            if header_first {
+                builder.set_odd_header("Title");
+            }
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            builder.build().unwrap().write_to(&mut bytes).unwrap();
+            let package = crate::Package::from_bytes(bytes.get_ref()).unwrap();
+            let mut edit = package.edit().unwrap();
+            let end = edit.body_paragraph_range(Position::new(0)).unwrap().end();
+            let mark = crate::CpRange::new(end, end + 1).unwrap();
+            edit.format_story_text(mark, CharacterValue::Size(36))
+                .unwrap();
+            let mut saved = edit.commit().unwrap().into_parts().0;
+            if !header_first {
+                let mut edit = saved.edit().unwrap();
+                let mut content = StoryParagraph::default();
+                content.text = "Title";
+                edit.add_header_footer(
+                    Position::new(0),
+                    crate::HeaderFooterType::OddPageHeader,
+                    &content,
+                )
+                .unwrap();
+                saved = edit.commit().unwrap().into_parts().0;
+            }
+            let editor =
+                RevisionEditor::open(saved.to_bytes().unwrap(), Limits::default()).unwrap();
+            assert_eq!(editor.main_ccp, end + 1);
+            let last = editor.document_mark().unwrap();
+            let group = editor.character_grpprl_at(end).unwrap();
+            assert!(!group.is_empty());
+            assert_eq!(group, editor.character_grpprl_at(last).unwrap());
+            let mut edit = saved.edit().unwrap();
+            edit.format_story_text(mark, CharacterValue::Size(36))
+                .unwrap();
+            assert_eq!(
+                saved.to_bytes().unwrap(),
+                edit.commit().unwrap().package().to_bytes().unwrap()
+            );
+        }
     }
 }
