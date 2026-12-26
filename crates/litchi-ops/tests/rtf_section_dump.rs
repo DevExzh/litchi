@@ -105,3 +105,19 @@ fn replayable_page_numbering_needs_no_section_warning() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
 }
+
+#[test]
+fn the_table_after_a_break_stays_in_the_next_section() {
+    let input = br"{\rtf1\ansi\sectd\cols2\pard A\par\sect\sectd{\header\pard HeadB\par}\trowd\trgaph108\trleft0\cellx2300\pard\intbl Cell\cell\row\pard Next\par}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = replay.file().to_bytes().unwrap();
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(raw.find(r"\sect\sectd").unwrap() < raw.find(r"\trowd").unwrap());
+    let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    assert_eq!(doc.sections()[1].headers_footers[0].text(), "HeadB");
+}

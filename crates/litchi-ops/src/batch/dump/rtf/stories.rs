@@ -134,13 +134,20 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
     }
     let mut boundaries = package
         .raw()
-        .section_breaks()
-        .filter(|b| b.next_section.is_some());
+        .body_story_events()
+        .iter()
+        .enumerate()
+        .filter_map(|(order, event)| match event {
+            litchi_rtf::BodyStoryEvent::SectionBreak(b) if b.next_section.is_some() => {
+                Some((order, b))
+            },
+            _ => None,
+        });
     let mut paragraphs = package.body().paragraphs().peekable();
     // Section insertion addresses paragraph ends, before any tables
     // at that same position. A table and a break can share a text offset.
     let mut tables = (0..package.tables().len())
-        .filter_map(|i| package.table_replay_position(i).map(|(n, _)| n))
+        .filter_map(|i| package.table_replay_position(i).map(|(n, _)| (n, i)))
         .peekable();
     let mut position = 0;
     let max = SemanticLimits::default().max_operations();
@@ -151,7 +158,9 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
             return n;
         }
         if n != 0 {
-            let Some(boundary) = boundaries.next().filter(|b| b.next_section == Some(n)) else {
+            let Some((order, boundary)) =
+                boundaries.next().filter(|(_, b)| b.next_section == Some(n))
+            else {
                 *exact = false;
                 return n;
             };
@@ -165,8 +174,15 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
             let start = paragraphs
                 .peek()
                 .map_or(package.text().len(), |p| p.text_range().start);
-            while tables.next_if(|n| *n < position).is_some() {}
-            if before == position || boundary.position != start || tables.peek() == Some(&position)
+            while tables.next_if(|&(n, _)| n < position).is_some() {}
+            if before == position
+                || boundary.position != start
+                || tables.peek().is_some_and(|&(at, i)| {
+                    at == position
+                        && package
+                            .table_body_order(i)
+                            .is_none_or(|(before, _)| before <= order)
+                })
             {
                 *exact = false;
                 return n;
