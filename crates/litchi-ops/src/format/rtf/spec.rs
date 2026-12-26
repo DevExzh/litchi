@@ -824,15 +824,40 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
 ];
 
 /// Header and footer story properties.
-pub(crate) const STORY_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET),
-    prop("type", ValueType::Token(&STORY_TYPE), Access::READ),
+pub(crate) static STORY_PROPS: &[PropSpec] = &[
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("type", ValueType::Token(&STORY_TYPE), READ_SET_ADD),
+    prop("font", ValueType::Text, READ_SET_ADD),
+    prop(
+        "size",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        READ_SET_ADD,
+    ),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET_ADD),
+    prop("align", ValueType::Token(&ALIGNMENT), READ_SET_ADD),
+    prop("direction", ValueType::Token(&DIRECTION), SET_ADD),
+    prop(
+        "field",
+        ValueType::Token(&crate::format::field_code::STORY_FIELD),
+        ADD_ONLY,
+    ),
 ];
 
 /// Footnote and endnote properties.
-pub(crate) const NOTE_PROPS: &[PropSpec] = &[
+pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, READ_SET),
     prop("number", ValueType::Int, Access::READ),
+    prop("font", ValueType::Text, READ_SET),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
+    prop("bold", ValueType::Bool, READ_SET),
+    prop("italic", ValueType::Bool, READ_SET),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET),
+    prop("align", ValueType::Token(&ALIGNMENT), SET_ONLY),
+    prop("direction", ValueType::Token(&DIRECTION), SET_ONLY),
 ];
 
 /// Comment properties.
@@ -1530,6 +1555,8 @@ pub(crate) const ADDABLE: &[&str] = &[
     "hyperlink",
     "bookmark",
     "field",
+    "header",
+    "footer",
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
@@ -1542,6 +1569,10 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "tr",
     "field",
     "hyperlink",
+    "header",
+    "footer",
+    "footnote",
+    "endnote",
 ];
 
 const fn operation_gap(
@@ -1575,7 +1606,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 28] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
     operation_gap(
         "get",
         "metadata",
@@ -1661,13 +1692,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 28] = [
         "table cells expose their flat text story; per-paragraph cell nodes (`tc/p`) are not projected",
     ),
     operation_gap(
-        "get",
-        "run",
-        "header-footer-runs",
-        RICH_RUN,
-        "header/footer paragraphs expose text only; their character runs are not projected",
-    ),
-    operation_gap(
         "set",
         "cell",
         "native-source-closure",
@@ -1686,14 +1710,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 28] = [
         "header",
         "native-source-closure",
         STORY_EDITOR,
-        "header/footer text is spliced per paragraph; a multi-paragraph story is set through `/header[N]/p[M]`, and stories with drawings, fields or page-number events are refused",
-    ),
-    operation_gap(
-        "add",
-        "header",
-        "native-story-lifecycle",
-        STORY_EDITOR,
-        "the native RTF editor cannot create or remove header/footer stories",
+        "text of a header or footer with several paragraphs is set through `/header[N]/p[M]`; tables and bookmarks cannot be added there",
     ),
     operation_gap(
         "set",
