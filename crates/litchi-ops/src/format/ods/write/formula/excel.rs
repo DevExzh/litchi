@@ -78,6 +78,9 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
     if let Some(token) = simple(source) {
         return Some(token);
     }
+    if let Some(stored) = extensions(source) {
+        return Some(stored);
+    }
     let separators = Separators::of(source);
     let (mut expr, marks) = parse(source, &separators)?;
     if !(separators.excel_arrays() || marks.function || marks.word || marks.bare) {
@@ -140,6 +143,49 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
         return None;
     }
     print(&expr, excel)
+}
+
+/// Accept Excel extension names alongside OpenFormula references. Keep
+/// strings and references intact and leave mixed spellings to the parser.
+fn extensions(source: &str) -> Option<String> {
+    const PREFIX: &str = "COM.MICROSOFT.";
+    let mut out = String::new();
+    let mut start = 0;
+    let mut rest = source;
+    for piece in pieces(source) {
+        let at = source.len() - rest.len();
+        rest = &rest[piece.text.len()..];
+        let text = piece.text;
+        match text.as_bytes()[0] {
+            b'[' if text.starts_with("[.") || text.starts_with("[$") => {},
+            b'"' | b'(' | b')' | b';' | b'+' | b'-' | b'*' | b'/' | b'=' | b'>' | b'<' => {},
+            b'0'..=b'9' if text.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {},
+            _ if rest.starts_with('(') => {
+                let bare = text.strip_prefix(PREFIX);
+                if !open::is_microsoft_extension(bare.unwrap_or(text)) {
+                    if !is_valid_function(text) {
+                        return None;
+                    }
+                    continue;
+                }
+                if bare.is_some() {
+                    return None;
+                }
+                if out.is_empty() {
+                    out.push_str("of:=");
+                }
+                out.push_str(&source[start..at]);
+                out.push_str(PREFIX);
+                start = at;
+            },
+            _ => return None,
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.push_str(&source[start..]);
+    Some(out)
 }
 
 /// The token of a formula that has only addresses, plain numbers, operators

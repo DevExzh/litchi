@@ -18,8 +18,9 @@
 use litchi_core::{FileFormat, Position};
 use litchi_docx::document::{ElementPath, HyperlinkTarget, NewPicture, PictureChange};
 use litchi_docx::drawing::{AxisPosition, FloatingPosition};
+use litchi_docx::image::Story;
 
-use super::element::{element_path, refusal};
+use super::element::{StoryKey, element_path, refusal};
 use super::node::{Node, Value};
 use super::setters::Setter;
 use super::spec::Kind;
@@ -149,12 +150,20 @@ pub(super) fn link(
     node: &Node<'_>,
     picture: &litchi_docx::image::InlineImage,
 ) -> Result<Option<String>> {
-    use super::element::StoryKey;
-    use litchi_docx::image::Story;
-
     let Some(id) = picture.hyperlink_relationship_id() else {
         return Ok(None);
     };
+    let key = story_of(node)?;
+    let story = story(key.as_ref());
+    super::parts::source_or(
+        node.docx,
+        |package| package.relationship_target(story, id),
+        |package| package.relationship_target(story, id),
+    )
+}
+
+/// The story that holds `node`, or `None` for the main one.
+pub(super) fn story_of(node: &Node<'_>) -> Result<Option<StoryKey>> {
     let key = node
         .address
         .steps()
@@ -168,17 +177,17 @@ pub(super) fn link(
         .map(|step| super::parts::story_of(node.docx, step.kind, step.ordinal as usize))
         .transpose()?
         .map(|(key, _)| key);
-    let story = match &key {
+    Ok(key)
+}
+
+/// The part whose relationships the story `key` uses.
+pub(super) fn story(key: Option<&StoryKey>) -> Story<'_> {
+    match key {
         None => Story::Main,
         Some(StoryKey::Part(name)) => Story::Part(name),
         Some(StoryKey::Note(litchi_docx::document::NoteKind::Endnote, _)) => Story::Endnotes,
         Some(StoryKey::Note(..)) => Story::Footnotes,
-    };
-    super::parts::source_or(
-        node.docx,
-        |package| package.relationship_target(story, id),
-        |package| package.relationship_target(story, id),
-    )
+    }
 }
 
 pub(super) fn crop_percent(raw: &str) -> Result<i32> {
@@ -343,7 +352,7 @@ fn source(key: &str, src: &str) -> Result<Vec<u8>> {
 }
 
 /// The raster image `key` names.
-fn image(key: &str, src: &str) -> Result<Vec<u8>> {
+pub(super) fn image(key: &str, src: &str) -> Result<Vec<u8>> {
     let data = source(key, src)?;
     if litchi_docx::ImageFormat::detect_from_bytes(&data).is_none() {
         return Err(not_an_image(key));

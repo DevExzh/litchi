@@ -48,6 +48,33 @@ pub(super) struct PivotTableParser {
     pub(super) saw_data_fields: bool,
 }
 
+impl PivotTableParser {
+    pub(super) fn admit(&self, labels: &litchi_sheet::pivot::read::LabelBudget) -> bool {
+        let mut indexes = self
+            .row_indexes
+            .iter()
+            .chain(&self.column_indexes)
+            .chain(&self.filter_indexes)
+            .copied()
+            .chain(self.data_fields.iter().map(|f| f.field_index));
+        let mut captions = self
+            .data_fields
+            .iter()
+            .map(|f| f.display_name.as_ref().map_or(0, String::len));
+        labels.admit(&self.field_names, &mut indexes, &mut captions)
+    }
+
+    pub(super) fn binding(self) -> super::super::PivotTable {
+        super::super::PivotTable {
+            name: self.name,
+            sheet_name: self.sheet_name,
+            cache_id: self.cache_id,
+            location_ref: self.location_ref,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CacheContext {
     Root,
