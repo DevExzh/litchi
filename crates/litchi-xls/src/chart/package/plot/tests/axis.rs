@@ -44,6 +44,9 @@ fn excel_hides_an_axis_without_a_line_and_flag() {
 
     let mut expected = sample.records();
     expected[hidden].1[8] = 12;
+    // Its labels need a font, which hidden axes do not have.
+    let font = expected[after(&expected, 0, 0x1026)].clone();
+    expected.insert(after(&expected, 2, TICK) + 1, font);
     axis(&mut sample, 2, AxisChange::Visible(true));
     assert_records(&sample, &expected);
     let shown = sample.chart().details.axes;
@@ -417,8 +420,9 @@ fn a_new_scale_leaves_no_number_of_the_old_one() {
         axis(&mut sample, 0, AxisChange::Crossing(AxisCrossing::At(at)));
         axis(&mut sample, 0, on);
         let settings = &sample.chart().details.axes[0];
-        assert_eq!(settings.crossing, Some(AxisCrossing::Automatic));
-        assert_eq!(numbers(&sample, 0).map(f64::to_bits), [0; 5]);
+        assert_eq!(settings.crossing, Some(AxisCrossing::At(0.0)));
+        // Excel stores the same number.
+        assert_eq!(numbers(&sample, 0), [0.0, 0.0, 0.0, 0.0, -2_147_483_648.0]);
         axis(&mut sample, 0, AxisChange::Logarithmic(false));
         assert_eq!(numbers(&sample, 0).map(f64::to_bits), [0; 5]);
     }
@@ -473,7 +477,9 @@ fn every_power_of_ten_is_a_logarithmic_crossing() {
         assert_eq!(numbers(&sample, 0)[4], f64::from(n));
         assert_eq!(sample.chart().details.axes[0].crossing, Some(to));
     }
-    for n in [0.0, -1.0, f64::INFINITY, f64::NAN, 5e-324] {
+    axis(&mut sample, 0, AxisChange::Crossing(AxisCrossing::At(0.0)));
+    assert_eq!(numbers(&sample, 0)[4], -2_147_483_648.0);
+    for n in [-1.0, f64::INFINITY, f64::NAN, 5e-324] {
         let change = PlotChange::Axis(0, AxisChange::Crossing(AxisCrossing::At(n)));
         plot_replacement(&sample.package, &sample.stream, &sample.location, change).unwrap_err();
     }

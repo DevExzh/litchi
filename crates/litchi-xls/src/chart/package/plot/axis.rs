@@ -12,6 +12,7 @@ use litchi_core::mso_crc32;
 const AXC_EXT: u16 = 0x1062;
 const CAT_LAB: u16 = 0x0856;
 const NUMBER_FORMAT: u16 = 0x104e;
+const FONT: u16 = 0x1026;
 const TEXT_STREAM: u16 = 0x08a5;
 const TEXT_MORE: u16 = 0x087f;
 const TOKENS: u16 = 0x089e;
@@ -416,12 +417,12 @@ fn cross(axis: &Axis<'_>, draft: &mut Draft<'_>, to: AxisCrossing) -> Result<()>
             },
             Automatic => (0.0, flags | 0x10),
             At(n) if !storable(n) => return Err(refusal("cross an axis at a finite number")),
-            At(n) if log && n <= 0.0 => {
+            At(n) if log && n < 0.0 => {
                 return Err(refusal(
                     "a logarithmic axis can only be crossed at a positive value",
                 ));
             },
-            At(n) => (if log { exponent(n)? } else { n }, flags & !0x10),
+            At(n) => (if log { crossed(n)? } else { n }, flags & !0x10),
         };
         // Excel refuses to open files with a negative zero.
         draft.put(at + 32, &(value + 0.0).to_le_bytes());
@@ -473,13 +474,12 @@ fn logarithmic(
     }
     let flags = scale(axis, draft, base, old.bounds, true)?;
     match old.crossing {
-        Some(AxisCrossing::At(n)) if base.is_none() || n > 0.0 => {
-            let n = if base.is_some() { exponent(n)? } else { n };
+        Some(AxisCrossing::At(n)) => {
+            let n = if base.is_some() { crossed(n)? } else { n };
             draft.put(at + 32, &(n + 0.0).to_le_bytes());
         },
         Some(AxisCrossing::Automatic | AxisCrossing::Maximum) => (),
-        // A logarithmic axis has no place for zero and negative numbers.
-        _ => {
+        None => {
             draft.put(at + 32, &[0; 8]);
             draft.put(at + 40, &[flags | 0x10]);
         },
@@ -597,6 +597,16 @@ fn ceiling(n: f64) -> f64 {
     exponent(n).unwrap_or_else(|_| n.log10().ceil()) + 0.0
 }
 
+/// The exponent of a crossing. Excel stores this number for zero and negative
+/// crossings, and crosses the axis at its lower end.
+fn crossed(n: f64) -> Result<f64> {
+    if n <= 0.0 {
+        Ok(f64::from(i32::MIN))
+    } else {
+        exponent(n)
+    }
+}
+
 /// The whole exponent of a power of ten.
 #[inline(never)]
 fn exponent(n: f64) -> Result<f64> {
@@ -620,7 +630,19 @@ pub(super) fn patch(
     match change {
         Visible(on) if old.visible == on => (),
         Visible(on) => match axis.line(0) {
-            Some((_, r)) if on => draft.flag(r.body_start + 8, 4, true),
+            Some((_, r)) if on => {
+                draft.flag(r.body_start + 8, 4, true);
+                // Excel shows labels only with a font. Use that of another axis.
+                let mut fonts = records.iter().skip_while(|r| r.kind != AXIS);
+                if let (None, Some(tick), Some(font)) = (
+                    axis.find(FONT),
+                    axis.find(TICK),
+                    fonts.find(|r| r.kind == FONT),
+                ) {
+                    let font = body(draft.input, font);
+                    draft.records(tick.end, tick.end, &[(FONT, font)]);
+                }
+            },
             // Excel hides an axis that has neither the flag nor a line.
             Some((_, line)) => {
                 let old = super::line::Existing {
@@ -633,7 +655,7 @@ pub(super) fn patch(
             None => {
                 let mut owners = axis.records.iter().rev();
                 let owner = owners
-                    .find(|r| matches!(r.kind, NUMBER_FORMAT | TICK | 0x1026))
+                    .find(|r| matches!(r.kind, NUMBER_FORMAT | TICK | FONT))
                     .ok_or_else(unsupported)?;
                 let line = super::line::classic(palette, None, 0, false)?;
                 super::line::insert(draft, owner.end, AXIS_LINE, 0, &line);

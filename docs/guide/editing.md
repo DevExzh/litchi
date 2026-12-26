@@ -242,7 +242,8 @@ their own path. On the chart, use `axisVisible`, `catAxisVisible`,
 `catAxisLine`, `valAxisLine`, `chartborder` and `plotborder` take
 `color:width:dash`, or `none` to remove the line. Hiding an axis removes its
 line; an axis shown again has no line until you set one. A logarithmic axis
-is crossed only at a power of ten, such as `crossesAt=100`.
+is crossed only at a power of ten, such as `crossesAt=100`, or at its lower
+end with `crossesAt=0`.
 
 `legend=none` removes the legend of an XLS chart, and a side adds it again.
 `plotvisonly` leaves out hidden cells. Chart keys such as `colors`, `marker`,
