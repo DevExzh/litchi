@@ -1,8 +1,8 @@
 //! Closed batch grammar. Capture checks the exact properties it emits.
 //! Replay stages the same validated parts in a private OPC edit.
 use super::{
-    Arc, BlobPart, Code, Engine, Error, LIMIT, MAX_PARTS, ObjectContent, OpcPackage, PARTS,
-    PackURI, Props, Result, STANDARD, TargetMode, block_root, image_type, part, relate, root, rt,
+    Arc, BlobPart, Code, Engine, Error, LIMIT, MAX_PARTS, OpcPackage, PARTS, PackURI, Props,
+    Result, STANDARD, TargetMode, block_root, image_type, part, relate, root, rt,
 };
 use std::collections::HashSet;
 
@@ -96,13 +96,19 @@ pub(super) fn check<'a>(
                     value
                         .strip_prefix("data:")
                         .and_then(|s| s.split_once(";base64,"))
-                        .filter(|(ct, _)| {
-                            ObjectContent::accepts_content_type(ct)
-                                && ObjectContent::accepts_extension(ext)
-                        })
                         .ok_or_else(bad)?
                 };
                 let data = STANDARD.decode(data).map_err(|_| bad())?;
+                if kind == "embeddings" {
+                    if !embedded(ext, ct, &data) {
+                        return Err(bad());
+                    }
+                } else if ext != "svg"
+                    && !litchi_docx::ImageFormat::detect_from_bytes(&data)
+                        .is_some_and(|format| format.mime_type() == ct)
+                {
+                    return Err(bad());
+                }
                 if ext == "svg"
                     && (!litchi_docx::document::NewPicture::is_svg(&data)
                         || litchi_opc::validate_source_xml_bytes(
@@ -184,12 +190,15 @@ pub(super) fn check<'a>(
         };
         let target = value.as_text().unwrap_or_default();
         let mode = if relationship == rt::HYPERLINK {
-            if target.is_empty() {
-                return Err(error(key, "empty hyperlink"));
+            if !allowed_link(target) {
+                return Err(error(key, "unsupported hyperlink scheme"));
             }
             TargetMode::External
         } else {
-            if !target.starts_with(prefix) || !seen.contains(target) {
+            if !target.starts_with(prefix)
+                || !seen.contains(target)
+                || (kind != "image" && target.ends_with('x') != (kind == "package"))
+            {
                 return Err(error(key, "missing or incompatible payload reference"));
             }
             TargetMode::Internal
@@ -207,4 +216,78 @@ pub(super) fn check<'a>(
         }
     }
     Ok(Admitted { blocks, section })
+}
+
+fn allowed_link(link: &str) -> bool {
+    let Some((scheme, rest)) = link.split_once(':') else {
+        return false;
+    };
+    !link.contains(['\\', '\r', '\n', '\0'])
+        && match scheme.to_ascii_lowercase().as_str() {
+            "https" | "http" => rest
+                .strip_prefix("//")
+                .is_some_and(|s| !s.is_empty() && !s.starts_with('/')),
+            "mailto" => rest.contains('@'),
+            "about" => rest.starts_with("blank?"),
+            _ => false,
+        }
+}
+
+// Replay only a known file family, with its own signature and directory.
+// A package renamed from a macro-enabled format remains ineligible.
+fn embedded(ext: &str, ct: &str, data: &[u8]) -> bool {
+    if !super::super::ole::content::matches_type(ext, ct) {
+        return false;
+    }
+    let expected = match ext {
+        "docx" => super::ct::WML_DOCUMENT_MAIN,
+        "xlsx" => super::ct::SML_SHEET_MAIN,
+        "pptx" => super::ct::PML_PRESENTATION_MAIN,
+        "doc" | "xls" | "ppt" | "bin" => {
+            let Ok(ole) = litchi_cfb::OleFile::open_slice(data, Default::default()) else {
+                return false;
+            };
+            let mut found = false;
+            for path in ole.list_streams() {
+                if path.iter().any(|name| {
+                    name.to_ascii_lowercase().contains("vba") || name.eq_ignore_ascii_case("macros")
+                }) {
+                    return false;
+                }
+                if let [stream] = path.as_slice() {
+                    found |= matches!(
+                        (ext, stream.as_str()),
+                        ("doc", "WordDocument")
+                            | ("xls", "Workbook" | "Book")
+                            | ("ppt", "PowerPoint Document")
+                            | ("bin", "Equation Native")
+                    );
+                }
+            }
+            return found;
+        },
+        _ => return false,
+    };
+    let Ok(limits) = litchi_opc::SourceLimits::builder()
+        .max_total_part_bytes(64 * 1024 * 1024)
+        .and_then(|l| l.build())
+    else {
+        return false;
+    };
+    let Ok(pkg) = OpcPackage::from_bytes(data, limits) else {
+        return false;
+    };
+    let safe = |r: &litchi_opc::Relationship| !r.is_external() || allowed_link(r.target_ref());
+    pkg.main_document_part()
+        .is_ok_and(|p| p.content_type() == expected)
+        && pkg.rels().iter().all(safe)
+        && pkg.iter_parts().all(|p| {
+            let ty = p.content_type().to_ascii_lowercase();
+            !ty.contains("macro")
+                && !ty.contains("vba")
+                && !ty.contains("activex")
+                && !ty.contains("oleobject")
+                && !p.partname().as_str().to_ascii_lowercase().contains("vba")
+                && p.rels().iter().all(safe)
+        })
 }

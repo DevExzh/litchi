@@ -50,6 +50,14 @@ static OFFICE: &[Office] = &[
     Office("ppt", "PowerPoint.Show.8", "Microsoft_PowerPoint_97-2003_Presentation", "application/vnd.ms-powerpoint"),
 ];
 
+/// The exact media type Word uses for a replayed embedded file.
+pub(in crate::format::docx) fn matches_type(ext: &str, ct: &str) -> bool {
+    if ext == "bin" {
+        return ct == OBJECT_TYPE;
+    }
+    OFFICE.iter().any(|o| o.0 == ext && o.3 == ct)
+}
+
 /// What the caller says about the file; each is taken before what the file
 /// or its name says.
 #[derive(Default)]

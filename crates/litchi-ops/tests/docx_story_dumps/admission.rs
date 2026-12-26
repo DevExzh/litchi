@@ -1,4 +1,4 @@
-use super::{BatchMode, blank, import, modify, paragraph, sample};
+use super::{BatchMode, NS, blank, import, modify, paragraph, sample};
 use serde_json::{Value, json};
 
 fn refuses(props: Value, key: &str, reason: &str) {
@@ -38,6 +38,29 @@ fn named_keys_and_limits() {
         json!({"block/1":paragraph("x"),"media/1.png":"a".repeat(4*1024*1024)}),
         "media/1.png",
         "4194304",
+    );
+}
+
+#[test]
+fn incompatible_payloads_and_external_files() {
+    for (key, value) in [
+        ("media/1.png", "YWJj"),
+        ("embeddings/1.xlsx", "data:image/png;base64,YWJj"),
+        (
+            "embeddings/1.bin",
+            "data:application/vnd.ms-office.vbaProject;base64,YWJj",
+        ),
+        (
+            "embeddings/1.docm",
+            "data:application/vnd.ms-word.document.macroEnabled.12;base64,YWJj",
+        ),
+    ] {
+        refuses(json!({"block/1":paragraph("x"),key:value}), key, "payload");
+    }
+    refuses(
+        json!({"block/1":format!(r#"<w:p {NS}><w:hyperlink r:id="go"/></w:p>"#),"link/body/go":"file:///example.docx"}),
+        "link/body/go",
+        "scheme",
     );
 }
 

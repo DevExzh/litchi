@@ -296,6 +296,9 @@ impl Stories {
                         return Err(invalid());
                     }
                     let data = if kind == "image" {
+                        if image_type(&ext) != Some(ct) {
+                            return Err(invalid());
+                        }
                         String::new()
                     } else {
                         if !super::ObjectContent::accepts_content_type(ct) {
