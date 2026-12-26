@@ -613,8 +613,12 @@ Add a `header` or `footer` at `/` for the last section or at `/section[N]`
 for another one. `type` is `default`, `first` or `even`, and a section holds
 one of each. Files can also hold an `odd` header, which takes the same place as
 the `default` one, so change or remove it instead of adding another. A `first`
-header also gives the section a different first page,
-and an `even` one switches on facing pages. `text`, `align`, `direction`,
+header or footer gives the section a different first page. An `even` header
+or footer switches on facing pages throughout the document. For example,
+adding an even footer also hides the default header on even pages. Add an
+even header with the same text if you want it on both pages.
+
+`text`, `align`, `direction`,
 `font`, `size`, `bold`, `italic` and `color` work on add and set. On add,
 `field` appends a field such as `page` or `numpages` to the text.
 
