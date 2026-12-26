@@ -215,7 +215,7 @@ fn table_warnings_distinguish_lossless_omitted_and_changed_tables() {
         Some("1,234")
     );
     let lost = rewrite(&file, |xml| {
-        xml.replace(">x<", &format!(">{}<", "x".repeat(5 << 20)))
+        xml.replace(">x<", &format!(">{}<", "x".repeat(4 << 20)))
     });
     let warnings = table_warnings(&lost);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
