@@ -103,22 +103,52 @@ impl Band {
     }
 }
 
+/// Only the small set of omission kinds for a given tab needs deduplication.
+#[derive(Default)]
+struct Skipped(Vec<Vec<&'static str>>);
+
+impl Skipped {
+    #[inline(never)]
+    fn insert(&mut self, (index, kind): (usize, &'static str)) {
+        // A bad localSheetId is a workbook omission, not a tab to allocate.
+        let i = if index > SemanticLimits::default().max_operations() {
+            0
+        } else {
+            index
+        };
+        if self.0.len() <= i {
+            self.0.resize_with(i + 1, Vec::new);
+        }
+        if !self.0[i].contains(&kind) {
+            self.0[i].push(kind);
+        }
+    }
+}
+
+struct Pending {
+    index: usize,
+    what: &'static str,
+    kind: Option<ElementKind>,
+    props: Props<'static>,
+}
+
 #[derive(Default)]
 pub(super) struct Sheets {
     freeze: Option<litchi_sheet::Cell>,
     protect: Vec<usize>,
-    items: Vec<(usize, &'static str, BatchItem<'static>)>,
+    items: Vec<Pending>,
     columns: Vec<Band>,
-    skipped: std::collections::BTreeSet<(usize, &'static str)>,
+    skipped: Skipped,
     warnings: Vec<super::Error>,
 }
 
 impl Sheets {
+    #[inline(never)]
     fn push(
         &mut self,
         index: usize,
         what: &'static str,
-        mut item: BatchItem<'static>,
+        kind: Option<ElementKind>,
         props: Props<'static>,
     ) {
         if props.is_empty() {
@@ -128,14 +158,16 @@ impl Sheets {
             self.skipped.insert((index, what));
             return;
         }
-        item.props = Some(props);
-        self.items.push((index, what, item));
+        self.items.push(Pending {
+            index,
+            what,
+            kind,
+            props,
+        });
     }
 
     fn set(&mut self, index: usize, what: &'static str, props: Props<'static>) {
-        let mut item = BatchItem::new("set");
-        item.path = Some(format!("/sheet[{index}]").into());
-        self.push(index, what, item, props);
+        self.push(index, what, None, props);
     }
 
     pub(super) fn omit_links(&mut self, index: usize) {
@@ -143,6 +175,7 @@ impl Sheets {
             .insert((index, "hyperlinks with unsupported schemes"));
     }
 
+    #[inline(never)]
     pub(super) fn grid(
         &mut self,
         child: &Node<'_>,
@@ -253,6 +286,7 @@ impl Sheets {
 }
 
 impl Sheets {
+    #[inline(never)]
     pub(super) fn layout(
         &mut self,
         child: &Node<'_>,
@@ -326,18 +360,12 @@ impl Sheets {
     }
 
     fn add(&mut self, index: usize, what: &'static str, kind: ElementKind, props: Props<'static>) {
-        let mut item = BatchItem::new("add");
-        item.kind = Some(kind.as_str().into());
-        item.parent = Some(format!("/sheet[{index}]").into());
-        self.push(index, what, item, props);
+        self.push(index, what, Some(kind), props);
     }
 
     pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
         node.dump_names(&out.items, &mut out.warnings, &mut |index, props| {
-            let mut item = BatchItem::new("add");
-            item.kind = Some(ElementKind::NamedRange.as_str().into());
-            item.parent = Some("/".into());
-            self.push(index, "named ranges", item, props);
+            self.add(index, "named ranges", ElementKind::NamedRange, props);
         });
     }
 
@@ -364,6 +392,7 @@ impl Sheets {
         }
     }
 
+    #[inline(never)]
     pub(super) fn split(
         &mut self,
         index: usize,
@@ -420,7 +449,7 @@ impl Sheets {
             );
         }
         out.warnings.append(&mut self.warnings);
-        let mut names = Vec::new();
+        let mut names = 0;
         let mut anchors = std::collections::HashMap::new();
         let mut order = false;
         let limits = SemanticLimits::default();
@@ -492,16 +521,20 @@ impl Sheets {
                 end = slot;
             }
             let mut names_full = false;
-            for (index, what, item) in self.items {
-                let name = item.kind.as_deref() == Some("namedrange");
-                if (name && names_full) || budget.admit(index, item.props.as_ref(), 0).is_none() {
+            for Pending {
+                index,
+                what,
+                kind,
+                props,
+            } in self.items
+            {
+                let name = kind == Some(ElementKind::NamedRange);
+                if (name && names_full) || budget.admit(index, Some(&props), 0).is_none() {
                     names_full |= name;
                     // A populated anchor already has a command. Preserve its
                     // merge even when a separate list would exceed the budget.
-                    if let Some(list) = item
-                        .props
-                        .as_ref()
-                        .and_then(|p| p.get(Key::wire("merge")))
+                    if let Some(list) = props
+                        .get(Key::wire("merge"))
                         .and_then(crate::PropValue::as_text)
                     {
                         for area in list.split(',') {
@@ -517,10 +550,13 @@ impl Sheets {
                     }
                     continue;
                 }
-                if name {
-                    names.push(item);
-                } else {
-                    out.items.push(item);
+                match kind {
+                    Some(ElementKind::NamedRange) => {
+                        out.add("/", ElementKind::NamedRange, props);
+                        names += 1;
+                    },
+                    Some(kind) => out.add(&format!("/sheet[{index}]"), kind, props),
+                    None => out.set(&format!("/sheet[{index}]"), props),
                 }
             }
             // Worksheet protection must follow every edit of its grid, but
@@ -548,7 +584,7 @@ impl Sheets {
         }
         // A name added after a formula can rebind it. Keep the cell runs
         // together, and create every referenced tab before declaring names.
-        if order || !names.is_empty() {
+        if order || names != 0 {
             let first = out
                 .items
                 .iter()
@@ -563,26 +599,23 @@ impl Sheets {
             // Stable permutation with one destination index per item.
             // Rebuilding the body would hold several copies of the entire batch.
             let mut tab = 0;
-            let mut body = out.items[first..]
+            let mut name = out.items[first..]
                 .iter()
                 .filter(|i| i.kind.as_deref() == Some("sheet"))
-                .count()
-                + names.len();
+                .count();
+            let mut body = name + names;
             let mut dest: Vec<_> = out.items[first..]
                 .iter()
                 .map(|item| {
-                    let next = if item.kind.as_deref() == Some("sheet") {
-                        &mut tab
-                    } else {
-                        &mut body
+                    let next = match item.kind.as_deref() {
+                        Some("sheet") => &mut tab,
+                        Some("namedrange") => &mut name,
+                        _ => &mut body,
                     };
                     *next += 1;
                     *next - 1
                 })
                 .collect();
-            dest.extend(tab..tab + names.len());
-            out.items.reserve_exact(names.len());
-            out.items.extend(names);
             for i in 0..dest.len() {
                 while dest[i] != i {
                     let to = dest[i];
@@ -601,15 +634,17 @@ impl Sheets {
             let settings = out.items.remove(slot);
             out.items.push(settings);
         }
-        for (index, what) in self.skipped {
-            if index == 0 {
-                out.warnings.push(super::Error::new(
-                    super::Code::UnsupportedProperty,
-                    format!("dump skipped XLSX {what}"),
-                ));
-                continue;
+        for (index, kinds) in self.skipped.0.into_iter().enumerate() {
+            for what in kinds {
+                if index == 0 {
+                    out.warnings.push(super::Error::new(
+                        super::Code::UnsupportedProperty,
+                        format!("dump skipped XLSX {what}"),
+                    ));
+                    continue;
+                }
+                out.skip_sheet_format(index, &format!("XLSX {what}"));
             }
-            out.skip_sheet_format(index, &format!("XLSX {what}"));
         }
     }
 }
@@ -653,4 +688,16 @@ pub(super) fn rows(out: &mut Out, run: &Rows, sheet: usize) {
         out.items[run.slot].path =
             Some(format!("/sheet[{sheet}]/{}:{}", run.start, run.end).into());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pending_layout_keeps_only_the_target_and_assignments() {
+    let mut sheets = Sheets::default();
+    sheets.set(
+        1,
+        "print settings",
+        Props::new().with(Key::wire("orientation"), "landscape"),
+    );
+    assert!(size_of_val(&sheets.items[0]) < size_of::<BatchItem<'_>>() / 4);
 }
