@@ -75,7 +75,8 @@ impl Package {
         if let Some(filter) = &request.selection.label_filter {
             selection.label_filter = (!filter.is_empty()).then(|| filter.clone());
         }
-        if (request.displays.is_empty() || request.displays == report.displays)
+        if (request.displays.is_empty()
+            || (report.displays_known && request.displays == report.displays))
             && selection == report.selection
             && request.source.is_empty()
             && request.position.is_none_or(|at| at == before.start())

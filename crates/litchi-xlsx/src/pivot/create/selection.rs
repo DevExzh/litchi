@@ -273,12 +273,6 @@ impl Selection {
                 }
             }
         }
-        if !visible.is_empty() && !visible.iter().any(|&v| v) {
-            return Err(unsupported(
-                "labelFilter",
-                "the filter leaves no displayed labels",
-            ));
-        }
         view.filters = filters_xml(label.as_ref(), top.map(|n| (view.rows[0].x, n)))?;
         Ok(visible)
     }

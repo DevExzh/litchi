@@ -258,7 +258,7 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
         ),
         37 => Value::Text(r.selection.top_n?.to_string().into()),
         38 => Value::Text(r.selection.label_filter.as_deref()?.into()),
-        39 => {
+        39 if r.displays_known => {
             let mode = *r.displays.first()?;
             if !r.displays.iter().all(|v| *v == mode) {
                 return None;

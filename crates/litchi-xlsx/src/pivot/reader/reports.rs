@@ -55,6 +55,8 @@ pub struct Report {
     pub table: PivotTable,
     /// How each measure is displayed.
     pub displays: Vec<Display>,
+    /// Whether all data-field calculations are recognized.
+    pub displays_known: bool,
     pub selection: Selection,
     pub settings: Settings,
     /// Refresh policy if the table has a readable cache.
@@ -180,6 +182,7 @@ fn read(
         settings: Settings::default(),
         selection: Selection::default(),
         displays: Vec::new(),
+        displays_known: true,
         refresh_on_load,
         data_on_rows: false,
         data_caption: String::new(),
@@ -488,12 +491,10 @@ impl Report {
                 Tag::DataField => {
                     self.number_formats
                         .push(attr(b"numFmtId").and_then(|s| s.parse().ok()));
-                    self.displays.push(
-                        attr(b"showDataAs")
-                            .as_deref()
-                            .and_then(Display::parse)
-                            .unwrap_or_default(),
-                    );
+                    let mode = attr(b"showDataAs");
+                    let parsed = Display::parse(mode.as_deref().unwrap_or("normal"));
+                    self.displays_known &= parsed.is_some();
+                    self.displays.push(parsed.unwrap_or_default());
                 },
                 _ => {},
             }

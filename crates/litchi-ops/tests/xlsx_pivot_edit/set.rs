@@ -578,3 +578,17 @@ fn settings_keep_the_byte_order_marks_on_the_table_and_cache() {
         assert!(part(&updated, name).starts_with("\u{feff}<?xml"));
     }
 }
+
+#[test]
+fn unrecognized_calculations_are_not_a_normal_display() {
+    let file = changed(
+        &pivot(),
+        "/xl/pivotTables/pivotTable1.xml",
+        r#" fld="3""#,
+        r#" fld="3" showDataAs="percent""#,
+    );
+    assert_eq!(prop(&file, PATH, "showDataAs"), None);
+    let error = refused(&file, r#""SHOWdataAS":"normal""#);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("SHOWdataAS"));
+}

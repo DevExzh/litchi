@@ -133,3 +133,14 @@ fn tuple_mode_overrides_a_default_and_survives_a_rebuild() {
         assert_eq!(cells(&file, "C6:D6"), [["30", "0.3"]]);
     }
 }
+
+#[test]
+fn an_empty_label_selection_retains_the_grand_total() {
+    let file = set(
+        &add(r#""sort":"asc""#),
+        r#""cols":"","labelFilter":"Region:equals:Absent""#,
+    );
+    assert_eq!(cells(&file, "B5:C5"), [["Grand Total", ""]]);
+    let file = set(&file, r#""labelFilter":"""#);
+    assert_eq!(cells(&file, "B8:C8"), [["Grand Total", "100"]]);
+}
