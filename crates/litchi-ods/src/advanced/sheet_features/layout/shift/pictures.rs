@@ -1,5 +1,5 @@
-//! Move the far edge by the same number of cells as the anchor. Moving the
-//! enclosing cell already moves the start, including its original offsets.
+//! The enclosing cell carries the start. An edit between the markers
+//! changes the span, while moving the start cell carries the whole frame.
 use super::{Change, Grid, Result, Splice, database, invalid, put, sf};
 use sf::{DRAW, attribute, invalid_error, is_element};
 use std::collections::BTreeMap;
@@ -35,40 +35,62 @@ impl Grid<'_> {
         if owner.as_ref().is_some_and(|name| !self.is_sheet(name)) {
             return invalid("the picture ends on another sheet");
         }
+        let mut tag = self.xml[s.start..s.tag_end].to_owned();
         let sheet = match change {
             Change::Copy(name) | Change::Rename(name) => name,
             _ => {
                 if positions.is_none() {
                     *positions = Some(sf::cell_positions(self.xml, self.spans, self.table)?);
                 }
-                let &(y, x) = s
-                    .parent
+                let mut parent = s.parent;
+                while let Some(p) =
+                    parent.filter(|&p| self.spans[p].namespace.as_deref() == Some(DRAW))
+                {
+                    parent = self.spans[p].parent;
+                }
+                let &(y, x) = parent
                     .and_then(|p| positions.as_ref()?.get(&p))
                     .ok_or_else(|| invalid_error("missing picture anchor cell"))?;
-                let (first, end, max) = if change.rows() == Some(true) {
-                    (y, &mut r, sf::MAX_ROWS)
+                let (first, end, max, dim, unit) = if change.rows() == Some(true) {
+                    (y, &mut r, sf::MAX_ROWS, "svg:height", 0.452)
                 } else {
-                    (x, &mut c, sf::MAX_COLUMNS)
+                    (x, &mut c, sf::MAX_COLUMNS, "svg:width", 2.258)
                 };
                 let Some((new, _)) = change.range(first, first) else {
                     return Ok(true);
                 };
-                if new == first {
+                let old_span = end.saturating_sub(first);
+                let mut span = old_span;
+                if old_span > 0
+                    && !matches!(change,Change::Line{action:super::Action::Move{from,..},..} if from==first)
+                {
+                    let (a, b) = change
+                        .range(first, *end - 1)
+                        .ok_or_else(|| invalid_error("invalid picture range"))?;
+                    span = b - a + 1;
+                }
+                if first == new && old_span == span {
                     return Ok(true);
                 }
-                *end = end
-                    .checked_sub(first)
-                    .and_then(|n| n.checked_add(new))
+                *end = new
+                    .checked_add(span)
                     .filter(|n| *n < max)
                     .ok_or_else(|| invalid_error("the picture extends past the worksheet"))?;
+                if old_span != span
+                    && let Some(size) = attribute(self.xml, s, dim.as_bytes())?
+                        .as_deref()
+                        .and_then(sf::length_cm)
+                {
+                    let size = size + (f64::from(span) - f64::from(old_span)) * unit;
+                    if size <= 0. {
+                        return invalid("the edit would collapse the picture");
+                    }
+                    tag = database::replace(&tag, dim, &sf::cm(size))?;
+                }
                 self.sheet
             },
         };
-        let tag = database::replace(
-            &self.xml[s.start..s.tag_end],
-            key,
-            &sf::address(sheet, (r, c, r, c)),
-        )?;
+        let tag = database::replace(&tag, key, &sf::address(sheet, (r, c, r, c)))?;
         put(edits, s.start..s.tag_end, tag);
         Ok(true)
     }

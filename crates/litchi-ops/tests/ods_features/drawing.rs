@@ -810,6 +810,17 @@ fn picture_cell_and_far_edge_follow_sheet_and_line_edits() {
     check(&book.remove("/Sheet1/col[A]").must(), "0", "1");
     check(&book.move_to("/Sheet1/row[2]", at(3)).must(), "1", "3");
     check(&book.move_to("/Sheet1/col[B]", at(2)).must(), "2", "1");
+    let taller = book
+        .add("/Sheet1", NewNode::wire("row").at(at(2)))
+        .must()
+        .file;
+    assert_eq!(prop(&taller, PICTURE, "height").as_deref(), Some("4"));
+    assert!(part(&taller, "content.xml").contains("svg:height=\"1.808cm\""));
+    let wider = book
+        .add("/Sheet1", NewNode::wire("col").at(at(2)))
+        .must()
+        .file;
+    assert_eq!(prop(&wider, PICTURE, "width").as_deref(), Some("3"));
     let gone = book.remove("/Sheet1/row[2]").must();
     assert!(!part(&gone, "META-INF/manifest.xml").contains("image/png"));
     let mut copy = litchi_ops::BatchItem::new("add");

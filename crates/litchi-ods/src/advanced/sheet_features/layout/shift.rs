@@ -211,7 +211,11 @@ impl Grid<'_> {
                 continue;
             }
             let selected = parent.is_some() && sheet.start <= s.start && s.start < sheet.end;
-            if sf::is_element(s, TABLE, "shapes") {
+            if sf::is_element(s, TABLE, "shapes")
+                || (s.namespace.as_deref() == Some(sf::DRAW)
+                    && matches!(s.local.as_str(), "g" | "a")
+                    && !xml[s.start..s.tag_end].contains("end-cell-address"))
+            {
                 continue;
             }
             if parent.is_some()
