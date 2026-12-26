@@ -112,6 +112,12 @@ impl Docx {
             DocxOwner::Source(p) => self.promoted(p)?,
         };
         package.check_document_edit_policy()?;
+        if !package.story_parts()?.is_empty() {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "the staged DOCX already contains stories",
+            ));
+        }
         let mut edit = package.edit_opc();
         let opc = edit.package_mut();
         let main = opc.main_document_part()?;

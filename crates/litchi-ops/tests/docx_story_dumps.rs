@@ -291,3 +291,6 @@ const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/
 fn paragraph(text: &str) -> String {
     format!(r#"<w:p {NS}><w:r><w:t>{text}</w:t></w:r></w:p>"#)
 }
+
+#[path = "docx_story_dumps/staged.rs"]
+mod staged;

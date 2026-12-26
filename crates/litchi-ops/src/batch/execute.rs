@@ -489,8 +489,8 @@ impl File {
                     {
                         edit.flush_pending()?;
                         edit.wire_item = Some(index);
-                        let result =
-                            docx::stories(doc, edit, &item).map_err(|error| error.with_item(index));
+                        let result = docx::stories(doc, edit, &item, lists)
+                            .map_err(|error| error.with_item(index));
                         results.push(match result {
                             Ok(applied) => ItemResult::Applied(applied),
                             Err(error) if mode == BatchMode::Atomic || fatal(&error) => {
@@ -510,6 +510,7 @@ impl File {
                         lists.apply(edit, &group, options, results)?;
                         continue;
                     }
+                    lists.observe(&item);
                     lists.rename(&mut item);
                 }
                 #[cfg(feature = "rtf")]

@@ -11,7 +11,10 @@ use crate::props::PropValue;
 
 /// The new identifiers of the lists whose own were in use.
 #[derive(Default)]
-pub(super) struct Lists(HashMap<i64, i64>);
+pub(super) struct Lists {
+    ids: HashMap<i64, i64>,
+    occupied: bool,
+}
 
 const DEFINITION: &str = "/numbering/abstractNum[@id=";
 
@@ -39,9 +42,39 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
 }
 
 impl Lists {
+    // Only the ordinary commands emitted before the final story item may
+    // precede it. A staged story, section edit or second import is not a
+    // template, even if the original file was blank.
+    pub(super) fn observe(&mut self, item: &BatchItem<'_>) {
+        let path = item.path.as_deref().unwrap_or_default();
+        let parent = item.parent.as_deref().unwrap_or_default();
+        self.occupied |= !match item.command.as_str() {
+            "add" => {
+                matches!(
+                    (parent, item.kind.as_deref()),
+                    ("/styles", Some("style")) | ("/body", Some("paragraph" | "table"))
+                ) || parent.starts_with("/body/")
+                    && matches!(
+                        item.kind.as_deref(),
+                        Some("run" | "paragraph" | "tab" | "break")
+                    )
+            },
+            "set" => {
+                path.starts_with("/body/")
+                    || path.starts_with("/styles/")
+                    || path == "/"
+                        && item.props.as_ref().is_some_and(|p| {
+                            p.iter().all(|(k, _)| k.as_str() == "evenAndOddHeaders")
+                        })
+            },
+            "remove" => path.starts_with("/body/tbl["),
+            _ => false,
+        };
+    }
+
     /// Name the lists of this batch as they are named in the document.
     pub(super) fn rename(&self, item: &mut BatchItem<'_>) {
-        let Some(props) = item.props.as_mut().filter(|_| !self.0.is_empty()) else {
+        let Some(props) = item.props.as_mut().filter(|_| !self.ids.is_empty()) else {
             return;
         };
         props.retain(&mut |key, value| {
@@ -50,7 +83,7 @@ impl Lists {
                     PropValue::Int(id) => Some(*id),
                     text => text.as_text().and_then(|id| id.trim().parse().ok()),
                 };
-                if let Some(id) = id.and_then(|id| self.0.get(&id)) {
+                if let Some(id) = id.and_then(|id| self.ids.get(&id)) {
                     *value = PropValue::Int(*id);
                 }
             }
@@ -70,7 +103,7 @@ impl Lists {
         if group.len() == items.len()
             && let Some((paths, renamed)) = edit.docx_lists(&group)?
         {
-            self.0.extend(renamed);
+            self.ids.extend(renamed);
             results.extend(paths.into_iter().map(|path| {
                 ItemResult::Applied(Applied {
                     path: Some(Box::new(path)),
@@ -103,7 +136,13 @@ pub(super) fn stories(
     original: &crate::format::docx::Docx,
     edit: &mut Edit,
     item: &BatchItem<'_>,
+    lists: &mut Lists,
 ) -> Result<Applied> {
+    if std::mem::replace(&mut lists.occupied, true) {
+        return Err(super::pending(
+            "DOCX stories can only follow ordinary dump items, once",
+        ));
+    }
     fields(item, &["path", "type", "props"])?;
     if item.path.as_deref() != Some("/") || !original.blank_body()? {
         return Err(super::pending(
