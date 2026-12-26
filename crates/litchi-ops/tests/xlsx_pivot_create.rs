@@ -211,6 +211,17 @@ fn table_and_defined_name_resolve_on_the_source_sheet() {
         let result = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
         assert_eq!(prop(&result, "/Tabelle2/pivottable[2]", "source"), name);
         assert_eq!(prop(&result, "/Tabelle2/H7", "display"), sum);
+        let spaced = result
+            .set(
+                "/Tabelle2/pivottable[2]",
+                props! {Key::wire("blankRows")=>true},
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&spaced, "/Tabelle2/pivottable[2]", "blankRows"),
+            "true"
+        );
+        assert_eq!(prop(&spaced, "/Tabelle2/H7", "display"), sum);
         assert_eq!(
             prop(&result, "/Tabelle2/pivottable[1]", "location"),
             "A3:D7"

@@ -108,7 +108,10 @@ impl Package {
         if all.is_none() && !same_axes(request, &report) {
             all = outer.take();
         }
-        apply(&mut stage, sheet, index, &settings, settings_only)?;
+        // Named sources can be rebuilt directly, but the refresh-only
+        // settings path requires an explicit worksheet range.
+        let refresh = settings_only && report.table.source_name.is_none();
+        apply(&mut stage, sheet, index, &settings, refresh)?;
         let pivot = Existing::read(&stage, book, sheet, index)?;
         let report = present(&stage)?;
         let target = (book.sheet(sheet)?).ok_or_else(|| invalid("missing worksheet"))?;
