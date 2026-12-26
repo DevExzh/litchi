@@ -180,6 +180,33 @@ impl Stories {
             STANDARD.encode_string(&*bytes, &mut data);
             stories.props.push(Key::wire(key), data);
         }
+        if stories.headers
+            && stories.props.iter().any(|(k, v)| {
+                k.as_str().starts_with("header/")
+                    && v.as_text()
+                        .is_some_and(|xml| xml.contains("PowerPlusWaterMarkObject"))
+            })
+            && let Ok(Some((props, false))) = doc.dump_watermark()
+            && let Some(text) = props.get(Key::wire("text")).and_then(|p| p.as_text())
+        {
+            let attr = format!(r#" string="{}""#, quick_xml::escape::escape(text));
+            let mut changed = false;
+            stories.props.retain(&mut |key, value| {
+                if key.starts_with("header/")
+                    && let Some(xml) = value.as_text()
+                    && xml.contains("PowerPlusWaterMarkObject")
+                    && xml.matches(" string=").count() == 1
+                    && xml.contains(&attr)
+                {
+                    *value = xml.replacen(&attr, super::LABEL, 1).into();
+                    changed = true;
+                }
+                true
+            });
+            if changed {
+                stories.props.push(Key::wire("text"), text.to_owned());
+            }
+        }
         stories.even = stories.headers
             && parts::source_or(doc, |p| p.preferences(), |p| p.preferences())?
                 .flag("evenAndOddHeaders")

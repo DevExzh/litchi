@@ -309,3 +309,6 @@ mod loss;
 
 #[path = "docx_story_dumps/strict.rs"]
 mod strict;
+
+#[path = "docx_story_dumps/water.rs"]
+mod water;

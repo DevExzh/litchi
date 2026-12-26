@@ -22,6 +22,7 @@ pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
 // Each OPC addition checks its name against existing names. Bound that
 // work independently of the number of anchors or references to a picture.
 const MAX_PARTS: usize = 128;
+const LABEL: &str = r#" string="{wordStories.text}""#;
 
 // Batch key, XML root, content type and relationship type.
 static PARTS: &[(&str, &str, &str, &str)] = &[

@@ -28,6 +28,8 @@ pub(super) fn check<'a>(
     document: &PackURI,
 ) -> Result<Admitted<'a>> {
     let mut seen = HashSet::new();
+    let mut label = None;
+    let mut used_label = false;
     let mut bytes = 0;
     let mut parts = 0;
     for (key, value) in props.iter() {
@@ -41,6 +43,13 @@ pub(super) fn check<'a>(
         bytes += key.len() + value.len();
         if bytes > LIMIT {
             return Err(error(key, "DOCX stories exceed 4194304 bytes"));
+        }
+        if key == "text" {
+            if value.trim().is_empty() || value.chars().any(char::is_control) {
+                return Err(error(key, "invalid watermark text"));
+            }
+            label = Some(format!(r#" string="{}""#, quick_xml::escape::escape(value)));
+            continue;
         }
         if !matches!(
             key.split('/').next(),
@@ -61,6 +70,7 @@ pub(super) fn check<'a>(
         let (kind, id) = key.split_once('/').unwrap_or((key, ""));
         let value = value.as_text().unwrap_or_default();
         match kind {
+            "text" if key == "text" => continue,
             "block" | "section" => {
                 let tag = root(value).map_err(|_| error(key, "invalid block XML"))?;
                 if !value.starts_with('<') || value.starts_with("<?") {
@@ -146,6 +156,31 @@ pub(super) fn check<'a>(
                 if !ncname(id) || id == "body" || names.iter().any(|(other, _)| *other == id) {
                     return Err(error(key, "invalid or duplicate story relationship"));
                 }
+                let expanded;
+                let value = if kind == "header" && value.contains(super::LABEL) {
+                    let text = label
+                        .as_deref()
+                        .ok_or_else(|| error(key, "missing watermark text"))?;
+                    if !value.contains("PowerPlusWaterMarkObject")
+                        || value.matches(" string=").count() != 1
+                        || !value.split_once(super::LABEL).is_some_and(|(left, _)| {
+                            left.rsplit('<')
+                                .next()
+                                .is_some_and(|t| t.starts_with("v:textpath "))
+                        })
+                    {
+                        return Err(error(key, "invalid watermark label"));
+                    }
+                    bytes += text.len().saturating_sub(super::LABEL.len());
+                    if bytes > LIMIT {
+                        return Err(error("text", "DOCX stories exceed 4194304 bytes"));
+                    }
+                    used_label = true;
+                    expanded = value.replacen(super::LABEL, text, 1);
+                    &expanded
+                } else {
+                    value
+                };
                 if !root(value).is_ok_and(|name| name == expected) {
                     return Err(error(key, "invalid story XML or root"));
                 }
@@ -224,6 +259,9 @@ pub(super) fn check<'a>(
                 )
                 .map_err(|_| error(key, "conflicting relationship"))?;
         }
+    }
+    if label.is_some() && !used_label {
+        return Err(error("text", "unused watermark text"));
     }
     graph.finish()?;
     Ok(Admitted { blocks, section })
