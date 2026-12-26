@@ -342,6 +342,7 @@ impl BodyEdits {
         self.named_splices.extend(edits);
         Ok(())
     }
+    #[inline(never)]
     pub(super) fn add_label_style(
         &mut self,
         body: Body<'_>,

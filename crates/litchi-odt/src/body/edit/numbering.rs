@@ -108,26 +108,34 @@ impl StyleAllocator {
             }
             .to_owned();
             let p = body.prefixes();
-            let t = p.prefix(Ns::Text);
-            let s = p.prefix(Ns::Style);
             loop {
-                let mut def = format!("<{t}:list-style {s}:name=\"{name}\">");
-                layout::bind(&mut def, p, &[Ns::Style, Ns::Fo, Ns::Text]);
-                let kind = if bullet { "bullet" } else { "number" };
-                for i in 1..=9 {
-                    let _ = write!(def, "<{t}:list-level-style-{kind} {t}:level=\"{i}\"");
+                let mut def = super::levels::list_start(p, &name, None);
+                let kind = if bullet {
+                    "list-level-style-bullet"
+                } else {
+                    "list-level-style-number"
+                };
+                for i in 1..=9u16 {
+                    p.tag(&mut def, "<", Ns::Text, kind, "");
+                    super::push_attribute(&mut def, p, Ns::Text, "level", &i.to_string());
                     if bullet {
-                        let _ = write!(def, " {t}:bullet-char=\"•\"");
+                        super::push_attribute(&mut def, p, Ns::Text, "bullet-char", "•");
                     } else {
-                        let _ = write!(def, " {s}:num-format=\"1\" {s}:num-suffix=\".\"");
+                        super::push_attribute(&mut def, p, Ns::Style, "num-format", "1");
+                        super::push_attribute(&mut def, p, Ns::Style, "num-suffix", ".");
                     }
-                    let _ = write!(
-                        def,
-                        "><{s}:list-level-properties {t}:space-before=\"{}pt\" {t}:min-label-width=\"18pt\"/></{t}:list-level-style-{kind}>",
-                        (i - 1) * 18
+                    p.tag(&mut def, "><", Ns::Style, "list-level-properties", "");
+                    super::push_attribute(
+                        &mut def,
+                        p,
+                        Ns::Text,
+                        "space-before",
+                        &format!("{}pt", (i - 1) * 18),
                     );
+                    super::push_attribute(&mut def, p, Ns::Text, "min-label-width", "18pt");
+                    p.tag(&mut def, "/></", Ns::Text, kind, ">");
                 }
-                let _ = write!(def, "</{t}:list-style>");
+                p.tag(&mut def, "</", Ns::Text, "list-style", ">");
                 match parts.list_style(&name) {
                     Some(existing) if existing.declaration() != def => name.push('_'),
                     None => {
@@ -198,7 +206,7 @@ impl super::BodyEdits {
                     .filter(|w| {
                         w.group != 0
                             && w.bullet == bullet
-                            && !node.list_binding().is_some_and(|(_, id, _)| id.is_some())
+                            && node.list_binding().is_none_or(|(_, id, _)| id.is_none())
                     })
                     .map(|w| w.group)
                     .or_else(|| self.nearest(node.previous_block(), bullet, !node.is_numbered())),

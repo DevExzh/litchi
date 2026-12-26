@@ -83,20 +83,21 @@ pub(crate) fn style_container<'a>(
 
 pub(super) type Faces = std::collections::HashMap<String, String>;
 
+#[inline(never)]
+pub(super) fn face_family<'a>(faces: &'a Faces, name: &str) -> Option<&'a str> {
+    faces.get(name).map(String::as_str)
+}
+
+#[inline(never)]
 pub(super) fn symbol_font(name: &str) -> bool {
-    [
-        "Symbol",
-        "Wingdings",
-        "Wingdings 2",
-        "Wingdings 3",
-        "Webdings",
-    ]
-    .iter()
-    .any(|f| name.eq_ignore_ascii_case(f))
+    "Symbol|Wingdings|Wingdings 2|Wingdings 3|Webdings"
+        .split('|')
+        .any(|f| name.eq_ignore_ascii_case(f))
 }
 
 /// Resolve a face name against its own declarations before those of the
 /// catalog and the part. Rebinding a prefix hides its outer meaning.
+#[inline(never)]
 pub(crate) fn face_binding(name: &str, tag: &str, catalog: &str, root: &str, ns: Ns) -> bool {
     let Some((prefix, _)) = name.split_once(':') else {
         return false;
@@ -113,14 +114,15 @@ pub(crate) fn face_binding(name: &str, tag: &str, catalog: &str, root: &str, ns:
 }
 
 // XML normalizes literal whitespace before expanding character references.
-fn face_attribute(raw: &str) -> String {
-    if raw.contains(['\t', '\r', '\n']) {
-        unescape(&raw.replace("\r\n", " ").replace(['\t', '\r', '\n'], " ")).into_owned()
-    } else {
-        unescape(raw).into_owned()
-    }
+fn face_attribute(key: &str, raw: &str) -> String {
+    use quick_xml::{XmlVersion, events::attributes::Attribute};
+    Attribute::from((key.as_bytes(), raw.as_bytes()))
+        .normalized_value(XmlVersion::Implicit1_0)
+        .unwrap_or_else(|_| unescape(raw))
+        .into_owned()
 }
 
+#[inline(never)]
 fn record_face(faces: &mut Faces, tag: &str, catalog: &str, root: &str) {
     let bound = |key, ns| face_binding(key, tag, catalog, root, ns);
     if !bound(tag_name(tag), Ns::Style) {
@@ -131,9 +133,9 @@ fn record_face(faces: &mut Faces, tag: &str, catalog: &str, root: &str) {
     let mut symbol = None;
     for (key, raw) in attributes(tag) {
         if key.ends_with(":name") && bound(key, Ns::Style) {
-            id = Some(face_attribute(raw));
+            id = Some(face_attribute(key, raw));
         } else if key.ends_with(":font-family") && bound(key, Ns::Svg) {
-            family = face_attribute(raw);
+            family = face_attribute(key, raw);
         } else if key.ends_with(":font-charset") && bound(key, Ns::Style) {
             symbol = Some(unescape(raw).eq_ignore_ascii_case("x-symbol"));
         }

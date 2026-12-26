@@ -42,10 +42,12 @@ impl ListLevelUpdate {
     }
 }
 
+#[inline(never)]
 fn points(twips: i32) -> String {
     format!("{}pt", f64::from(twips) / 20.0)
 }
 
+#[inline(never)]
 fn property(p: &Prefixes, old: &str, local: &str) -> String {
     if !old.is_empty() {
         return super::compact_tag(old, true);
@@ -74,6 +76,19 @@ fn patch(source: &str, edits: &mut Vec<Splice>, old: &str, tag: String, child: S
         );
         String::new()
     }
+}
+
+#[inline(never)]
+pub(super) fn list_start(p: &Prefixes, key: &str, name: Option<&str>) -> String {
+    let mut style = String::new();
+    p.tag(&mut style, "<", Ns::Text, "list-style", "");
+    super::push_attribute(&mut style, p, Ns::Style, "name", key);
+    if let Some(name) = name {
+        super::push_attribute(&mut style, p, Ns::Style, "display-name", name);
+    }
+    style.push('>');
+    layout::bind(&mut style, p, &[Ns::Style, Ns::Fo, Ns::Text]);
+    style
 }
 
 impl BodyEdits {
@@ -117,15 +132,10 @@ impl BodyEdits {
         while parts.list_style(&key).is_some() {
             key.push('_');
         }
-        let mut style = String::new();
-        p.tag(&mut style, "<", Ns::Text, "list-style", "");
-        super::push_attribute(&mut style, p, Ns::Style, "name", &key);
         if let Some(name) = name {
             xml::check_text(name, "list name")?;
-            super::push_attribute(&mut style, p, Ns::Style, "display-name", name);
         }
-        style.push('>');
-        layout::bind(&mut style, p, &[Ns::Style, Ns::Fo, Ns::Text]);
+        let mut style = list_start(p, &key, name);
         for (i, level) in levels.iter().enumerate() {
             let mut edits = self.render_level(body, index, i, level, None)?;
             let tag = edits
@@ -138,6 +148,7 @@ impl BodyEdits {
         Ok(())
     }
 
+    #[inline(never)]
     fn render_level(
         &mut self,
         body: Body<'_>,

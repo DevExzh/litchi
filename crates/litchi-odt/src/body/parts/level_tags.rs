@@ -4,6 +4,7 @@ use super::{ListLevel, Ns, Prefixes, StylePart, xml};
 use std::borrow::Cow;
 
 impl<'a> super::PartsView<'a> {
+    #[inline(never)]
     pub(in crate::body) fn label_faces(self, part: StylePart) -> &'a xml::Faces {
         self.parts.label_faces[usize::from(part == StylePart::Common)].get_or_init(|| {
             let (source, p) = match part {
@@ -112,13 +113,11 @@ impl<'a> ListLevel<'a> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn resolve_font(self, name: Cow<'a, str>, part: StylePart) -> Cow<'a, str> {
-        self.style
-            .view
-            .label_faces(part)
-            .get(&*name)
+        xml::face_family(self.style.view.label_faces(part), &name)
             .filter(|f| !f.is_empty())
-            .map_or(name, |font| Cow::Borrowed(font))
+            .map_or(name, Cow::Borrowed)
     }
 
     /// Resolved face of the label's character style.
@@ -134,6 +133,7 @@ impl<'a> ListLevel<'a> {
     /// Whether another script or font declaration could override a label edit.
     #[doc(hidden)]
     #[must_use]
+    #[inline(never)]
     pub fn conflicting_character(self, update: &crate::body::TextPropertyUpdate) -> bool {
         let (_, p, part, [_, _, _, text, _]) = self.tags();
         let conflicts = |properties: &crate::body::TextProperties<'_>, part| {
@@ -143,12 +143,7 @@ impl<'a> ListLevel<'a> {
             let (id, family) = properties.label_fonts();
             family.is_some_and(|v| v != font)
                 || id.is_some_and(|id| {
-                    self.style
-                        .view
-                        .label_faces(part)
-                        .get(id)
-                        .map_or(id, String::as_str)
-                        != font
+                    xml::face_family(self.style.view.label_faces(part), id).unwrap_or(id) != font
                 })
         };
         (!text.is_empty() && conflicts(&crate::body::TextProperties::read(text, p), part))

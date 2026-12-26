@@ -26,13 +26,14 @@ impl BodyEdits {
     // A single identifier must work in both projections and must not
     // collide with another face reserved earlier in this edit.
     #[cold]
+    #[inline(never)]
     pub(super) fn label_font(&mut self, body: Body<'_>, font: &str) -> Result<String> {
         let parts = body
             .list_parts()
             .ok_or_else(|| invalid("missing ODT list styles"))?;
         let staged = self.list_fonts.get_or_insert_default();
-        if let Some(id) = staged.aliases.get(font) {
-            return Ok(id.clone());
+        if let Some(id) = xml::face_family(&staged.aliases, font) {
+            return Ok(id.to_owned());
         }
         let maps = [
             parts.label_faces(StylePart::Automatic),
@@ -41,20 +42,24 @@ impl BodyEdits {
         ];
         let mut id = font.to_owned();
         let mut suffix = 0;
-        while maps.iter().any(|m| m.get(&id).is_some_and(|v| v != font)) {
+        while maps
+            .iter()
+            .any(|m| xml::face_family(m, &id).is_some_and(|v| v != font))
+        {
             suffix += 1;
             id = format!("{font}-{suffix}");
         }
         if suffix > 0 {
             staged.aliases.insert(font.to_owned(), id.clone());
         }
-        if !staged.families.contains_key(&id) {
+        if xml::face_family(&staged.families, &id).is_none() {
             staged.families.insert(id.clone(), font.to_owned());
             staged.order.push(id.clone());
         }
         Ok(id)
     }
 
+    #[inline(never)]
     pub(super) fn declare_list_fonts(&mut self, body: Body<'_>) -> Result<()> {
         let Some(staged) = self.list_fonts.as_deref() else {
             return Ok(());
@@ -84,10 +89,10 @@ impl BodyEdits {
             }
             let mut out = String::new();
             for id in &staged.order {
-                if present.contains_key(id) {
+                if xml::face_family(present, id).is_some() {
                     continue;
                 }
-                let name = &staged.families[id];
+                let name = xml::face_family(&staged.families, id).expect("reserved font");
                 p.tag(&mut out, "<", Ns::Style, "font-face", "");
                 for ns in [Ns::Style, Ns::Svg] {
                     if !p.is_bound(ns) || header.is_some_and(|h| h.contains("xmlns:")) {
