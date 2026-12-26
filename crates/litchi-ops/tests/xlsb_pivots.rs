@@ -1,11 +1,12 @@
 //! Excel's paired XML and binary copies should expose the same report.
-#![cfg(all(feature = "xlsb", feature = "xlsx"))]
+#![cfg(feature = "xlsb")]
 
 use litchi_ops::{OpenOptions, SourceMode};
-use std::collections::BTreeMap;
 
 #[test]
+#[cfg(feature = "xlsx")]
 fn excel_pivot_properties() {
+    use std::collections::BTreeMap;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/microsoft-office/excel");
     for mode in [SourceMode::Auto, SourceMode::Eager] {
@@ -50,4 +51,23 @@ fn one_dump_warning_per_sheet_with_pivots() {
         assert!(warnings.next().unwrap().message().contains("/sheet[2]"));
         assert!(warnings.next().is_none());
     }
+}
+
+#[test]
+fn query_range_and_measure_in_a_cache_with_error_items() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/libreoffice-core/sc/qa/unit/data/xlsb/pivottable_error_item_filter.xlsb"
+    ))
+    .unwrap();
+    let mut matches = file
+        .query(r#"pivot[source="Sheet1!A1:B5"][values="a:sum"]"#)
+        .unwrap();
+    let node = matches.next().unwrap().unwrap();
+    assert_eq!(
+        node.positional_path().to_string(),
+        "/sheet[1]/pivottable[1]"
+    );
+    assert!(matches.next().is_none());
+    assert!(file.query("pivot[rows=a]").unwrap().next().is_none());
 }
