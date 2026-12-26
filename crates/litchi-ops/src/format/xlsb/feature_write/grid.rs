@@ -330,6 +330,15 @@ impl Xlsb {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn bad() -> Error {
+    Error::new(
+        Code::UnsupportedCapability,
+        "select a row or column on the same worksheet",
+    )
+}
+
 fn band(s: &str) -> Option<(bool, u32, u32)> {
     let (a, b) = s.split_once(':')?;
     let line = |v: &str| {
@@ -362,12 +371,6 @@ impl Xlsb {
             return Ok(None);
         };
         let nav = Nav::new(self);
-        let bad = || {
-            Error::new(
-                Code::UnsupportedCapability,
-                "select a row or column on the same worksheet",
-            )
-        };
         let (sheet, rows, at, count) = if placement.is_none()
             && last.predicates().is_empty()
             && last.cell_range().is_none()

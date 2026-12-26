@@ -2,8 +2,9 @@
 
 use super::policy::{Role, Stream, role};
 use super::{Action, Line};
-use super::{Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused};
-use crate::cell_values::worksheet::append_spans;
+use super::{
+    Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused, spans,
+};
 use crate::raw::Kind;
 
 #[cold]
@@ -310,7 +311,7 @@ impl Shift<'_> {
             }
             if local && !self.rows && k == kind::ROW_HDR {
                 row = get(p, 0)?;
-                let mut cols = std::collections::BTreeSet::new();
+                let mut cols = Vec::new();
                 for next in Records::new(&data[end..], self.limits) {
                     let cell = next?;
                     if matches!(cell.kind(), kind::ROW_HDR | kind::END_SHEET_DATA) {
@@ -319,13 +320,13 @@ impl Shift<'_> {
                     if is_cell_kind(cell.kind()) {
                         let col = get(cell.payload(), 0)?;
                         if !self.removed(col) {
-                            cols.insert(self.point(col)?);
+                            cols.push(self.point(col)?);
                         }
                     }
                 }
                 let suffix = (get(p, 13)? as usize).saturating_mul(8).saturating_add(17);
                 let mut header = p[..13].to_vec();
-                append_spans(&mut header, Some(&cols))?;
+                spans(&mut header, &cols)?;
                 header.extend_from_slice(p.get(suffix..).ok_or_else(outside)?);
                 if header != p {
                     Encoder::new(&mut out, self.limits).write_record(k, &header)?;

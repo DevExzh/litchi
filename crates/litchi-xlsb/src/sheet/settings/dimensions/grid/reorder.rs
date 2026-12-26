@@ -80,10 +80,13 @@ impl Shift<'_> {
             if end < start || end > data.len() || to > data.len() {
                 return Err(refused("out-of-order worksheet records"));
             }
+            let line = data[start..end].to_vec();
             if to < start {
-                data[to..end].rotate_right(end - start)
+                data.copy_within(to..start, to + line.len());
+                data[to..to + line.len()].copy_from_slice(&line);
             } else if to > end {
-                data[start..to].rotate_left(end - start)
+                data.copy_within(end..to, start);
+                data[to - line.len()..to].copy_from_slice(&line);
             }
         }
         Ok(())

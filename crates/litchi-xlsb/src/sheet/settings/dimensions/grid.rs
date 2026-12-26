@@ -57,19 +57,40 @@ fn outside() -> Error {
     refused("the edit would move content outside the worksheet")
 }
 
+/// A record ends before one of its coordinates.
+#[derive(Debug)]
+struct Short;
+
+impl From<Short> for Error {
+    #[cold]
+    fn from(_: Short) -> Self {
+        Self::InvalidFormat("short worksheet coordinate")
+    }
+}
+
 // A worksheet edit reads and writes coordinates in dozens of places. One
-// copy of the bounds checks and their errors keeps the record loop small.
+// copy of the bounds checks and a small error keep the record loop small.
 #[inline(never)]
-fn get(data: &[u8], at: usize) -> Result<u32> {
-    Ok(read_u32_le_at(data, at)?)
+fn get(data: &[u8], at: usize) -> std::result::Result<u32, Short> {
+    read_u32_le_at(data, at).map_err(|_error| Short)
 }
 
 #[inline(never)]
 fn put(data: &mut [u8], at: usize, value: u32) -> Result<()> {
     data.get_mut(at..at + 4)
-        .ok_or(Error::InvalidFormat("short worksheet coordinate"))?
+        .ok_or(Short)?
         .copy_from_slice(&value.to_le_bytes());
     Ok(())
+}
+
+/// Append the spans of the cells in these columns to a row header.
+#[inline(never)]
+fn spans(header: &mut Vec<u8>, columns: &[u32]) -> Result<()> {
+    let mut set = std::collections::BTreeSet::new();
+    for &column in columns {
+        set.insert(column);
+    }
+    crate::cell_values::worksheet::append_spans(header, Some(&set))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -177,6 +198,18 @@ impl Edit {
     }
 }
 
+/// Content types whose parts refer to cells and cannot be shifted yet.
+static LINKED: [&str; 8] = [
+    "chart",
+    "pivot",
+    "revisionLog",
+    "slicer",
+    "macrosheet",
+    "dialogsheet",
+    "tableSingleCells",
+    "controlproperties",
+];
+
 impl Shift<'_> {
     fn limit(&self) -> u32 {
         if self.rows { ROWS } else { COLUMNS }
@@ -263,19 +296,7 @@ impl Shift<'_> {
                 let local =
                     uri.is_equivalent_to(&owner) || tables.iter().any(|t| t.is_equivalent_to(uri));
                 parts.push((uri.clone(), worksheet, local));
-            } else if [
-                "chart",
-                "pivot",
-                "revisionLog",
-                "slicer",
-                "macrosheet",
-                "dialogsheet",
-                "tableSingleCells",
-                "controlproperties",
-            ]
-            .iter()
-            .any(|k| content.contains(k))
-            {
+            } else if LINKED.iter().any(|k| content.contains(k)) {
                 return Err(blocked(
                     uri.as_str(),
                     "cannot shift references in a chart, pivot, revision or linked object",
@@ -390,8 +411,7 @@ impl Shift<'_> {
                     header[11] |= 16;
                 }
                 let mut bytes = header[..13].to_vec();
-                let cols = (0..line.cells).collect();
-                crate::cell_values::worksheet::append_spans(&mut bytes, Some(&cols))?;
+                spans(&mut bytes, &(0..line.cells).collect::<Vec<_>>())?;
                 writer.write_record(kind::ROW_HDR, &bytes)?;
                 for n in 0..line.cells {
                     let mut cell = [0; 8];
