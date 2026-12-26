@@ -248,19 +248,21 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             if !line
                 && (outlines || fills)
                 && object.style_name().or(object.text_style_name()).is_some()
-                && let Ok(styles) = file.automatic_styles()
-                && let Some(style) = scene.graphic_properties(xml, styles, object)
+                && let Some(family) = scene.graphic_family(xml, object)
             {
-                // Many boxes can point at the same pair of styles. Keep
-                // the last projection so sharing does not cost another scan.
-                if last_style
-                    .as_ref()
-                    .is_none_or(|previous| !style.same_source(previous))
-                {
+                // Cache the reference pair before resolving either style.
+                // A graphic and a presentation style can share a name.
+                let source = (family, object.style_name(), object.text_style_name());
+                if last_style != Some(source) {
                     paint = Props::new();
-                    lost_fill |=
-                        crate::format::odp::dump_graphic(file, &style, &mut paint, outlines, fills);
-                    last_style = Some(style);
+                    if let Ok(styles) = file.automatic_styles()
+                        && let Some(style) = scene.graphic_properties(xml, styles, object)
+                    {
+                        lost_fill |= crate::format::odp::dump_graphic(
+                            file, &style, &mut paint, outlines, fills,
+                        );
+                    }
+                    last_style = Some(source);
                 }
                 for (key, value) in paint.iter() {
                     props.push(key.clone(), value.clone());

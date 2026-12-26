@@ -52,12 +52,6 @@ impl<'a> GraphicProperties<'a> {
         property_value(self.tag, prefix, local)
     }
 
-    /// Whether the same two property tags supplied both projections.
-    #[doc(hidden)]
-    pub fn same_source(&self, other: &Self) -> bool {
-        self.tag == other.tag && self.paint == other.paint
-    }
-
     /// The local value, without applying defaults from the master.
     #[must_use]
     pub fn get(&self, key: Attr) -> Option<String> {
