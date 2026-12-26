@@ -46,3 +46,17 @@ fn body_header_and_note_runs_leave_instructions_and_results_alone() {
         );
     }
 }
+
+#[test]
+fn detached_result_is_counted_and_preserved() {
+    let source=br"{\rtf1\ansi{\stylesheet{\s1 Header;}}\sectd{\header\pard\s1 {\b Title}{\fldrslt {\noproof  ?}}}\pard Body\par}";
+    let file = open_bytes(source.to_vec()).unwrap();
+    let json = br#"[{"command":"set","path":"/header[1]/p[1]/r[1]","props":{"text":"Changed"}}]"#;
+    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    let result = file.batch(&items, BatchMode::Atomic).unwrap();
+    let output = String::from_utf8(result.file().to_bytes().unwrap()).unwrap();
+    assert!(
+        output.contains(r"{\fldrslt {\noproof  ?}}") && output.contains("Changed"),
+        "{output}"
+    );
+}

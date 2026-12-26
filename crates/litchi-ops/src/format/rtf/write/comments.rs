@@ -13,7 +13,9 @@ fn invalid(key: &str) -> Error {
 fn date(key: &str, value: &str) -> Result<String> {
     // Accept the decimal spelling returned by get as well as ISO timestamps.
     if value.parse::<i32>().is_ok() {
-        return Ok(value.to_owned());
+        return CommentPatch::valid_date(value)
+            .then(|| value.to_owned())
+            .ok_or_else(|| invalid(key));
     }
     let time = litchi_core::metadata::Timestamp::parse(value)
         .map_err(|_| invalid(key))?

@@ -27,6 +27,23 @@ fn destination(word: &str, value: &str) -> String {
 }
 
 impl CommentPatch<'_> {
+    /// Whether this signed Word date contains a real calendar minute.
+    #[must_use]
+    pub fn valid_date(text: &str) -> bool {
+        let Ok(bits) = text.parse::<i32>() else {
+            return false;
+        };
+        let bits = bits.cast_unsigned();
+        bits & 63 < 60
+            && (bits >> 6) & 31 < 24
+            && bits >> 29 < 7
+            && litchi_core::metadata::WallTime::valid_date(
+                1900 + ((bits >> 20) & 511) as i32,
+                (bits >> 16) & 15,
+                (bits >> 11) & 31,
+            )
+    }
+
     fn validate(self) -> Result<(), Error> {
         for value in [self.author, self.initials, self.date]
             .into_iter()
@@ -34,7 +51,7 @@ impl CommentPatch<'_> {
         {
             check_text(value, "comment metadata")?;
         }
-        if self.date.is_some_and(|s| s.parse::<i32>().is_err()) {
+        if self.date.is_some_and(|s| !Self::valid_date(s)) {
             return Err(refused());
         }
         Ok(())

@@ -65,7 +65,7 @@ impl InlinePlaces {
     /// # Errors
     /// Refuses sources that `commit_inline` cannot edit.
     pub fn new(package: &Package) -> Result<Self, Error> {
-        let (_, view) = source_text(package)?;
+        let (bytes, view) = source_text(package)?;
         let arena = Bump::new();
         let source = Source::new(package, &view, &arena)?;
         let mut breaks = Vec::new();
@@ -90,6 +90,16 @@ impl InlinePlaces {
             .filter(|group| matches!(group.word.as_slice(), b"footnote" | b"endnote"));
         let notes: Vec<_> = notes.map(|group| group.range.end).collect();
         let layout = header::layout(view.as_bytes()).ok();
+        let head = layout
+            .as_ref()
+            .and_then(|l| view.get(..l.insertion))
+            .map_or(0, |prefix| {
+                if view.len() == bytes.len() {
+                    prefix.len()
+                } else {
+                    prefix.chars().count()
+                }
+            });
         let switched = source
             .tokens
             .iter()
@@ -97,6 +107,12 @@ impl InlinePlaces {
         let switch = layout
             .as_ref()
             .map(|l| l.group.as_ref().map_or(l.insertion, |g| g.end));
+        let comments: Vec<_> = source
+            .groups
+            .iter()
+            .filter(|g| matches!(g.word.as_slice(), b"annotation" | b"atn"))
+            .map(|g| g.range.end)
+            .collect();
         Ok(Self {
             package: package.clone(),
             paragraphs,
@@ -108,16 +124,9 @@ impl InlinePlaces {
                     .then(|| marks.into_iter().map(|group| group.range.end).collect()),
                 (notes.len() == package.notes().len()).then_some(notes),
                 Some(breaks),
-                Some(
-                    source
-                        .groups
-                        .iter()
-                        .filter(|g| matches!(g.word.as_slice(), b"annotation" | b"atn"))
-                        .map(|g| g.range.end)
-                        .collect(),
-                ),
+                (comments.len() == package.annotations().len()).then_some(comments),
             ],
-            head: layout.map_or(0, |l| l.insertion),
+            head,
             switch: switch.filter(|_| !switched),
             runs: None,
         })
@@ -137,7 +146,24 @@ impl InlinePlaces {
     /// the end of the paragraph.
     pub fn run(&mut self, paragraph: usize, run: usize) -> Option<InlinePlace> {
         if self.runs.is_none() {
-            let sources = mapped_run_sources(&self.package, true).ok()?;
+            let mut sources = mapped_run_sources(&self.package, true).ok()?;
+            // The run editor returns transport bytes. Inline places, like
+            // lexer spans, are in the Latin-1 view until the final splice.
+            let bytes = self.package.source_bytes()?;
+            if !bytes.is_ascii() {
+                let mut previous = 0;
+                let mut extra = 0;
+                for run in &mut sources {
+                    let start = run.source.start;
+                    extra += bytes
+                        .get(previous..start)?
+                        .iter()
+                        .filter(|b| !b.is_ascii())
+                        .count();
+                    previous = start;
+                    run.source.start += extra;
+                }
+            }
             let mut places = Vec::with_capacity(sources.len());
             let mut sources = sources.iter();
             for (i, p) in self.package.body().paragraphs().enumerate() {

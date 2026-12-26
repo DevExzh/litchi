@@ -88,8 +88,10 @@ impl ParagraphAppearance {
                         "the list does not define that RTF level",
                     ));
                 }
-                p.list_override = Some(id);
-                p.list_level = Some(level);
+                if p.list_override != Some(id) || p.list_level.unwrap_or(0) != level {
+                    p.list_override = Some(id);
+                    p.list_level = Some(level);
+                }
             } else if p.list_override.is_some_and(|n| n > 0) {
                 p.list_override = None;
                 p.list_level = None;

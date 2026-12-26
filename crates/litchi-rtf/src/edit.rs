@@ -5870,6 +5870,11 @@ fn commit_body_run_formats(
                 count: 0,
             })?;
         source_run_index = source_run_index.saturating_add(1);
+        if source_run.detached_result {
+            return Err(Error::unsupported_source(
+                "the RTF run contains a detached field result",
+            ));
+        }
         let changed = RunFormatPatch::changed_from(*before, *after);
         if changed.font.is_some()
             || changed.color.is_some()
@@ -6134,6 +6139,11 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
                 count: 0,
             })?;
         source_run_index = source_run_index.saturating_add(1);
+        if source_run.detached_result {
+            return Err(Error::unsupported_source(
+                "the RTF run contains a detached field result",
+            ));
+        }
         let changed = RunFormatPatch::changed_from(*before, *after);
         if let Some(text_after) = text_after {
             let _text_before = text_before.as_deref().ok_or(Error::Internal(
@@ -8154,6 +8164,7 @@ fn ordinary_paragraph_source_map_inner(
 
 #[derive(Debug, Clone)]
 struct OrdinaryRunSource {
+    detached_result: bool,
     paragraph: usize,
     run: usize,
     bold: bool,
@@ -8444,6 +8455,7 @@ fn mapped_run_sources(
     let mut encoding = crate::codec::parser::SourceTextEncoding::default();
     let mut text_state_stack = Vec::new();
     let mut ignored_group_depth = 0usize;
+    let mut detached = run_fields::Detached::default();
     let mut text_offset = 0usize;
     let mut token_index = 0usize;
     while token_index < tokens.len() {
@@ -8472,11 +8484,16 @@ fn mapped_run_sources(
         match token {
             crate::lexer::Token::OpenBrace => {
                 text_state_stack.push((unicode_skip, encoding));
-                if ignored_before != 0 || ordinary_run_group_is_destination(&tokens, token_index) {
+                if ignored_before != 0
+                    || (ordinary_run_group_is_destination(&tokens, token_index)
+                        && !(paragraph_style
+                            && detached.opens(&tokens, token_index, text_state_stack.len())))
+                {
                     ignored_group_depth = ignored_group_depth.saturating_add(1);
                 }
             },
             crate::lexer::Token::CloseBrace => {
+                detached.close(text_state_stack.len());
                 (unicode_skip, encoding) = text_state_stack.pop().ok_or(
                     Error::unsupported_source("ordinary run source has an unmatched closing group"),
                 )?;
@@ -8785,6 +8802,7 @@ fn mapped_run_sources(
                     "ordinary run source token crosses a native run boundary",
                 ));
             }
+            detached.text();
             run_source_start.get_or_insert(visible_span.start);
             run_offset = run_offset.saturating_add(value.len());
             if run_offset == expected.len() {
@@ -8798,6 +8816,7 @@ fn mapped_run_sources(
                     ));
                 }
                 result.push(OrdinaryRunSource {
+                    detached_result: detached.take(),
                     paragraph,
                     run,
                     bold: selected_run.format().raw().bold,

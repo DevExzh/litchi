@@ -42,3 +42,46 @@ pub(super) fn verify(before: &Package, after: &Package) -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// Some producers leave a result group outside its field. The reader
+/// exposes that text on the ordinary run axis. Count it for addressing,
+/// but never let a run replacement span it.
+#[derive(Default)]
+pub(super) struct Detached {
+    depth: Option<usize>,
+    touched: bool,
+}
+
+impl Detached {
+    pub(super) fn opens(
+        &mut self,
+        tokens: &[crate::lexer::Token<'_>],
+        open: usize,
+        depth: usize,
+    ) -> bool {
+        if matches!(
+            tokens.get(open + 1),
+            Some(crate::lexer::Token::Control(
+                crate::lexer::ControlWord::FieldResult
+            ))
+        ) {
+            self.depth.get_or_insert(depth);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn close(&mut self, depth: usize) {
+        if self.depth == Some(depth) {
+            self.depth = None;
+        }
+    }
+
+    pub(super) fn text(&mut self) {
+        self.touched |= self.depth.is_some();
+    }
+
+    pub(super) fn take(&mut self) -> bool {
+        std::mem::take(&mut self.touched)
+    }
+}

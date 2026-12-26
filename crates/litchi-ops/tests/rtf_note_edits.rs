@@ -207,3 +207,15 @@ fn numbered_notes_keep_custom_styles_and_script_formatting() {
     );
     assert_eq!(source(&file), source(&unchanged));
 }
+
+#[test]
+fn index_is_a_run_boundary_in_a_single_byte_document() {
+    let file = open(b"{\\rtf1\\ansi\\ansicpg1252\\pard caf\xe9 {\\b deux} fin\\par}");
+    let items = commands(
+        r#"[{"command":"add","parent":"/body/p[1]","type":"footnote","index":1,"props":{"text":"Foo"}}]"#,
+    );
+    let file = file.batch(&items, BatchMode::Atomic).unwrap().into_file();
+    let bytes = file.to_bytes().unwrap();
+    let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    assert_eq!(native.notes()[0].position, "café ".len());
+}

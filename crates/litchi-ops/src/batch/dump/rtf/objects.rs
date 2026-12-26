@@ -183,7 +183,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                                     .any(char::is_control)
                                 && a.date
                                     .as_deref()
-                                    .is_none_or(|date| date.parse::<i32>().is_ok())
+                                    .is_none_or(litchi_rtf::edit::CommentPatch::valid_date)
                         })
                         .map(|a| {
                             let mut props = Props::new();
