@@ -2374,7 +2374,7 @@ fn count(value: usize) -> Value<'static> {
     Value::Int(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-fn length<'a>(emu: i64) -> Value<'a> {
+pub(super) fn length<'a>(emu: i64) -> Value<'a> {
     Value::Length(Length::from_emu(emu))
 }
 
