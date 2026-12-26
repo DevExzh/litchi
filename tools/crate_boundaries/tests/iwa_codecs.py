@@ -1,11 +1,13 @@
 """Check that moving a wire codec never opens a semantic API boundary."""
 
 import importlib
+import inspect
 import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.crate_boundaries import common, iwa_codecs, keynote, numbers
 from tools.crate_boundary_fixtures import copy_numbers_table_merge_reader_fixture
@@ -262,6 +264,61 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         self.assertEqual(len(violations), len(forbidden), violations)
         for path in forbidden:
             self.assertTrue(any(str(Path(path)) in message for message in violations), path)
+
+    def test_schema_projections_are_checked_without_a_formula_codec(self):
+        from tools import check_crate_boundaries as boundaries
+
+        self.assertIn("+ audit_iwa_schema_projections()", inspect.getsource(boundaries.main))
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        audit = iwa_codecs.audit_iwa_schema_projections
+        self.assertEqual(audit(self.root), [])
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        source = schema.read_text(encoding="utf-8")
+        for extra in (
+            "#[doc(hidden)]\npub mod buffa_unlisted_generated {}",
+            "pub use buffa_formula_generated as projection;",
+        ):
+            schema.write_text(source + extra, encoding="utf-8")
+            self.assertTrue(audit(self.root), extra)
+
+    def test_each_codec_view_requires_one_hidden_inline_projection(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        for name in common.IWA_CODEC_EXPOSED_VIEWS:
+            declaration = (
+                f"pub mod {name} {{\n"
+                '    include!(concat!(env!("OUT_DIR"), "/buffa-view/generated.rs"));\n}'
+            )
+            hidden = "#[doc(hidden)]\n" + declaration
+            with self.subTest(view=name), patch.object(
+                iwa_codecs, "IWA_CODEC_EXPOSED_VIEWS", frozenset([name])
+            ):
+                schema.write_text(hidden, encoding="utf-8")
+                self.assertEqual(iwa_codecs.audit_iwa_schema_projections(self.root), [])
+                for invalid in (
+                    declaration, hidden + "\n" + hidden, "#[cfg(test)]\n" + hidden,
+                    "mod nested {\n" + hidden + "\n}", hidden.replace("include!", "fake!"),
+                ):
+                    schema.write_text(invalid, encoding="utf-8")
+                    self.assertTrue(iwa_codecs.audit_iwa_schema_projections(self.root), invalid)
+
+    def test_provenance_checks_require_definition_and_call_in_their_own_sources(self):
+        base = common.IWA_SCHEMA_BUILD / "provenance"
+        for module, projection in (
+            ("drawables", "drawable_container"),
+            ("media", "keynote_media_creation"),
+            ("charts", "keynote_chart_axis_value_settings"),
+        ):
+            for target in ("mod.rs", f"{module}.rs"):
+                self.copy_sources(base / "mod.rs", base / f"{module}.rs")
+                check = common._check_projection_provenance
+                self.assertEqual(check(self.root, module, projection, projection), [])
+                path = self.root / base / target
+                source = path.read_text(encoding="utf-8")
+                path.write_text("/*" + source + "*/", encoding="utf-8")
+                (self.root / "crates/litchi-iwa-protos/build.rs").write_text(source, encoding="utf-8")
+                failures = check(self.root, module, projection, projection)
+                self.assertTrue(any(target in msg for msg in failures), failures)
 
     def test_chart_view_is_hidden_in_schema_and_never_reexported(self):
         self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)

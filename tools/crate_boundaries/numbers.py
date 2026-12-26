@@ -9922,7 +9922,7 @@ def audit_numbers_table_cell_custom_format_codec_source_topology(
             ("scan_custom_format", "scan_custom_registry"),
             ("scan_custom_format_list", "parallel"),
         ),
-        "private lazy Buffa projection": (
+        "shared lazy Buffa projection": (
             ("decode_lazy_view", "LazyView"),
             ("buffa",),
             ("projection", "generated"),
@@ -18219,7 +18219,7 @@ def audit_numbers_extractor_no_eager_formula_source_topology(
     """Keep the Numbers formula sidecar free of generated archive reads.
 
     Formula entries are strictly preflighted and retained as bounded source
-    bytes before the private lazy projection/event stream renders a referenced
+    bytes before the shared lazy projection/event stream renders a referenced
     cell.  Reintroducing ``FormulaArchive::decode`` in the extractor's
     production source would materialize the generated repeated AST graph and
     bypass the production ownership boundary.  Test-only generated builders

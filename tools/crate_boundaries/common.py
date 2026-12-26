@@ -132,6 +132,7 @@ LOCAL_CANONICAL_SHEET_VIEW_TYPE = re.compile(
 )
 FACADE_PACKAGE = "litchi"
 FACADE_REQUIRED_NORMAL_DEPENDENCIES = frozenset({"litchi-core"})
+IWA_SCHEMA_BUILD = Path("crates/litchi-iwa-protos/build")
 IWA_PROTOS_FACADE_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
 IWA_CODEC_ROLES = ROOT / "crates/litchi-iwa-codecs/tests/source_rules/roles.txt"
 IWA_CODEC_EXPOSED_VIEWS = iwa_codec_views(IWA_CODEC_ROLES.read_text(encoding="utf-8"))
@@ -415,7 +416,7 @@ IWA_IMAGE_ADJUSTMENTS_HOST_LEGACY_HELPER = re.compile(
 )
 
 # Annotation authors are a neutral wire codec consumed by the Keynote owner.
-# Keep the generated Buffa projection private and the source-preserving codec
+# Keep the generated Buffa projection hidden and the source-preserving codec
 # inventory independent of any one format owner so Numbers/Pages may reuse it.
 ANNOTATION_AUTHOR_CODEC_SOURCE = Path(
     "crates/litchi-iwa-codecs/src/text/annotation_author.rs"
@@ -424,7 +425,7 @@ ANNOTATION_AUTHOR_CODEC_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/TSKAnnotationAuthorProjection.proto"
 )
 ANNOTATION_AUTHOR_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
-ANNOTATION_AUTHOR_CODEC_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
+ANNOTATION_AUTHOR_CODEC_BUILD_SOURCE = IWA_SCHEMA_BUILD / "projections/text.rs"
 ANNOTATION_AUTHOR_CODEC_GENERATED_MODULE = "buffa_annotation_author_generated"
 ANNOTATION_AUTHOR_CODEC_APIS = frozenset(
     {
@@ -995,7 +996,7 @@ IWA_DRAWABLE_CONTAINER_CODEC_PUBLIC_SOURCE = Path(
 IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/TSDDrawableContainerArchive.proto"
 )
-IWA_DRAWABLE_CONTAINER_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
+IWA_DRAWABLE_CONTAINER_BUILD_SOURCE = IWA_SCHEMA_BUILD / "projections/drawables.rs"
 IWA_DRAWABLE_CONTAINER_GENERATED_MODULE = "buffa_drawable_container_generated"
 IWA_DRAWABLE_CONTAINER_GENERATED_INCLUDE = (
     "/buffa-drawable-container/iwa_drawable_container_buffa_protos.rs"
@@ -3851,7 +3852,7 @@ def audit_iwa_shared_image_adjustments_source_topology(
         for marker in IWA_IMAGE_ADJUSTMENTS_CODEC_LAZY_MARKERS
     ):
         violations.append(
-            "neutral image-adjustments codec must retain a private Buffa/lazy "
+            "neutral image-adjustments codec must retain a shared lazy Buffa "
             f"projection path: {IWA_IMAGE_ADJUSTMENTS_CODEC_SOURCE}"
         )
     for leak in (
@@ -4155,7 +4156,7 @@ def _audit_iwa_drawable_container_projection(
     projection_path = root / IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE
     if not projection_path.is_file():
         return [
-            "focused TSD drawable-container codec is missing private Buffa "
+            "focused TSD drawable-container codec is missing shared Buffa "
             f"projection: {IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE}"
         ]
     raw = projection_path.read_text(encoding="utf-8")
@@ -4194,10 +4195,27 @@ def _audit_iwa_drawable_container_projection(
     return violations
 
 
+def _check_projection_provenance(
+    root: Path, module: str, projection: str, label: str
+) -> list[str]:
+    """Check both the definition and the call from the source checks."""
+    name = f"enforce_{projection}_projection_provenance"
+    violations = []
+    for file, pattern in (
+        (f"{module}.rs", rf"\bfn\s+{name}\s*\("),
+        ("mod.rs", rf"\b{module}::{name}\(\s*proto_directory,\s*buffa_projection_directory,?\s*\)\?"),
+    ):
+        path = IWA_SCHEMA_BUILD / "provenance" / file
+        source = (root / path).read_text(encoding="utf-8") if (root / path).is_file() else ""
+        if not re.search(pattern, _mask_rust_non_code(_mask_rust_cfg_test_items(source))):
+            violations.append(f"{label} build is missing provenance marker {name}: {path}")
+    return violations
+
+
 def audit_iwa_drawable_container_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Keep the TSD container/group codec and Buffa build ownership private."""
+    """Keep the TSD container/group codec separate from its generated view."""
 
     codec_path = root / IWA_DRAWABLE_CONTAINER_CODEC_SOURCE
     projection_path = root / IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE
@@ -4281,16 +4299,9 @@ def audit_iwa_drawable_container_codec_source_topology(
                     "focused TSD drawable-container Buffa build is missing marker "
                     f"{marker}: {IWA_DRAWABLE_CONTAINER_BUILD_SOURCE}"
                 )
-        for marker in (
-            "fn enforce_drawable_container_projection_provenance(",
-            "enforce_drawable_container_projection_provenance(proto_directory, "
-            "buffa_projection_directory)?",
-        ):
-            if marker not in build:
-                violations.append(
-                    "focused TSD drawable-container build is missing provenance "
-                    f"marker {marker}: {IWA_DRAWABLE_CONTAINER_BUILD_SOURCE}"
-                )
+        violations.extend(_check_projection_provenance(
+            root, "drawables", "drawable_container", "focused TSD drawable-container"
+        ))
 
     if not public_path.is_file():
         violations.append(
@@ -4527,7 +4538,7 @@ def _chart_arrangement_check_codec(root: Path) -> list[str]:
 def audit_chart_arrangement_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Require the neutral chart-arrangement codec and private Buffa view."""
+    """Require the neutral chart-arrangement codec and shared Buffa view."""
 
     if not _chart_arrangement_all_owners_present(root):
         return []
@@ -5794,7 +5805,7 @@ IWA_CHART_DATA_CODEC_REWRITE_REQUIRED_MARKER_GROUPS = {
     # A focused chart-data writer may implement the wire walk in a private
     # helper or a nested rewrite module.  A generated Buffa encoder is one
     # valid implementation; a manual bounded emitter is also valid when the
-    # prepared plan performs an authoritative private Buffa lazy readback.
+    # prepared plan performs an authoritative shared Buffa lazy readback.
     "bounded Buffa production validation": (
         ("ViewEncode", "try_encoded_len", "try_encode_bounded"),
         ("decode_lazy_view", "BuffaDecodeOptions"),
@@ -7477,7 +7488,7 @@ def _audit_table_merge_transaction_source_topology(
 def audit_iwa_table_merge_formula_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Guard the optional narrow Buffa formula encoder once it is wired."""
+    """Check the bounded merge formula encoder in the codec crate."""
 
     codec_path = IWA_TABLE_MERGE_FORMULA_CODEC_SOURCE
     codec_absolute = root / codec_path
@@ -7565,20 +7576,6 @@ def audit_iwa_table_merge_formula_codec_source_topology(
         violations.append(
             f"table-merge formula codec module must be doc(hidden): "
             f"{IWA_TABLE_MERGE_FORMULA_CODEC_MODULE_SOURCE}"
-        )
-    # Each shared view may have one explicitly hidden declaration.
-    schema = root / IWA_PROTOS_FACADE_SOURCE
-    private_views = (
-        _mask_rust_cfg_test_items(schema.read_text(encoding="utf-8"))
-        if schema.is_file()
-        else ""
-    )
-    for view in IWA_CODEC_EXPOSED_VIEWS:
-        private_views = private_views.replace(f"#[doc(hidden)]\npub mod {view} {{", "", 1)
-    if re.search(r"(?m)^\s*pub\s+mod\s+[A-Za-z0-9_]*generated\b", private_views):
-        violations.append(
-            f"table-merge formula codec must keep generated Buffa modules private: "
-            f"{IWA_PROTOS_FACADE_SOURCE}"
         )
     return sorted(set(violations))
 
@@ -8096,7 +8093,7 @@ def _chart_metadata_check_common_source(root: Path) -> list[str]:
 
 
 def _chart_metadata_check_codec_source(root: Path) -> list[str]:
-    """Check the private Buffa chart-metadata projection and codec seam."""
+    """Check the shared Buffa chart-metadata projection and codec seam."""
 
     codec_path = root / IWA_CHART_METADATA_CODEC_SOURCE
     public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
@@ -8459,7 +8456,7 @@ def _chart_data_check_common_source(root: Path) -> list[str]:
 
 
 def _chart_data_check_codec_source(root: Path) -> list[str]:
-    """Check the private Buffa chart-data projection and codec seam."""
+    """Check the shared Buffa chart-data projection and codec seam."""
 
     codec_path = root / IWA_CHART_DATA_CODEC_SOURCE
     public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
@@ -8473,7 +8470,7 @@ def _chart_data_check_codec_source(root: Path) -> list[str]:
     projection_path = root / IWA_CHART_DATA_CODEC_PROJECTION_SOURCE
     if not projection_path.is_file():
         violations.append(
-            "neutral chart-data codec is missing its private Buffa projection: "
+            "neutral chart-data codec is missing its shared Buffa projection: "
             f"{projection_path.relative_to(root)}"
         )
 
