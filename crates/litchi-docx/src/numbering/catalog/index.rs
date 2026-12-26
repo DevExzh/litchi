@@ -69,7 +69,7 @@ fn repeated_identifiers_keep_the_first_match() {
         <w:num w:numId="5"><w:abstractNumId w:val="4"/></w:num></w:numbering>"#,
         r#"<w:lvl w:ilvl="0"/>"#.repeat(10)
     );
-    let catalog = super::Catalog::from_xml(xml.into_bytes().into()).unwrap();
+    let catalog = Catalog::from_xml(xml.into_bytes().into()).unwrap();
     let (at, source) = catalog.level_definition(99).unwrap();
     assert_eq!((at, source.id()), (0, 3));
     assert_eq!(catalog.format_of(5, 8), Some("bullet"));
