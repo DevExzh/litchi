@@ -937,6 +937,8 @@ impl<'a> Props<'a> {
                 "author" => owned(info.annotation.creator()),
                 "initials" => owned(info.annotation.initials()),
                 "date" => owned(info.annotation.date()),
+                "x" => length(info.annotation.attribute("svg:x")),
+                "y" => length(info.annotation.attribute("svg:y")),
                 _ => None,
             },
             PropValues::Master(master) => match key {

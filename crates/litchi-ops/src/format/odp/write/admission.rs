@@ -1,5 +1,5 @@
 //! Admit and coerce properties against the target's original styles.
-use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, Setter};
+use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, Setter};
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
     Code, Error, PropValue, Result,
@@ -52,6 +52,8 @@ pub(super) fn admit(
             | Kind::Shape
             | Kind::Placeholder
             | Kind::Paragraph
+            | Kind::Notes
+            | Kind::Comment
             | Kind::Run
             | Kind::Table
             | Kind::Connector
@@ -67,7 +69,7 @@ pub(super) fn admit(
                 Err(error) => Err(error),
             },
             Kind::Group => GROUP_WRITE_TABLE.resolve(key),
-            Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
+
             _ => {
                 return Err(unsupported_target(
                     "this ODP element has no writable properties",
@@ -209,6 +211,23 @@ pub(super) fn admit(
                             entry.spec.name,
                             value.expect("style properties cannot be cleared"),
                         )?;
+                    },
+                    Setter::Comment(i) => {
+                        let Some(Scalar::Text(text)) = value else {
+                            unreachable!("comment property")
+                        };
+                        bound(
+                            LimitKind::StagedBytes,
+                            text.len(),
+                            limits.max_staged_bytes(),
+                        )?;
+                        if i == 2 && litchi_core::metadata::Timestamp::parse_exact(text).is_none() {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "a comment date is an XML dateTime such as 2026-10-17T09:30:00Z",
+                            ));
+                        }
+                        values.comment[i] = Some(text.to_owned());
                     },
                     Setter::Span(i) => {
                         let Some(Scalar::Int(n)) = value else {
@@ -538,7 +557,7 @@ pub(super) fn admit(
         && (target.is_some()
             || !matches!(
                 kind,
-                Kind::Paragraph | Kind::Run | Kind::Slide | Kind::Connector
+                Kind::Paragraph | Kind::Run | Kind::Notes | Kind::Slide | Kind::Connector
             ))
     {
         return Err(Error::new(

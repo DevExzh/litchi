@@ -39,6 +39,7 @@ pub(crate) enum Setter {
     Graphic(litchi_odf_common::drawing::GraphicAttribute),
     Table(litchi_odp::scene::TableAttribute),
     Span(u8),
+    Comment(usize),
     Strike,
     Align,
     /// Bold, through a derived automatic style.
@@ -268,6 +269,8 @@ pub(super) fn property_entry(
         Kind::Cell => (&CELL.specs, &CELL.setters),
         Kind::Table => (&TABLE.specs, &TABLE.setters),
         Kind::Paragraph => (&PARAGRAPH.specs, &PARAGRAPH.setters),
+        Kind::Comment => (&COMMENT.specs, &COMMENT.setters),
+        Kind::Notes => (&NOTES.specs, &NOTES.setters),
         Kind::Run => (&RUN.specs, &RUN.setters),
         _ => (&SHAPE.specs, &SHAPE.setters),
     };
@@ -286,6 +289,8 @@ pub(super) fn property_entry(
         Kind::Cell => CELL.index.resolve(key, &name),
         Kind::Table => TABLE.index.resolve(key, &name),
         Kind::Paragraph => PARAGRAPH.index.resolve(key, &name),
+        Kind::Comment => COMMENT.index.resolve(key, &name),
+        Kind::Notes => NOTES.index.resolve(key, &name),
         Kind::Run => RUN.index.resolve(key, &name),
         _ => SHAPE.index.resolve(key, &name),
     }?;
@@ -516,8 +521,21 @@ static RUN: Properties<RUN_WRITE_COUNT, 0> = insertable(text_entries(
     super::spec::RUN_PLAIN.len(),
     super::text::RUN,
 ));
-pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
+static COMMENT: Properties<6, 0> = {
+    let mut entries = write_entries::<6>(super::spec::COMMENT_PROPS, &["text", "x", "y"]);
+    let mut i = 1;
+    while i <= 3 {
+        entries[i].access = Access::Set(Setter::Comment(i - 1));
+        i += 1;
+    }
+    insertable(entries)
+};
+static NOTES: Properties<NOTES_WRITE_COUNT, 0> = insertable(text_entries(
+    NOTES_PROPS,
+    NOTES_WRITABLE,
+    super::spec::NOTES_PLAIN.len(),
+    super::text::NOTES,
+));
 
 pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE.specs;
 // Shapes and placeholders share their read and set keys. Only the
@@ -535,7 +553,7 @@ pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readab
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
 pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH.specs;
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN.specs;
-pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
+pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES.specs;
 
 static CONNECTOR: Properties<20, 1> = {
     use crate::value::LengthSpec;
@@ -620,6 +638,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "run" => RUN_CAPABILITY_PROPS,
         "tc" => &CELL.specs,
         "notes" => NOTES_CAPABILITY_PROPS,
+        "comment" => &COMMENT.specs,
         _ => return None,
     })
 }
@@ -641,6 +660,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "run",
     "tc",
     "notes",
+    "comment",
     "hyperlink",
 ];
 
@@ -652,6 +672,8 @@ pub(crate) const ADDABLE: &[&str] = &[
     "picture",
     "paragraph",
     "run",
+    "notes",
+    "comment",
     "hyperlink",
     "linebreak",
 ];

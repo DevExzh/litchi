@@ -64,6 +64,7 @@ static PROPERTIES: &[Property] = &[
 ];
 
 const LANGUAGE: usize = 8;
+pub(super) static NOTES: &[Property] = &[PROPERTIES[4], PROPERTIES[LANGUAGE]];
 pub(super) static CELL_LAYOUT: &[Property] = PROPERTIES.split_at(LANGUAGE).0.split_at(4).1;
 pub(super) static PARAGRAPH: &[Property] = PROPERTIES.split_at(LANGUAGE + 1).0;
 pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 4).0.split_at(3).1;

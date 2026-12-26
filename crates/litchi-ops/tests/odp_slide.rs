@@ -478,3 +478,107 @@ fn setting_the_projected_fill_keeps_the_original_colour_spelling() {
         }
     }
 }
+
+#[test]
+fn speaker_notes_creation_replacement_and_undo() {
+    use litchi_ops::{Key, NewNode, props};
+    let path = "/slide[2]/notes";
+    for file in presentations(FLAT) {
+        let edit = file
+            .edit(|tx| {
+                tx.add(
+                    SECOND,
+                    NewNode::wire("notes")
+                        .prop(Key::wire("text"), "First\nSecond")
+                        .prop(Key::wire("direction"), "rtl")
+                        .prop(Key::wire("lang"), "ar-EG"),
+                )?;
+                tx.set(path, props! {Key::wire("lang")=>"ar-EG"})?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        check(&saved, path, "direction", "rtl");
+        check(&saved, path, "lang", "ar-EG");
+        check(&saved, path, "text", "First\nSecond");
+        check(&saved, "/slide[1]/notes", "text", "Speak");
+        let changed=saved.set(path,props!{Key::wire("text")=>"Third",Key::wire("lang")=>"fr-FR",Key::wire("direction")=>"ltr"}).unwrap();
+        check(&changed, path, "direction", "ltr");
+        check(&changed, path, "lang", "fr-FR");
+        check(&changed, path, "text", "Third");
+        let same = changed
+            .set(
+                path,
+                props! {Key::wire("lang")=>"fr-FR",Key::wire("direction")=>"ltr"},
+            )
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == changed.to_bytes().unwrap());
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn comment_updates_keep_the_other_comment_and_restore_the_source() {
+    for file in presentations(FLAT) {
+        let first = "/slide[1]/comment[1]";
+        let edit = file
+            .edit(|tx| {
+                for text in ["One", "Two"] {
+                    tx.add(
+                        FIRST,
+                        NewNode::wire("comment")
+                            .prop(Key::wire("text"), text)
+                            .prop(Key::wire("author"), "Lee Chen"),
+                    )?;
+                }
+                tx.set(
+                    first,
+                    props! {
+                        Key::wire("author") => "Dana", Key::wire("text") => "Edited",
+                        Key::wire("initials") => "D", Key::wire("date") => "2026-12-25T12:00:00Z",
+                        Key::wire("x") => "1cm", Key::wire("y") => "2cm"
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        for (key, want) in [
+            ("text", "Edited"),
+            ("author", "Dana"),
+            ("initials", "D"),
+            ("date", "2026-12-25T12:00:00Z"),
+            ("x", "1cm"),
+            ("y", "2cm"),
+        ] {
+            check(&saved, first, key, want);
+            assert!(
+                saved
+                    .set(first, props! {Key::wire(key)=>want})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == saved.to_bytes().unwrap()
+            );
+        }
+        check(&saved, "/slide[1]/comment[2]", "text", "Two");
+        check(&saved, "/slide[1]/comment[2]", "initials", "LC");
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+    }
+}

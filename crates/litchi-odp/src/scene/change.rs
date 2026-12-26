@@ -196,6 +196,22 @@ pub enum Change {
         /// The new text; `\n` is a line break, `\t` a tab.
         text: String,
     },
+    /// Write a slide annotation as a checked element splice.
+    WriteComment {
+        /// Slide for a new comment.
+        page: usize,
+        /// Existing annotation in document order, or append when absent.
+        index: Option<usize>,
+        /// Comment body and metadata.
+        annotation: Box<crate::annotation::Annotation>,
+    },
+    /// Add the missing speaker notes frame of a slide.
+    InsertNotes {
+        /// Zero-based slide index.
+        page: usize,
+        /// Speaker text, one paragraph per line.
+        text: String,
+    },
     /// Insert an independent text span in a paragraph.
     InsertRun {
         /// The story.
@@ -710,6 +726,17 @@ impl<'a> Planner<'a> {
                 paragraph,
                 text,
             } => self.set_paragraph_text(story, *paragraph, text),
+            Change::WriteComment {
+                page,
+                index,
+                annotation,
+            } => {
+                let (range, markup) =
+                    crate::annotation::comment_splice(self.xml, *page, *index, annotation)?;
+                self.push(range, Fragment::Markup(markup));
+                Ok(())
+            },
+            Change::InsertNotes { page, text } => self.insert_notes(*page, text),
             Change::MergeCells { target, span } => self.merge_cells(target, *span),
             Change::InsertRun {
                 story,

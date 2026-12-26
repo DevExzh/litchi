@@ -44,14 +44,7 @@ impl Planner<'_> {
     ) -> Result<()> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
 
-        let story = Story {
-            range: 0..0,
-            paragraphs: Vec::new(),
-            replaceable: true,
-            insertion: 0,
-            empty: None,
-        };
-        let paragraphs = self.story_markup(&story, &text_box.text, paragraph)?;
+        let paragraphs = self.plain_paragraphs(&text_box.text, paragraph)?;
         let (mut markup, _) =
             self.frame(text_box.name.as_deref(), &text_box.geometry, transform)?;
         if let Some(name) = graphic {
@@ -64,6 +57,44 @@ impl Planner<'_> {
             "><{draw}:text-box>{paragraphs}</{draw}:text-box></{draw}:frame>"
         ));
         self.append_frame(index, markup)
+    }
+
+    fn plain_paragraphs(&self, text: &str, style: Option<&str>) -> Result<String> {
+        let story = Story {
+            range: 0..0,
+            paragraphs: Vec::new(),
+            replaceable: true,
+            insertion: 0,
+            empty: None,
+        };
+        self.story_markup(&story, text, style)
+    }
+
+    pub(super) fn insert_notes(&mut self, page: usize, text: &str) -> Result<()> {
+        let p = self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
+        let markup = self.placeholder("notes", text, ["1cm", "12cm", "16cm", "10cm"])?;
+        if let Some(notes) = self.page(page)?.notes() {
+            if notes.text_object().is_some() {
+                return Err(unsupported("the slide already has a notes frame"));
+            }
+            let range = notes.range();
+            if let Some(end) = self.xml[range.clone()].rfind("</") {
+                let at = range.start + end;
+                self.push(at..at, Fragment::Markup(markup));
+                return Ok(());
+            }
+            return self.expand(range, &markup);
+        }
+        self.append_frame(page, format!("<{p}:notes>{markup}</{p}:notes>"))
+    }
+
+    pub(super) fn placeholder(&self, class: &str, text: &str, rect: [&str; 4]) -> Result<String> {
+        let p = self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
+        let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+        let (mut markup, _) = self.frame(None, &rect.map(str::to_owned), None)?;
+        let paragraphs = self.plain_paragraphs(text, None)?;
+        markup.push_str(&format!(r#" {p}:class="{class}" {p}:placeholder="false"><{draw}:text-box>{paragraphs}</{draw}:text-box></{draw}:frame>"#));
+        Ok(markup)
     }
 
     fn frame(
