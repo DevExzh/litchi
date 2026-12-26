@@ -158,7 +158,7 @@ impl Planner<'_> {
         let Some(p) = self.scene.prefixes.presentation.as_deref() else {
             return Ok(());
         };
-        if frame.style_name().is_none() {
+        if property_value(&self.xml[frame.start_tag.clone()], p, "style-name").is_none() {
             let master = self
                 .page(story.object.page)?
                 .master_page
