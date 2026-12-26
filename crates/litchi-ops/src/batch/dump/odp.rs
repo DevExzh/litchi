@@ -113,8 +113,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let mut budget = Budget::default();
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
-    let outlines = xml.contains(":stroke") || xml.contains(":marker-");
-    let fills = xml.contains(":fill") || xml.contains(":opacity");
+    let mut paint_flags = None;
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
         let mut lost = [false; 7];
@@ -173,6 +172,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         })
                     });
             let line = is_connector(object);
+            // Frames with unusable geometry also lose their fills.
+            let shape_style = !line && object.style_name().is_some();
+            styled_shape |= shape_style;
             let mut ends = [None; 2];
             let mut shape = None;
             let points = if line {
@@ -246,8 +248,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
             if !line
-                && (outlines || fills)
                 && object.style_name().or(object.text_style_name()).is_some()
+                && let (outlines, fills) = *paint_flags.get_or_insert_with(|| {
+                    let has =
+                        |needle: &[u8]| memchr::memmem::find(xml.as_bytes(), needle).is_some();
+                    (
+                        has(b":stroke") || has(b":marker-"),
+                        has(b":fill") || has(b":opacity"),
+                    )
+                })
+                && (outlines || fills)
                 && let Some(family) = scene.graphic_family(xml, object)
             {
                 // Cache the reference pair before resolving either style.
@@ -281,7 +291,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     targets.insert(id, number, rect);
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
-                styled_shape |= object.style_name().is_some();
                 out.add(&path, ElementKind::Shape, props);
                 continue;
             }
@@ -327,18 +336,21 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         if page.has_comments() {
             warn(out, "comments", &path);
         }
-        if styled_text {
-            warn(out, "text formatting", &path);
-        }
-        if styled_shape {
-            warn(out, "other shape styles", &path);
-        }
-        if lost_fill {
-            warn(out, "picture or unsupported fills", &path);
-        }
-        if omitted {
-            warn(out, "unsupported content or formatting", &path);
-        }
+        // One diagnostic per slide keeps styled decks from emitting a second
+        // generic warning for every page that also carries a drawing style.
+        let what = match (styled_text, styled_shape || lost_fill, omitted) {
+            (false, false, false) => continue,
+            (false, false, true) => "unsupported content or formatting",
+            (true, false, false) => "text formatting",
+            (true, false, true) => "text formatting and other unsupported content",
+            (false, true, false) => "shape styles including fills",
+            (false, true, true) => "shape styles including fills and other unsupported content",
+            (true, true, false) => "text formatting and shape styles including fills",
+            (true, true, true) => {
+                "text formatting, shape styles including fills and other unsupported content"
+            },
+        };
+        warn(out, what, &path);
     }
     file.check_source()
 }

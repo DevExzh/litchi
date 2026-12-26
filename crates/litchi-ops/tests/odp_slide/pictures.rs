@@ -410,7 +410,13 @@ fn dump_reports_omitted_text_styles_and_fills_once_per_slide() {
             .file;
     }
     let dump = file.dump().unwrap();
-    for kind in ["text formatting", "fills"] {
+    assert_eq!(dump.warnings().len(), 1);
+    for kind in [
+        "text formatting",
+        "fills",
+        "other unsupported content",
+        "on /slide[1]",
+    ] {
         assert_eq!(
             dump.warnings()
                 .iter()
@@ -418,5 +424,23 @@ fn dump_reports_omitted_text_styles_and_fills_once_per_slide() {
                 .count(),
             1
         );
+    }
+}
+
+#[test]
+fn skipped_frames_still_warn_about_their_fills() {
+    let source = FLAT
+        .replace("</office:automatic-styles>",r##"<style:style style:name="G" style:family="graphic"><style:graphic-properties d:fill="solid" d:fill-color="#123456"/></style:style></office:automatic-styles>"##)
+        .replace(r#"<d:frame p:class="title">"#, r#"<d:frame d:style-name="G">"#);
+    for file in presentations(&source) {
+        let dump = file.dump().unwrap();
+        let fills: Vec<_> = dump
+            .warnings()
+            .iter()
+            .map(ToString::to_string)
+            .filter(|s| s.contains("fills"))
+            .collect();
+        assert_eq!(fills.len(), 1);
+        assert!(fills[0].ends_with("on /slide[1]"));
     }
 }
