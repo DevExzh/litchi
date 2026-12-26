@@ -571,7 +571,8 @@ impl Xls {
                 edit.edit_text_run(sheet, run.reference()?, sf::edit::RunEdit::Remove(index))
                     .map_err(native)?;
             }),
-            Data::Detected(_) | Data::Summary(_) | Data::Pivot(_) | Data::Series(_) => {
+            Data::Pivot(view) => return view.remove(self, sheet, index, limits).map(Some),
+            Data::Detected(_) | Data::Summary(_) | Data::Series(_) => {
                 return Err(error(
                     Code::UnsupportedCapability,
                     "this XLS worksheet feature is read-only",

@@ -111,3 +111,106 @@ fn grouped_date_axis_uses_both_cache_headings_in_display_order() {
     );
     assert!(nodes.next().is_none());
 }
+
+#[test]
+fn removing_a_standalone_pivot_clears_its_result_and_only_its_cache() {
+    use litchi_cfb::OleFile;
+    use std::io::Cursor;
+
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls"
+    );
+    let source = std::fs::read(path).unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = litchi_ops::open_with(path, &OpenOptions::new().source_mode(mode)).unwrap();
+        let edit = file
+            .edit(|tx| tx.remove("/sheet[1]/pivottable[1]"))
+            .unwrap();
+        let after = edit.file();
+        assert!(after.query("pivot").unwrap().next().is_none());
+        let bytes = after.to_bytes().unwrap();
+        let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+        let reader = package.reader_ref().unwrap();
+        assert!(reader.pivot_cache_stream_ids().is_empty());
+        let sheet = reader.xls_worksheet(0).unwrap();
+        assert_eq!(sheet.source_pivot_table_count(), 0);
+        assert_eq!(sheet.stored_cells().count(), 0);
+        let mut old = OleFile::open(Cursor::new(&source), Default::default()).unwrap();
+        let mut new = OleFile::open(Cursor::new(&bytes), Default::default()).unwrap();
+        assert!(old.open_stream(&["_SX_DB_CUR", "0002"]).is_ok());
+        assert!(new.open_stream(&["_SX_DB_CUR", "0002"]).is_err());
+        for path in old.list_streams() {
+            let parts: Vec<_> = path.iter().map(String::as_str).collect();
+            if parts != ["Workbook"] && parts != ["_SX_DB_CUR", "0002"] {
+                assert_eq!(
+                    new.open_stream(&parts).unwrap(),
+                    old.open_stream(&parts).unwrap()
+                );
+            }
+        }
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(after)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+    }
+}
+
+#[test]
+fn a_pivot_chart_keeps_its_report_and_cache() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-pivot-controls.xls"
+    );
+    let file = litchi_ops::open(path).unwrap();
+    let before = file.to_bytes().unwrap();
+    assert!(file.remove("/sheet[2]/pivottable[1]").is_err());
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn a_failed_removal_keeps_output_cells_and_other_edits_still_apply() {
+    use litchi_ops::{BatchMode, Code, ItemResult, Props, batch};
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls"
+    );
+    let file = litchi_ops::open(path)
+        .unwrap()
+        .set("/sheet[1]", Props::from_wire([("protect", "true")]))
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    let result = file.remove("/sheet[1]/pivot[1]");
+    assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), before);
+    let actions = batch::from_bytes(
+        br#"[{"command":"set","path":"/sheet[2]/J1","props":{"value":"keep"}},
+             {"command":"remove","path":"/sheet[1]/pivottable[1]"}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    let stopped = file.batch(&actions, BatchMode::Atomic).unwrap_err();
+    assert_eq!(stopped.item(), Some(1));
+    let commit = file.batch(&actions, BatchMode::BestEffort).unwrap();
+    assert!(matches!(&commit.value()[0], ItemResult::Applied(result) if result.changed));
+    assert!(
+        matches!(&commit.value()[1], ItemResult::Failed(error) if error.item() == Some(1) && error.code() == Code::UnsupportedCapability)
+    );
+    assert_eq!(
+        commit
+            .file()
+            .get("/sheet[1]/B6")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("617")
+    );
+    assert_eq!(commit.file().query("pivot").unwrap().count(), 1);
+}

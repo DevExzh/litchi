@@ -19,6 +19,35 @@ pub(crate) struct View {
 }
 
 impl View {
+    pub(in super::super) fn remove(
+        &self,
+        file: &Xls,
+        sheet: usize,
+        index: usize,
+        limits: &crate::transaction::SemanticLimits,
+    ) -> Result<super::super::write::WriteCommit> {
+        use super::super::{feature_write::native, write};
+        if index != 0
+            || self.report.settings.layout.is_none()
+            || self.report.table.location_ref.is_empty()
+        {
+            return Err(Error::new(
+                crate::Code::UnsupportedCapability,
+                "pivot removal needs one complete report",
+            ));
+        }
+        let path = format!("/sheet[{}]/{}", sheet + 1, self.report.table.location_ref);
+        let mut cells = write::remove_cells(file, &crate::TargetArg::parse(&path)?, limits)?;
+        let mut edit = cells.after.feature_edit(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(cells.snapshot_bytes),
+        )?;
+        edit.remove_pivot_definition(sheet).map_err(native)?;
+        cells.operations = 1;
+        cells.with_features(edit, limits)
+    }
+
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
         let table = &self.report.table;
         Some(match index {

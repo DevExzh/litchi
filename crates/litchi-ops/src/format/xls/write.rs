@@ -303,7 +303,15 @@ pub(crate) fn remove_with_limits(
     if let Some(commit) = super::layout::remove_axis(file, &target, limits)? {
         return Ok(commit);
     }
-    let targets = resolve_removal_targets(file, &target, limits)?;
+    remove_cells(file, &target, limits)
+}
+
+pub(super) fn remove_cells(
+    file: &Xls,
+    target: &TargetArg<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let targets = resolve_removal_targets(file, target, limits)?;
     let staged = targets
         .len()
         .checked_mul(WRITE_ENTRY_OVERHEAD)
