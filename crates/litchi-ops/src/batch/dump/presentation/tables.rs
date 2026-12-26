@@ -366,7 +366,7 @@ impl Loss {
                 if key == b"xmlns" || key.starts_with(b"xmlns:") {
                     continue;
                 }
-                lost |= !allowed.unwrap_or_default().contains(&key);
+                lost |= !listed(allowed.unwrap_or_default(), key);
             }
             if grid.is_some() {
                 self.formatting |= lost;
@@ -383,101 +383,117 @@ impl Loss {
     }
 }
 
-// Accept the table and cell writers' markup and inert producer metadata.
-// The parent distinguishes a paragraph run from the contents of a field.
+// Each rule gives an element, the parents it may have and the attributes
+// we can replay or safely ignore. The parent distinguishes a paragraph
+// run from the contents of a field. Keep frequent cell elements first.
+static DRAWING: &[&[u8]] = &[
+    b"tc tr gridSpan rowSpan hMerge vMerge",
+    b"txBody tc",
+    b"bodyPr txBody wrap",
+    b"lstStyle txBody",
+    b"p txBody",
+    b"r p",
+    b"t r xml:space",
+    b"endParaRPr p lang dirty err smtClean",
+    b"tcPr tc marL marR marT marB anchor vert",
+    b"rPr r lang dirty err smtClean b i sz u strike baseline",
+    b"pPr p algn lvl indent marL marR rtl",
+    b"tr tbl h",
+    b"rPr br lang dirty err smtClean",
+    b"br p",
+    b"defRPr pPr lang dirty err smtClean",
+    b"latin rPr typeface",
+    b"solidFill tcPr,rPr,lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr",
+    b"noFill tcPr,rPr,lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr",
+    b"srgbClr solidFill val",
+    b"schemeClr solidFill val",
+    b"alpha srgbClr,schemeClr val",
+    b"prstDash lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr val",
+    b"lnL tcPr w",
+    b"lnR tcPr w",
+    b"lnT tcPr w",
+    b"lnB tcPr w",
+    b"lnTlToBr tcPr w",
+    b"lnBlToTr tcPr w",
+    b"lnSpc pPr",
+    b"spcBef pPr",
+    b"spcAft pPr",
+    b"spcPct lnSpc,spcBef,spcAft val",
+    b"spcPts lnSpc,spcBef,spcAft val",
+    b"buNone pPr",
+    b"buChar pPr char",
+    b"tabLst pPr",
+    b"gridCol tblGrid w",
+    b"tblGrid tbl",
+    b"tblPr tbl firstRow lastRow firstCol lastCol bandRow bandCol",
+    b"tableStyleId tblPr",
+    b"tbl graphicData",
+    b"graphic graphicFrame",
+    b"graphicData graphic uri",
+    b"graphicFrameLocks cNvGraphicFramePr noGrp",
+    b"off xfrm x y",
+    b"ext xfrm cx cy",
+    b"extLst cNvPr,gridCol,tr",
+    b"ext extLst uri",
+];
+
+static PRESENTATION: &[&[u8]] = &[
+    b"nvGraphicFramePr graphicFrame",
+    b"cNvGraphicFramePr nvGraphicFramePr",
+    b"nvPr nvGraphicFramePr",
+    b"cNvPr nvGraphicFramePr id name descr",
+    b"xfrm graphicFrame rot flipH flipV",
+    b"ph nvPr idx",
+    b"extLst nvPr",
+    b"ext extLst uri",
+];
+
+fn listed(list: &[u8], key: &[u8]) -> bool {
+    list.split(|&b| b == b' ').any(|item| item == key)
+}
+
 fn attributes(
     namespace: quick_xml::name::ResolveResult<'_>,
     parent: &[u8],
     name: &[u8],
-) -> Option<&'static [&'static [u8]]> {
+) -> Option<&'static [u8]> {
     use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
     let quick_xml::name::ResolveResult::Bound(ns) = namespace else {
         return None;
     };
-    Some(match ns.as_ref() {
-        DRAWINGML_NAMESPACE | STRICT_DRAWINGML_NAMESPACE => match (parent, name) {
-            (b"graphicFrame", b"graphic")
-            | (b"graphicData", b"tbl")
-            | (b"tbl", b"tblGrid")
-            | (b"tblPr", b"tableStyleId")
-            | (b"tc", b"txBody")
-            | (b"txBody", b"lstStyle" | b"p")
-            | (b"p", b"br" | b"r")
-            | (b"pPr", b"lnSpc" | b"spcBef" | b"spcAft" | b"buNone")
-            | (
-                b"tcPr" | b"rPr" | b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr",
-                b"solidFill" | b"noFill",
-            )
-            | (b"pPr", b"tabLst")
-            | (b"cNvPr" | b"gridCol" | b"tr", b"extLst") => &[],
-            (b"graphic", b"graphicData") | (b"extLst", b"ext") => &[b"uri"],
-            (b"xfrm", b"off") => &[b"x", b"y"],
-            (b"xfrm", b"ext") => &[b"cx", b"cy"],
-            (b"cNvGraphicFramePr", b"graphicFrameLocks") => &[b"noGrp"],
-            (b"tbl", b"tblPr") => &[
-                b"firstRow",
-                b"lastRow",
-                b"firstCol",
-                b"lastCol",
-                b"bandRow",
-                b"bandCol",
-            ],
-            (b"tr", b"tc") => &[b"gridSpan", b"rowSpan", b"hMerge", b"vMerge"],
-            (b"tc", b"tcPr") => &[b"marL", b"marR", b"marT", b"marB", b"anchor", b"vert"],
-            (b"tcPr", b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr") => &[b"w"],
-            (b"lnL" | b"lnR" | b"lnT" | b"lnB" | b"lnTlToBr" | b"lnBlToTr", b"prstDash")
-            | (b"solidFill", b"srgbClr" | b"schemeClr")
-            | (b"srgbClr" | b"schemeClr", b"alpha")
-            | (b"lnSpc" | b"spcBef" | b"spcAft", b"spcPct" | b"spcPts") => &[b"val"],
-            (b"p", b"pPr") => &[b"algn", b"lvl", b"indent", b"marL", b"marR", b"rtl"],
-            (b"pPr", b"buChar") => &[b"char"],
-            (b"txBody", b"bodyPr") => &[b"wrap"],
-            (b"rPr", b"latin") => &[b"typeface"],
-            (b"tblGrid", b"gridCol") => &[b"w"],
-            (b"tbl", b"tr") => &[b"h"],
-            (b"r", b"t") => &[b"xml:space"],
-            (b"r", b"rPr") => &[
-                b"lang",
-                b"dirty",
-                b"err",
-                b"smtClean",
-                b"b",
-                b"i",
-                b"sz",
-                b"u",
-                b"strike",
-                b"baseline",
-            ],
-            (b"br", b"rPr") | (b"p", b"endParaRPr") | (b"pPr", b"defRPr") => {
-                &[b"lang", b"dirty", b"err", b"smtClean"]
-            },
-            _ => return None,
-        },
+    let rules = match ns.as_ref() {
+        DRAWINGML_NAMESPACE | STRICT_DRAWINGML_NAMESPACE => DRAWING,
         b"http://schemas.openxmlformats.org/presentationml/2006/main"
-        | b"http://purl.oclc.org/ooxml/presentationml/main" => match (parent, name) {
-            (b"", b"graphicFrame")
-            | (b"graphicFrame", b"nvGraphicFramePr")
-            | (b"nvGraphicFramePr", b"cNvGraphicFramePr" | b"nvPr")
-            | (b"nvPr", b"extLst") => &[],
-            (b"nvGraphicFramePr", b"cNvPr") => &[b"id", b"name", b"descr"],
-            (b"graphicFrame", b"xfrm") => &[b"rot", b"flipH", b"flipV"],
-            (b"nvPr", b"ph") => &[b"idx"],
-            (b"extLst", b"ext") => &[b"uri"],
-            _ => return None,
+        | b"http://purl.oclc.org/ooxml/presentationml/main" => {
+            if parent.is_empty() && name == b"graphicFrame" {
+                return Some(b"");
+            }
+            PRESENTATION
         },
         // PowerPoint assigns these identities to plain tables when saving.
         b"http://schemas.microsoft.com/office/drawing/2014/main" if parent == b"ext" => {
-            match name {
-                b"creationId" => &[b"id"],
-                b"rowId" | b"colId" => &[b"val"],
-                _ => return None,
-            }
+            return match name {
+                b"creationId" => Some(b"id"),
+                b"rowId" | b"colId" => Some(b"val"),
+                _ => None,
+            };
         },
         b"http://schemas.microsoft.com/office/powerpoint/2010/main"
             if parent == b"ext" && name == b"modId" =>
         {
-            &[b"val"]
+            return Some(b"val");
         },
         _ => return None,
-    })
+    };
+    for &rule in rules {
+        if rule.get(name.len()) != Some(&b' ') || !rule.starts_with(name) {
+            continue;
+        }
+        let mut fields = rule[name.len() + 1..].splitn(2, |&b| b == b' ');
+        let parents = fields.next()?;
+        if parents.split(|&b| b == b',').any(|p| p == parent) {
+            return Some(fields.next().unwrap_or_default());
+        }
+    }
+    None
 }
