@@ -303,15 +303,21 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         if page.has_comments() {
             warn(out, "comments", &path);
         }
-        if styled_text {
-            warn(out, "text formatting", &path);
-        }
-        if styled_shape {
-            warn(out, "shape styles including fills", &path);
-        }
-        if omitted {
-            warn(out, "unsupported content or formatting", &path);
-        }
+        // One diagnostic per slide keeps styled decks from emitting a second
+        // generic warning for every page that also carries a drawing style.
+        let what = match (styled_text, styled_shape, omitted) {
+            (false, false, false) => continue,
+            (false, false, true) => "unsupported content or formatting",
+            (true, false, false) => "text formatting",
+            (true, false, true) => "text formatting and other unsupported content",
+            (false, true, false) => "shape styles including fills",
+            (false, true, true) => "shape styles including fills and other unsupported content",
+            (true, true, false) => "text formatting and shape styles including fills",
+            (true, true, true) => {
+                "text formatting, shape styles including fills and other unsupported content"
+            },
+        };
+        warn(out, what, &path);
     }
     file.check_source()
 }

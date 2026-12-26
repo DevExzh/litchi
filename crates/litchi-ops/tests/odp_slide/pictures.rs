@@ -410,7 +410,13 @@ fn dump_reports_omitted_text_styles_and_fills_once_per_slide() {
             .file;
     }
     let dump = file.dump().unwrap();
-    for kind in ["text formatting", "fills"] {
+    assert_eq!(dump.warnings().len(), 1);
+    for kind in [
+        "text formatting",
+        "fills",
+        "other unsupported content",
+        "on /slide[1]",
+    ] {
         assert_eq!(
             dump.warnings()
                 .iter()
