@@ -766,11 +766,7 @@ impl Pptx {
             let ordinal = item.ordinal as usize;
             let written = if ole {
                 #[cfg(not(feature = "equation"))]
-                return Err(error(
-                    Code::UnsupportedProperty,
-                    "writing OLE equations needs the equation feature",
-                )
-                .with_property_wire(content.key()));
+                return Err(crate::format::equation::unavailable(content.key()));
                 #[cfg(feature = "equation")]
                 edit.set_ole_equation(slide, ordinal, ole_source(content))
             } else {

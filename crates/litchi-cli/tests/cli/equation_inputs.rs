@@ -427,3 +427,78 @@ fn conflicting_enabled_equation_sources_are_atomic() {
         }
     }
 }
+
+#[cfg(not(feature = "equation"))]
+#[test]
+fn existing_ole_equations_name_the_disabled_source_and_build_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, fixture, path) in [
+        (
+            "math.docx",
+            "libreoffice-core/sw/qa/core/data/ooxml/pass/fdo78906.docx",
+            "/body/p[1]/equation[1]",
+        ),
+        (
+            "math.pptx",
+            "libreoffice-core/sd/qa/unit/data/pptx/tdf169088.pptx",
+            EQUATION,
+        ),
+    ] {
+        let target = scratch(dir.path(), name, Some(fixture));
+        let file = arg(&target);
+        let before = std::fs::read(file).unwrap();
+        for key in ["FoRmUlA", "LaTeX", "OmMl", "MtEf"] {
+            let value = match key {
+                "OmMl" => "<m:oMath><m:r><m:t>z</m:t></m:r></m:oMath>",
+                "MtEf" => "QQ==",
+                _ => "z",
+            };
+            let source = format!("{key}={value}");
+            let result = expect(4, ["set", file, path, "--prop", &source, "--json"]);
+            let err: serde_json::Value = serde_json::from_str(&result.stderr).unwrap();
+            assert_eq!(err["code"], "unsupported_property", "{err}");
+            assert_eq!(err["property"], key);
+            assert!(
+                err["suggestion"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--features equation")
+            );
+            assert_eq!(std::fs::read(file).unwrap(), before);
+        }
+    }
+}
+
+#[cfg(not(feature = "equation"))]
+#[test]
+fn unavailable_ole_replacement_keeps_the_requested_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    for mode in ["single", "atomic", "best"] {
+        let target = scratch(
+            dir.path(),
+            "math.pptx",
+            Some("libreoffice-core/sd/qa/unit/data/pptx/tdf169088.pptx"),
+        );
+        let file = arg(&target);
+        let commands = json!([{"command":"set","path":EQUATION,"props":{"FoRmUlA":"x","X":"4cm"}}])
+            .to_string();
+        let mut args = match mode {
+            "single" => vec![
+                "set",
+                file,
+                EQUATION,
+                "--prop",
+                "X=4cm",
+                "--prop",
+                "FoRmUlA=x",
+            ],
+            "best" => vec!["batch", file, "--commands", &commands, "--best-effort"],
+            _ => vec!["batch", file, "--commands", &commands],
+        };
+        args.extend(["--unsupported", "warn", "--json"]);
+        let result = expect(9, args).json();
+        assert_eq!(result["results"][0]["warnings"][0]["property"], "FoRmUlA");
+        let value = expect(0, ["get", file, EQUATION, "--json"]).json();
+        assert_eq!(value["format"]["x"], "4cm");
+    }
+}

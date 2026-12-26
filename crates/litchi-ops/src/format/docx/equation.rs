@@ -1003,7 +1003,11 @@ impl Docx {
         }
         #[cfg(not(feature = "equation"))]
         if objects && source.is_some() {
-            return Err(object::unavailable());
+            let key = props
+                .iter()
+                .find(|(key, _)| !key.eq_ignore_ascii_case("mode"))
+                .map_or("latex", |(key, _)| key.as_str());
+            return Err(crate::format::equation::unavailable(key));
         }
         self.owner().check_source()?;
         let stories = targets

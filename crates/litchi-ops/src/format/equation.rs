@@ -106,7 +106,7 @@ pub(crate) const fn writes_latex(format: FileFormat) -> bool {
             ))
 }
 
-fn unavailable(key: &str) -> Error {
+pub(super) fn unavailable(key: &str) -> Error {
     Error::new(
         Code::UnsupportedProperty,
         "writing this equation property needs the equation feature",
