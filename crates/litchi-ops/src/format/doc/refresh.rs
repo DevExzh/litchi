@@ -319,15 +319,19 @@ pub(super) fn recalculate(
             .into());
         }
     }
-    if fields
+    let by_index = fields
         .iter()
-        .any(|f| f.field.nesting_depth != 0 || !f.field.has_separator)
-    {
-        return Err(unsupported());
-    }
-    for (index, result) in updates {
-        edit.replace_text(TextTarget::FieldResult(Position::new(index)), &result)
-            .map_err(|e| super::marks_write::section::state_error(e.into(), key))?;
+        .all(|f| f.field.nesting_depth == 0 && f.field.has_separator);
+    // A nested or separator-less field makes the indexed path ambiguous.
+    // Use start CPs in reverse order, as in the full field refresh.
+    for (index, result) in updates.into_iter().rev() {
+        let field = &fields[index];
+        if by_index {
+            edit.replace_text(TextTarget::FieldResult(Position::new(index)), &result)
+        } else {
+            edit.set_field(field.field.start_cp, None, Some(&result))
+        }
+        .map_err(|e| super::marks_write::section::state_error(e.into(), key))?;
     }
     Ok(true)
 }

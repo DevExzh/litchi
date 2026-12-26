@@ -202,7 +202,20 @@ impl StyleEdits<'_> {
     /// # Errors
     /// Rejects invalid relationships, conflicting formatting and overflows.
     pub fn stage(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<bool> {
-        self.stage_style(index, change, None)
+        self.stage_style(index, change, None, false)
+    }
+
+    /// Whether the ASCII font in the staged Normal style and stylesheet
+    /// already agrees with the supplied default.
+    #[must_use]
+    pub fn has_default_font(&self, name: &str) -> bool {
+        let matches = |i| self.fonts.font_index(name, Some(i)).ok() == Some(i);
+        self.sheet.default_fonts()[0].is_some_and(matches)
+            && self
+                .sheet
+                .character_settings(0)
+                .and_then(|(p, _, _)| p.font_index)
+                .is_none_or(matches)
     }
 
     /// Set document defaults in Normal and in the stylesheet font slots.
@@ -247,7 +260,10 @@ impl StyleEdits<'_> {
             let op = value.property().opcodes()[0];
             let ftc = self.fonts.font_index(name, current[slot])?;
             let pin = slot == 3 && self.sheet.stshi_tail().is_empty() && ascii_changes;
-            if pin || existing.iter().any(|s| s.opcode == op) || current[slot] != Some(ftc) {
+            // Keep an inherited face inherited. Introducing a direct
+            // Normal operand here would also change the sparse run
+            // modifiers required to reproduce this document.
+            if existing.iter().any(|s| s.opcode == op) {
                 direct.push(value);
             }
             if pin || slot != 3 || self.sheet.stshi_tail().len() >= 2 || current[slot] != Some(ftc)
@@ -261,13 +277,13 @@ impl StyleEdits<'_> {
             ..Default::default()
         };
         if faces.iter().all(Option::is_none) {
-            return self.stage_style(0, &update, line);
+            return self.stage_style(0, &update, line, true);
         }
         if faces[3].is_some() && self.sheet.stshi_tail().len() == 1 {
             return Err(INVALID);
         }
         self.admit()?;
-        let changed = self.stage_style(0, &update, line)?;
+        let changed = self.stage_style(0, &update, line, true)?;
         if self.sheet.set_default_fonts(faces) && !changed {
             self.changes += 1;
             self.fonts.keep();
@@ -281,6 +297,7 @@ impl StyleEdits<'_> {
         index: u16,
         change: &StyleUpdate<'_>,
         line: Option<i16>,
+        defaults: bool,
     ) -> Result<bool> {
         self.property = None;
         let sheet = &self.sheet;
@@ -408,6 +425,12 @@ impl StyleEdits<'_> {
                     continue;
                 };
                 let ops = prop.opcodes();
+                // An existing automatic palette fallback can agree with
+                // the new fallback while the RGB operand is still absent.
+                // Fonts::fragment already retained equal RGB colours.
+                if defaults && matches!(v, CharacterValue::Color(Some(_))) {
+                    chp = super::properties::grpprl_without(&chp, ops)?;
+                }
                 let baseline = (!changing_base
                     && matches!(
                         v,

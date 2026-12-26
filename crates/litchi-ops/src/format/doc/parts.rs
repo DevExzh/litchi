@@ -363,7 +363,7 @@ fn style_id(doc: &Doc, istd: u16) -> Option<Value<'_>> {
         .map(|id| Value::Text(Cow::Borrowed(id)))
 }
 
-/// The value at `index` of the style table for style `istd`.
+/// Normal supplies direct defaults, with the four STSHI faces as fallbacks.
 pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
     let sheet = doc.parsed().stylesheet()?;
     let style = sheet.get(0)?;
@@ -395,6 +395,7 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
     style_value(doc, 0, view, key).or_else(|| font(doc, *sheet.default_fonts().get(i)?))
 }
 
+/// The value at `index` of the style table for style `istd`.
 pub(super) fn style_value<'a>(
     doc: &'a Doc,
     istd: u16,

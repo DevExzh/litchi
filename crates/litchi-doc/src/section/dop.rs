@@ -62,7 +62,9 @@ impl LayoutField {
     pub(crate) fn available(self, len: usize, pointers: usize) -> bool {
         match self {
             Self::DisplayBackgroundShape | Self::RemoveDateAndTime => {
-                len >= 616 && pointers >= 0xa4
+                // LibreOffice writes the same word at 598 in its 610-byte
+                // Word 2002 DOP, including the document protection bits.
+                (len >= 616 && pointers >= 0xa4) || (len == 610 && pointers == 0x88)
             },
             Self::BookFoldPrinting | Self::EmbedSystemFonts => len >= 594 && pointers >= 0x88,
             Self::RemovePersonalInformation => len >= 544 && pointers >= 0x6c,

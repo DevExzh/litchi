@@ -508,6 +508,12 @@ pub(in crate::format::doc) fn layout_error(
     use litchi_doc::body_text::{Error as Body, Refusal as R};
     if let litchi_doc::package::edit::Error::Body(Body::Refused(reason)) = &err {
         let (field, message) = match reason {
+            R::MissingLayoutField(F::BookFoldPrinting) => {
+                return refused(
+                    spelling(props, "bookFoldPrinting"),
+                    "book folding requires a Word 2002 DOP and cannot be disabled while reverse folding is enabled",
+                );
+            },
             R::MissingLayoutField(f) => {
                 (f, "the DOC document properties do not contain this field")
             },
@@ -575,7 +581,9 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     for (i, spec) in SECTION_PROPS.iter().enumerate().skip(1) {
         let v = match i {
             1..=10 if s.page != Default::default() => {
-                if (i == 1 && s.page.width_twips < 144) || (i == 2 && s.page.height_twips < 144) {
+                // Gutter is a full unsigned word, even in files whose
+                // other page dimensions have been range checked.
+                if i == 10 && s.page.margins.gutter_twips > 31_680 {
                     skipped = true;
                     continue;
                 }

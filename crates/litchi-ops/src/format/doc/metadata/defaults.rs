@@ -97,9 +97,12 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
             )),
         }
     }
+    // Reassigning the reported face must preserve distinct script
+    // defaults. An actual face change supplies all unspecified slots.
+    let shorthand = fonts[0].filter(|(name, _)| !group.has_default_font(name));
     for (i, face) in fonts.into_iter().enumerate() {
         // Resolve the shorthand and its overrides before adding any font.
-        if let Some((face, key)) = face.or(fonts[0]) {
+        if let Some((face, key)) = face.or(shorthand) {
             group
                 .register_font(face)
                 .map_err(|_| refused(key, "the DOC font table cannot store this font"))?;

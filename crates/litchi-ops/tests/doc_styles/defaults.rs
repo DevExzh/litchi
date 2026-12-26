@@ -36,6 +36,13 @@ fn defaults_preserve_explicit_styles_and_replay_in_either_order() {
             saved.apply(&assign).unwrap().file().to_bytes().unwrap(),
             bytes
         );
+        for pair in values {
+            assert!(
+                saved.apply(&set("/", &[pair])).unwrap().patch().is_noop(),
+                "{}",
+                pair.0
+            );
+        }
         let dump = saved.dump().unwrap();
         let replay = file.batch(dump.items(), BatchMode::Atomic).unwrap();
         for doc in [&saved, replay.file()] {
@@ -268,5 +275,69 @@ fn preference_batches_restore_the_original_staged_value() {
             )
             .unwrap();
         check(change.file(), "/", key, a);
+    }
+}
+
+#[test]
+fn libreoffice_and_word_preserve_existing_extended_preferences() {
+    for bytes in [
+        include_bytes!("../../../../test-data/ole/doc/documentProperties.doc").as_slice(),
+        include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.doc")
+            .as_slice(),
+    ] {
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        let props = [
+            ("removeDateAndTime", "true"),
+            ("displayBackgroundShape", "false"),
+        ];
+        let after = file.apply(&set("/", &props)).unwrap();
+        let saved = open_bytes(after.file().to_bytes().unwrap()).unwrap();
+        for (key, value) in props {
+            check(&saved, "/", key, value);
+        }
+        assert!(saved.apply(&set("/", &props)).unwrap().patch().is_noop());
+        assert_eq!(
+            after
+                .patch()
+                .inverse()
+                .apply(after.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn default_rgb_replaces_an_explicit_automatic_palette_entry() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/ole/doc/documentProperties.doc").to_vec())
+            .unwrap();
+    check(&file, "/", "docDefaults.color", "auto");
+    let change = set("/", &[("docDefaults.color", "#223344")]);
+    let after = file.apply(&change).unwrap();
+    check(after.file(), "/", "docDefaults.color", "#223344");
+    assert!(after.file().apply(&change).unwrap().patch().is_noop());
+}
+
+#[test]
+fn replay_distinguishes_direct_run_fonts_from_document_fallbacks() {
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-recorded-macro.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    let replay = create(FileFormat::Doc)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    for key in [
+        "docDefaults.font",
+        "docDefaults.font.eastAsia",
+        "docDefaults.font.hAnsi",
+        "docDefaults.font.complexScript",
+    ] {
+        assert_eq!(read(&file, "/", key), read(replay.file(), "/", key));
     }
 }
