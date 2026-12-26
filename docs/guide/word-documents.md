@@ -622,9 +622,11 @@ litchi add report.rtf / --type footer --prop text="Page " --prop field=page
 ```
 
 You can edit the paragraphs and runs inside, such as `/header[1]/p[1]/r[1]`,
-and add fields, links and pictures to them. The footnotes and endnotes of a
-document take the same edits and can be removed with their marks. Dumps
-recreate the headers and footers of the first section.
+and add fields, links and pictures to them. Existing text that uses a
+paragraph style, as in most files from Word, cannot be changed in place:
+remove the header and add it again. At `/footnote[N]` and `/endnote[N]` you can
+set the text and formatting of an existing note, add a paragraph, or remove the
+note with its mark. Dumps recreate the headers and footers of the first section.
 
 ## Section settings in binary Word documents
 
