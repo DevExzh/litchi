@@ -378,6 +378,48 @@ In XLSB, `firstSheet` is read-only. It gives the zero-based position of
 the leftmost tab in the primary window, including chart tabs. It can differ
 from `activeTab` and is absent if there is no workbook view.
 
+### Additional XLSB settings
+
+| Property | Value |
+|---|---|
+| `workbook.filterPrivacy` | Boolean. Remove personal information when Excel saves the workbook. |
+| `workbook.showObjects` | `all`, `placeholders` or `none` |
+| `workbook.lockStructure` | Boolean. Lock or unlock the workbook structure without a password. |
+| `workbook.lockWindows` | Boolean. Lock or unlock the workbook windows without a password. |
+| `theme.color.` with `dk1`, `lt1`, `dk2`, `lt2`, `accent1` to `accent6`, `hlink` or `folHlink` | Opaque RGB colour such as `#1177AA` |
+| `theme.font.` with `major.latin`, `major.eastAsia`, `minor.latin` or `minor.eastAsia` | Heading and body typefaces |
+
+A theme colour can only be set where the theme states a direct RGB colour,
+and only in a workbook that has a theme. Cells and drawings that refer to
+the slot show the new colour, and fonts that follow a changed typeface get
+its name. A new XLSB workbook has a theme; a dump repeats only the values
+that differ from it.
+
+A worksheet accepts `password`, which stores the short verifier of Excel's
+legacy sheet protection for up to 15 ASCII characters. It does not encrypt
+anything, and reads do not return it. A defined name accepts `comment` and
+reports `volatile`, and a list validation accepts `showDropDown`.
+
+### Cell types, rich text and merges in XLSB
+
+XLSB cells and ranges accept these properties with the same values as in XLSX:
+
+- `type` converts the value given with it, or else the stored value:
+  `string`, `number`, `boolean`, `date`, `error` or `richtext`. With `date`
+  the value is a serial number, because XLSB cannot store ISO 8601 text. Set
+  `numberformat` too, or Excel shows the number.
+- `runs` replaces the value by formatted text. It takes a JSON array such as
+  `[{"text":"Total "},{"text":"due","bold":true}]`. Runs that replace earlier
+  ones keep a theme colour, a double underline and phonetic text, which
+  `runs` cannot state. If a cell has phonetic text, `runs` cannot change its
+  text.
+- `merge` is `true`, `false` or `sweep` on a range. A cell or worksheet takes
+  a list such as `A1:B1,D4:E5`, and `false` on the first cell of a merge
+  removes it. You can set other properties in the same command, but not
+  content for a cell that the merge covers. A merge cannot touch a table.
+
+Dumps replay rich text, error values and merged ranges.
+
 ### Additional XLS settings
 
 | Property | Value |
@@ -515,7 +557,7 @@ An XLSB dump replays the charts that `add` can build with exactly the same
 content. It warns once per sheet about others, such as charts from another
 program or with values from formulas. An XLSX dump omits charts.
 
-## XLSX data bars
+## XLSX and XLSB data bars
 
 Add a `databar` under a worksheet or range, or add `conditionalFormatting`
 with `type=dataBar`. For example, set `ref=B2:B20`, `color=#4472C4` and
@@ -530,11 +572,12 @@ together or individually, separately from classic rule properties.
 - `direction` accepts `context`, `leftToRight` or `rightToLeft`.
 
 When adding these settings to a classic bar, the defaults are red for
-negative values, a black automatic axis and contextual direction. Add other
-conditional formats to a worksheet before its first bar with these settings;
-later classic additions and removals on that sheet are refused. A dump replays
-supported linked bars in priority order and warns once per sheet about skipped
-bars.
+negative values, a black automatic axis and contextual direction. In XLSX, add
+other conditional formats to a worksheet before its first bar with these
+settings; later classic additions and removals on that sheet are refused. An
+XLSX dump replays supported linked bars in priority order and warns once per
+sheet about skipped bars. An XLSB dump warns that it leaves conditional
+formatting out.
 
 ## XLS, XLSX and XLSB pictures
 

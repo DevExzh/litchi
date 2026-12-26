@@ -55,9 +55,10 @@ fn threshold(t: &src::Threshold) -> Result<cf::Value, Reason> {
     })
 }
 
-pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<VisualRule, Reason> {
+/// The icon sets of Office 2007 in the order of their BIFF8 and BIFF12 codes.
+pub(in crate::sheet) static ICON_SETS: [cf::IconSet; 17] = {
     use cf::IconSet::*;
-    const SETS: [cf::IconSet; 17] = [
+    [
         ThreeArrows,
         ThreeArrowsGray,
         ThreeFlags,
@@ -75,7 +76,53 @@ pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<V
         FiveArrowsGray,
         FiveRating,
         FiveQuarters,
-    ];
+    ]
+};
+
+/// The BIFF8 form of an icon-set rule. `None` when the format or a threshold
+/// has no such form.
+pub(in crate::sheet) fn leaf_icons(
+    rule: &VisualRule,
+) -> Option<litchi_xls::writer::book::FormatRule> {
+    use litchi_xls::writer::book::{FormatRule, IconThreshold};
+    let VisualRule::IconSet(icons) = rule else {
+        return None;
+    };
+    let thresholds = icons
+        .thresholds
+        .iter()
+        .map(|threshold| {
+            let text = threshold.value.as_deref()?;
+            let kind = match threshold.kind {
+                cf::ValueKind::Number => 1,
+                cf::ValueKind::Percent => 4,
+                cf::ValueKind::Percentile => 5,
+                cf::ValueKind::Formula => 7,
+                _ => return None,
+            };
+            let (number, formula) = if kind == 7 {
+                (None, Some(crate::sheet::formula::text::parse(text).ok()?))
+            } else {
+                (Some(text.parse().ok()?), None)
+            };
+            Some(IconThreshold {
+                kind,
+                number,
+                formula,
+                inclusive: threshold.greater_than_or_equal,
+            })
+        })
+        .collect::<Option<_>>()?;
+    Some(FormatRule::IconSet {
+        // The variants are declared in the order of the codes.
+        set: icons.set as u8,
+        thresholds,
+        reverse: icons.reverse,
+        show_value: icons.show_value,
+    })
+}
+
+pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<VisualRule, Reason> {
     match source.rule_type {
         src::RuleType::DataBar => {
             let bar = source.data_bar.as_ref().ok_or(Reason::UnreadableSource)?;
@@ -122,7 +169,7 @@ pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<V
         },
         src::RuleType::IconSet => {
             let icons = source.icon_set.as_ref().ok_or(Reason::UnreadableSource)?;
-            let set = *SETS
+            let set = *ICON_SETS
                 .get(usize::from(icons.icon_set))
                 .ok_or(Reason::NotYetSupported)?;
             if usize::from(set.len()) != icons.thresholds.len() {
