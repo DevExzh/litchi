@@ -514,9 +514,9 @@ in languages written from right to left.
 Dumps carry the lists of paragraphs and styles: every definition and instance
 in use, with its levels, formats, indents, fonts and restarts. A replay gives
 a list a new number where the document already uses its old one. Dumps warn
-about what they leave out, such as picture bullets and links to numbering
-styles. Lists that share one definition but have levels of their own count
-separately after a replay.
+about what they leave out, such as picture bullets, custom number formats,
+number fonts for other scripts and links to numbering styles. Lists that share
+one definition but have levels of their own count separately after a replay.
 
 ## DOCX paragraph text and contents tables
 

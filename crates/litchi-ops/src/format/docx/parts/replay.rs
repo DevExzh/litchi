@@ -6,7 +6,9 @@ use litchi_docx::UnderlineStyle;
 use litchi_docx::numbering::catalog::{AbstractNum, Catalog, Lvl};
 use litchi_docx::properties as direct;
 
-use super::{Docx, From, LEVEL_PROPS, LEVEL_SOURCES, NodeValue, sourced};
+use super::{
+    Docx, From, LEVEL_PROPS, LEVEL_SOURCES, NodeValue, STYLE_PROPS, STYLE_SOURCES, sourced,
+};
 use super::{LEVEL_JUSTIFICATION, LEVEL_SUFFIX, MULTI_LEVEL_TYPE};
 use crate::ElementKind;
 use crate::error::Result;
@@ -26,6 +28,8 @@ pub(crate) struct Lists {
     /// The new number of each wanted instance; 0 for one that the document
     /// does not define, which numbers nothing.
     pub(crate) numbers: Vec<i64>,
+    /// The levels that the definition of each wanted instance has, by bit.
+    pub(crate) levels: Vec<u16>,
     /// The wanted instances that the document does not define.
     pub(crate) undefined: Vec<u32>,
     /// The definitions that the commands do not reproduce whole, each with
@@ -38,6 +42,7 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
     let mut lists = Lists::default();
     let Some(catalog) = super::numbering(docx)? else {
         lists.numbers = vec![0; nums.len()];
+        lists.levels = vec![0; nums.len()];
         lists.undefined = nums.to_vec();
         return Ok(lists);
     };
@@ -63,11 +68,13 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
     let mut losses: HashMap<u32, usize> = HashMap::new();
     // The new definitions that instances without levels of their own share.
     let mut shared: HashMap<u32, usize> = HashMap::new();
-    let mut count = 0;
+    // The levels of each new definition.
+    let mut defined = Vec::new();
     let mut instances = Vec::new();
     for (&wanted, number) in nums.iter().zip(FIRST..) {
         let Some((num, place, id)) = found(wanted) else {
             lists.numbers.push(0);
+            lists.levels.push(0);
             lists.undefined.push(wanted);
             continue;
         };
@@ -82,6 +89,7 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
             lost.push("lvlOverride");
         }
         // An instance with levels of its own gets a definition of its own.
+        let count = defined.len();
         let new = if replaced.is_some() {
             count
         } else {
@@ -89,9 +97,8 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
         };
         let definition = FIRST + new as i64;
         if new == count {
-            count += 1;
             let source = &catalog.abstract_nums()[linked(catalog, place)];
-            lists.define(catalog, source, replaced.as_ref(), definition, &mut lost);
+            defined.push(lists.define(catalog, source, replaced.as_ref(), definition, &mut lost));
         }
         if !lost.is_empty() {
             let known = losses.entry(id).or_insert(lists.losses.len());
@@ -127,6 +134,7 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
         }
         instances.push((NUMBERING.to_owned(), ElementKind::Num, props));
         lists.numbers.push(number);
+        lists.levels.push(defined[new]);
     }
     lists.items.append(&mut instances);
     Ok(lists)
@@ -152,6 +160,7 @@ fn linked(catalog: &Catalog, place: usize) -> usize {
 }
 
 impl Lists {
+    /// Returns the levels that the definition has.
     fn define(
         &mut self,
         catalog: &Catalog,
@@ -159,7 +168,7 @@ impl Lists {
         replaced: Option<&Catalog>,
         id: i64,
         lost: &mut Vec<&'static str>,
-    ) {
+    ) -> u16 {
         let own = replaced
             .into_iter()
             .flat_map(|replaced| Some((replaced, replaced.abstract_nums().first()?)));
@@ -182,6 +191,7 @@ impl Lists {
             .flatten()
             .map(|(catalog, level, start)| Level::new(catalog, level, *start, lost))
             .collect();
+        let defined = levels.iter().map(|level| 1 << level.index).sum();
         let mut props = Props::new().with(Key::wire("id"), id);
         if let Some(kind) = source.multi_level_type() {
             match MULTI_LEVEL_TYPE.get(kind) {
@@ -232,6 +242,7 @@ impl Lists {
             props.extend(level.props);
             self.items.push((parent.clone(), ElementKind::Level, props));
         }
+        defined
     }
 }
 
@@ -280,7 +291,14 @@ impl Level {
                 lost.push(key);
             }
         };
-        let format = level.format().unwrap_or("decimal").to_owned();
+        let mut format = level.format().unwrap_or("decimal").to_owned();
+        for other in catalog.other_level_content(level) {
+            lose(other);
+            if other == "format" && format == "custom" {
+                // What Word shows for a custom format without its text.
+                "decimal".clone_into(&mut format);
+            }
+        }
         let mut props = Props::new();
         // A level without a start begins at 0.
         match start.unwrap_or("0").trim().parse() {
@@ -318,11 +336,11 @@ impl Level {
             Err(_) => lose("pPr"),
         }
         match catalog.level_run_properties(level) {
-            Ok(run) => marker(run, &mut props, &mut lose),
+            Ok(run) => {
+                let complex = is_complex(&format, level.text().unwrap_or(""));
+                marker(run, complex, &mut props, &mut lose);
+            },
             Err(_) => lose("rPr"),
-        }
-        if let Some(other) = catalog.other_level_content(level) {
-            lose(other);
         }
         Self {
             index: level.ilvl(),
@@ -378,8 +396,24 @@ fn layout(
     alone
 }
 
+/// Whether the numbers of a level are written in a complex script, for which
+/// they have a font of its own.
+fn is_complex(format: &str, text: &str) -> bool {
+    ["arabic", "hebrew", "hindi", "thai"]
+        .iter()
+        .any(|script| format.starts_with(script))
+        || text
+            .chars()
+            .any(|c| matches!(c, '\u{590}'..='\u{109F}' | '\u{1780}'..='\u{17FF}'))
+}
+
 /// Write the font, size, colour, weight and slant of the number.
-fn marker(mut run: direct::Run, props: &mut Props<'static>, lose: &mut impl FnMut(&'static str)) {
+fn marker(
+    mut run: direct::Run,
+    complex: bool,
+    props: &mut Props<'static>,
+    lose: &mut impl FnMut(&'static str),
+) {
     for (spec, from) in LEVEL_PROPS.iter().zip(LEVEL_SOURCES) {
         if matches!(from, From::Own(_)) {
             continue;
@@ -400,10 +434,21 @@ fn marker(mut run: direct::Run, props: &mut Props<'static>, lose: &mut impl FnMu
         };
         props.push(Key::wire(spec.name), value);
     }
+    // A level is given one font, for the Latin scripts. Word names the same
+    // font for the complex ones in every bullet, where it shows nothing.
     if let Some(fonts) = run.fonts.take()
         && (fonts.ascii != fonts.h_ansi
-            || fonts.ascii_theme.is_some()
-            || fonts.h_ansi_theme.is_some())
+            || fonts.east_asia.is_some()
+            || fonts.complex_script.is_some() && (complex || fonts.complex_script != fonts.ascii)
+            || fonts.hint == Some(direct::FontHint::EastAsia)
+            || [
+                fonts.ascii_theme,
+                fonts.h_ansi_theme,
+                fonts.east_asia_theme,
+                fonts.complex_script_theme,
+            ]
+            .iter()
+            .any(Option::is_some))
     {
         lose("font");
     }
@@ -461,6 +506,8 @@ pub(crate) struct KeptStyle {
     pub(crate) id: String,
     pub(crate) num: Option<u32>,
     pub(crate) level: Option<u8>,
+    /// The indents that the new document's style lacks or has otherwise.
+    pub(crate) indents: Props<'static>,
     /// Whether the new document defines the same list under the same number,
     /// so that only a paragraph in that list needs the style to follow it.
     pub(crate) same: bool,
@@ -484,13 +531,15 @@ pub(crate) fn kept_styles(docx: &Docx, blank: &Docx) -> Result<Vec<KeptStyle>> {
         let Ok(own) = styles.paragraph_properties(own) else {
             continue;
         };
+        let plain = plain.paragraph_properties(entry)?;
+        let indents = indents(&own, &plain);
         let own = own.numbering.unwrap_or_default();
-        let old = plain.paragraph_properties(entry)?.numbering;
-        let old = old.unwrap_or_default();
+        let old = plain.numbering.unwrap_or_default();
         if own.id.is_none() && old.id.is_none() {
             continue;
         }
         let same = own == old
+            && indents.is_empty()
             && numbering.is_some_and(|numbering| {
                 known.is_some_and(|known| {
                     let num = own.id.unwrap_or(0);
@@ -502,10 +551,31 @@ pub(crate) fn kept_styles(docx: &Docx, blank: &Docx) -> Result<Vec<KeptStyle>> {
             id: entry.id().to_owned(),
             num: own.id,
             level: style_level(docx, entry.id()),
+            indents,
             same,
         });
     }
     Ok(kept)
+}
+
+/// The indents of `own` that differ from those of `old`. A style's own win
+/// over those of its list.
+fn indents(own: &direct::Paragraph, old: &direct::Paragraph) -> Props<'static> {
+    let mut props = Props::new();
+    for (spec, from) in STYLE_PROPS.iter().zip(STYLE_SOURCES) {
+        if !spec.name.ends_with("Indent") && !spec.name.ends_with("Chars") {
+            continue;
+        }
+        let [own, old] = [own, old]
+            .map(|paragraph| sourced(from, Some(paragraph), None).map(|value| value.to_string()));
+        if own != old {
+            props.push(
+                Key::wire(spec.name),
+                own.map_or(PropValue::Null, PropValue::from),
+            );
+        }
+    }
+    props
 }
 
 /// The level that the style `id` has in its list. A style without a level of
