@@ -1846,6 +1846,13 @@ pub(crate) fn plan(
     {
         return Ok(None);
     }
+    // A comment can republish its original header together with escaped
+    // fields. Give a large fragment its own item if the XML audit fails.
+    if leaf.kind() == LeafKind::Annotation
+        && leaf.range().len().saturating_add(staged.bytes()) > coalesce::MAX_APPEND_AUTHORED / 6
+    {
+        return Ok(None);
+    }
     // Table styles and widths can depend on the preceding edit.
     if leaf.kind() == LeafKind::Table
         && (staged.table.is_some() || find_prop(props, "style").is_some())

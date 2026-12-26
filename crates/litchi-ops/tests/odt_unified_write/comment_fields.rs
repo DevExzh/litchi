@@ -101,3 +101,23 @@ fn state_ignores_rebound_foreign_attributes() {
     assert!(raw.contains(r#"loext:resolved="true""#));
     assert!(raw.contains(r#"loext_:resolved="true""#));
 }
+
+#[test]
+fn oversized_comment_publication_names_its_own_item() {
+    let file = document(
+        "",
+        r#"<text:p><office:annotation><text:p>one</text:p></office:annotation><office:annotation><text:p>two</text:p></office:annotation></text:p>"#,
+    );
+    let large = "&".repeat(1_000_000);
+    for field in ["text", "author"] {
+        let change = [(field, large.as_str())];
+        let items = [
+            set(C, &[("author", "Ann")]),
+            set("/body/p[1]/comment[2]", &change),
+        ];
+        let error = file
+            .batch(&items, litchi_ops::BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(error.item(), Some(1), "{error}");
+    }
+}
