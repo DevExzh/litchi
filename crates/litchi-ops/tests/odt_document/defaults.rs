@@ -491,3 +491,43 @@ fn dump_warns_once_about_unrepresented_language_and_relative_sizes() {
         }
     }
 }
+
+#[test]
+fn face_suffixes_cannot_displace_existing_or_staged_families() {
+    for (lower, upper) in [
+        ("4294967295", "4294967296"),
+        ("18446744073709551615", "18446744073709551616"),
+    ] {
+        let occupied = format!("SimSun-{upper}");
+        let file = packaged_styles(
+            &format!(
+                r#"<office:font-face-decls xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><style:font-face style:name="SimSun-{lower}" svg:font-family="Verdana"/><style:font-face style:name="{occupied}" svg:font-family="Courier"/></office:font-face-decls>"#
+            ),
+            &format!(r#"style:font-name="{occupied}""#),
+        );
+        let east = "docDefaults.font.eastAsia";
+        let complex = "docDefaults.font.complexScript";
+        for mut pair in [
+            [(east, "SimSun"), (complex, &occupied[..])],
+            [(complex, "SimSun"), (east, &occupied[..])],
+        ] {
+            for _ in 0..2 {
+                pair.reverse();
+                let saved = file.set("/", Props::from_wire(pair)).unwrap();
+                assert_eq!(
+                    property(&saved, "docDefaults.font").as_deref(),
+                    Some("Courier")
+                );
+                for (k, v) in pair {
+                    assert_eq!(property(&saved, k).as_deref(), Some(v));
+                }
+                assert_eq!(
+                    styles_xml(&saved)
+                        .matches(&format!(r#"style:name="{occupied}""#))
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+}

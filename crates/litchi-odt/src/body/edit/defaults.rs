@@ -172,20 +172,11 @@ fn face(
         .map(|at| opening(xml, at))
         .transpose()?
         .unwrap_or_default();
-    let mut suffix = 0;
-    let mut reserve = |id: &str| {
-        if id == font {
-            suffix = suffix.max(1);
-        } else if let Some(n) = id
-            .strip_prefix(font)
-            .and_then(|v| v.strip_prefix('-'))
-            .and_then(|v| v.parse::<u32>().ok())
-        {
-            suffix = suffix.max(u64::from(n) + 1);
-        }
-    };
+    // Only names starting with this family can collide. Check exact spellings,
+    // including staged ones, without assuming a bound on numeric suffixes.
+    let mut used = std::collections::HashSet::new();
     if let Some(id) = reserved {
-        reserve(id);
+        used.insert(id.to_owned());
     }
     let mut found = None;
     index.visit_faces(xml, &mut |tag, catalog| {
@@ -198,17 +189,20 @@ fn face(
             found = Some(id.into_owned());
             return false;
         }
-        reserve(&id);
+        if id.starts_with(font) {
+            used.insert(id.into_owned());
+        }
         true
     });
     if let Some(id) = found {
         return Ok(id);
     }
-    let id = if suffix == 0 {
-        font.to_owned()
-    } else {
-        format!("{font}-{suffix}")
-    };
+    let mut id = font.to_owned();
+    let mut suffix = 0usize;
+    while used.contains(&id) {
+        suffix += 1;
+        id = format!("{font}-{suffix}");
+    }
     p.tag(insert, "<", Ns::Style, "font-face", "");
     for ns in [Ns::Style, Ns::Svg] {
         if !super::xml::face_binding(&format!("{}:", p.prefix(ns)), "", catalog, p, ns) {
