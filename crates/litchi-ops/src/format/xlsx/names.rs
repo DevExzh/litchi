@@ -79,11 +79,12 @@ impl Xlsx {
         let mut name = names.get(index).cloned().unwrap_or_default();
         let mut seen = [false; 6];
         for (k, v) in props.iter() {
-            let (i, entry) = TABLE.resolve(k.as_str())?;
+            let named = |e: Error| e.with_property_wire(k.as_str());
+            let (i, entry) = TABLE.resolve(k.as_str()).map_err(named)?;
             if std::mem::replace(&mut seen[i], true) {
-                return Err(invalid(entry.spec.name));
+                return Err(invalid(entry.spec.name).with_property_wire(k.as_str()));
             }
-            entry.prepare(op, v, |key, value| {
+            let prepared = entry.prepare(op, v, |key, value| {
                 let text = || match &value {
                     Some(Scalar::Text(s)) => Ok(*s),
                     _ => Err(invalid(entry.spec.name)),
@@ -133,7 +134,8 @@ impl Xlsx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(named)?;
         }
         if name.name.is_empty() || name.reference.is_empty() {
             return Err(Error::new(
