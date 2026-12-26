@@ -882,6 +882,15 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `oleKind`.
+    OleKind {
+        /// `package`
+        Package => "package",
+        /// `object`
+        Object => "object",
+    }
+}
+token_enum! {
     /// The values of `orientation`.
     Orientation {
         /// `portrait`
@@ -1940,6 +1949,10 @@ pub mod num {
     pub use super::Justification;
     pub use super::Suff;
     pub use super::Type;
+}
+
+pub mod ole {
+    pub use super::OleKind;
 }
 
 pub mod paragraph {

@@ -45,7 +45,7 @@ pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 /// `advanceTime` (int): slide in odp, ppt, pptx.
 pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
-/// `aggregate` (string): pivottable in xlsx.
+/// `aggregate` (string): pivottable in xlsb, xlsx.
 pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
 
 /// `alias` (string): sdt in docx.
@@ -465,7 +465,7 @@ pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 /// `compatMode` (bool): presentation in pptx.
 pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 
-/// `contentType` (string, read only): picture in ods, xls, xlsb, xlsx.
+/// `contentType` (string): ole, picture in docx, ods, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
 /// `contextualSpacing` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -564,7 +564,7 @@ pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 /// `defaultFont` (string, read only): presentation in pptx.
 pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 
-/// `defaultSubtotal` (bool): pivottable in xlsx.
+/// `defaultSubtotal` (bool): pivottable in xlsb, xlsx.
 pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
 /// `defaultTabStop` (string): document in doc, docx.
@@ -657,6 +657,9 @@ pub const ELEMENT: PropKey<Text> = PropKey::new("element");
 /// `elementCount` (int, read only): math in odf.
 pub const ELEMENT_COUNT: PropKey<i64> = PropKey::new("elementCount");
 
+/// `embedExt` (string): ole in docx.
+pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
+
 /// `embedFonts` (bool): document in doc, docx.
 pub const EMBED_FONTS: PropKey<bool> = PropKey::new("embedFonts");
 
@@ -726,7 +729,7 @@ pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 /// `fieldType` (string): field in doc, docx, odm, odt, oth, rtf.
 pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-/// `fileSize` (int, read only): picture in ods, xls, xlsb, xlsx.
+/// `fileSize` (int, read only): ole, picture in docx, ods, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
 /// `fill` (color | string): cell, conditionalFormatting, heading, paragraph, placeholder, range, run, shape, tc, textbox in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -813,7 +816,7 @@ pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 /// `format` (string): abstractNum, axis, field, level, num, picture, sdt in doc, docx, odm, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
-/// `formula` (string): cell, conditionalFormatting, range, tc in keynote, numbers, ods, pages, xls, xlsb, xlsx.
+/// `formula` (string): cell, conditionalFormatting, equation, range, tc in docx, keynote, numbers, ods, pages, xls, xlsb, xlsx.
 pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
 /// `formula1` (string): dataValidation in ods, xls, xlsb, xlsx.
@@ -1485,7 +1488,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsx.
+/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsb, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -1499,6 +1502,9 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
 /// `presetId` (int): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
+
+/// `preview` (string): ole in docx.
+pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
 /// `printArea` (string): sheet in ods, xls, xlsb, xlsx.
 pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
@@ -1806,7 +1812,7 @@ pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
-/// `showDrill` (bool): pivottable in xlsx.
+/// `showDrill` (bool): pivottable in xlsb, xlsx.
 pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
 /// `showDropDown` (bool): dataValidation in xlsb, xlsx.
@@ -1929,7 +1935,7 @@ pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 /// `specVanish` (bool): run in docx.
 pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
-/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `src` (string): audio, media, ole, picture, video in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
 
 /// `srcRect` (string): placeholder, shape in pptx.
@@ -5290,6 +5296,10 @@ pub mod equation {
     /// Declared by docx, ppt, pptx, xlsx.
     pub const ERROR: PropKey<Text> = PropKey::new("error");
 
+    /// `formula` (string), scoped to the `equation` element.
+    /// Declared by docx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
+
     /// `height` (length), scoped to the `equation` element.
     /// Declared by odm, odp, odt, oth, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
@@ -7354,9 +7364,21 @@ pub mod ole {
     /// Declared by odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
+    /// `contentType` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
     /// `display` (string, read only), scoped to the `ole` element.
     /// Declared by docx.
     pub const DISPLAY: PropKey<Text> = PropKey::new("display");
+
+    /// `embedExt` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
+
+    /// `fileSize` (int, read only), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
     /// `flipH` (bool, read only), scoped to the `ole` element.
     /// Declared by pptx.
@@ -7367,7 +7389,7 @@ pub mod ole {
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `height` (length), scoped to the `ole` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by docx, odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `linked` (bool, read only), scoped to the `ole` element.
@@ -7382,7 +7404,15 @@ pub mod ole {
     /// Declared by docx.
     pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
-    /// `progId` (string, read only), scoped to the `ole` element.
+    /// `oleKind` (enum), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const OLE_KIND: PropKey<tokens::ole::OleKind> = PropKey::new("oleKind");
+
+    /// `preview` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
+
+    /// `progId` (string), scoped to the `ole` element.
     /// Declared by docx, ppt.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
 
@@ -7398,8 +7428,12 @@ pub mod ole {
     /// Declared by odp.
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
+    /// `src` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const SRC: PropKey<Text> = PropKey::new("src");
+
     /// `width` (length), scoped to the `ole` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by docx, odp, ppt, pptx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `x` (length), scoped to the `ole` element.
@@ -8337,7 +8371,7 @@ pub mod pivottable {
     use super::*;
 
     /// `aggregate` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
 
     /// `axisAsDataField` (bool, read only), scoped to the `pivottable` element.
@@ -8397,7 +8431,7 @@ pub mod pivottable {
     pub const DATA_ON_ROWS: PropKey<bool> = PropKey::new("dataOnRows");
 
     /// `defaultSubtotal` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
     /// `fieldCount` (int, read only), scoped to the `pivottable` element.
@@ -8429,7 +8463,7 @@ pub mod pivottable {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `position` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const POSITION: PropKey<Text> = PropKey::new("position");
 
     /// `ref` (string, read only), scoped to the `pivottable` element.
@@ -8461,7 +8495,7 @@ pub mod pivottable {
     pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
     /// `showDrill` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
     /// `showLastColumn` (bool), scoped to the `pivottable` element.

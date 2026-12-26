@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available.
+- XLSB users can create pivot tables from worksheet ranges, tables and defined names, then refresh the saved results in Excel. Times and early dates keep their order on refresh, and renaming a source sheet updates its pivot caches. XLSB workbooks with VBA procedures that omit their description fields now open.
+- DOCX users can replay the lists of paragraphs and styles from dumps, add, resize, replace and remove embedded files, set and read script fonts, theme fonts, underline color and character styles on whole paragraphs, change the title of a contents table, and switch equations between `display` and `inline`.
 - RTF users can add, format, edit, remove and replay default, first-page and even-page headers and footers in every section, change the text of existing footnotes and endnotes, and remove them. The character formatting of text in a named paragraph style, as in most headers from Word, cannot be changed in place yet.
 - PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
 - XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
@@ -902,6 +904,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX and XLSB pivot lookups now load only the requested view. Queries limit memory used by repeated field labels and still list pivots whose labels exceed the limit or whose caches cannot be unpacked.
 - Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
+- Excel calculates common statistical formulas in ODS files, including `BETA.DIST` with a computed cumulative argument. ODS print titles follow sheet, row and column edits, and setting or clearing them replaces broken definitions.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
 - Excel opens XLSX files with a pivot table whose source column holds both dates and numbers. Files that earlier versions wrote with such a column did not open.
 - XLSX pivot tables show the same results as Excel after a refresh when the source has logical values, errors or text among its numbers.
