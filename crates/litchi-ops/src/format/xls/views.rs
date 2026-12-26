@@ -338,7 +338,7 @@ fn stats(file: &Xls) -> Result<Stats> {
             }
         }
     }
-    litchi_core::sort::by_key(&mut stats.types, |(_, count)| std::cmp::Reverse(*count));
+    litchi_core::private::sort_by_key(&mut stats.types, |(_, count)| std::cmp::Reverse(*count));
     Ok(stats)
 }
 

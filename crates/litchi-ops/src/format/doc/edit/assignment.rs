@@ -182,7 +182,7 @@ impl Assignment {
         }
         if assignment.formats.iter().any(Format::is_effect) {
             // Turn off an incompatible effect before enabling another.
-            litchi_core::sort::by_key(&mut assignment.formats, |format| {
+            litchi_core::private::sort_by_key(&mut assignment.formats, |format| {
                 !matches!(format, Format::Effect(_, false))
             });
         }

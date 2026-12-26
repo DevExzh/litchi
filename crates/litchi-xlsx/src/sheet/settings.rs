@@ -613,7 +613,7 @@ fn edit_sheet(xml: &[u8], change: &Change) -> Result<Vec<u8>> {
             edits.push((span, updated));
         }
     }
-    litchi_core::sort::by_key(&mut edits, |(s, _)| s.start);
+    litchi_core::private::sort_by_key(&mut edits, |(s, _)| s.start);
     let mut output = Vec::with_capacity(xml.len());
     let mut start = 0;
     for (span, bytes) in edits {

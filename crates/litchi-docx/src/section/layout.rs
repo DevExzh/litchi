@@ -1555,7 +1555,7 @@ fn rewrite_known_children(
             },
         }
     }
-    litchi_core::sort::by_key(&mut replacements, |(start, _, _)| *start);
+    litchi_core::private::sort_by_key(&mut replacements, |(start, _, _)| *start);
     let mut output = original.to_vec();
     for (start, end, replacement) in replacements.into_iter().rev() {
         output = replace_range(&output, start, end, &replacement)?;
@@ -1901,7 +1901,7 @@ fn patch_known_attributes_with_info(
         }
         edits.push((insertion, insertion, addition));
     }
-    litchi_core::sort::by_key(&mut edits, |(start, _, _)| *start);
+    litchi_core::private::sort_by_key(&mut edits, |(start, _, _)| *start);
     let mut output = original.to_vec();
     for (start, end, replacement) in edits.into_iter().rev() {
         output = replace_range(&output, start, end, &replacement)?;

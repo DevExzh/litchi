@@ -11,7 +11,7 @@ pub fn by_key<T, K: Ord>(values: &mut [T], mut key: impl FnMut(&T) -> K) {
 }
 
 /// Sort by a total order, keeping the input order of equal elements.
-pub fn by<T>(values: &mut [T], compare: impl FnMut(&T, &T) -> Ordering) {
+pub(crate) fn by<T>(values: &mut [T], compare: impl FnMut(&T, &T) -> Ordering) {
     let len = values.len();
     if len > 1 && size_of::<T>() != 0 {
         sort(len, &mut Slice { values, compare });

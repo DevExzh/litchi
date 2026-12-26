@@ -183,7 +183,7 @@ pub(crate) fn write_shape_opt(out: &mut Vec<u8>, shape: &Shape) {
     } else {
         properties.push((OPT_LINE_STYLE_BOOLEAN, LINE_FLAG_USE_LINE & !LINE_FLAG_LINE));
     }
-    litchi_core::sort::by_key(&mut properties, |&(opid, _)| opid);
+    litchi_core::private::sort_by_key(&mut properties, |&(opid, _)| opid);
     write_opt_record(out, &properties);
 }
 

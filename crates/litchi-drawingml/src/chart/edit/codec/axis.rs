@@ -78,7 +78,7 @@ pub(crate) fn fields(
     let axis = doc.axis(xml, id)?;
     let parent = &doc.node(axis).local;
     let sequence = super::order::sequence(parent);
-    litchi_core::sort::by_key(&mut ordered, |change| {
+    litchi_core::private::sort_by_key(&mut ordered, |change| {
         sequence
             .split_ascii_whitespace()
             .position(|s| Some(s) == field(change))

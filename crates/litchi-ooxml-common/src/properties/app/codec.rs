@@ -187,7 +187,7 @@ pub(crate) fn splice_planned(xml: &[u8], target: &Props, plan: SplicePlan) -> Re
             },
         }
     }
-    litchi_core::sort::by_key(&mut edits, |(range, _)| (range.start, range.end));
+    litchi_core::private::sort_by_key(&mut edits, |(range, _)| (range.start, range.end));
     let mut output = Vec::with_capacity(output_len);
     let mut cursor = 0;
     for (range, replacement) in edits {

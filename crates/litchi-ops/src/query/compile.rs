@@ -1084,7 +1084,7 @@ impl<'q> Compiler<'q> {
                 }
             }
         }
-        litchi_core::sort::by_key(&mut available, |key| key.to_ascii_lowercase());
+        litchi_core::private::sort_by_key(&mut available, |key| key.to_ascii_lowercase());
         let near = nearest_key(name, &available);
         let message = format!(
             "unknown key: no selected element declares it; only != can match; available: {}",

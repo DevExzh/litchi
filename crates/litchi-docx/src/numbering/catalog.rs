@@ -974,7 +974,7 @@ impl NewNum {
     pub fn with_start_override(mut self, ilvl: u8, start: i64) -> Self {
         self.overrides.retain(|(level, _)| *level != ilvl);
         self.overrides.push((ilvl, start));
-        litchi_core::sort::by_key(&mut self.overrides, |(level, _)| *level);
+        litchi_core::private::sort_by_key(&mut self.overrides, |(level, _)| *level);
         self
     }
 
@@ -1259,7 +1259,7 @@ impl NewAbstractNum {
             Some(slot) => *slot = level,
             None => {
                 self.levels.push(level);
-                litchi_core::sort::by_key(&mut self.levels, |level| level.ilvl);
+                litchi_core::private::sort_by_key(&mut self.levels, |level| level.ilvl);
             },
         }
         self
