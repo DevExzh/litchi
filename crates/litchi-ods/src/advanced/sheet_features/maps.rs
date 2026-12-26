@@ -510,7 +510,14 @@ pub(crate) fn refresh(
                 }
             }
         }
-        grid::project(xml, &spans, table, &rules, &mut styles, &mut edits)?;
+        let grid = super::layout::shift::Grid {
+            package,
+            xml,
+            spans: &spans,
+            table,
+            sheet: &sheet,
+        };
+        grid::project(&grid, &rules, &mut styles, &mut edits)?;
     }
     if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);

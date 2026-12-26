@@ -1,10 +1,12 @@
 //! Intersect physical row and cell runs with rule boundaries. Missing runs
 //! are represented by a single empty tail. Excel needs direct maps even on empty cells.
 
-use super::super::{RowRun, TABLE, column_runs, layout::compact, set_attr};
-use super::{
-    Result, Rules, Span, Splice, after_rows, attribute, cell_runs, row_runs, styles::Styles,
+use super::super::{
+    RowRun, TABLE, column_runs,
+    layout::{compact, shift::Grid},
+    set_attr,
 };
+use super::{Result, Rules, Splice, after_rows, attribute, cell_runs, row_runs, styles::Styles};
 
 const ROWS: &str = "table:number-rows-repeated";
 const COLS: &str = "table:number-columns-repeated";
@@ -36,13 +38,14 @@ fn covering(rules: &Rules, active: &[(u32, u32, usize)], col: u32) -> String {
 
 #[cold]
 pub(super) fn project(
-    xml: &str,
-    spans: &[Span],
-    table: usize,
+    grid: &Grid<'_>,
     rules: &Rules,
     styles: &mut Styles,
     edits: &mut Vec<Splice>,
 ) -> Result<()> {
+    let Grid {
+        xml, spans, table, ..
+    } = *grid;
     let rows = row_runs(xml, spans, table)?;
     let mut breaks = Vec::new();
     for &((top, _, bottom, _), _) in &rules.ranges {
@@ -139,20 +142,33 @@ pub(super) fn project(
             if current != name {
                 tag = set_attr(&tag, key, (!name.is_empty()).then_some(&name))?;
             }
-            if cell.map_or(1, |r| r.repeat) != next - col {
+            if cell.is_none() && next - col != 1 {
                 tag = repeated(&tag, COLS, next - col)?;
             }
             empty &= tag == "<table:table-cell/>"
                 || tag.starts_with("<table:table-cell table:number-columns-repeated=")
                     && tag.bytes().filter(|b| *b == b'=').count() == 1
                     && tag.ends_with("/>");
-            body.push_str(&tag);
             if let (Some(s), Some(cell)) = (s, cell) {
-                body.push_str(&xml[s.tag_end..s.end]);
+                let original = col == cell.first && run.is_some_and(|r| first == r.first);
+                if original && next - col == cell.repeat {
+                    body.push_str(&tag);
+                    body.push_str(&xml[s.tag_end..s.end]);
+                } else {
+                    body.push_str(&grid.fragment(
+                        cell,
+                        next - col,
+                        COLS,
+                        &[(s.start..s.tag_end, tag.into_bytes())],
+                        original,
+                    )?);
+                }
                 cursor = s.end;
                 if cell.first.saturating_add(cell.repeat) == next {
                     ci += 1;
                 }
+            } else {
+                body.push_str(&tag);
             }
         }
         if let (Some(s), Some(run)) = (row, run) {
@@ -170,23 +186,33 @@ pub(super) fn project(
                 idx += 1;
                 continue;
             }
-            let mut tag = if count == run.repeat {
-                ordinary
-            } else {
-                repeated(&ordinary, ROWS, count)?
-            };
+            let mut tag = ordinary;
             if tag.ends_with("/>") {
                 tag.truncate(tag.len() - 2);
                 tag.push('>');
+                if count != run.repeat {
+                    tag = repeated(&tag, ROWS, count)?;
+                }
+                replacement.push_str(&tag);
+                replacement.push_str(&body);
+                replacement.push_str("</table:table-row>");
+            } else if count != run.repeat {
+                let parts = [
+                    (s.start..s.tag_end, tag.as_bytes().to_vec()),
+                    (s.tag_end..s.close_start, body.into_bytes()),
+                ];
+                // The individual cell fragments already omitted every later anchor.
+                replacement.push_str(&grid.fragment(run, count, ROWS, &parts, true)?);
+            } else {
+                replacement.push_str(&tag);
+                replacement.push_str(&body);
+                replacement.push_str(&xml[s.close_start..s.end]);
             }
             if tag.starts_with("<table:table-row xmlns:table=") && count == run.repeat && empty {
                 padding.push(edits.len());
             } else {
                 padding.clear();
             }
-            replacement.push_str(&tag);
-            replacement.push_str(&body);
-            replacement.push_str("</table:table-row>");
             if end == run.first.saturating_add(run.repeat) {
                 edits.push((s.start..s.end, compact(std::mem::take(&mut replacement))?));
                 idx += 1;
