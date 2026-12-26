@@ -622,11 +622,40 @@ litchi add report.rtf / --type footer --prop text="Page " --prop field=page
 ```
 
 You can edit the paragraphs and runs inside, such as `/header[1]/p[1]/r[1]`,
-and add fields, links and pictures to them. Existing text that uses a
-paragraph style, as in most files from Word, cannot be changed in place:
-remove the header and add it again. At `/footnote[N]` and `/endnote[N]` you can
-set the text and formatting of an existing note, add a paragraph, or remove the
-note with its mark. Dumps recreate the headers and footers of the first section.
+and add fields, links and pictures to them. Styled text runs beside fields can
+be edited when their source boundaries are unambiguous. The field instruction
+and cached result stay intact.
+
+Add a `section` at `/` with a zero-based `--index` counting the preceding body
+paragraphs. The first section starts at zero. Add subsequent sections in
+document order. Dumps use these boundaries for page settings and the headers
+and footers of each section.
+
+## Notes, comments and lists in RTF documents
+
+Add a `footnote` or `endnote` to a body paragraph to put its reference at the
+end. Use `--index` to count the runs before the reference, or add the note
+directly to the run it should follow. Word numbers the references. At
+`/footnote[N]` or `/endnote[N]` you can set text and formatting, add a
+paragraph or remove the note with its reference.
+
+```sh
+litchi add report.rtf '/body/p[1]' --type footnote --prop text="Source" --prop italic=true
+litchi add report.rtf '/body/p[1]' --type comment --prop text="Check this" --prop author=Ada --prop initials=AB
+litchi add report.rtf '/body/p[2]' --type pagebreak --prop breakType=column
+litchi set report.rtf '/body/p[3]' --prop listStyle=ordered --prop start=5
+```
+
+Comments use `/comments/comment[N]`. Their `date` accepts an ISO timestamp
+with minute precision or the packed decimal date that RTF returns.
+A `pagebreak` defaults to a page break. Use `type` or `breakType` to select
+`page`, `column` or `line`. To start a paragraph on a fresh page, set its
+`pageBreakBefore` property.
+
+For paragraph additions and edits, `listStyle` accepts `bullet`, `ordered` or
+`none`. Use `numId` to select an existing list, `numLevel` for a level from
+zero through eight, and `start` to restart numbering. New tables can take
+`align` and an `indent` in twips.
 
 ## Section settings in binary Word documents
 
