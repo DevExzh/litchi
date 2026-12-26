@@ -9590,8 +9590,8 @@ def audit_numbers_table_cell_duration_format_facade_source_topology(
 
     # Transaction types belong below the nested namespace; a root flat alias
     # silently recreates the retired monolithic surface.
-    for visibility, _, path, binding in root_imports(_mask_rust_non_code(semantic_source)):
-        if visibility != "pub":
+    for public, _, path, binding in root_imports(_mask_rust_non_code(semantic_source)):
+        if not public:
             continue
         # The common duration value has its own range-construction Error.
         if binding == "Error" and path == (

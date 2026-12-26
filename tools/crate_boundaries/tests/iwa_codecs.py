@@ -322,6 +322,36 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(leaks(safe, views), ())
 
+    def test_schema_accepts_crate_private_projection_import(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        with schema.open("a", encoding="utf-8") as source:
+            source.write(
+                "pub(crate) use buffa_formula_generated as internal;\n"
+                "const _: usize = std::mem::size_of::<"
+                "internal::LitchiIwaFormulaProjection::FormulaArchive>();\n"
+            )
+        self.assertEqual(iwa_codecs.audit_iwa_schema_projections(self.root), [])
+
+    def test_restricted_projection_aliases_still_reveal_public_exports(self):
+        views = common.IWA_CODEC_EXPOSED_VIEWS
+        leaks = common._rust_root_generated_public_leaks
+        message = "internal::LitchiIwaFormulaProjection::FormulaArchive"
+        for visibility in ("pub(crate)", "pub(self)", "pub(super)", "pub(in crate::codec)"):
+            with self.subTest(visibility=visibility):
+                source = (
+                    f"{visibility} use self::"
+                    "{buffa_formula_generated as internal, Message as Other};\n"
+                    f"{visibility} type Local = {message};\n"
+                    f"{visibility} fn read() -> {message} {{ todo!() }}\n"
+                )
+                self.assertEqual(leaks(source, views), ())
+                self.assertEqual(
+                    leaks(source + "pub use internal::{LitchiIwaFormulaProjection as view};", views),
+                    (4,),
+                )
+                self.assertEqual(leaks(source + f"pub type Exposed = {message};", views), (4,))
+
     def test_duration_facade_rejects_grouped_transaction_exports(self):
         semantic = numbers.NUMBERS_TABLE_CELL_DURATION_FORMAT_SEMANTIC_SOURCE
         self.copy_sources(

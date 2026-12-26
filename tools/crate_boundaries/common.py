@@ -2986,10 +2986,10 @@ def _rust_root_generated_public_leaks(
     # Each leaf has its own origin. An unrelated sibling of a generated
     # import must not become a generated alias just because it comes later.
     imports: dict[str, list[tuple[str, int | None]]] = {}
-    for visibility, line, path, binding in root_imports(code):
+    for public, line, path, binding in root_imports(code):
         root = path[1] if len(path) > 1 and path[0] in {"self", "crate"} else path[0]
         origin = next((name for name in path if name in modules), root)
-        imports.setdefault(origin, []).append((binding, line if visibility else None))
+        imports.setdefault(origin, []).append((binding, line if public else None))
 
     # Rust resolves imports independently of the order of their declarations.
     leaking_lines: set[int] = set()
@@ -3004,7 +3004,7 @@ def _rust_root_generated_public_leaks(
                 pending.append(binding)
 
     public_item_pattern = re.compile(
-        r"(?m)^[ \t]*pub(?:[ \t]*\([^()\r\n]*\))?[ \t\r\n]+"
+        r"(?m)^[ \t]*pub\s+"
         r"(?P<kind>type|struct|enum|trait|union|const|static|fn)\b"
     )
 

@@ -32,12 +32,12 @@ def _bindings(tree: str) -> Iterator[tuple[tuple[str, ...], str]]:
             prefixes.pop()
 
 
-def root_imports(code: str) -> Iterator[tuple[str | None, int, tuple[str, ...], str]]:
-    """Yield visibility, declaration line, path and binding for each root import."""
+def root_imports(code: str) -> Iterator[tuple[bool, int, tuple[str, ...], str]]:
+    """Yield external visibility, declaration line, path and binding for each root import."""
     for match in _USE.finditer(code):
         start = match.start()
         if any(code.count(o, 0, start) != code.count(c, 0, start) for o, c in ("{}", "()", "[]")):
             continue
         line = code.count("\n", 0, start) + 1
         for path, binding in _bindings(match["tree"]):
-            yield match["visibility"], line, path, binding
+            yield match["visibility"] == "pub", line, path, binding
