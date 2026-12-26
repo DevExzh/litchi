@@ -66,6 +66,7 @@ pub(super) fn omitted(
     let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
         return;
     };
+    let previous = out.list_counts.1.take();
     if p.is_numbered() {
         let id = props
             .get(crate::Key::wire("numId"))
@@ -92,7 +93,14 @@ pub(super) fn omitted(
                 Some(super::PropValue::Int(n)) => Some(*n as u32),
                 _ => None,
             };
-            match p.replay_start(&mut out.list_counts, id, depth, held) {
+            out.list_counts.1 = Some(id);
+            match p.replay_start(
+                &mut out.list_counts.0,
+                id,
+                depth,
+                held,
+                previous == Some(id),
+            ) {
                 Ok(Some(n)) => props.push(start.clone(), i64::from(n)),
                 Err(_) if *warned & 16 == 0 => {
                     *warned |= 16;

@@ -273,8 +273,8 @@ impl<'a> Node<'a> {
             .is_some_and(|name| super::lookup(&self.body.tree.list_ids, &name) == Some(self.id.0))
     }
 
-    /// Supply the missing counter when replay breaks a linked list into
-    /// separate runs. A nested interruption may also need parent counters.
+    /// Restore counters when replay joins independent lists or breaks
+    /// a linked sequence. Nested interruptions may need parent counters.
     ///
     /// # Errors
     /// Returns an error when a single restart cannot represent the link.
@@ -285,22 +285,27 @@ impl<'a> Node<'a> {
         id: u32,
         depth: u8,
         start: Option<u32>,
+        adjacent: bool,
     ) -> litchi_core::Result<Option<u32>> {
         let Some(w) = self.wrapper().filter(|w| w.group != 0) else {
             return Ok(None);
         };
         let first = w.is_first(self.body);
-        if first && start.is_none() {
+        if first && start.is_none() && !adjacent {
             return Ok(None);
         }
-        let linked = !first
-            && self
-                .previous_block()
-                .and_then(Node::wrapper)
-                .is_none_or(|prev| prev.group != w.group);
+        let restart = if first {
+            adjacent && start.is_none()
+        } else {
+            !adjacent
+                || self
+                    .previous_block()
+                    .and_then(Node::wrapper)
+                    .is_none_or(|prev| prev.group != w.group)
+        };
         let unknown = || litchi_core::Error::Unsupported("cannot restore list continuation".into());
         if depth != 0 {
-            return if linked { Err(unknown()) } else { Ok(None) };
+            return if restart { Err(unknown()) } else { Ok(None) };
         }
         // Reuse the document's sorted list index. Native group numbers
         // need not be dense, and an untrusted id must not size an allocation.
@@ -320,10 +325,10 @@ impl<'a> Node<'a> {
                     .and_then(|style| style.level(1))
                     .and_then(|level| level.start_value())
                     .unwrap_or(1)
-                    .saturating_add(1)
+                    .saturating_add(u32::from(!first))
             });
         *counter = current.saturating_add(1);
-        if !linked || start.is_some() {
+        if !restart || start.is_some() {
             return Ok(None);
         }
         if current > 32767 {

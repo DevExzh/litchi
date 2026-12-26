@@ -412,7 +412,7 @@ struct Out {
     #[cfg(feature = "odt")]
     omitted_odt: u8,
     #[cfg(feature = "odt")]
-    list_counts: Vec<u32>,
+    list_counts: (Vec<u32>, Option<u32>),
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(feature = "xlsb")]
@@ -1456,7 +1456,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.items.truncate(first_item);
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
-        out.list_counts.clear();
+        out.list_counts.0.clear();
+        out.list_counts.1 = None;
         return self::body(out, body, path, doc, false);
     }
     Ok(())

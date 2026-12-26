@@ -412,3 +412,23 @@ fn an_unaffordable_definition_name_gets_an_explicit_warning() {
     );
     blank().batch(dump.items(), BatchMode::Atomic).unwrap();
 }
+
+#[test]
+fn replay_restarts_adjacent_independent_lists_using_the_same_definition() {
+    for start in ["0", "3", "32767"] {
+        let d = add("abstractNum", &[("type", "single"), ("start", start)]);
+        let p = add("paragraph", &[("numId", "1"), ("text", "Item")]);
+        let gap = add("paragraph", &[("text", "Gap")]);
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/body/p[2]".into());
+        let f = blank()
+            .batch([&d, &p, &gap, &p, &p, &remove], BatchMode::Atomic)
+            .unwrap();
+        let rebuilt = replay(f.file());
+        assert_eq!(
+            prop(&rebuilt, "/body/p[2]", "start").as_deref(),
+            Some(start)
+        );
+        assert_eq!(prop(&rebuilt, "/body/p[3]", "start"), None);
+    }
+}
