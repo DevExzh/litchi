@@ -52,7 +52,27 @@ pub(crate) fn cells(
         return Ok(());
     };
     for ((row, column), cell) in grid.cells(extent)? {
-        visit(row, column, cell.value())?;
+        if file.pending_result(cell)?
+            && let CellValue::Formula {
+                formula,
+                is_array,
+                array_range,
+                ..
+            } = cell.value()
+        {
+            visit(
+                row,
+                column,
+                &CellValue::Formula {
+                    formula: formula.clone(),
+                    cached_value: None,
+                    is_array: *is_array,
+                    array_range: array_range.clone(),
+                },
+            )?;
+        } else {
+            visit(row, column, cell.value())?;
+        }
     }
     Ok(())
 }

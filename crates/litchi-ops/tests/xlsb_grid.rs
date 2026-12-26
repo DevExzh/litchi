@@ -665,3 +665,35 @@ fn move_refusal_names_the_filter_and_its_location() {
         "{err}"
     );
 }
+
+#[test]
+fn pending_error_in_a_calculated_workbook_keeps_its_cached_value() {
+    use litchi_core::sheet::CellValue;
+    use litchi_xlsb::{
+        builder::{Builder, Worksheet},
+        formula::ParsedFormula,
+    };
+    let mut book = Builder::new();
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_cell_formula_binary(
+        0,
+        0,
+        CellValue::Error("#GETTING_DATA".to_owned()),
+        ParsedFormula {
+            rgce: vec![0x1e, 23, 0],
+            rgcb: vec![],
+        },
+        true,
+        0,
+    );
+    book.add_worksheet(sheet);
+    let file = litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        read(&file, "/Sheet1/A1", "cachedValue").as_deref(),
+        Some("#GETTING_DATA")
+    );
+    assert_eq!(
+        read(&file, "/Sheet1/A1", "evaluated").as_deref(),
+        Some("true")
+    );
+}

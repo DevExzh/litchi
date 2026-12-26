@@ -212,14 +212,7 @@ impl Cell {
                 (
                     CellValue::Formula {
                         formula: text,
-                        // A pending calculation is not a usable cached result.
-                        cached_value: if formula_flags & 2 != 0
-                            && matches!(&cached_value, CellValue::Error(e) if e=="#GETTING_DATA")
-                        {
-                            None
-                        } else {
-                            Some(Box::new(cached_value))
-                        },
+                        cached_value: Some(Box::new(cached_value)),
                         is_array: array_range.is_some(),
                         array_range,
                     },

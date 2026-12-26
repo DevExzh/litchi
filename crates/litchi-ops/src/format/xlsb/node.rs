@@ -886,10 +886,7 @@ impl<'f> Node<'f> {
                 }) {
                     (CELL_PROPS, Props::CellInfo(info))
                 } else {
-                    (
-                        CELL_PROPS,
-                        Props::Cell(cell.props(date_1904(self.file))?, info),
-                    )
+                    (CELL_PROPS, Props::Cell(cell.props(self.file)?, info))
                 }
             },
             Item::Range(range) => {
@@ -1066,7 +1063,7 @@ impl CellItem {
         }
     }
 
-    fn props(&self, date_1904: bool) -> Result<CellProps<'_>> {
+    fn props(&self, file: &Xlsb) -> Result<CellProps<'_>> {
         let state = self.state()?;
         let cached_only = match &self.source {
             CellSource::Grid(grid) => grid.cached_only(),
@@ -1082,7 +1079,8 @@ impl CellItem {
             .transpose()?
             .flatten();
         Ok(CellProps {
-            date_1904,
+            date_1904: date_1904(file),
+            pending: matches!(state,CellState::Stored(cell) if file.pending_result(cell)?),
             state,
             format,
             merge,
@@ -1287,6 +1285,7 @@ pub(crate) enum Props<'a> {
 
 pub(crate) struct CellProps<'a> {
     date_1904: bool,
+    pending: bool,
     state: CellState<'a>,
     format: Option<&'a StyleFormat>,
     merge: Option<(Rect, bool)>,
@@ -1640,12 +1639,12 @@ impl<'a> CellProps<'a> {
                 .flatten(),
             CellKey::CachedValue => formula
                 .and_then(|(_, cached, _, _)| cached)
-                .filter(|_| !self.cached_only)
+                .filter(|_| !self.cached_only && !self.pending)
                 .map(stored_value),
             CellKey::Evaluated => (!self.cached_only)
                 .then_some(
                     cell.is_formula()
-                        .then_some(Value::Bool(cell.cached_value().is_some())),
+                        .then_some(Value::Bool(!self.pending && cell.cached_value().is_some())),
                 )
                 .flatten(),
             CellKey::ArrayFormula => (!self.cached_only)
