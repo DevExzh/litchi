@@ -65,6 +65,8 @@ pub(crate) enum Element {
     /// A line break (`\u{b}`) of one paragraph.
     LineBreak {
         shape: ShapeItem,
+        paragraph: usize,
+        index: usize,
     },
     Animation {
         slide: usize,

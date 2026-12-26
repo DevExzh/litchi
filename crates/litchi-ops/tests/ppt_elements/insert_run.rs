@@ -222,3 +222,50 @@ fn boolean_underline_applies_to_added_and_existing_runs() {
         .unwrap();
     assert_eq!(prop(&next, &path, "underline").as_deref(), Some("none"));
 }
+
+#[test]
+fn insert_beside_a_break_checks_the_utf16_position_and_parent() {
+    let src = super::eager(&fixture("ole/ppt/text_shapes.ppt"));
+    let value = "\u{b}😃\u{b}\u{b}B\rC\u{b}D";
+    let src = reopen(
+        &src.set(
+            "/slide[1]/shape[3]",
+            wire_entries(&[format!("text={value}").as_str()][..]),
+        )
+        .unwrap(),
+    );
+    let node = || NewNode::wire("run").prop(Key::wire("text"), "X");
+    for (n, after, expected) in [
+        (1, false, "X\u{b}😃\u{b}\u{b}B"),
+        (1, true, "\u{b}X😃\u{b}\u{b}B"),
+        (2, false, "\u{b}😃X\u{b}\u{b}B"),
+        (2, true, "\u{b}😃\u{b}X\u{b}B"),
+        (3, true, "\u{b}😃\u{b}\u{b}XB"),
+    ] {
+        let path = format!("{BODY}/linebreak[{n}]");
+        let placement = if after {
+            Placement::after(path.as_str())
+        } else {
+            Placement::before(path.as_str())
+        }
+        .unwrap();
+        let added = src.add(BODY, node().at(placement)).unwrap();
+        let out = reopen(&added.file);
+        assert_eq!(text(&out, BODY), expected);
+        assert_eq!(text(&out, &added.path.to_string()), "X");
+        assert_eq!(text(&out, "/slide[1]/shape[3]/paragraph[2]"), "C\u{b}D");
+    }
+    let other = "/slide[1]/shape[3]/paragraph[2]/linebreak[1]";
+    let trailing = src
+        .set("/slide[1]/shape[3]", wire_entries(&["text=A\u{b}"][..]))
+        .unwrap();
+    let add = node().at(Placement::after("/slide[1]/shape[3]/paragraph[1]/linebreak[1]").unwrap());
+    let out = reopen(&trailing.add(BODY, add).unwrap().file);
+    assert_eq!(text(&out, BODY), "A\u{b}X");
+    assert_eq!(
+        src.add(BODY, node().at(Placement::after(other).unwrap()))
+            .unwrap_err()
+            .code(),
+        litchi_ops::Code::InvalidArgument
+    );
+}

@@ -56,19 +56,37 @@ pub(in crate::format::ppt::write) fn add_run(
                 )
                 .with_format(FileFormat::Ppt)
             };
-            let Some(Element::Run {
-                paragraph, piece, ..
-            }) = sibling.element_item()
-            else {
-                return Err(invalid_position());
-            };
-            if *paragraph != index || sibling.native_shape_target() != Some(target) {
+            if sibling.native_shape_target() != Some(target) {
                 return Err(invalid_position());
             }
-            if matches!(node.placement(), Some(Placement::After(_))) {
-                piece.end
-            } else {
-                piece.start
+            let after = matches!(node.placement(), Some(Placement::After(_)));
+            match sibling.element_item() {
+                Some(Element::Run {
+                    paragraph, piece, ..
+                }) if *paragraph == index => {
+                    if after {
+                        piece.end
+                    } else {
+                        piece.start
+                    }
+                },
+                Some(Element::LineBreak {
+                    paragraph,
+                    index: ordinal,
+                    ..
+                }) if *paragraph == index => {
+                    let (offset, _) = body
+                        .text()
+                        .encode_utf16()
+                        .enumerate()
+                        .take(end)
+                        .skip(range.start)
+                        .filter(|(_, unit)| *unit == 11)
+                        .nth(*ordinal)
+                        .ok_or_else(invalid_position)?;
+                    offset + usize::from(after)
+                },
+                _ => return Err(invalid_position()),
             }
         },
         _ => {
