@@ -8,6 +8,8 @@ pub(super) fn rows_and_cells(
     index: usize,
     separate: bool,
 ) -> Result<()> {
+    #[cfg(feature = "xlsx")]
+    let mut first = None;
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
@@ -18,6 +20,10 @@ pub(super) fn rows_and_cells(
                 ) {
                     let row_path = format!("/sheet[{index}]/{}", last_step(&child));
                     let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
+                    #[cfg(feature = "xlsx")]
+                    if !props.is_empty() && out.format == FileFormat::Xlsx {
+                        first.get_or_insert(out.items.len());
+                    }
                     out.set(&row_path, props);
                 }
                 for cell in children(&child) {
@@ -32,6 +38,10 @@ pub(super) fn rows_and_cells(
             ElementKind::Cell => cell_item(out, &child, index, separate)?,
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "xlsx")]
+    if let Some(start) = first {
+        super::xlsx::rows(out, start, index);
     }
     Ok(())
 }

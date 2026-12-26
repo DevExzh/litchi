@@ -166,3 +166,58 @@ fn tabs_and_names_precede_references_and_locks_follow_print_areas() {
             .any(|p| p.key() == "text" && p.to_string() == "one\ntwo")
     );
 }
+
+#[test]
+fn a_uniform_row_band_keeps_all_values_and_both_neighbours() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let file = blank
+        .set(
+            "/Sheet1/2:8",
+            props! {Key::wire("height")=> "21pt",Key::wire("hidden")=>true},
+        )
+        .unwrap()
+        .set("/Sheet1/A3", props! {Key::wire("value")=>"kept"})
+        .unwrap()
+        .add(
+            "/",
+            litchi_ops::NewNode::wire("sheet").prop(Key::wire("name"), "Other"),
+        )
+        .unwrap()
+        .file
+        .set("/Other/2:8", props! {Key::wire("height")=>"17pt"})
+        .unwrap()
+        .set("/Other/row[5]", props! {Key::wire("height")=>"24pt"})
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.path.as_deref() == Some("/sheet[1]/2:8"))
+            .count(),
+        1
+    );
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let again = replay.file();
+    for i in 1..=9 {
+        let path = format!("{SHEET}/row[{i}]");
+        let row = again.get(path.as_str()).unwrap();
+        assert_eq!(
+            row.view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "height" && p.to_string() == "21pt"),
+            (2..=8).contains(&i)
+        );
+    }
+    for (n, height) in [(4, "17pt"), (5, "24pt"), (6, "17pt")] {
+        let path = format!("/Other/row[{n}]");
+        let row = again.get(path.as_str()).unwrap();
+        assert!(
+            row.view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "height" && p.to_string() == height)
+        );
+    }
+    assert_eq!(again.dump().unwrap().items(), dump.items());
+}

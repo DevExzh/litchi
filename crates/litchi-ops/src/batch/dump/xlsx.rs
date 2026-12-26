@@ -258,6 +258,7 @@ impl Sheets {
 
     pub(super) fn finish(mut self, out: &mut Out, sheets: usize) {
         let mut names = Vec::new();
+        let mut anchors = std::collections::HashMap::new();
         let mut order = false;
         if !self.items.is_empty() || sheets > 1 {
             // Replaying a standalone command retains the before/after package
@@ -302,7 +303,25 @@ impl Sheets {
                 if out.items.len() + names.len() >= limits.max_operations()
                     || next.saturating_mul(4 * (edits + 1)) > limits.max_snapshot_bytes()
                 {
-                    self.skipped.insert((index, what));
+                    // A populated anchor already has a command. Preserve its
+                    // merge even when a separate list would exceed the budget.
+                    if let Some(list) = item
+                        .props
+                        .as_ref()
+                        .and_then(|p| p.get(Key::wire("merge")))
+                        .and_then(crate::PropValue::as_text)
+                    {
+                        for area in list.split(',') {
+                            if let Some((anchor, _)) = area.split_once(':') {
+                                anchors.insert(
+                                    format!("/sheet[{index}]/{anchor}"),
+                                    (index, area.to_owned()),
+                                );
+                            }
+                        }
+                    } else {
+                        self.skipped.insert((index, what));
+                    }
                     continue;
                 }
                 if item.kind.as_deref() == Some("namedrange") {
@@ -312,6 +331,18 @@ impl Sheets {
                 }
                 size = next;
                 edits += 1;
+            }
+        }
+        if !anchors.is_empty() {
+            for item in &mut out.items {
+                if let (Some(path), Some(props)) = (&item.path, &mut item.props)
+                    && let Some((_, area)) = anchors.remove(path.as_ref())
+                {
+                    props.push(Key::wire("merge"), area);
+                }
+            }
+            for (index, _) in anchors.into_values() {
+                self.skipped.insert((index, "merged ranges"));
             }
         }
         // A name added after a formula can rebind it. Keep the cell runs
@@ -360,4 +391,41 @@ impl Sheets {
             out.skip_sheet_format(index, &format!("XLSX {what}"));
         }
     }
+}
+
+/// If all row edits form one uniform band, replay it before the first
+/// value. Mixed rows keep the ordinary batch writer's single row pass.
+pub(super) fn rows(out: &mut Out, start: usize, sheet: usize) {
+    let row = |i: &BatchItem<'_>| {
+        i.path
+            .as_deref()?
+            .rsplit_once("/row[")?
+            .1
+            .strip_suffix(']')?
+            .parse::<u32>()
+            .ok()
+    };
+    let first = &out.items[start];
+    let Some(begin) = row(first) else { return };
+    let mut end = begin;
+    for item in &out.items[start + 1..] {
+        if let Some(n) = row(item) {
+            if item.props != first.props || n != end + 1 {
+                return;
+            }
+            end = n;
+        }
+    }
+    if end == begin || end - begin >= SemanticLimits::default().max_operations() as u32 {
+        return;
+    }
+    out.items[start].path = Some(format!("/sheet[{sheet}]/{begin}:{end}").into());
+    let mut write = start + 1;
+    for i in start + 1..out.items.len() {
+        if row(&out.items[i]).is_none() {
+            out.items.swap(write, i);
+            write += 1;
+        }
+    }
+    out.items.truncate(write);
 }
