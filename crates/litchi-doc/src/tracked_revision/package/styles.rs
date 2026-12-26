@@ -124,3 +124,116 @@ impl RevisionEditor {
         Ok(users)
     }
 }
+
+impl RevisionEditor {
+    /// Preserve direct relative toggles against the new paragraph styles.
+    /// Validate the whole assignment before changing any CHPX. Two paragraphs
+    /// can share one run only when they require the same compensation.
+    pub(crate) fn preserve_emphasis(
+        &mut self,
+        changes: &[u8],
+        sheet: &StyleSheet,
+    ) -> std::result::Result<(), u8> {
+        use crate::sprm_operations as op;
+        let changed = changes.iter().fold(0, |mask, v| mask | v);
+        if changed == 0 {
+            return Ok(());
+        }
+        let mut patches = Vec::new();
+        let mut character_styles = vec![None; changes.len()];
+        let mut first = 0;
+        for (i, run) in self.chpx.iter().enumerate() {
+            let group = crate::sprm::Grpprl::parse(&run.grpprl).map_err(|_| changed)?;
+            let mut slots = [None; 2];
+            let mut fixed = 0;
+            let mut relative = 0;
+            for r in group.iter() {
+                let pos = match r.opcode {
+                    op::SPRM_C_ISTD => {
+                        let id = r.operand_word().ok_or(changed)?;
+                        let cache = character_styles.get_mut(usize::from(id)).ok_or(changed)?;
+                        if cache.is_none() {
+                            let (_, bytes) = sheet
+                                .resolve_character_style_sprms(id)
+                                .map_err(|_| changed)?;
+                            let mut absolute = 0;
+                            let mut toggle = 0;
+                            for entry in crate::sprm::Grpprl::parse(&bytes)
+                                .map_err(|_| changed)?
+                                .iter()
+                            {
+                                let mask = match entry.opcode {
+                                    op::SPRM_C_F_BOLD => 1,
+                                    op::SPRM_C_F_ITALIC => 2,
+                                    _ => continue,
+                                };
+                                if matches!(entry.operand_byte(), Some(0 | 1)) {
+                                    absolute |= mask;
+                                } else {
+                                    toggle |= mask;
+                                }
+                            }
+                            *cache = Some((absolute, toggle & !absolute));
+                        }
+                        (fixed, relative) = cache.ok_or(changed)?;
+                        slots = [None; 2];
+                        continue;
+                    },
+                    op::SPRM_C_ISTD_PERMUTE => return Err(changed),
+                    op::SPRM_C_F_BOLD => 0,
+                    op::SPRM_C_F_ITALIC => 1,
+                    _ => continue,
+                };
+                if matches!(r.operand_byte(), Some(0 | 1)) {
+                    fixed |= 1 << pos;
+                }
+                slots[pos] = Some(r.offset + 2);
+            }
+            for (pos, slot) in slots.into_iter().enumerate() {
+                let bit = 1 << pos;
+                if changed & !fixed & bit == 0 || (slot.is_none() && relative & bit == 0) {
+                    continue;
+                }
+                while first < self.papx.len() && self.papx[first].end <= run.start {
+                    first += 1;
+                }
+                let mut flip = None;
+                let mut end = run.start;
+                for pap in &self.papx[first..] {
+                    if pap.start >= run.end {
+                        break;
+                    }
+                    if pap.start > end {
+                        return Err(bit);
+                    }
+                    let style = super::u16_at(&pap.grpprl, 0).map_err(|_| bit)?;
+                    let affected = changes.get(usize::from(style)).ok_or(bit)? & bit != 0;
+                    if flip.replace(affected).is_some_and(|v| v != affected) {
+                        return Err(bit);
+                    }
+                    end = pap.end;
+                }
+                if end < run.end {
+                    return Err(bit);
+                }
+                if flip == Some(true) {
+                    // A shared character style can be relative to several
+                    // different paragraphs. Do not change its other users.
+                    patches.push((i, slot.ok_or(bit)?));
+                }
+            }
+        }
+        if !patches.is_empty() {
+            if self.pieces.iter().any(|p| p.prm != [0, 0]) {
+                return Err(changed);
+            }
+            for (i, at) in patches {
+                self.chpx[i].grpprl[at] ^= 1;
+            }
+            self.chpx_dirty = true;
+            self.changed = true;
+            self.release_retained_render();
+        }
+        Ok(())
+    }
+}

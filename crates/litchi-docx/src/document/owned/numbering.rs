@@ -289,6 +289,62 @@ impl Edit<Package> {
         }
     }
 
+    /// Add definitions and instances of them, each with an identifier of its
+    /// own, in one change of the numbering part. Returns whether they were
+    /// added: nothing changes when an identifier is missing or in use, or an
+    /// instance names no definition.
+    ///
+    /// ```
+    /// use litchi_docx::numbering::catalog::{NewAbstractNum, NewNum};
+    ///
+    /// let package = litchi_docx::Builder::new()?.build()?;
+    /// let mut edit = package.edit()?;
+    /// let definition = NewAbstractNum::new(false).with_id(70);
+    /// assert!(edit.add_lists(&[definition.clone()], &[NewNum::new(70).with_id(80)])?);
+    /// assert!(!edit.add_lists(&[definition], &[])?);
+    /// let next = edit.commit()?.into_package();
+    /// let catalog = next.numbering_catalog()?.unwrap();
+    /// assert_eq!(catalog.num(80).unwrap().abstract_num_id(), Some(70));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error for a malformed numbering part or a level that
+    /// cannot be written.
+    pub fn add_lists(&mut self, definitions: &[NewAbstractNum], nums: &[NewNum]) -> Result<bool> {
+        let strict = self.is_strict()?;
+        let (name, catalog) = match self.numbering_part()? {
+            Some((name, catalog)) => (Some(name), catalog),
+            None => {
+                let empty = crate::numbering::empty_numbering_xml(strict);
+                let catalog = Catalog::from_xml(std::sync::Arc::new(empty));
+                (None, catalog.map_err(Error::Document)?)
+            },
+        };
+        let Some(updated) = catalog
+            .with_lists_added(definitions, nums)
+            .map_err(refusal_of)?
+        else {
+            return Ok(false);
+        };
+        match name {
+            Some(name) => {
+                self.replace_part(&name, updated)?;
+            },
+            None => {
+                self.stage_related_part(
+                    numbering_relationship(strict),
+                    ("", "numbering", ".xml"),
+                    true,
+                    NUMBERING_CONTENT_TYPE,
+                    updated,
+                )?;
+            },
+        }
+        Ok(true)
+    }
+
     /// Add `level` to abstract definition `id`, replacing the level of the
     /// same index when there is one.
     ///

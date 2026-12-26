@@ -32,10 +32,22 @@ impl Story<'_> {
         id: &str,
         read: impl FnOnce(&PackURI) -> Result<Option<String>>,
     ) -> Result<Option<String>> {
+        self.read(main, |part| match part {
+            None => Ok(target_of(main, id)),
+            Some(name) => read(name),
+        })
+    }
+
+    /// What `read` finds in the part of this story: the main one for `None`.
+    pub(crate) fn read<T>(
+        self,
+        main: &Relationships,
+        read: impl FnOnce(Option<&PackURI>) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
         let suffix = match self {
-            Self::Main => return Ok(target_of(main, id)),
+            Self::Main => return read(None),
             Self::Part(name) => {
-                return read(&PackURI::new(name.to_owned()).map_err(Error::Uri)?);
+                return read(Some(&PackURI::new(name.to_owned()).map_err(Error::Uri)?));
             },
             Self::Footnotes => "/footnotes",
             Self::Endnotes => "/endnotes",
@@ -44,7 +56,7 @@ impl Story<'_> {
             .iter()
             .find(|edge| !edge.is_external() && edge.reltype().ends_with(suffix))
         {
-            Some(edge) => read(&edge.target_partname()?),
+            Some(edge) => read(Some(&edge.target_partname()?)),
             None => Ok(None),
         }
     }
