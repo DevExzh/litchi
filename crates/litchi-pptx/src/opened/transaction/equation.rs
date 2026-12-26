@@ -16,6 +16,7 @@
 //! cannot draw when it mixes equations with other text.
 
 mod fallback;
+mod size;
 
 use std::ops::Range;
 
@@ -85,26 +86,6 @@ fn prepare(
         },
         _ => Error::from(err),
     })
-}
-
-// PowerPoint reads the size of a native equation from its runs, even
-// when the preview and endParaRPr already use the requested size. Keep
-// caller-formatted runs and equations in pre-existing shapes untouched.
-fn size_bare_math(
-    prepared: &mut Prepared,
-    source: EquationSource<'_>,
-    run: &HostRun,
-    dml: &str,
-    bound: &Bindings,
-) -> Result<()> {
-    if matches!(source, EquationSource::Omml(_))
-        && run.font_size_pt().is_some()
-        && !prepared.omml.contains(":rPr")
-    {
-        let sized = litchi_drawingml::math::apply_host_runs(&prepared.omml, run)?;
-        prepared.omml = litchi_drawingml::math::admit_omml(&sized, dml, bound)?;
-    }
-    Ok(())
 }
 
 /// What a placeholder inherits; see [`Edit::placeholder_inheritance`].
@@ -472,7 +453,9 @@ impl Edit {
             &bindings,
             max_patch_bytes,
         )?;
-        size_bare_math(&mut prepared, source, &run, dml, &bindings)?;
+        if let (EquationSource::Omml(_), Some(size)) = (source, size) {
+            size::size_runs(&mut prepared.omml, size, dml, &bindings, max_patch_bytes)?;
+        }
         let picture = render(&prepared.omml, font_size_pt.unwrap_or(DEFAULT_FONT_SIZE_PT))?;
         let (width, height) = fitted(&picture, DEFAULT_INSETS)?;
         let png = fallback_picture(&picture, (width, height), DEFAULT_INSETS, (0.5, 0.0))?;
@@ -721,17 +704,20 @@ impl Edit {
             &bindings,
             max_patch_bytes,
         )?;
-        if !block.shared
+        let drawing = block.drawing(site.element.start)?;
+        if matches!(source, EquationSource::Omml(_))
+            && !block.shared
             && xml[block.range.clone()]
                 .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+            && let Some(size) = sites::text_end(&xml[drawing.clone()])?.and_then(|end| end.size)
         {
-            size_bare_math(&mut prepared, source, &run, dml, &bindings)?;
+            size::size_runs(&mut prepared.omml, size, dml, &bindings, max_patch_bytes)?;
         }
         if prepared.omml == old.trim() {
             return Ok(None);
         }
-        let shape_id = cnvpr_id(&xml[block.drawing(site.element.start)?])?
-            .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let shape_id =
+            cnvpr_id(&xml[drawing])?.ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
         let candidate = if equation_only(&block) && block.preview() {
             let inherited = self.placeholder_inheritance(&selected.part_name, &xml, shape_id)?;
