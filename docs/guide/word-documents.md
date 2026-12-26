@@ -434,6 +434,10 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## ODT list definitions
+
+Numbering paths list common and imported body styles first, then header and footer styles, then generated body styles in creation order, while paragraph `numId` values count only body styles from zero.
+
 ## ODT and FODT page layout
 
 At `/`, read or set `pageWidth`, `pageHeight`, `orientation`, `marginTop`,

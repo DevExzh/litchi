@@ -413,6 +413,8 @@ struct Out {
     rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
+    #[cfg(feature = "odt")]
+    list_counts: (Vec<u32>, Option<u32>),
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(feature = "xlsb")]
@@ -491,6 +493,8 @@ impl Out {
             rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt: 0,
+            #[cfg(feature = "odt")]
+            list_counts: Default::default(),
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(feature = "xlsb")]
@@ -891,7 +895,7 @@ impl Out {
         }
         #[cfg(feature = "odt")]
         if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
-            odt::omitted(node, &mut props, &mut dropped, &mut self.omitted_odt);
+            odt::omitted(node, &mut props, &mut dropped, self);
         }
         for key in dropped {
             #[cfg(feature = "odt")]
@@ -1171,6 +1175,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     if format == FileFormat::Odt {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
+        odt::definitions(out, root, &blank)?;
     }
     Ok(())
 }
@@ -1485,6 +1490,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.items.truncate(first_item);
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
+        out.list_counts.0.clear();
+        out.list_counts.1 = None;
         return self::body(out, body, path, doc, false);
     }
     Ok(())
@@ -1666,6 +1673,15 @@ fn paragraph(
 ) -> Result<bool> {
     #[cfg(feature = "odt")]
     let first = out.items.len();
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt
+        && !existing
+        && doc.runs
+        && parent == "/body"
+        && odt::plain_item(out, node)
+    {
+        return Ok(false);
+    }
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
     // and set.
