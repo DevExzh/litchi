@@ -15,7 +15,7 @@ use crate::package::{Error, Result};
 use crate::records::Record;
 use std::collections::{BTreeSet, HashSet};
 
-use super::semantic::{ESCHER_CLIENT_DATA, ESCHER_SP, ESCHER_SP_CONTAINER};
+use super::semantic::{ESCHER_CLIENT_DATA, ESCHER_CLIENT_TEXTBOX, ESCHER_SP, ESCHER_SP_CONTAINER};
 
 impl Editor {
     /// Opens an animation editor over the persisted records of a package.
@@ -802,6 +802,7 @@ fn rewrite_shape_container(record: &[u8], animation: Option<&[u8]>) -> Result<Ve
     let mut out = Vec::new();
     let mut offset = 8;
     let mut client_found = false;
+    let mut textbox = None;
     while offset < record.len() {
         let child = raw_record(record, offset)?;
         if raw_type(child)? == ESCHER_CLIENT_DATA {
@@ -832,12 +833,17 @@ fn rewrite_shape_container(record: &[u8], animation: Option<&[u8]>) -> Result<Ve
             }
             out.extend(escher_record(0x0f, 0, ESCHER_CLIENT_DATA, &payload)?);
         } else {
+            if raw_type(child)? == ESCHER_CLIENT_TEXTBOX {
+                textbox = Some(out.len());
+            }
             out.extend_from_slice(child);
         }
         offset += child.len();
     }
     if !client_found && let Some(value) = animation {
-        out.extend(escher_record(0x0f, 0, ESCHER_CLIENT_DATA, value)?);
+        // `PowerPoint` refuses a shape whose text comes before its data.
+        let at = textbox.unwrap_or(out.len());
+        out.splice(at..at, escher_record(0x0f, 0, ESCHER_CLIENT_DATA, value)?);
     }
     rebuild_record(record, &out)
 }
@@ -946,4 +952,22 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
 }
 fn corrupted<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Corrupted(message.into()))
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_animation_of_a_shape_comes_before_its_text() {
+        let child = |kind, data: &[u8]| escher_record(0, 0, kind, data).unwrap();
+        let text = child(ESCHER_CLIENT_TEXTBOX, &[7]);
+        let flags = child(ESCHER_SP, &[1; 8]);
+        let shape = [flags.clone(), text.clone()].concat();
+        let shape = escher_record(0x0f, 0, ESCHER_SP_CONTAINER, &shape).unwrap();
+        let animation = child(RecordType::AnimationInfo.as_u16(), &[]);
+        let data = escher_record(0x0f, 0, ESCHER_CLIENT_DATA, &animation).unwrap();
+        let animated = rewrite_shape_container(&shape, Some(&animation)).unwrap();
+        assert_eq!(animated[8..], [flags, data, text].concat());
+    }
 }
