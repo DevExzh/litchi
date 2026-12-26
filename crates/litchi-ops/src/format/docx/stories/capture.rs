@@ -32,33 +32,27 @@ impl Stories {
         number: &mut dyn FnMut(u32) -> i64,
     ) -> Result<Option<Box<Self>>> {
         use super::super::{nav, parts};
-        let headers = !parts::stories(doc)?.is_empty();
-        let reference = memchr::memmem::Finder::new(b"Reference");
-        let drawing = memchr::memmem::Finder::new(b"drawing");
-        let pict = memchr::memmem::Finder::new(b"pict");
-        let object = memchr::memmem::Finder::new(b"OLEObject");
-        let comment = memchr::memmem::Finder::new(b"commentRange");
         let mut stories = Box::<Self>::default();
         let mut index = 1;
         for block in nav::load_body(doc)?.iter() {
             let section = block.kind() == BlockKind::SectionProperties;
             let xml = block.xml_bytes();
-            let has_reference = reference.find(xml).is_some();
-            let layout = headers
-                && if section {
-                    stories.headers || has_reference
-                } else {
-                    memchr::memmem::find(xml, b"sectPr").is_some()
-                };
-            let marks =
-                !section && (has_reference || comment.find(xml).is_some()) && stories.anchors(xml);
-            let shape = !section
-                && (drawing.find(xml).is_some()
-                    || pict.find(xml).is_some()
-                    || object.find(xml).is_some())
-                && has_object(xml);
-            if layout || marks || shape {
-                stories.drawings |= shape;
+            let mut flags = anchors(xml);
+            if section && !stories.headers && flags & HEADER == 0 {
+                flags = 0;
+            }
+            if flags != 0
+                && (section
+                    || matches!(
+                        block.kind(),
+                        BlockKind::Paragraph | BlockKind::Table | BlockKind::ContentControl
+                    ))
+            {
+                let layout = flags & (SECTION | HEADER) != 0;
+                stories.drawings |= flags & DRAWING != 0;
+                for (n, flag) in [FOOTNOTE, ENDNOTE, COMMENT].into_iter().enumerate() {
+                    stories.notes[n] |= flags & flag != 0;
+                }
                 let key = if section {
                     "section".to_owned()
                 } else {
@@ -164,28 +158,6 @@ impl Stories {
         Ok(Some(stories))
     }
 
-    fn anchors(&mut self, xml: &[u8]) -> bool {
-        let mut read = quick_xml::Reader::from_reader(xml);
-        let mut found = false;
-        while let Ok(event) = read.read_event() {
-            match event {
-                Event::Start(tag) | Event::Empty(tag) => {
-                    let i = match tag.local_name().as_ref() {
-                        b"footnoteReference" => 0,
-                        b"endnoteReference" => 1,
-                        b"commentRangeStart" | b"commentRangeEnd" | b"commentReference" => 2,
-                        _ => continue,
-                    };
-                    self.notes[i] = true;
-                    found = true;
-                },
-                Event::Eof => break,
-                _ => {},
-            }
-        }
-        found
-    }
-
     fn push(&mut self, key: String, value: String) -> Result<()> {
         self.bytes += key.len() + value.len();
         if self.bytes > LIMIT {
@@ -203,7 +175,19 @@ impl Stories {
             if body && !self.resources.remove(rel.r_id()) {
                 continue;
             }
+            let id = rel.r_id();
+            if !litchi_ooxml_common::xml_name::is_ncname(id) {
+                return Err(invalid());
+            }
+            let prefix = if body { "story" } else { "" };
             if rel.is_external() {
+                if rel.reltype().ends_with("/hyperlink") && !rel.target_ref().is_empty() {
+                    self.push(
+                        format!("link/{owner}/{prefix}{id}"),
+                        rel.target_ref().to_owned(),
+                    )?;
+                    continue;
+                }
                 return Err(invalid());
             }
             let kind = match rel.reltype().rsplit('/').next() {
@@ -265,11 +249,6 @@ impl Stories {
                 self.media.insert(path.to_owned(), key.clone());
                 key
             };
-            let id = rel.r_id();
-            if !litchi_ooxml_common::xml_name::is_ncname(id) {
-                return Err(invalid());
-            }
-            let prefix = if body { "story" } else { "" };
             self.push(format!("{kind}/{owner}/{prefix}{id}"), key)?;
         }
         Ok(())
@@ -376,20 +355,66 @@ impl Stories {
     }
 }
 
-fn has_object(xml: &[u8]) -> bool {
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(tag) | Event::Empty(tag))
-                if matches!(
-                    tag.local_name().as_ref(),
-                    b"OLEObject" | b"txbxContent" | b"wsp" | b"shape" | b"blip" | b"imagedata"
-                ) =>
-            {
-                return true;
-            },
-            Ok(Event::Eof) | Err(_) => return false,
-            _ => {},
+const SECTION: u16 = 1;
+const HEADER: u16 = 2;
+const FOOTNOTE: u16 = 4;
+const ENDNOTE: u16 = 8;
+const COMMENT: u16 = 16;
+const DRAWING: u16 = 32;
+const OBJECT: u16 = 64;
+const FIELD: u16 = 128;
+const BOOKMARK: u16 = 256;
+const CONTROL: u16 = 512;
+const LINK: u16 = 1024;
+
+/// Test the local names of start tags only. Ordinary paragraphs need
+/// neither a second XML parse nor a lookup in the relationship graph.
+fn anchors(xml: &[u8]) -> u16 {
+    let mut flags = 0;
+    for at in memchr::memchr_iter(b'<', xml) {
+        let tag = &xml[at + 1..];
+        if matches!(tag.first(), Some(b'/' | b'!' | b'?')) {
+            continue;
+        }
+        let tag = tag.strip_prefix(b"w:").unwrap_or(tag);
+        let end = tag
+            .iter()
+            .position(|c| matches!(c, b'>' | b'/') || c.is_ascii_whitespace())
+            .unwrap_or(tag.len());
+        let name = tag[..end].rsplit(|c| *c == b':').next().unwrap_or_default();
+        flags |= match name {
+            b"p" | b"r" | b"t" | b"pPr" | b"rPr" => 0,
+            b"sectPr" => SECTION,
+            b"headerReference" | b"footerReference" => HEADER,
+            b"footnoteReference" => FOOTNOTE,
+            b"endnoteReference" => ENDNOTE,
+            b"commentRangeStart" | b"commentRangeEnd" | b"commentReference" => COMMENT,
+            b"OLEObject" => OBJECT | DRAWING,
+            b"txbxContent" | b"wsp" | b"shape" | b"blip" | b"imagedata" => DRAWING,
+            b"fldChar" | b"fldSimple" | b"instrText" | b"ffData" => FIELD,
+            b"bookmarkStart" | b"bookmarkEnd" => BOOKMARK,
+            b"sdt" => CONTROL,
+            b"hyperlink" => LINK,
+            _ => 0,
+        };
+    }
+    flags
+}
+
+pub(crate) fn losses(blocks: &litchi_docx::Blocks, warn: &mut dyn FnMut(&'static str)) {
+    let flags = blocks
+        .iter()
+        .fold(0, |all, block| all | anchors(block.xml_bytes()));
+    for (flag, name) in [
+        (HEADER, "headers and footers"),
+        (COMMENT, "comments"),
+        (OBJECT, "embedded objects"),
+        (DRAWING, "drawings"),
+        (BOOKMARK, "bookmarks"),
+        (LINK, "hyperlinks"),
+    ] {
+        if flags & flag != 0 {
+            warn(name);
         }
     }
 }

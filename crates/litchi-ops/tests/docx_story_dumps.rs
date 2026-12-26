@@ -185,3 +185,36 @@ fn embedded_files_keep_their_preview_and_their_place() {
     }
     assert_eq!(count, 1);
 }
+
+#[test]
+fn links_fields_bookmarks_and_controls_stay_in_reading_order() {
+    for (path, tags) in [
+        ("ooxml/docx/Hyperlink.docx", &["hyperlink"][..]),
+        (
+            "microsoft-office/word/word-legacy-form.docx",
+            &["ffData", "fldChar", "bookmarkStart"][..],
+        ),
+        (
+            "microsoft-office/word/word-math-navigation.docx",
+            &["fldChar", "bookmarkStart", "sdt"][..],
+        ),
+        (
+            "microsoft-office/word/word-review-controls.docx",
+            &["fldSimple", "commentReference"][..],
+        ),
+    ] {
+        let source = sample(path);
+        let copy = replay(&source);
+        let sequence = |file: &File| {
+            let xml = String::from_utf8(parts(file, "word/document.xml").pop().unwrap()).unwrap();
+            xml.split("<w:")
+                .filter_map(|s| s.split([' ', '>', '/']).next())
+                .filter(|s| tags.contains(s))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let marks = sequence(&source);
+        assert!(tags.iter().all(|t| marks.iter().any(|m| m == t)), "{path}");
+        assert_eq!(sequence(&copy), marks, "{path}");
+    }
+}

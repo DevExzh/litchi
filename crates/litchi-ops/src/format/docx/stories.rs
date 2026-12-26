@@ -14,7 +14,7 @@ use super::{Docx, DocxOwner, write::Commit};
 use crate::{Code, Error, Props, Result};
 
 mod capture;
-pub(crate) use capture::Stories;
+pub(crate) use capture::{Stories, losses};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
@@ -102,7 +102,7 @@ impl Docx {
             let (kind, id) = key.split_once('/').unwrap_or((key, ""));
             parts += usize::from(!matches!(
                 kind,
-                "block" | "section" | "image" | "ole" | "package"
+                "block" | "section" | "image" | "ole" | "package" | "link"
             ));
             if parts > MAX_PARTS {
                 return Err(invalid());
@@ -141,7 +141,7 @@ impl Docx {
                     let data = STANDARD.decode(value).map_err(|_| invalid())?;
                     opc.try_add_part(Box::new(BlobPart::new(part(key)?, ct.to_owned(), data)))?;
                 },
-                "image" | "ole" | "package" => {},
+                "image" | "ole" | "package" | "link" => {},
                 _ => {
                     let &(_, expected, ct, rt) =
                         PARTS.iter().find(|p| p.0 == kind).ok_or_else(invalid)?;
@@ -169,6 +169,7 @@ impl Docx {
                 continue;
             };
             let (relationship, prefix) = match kind {
+                "link" => (rt::HYPERLINK, ""),
                 "image" => (rt::IMAGE, "media/"),
                 "ole" => (rt::OLE_OBJECT, "embeddings/"),
                 "package" => (rt::PACKAGE, "embeddings/"),
@@ -181,6 +182,15 @@ impl Docx {
                 names.get(owner).ok_or_else(invalid)?
             };
             let target = value.as_text().ok_or_else(invalid)?;
+            if relationship == rt::HYPERLINK && !target.is_empty() {
+                opc.get_part_mut(owner)?.rels_mut().try_add_relationship(
+                    relationship.to_owned(),
+                    target.to_owned(),
+                    id.to_owned(),
+                    TargetMode::External,
+                )?;
+                continue;
+            }
             if !target.starts_with(prefix) || !seen.contains(target) {
                 return Err(invalid());
             }

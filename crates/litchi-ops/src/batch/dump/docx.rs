@@ -563,10 +563,14 @@ pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: b
             Err(_) => out.docx_lists = Lists::default(),
         }
     }
-    warn(
-        out,
-        "dump skipped DOCX headers and footers that could not be replayed".into(),
-    );
+    if let Some(blocks) = doc.cached_body() {
+        crate::format::docx::stories::losses(blocks, &mut |name| {
+            warn(
+                out,
+                format!("dump skipped DOCX {name} that could not be replayed"),
+            );
+        });
+    }
     Ok(())
 }
 
