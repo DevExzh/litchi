@@ -1,4 +1,5 @@
 //! The property vocabulary and read projection of worksheet pivots.
+pub(crate) mod request;
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{
     Tokens,

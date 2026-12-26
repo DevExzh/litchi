@@ -4,7 +4,12 @@ use super::remove::{deselect, drop_cache, links, recalculate};
 use super::{Element, Existing};
 use crate::error::{Result, invalid};
 use crate::part_edit::Staged;
-use crate::pivot::create::{grid::Grid, occupied, parts, source::Source};
+use crate::pivot::create::{
+    grid::{self, Grid},
+    occupied, parts,
+    source::{self, Source},
+    view,
+};
 use crate::pivot::reader::reports::{apply, eager, table_names};
 use crate::pivot::{Create, PivotFieldRole, Report};
 use crate::raw::worksheet::edit::{Action, Payload, rewrite};
@@ -159,7 +164,7 @@ impl Package {
         new.values.clone_from(&request.values);
         (new.settings.subtotals, new.settings.default_subtotal) = (outer, all);
 
-        let mut source = Source::read(book, &target, new.source.trim(), &new.values)?;
+        let mut source = source::read(book, &target, new.source.trim(), &new.values)?;
         let old: Vec<_> = pivot.areas().collect();
         occupied::ensure_apart(&target, &source, &old)?;
         let anchor = request.position.unwrap_or(pivot.start());
@@ -169,7 +174,7 @@ impl Package {
             .flag("mergeItem", false)
             .then_some(before.table);
         occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index), merged)?;
-        let mut cells = grid.cells;
+        let mut cells = grid::actions(grid.cells)?;
         for area in old {
             for (at, cell) in target.cells(area)? {
                 if let Some(action) = cells.get_mut(&at) {
@@ -203,13 +208,7 @@ impl Package {
         )?;
         deselect(&mut stage, &owner, &pivot.uri)?;
 
-        let cache = &mut source.cache;
-        cache.refresh_on_load = stored.refresh_on_load || labels_changed;
-        [
-            cache.created_version,
-            cache.refreshed_version,
-            cache.min_refreshable_version,
-        ] = stored.versions;
+        source.set_refresh(stored.refresh_on_load || labels_changed, stored.versions);
         // A presentation edit keeps the cache, including Excel's inline
         // records, if the fresh axis member indices still denote the same items.
         let (id, uri) =
@@ -229,7 +228,7 @@ impl Package {
             parts::link(&mut stage, &pivot.uri, &uri, rt::PIVOT_CACHE_DEFINITION)?;
             drop_cache(&mut stage, &stored.cache)?;
         }
-        let body = grid.view.xml(&pivot.name, id, new)?;
+        let body = view::xml(&grid.view, &pivot.name, id, new)?;
         let xml = joined(
             stage.blob(&pivot.uri)?,
             &pivot.definition,
@@ -314,7 +313,7 @@ fn compatible(
 ) -> bool {
     use crate::pivot::create::source::identity;
     let names = &report.table.field_names;
-    let columns = &source.cache.cache_fields;
+    let columns = &source.definition().cache_fields;
     if columns.len() != names.len() {
         return false;
     }

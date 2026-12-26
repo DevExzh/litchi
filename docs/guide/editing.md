@@ -72,7 +72,10 @@ Not every element supports every verb in every format. An unsupported
 request fails with `unsupported_capability` or `unsupported_property` before
 anything is written; a write never applies part of a change.
 
-## Creating an XLSX pivot table
+## Creating a pivot table in XLSX or XLSB
+
+Both formats support creating and reading pivot tables. Changing or removing
+an existing pivot table is available only in XLSX.
 
 Add the report to the destination sheet. The source needs a header row
 with nonempty headings and at least one data row. A repeated heading is
@@ -108,6 +111,9 @@ is a single name or a list in the order of `values`. The last name of the list
 also covers the fields after it. Without `aggregate` they are summed.
 LibreOffice may mix up the measures when it refreshes a report with more than
 two measures of the same field.
+
+Sorting, filters, `showDataAs`, `repeatLabels`, `mergeLabels` and `blankRows`
+require an XLSX workbook.
 
 Use `sort=asc` or `sort=desc` on axis labels. The `locale` and `locale-desc`
 orders enable Excel's custom lists. The saved grid recognizes English month

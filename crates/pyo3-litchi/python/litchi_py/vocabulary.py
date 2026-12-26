@@ -1014,6 +1014,7 @@ PropertyKey: TypeAlias = Literal[
     "element",
     "elementCount",
     "em",
+    "embedExt",
     "embedFonts",
     "embedSystemFonts",
     "embedded",
@@ -1528,6 +1529,7 @@ PropertyKey: TypeAlias = Literal[
     "objectId",
     "objectType",
     "objects",
+    "oleKind",
     "omml",
     "opacity",
     "operator",
@@ -1629,6 +1631,7 @@ PropertyKey: TypeAlias = Literal[
     "preserved",
     "preset",
     "presetId",
+    "preview",
     "print.colorMode",
     "print.frameSlides",
     "print.hiddenSlides",
@@ -3227,6 +3230,7 @@ EquationProps = TypedDict(
     "EquationProps",
     {
         "anchor": str,
+        "formula": str,
         "height": Union[int, float, str, Length],
         "latex": str,
         "mode": Literal["display", "inline"],
@@ -3757,7 +3761,20 @@ NumProps = TypedDict(
 NumberingProps = TypedDict("NumberingProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Numbering``."""
 
-OleProps = TypedDict("OleProps", {}, total=False)
+OleProps = TypedDict(
+    "OleProps",
+    {
+        "contentType": str,
+        "embedExt": str,
+        "height": Union[int, float, str, Length],
+        "oleKind": Literal["object", "package"],
+        "preview": str,
+        "progId": str,
+        "src": str,
+        "width": Union[int, float, str, Length],
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Ole``."""
 
 PageProps = TypedDict(

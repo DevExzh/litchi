@@ -21,12 +21,16 @@ pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
 pub(crate) static PIVOT: &[PropSpec] = &{
-    // Keep the same property indexes and types as XLSX, without advertising edits.
-    let mut props = [pivot::PROPS[0]; 32];
+    // XLSB creation uses the XLSX property table. Existing reports remain read-only.
+    // The properties from 36 on order, select, display and merge in XLSX only.
+    let mut props = [pivot::PROPS[0]; 36];
     let mut i = 0;
     while i < props.len() {
         let p = &pivot::PROPS[i];
-        props[i] = PropSpec::new(p.name, p.ty);
+        props[i] = *p;
+        props[i].access.set = false;
+        // Blank rows and repeated labels are only read.
+        props[i].access.add &= !matches!(i, 12 | 27);
         i += 1;
     }
     props

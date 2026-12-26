@@ -3,7 +3,7 @@ mod output;
 use crate::Result as SheetResult;
 use crate::error::{fmt_error, invalid};
 use litchi_core::xml::escape_xml;
-use output::PivotXml;
+use output::{PivotXml, xml_index};
 use std::fmt::Write as FmtWrite;
 
 use super::cache::{Definition, Field as CacheField, Item, Records};
@@ -78,7 +78,7 @@ fn emit_table(
     if !row_fields.is_empty() {
         write!(xml, r#"<rowFields count="{}">"#, row_fields.len()).map_err(fmt_error)?;
         for field in row_fields {
-            write!(xml, r#"<field x="{}"/>"#, field.xml_index()?).map_err(fmt_error)?;
+            write!(xml, r#"<field x="{}"/>"#, xml_index(field)?).map_err(fmt_error)?;
         }
         xml.push_str("</rowFields>");
     }
@@ -90,7 +90,7 @@ fn emit_table(
     if !col_fields.is_empty() {
         write!(xml, r#"<colFields count="{}">"#, col_fields.len()).map_err(fmt_error)?;
         for field in col_fields {
-            write!(xml, r#"<field x="{}"/>"#, field.xml_index()?).map_err(fmt_error)?;
+            write!(xml, r#"<field x="{}"/>"#, xml_index(field)?).map_err(fmt_error)?;
         }
         xml.push_str("</colFields>");
     }

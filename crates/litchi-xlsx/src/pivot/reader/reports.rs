@@ -1,7 +1,7 @@
 //! Worksheet PivotTable reports. Resolve the view and cache definition only
 //! when enumerating pivots. Saved cache records and worksheet cells stay lazy.
 
-use super::super::{create::selection::LABELS, styles::Style};
+use super::super::styles::Style;
 use super::codec::optional_xstring;
 use super::model::PivotTableParser;
 use crate::error::{Result, invalid, malformed};
@@ -13,7 +13,7 @@ use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, PackURI, Relationships, SourceBackedPackage, SourceLimits};
 use litchi_sheet::pivot::read::LabelBudget;
-use litchi_sheet::pivot::{Caption, Display, Order};
+use litchi_sheet::pivot::{Caption, Display, LABELS, Order};
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
 
 mod edit;

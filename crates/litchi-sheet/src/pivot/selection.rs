@@ -3,12 +3,7 @@
 use super::calculate::{Datum, Summary};
 use super::grid::{datum, member};
 use super::view::View;
-use super::{Source, bad, unsupported};
-use crate::Result;
-use crate::pivot::cache::Item;
-use crate::sheet::key;
-
-pub use litchi_sheet::pivot::{Order, Selection};
+use super::{Order, Result, Selection, Source, bad, cache::Item, unsupported};
 
 // Excel's built-in English custom lists. Other labels retain their lexical order.
 pub(super) fn calendar(label: &str) -> i64 {
@@ -29,8 +24,8 @@ pub(super) fn calendar(label: &str) -> i64 {
     12
 }
 
-// Property spelling, PivotFilter type and customFilter operator.
-pub(in crate::pivot) static LABELS: &[(&str, &str, &str)] = &[
+/// Property spelling, SpreadsheetML filter type and custom filter operator.
+pub static LABELS: &[(&str, &str, &str)] = &[
     ("equals", "captionEqual", "equal"),
     ("notEquals", "captionNotEqual", "notEqual"),
     ("beginsWith", "captionBeginsWith", "equal"),
@@ -49,15 +44,19 @@ pub(in crate::pivot) static LABELS: &[(&str, &str, &str)] = &[
     ("notBetween", "captionNotBetween", "lessThan"),
 ];
 
-struct Label<'a> {
-    field: u32,
-    op: usize,
-    first: &'a str,
-    second: &'a str,
+/// A comparison of the captions of one row field.
+pub struct LabelFilter {
+    /// The source column.
+    pub field: u32,
+    /// The comparison, an index into [`LABELS`].
+    pub op: usize,
+    pub first: String,
+    /// The upper bound of a range, otherwise empty.
+    pub second: String,
 }
 
-impl<'a> Label<'a> {
-    fn parse(source: &Source, view: &View, text: &'a str) -> Result<Self> {
+impl LabelFilter {
+    fn parse(source: &Source, view: &View, text: &str) -> Result<Self> {
         let invalid = || bad("labelFilter", "expected field:comparison:value");
         if source.cache.cache_fields.iter().any(|f| {
             f.name.contains(':')
@@ -99,8 +98,8 @@ impl<'a> Label<'a> {
         view: &View,
         name: &str,
         op: usize,
-        first: &'a str,
-        second: &'a str,
+        first: &str,
+        second: &str,
     ) -> Result<Self> {
         let invalid = || {
             bad(
@@ -136,8 +135,8 @@ impl<'a> Label<'a> {
         Ok(Self {
             field,
             op,
-            first,
-            second,
+            first: first.to_owned(),
+            second: second.to_owned(),
         })
     }
 
@@ -192,7 +191,7 @@ fn select(selection: &Selection, source: &Source, view: &mut View) -> Result<Vec
         return Err(unsupported("sort", "sorting needs a row or column field"));
     }
     let label = if let Some(c) = &selection.saved {
-        Some(Label::bind(
+        Some(LabelFilter::bind(
             source, view, &c.column, c.op, &c.first, &c.second,
         )?)
     } else {
@@ -200,18 +199,19 @@ fn select(selection: &Selection, source: &Source, view: &mut View) -> Result<Vec
             .label_filter
             .as_deref()
             .filter(|s| !s.is_empty())
-            .map(|text| Label::parse(source, view, text))
+            .map(|text| LabelFilter::parse(source, view, text))
             .transpose()?
     };
     let top = selection.top_n;
     let mut visible = Vec::new();
     if let Some(label) = &label {
         let column = &source.cache.cache_fields[label.field as usize];
-        let (a, b) = (key(label.first), key(label.second));
+        let key = source.key;
+        let (a, b) = (key(&label.first), key(&label.second));
         // Excel compares a suffix to the displayed label even when
         // the field contains both numbers and strings.
         if label.op != 3
-            && [label.first, label.second]
+            && [&label.first, &label.second]
                 .iter()
                 .any(|v| v.trim().parse::<f64>().is_ok())
             && column
@@ -330,62 +330,7 @@ fn select(selection: &Selection, source: &Source, view: &mut View) -> Result<Vec
             }
         }
     }
-    view.filters = filters_xml(label.as_ref(), top.map(|n| (view.rows[0].x, n)))?;
+    view.top = top.map(|n| (view.rows[0].x, n));
+    view.label = label;
     Ok(visible)
-}
-#[cold]
-fn filters_xml(label: Option<&Label<'_>>, top: Option<(u32, u32)>) -> Result<String> {
-    use crate::{error::fmt_error, pivot::writer::xstring};
-    use std::fmt::Write as _;
-    let n = usize::from(label.is_some()) + usize::from(top.is_some());
-    let mut xml = String::new();
-    if n == 0 {
-        return Ok(xml);
-    }
-    write!(xml, r#"<filters count="{n}">"#).map_err(fmt_error)?;
-    if let Some(label) = label {
-        let &(_, kind, operator) = LABELS
-            .get(label.op)
-            .ok_or_else(|| bad("labelFilter", "unknown comparison"))?;
-        let a = xstring(label.first)?;
-        let b = xstring(label.second)?;
-        write!(
-            xml,
-            r#"<filter fld="{}" type="{kind}" id="1" stringValue1="{a}""#,
-            label.field
-        )
-        .map_err(fmt_error)?;
-        if !b.is_empty() {
-            write!(xml, r#" stringValue2="{b}""#).map_err(fmt_error)?;
-        }
-        xml.push_str(r#"><autoFilter ref="A1"><filterColumn colId="0"><customFilters"#);
-        if label.op == 10 {
-            xml.push_str(r#" and="1""#);
-        }
-        let first = if matches!(label.op, 3..=5) { "*" } else { "" };
-        let last = if matches!(label.op, 2 | 4 | 5) {
-            "*"
-        } else {
-            ""
-        };
-        write!(
-            xml,
-            r#"><customFilter operator="{operator}" val="{first}{a}{last}"/>"#
-        )
-        .map_err(fmt_error)?;
-        if !b.is_empty() {
-            let operator = if label.op == 10 {
-                "lessThanOrEqual"
-            } else {
-                "greaterThan"
-            };
-            write!(xml, r#"<customFilter operator="{operator}" val="{b}"/>"#).map_err(fmt_error)?;
-        }
-        xml.push_str("</customFilters></filterColumn></autoFilter></filter>");
-    }
-    if let Some((field, limit)) = top {
-        write!(xml,r#"<filter fld="{field}" type="count" id="{n}" iMeasureFld="0"><autoFilter ref="A1"><filterColumn colId="0"><top10 val="{limit}"/></filterColumn></autoFilter></filter>"#).map_err(fmt_error)?;
-    }
-    xml.push_str("</filters>");
-    Ok(xml)
 }

@@ -1,8 +1,7 @@
 //! Display computations are applied to complete aggregates, never to source values.
 
+use super::Display;
 use super::calculate::{Datum, Summary};
-
-pub use litchi_sheet::pivot::Display;
 
 pub(super) struct Values<'a, 'b> {
     pub cells: &'b [Summary<'a>],

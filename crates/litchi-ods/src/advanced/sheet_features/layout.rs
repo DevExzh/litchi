@@ -4,6 +4,7 @@ pub(crate) mod bands;
 mod markup;
 pub(in crate::advanced) use markup::compact;
 pub(crate) mod shift;
+pub(crate) mod titles;
 pub use bands::Bands;
 
 use super::{

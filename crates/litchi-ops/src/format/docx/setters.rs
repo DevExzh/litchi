@@ -937,14 +937,24 @@ impl Setter {
                 | Self::RunStrike
                 | Self::RunHighlight
                 | Self::RunColor
+                | Self::RunFontLatin
+                | Self::RunFontEastAsia
+                | Self::RunFontComplexScript
+                | Self::RunFontAsciiTheme
+                | Self::RunFontHAnsiTheme
+                | Self::RunFontEastAsiaTheme
+                | Self::RunFontComplexScriptTheme
+                | Self::RunSizeComplexScript
+                | Self::RunBoldComplexScript
+                | Self::RunItalicComplexScript
+                | Self::RunUnderlineColor
+                | Self::RunStyle
         )
     }
 
     pub(super) fn cell_text(self) -> bool {
-        matches!(
-            self,
-            Self::RunFontLatin | Self::ParagraphDirection | Self::ParagraphAlign
-        ) || matches!(self, Self::Character(Character::Effect(_)))
+        matches!(self, Self::ParagraphDirection | Self::ParagraphAlign)
+            || matches!(self, Self::Character(Character::Effect(_)))
             || (self.paragraph_run() && !matches!(self, Self::Character(_)))
     }
 
