@@ -471,6 +471,8 @@ fn qualified_link_resolves_local_before_global() {
             .file;
     }
     let book = link(&book, "/Other", "A1", "#Data!Budget");
+    book.remove("/namedrange[1]").unwrap();
+    let book = link(&book, "/Other", "A2", "#Other!Budget");
     let global = book
         .set(
             "/namedrange[1]",
@@ -481,6 +483,10 @@ fn qualified_link_resolves_local_before_global() {
         property(&global, "/Other/A1", "link").as_deref(),
         Some("#Data!Budget")
     );
+    assert_eq!(
+        property(&global, "/Other/A2", "link").as_deref(),
+        Some("#Other!GeneralBudget")
+    );
     let local = book
         .set("/namedrange[2]", props! {Key::wire("name")=>"LocalBudget"})
         .unwrap();
@@ -489,7 +495,7 @@ fn qualified_link_resolves_local_before_global() {
         Some("#Data!LocalBudget")
     );
     assert!(book.remove("/namedrange[2]").is_err());
-    book.remove("/namedrange[1]").unwrap();
+    assert!(book.remove("/namedrange[1]").is_err());
 }
 
 #[test]
