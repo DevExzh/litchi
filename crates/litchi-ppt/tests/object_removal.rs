@@ -124,7 +124,7 @@ fn a_shared_hyperlink_survives_until_the_last_click_is_removed() {
 }
 
 #[test]
-fn removing_a_slide_releases_its_outline_links_only() {
+fn removing_a_slide_releases_its_outline_and_notes_links() {
     let source = Package::from_bytes(include_bytes!(
         "../../../test-data/poi/test-data/slideshow/WithLinks.ppt"
     ))
@@ -140,7 +140,22 @@ fn removing_a_slide_releases_its_outline_links_only() {
         .unwrap();
     assert_eq!(
         links.hyperlinks.iter().map(|l| l.id).collect::<Vec<_>>(),
-        [3, 4]
+        [3]
+    );
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert!(undo.package().to_bytes().unwrap() == source.to_bytes().unwrap());
+    let mut edit = source.edit().unwrap();
+    edit.remove_notes_page(FIRST).unwrap();
+    let detached = edit.commit().unwrap();
+    let links = detached
+        .package()
+        .presentation()
+        .unwrap()
+        .hyperlinks()
+        .unwrap();
+    assert_eq!(
+        links.hyperlinks.iter().map(|l| l.id).collect::<Vec<_>>(),
+        [1, 2, 3]
     );
 }
 

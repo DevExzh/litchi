@@ -140,6 +140,24 @@ impl Transaction {
             .map(|s| s.persist_id())
             .collect();
         kept.extend(doc.masters().iter().map(|m| m.persist_id()));
+        // Notes masters use the same container as speaker notes. The
+        // document atom owns the master, the live notes list owns pages.
+        if let Some(info) = doc.record().extract_document_info() {
+            kept.insert(info.notes_master_persist_id_ref);
+        }
+        for list in wire::children(doc.bytes())? {
+            let list = list?;
+            if wire::record_type(list)? == T::SlideListWithText.as_u16()
+                && wire::record_instance(list)? == 2
+            {
+                for entry in wire::children(list)? {
+                    let entry = entry?;
+                    if wire::record_type(entry)? == T::SlidePersistAtom.as_u16() {
+                        kept.insert(read_payload_u32(entry, 8)?);
+                    }
+                }
+            }
+        }
         // A copied slide may still be staged. Its shape and outline references
         // have equal standing with those of slides already on disk.
         for change in &self.structural {
@@ -158,7 +176,7 @@ impl Transaction {
                 continue;
             };
             match T::from(wire::record_type(page)?) {
-                T::Slide if !kept.contains(&id) => {
+                T::Slide | T::Notes if !kept.contains(&id) => {
                     gone.scan(page, depth)?;
                 },
                 T::Slide | T::Notes | T::Handout | T::MainMaster => {
@@ -175,7 +193,7 @@ impl Transaction {
             }
             let mut active = true;
             for r in &list.children {
-                if r.record_type == T::SlidePersistAtom && list.instance == 0 {
+                if r.record_type == T::SlidePersistAtom && matches!(list.instance, 0 | 2) {
                     active = kept.contains(&read_payload_u32(&r.data, 0)?);
                 }
                 if active {
