@@ -751,10 +751,14 @@ fn make_plan(
             let meta = source.get()?.paragraph(position)?;
             let properties = paragraph_properties(props)?;
             if !properties.appearance.is_empty()
-                || (properties.pagination.is_some()
-                    && properties.text.is_none()
-                    && source.get()?.dependent)
+                || properties.pagination.is_some() && source.get()?.dependent
             {
+                if properties.text.is_some() {
+                    return Err(super::appearance::unsupported(
+                        super::appearance::key(&properties),
+                        "RTF paragraph styling requires a separate text edit",
+                    ));
+                }
                 return appearance::plan(file, target, meta, &properties, tables);
             }
             let current_text = source_text(file, &meta.text);
