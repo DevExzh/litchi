@@ -877,6 +877,7 @@ fn validate_entry_value(entry_type: EntryType, value: &str) -> Result<()> {
 /// # Errors
 ///
 /// Returns an error when the value cannot be serialized.
+#[cold]
 pub fn write_conditional_formats(out: &mut String, formats: &[Format]) -> Result<()> {
     validate_conditional_formats(formats)?;
     if formats.is_empty() {
@@ -884,9 +885,13 @@ pub fn write_conditional_formats(out: &mut String, formats: &[Format]) -> Result
     }
     out.push_str("<calcext:conditional-formats>");
     for format in formats {
-        out.push_str("<calcext:conditional-format calcext:target-range-address=\"");
-        out.push_str(&escape_xml(&format.target_range_addresses.join(" ")));
-        out.push_str("\">");
+        out.push_str("<calcext:conditional-format");
+        write_attribute(
+            out,
+            "calcext:target-range-address",
+            &format.target_range_addresses.join(" "),
+        );
+        out.push('>');
         for rule in &format.rules {
             write_rule(out, rule);
         }
@@ -907,15 +912,11 @@ fn write_rule(out: &mut String, rule: &Rule) {
 }
 
 fn write_condition(out: &mut String, condition: &Condition) {
-    out.push_str("<calcext:condition calcext:apply-style-name=\"");
-    out.push_str(&escape_xml(&condition.apply_style_name));
-    out.push_str("\" calcext:value=\"");
-    out.push_str(&escape_xml(&condition.condition));
-    out.push('"');
+    out.push_str("<calcext:condition");
+    write_attribute(out, "calcext:apply-style-name", &condition.apply_style_name);
+    write_attribute(out, "calcext:value", &condition.condition);
     if let Some(address) = &condition.base_cell_address {
-        out.push_str(" calcext:base-cell-address=\"");
-        out.push_str(&escape_xml(address));
-        out.push('"');
+        write_attribute(out, "calcext:base-cell-address", address);
     }
     out.push_str("/>");
 }
@@ -923,15 +924,22 @@ fn write_condition(out: &mut String, condition: &Condition) {
 fn write_color_scale(out: &mut String, color_scale: &ColorScale) {
     out.push_str("<calcext:color-scale>");
     for entry in &color_scale.entries {
-        out.push_str("<calcext:color-scale-entry calcext:value=\"");
-        out.push_str(&escape_xml(&entry.value));
-        out.push_str("\" calcext:type=\"");
-        out.push_str(entry.entry_type.as_str());
-        out.push_str("\" calcext:color=\"");
-        out.push_str(&entry.color);
-        out.push_str("\"/>");
+        out.push_str("<calcext:color-scale-entry");
+        write_attribute(out, "calcext:value", &entry.value);
+        write_attribute(out, "calcext:type", entry.entry_type.as_str());
+        write_attribute(out, "calcext:color", &entry.color);
+        out.push_str("/>");
     }
     out.push_str("</calcext:color-scale>");
+}
+
+#[inline(never)]
+fn write_threshold(out: &mut String, value: &str, kind: EntryType, greater_equal: Option<bool>) {
+    out.push_str("<calcext:formatting-entry");
+    write_attribute(out, "calcext:value", value);
+    write_optional_bool_attribute(out, "calcext:greater-equal", greater_equal);
+    write_attribute(out, "calcext:type", kind.as_str());
+    out.push_str("/>");
 }
 
 fn write_data_bar(out: &mut String, data_bar: &DataBar) {
@@ -958,53 +966,45 @@ fn write_data_bar(out: &mut String, data_bar: &DataBar) {
     }
     out.push('>');
     for entry in &data_bar.entries {
-        out.push_str("<calcext:formatting-entry calcext:value=\"");
-        out.push_str(&escape_xml(&entry.value));
-        out.push_str("\" calcext:type=\"");
-        out.push_str(entry.entry_type.as_str());
-        out.push_str("\"/>");
+        write_threshold(out, &entry.value, entry.entry_type, None);
     }
     out.push_str("</calcext:data-bar>");
 }
 
 fn write_icon_set(out: &mut String, icon_set: &IconSet) {
-    out.push_str("<calcext:icon-set calcext:icon-set-type=\"");
-    out.push_str(icon_set.icon_set_type.as_str());
-    out.push('"');
+    out.push_str("<calcext:icon-set");
+    write_attribute(
+        out,
+        "calcext:icon-set-type",
+        icon_set.icon_set_type.as_str(),
+    );
     write_optional_bool_attribute(out, "calcext:custom", icon_set.custom);
     write_optional_bool_attribute(out, "calcext:show-value", icon_set.show_value);
     out.push('>');
-    for custom_icon in &icon_set.custom_icons {
-        out.push_str("<calcext:custom-iconset calcext:custom-iconset-name=\"");
-        out.push_str(custom_icon.icon_set_type.as_str());
-        out.push_str("\" calcext:custom-iconset-index=\"");
-        out.push_str(&custom_icon.index.to_string());
-        out.push_str("\"/>");
+    for icon in &icon_set.custom_icons {
+        out.push_str("<calcext:custom-iconset");
+        write_attribute(
+            out,
+            "calcext:custom-iconset-name",
+            icon.icon_set_type.as_str(),
+        );
+        write_attribute(out, "calcext:custom-iconset-index", &icon.index.to_string());
+        out.push_str("/>");
     }
     for entry in &icon_set.entries {
-        out.push_str("<calcext:formatting-entry calcext:value=\"");
-        out.push_str(&escape_xml(&entry.value));
-        out.push('"');
-        if let Some(greater_equal) = entry.greater_equal {
-            out.push_str(" calcext:greater-equal=\"");
-            out.push_str(bool_str(greater_equal));
-            out.push('"');
-        }
-        out.push_str(" calcext:type=\"");
-        out.push_str(entry.entry_type.as_str());
-        out.push_str("\"/>");
+        write_threshold(out, &entry.value, entry.entry_type, entry.greater_equal);
     }
     out.push_str("</calcext:icon-set>");
 }
 
 fn write_date_is(out: &mut String, date_is: &DateIs) {
-    out.push_str("<calcext:date-is calcext:style=\"");
-    out.push_str(&escape_xml(&date_is.style));
-    out.push_str("\" calcext:date=\"");
-    out.push_str(date_is.date.as_str());
-    out.push_str("\"/>");
+    out.push_str("<calcext:date-is");
+    write_attribute(out, "calcext:style", &date_is.style);
+    write_attribute(out, "calcext:date", date_is.date.as_str());
+    out.push_str("/>");
 }
 
+#[inline(never)]
 fn write_attribute(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
@@ -1013,13 +1013,10 @@ fn write_attribute(out: &mut String, name: &str, value: &str) {
     out.push('"');
 }
 
+#[inline(never)]
 fn write_optional_bool_attribute(out: &mut String, name: &str, value: Option<bool>) {
     if let Some(value) = value {
-        out.push(' ');
-        out.push_str(name);
-        out.push_str("=\"");
-        out.push_str(bool_str(value));
-        out.push('"');
+        write_attribute(out, name, bool_str(value));
     }
 }
 

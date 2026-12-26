@@ -825,6 +825,7 @@ fn bool_attr(xml: &str, span: &Span, name: &[u8]) -> Result<Option<bool>> {
 }
 
 /// Parse one `calcext:conditional-format`.
+#[cold]
 fn parse_format(xml: &str, spans: &[Span], index: usize) -> Result<Format> {
     let span = &spans[index];
     let ranges = attribute(xml, span, b"calcext:target-range-address")?.unwrap_or_default();
@@ -1136,6 +1137,7 @@ fn format_markup(format: &Format) -> Result<String> {
 
 /// The named cell style a conditional format applies, created in
 /// `styles.xml` when it differs from every existing one this editor wrote.
+#[cold]
 fn put_format_style(
     source: &[u8],
     format: &Format,
@@ -1285,6 +1287,7 @@ fn put_format_style(
 /// # Errors
 ///
 /// Returns an error when the package or its `styles.xml` is malformed.
+#[cold]
 pub fn format_styles(package: &[u8]) -> Result<BTreeMap<String, FormatStyle>> {
     let mut out = BTreeMap::new();
     let Some(styles) = part_xml(package, "styles.xml")? else {
@@ -1358,6 +1361,7 @@ fn format_spans(
 }
 
 /// Add a conditional format; returns the package and its position.
+#[cold]
 pub(crate) fn add_format(
     source: &[u8],
     sheet: &str,
@@ -1439,6 +1443,7 @@ fn styled(format: &Format, style: &str) -> Format {
 }
 
 /// Replace the conditional format at `index`.
+#[cold]
 pub(crate) fn set_format(
     source: &[u8],
     sheet: &str,
@@ -1486,6 +1491,7 @@ pub(crate) fn set_format(
 
 /// Remove the conditional format at `index` (its container with the last
 /// one).
+#[cold]
 pub(crate) fn remove_format(
     source: &[u8],
     sheet: &str,
@@ -1527,6 +1533,7 @@ fn editor_styles(xml: &str, spans: &[Span], format: usize) -> Vec<String> {
 
 /// Remove this editor's conditional-format styles nothing references any
 /// more.
+#[cold]
 fn drop_unused_styles(source: &[u8], names: &[String], max_output: usize) -> Result<Vec<u8>> {
     if names.is_empty() {
         return Ok(source.to_vec());

@@ -205,7 +205,7 @@ pub(super) fn imported(
     Ok(out)
 }
 
-#[inline(never)]
+#[cold]
 pub(crate) fn source<'a>(
     package: &Archive,
     bytes: &'a [u8],
@@ -238,7 +238,7 @@ struct Rules {
 
 // Normalize Calc's display names, optional formula prefix and absolute
 // address spelling before comparing a map to the desired rule.
-#[inline(never)]
+#[cold]
 fn render(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<String> {
     let test = expression(&rule.condition)?;
     let name = names

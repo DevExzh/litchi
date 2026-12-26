@@ -109,6 +109,7 @@ impl Styles {
         )
     }
 
+    #[cold]
     pub(super) fn select(&mut self, current: &str, default: &str, maps: &str) -> Result<String> {
         if maps.is_empty() && !self.mapped(current) {
             return Ok(current.to_owned());
@@ -154,6 +155,7 @@ impl Styles {
     }
 
     /// A shared automatic style may still be in use on an untouched sheet.
+    #[cold]
     pub(super) fn retain(&mut self, xml: &str, spans: &[Span], table: usize) -> Result<()> {
         if self.mapped.is_empty() {
             return Ok(());
