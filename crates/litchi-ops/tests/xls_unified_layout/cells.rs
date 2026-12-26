@@ -127,3 +127,18 @@ fn array_properties_follow_the_biff_owner() {
         assert_eq!(file.query("cell[arrayformula=true]").unwrap().count(), 4);
     }
 }
+
+#[test]
+fn multi_cell_link_refusals_name_the_input_key() {
+    let book = open_owner(&fixture(), true);
+    for key in ["LiNk", "TooLtip", "UrL", "ScReEnTiP", "DisPLay"] {
+        let err = book
+            .set(
+                "/Data/A1:B1",
+                props! {Key::wire("font.bold")=>true,Key::wire(key)=>"Name"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}

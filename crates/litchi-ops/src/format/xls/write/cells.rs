@@ -41,11 +41,15 @@ pub(super) fn set_cells_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    if spec::has_link(props) {
+    if let Some((link_key, _)) = props
+        .iter()
+        .find(|(k, _)| spec::LINK_TABLE.lookup(k.as_str()).is_some())
+    {
         let targets = resolve_cell_targets(file, &target, limits, None, super::Nav::new(file))?;
         let [cell] = targets.as_slice() else {
             return Err(
-                Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
+                Error::new(Code::UnsupportedProperty, "a hyperlink edit needs one cell")
+                    .with_property_wire(link_key.as_str())
                     .with_format(FileFormat::Xls),
             );
         };
