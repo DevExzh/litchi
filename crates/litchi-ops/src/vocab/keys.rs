@@ -13942,6 +13942,12 @@ pub mod doc {
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
     }
+    pub mod section {
+        use super::super::*;
+        /// `pageNumFmt` in `doc`'s `section` element.
+        /// Declared by the format-qualified schema domain.
+        pub const PAGE_NUM_FMT: PropKey<tokens::section::PageNumFmt> = PropKey::new("pageNumFmt");
+    }
     pub mod style {
         use super::super::*;
         /// `id` in `doc`'s `style` element.

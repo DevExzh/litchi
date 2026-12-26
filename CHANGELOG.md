@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS users can read and query pivot table sources, fields, filters, aggregates, layouts, totals and styles, and remove a standalone range-backed pivot with its result cells and cache. If a pivot exceeds a reader limit, its name and range remain available and other pivots still load. If removal is blocked, the error identifies the obstacle. Dumps and conversions warn when they omit pivot tables.
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
 - DOC users can set document defaults, final-section page layout and Word preferences on `/`, replay supported settings and recalculate sequence fields.
+- DOC users can append a section break with `add --type section`, set the preceding section’s layout and keep the final section’s settings and linked headers and footers.
 - PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
@@ -540,6 +541,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- In DOC files, `/body/*` and `body > *` include the final section, as in DOCX, so formatting or replacing text through them is refused. Select the paragraphs with `/body > p` instead.
 - The `name` of an XLSX, DOCX or PPTX chart series that refers to a cell is the text the file stores for that cell. It was the reference itself, which `nameRef` still gives.
 - The iWork schema generator now groups projections and checks by subject while preserving generated types and public names.
 - The CLI is smaller because compound file readers and the Office Open XML, OpenDocument and RTF writers share more compiled code.
