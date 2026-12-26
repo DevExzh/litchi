@@ -423,6 +423,13 @@ impl Patch {
     }
 
     /// Convert the checked body patch to the shared durable patch envelope.
+    ///
+    /// # Errors
+    ///
+    /// Edits to DOC auxiliary tables, including section break moves and
+    /// removals, paragraph mark formatting and character-unit indents, return
+    /// [`litchi_core::patch::PatchError::InvalidText`]. Keep the in-memory
+    /// patch for exact undo with [`Self::inverse`] and [`Package::apply`].
     pub fn to_durable(
         &self,
         limits: litchi_core::patch::PatchLimits,
