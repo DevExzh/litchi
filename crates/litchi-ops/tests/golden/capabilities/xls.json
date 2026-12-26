@@ -1154,13 +1154,13 @@
       "properties": {
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1186,6 +1186,12 @@
           "type": "int",
           "add": false,
           "set": true,
+          "get": false
+        },
+        "cols": {
+          "type": "int",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -1223,13 +1229,13 @@
       "properties": {
         "width": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1268,6 +1274,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3547,7 +3559,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS formula and name rewriting for axis shifts",
-      "reason": "row and column insertion requires an explicit position and takes no properties; workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns"
+      "reason": "workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns"
     },
     {
       "subject": "view",

@@ -229,7 +229,7 @@ pub(crate) use super::feature_write::workbook::{
 pub(crate) use workbook::ROW_PROPS;
 
 mod layout;
-pub(super) use layout::{AUTOFIT, COLUMN_FORMAT};
+pub(super) use layout::{AUTOFIT, COLS, COLUMN_FORMAT};
 pub(crate) use layout::{COLUMN_ALIASES, COLUMN_PROPS};
 use layout::{COLUMN_CAPABILITY_PROPS, ROW_CAPABILITY_PROPS};
 pub(crate) use layout::{COLUMN_WRITE_TABLE, LayoutSetter, ROW_WRITE_TABLE};
@@ -637,7 +637,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "row",
         "native-dependency-closure",
         "XLS formula and name rewriting for axis shifts",
-        "row and column insertion requires an explicit position and takes no properties; workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns",
+        "workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns",
     ),
 ];
 

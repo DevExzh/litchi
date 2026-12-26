@@ -51,8 +51,8 @@ pub(crate) enum StepPatch {
     Features(litchi_xls::sheet_features::edit::Patch),
     /// A worksheet filter, with the number of rows it could not judge.
     Filtered(litchi_xls::sheet_features::edit::Patch, usize),
-    /// One operation followed by its worksheet features, such as tab color or merged cells.
-    WithFeatures(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
+    /// Two dependent native edits published as a single operation.
+    Sequence(Box<(Self, Self)>),
 }
 
 impl StepPatch {
@@ -62,7 +62,7 @@ impl StepPatch {
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) | Self::Filtered(patch, _) => patch.before(),
-            Self::WithFeatures(insert, _) => insert.before(),
+            Self::Sequence(pair) => pair.0.before(),
         }
     }
 
@@ -71,9 +71,8 @@ impl StepPatch {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Features(patch) | Self::Filtered(patch, _) | Self::WithFeatures(_, patch) => {
-                patch.after()
-            },
+            Self::Sequence(pair) => pair.1.after(),
+            Self::Features(patch) | Self::Filtered(patch, _) => patch.after(),
         }
     }
 }

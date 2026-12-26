@@ -22,6 +22,7 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
 pub(super) mod columns;
+mod insertion;
 
 const BIFF8_ROWS: usize = 65_536;
 const BIFF8_COLUMNS: usize = 256;
@@ -98,7 +99,7 @@ fn resolve_axis(file: &Xls, path: &PathArg<'_>, axis: Axis) -> Result<(usize, us
     Ok((node.sheet_position(), number as usize - 1))
 }
 
-/// Insert one empty row or column; later rows or columns shift by one.
+/// Insert one row or column; later rows or columns shift by one.
 pub(crate) fn add_axis(
     file: &Xls,
     parent: &PathArg<'_>,
@@ -112,12 +113,7 @@ pub(crate) fn add_axis(
         ));
     };
     file.admit_edit_for_write()?;
-    if !node.props().is_empty() {
-        return Err(refusal(
-            Code::UnsupportedCapability,
-            "XLS row and column insertion takes no properties; set them after inserting",
-        ));
-    }
+    let line = insertion::parse(node, axis)?;
     let parent = crate::path::resolve::get(&Nav::new(file), parent)?;
     if parent.element() != Kind::Sheet {
         return Err(refusal(
@@ -127,11 +123,9 @@ pub(crate) fn add_axis(
     }
     let sheet = parent.sheet_position();
     let index = match node.placement() {
-        None | Some(Placement::End) => {
-            return Err(refusal(
-                Code::MissingArgument,
-                "XLS row and column insertion requires an explicit position",
-            ));
+        None | Some(Placement::End) => match line.column {
+            Some(col) => col,
+            None => insertion::tail(parent.item(), axis)?,
         },
         Some(Placement::Start) => 0,
         Some(Placement::Position(position)) => position.get(),
@@ -153,14 +147,26 @@ pub(crate) fn add_axis(
             ));
         },
     };
+    if line.column.is_some_and(|col| col != index) {
+        return Err(refusal(
+            Code::InvalidArgument,
+            "column name conflicts with insertion index",
+        )
+        .with_property_wire("name"));
+    }
     if index >= axis.size() {
         return Err(refusal(
             Code::OutOfRange,
             "the XLS row or column insertion position is outside the BIFF8 grid",
         ));
     }
-    admit(limits)?;
-    file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 1)?;
+    let staged = if node.props().is_empty() {
+        1
+    } else {
+        16 + line.cells * 16
+    };
+    super::structure::admit(line.cells.max(1), staged, limits)?;
+    file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file
         .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
@@ -172,10 +178,13 @@ pub(crate) fn add_axis(
     }
     .map_err(native_edit_error)?;
     let native = edit.commit().map_err(native_edit_error)?;
-    Ok((
-        finish_commit(file, native, 1, limits)?,
-        axis_path(sheet, axis, index),
-    ))
+    let moved = native.diagnostics().changed();
+    let mut commit = finish_commit(file, native, 1, limits)?;
+    if !node.props().is_empty() || !moved || matches!(node.placement(), None | Some(Placement::End))
+    {
+        commit = line.apply(commit, axis, sheet, index, limits)?;
+    }
+    Ok((commit, axis_path(sheet, axis, index)))
 }
 
 fn same_sheet(parent: usize, anchor: usize) -> Result<()> {

@@ -76,6 +76,9 @@ impl Edit {
             ));
         }
         self.stage_column_layout(selector, column, |state| {
+            if state.present && state.width == width {
+                return;
+            }
             state.present = true;
             if state.width != width {
                 state.best_fit = false;
@@ -94,6 +97,20 @@ impl Edit {
             ));
         }
         Ok(())
+    }
+
+    pub(crate) fn ensure_row(&mut self, selector: Selector<'_>, row: u16) -> Result<()> {
+        self.stage_row_layout(selector, row, |state| state.present = true)
+    }
+
+    pub(crate) fn ensure_column(&mut self, selector: Selector<'_>, column: u8) -> Result<()> {
+        let width = self.default_column_width(selector)?;
+        self.stage_column_layout(selector, column, |state| {
+            if !state.present {
+                state.present = true;
+                state.width = width;
+            }
+        })
     }
 
     pub(crate) fn set_column_best_fit(
@@ -170,7 +187,7 @@ impl Edit {
         self.stage_row_layout(selector, row, |state| {
             let before = *state;
             state.outline.update(level, collapsed);
-            if let Some(twips) = height {
+            if let Some(twips) = height.filter(|&n| !state.present || state.height != n) {
                 state.height = twips;
                 state.custom = true;
             }
