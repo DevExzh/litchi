@@ -6,7 +6,7 @@ use super::super::{
     Writer, field, invalid_story_reference, io,
 };
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     /// Write the unique inert document-background shape destination.
     pub(in super::super) fn write_document_background(
         &mut self,
