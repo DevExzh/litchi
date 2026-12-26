@@ -26,6 +26,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
+    /// A workbook dependency prevents a grid edit.
+    GridDependency {
+        /// Description including the part or affected worksheet range.
+        reason: Box<str>,
+        /// Whether another insertion position can avoid the obstacle.
+        placement: bool,
+    },
     /// A textual sheet-name dependency could not be rewritten safely.
     SheetNameDependency(litchi_ooxml_common::xml::sheet_name::Error),
     /// A new merged range touches a table, which Excel cannot open.
@@ -369,6 +376,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::GridDependency { reason, .. } => f.write_str(reason),
             Error::MergeOverlapsTable { range, table } => write!(
                 f,
                 "cannot merge {}: it overlaps the table range {}",
@@ -569,6 +577,7 @@ impl std::error::Error for Error {
             | Error::Limit { .. }
             | Error::TextOutput(_)
             | Error::InvalidLimit { .. }
+            | Error::GridDependency { .. }
             | Error::ReferencedName { .. }
             | Error::MergeOverlapsTable { .. }
             | Error::OpaqueNameReference { .. }
@@ -861,6 +870,10 @@ impl From<Error> for litchi_core::sheet::Error {
             Error::ReferencedName { .. } => refused(
                 RefusalKind::InvalidValue,
                 "a formula refers to the defined name",
+            ),
+            Error::GridDependency { .. } => refused(
+                RefusalKind::UnsupportedContent,
+                "a workbook dependency prevents a grid edit",
             ),
             Error::OpaqueNameReference { .. } => refused(
                 RefusalKind::UnsupportedContent,

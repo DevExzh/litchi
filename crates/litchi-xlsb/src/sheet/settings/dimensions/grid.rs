@@ -34,6 +34,11 @@ fn refused(reason: &'static str) -> Error {
     )
 }
 
+#[cold]
+fn blocked(part:&str,reason:&str)->Error{
+    Error::GridDependency{reason:format!("{reason} in {part}").into_boxed_str(),placement:false}
+}
+
 fn outside() -> Error {
     refused("the edit would move content outside the worksheet")
 }
@@ -210,16 +215,17 @@ impl Shift<'_> {
                     }
                     tables.push(table);
                 },
-                "comments" | "vmlDrawing" => {
-                    return Err(refused("cannot shift comments or VML anchors"));
-                },
-                _ => return Err(refused("cannot shift a linked worksheet object")),
+                _ => return Err(blocked(rel.target_partname()?.as_str(),"cannot shift a linked worksheet object")),
             }
         }
         let mut parts = Vec::new();
         for part in staged.opc().iter_parts() {
             let uri = part.partname();
             let content = part.content_type();
+            if litchi_spreadsheet_drawing::grid::is_drawing(content,uri.as_str()) {
+                litchi_spreadsheet_drawing::grid::drawing(staged.blob(uri)?,false)
+                    .map_err(|reason|blocked(uri.as_str(),reason))?;
+            }
             if content == crate::volatile_dependencies::CONTENT_TYPE {
                 return Err(refused("cannot shift volatile dependency references"));
             }
@@ -241,9 +247,7 @@ impl Shift<'_> {
             .iter()
             .any(|k| content.contains(k))
             {
-                return Err(refused(
-                    "cannot shift references in a chart, pivot, revision or linked object",
-                ));
+                return Err(blocked(uri.as_str(), "cannot shift references in a chart, pivot, revision or linked object"));
             }
         }
         if !parts.iter().any(|(_, ws, local)| *ws && *local) {

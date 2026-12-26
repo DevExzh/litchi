@@ -352,3 +352,36 @@ fn empty_grid_has_no_movable_lines_or_phantom_used_range() {
         );
     }
 }
+
+fn patch_part(bytes: &[u8], part: &str, change: impl FnOnce(&[u8]) -> Vec<u8>) -> File {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    let mut opc = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let part = opc.get_part_mut(&PackURI::new(part).unwrap()).unwrap();
+    let new = change(part.blob());
+    part.set_blob(new);
+    litchi_ops::open_bytes(PackageWriter::to_bytes(&opc).unwrap()).unwrap()
+}
+
+#[test]
+fn linked_drawings_on_other_sheets_block_all_grid_edits() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/spreadsheet/WithTextBox.xlsb");
+    let name = "/xl/drawings/drawing1.xml";
+    for attr in ["textlink", "fmlaLink", "linkedCell", "listFillRange"] {
+        let book = patch_part(bytes, name, |data| {
+            String::from_utf8(data.to_vec())
+                .unwrap()
+                .replace("textlink=\"\"", &format!("{attr}=\"Sheet2!$B$2\""))
+                .into_bytes()
+        });
+        let mut insert = add("row", Some(0), Props::new());
+        insert.parent = Some("/Sheet2".into());
+        for err in [
+            book.apply(insert).unwrap_err(),
+            book.remove("/Sheet2/row[2]").unwrap_err(),
+            book.move_to("/Sheet2/row[2]", 2usize).unwrap_err(),
+        ] {
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert!(err.message().contains(name), "{err}");
+        }
+    }
+}
