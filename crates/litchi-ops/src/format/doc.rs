@@ -73,7 +73,7 @@ struct DocState {
     source: DocSource,
     /// The DOCX-style identifier of each style slot, derived on first use.
     style_ids: std::sync::OnceLock<Box<[Box<str>]>>,
-    defaults: std::sync::OnceLock<(u16, Option<Box<parts::StyleView>>)>,
+    defaults: std::sync::OnceLock<Box<parts::Defaults>>,
 }
 
 /// Retained native owner or explicitly released source.

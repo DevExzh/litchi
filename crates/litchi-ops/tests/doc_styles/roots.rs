@@ -96,3 +96,138 @@ fn default_faces_and_normal_faces_are_independent() {
         first.file().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn disagreements_are_local_to_each_property() {
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for face in [None, Some("font"), Some("font.ea")] {
+        let mut normal = vec![
+            ("size", "15pt"),
+            ("bold", "false"),
+            ("color", "#123456"),
+            ("align", "right"),
+        ];
+        if let Some(face) = face {
+            normal.push((face, "Arial"));
+        }
+        let source = private_style(&normal);
+        for file in [&source, &replay(&source)] {
+            for (name, value) in [
+                ("DocDefaults.FontSize", "18pt"),
+                ("docDefaults.BOLD", "true"),
+                ("docDefaults.COLOR", "#111111"),
+                ("docDefaults.Alignment", "center"),
+            ] {
+                let mut props = [(name, value), ("docDefaults.italic", "true")];
+                for _ in 0..2 {
+                    let cmd = set("/", &props);
+                    let error = file.apply(&cmd).unwrap_err();
+                    assert_eq!(
+                        (error.code(), error.property_wire()),
+                        (Code::UnsupportedProperty, Some(name))
+                    );
+                    let allowed = file.apply_with(&cmd, &warn).unwrap();
+                    assert_eq!(allowed.value().warnings[0].property_wire(), Some(name));
+                    check(allowed.file(), "/", "docDefaults.italic", "true");
+                    check(allowed.file(), NORMAL, "size", "15pt");
+                    check(allowed.file(), "/styles/Private", "size", "27pt");
+                    props.reverse();
+                }
+            }
+            for key in [
+                "docDefaults.fontSize",
+                "docDefaults.bold",
+                "docDefaults.color",
+                "docDefaults.alignment",
+            ] {
+                assert_eq!(read(file, "/", key), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn staged_normal_size_cannot_replace_an_independent_default() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/word/defaults/inherited.doc").to_vec())
+            .unwrap();
+    let normal = set(NORMAL, &[("size", "15pt")]);
+    let change = set("/", &[("docDefaults.fontSize", "18pt")]);
+    let e = file
+        .batch(&[normal.clone(), change.clone()], BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(e.item(), Some(1));
+    let split = file.apply(normal).unwrap();
+    for doc in [split.file(), &replay(split.file())] {
+        assert_eq!(read(doc, "/", "docDefaults.fontSize"), None);
+        assert_eq!(
+            doc.apply(&change).unwrap_err().property_wire(),
+            Some("docDefaults.fontSize")
+        );
+        check(doc, NORMAL, "size", "15pt");
+        check(doc, "/styles/Independent", "size", "11pt");
+        check(doc, "/", "docDefaults.color", "#112233");
+    }
+}
+
+#[test]
+fn paragraph_defaults_do_not_follow_a_different_root() {
+    let initial = create(FileFormat::Doc).unwrap();
+    let own = [
+        ("name", "Special"),
+        ("spaceBefore", "5pt"),
+        ("spaceAfter", "6pt"),
+        ("autoSpaceDE", "true"),
+        ("autoSpaceDN", "true"),
+        ("kinsoku", "true"),
+        ("overflowPunct", "true"),
+    ];
+    let file = initial.apply(add(&own)).unwrap().into_file();
+    for (key, value) in &own[1..] {
+        let wire = if key.starts_with("space") {
+            format!("docDefaults.{key}")
+        } else {
+            (*key).to_owned()
+        };
+        assert_eq!(read(&file, "/", &wire), None);
+        let bad = file.apply(set("/", &[(&wire, value)])).unwrap_err();
+        assert_eq!(
+            (bad.code(), bad.property_wire()),
+            (Code::UnsupportedProperty, Some(wire.as_str()))
+        );
+    }
+    let shared = set("/", &[("docDefaults.alignment", "center")]);
+    let changed = file.apply(&shared).unwrap();
+    for doc in [changed.file(), &replay(changed.file())] {
+        check(doc, "/", "docDefaults.alignment", "center");
+        check(doc, "/styles/Special", "align", "center");
+        check(doc, NORMAL, "align", "center");
+        for (key, value) in &own[1..] {
+            check(doc, "/styles/Special", key, value);
+        }
+    }
+}
+
+#[test]
+fn all_paragraph_roots_must_agree_even_when_the_first_two_match() {
+    let file = create(FileFormat::Doc).unwrap();
+    let definitions = [
+        set(NORMAL, &[("size", "12pt")]),
+        add(&[("name", "First"), ("size", "12pt")]),
+        add(&[("name", "Other"), ("size", "16pt")]),
+    ];
+    let changed = file
+        .batch(&definitions, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    for doc in [&changed, &replay(&changed)] {
+        assert_eq!(read(doc, "/", "docDefaults.fontSize"), None);
+        let error = doc
+            .apply(set("/", &[("docDefaults.fontSize", "18pt")]))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        check(doc, NORMAL, "size", "12pt");
+        check(doc, "/styles/First", "size", "12pt");
+        check(doc, "/styles/Other", "size", "16pt");
+    }
+}

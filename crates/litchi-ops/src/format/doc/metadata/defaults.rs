@@ -136,6 +136,14 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
     group
         .stage_defaults(&character, &paragraph, line)
         .map_err(|_| {
+            if let Some(key) = group.property()
+                && group.sheet().conflicting_defaults().contains(&key)
+            {
+                return refused(
+                    super::super::marks_write::section::spelling(props, key),
+                    "DOC paragraph styles without a parent disagree on this property. Set it on the intended style instead.",
+                );
+            }
             if let Some(key @ ("docDefaults.bold" | "docDefaults.italic")) = group.property() {
                 let spelling = super::super::marks_write::section::spelling(props, key);
                 return refused(

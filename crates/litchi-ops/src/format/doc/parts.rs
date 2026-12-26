@@ -363,6 +363,11 @@ fn style_id(doc: &Doc, istd: u16) -> Option<Value<'_>> {
         .map(|id| Value::Text(Cow::Borrowed(id)))
 }
 
+pub(super) struct Defaults {
+    view: StyleView,
+    conflicts: Vec<&'static str>,
+}
+
 /// Font defaults come from STSHI, independently of the faces in Normal.
 pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
     let sheet = doc.parsed().stylesheet()?;
@@ -370,17 +375,21 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
         return font(doc, sheet.default_fonts()[i])
             .filter(|v| !matches!(v, Value::Text(s) if s.trim().is_empty()));
     }
-    let (index, view) = doc.0.defaults.get_or_init(|| {
-        let index = sheet.default_paragraph_style();
-        (
-            index,
-            sheet
-                .get(index)
-                .map(|style| Box::new(StyleView::of(sheet, style))),
-        )
+    let index = sheet.default_paragraph_style();
+    let style = sheet.get(index)?;
+    let defaults = doc.0.defaults.get_or_init(|| {
+        Box::new(Defaults {
+            view: StyleView::of(sheet, style),
+            conflicts: sheet.conflicting_defaults(),
+        })
     });
-    let style = sheet.get(*index)?;
-    let view = view.as_deref()?;
+    let name = spec::DOCUMENT_PROPS
+        .get(if i < 13 { 25 + i } else { 46 + i })?
+        .name;
+    if defaults.conflicts.contains(&name) {
+        return None;
+    }
+    let view = &defaults.view;
     let key = match i {
         4..=7 => [S_SIZE, S_COLOR, S_BOLD, S_ITALIC][i - 4],
         8 => {
@@ -400,7 +409,7 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
         13..=16 => S_WIDOW + [10, 11, 6, 8][i - 13],
         _ => return None,
     };
-    style_value(doc, *index, view, key)
+    style_value(doc, index, view, key)
 }
 
 /// The value at `index` of the style table for style `istd`.
