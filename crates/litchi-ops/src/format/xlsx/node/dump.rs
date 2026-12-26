@@ -62,6 +62,21 @@ impl super::Node<'_> {
         }
     }
 
+    /// The merge editor refuses to discard a stored follower value.
+    /// An empty cell with only a border or another style is harmless.
+    pub(crate) fn dump_merge_allowed(&self, area: litchi_sheet::Rect) -> bool {
+        let super::Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        sheet
+            .grid
+            .get()
+            .and_then(|grid| grid.cells(area).ok())
+            .is_some_and(|mut cells| {
+                cells.all(|(at, cell)| at == area.start() || !super::has_content(cell))
+            })
+    }
+
     pub(crate) fn dump_omits_defaults(&self) -> bool {
         use super::{GridInner, Item};
         let Item::Sheet(sheet) = self.item() else {
