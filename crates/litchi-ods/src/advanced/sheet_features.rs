@@ -2601,7 +2601,7 @@ fn drop_unreferenced_break_styles(source: &[u8], max_output: usize) -> Result<Ve
 
 fn cm(value: f64) -> String {
     // Retain a whole EMU through centimetres, including inch values from Excel.
-    let rounded = (value * 1_000_000.0).round() / 1_000_000.0;
+    let rounded = (value * 1_000_000.0).round() / 1_000_000.0 + 0.0;
     format!("{rounded}cm")
 }
 

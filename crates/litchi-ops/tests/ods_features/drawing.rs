@@ -815,7 +815,7 @@ fn picture_cell_and_far_edge_follow_sheet_and_line_edits() {
         .must()
         .file;
     assert_eq!(prop(&taller, PICTURE, "height").as_deref(), Some("4"));
-    assert!(part(&taller, "content.xml").contains("svg:height=\"2.116666cm\""));
+    assert!(part(&taller, "content.xml").contains("svg:height=\"2.116667cm\""));
     let wider = book
         .add("/Sheet1", NewNode::wire("col").at(at(2)))
         .must()

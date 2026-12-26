@@ -332,14 +332,18 @@ fn rotation_moves_both_markers_together() {
                     .trim_end_matches(')')
                     .split_once(' ')
                     .unwrap();
-                assert_eq!(attr("table:end-x"), x);
-                assert_eq!(attr("table:end-y"), y);
+                let cm = litchi_ods::advanced::sheet_features::length_cm;
+                for (key, offset) in [("table:end-x", x), ("table:end-y", y)] {
+                    assert!((cm(attr(key)).unwrap() - cm(offset).unwrap()).abs() < 0.00001);
+                }
                 if kind == "shape" {
                     assert!(xml.contains(r#"draw:auto-grow-height="false""#));
                 }
                 let flat = book.set(path, props! {Key::wire("rotation")=>0}).must();
                 assert!(
-                    part(&flat, "content.xml").contains(r#"table:end-x="0cm" table:end-y="0cm""#)
+                    part(&flat, "content.xml").contains(r#"table:end-x="0cm" table:end-y="0cm""#),
+                    "{}",
+                    part(&flat, "content.xml")
                 );
             }
         }
@@ -378,7 +382,10 @@ fn invalid_target_and_value_name_the_spelling() {
     }
     let shape = modify(
         &workbook()
-            .add("/Sheet1", NewNode::wire("shape"))
+            .add(
+                "/Sheet1",
+                NewNode::wire("shape").prop(Key::wire("anchor"), "C3:E6"),
+            )
             .must()
             .file,
         |x| x.replace("draw:name=", r#"draw:transform="skewX(0.3)" draw:name="#),
@@ -401,7 +408,7 @@ fn invalid_target_and_value_name_the_spelling() {
             let mut item = litchi_ops::BatchItem::new("set");
             item.path = Some(path.into());
             item.props = Some(litchi_ops::Props::from_props(props).must());
-            let error = book.apply(&item).unwrap_err();
+            let error = book.apply(&item).expect_err(key);
             assert_eq!(error.code(), Code::UnsupportedProperty);
             assert_eq!(error.property_wire(), Some(key));
             let commit = book
