@@ -370,10 +370,11 @@ impl Patch {
     /// (`litchi_core::patch`), replayed by [`Package::apply_durable`].
     ///
     /// Structural operations bind zero-based positions to the exact source
-    /// artifact and slide order. To restore a removed slide, the inverse
-    /// may retain its original slide and persist identifiers in the payload.
-    /// Replay verifies the retained slide bytes before reattaching them.
-    /// Element edits can also carry original records and storage identifiers.
+    /// artifact and slide order. The inverse also carries the original
+    /// contents of every record the edit changed, under its native persist
+    /// identifier. On a presentation that still has all of those records as
+    /// the edit left them, the undo restores the originals together.
+    /// Otherwise it replays the operations one by one.
     ///
     /// # Errors
     ///

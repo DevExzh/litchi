@@ -483,37 +483,6 @@ pub(super) fn without_playback(page: &[u8], id: u32) -> Result<Option<Vec<u8>>> 
     })
 }
 
-/// A normal transfer has zero identifiers. A stored inverse of a deletion
-/// may reuse the exact slide still present in the directory. Verify its bytes
-/// before restoring its original list entry, without allocating a new drawing.
-pub(super) fn reattach(
-    transaction: &mut Transaction,
-    at: super::Position,
-    payload: &super::SlidePayload,
-) -> Result<bool> {
-    let id = read_payload_u32(&payload.group[0].data, 0)?;
-    if id == 0 {
-        return Ok(false);
-    }
-    super::require_master(&transaction.document, payload.master_id)?;
-    if !payload.pictures.is_empty()
-        || transaction
-            .document
-            .slides()?
-            .iter()
-            .any(|s| s.persist_id() == id)
-        || super::persisted_record(&transaction.working, id)? != payload.record
-    {
-        return Err(super::invalid_durable_patch(
-            "PPT removed slide changed before restoration",
-        ));
-    }
-    transaction
-        .document
-        .insert_slide_group(at.get(), payload.group.clone())?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::Snapshot;
