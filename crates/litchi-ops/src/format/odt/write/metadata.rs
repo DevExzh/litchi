@@ -42,7 +42,8 @@ pub(super) fn set(
             })
     };
     let mut prepared = None;
-    if has(&document::DEFAULT_PROPS) {
+    let page_keys = has(&document::PAGE_PROPS);
+    if has(&document::DEFAULT_PROPS) || (page_keys && !file.is_flat()) {
         if let Some(flat) = file.flat() {
             if let Some(expanded) = flat.with_style_container().map_err(super::core_error)? {
                 prepared = Some(Odt::from_flat_document(expanded, file.origin().cloned())?);
@@ -51,7 +52,7 @@ pub(super) fn set(
             prepared = Some(file.adopt(expanded)?);
         }
     }
-    if has(&document::PAGE_PROPS)
+    if page_keys
         && let Some(flat) = prepared.as_ref().unwrap_or(file).flat()
         && let Some(expanded) = flat.with_page_containers().map_err(super::core_error)?
     {

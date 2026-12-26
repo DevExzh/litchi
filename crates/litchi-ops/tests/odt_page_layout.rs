@@ -403,3 +403,83 @@ fn one_column_retains_the_gap_silently_and_allows_resetting_the_rule() {
         assert_eq!(prop(kept.file(), "marginLeft").as_deref(), Some("1cm"));
     }
 }
+
+#[test]
+fn facing_pages_and_region_offsets_share_one_layout() {
+    let file = flat(
+        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin="2cm"/></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Header</t:p></s:header><s:footer><t:p>Footer</t:p></s:footer></s:master-page></o:master-styles>"#,
+    );
+    let cases = [
+        ("marginHeader", "1cm", "2cm"),
+        ("marginFooter", "1.3cm", "2cm"),
+        ("marginGutter", "0.4cm", "0.3cm"),
+        ("mirrorMargins", "true", "false"),
+    ];
+    let attrs = Props::from_wire(cases.map(|(key, value, _)| (key, value)));
+    let before = file.to_bytes().unwrap();
+    let changed = file
+        .edit(|tx| {
+            tx.set("/", attrs.clone())?;
+            Ok(())
+        })
+        .unwrap();
+    let bytes = changed.file().to_bytes().unwrap();
+    let saved = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(saved.set("/", attrs).unwrap().to_bytes().unwrap(), bytes);
+    let dump = saved.dump().unwrap();
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for (key, a, b) in cases {
+        assert_eq!(prop(&saved, key).as_deref(), Some(a), "{key}");
+        assert_eq!(prop(replay.file(), key).as_deref(), Some(a), "{key}");
+        let items = [b, a].map(|v| set_root(Props::from_wire([(key, v)])));
+        assert_eq!(
+            prop(saved.batch(&items, BatchMode::Atomic).unwrap().file(), key).as_deref(),
+            Some(a)
+        );
+    }
+    assert_eq!(
+        changed
+            .patch()
+            .inverse()
+            .apply(changed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    for attrs in [
+        [("marginTop", "1cm"), ("MarginHeader", "2cm")],
+        [("MarginHeader", "2cm"), ("marginTop", "1cm")],
+    ] {
+        let err = saved.set("/", Props::from_wire(attrs)).unwrap_err();
+        assert_eq!(err.property_wire(), Some("MarginHeader"));
+    }
+}
+
+#[test]
+fn offsets_require_an_active_region_and_do_not_move_body_text() {
+    let file = create(FileFormat::Odt).unwrap();
+    for key in ["marginHeader", "marginFooter"] {
+        let item = set_root(Props::from_wire([
+            (key, "1cm"),
+            ("marginGutter", "0.5cm"),
+            ("mirrorMargins", "true"),
+        ]));
+        let changed = file
+            .batch_with(&[item], &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(prop(changed.file(), "marginTop"), None);
+        assert_eq!(prop(changed.file(), "marginBottom"), None);
+        assert_eq!(
+            prop(changed.file(), "marginGutter").as_deref(),
+            Some("0.5cm")
+        );
+        assert_eq!(
+            prop(changed.file(), "mirrorMargins").as_deref(),
+            Some("true")
+        );
+    }
+}

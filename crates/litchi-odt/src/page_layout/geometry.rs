@@ -4,7 +4,7 @@ use crate::body::xml::{self, Ns, Prefixes};
 use std::borrow::Cow;
 use std::ops::Range;
 
-/// A property on the master page's `style:page-layout-properties` element.
+/// A property of the master page’s layout or its column settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Property {
@@ -32,6 +32,10 @@ pub enum Property {
     Gap,
     /// Whether the columns have a visible separator.
     Separator,
+    /// Mirror the inner and outer margins of facing pages.
+    Mirrored,
+    /// Binding offset within the page margin.
+    Gutter,
 }
 
 impl Property {
@@ -49,6 +53,8 @@ impl Property {
             Self::Columns => (Ns::Fo, "column-count"),
             Self::Gap => (Ns::Fo, "column-gap"),
             Self::Separator => (Ns::Style, "style"),
+            Self::Mirrored => (Ns::Style, "page-usage"),
+            Self::Gutter => (Ns::Loext, "margin-gutter"),
         }
     }
 }
@@ -74,6 +80,8 @@ pub(crate) struct Index {
     container: usize,
     in_masters: bool,
     first: Option<usize>,
+    in_first: bool,
+    regions: [usize; 2],
     layouts: Vec<Layout>,
     invalid: bool,
 }
@@ -104,6 +112,15 @@ impl Index {
                 xml,
             );
         }
+        if depth == 3 && self.in_first {
+            let i = match tag.local_name().as_ref() {
+                b"header" => 0,
+                b"footer" => 1,
+                _ => return,
+            };
+            self.regions[i] = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
+            return;
+        }
         if depth > self.container + 1 && !(depth == 2 && self.in_masters) {
             return;
         }
@@ -113,6 +130,7 @@ impl Index {
         if depth == 0 {
             self.root = offset..offset + 1 + tag.len();
         } else if depth == 1 {
+            self.in_first = false;
             self.in_masters = local == b"master-styles";
             self.container = usize::from(local == b"automatic-styles");
             if self.in_masters {
@@ -122,6 +140,7 @@ impl Index {
                 self.invalid |= self.automatic.replace(offset).is_some();
             }
         } else if self.in_masters {
+            self.in_first = self.first.is_none() && local == b"master-page";
             if local == b"master-page" {
                 self.first.get_or_insert(offset);
             }
@@ -163,12 +182,18 @@ impl Index {
         if self.invalid || self.automatic.is_none() || self.masters.is_none() {
             return None;
         }
-        let p = Prefixes::page(xml.get(self.root.clone())?)?;
+        let root = xml.get(self.root.clone())?;
+        let p = Prefixes::page(root)?;
+        let gutter_supported = p.is_bound(Ns::Loext) || !root.contains("xmlns:loext");
         let tag = |at, ns, local| {
             let tag = &xml[at..xml::tag_end(xml.as_bytes(), at)?];
             (p.is_bound(ns)
                 && p.is(xml::tag_name(tag).as_bytes(), ns, local)
-                && !tag.contains("xmlns:"))
+                && (!tag.contains("xmlns:")
+                    || local == "page-layout-properties"
+                        && xml::attributes(tag).all(|(k, v)| {
+                            !k.starts_with("xmlns:") || (k == "xmlns:loext" && v == Ns::Loext.uri())
+                        })))
             .then_some(tag)
         };
         let automatic = tag(self.automatic?, Ns::Office, "automatic-styles")?;
@@ -253,7 +278,18 @@ impl Index {
                 values[P::Top as usize..=P::Right as usize].fill(margin);
             }
         }
+        let regions = std::array::from_fn(|i| {
+            self.regions[i] != 0
+                && tag(self.regions[i], Ns::Style, ["header", "footer"][i]).is_some_and(|t| {
+                    !matches!(
+                        attribute(t, &p, Ns::Style, "display").as_deref(),
+                        Some("false" | "0")
+                    )
+                })
+        });
         Some(Geometry {
+            gutter_supported,
+            regions,
             values,
             prefixes: p,
             automatic,
@@ -290,6 +326,8 @@ pub struct Geometry<'a> {
     pub(crate) separator: Option<&'a str>,
     explicit: bool,
     additional: bool,
+    regions: [bool; 2],
+    gutter_supported: bool,
 }
 
 impl<'a> Geometry<'a> {
@@ -297,6 +335,16 @@ impl<'a> Geometry<'a> {
     #[must_use]
     pub fn has_other_layouts(&self) -> bool {
         self.additional
+    }
+
+    /// Whether this margin measures the distance to a header or footer.
+    #[must_use]
+    pub fn has_region(&self, key: Property) -> bool {
+        match key {
+            Property::Top => self.regions[0],
+            Property::Bottom => self.regions[1],
+            _ => false,
+        }
     }
 
     /// Whether the layout can carry this assignment without losing other values.
@@ -311,7 +359,17 @@ impl<'a> Geometry<'a> {
         {
             return false;
         }
-        self.prefixes.is_bound(Ns::Style) && self.prefixes.is_bound(key.attribute().0)
+        if key == Property::Mirrored
+            && !matches!(self.get(key).as_deref(), None | Some("all" | "mirrored"))
+        {
+            return false;
+        }
+        self.prefixes.is_bound(Ns::Style)
+            && (if key == Property::Gutter {
+                self.gutter_supported
+            } else {
+                self.prefixes.is_bound(key.attribute().0)
+            })
     }
 
     /// A count or gap change cannot replace explicitly sized columns.
@@ -325,6 +383,12 @@ impl<'a> Geometry<'a> {
     #[must_use]
     pub fn get(&self, key: Property) -> Option<Cow<'a, str>> {
         let (ns, local) = key.attribute();
+        if key == Property::Gutter && self.gutter_supported {
+            return attribute(self.properties?, &self.prefixes, ns, local);
+        }
+        if key == Property::Mirrored {
+            return attribute(self.layout?, &self.prefixes, ns, local);
+        }
         if !self.prefixes.is_bound(ns) {
             return None;
         }

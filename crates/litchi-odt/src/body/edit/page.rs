@@ -61,6 +61,7 @@ impl BodyEdits {
         for (i, (key, value)) in changes.iter().enumerate() {
             let valid = match key {
                 P::Columns => value.parse::<u8>().is_ok_and(|n| (1..=45).contains(&n)),
+                P::Mirrored => matches!(value.as_str(), "mirrored" | "all"),
                 P::Separator => matches!(value.as_str(), "true" | "false"),
                 P::Orientation => matches!(value.as_str(), "portrait" | "landscape"),
                 P::WritingMode => matches!(value.as_str(), "lr-tb" | "rl-tb"),
@@ -70,6 +71,13 @@ impl BodyEdits {
             if !valid || changes[..i].iter().any(|(p, _)| p == key) {
                 return Err(invalid("invalid or repeated page property"));
             }
+        }
+        if changes.iter().any(|(k, _)| *k == P::Gutter)
+            && !prefixes.is_bound(Ns::Loext)
+            && !props.contains("xmlns:loext")
+        {
+            let end = props.len() - if props.ends_with("/>") { 2 } else { 1 };
+            props.insert_str(end, &format!(r#" xmlns:loext="{}""#, Ns::Loext.uri()));
         }
         let mut set = |ns, local, value: Option<&str>| {
             let name = format!("{}:{local}", prefixes.prefix(ns));
@@ -90,7 +98,7 @@ impl BodyEdits {
         // effective margins even when the source also carries side values.
         if changes
             .iter()
-            .any(|(k, _)| k.attribute().1.starts_with("margin-"))
+            .any(|(k, _)| matches!(k, P::Top | P::Bottom | P::Left | P::Right))
             && let Some(tag) = page.properties
             && xml::attributes(tag).any(|(k, _)| prefixes.is(k.as_bytes(), Ns::Fo, "margin"))
         {
@@ -103,9 +111,17 @@ impl BodyEdits {
                 set(Ns::Fo, key.attribute().1, Some(&margin));
             }
         }
+        let mut usage = None;
         for (key, value) in changes {
+            if *key == P::Mirrored {
+                if !page.supports(*key) {
+                    return Err(invalid("cannot change a left-only or right-only layout"));
+                }
+                usage = Some(value);
+                continue;
+            }
             let (ns, local) = key.attribute();
-            if !prefixes.is_bound(ns) || !prefixes.is_bound(Ns::Style) {
+            if !page.supports(*key) {
                 return Err(invalid("unbound page property namespace"));
             }
             if !matches!(key, P::Columns | P::Gap | P::Separator) {
@@ -114,30 +130,42 @@ impl BodyEdits {
         }
         // Attribute spacing from a pretty printer may need compacting for
         // the authored fragment audit. Leave ordinary attributes byte-exact.
-        if props.contains(['\n', '\t', '\r'])
-            || ["  ", " =", "= ", " />", " >"]
-                .iter()
-                .any(|v| props.contains(v))
+        let mirror_only = matches!(changes, [(P::Mirrored, _)]);
+        if !mirror_only
+            && (props.contains(['\n', '\t', '\r'])
+                || ["  ", " =", "= ", " />", " >"]
+                    .iter()
+                    .any(|v| props.contains(v)))
         {
             props = super::normalize_tag(&props);
         }
         let mut edits = Vec::new();
         let columns = columns::update(&page, changes, body.styles, &mut edits)?;
+        let layout_tag = |tag: &str| {
+            if let Some(usage) = usage {
+                super::rewrite_tag(
+                    tag,
+                    prefixes,
+                    &[(Ns::Style, "page-usage", Some(usage.clone()))],
+                )
+            } else {
+                super::normalize_tag(tag)
+            }
+        };
         if let Some(tag) = page.properties {
+            if let Some(layout) = page.layout
+                && usage.is_some()
+            {
+                replace(body.styles, &mut edits, layout, layout_tag(layout), None);
+            }
             replace(body.styles, &mut edits, tag, props, columns);
         } else {
             let props = expand(props, columns);
             if let Some(tag) = page.layout {
-                replace(
-                    body.styles,
-                    &mut edits,
-                    tag,
-                    super::normalize_tag(tag),
-                    Some(props),
-                );
+                replace(body.styles, &mut edits, tag, layout_tag(tag), Some(props));
             } else {
-                let layout =
-                    format!(r#"<{s}:page-layout {s}:name="pm1">{props}</{s}:page-layout>"#);
+                let start = layout_tag(&format!(r#"<{s}:page-layout {s}:name="pm1">"#));
+                let layout = format!("{start}{props}</{s}:page-layout>");
                 let master =
                     format!(r#"<{s}:master-page {s}:name="Standard" {s}:page-layout-name="pm1"/>"#);
                 replace(

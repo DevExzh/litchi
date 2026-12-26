@@ -48,7 +48,14 @@ pub(in crate::batch::dump) fn document_properties(
         )? {
             warning = Some("dump skipped ODT metadata to stay within the replay history limit");
         } else {
-            let mut props = out.props(root, ElementKind::Document, Command::Set, &[])?;
+            // The page margins already carry these distances. Regions are
+            // added later, so the region-specific names are not yet usable.
+            let mut props = out.props(
+                root,
+                ElementKind::Document,
+                Command::Set,
+                &["marginHeader", "marginFooter"],
+            )?;
             if props.is_empty() {
                 warning = Some("dump skipped unreadable ODT document properties");
             }

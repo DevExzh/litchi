@@ -25,7 +25,7 @@ static NUMBERS: Tokens = Tokens::new(
     &[],
 );
 const EXTENT: ValueType = ValueType::Length(LengthSpec::EXTENT);
-pub(super) static PAGE_KEYS: [P; 12] = [
+pub(super) static PAGE_KEYS: [P; 16] = [
     P::Width,
     P::Height,
     P::Orientation,
@@ -38,8 +38,12 @@ pub(super) static PAGE_KEYS: [P; 12] = [
     P::Columns,
     P::Gap,
     P::Separator,
+    P::Mirrored,
+    P::Gutter,
+    P::Top,
+    P::Bottom,
 ];
-pub(super) static PAGE_PROPS: [PropSpec; 12] = [
+pub(super) static PAGE_PROPS: [PropSpec; PAGE_KEYS.len()] = [
     write("pageWidth", EXTENT),
     write("pageHeight", EXTENT),
     write("orientation", ValueType::Token(&ORIENTATION)),
@@ -52,6 +56,10 @@ pub(super) static PAGE_PROPS: [PropSpec; 12] = [
     write("columns", ValueType::Int),
     write("columnSpace", EXTENT),
     write("columns.separator", ValueType::Bool),
+    write("mirrorMargins", ValueType::Bool),
+    write("marginGutter", EXTENT),
+    write("marginHeader", EXTENT),
+    write("marginFooter", EXTENT),
 ];
 
 static NUMBER_CODES: &[&str] = &["1", "I", "i", "A", "a"];
@@ -89,6 +97,13 @@ pub(super) fn page_value(page: &Geometry<'_>, key: P) -> Option<Value<'static>> 
         {
             return None;
         },
+        P::Mirrored => {
+            return match raw.as_ref() {
+                "all" => Some(Value::Bool(false)),
+                "mirrored" => Some(Value::Bool(true)),
+                _ => None,
+            };
+        },
         P::Separator => return Some(Value::Bool(raw == "true")),
         P::NumberFormat => NUMBERS.values()[NUMBER_CODES.iter().position(|&v| v == raw)?],
         P::WritingMode => match raw.as_ref() {
@@ -112,7 +127,7 @@ pub(super) struct Page {
 
 impl Page {
     fn read(page: Geometry<'_>) -> Self {
-        let values = PAGE_KEYS.map(|key| page_value(&page, key));
+        let mut values = PAGE_KEYS.map(|key| page_value(&page, key));
         let mut omitted = page.has_other_layouts() || page.has_explicit_columns();
         for (&key, value) in PAGE_KEYS.iter().zip(&values) {
             if key == P::Separator || key == P::Gap && values[9] == Some(Value::Int(1)) {
@@ -121,6 +136,11 @@ impl Page {
             if value.is_none() && page.get(key).is_some() {
                 omitted = true;
                 break;
+            }
+        }
+        for i in 14..=15 {
+            if !page.has_region(PAGE_KEYS[i]) {
+                values[i] = None;
             }
         }
         Self { values, omitted }

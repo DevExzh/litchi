@@ -65,6 +65,17 @@ impl<'a> Page<'a> {
             return Ok(());
         };
         let geometry = file.page_geometry()?.ok_or_else(|| unsupported(first))?;
+        // In ODF an active header or footer starts at the page margin.
+        // Both spellings address one attribute, regardless of input order.
+        for (alias, side) in [(14, 3), (15, 4)] {
+            if let Some(name) = self.names[alias].take() {
+                if !geometry.has_region(PAGE_KEYS[side]) || self.names[side].is_some() {
+                    return Err(unsupported(name));
+                }
+                self.names[side] = Some(name);
+                self.requested[side] = self.requested[alias].take();
+            }
+        }
         let mut current = PAGE_KEYS.map(|k| document::page_value(&geometry, k));
         if let Some(Value::Token(orientation)) = self.requested[2]
             && current[2] != self.requested[2]
@@ -117,6 +128,9 @@ impl<'a> Page<'a> {
                 Some(Value::Length(v)) => format!("{:.6}pt", v.points()),
                 Some(Value::Token(token)) => document::odf_token(i, token).to_owned(),
                 Some(Value::Int(n)) => n.to_string(),
+                Some(Value::Bool(b)) if PAGE_KEYS[i] == P::Mirrored => {
+                    if b { "mirrored" } else { "all" }.to_owned()
+                },
                 Some(Value::Bool(b)) => b.to_string(),
                 _ => return Err(wrong(PAGE_PROPS[i].name)),
             };

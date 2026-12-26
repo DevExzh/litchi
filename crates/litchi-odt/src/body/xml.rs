@@ -139,6 +139,7 @@ impl Prefixes {
                 OFFICENS => Ns::Office,
                 STYLENS => Ns::Style,
                 FONS => Ns::Fo,
+                litchi_odf_common::namespace::LOEXTNS if !names.is_bound(Ns::Loext) => Ns::Loext,
                 _ => continue,
             };
             if names.bound[ns.slot()].replace(prefix.into()).is_some() && ns != Ns::Office {
@@ -152,11 +153,15 @@ impl Prefixes {
     /// prefix or two spellings of an attribute need a scoped rewrite.
     pub(crate) fn style_bindings(&mut self, tag: &str) -> Option<()> {
         for (name, raw) in attributes(tag) {
-            let Some(prefix) = name.strip_prefix("xmlns:") else {continue};
+            let Some(prefix) = name.strip_prefix("xmlns:") else {
+                continue;
+            };
             let uri = unescape(raw);
             for ns in [Ns::Style, Ns::Fo] {
                 if uri == ns.uri() {
-                    if self.is_bound(ns) && self.prefix(ns) != prefix {return None;}
+                    if self.is_bound(ns) && self.prefix(ns) != prefix {
+                        return None;
+                    }
                     self.bound[ns.slot()] = Some(prefix.into());
                 } else if prefix == self.prefix(ns) {
                     return None;
