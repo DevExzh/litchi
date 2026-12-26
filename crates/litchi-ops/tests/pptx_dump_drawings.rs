@@ -333,3 +333,66 @@ fn padded_child_space_keeps_the_slide_coordinates() {
         }
     }
 }
+
+#[test]
+fn hidden_and_alternate_pictures_are_not_silently_published() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/sd/qa/unit/data/pptx/tdf169496_hidden_graphic.pptx"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("picture"))
+            .count(),
+        1
+    );
+    for reason in ["hidden", "SVG"] {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains(reason))
+                .count(),
+            1
+        );
+    }
+    for bytes in [
+        include_bytes!("../../../test-data/poi/test-data/slideshow/EmbeddedAudio.pptx").as_slice(),
+        include_bytes!("../../../test-data/poi/test-data/slideshow/EmbeddedVideo.pptx").as_slice(),
+    ] {
+        let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        assert!(
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|e| e.message().contains("media"))
+        );
+    }
+}
+
+#[test]
+fn unsupported_picture_effects_are_counted() {
+    let mut file = deck("Blank");
+    for _ in 0..2 {
+        file = add(file, "picture", &[("src", IMAGE)])
+    }
+    let file = edit_xml(&file, |x| {
+        x.replace("/><a:stretch>", "><a:grayscl/></a:blip><a:stretch>")
+    });
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|e| e.message().contains("effects")
+                && e.message().contains("2 pictures")
+                && e.message().contains("/picture[1]"))
+            .count(),
+        1
+    );
+    assert!(replay(&file).get("/slide[1]/picture[2]").is_ok());
+}

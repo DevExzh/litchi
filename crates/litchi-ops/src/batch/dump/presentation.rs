@@ -423,6 +423,13 @@ fn slides_by_layout(
             if shape.kind() == ElementKind::Picture {
                 let address = format!("{path}/picture[{}]", picture_count + 1);
                 let picture = shape.as_pptx();
+                if picture
+                    .and_then(|n| n.shape()?.view().hidden().ok())
+                    .is_none_or(|v| v == Some(true))
+                {
+                    omitted.note(&shape, "hidden picture");
+                    continue;
+                }
                 let props = out.props(
                     &shape,
                     ElementKind::Picture,
@@ -430,6 +437,7 @@ fn slides_by_layout(
                     &["zorder", "cropLeft", "cropTop", "cropRight", "cropBottom"],
                 );
                 if let Ok(mut props) = props
+                    && drawings::picture(&shape, &mut props, &mut omitted).is_some()
                     && let Some(source) =
                         picture.and_then(|node| node.picture_source(&mut pictures, &address))
                 {

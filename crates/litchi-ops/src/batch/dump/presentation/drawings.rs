@@ -283,3 +283,59 @@ impl Loss {
         );
     }
 }
+
+// Inspect only picture markup. Resolve a payload after visibility has
+// been established, and only for images that can be replayed.
+pub(super) fn picture(
+    node: &Node<'_>,
+    props: &mut Props<'static>,
+    loss: &mut Omissions,
+) -> Option<()> {
+    use quick_xml::events::Event;
+    let shape = node.as_pptx()?.shape()?.view();
+    let mut reader = quick_xml::Reader::from_reader(shape.xml().ok()?);
+    let (mut media, mut svg, mut effects) = (false, false, false);
+    let mut blip = false;
+    loop {
+        let event = reader.read_event().ok()?;
+        let open = matches!(event, Event::Start(_));
+        let tag = match event {
+            Event::Start(t) | Event::Empty(t) => t,
+            Event::End(t) if t.local_name().as_ref() == b"blip" => {
+                blip = false;
+                continue;
+            },
+            Event::Eof => break,
+            _ => continue,
+        };
+        match tag.local_name().as_ref() {
+            b"audioFile" | b"videoFile" | b"wavAudioFile" | b"audioCd" | b"quickTimeFile"
+            | b"media" => media = true,
+            b"svgBlip" => svg = true,
+            b"blip" => blip = open,
+            b"extLst" | b"ext" | b"useLocalDpi" => {},
+            b"alphaModFix" => effects |= props.get(Key::wire("opacity")).is_none(),
+            b"lum" => {
+                effects |= props.get(Key::wire("brightness")).is_none()
+                    && props.get(Key::wire("contrast")).is_none()
+            },
+            b"outerShdw" => effects |= props.get(Key::wire("shadow")).is_none(),
+            b"glow" => effects |= props.get(Key::wire("glow")).is_none(),
+            b"reflection" | b"softEdge" | b"blur" | b"innerShdw" | b"prstShdw" => effects = true,
+            _ => effects |= blip,
+        }
+    }
+    if media {
+        loss.note(node, "media");
+        if props.get(Key::wire("link")).and_then(|v| v.as_text()) == Some("ppaction://media") {
+            props.retain(&mut |k, _| !matches!(k, "link" | "tooltip"));
+        }
+    }
+    if svg {
+        loss.note(node, "SVG source");
+    }
+    if effects {
+        loss.note(node, "unsupported effects");
+    }
+    Some(())
+}
