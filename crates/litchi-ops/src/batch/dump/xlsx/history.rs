@@ -1,0 +1,141 @@
+//! Estimate replay in command order. Each edit keeps its two workbook
+//! endpoints and the patch images of the parts that changed.
+use super::{BatchItem, Key, Props, SemanticLimits};
+use litchi_xlsx::workbook::{Change, Patch};
+
+/// A tab's insertion point for layout, before rows and cell values.
+#[derive(Default, Clone, Copy)]
+struct Sheet {
+    slot: usize,
+    before: usize,
+    edits: usize,
+    part: usize,
+    widths: usize,
+}
+
+pub(super) struct Budget {
+    room: usize,
+    slots: usize,
+    book: usize,
+    edits: usize,
+    widths: usize,
+    sheets: Vec<Sheet>,
+}
+
+fn payload(props: &Props<'_>) -> usize {
+    props
+        .iter()
+        .filter_map(|(_, v)| v.as_text())
+        .map(|s| s.len() * 8)
+        .sum()
+}
+
+impl Budget {
+    pub(super) fn new(items: &[BatchItem<'_>], count: usize) -> Self {
+        let limits = SemanticLimits::default();
+        let mut b = Self {
+            room: limits.max_snapshot_bytes(),
+            slots: limits.max_operations().saturating_sub(items.len()),
+            book: 8192,
+            edits: 0,
+            widths: 0,
+            sheets: vec![Sheet::default(); count + 1],
+        };
+        let mut tab = 1;
+        let mut run = 0;
+        for (i, item) in items.iter().enumerate() {
+            let Some(p) = item.props.as_ref() else {
+                continue;
+            };
+            let path = item.path.as_deref().unwrap_or_default();
+            let step = path.rsplit('/').next().unwrap_or_default();
+            let sheet = item.kind.as_deref() == Some("sheet");
+            if sheet {
+                tab += 1;
+            }
+            let row =
+                step.starts_with("row[") || step.as_bytes().first().is_some_and(u8::is_ascii_digit);
+            let cell = p.len() == 1 && matches!(p.as_slice()[0].0.as_str(), "value" | "formula");
+            let n = if row {
+                step.split_once(':')
+                    .and_then(|(a, z)| {
+                        Some(z.parse::<usize>().ok()? + 1 - a.parse::<usize>().ok()?)
+                    })
+                    .unwrap_or(1)
+            } else {
+                1
+            };
+            let size = if sheet {
+                713 + Patch::sheet_entry_overhead() + payload(p)
+            } else if row {
+                (40 + 24 * p.len()) * n
+            } else if cell {
+                96 + payload(p)
+            } else {
+                1024 + payload(p)
+            };
+            // Consecutive scalar assignments and row assignments are staged
+            // as runs. A change record is retained for every expanded target.
+            let kind = if row {
+                1
+            } else if cell {
+                2
+            } else {
+                0
+            };
+            let s = &mut b.sheets[tab];
+            if run != kind || kind == 0 {
+                b.edits += 1;
+                b.room = b.room.saturating_sub(2 * b.book + 2 * s.part + 2048);
+            }
+            run = kind;
+            b.room = b.room.saturating_sub(2 * size + n * size_of::<Change>());
+            b.book += size;
+            if sheet || (path == "/sheet[1]" && p.get(Key::wire("name")).is_some()) {
+                s.slot = i + 1;
+                s.before = b.book;
+                s.edits = b.edits;
+            } else {
+                s.part += size;
+            }
+        }
+        b
+    }
+
+    /// Tab-local columns can be written before the grid grows. Charge their
+    /// markup in both endpoints of all remaining edits, and again in
+    /// subsequent worksheet patches. Other optional items follow the grid.
+    pub(super) fn admit(
+        &mut self,
+        index: usize,
+        props: &Props<'_>,
+        columns: usize,
+    ) -> Option<usize> {
+        let s = self.sheets.get_mut(index)?;
+        let (slot, growth, cost) = if columns != 0 {
+            let growth = 64 + 24 * props.len();
+            let cost = 2 * (s.before + self.widths + s.widths)
+                + 2048
+                + columns * size_of::<Change>()
+                + 4 * growth * (self.edits - s.edits + 1);
+            (s.slot, growth, cost)
+        } else {
+            let growth = 128 + payload(props);
+            let copies = if index == 0 || props.get(Key::wire("scope")).is_some() {
+                4 * (self.edits + 1)
+            } else {
+                4
+            };
+            (0, growth, 2 * (self.book + s.part) + 4096 + copies * growth)
+        };
+        self.slots = self.slots.checked_sub(1)?;
+        self.room = self.room.checked_sub(cost)?;
+        self.book += growth;
+        s.part += growth;
+        if slot != 0 {
+            self.widths += growth;
+            s.widths += growth;
+        }
+        Some(slot)
+    }
+}

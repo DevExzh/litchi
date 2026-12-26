@@ -99,3 +99,66 @@ fn disjoint_breaks_at_the_same_position_warn_once_per_axis() {
         );
     }
 }
+#[test]
+fn columns_precede_expanding_rows_and_fit_the_history() {
+    for (rows, cols) in [(9999, 220), (0, 350)] {
+        let book = layout(&[rows], cols, false);
+        let sheet = replay(&book);
+        assert_eq!(sheet.matches(" ht=").count(), rows);
+        assert_eq!(sheet.matches("<col ").count(), cols);
+        assert!(book.dump().unwrap().warnings().is_empty());
+    }
+}
+
+#[test]
+fn many_short_sheets_keep_their_layout() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let bytes = settings::modify(&file.to_bytes().unwrap(), |parts| {
+        let sheet=parts.get("xl/worksheets/sheet1.xml").unwrap().replace("<sheetData/>",r#"<sheetViews><sheetView showGridLines="0" zoomScale="130" workbookViewId="0"/></sheetViews><cols><col min="1" max="1" width="13"/><col min="2" max="2" width="14"/><col min="3" max="3" width="15"/><col min="4" max="4" width="16"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row></sheetData><pageMargins left="0.55" right="0.55" top="1" bottom="1" header="0.25" footer="0.25"/>"#);
+        for i in 1..=100 {
+            parts.insert(format!("xl/worksheets/sheet{i}.xml"), sheet.clone());
+            if i == 1 {
+                continue;
+            }
+            for (path, end, tag) in [
+                (
+                    "xl/workbook.xml",
+                    "</sheets>",
+                    format!(
+                        r#"<sheet name="S{i}" sheetId="{i}" r:id="rId{}"/>"#,
+                        100 + i
+                    ),
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    "</Relationships>",
+                    format!(
+                        r#"<Relationship Id="rId{}" Type="{REL}/worksheet" Target="worksheets/sheet{i}.xml"/>"#,
+                        100 + i
+                    ),
+                ),
+                (
+                    "[Content_Types].xml",
+                    "</Types>",
+                    format!(
+                        r#"<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+                    ),
+                ),
+            ] {
+                let xml = parts.get_mut(path).unwrap();
+                xml.insert_str(xml.find(end).unwrap(), &tag);
+            }
+        }
+    });
+    let dump = open_bytes_owner(bytes, false).dump().unwrap();
+    assert_eq!(dump.items().len(), 901);
+    assert!(dump.warnings().is_empty());
+    let result = file.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let last = String::from_utf8(member(
+        &result.file().to_bytes().unwrap(),
+        "xl/worksheets/sheet100.xml",
+    ))
+    .unwrap();
+    assert_eq!(last.matches("<col ").count(), 4);
+    assert!(last.contains("zoomScale=\"130\"") && last.contains("pageMargins"));
+}

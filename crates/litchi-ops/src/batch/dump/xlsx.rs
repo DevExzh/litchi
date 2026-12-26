@@ -2,9 +2,12 @@
 use super::{BatchItem, ElementKind, Node, Out, Props};
 use crate::{Key, transaction::SemanticLimits};
 
+mod history;
+
 #[derive(Default)]
 pub(super) struct Sheets {
     items: Vec<(usize, &'static str, BatchItem<'static>)>,
+    columns: Vec<(usize, usize, BatchItem<'static>)>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
     warnings: Vec<super::Error>,
 }
@@ -103,6 +106,7 @@ impl Sheets {
             if col.collapsed() {
                 props.push(Key::wire("collapsed"), true);
             }
+            let count = (last.get() - first.get() + 1) as usize;
             let (first, last) = (first.a1(), last.a1());
             let mut item = BatchItem::new("set");
             item.path = Some(
@@ -113,7 +117,10 @@ impl Sheets {
                 }
                 .into(),
             );
-            self.push(index, "column layout", item, props);
+            if !props.is_empty() {
+                item.props = Some(props);
+                self.columns.push((index, count, item));
+            }
         }
         let mut refs = String::new();
         for (number, area) in merges.enumerate() {
@@ -269,48 +276,68 @@ impl Sheets {
         let mut names = Vec::new();
         let mut anchors = std::collections::HashMap::new();
         let mut order = false;
-        if !self.items.is_empty() || sheets > 1 {
-            // Replaying a standalone command retains the before/after package
-            // and both copies of each changed part. Reserve those copies for
-            // the existing plan, including escaped text, before spending any
-            // remaining history on optional layout.
-            let limits = SemanticLimits::default();
-            let mut size = 16 * 1024usize;
-            let mut edits = 0usize;
-            let mut scalar = false;
-            for item in &out.items {
-                order |= sheets > 1
-                    && item
-                        .props
+        let limits = SemanticLimits::default();
+        if out.items.len() > limits.max_operations() {
+            let mut remove = out.items.len() - limits.max_operations();
+            out.items.retain(|item| {
+                if remove > 0
+                    && let Some((sheet, step)) =
+                        item.path.as_deref().and_then(|p| p.rsplit_once('/'))
+                    && (step.starts_with("row[")
+                        || step.as_bytes().first().is_some_and(u8::is_ascii_digit))
+                {
+                    remove -= 1;
+                    if let Some(n) = sheet
+                        .strip_prefix("/sheet[")
+                        .and_then(|n| n.strip_suffix(']'))
+                        .and_then(|n| n.parse().ok())
+                    {
+                        self.skipped
+                            .insert((n, "row layout at the batch item limit"));
+                    }
+                    return false;
+                }
+                true
+            });
+            if remove > 0 {
+                out.items.truncate(limits.max_operations());
+                self.skipped.insert((0, "content at the batch item limit"));
+            }
+        }
+        if !self.items.is_empty() || !self.columns.is_empty() || sheets > 1 {
+            order = sheets > 1
+                && out.items.iter().any(|i| {
+                    i.props
                         .as_ref()
                         .and_then(|p| p.get(Key::wire("formula")))
                         .and_then(crate::PropValue::as_text)
-                        .is_some_and(|s| s.contains('!'));
-                let cell = item.props.as_ref().is_some_and(|props| {
-                    props.len() == 1
-                        && props
-                            .iter()
-                            .all(|(k, _)| matches!(k.as_str(), "value" | "formula"))
+                        .is_some_and(|s| s.contains('!'))
                 });
-                edits += usize::from(!cell || !scalar);
-                scalar = cell;
-                size = size.saturating_add(if cell { 256 } else { 1024 });
-                if let Some(props) = &item.props {
-                    for (_, v) in props.iter() {
-                        size = size.saturating_add(8 * v.as_text().map_or(0, str::len));
-                    }
+            let mut budget = history::Budget::new(&out.items, sheets);
+            let mut early = Vec::new();
+            for (index, count, item) in self.columns {
+                if let Some(slot) = budget
+                    .admit(index, item.props.as_ref().expect("column"), count)
+                    .filter(|&i| i != 0)
+                {
+                    early.push((slot, item));
+                } else {
+                    self.skipped.insert((index, "column layout"));
                 }
             }
+            let mut end = out.items.len();
+            out.items.resize_with(end + early.len(), BatchItem::default);
+            for (offset, (slot, item)) in early.into_iter().enumerate().rev() {
+                for i in (slot..end).rev() {
+                    out.items.swap(i, i + offset + 1);
+                }
+                out.items[slot + offset] = item;
+                end = slot;
+            }
             for (index, what, item) in self.items {
-                let bytes = item.props.as_ref().map_or(0, |props| {
-                    props
-                        .iter()
-                        .map(|(_, v)| 8 * v.as_text().map_or(0, str::len))
-                        .sum::<usize>()
-                });
-                let next = size.saturating_add(1024 + bytes);
-                if out.items.len() + names.len() >= limits.max_operations()
-                    || next.saturating_mul(4 * (edits + 1)) > limits.max_snapshot_bytes()
+                if budget
+                    .admit(index, item.props.as_ref().expect("extra"), 0)
+                    .is_none()
                 {
                     // A populated anchor already has a command. Preserve its
                     // merge even when a separate list would exceed the budget.
@@ -338,8 +365,6 @@ impl Sheets {
                 } else {
                     out.items.push(item);
                 }
-                size = next;
-                edits += 1;
             }
         }
         if !anchors.is_empty() {
