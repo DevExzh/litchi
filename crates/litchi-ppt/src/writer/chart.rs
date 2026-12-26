@@ -489,6 +489,7 @@ pub(crate) struct ChartFrame {
     /// External-object identifier referenced by the frame's `ExObjRefAtom`.
     ex_obj_id: u32,
     pub(super) preview: Option<super::PictureId>,
+    pub(super) media: bool,
 }
 
 impl ChartFrame {
@@ -525,6 +526,7 @@ impl ChartFrame {
             bottom,
             ex_obj_id,
             preview: None,
+            media: false,
         })
     }
 }
@@ -610,7 +612,7 @@ pub(crate) fn chart_storage_record(
 ///
 /// Layout per [MS-ODRAW] and POI `HSLFOLEShape`: an `Sp` record with the
 /// picture-frame shape type, a `ClientAnchor`, and a `ClientData` record
-/// holding only the `ExObjRefAtom`.
+/// holding the `ExObjRefAtom` and, for media, its click action.
 pub(crate) fn build_chart_sp_container(
     frame: &ChartFrame,
     shape_id: u32,
@@ -659,6 +661,14 @@ pub(crate) fn build_chart_sp_container(
     let mut client_data =
         EscherBuilder::new(header_version::CONTAINER, 0, record_type::CLIENT_DATA);
     client_data.add_data(&reference.build()?);
+    if frame.media {
+        let click = crate::Interaction::new(
+            crate::InteractionTrigger::Click,
+            crate::InteractionAction::Media,
+            crate::InteractionLinkTarget::Nil,
+        );
+        client_data.add_data(&click.to_bytes(&Default::default()).map_err(Error::other)?);
+    }
     container.add_data(&client_data.build()?);
 
     container.build()

@@ -268,3 +268,37 @@ fn sounds_follow_the_text_environment() {
     sounding.remove(position);
     assert_eq!(sounding, silent);
 }
+
+#[test]
+fn shared_media_keeps_writer_ids_and_precedes_the_environment() {
+    use litchi_ppt::external_media::{EmbeddedWav, Media, Object};
+
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let sound = writer
+        .add_embedded_sound("tone.wav", minimal_wave())
+        .unwrap();
+    for x in [10, 70] {
+        let object = Object::EmbeddedWav(EmbeddedWav {
+            media: Media {
+                id: 1,
+                loop_playback: false,
+                rewind_after_playing: false,
+                narration: false,
+                unused: [0, 0],
+            },
+            sound_id: Some(sound.get()),
+            duration_ms: 0,
+        });
+        writer
+            .add_external_media(slide, x, 10, 40, 40, object)
+            .unwrap();
+    }
+    let first = write(&mut writer).unwrap();
+    assert_eq!(first, write(&mut writer).unwrap());
+    // DocumentAtom, ExObjList, Environment, SoundCollection, PPDrawingGroup.
+    assert_eq!(
+        &document_child_types(first)[..5],
+        &[1001, 1033, 1010, 2020, 1035]
+    );
+}

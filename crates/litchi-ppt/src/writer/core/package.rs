@@ -396,13 +396,67 @@ impl Builder {
             font_plan.save_with_fonts,
         )?;
         doc_container.write_child(&doc_atom);
+        // Reserve slide and notes IDs before chart and OLE storage IDs, even
+        // though PowerPoint places ExObjList before the text environment.
+        let mut slide_persist_ids = Vec::with_capacity(self.slides.len());
+        let mut slwt_entries = Vec::with_capacity(self.slides.len());
+        for (i, _slide) in self.slides.iter().enumerate() {
+            let pid = persist_builder.allocate_id();
+            slide_persist_ids.push(pid);
+            let slide_identifier = wire_index(256 + i)?;
+            slwt_entries.push((pid, slide_identifier));
+        }
+        let mut notes_persist_ids: Vec<Option<u32>> = vec![None; self.slides.len()];
+        let mut notes_slwt_entries = Vec::new();
+        for (i, slide) in self.slides.iter().enumerate() {
+            let has_notes = slide.notes.as_ref().is_some_and(|notes| !notes.is_empty())
+                || slide.notes_page.is_some();
+            if has_notes {
+                let notes_pid = persist_builder.allocate_id();
+                notes_persist_ids[i] = Some(notes_pid);
+                let slide_identifier = wire_index(256 + i)?;
+                notes_slwt_entries.push((notes_pid, slide_identifier));
+            }
+        }
+
+        let (sound_collection, sound_id_mapping) =
+            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
+        // ExObjList for hyperlinks, charts, OLE objects and media.
+        let chart_plans = self.plan_charts(&mut persist_builder)?;
+        let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
+        let media_plans = Self::plan_media_objects(
+            &self.slides,
+            self.hyperlinks.id_seed(),
+            chart_plans.len(),
+            &ole_plans,
+        )?;
+        let mut ole_records: Vec<Vec<u8>> = ole_plans
+            .iter()
+            .map(|plan| {
+                plan.embed_container_bytes(&self.slides[plan.slide].ole_objects[plan.object])
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for plan in &media_plans {
+            ole_records.push(plan.record(&self.slides, &sound_id_mapping)?);
+        }
+        let ex_obj_list = super::super::chart::build_ex_obj_list_with_ole(
+            &self.hyperlinks,
+            &chart_plans,
+            &ole_records,
+            media_plans
+                .last()
+                .map(|plan| plan.ex_obj_id)
+                .or_else(|| ole_plans.last().map(|plan| plan.ex_obj_id)),
+        )?;
+        if !ex_obj_list.is_empty() {
+            doc_container.write_child(&ex_obj_list);
+        }
+
         // 2.2) Environment (with FontCollection)
         doc_container.write_child(&font_plan.environment);
 
         // Animation, shape and text actions and embedded WAV media refer to this
         // table. PowerPoint refuses the file unless it follows the environment.
-        let (sound_collection, sound_id_mapping) =
-            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
         if !sound_collection.is_empty() {
             doc_container.write_child(&sound_collection);
         }
@@ -472,81 +526,16 @@ impl Builder {
             doc_container.write_child(value);
         }
 
-        // SlideListWithText (SLIDES) for non-empty presentations
-        let mut slide_persist_ids = Vec::with_capacity(self.slides.len());
-        let mut slwt_entries = Vec::with_capacity(self.slides.len());
-        for (i, _slide) in self.slides.iter().enumerate() {
-            let pid = persist_builder.allocate_id();
-            slide_persist_ids.push(pid);
-            let slide_identifier = wire_index(256 + i)?;
-            slwt_entries.push((pid, slide_identifier));
-        }
         if !slwt_entries.is_empty() {
             use super::super::records::create_slide_list_with_text_slides;
             let slwt = create_slide_list_with_text_slides(&slwt_entries)?;
             doc_container.write_child(&slwt);
         }
 
-        // Pre-allocate notes persist IDs and advertise notes through the
-        // instance=2 SlideListWithText. The notes and their owning slides use
-        // the same slide identifier, which is how PowerPoint and the reader
-        // associate a NotesAtom with its slide.
-        let mut notes_persist_ids: Vec<Option<u32>> = vec![None; self.slides.len()];
-        let mut notes_slwt_entries = Vec::new();
-        for (i, slide) in self.slides.iter().enumerate() {
-            let has_notes = slide.notes.as_ref().is_some_and(|notes| !notes.is_empty())
-                || slide.notes_page.is_some();
-            if has_notes {
-                let notes_pid = persist_builder.allocate_id();
-                notes_persist_ids[i] = Some(notes_pid);
-                let slide_identifier = wire_index(256 + i)?;
-                notes_slwt_entries.push((notes_pid, slide_identifier));
-            }
-        }
         if !notes_slwt_entries.is_empty() {
             use super::super::records::create_slide_list_with_text_notes;
             let slwt_notes = create_slide_list_with_text_notes(&notes_slwt_entries)?;
             doc_container.write_child(&slwt_notes);
-        }
-
-        // ExObjList for hyperlinks, charts, OLE objects and media.
-        let chart_plans = self.plan_charts(&mut persist_builder)?;
-        let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
-        let media_plans = Self::plan_media_objects(
-            &mut self.slides,
-            self.hyperlinks.id_seed(),
-            chart_plans.len(),
-            &ole_plans,
-            &sound_id_mapping,
-        )?;
-        let mut ole_records: Vec<Vec<u8>> = ole_plans
-            .iter()
-            .map(|plan| {
-                plan.embed_container_bytes(&self.slides[plan.slide].ole_objects[plan.object])
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ole_records.extend(
-            media_plans
-                .iter()
-                .map(|plan| {
-                    self.slides[plan.slide].media_objects[plan.object]
-                        .object
-                        .to_record_bytes()
-                        .map_err(|error| WriteError::InvalidData(error.to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        );
-        let ex_obj_list = super::super::chart::build_ex_obj_list_with_ole(
-            &self.hyperlinks,
-            &chart_plans,
-            &ole_records,
-            media_plans
-                .last()
-                .map(|plan| plan.ex_obj_id)
-                .or_else(|| ole_plans.last().map(|plan| plan.ex_obj_id)),
-        )?;
-        if !ex_obj_list.is_empty() {
-            doc_container.write_child(&ex_obj_list);
         }
 
         // NamedShows (custom slide shows) in Document container
@@ -725,13 +714,15 @@ impl Builder {
                 object_frames.extend(ole_frames);
                 for plan in media_plans.iter().filter(|plan| plan.slide == i) {
                     let object = &slide.media_objects[plan.object];
-                    object_frames.push(super::super::chart::ChartFrame::new(
+                    let mut frame = super::super::chart::ChartFrame::new(
                         object.x,
                         object.y,
                         object.width,
                         object.height,
                         plan.ex_obj_id,
-                    )?);
+                    )?;
+                    frame.media = true;
+                    object_frames.push(frame);
                 }
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {
                     append_dg_container_with_charts_and_groups(

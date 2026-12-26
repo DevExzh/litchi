@@ -13,11 +13,10 @@ use crate::writer::records::{RecordBuilder, record_type};
 
 impl Builder {
     pub(in crate::writer::core) fn plan_media_objects(
-        slides: &mut [super::WritableSlide],
+        slides: &[super::WritableSlide],
         hyperlink_seed: u32,
         chart_count: usize,
         ole_plans: &[OlePlan],
-        sound_ids: &std::collections::HashMap<u32, u32>,
     ) -> Result<Vec<MediaPlan>, WriteError> {
         let mut next_id =
             hyperlink_seed.saturating_add(u32::try_from(chart_count).unwrap_or(u32::MAX));
@@ -25,17 +24,11 @@ impl Builder {
             next_id = plan.ex_obj_id;
         }
         let mut plans = Vec::new();
-        for (slide_index, slide) in slides.iter_mut().enumerate() {
-            for (object_index, positioned) in slide.media_objects.iter_mut().enumerate() {
+        for (slide_index, slide) in slides.iter().enumerate() {
+            for object_index in 0..slide.media_objects.len() {
                 next_id = next_id.checked_add(1).ok_or_else(|| {
                     WriteError::InvalidData("external-object ID space exhausted".into())
                 })?;
-                set_media_id(&mut positioned.object, next_id);
-                if let crate::external_media::Object::EmbeddedWav(value) = &mut positioned.object
-                    && let Some(sound_id) = value.sound_id
-                {
-                    value.sound_id = sound_ids.get(&sound_id).copied();
-                }
                 plans.push(MediaPlan {
                     slide: slide_index,
                     object: object_index,
@@ -108,6 +101,26 @@ pub(in crate::writer::core) struct MediaPlan {
     pub slide: usize,
     pub object: usize,
     pub ex_obj_id: u32,
+}
+
+impl MediaPlan {
+    pub(in crate::writer::core) fn record(
+        &self,
+        slides: &[super::WritableSlide],
+        sound_ids: &std::collections::HashMap<u32, u32>,
+    ) -> Result<Vec<u8>, WriteError> {
+        // File IDs are dense and can change when more resources are registered.
+        let mut object = slides[self.slide].media_objects[self.object].object.clone();
+        set_media_id(&mut object, self.ex_obj_id);
+        if let crate::external_media::Object::EmbeddedWav(value) = &mut object
+            && let Some(id) = value.sound_id
+        {
+            value.sound_id = sound_ids.get(&id).copied();
+        }
+        object
+            .to_record_bytes()
+            .map_err(|error| WriteError::InvalidData(error.to_string()))
+    }
 }
 
 fn set_media_id(object: &mut crate::external_media::Object, id: u32) {
