@@ -136,6 +136,17 @@ fn rewrite(
     limits: &crate::SourceLimits,
     replacement: &dyn Fn(&str) -> Result<Option<String>>,
 ) -> Result<()> {
+    for record in globals.records.iter().filter(|r| r.kind == stream::LBL) {
+        let p = record.payload(bytes);
+        if p.len() >= 15
+            && p.contains(&b'#')
+            && let Ok(start) = super::name_end(p, usize::from(p[3]), 14)
+            && let Some((tokens, extra)) =
+                p[start..].split_at_checked(usize::from(stream::u16_at(p, 4)))
+        {
+            formula_link(tokens, extra, replacement)?;
+        }
+    }
     // BoundSheet order can differ from the physical sheet order.
     let mut sheets = Vec::new();
     for sheet in &globals.bounds {
@@ -163,10 +174,10 @@ fn rewrite(
                     _ => 14,
                 };
                 let p = r.payload(bytes);
-                if let Some(tokens) =
-                    p.get(start..start + usize::from(stream::u16_at(p, start - 2)))
-                {
-                    check = formula_link(tokens, replacement);
+                if let Some((tokens, extra)) = p.get(start..).and_then(|data| {
+                    data.split_at_checked(usize::from(stream::u16_at(p, start - 2)))
+                }) {
+                    check = formula_link(tokens, extra, replacement);
                 }
             }
         })?;
@@ -236,25 +247,59 @@ fn rewrite(
     Ok(())
 }
 
-// HYPERLINK's literal destination is text, independent of XTI indices.
-// Inspect only candidate formulas. Preserve their encoded expression.
-fn formula_link(tokens: &[u8], replacement: &dyn Fn(&str) -> Result<Option<String>>) -> Result<()> {
-    if tokens.contains(&b'#')
-        && tokens.windows(2).any(|w| w == 359u16.to_le_bytes())
-        && let Some(text) = crate::formula::render_formula(tokens, None)
-    {
-        for tail in text.split("HYPERLINK(\"#").skip(1) {
-            if let Some((location, _)) = tail.split_once('"')
-                && replacement(location)?.is_some()
-            {
-                return Err(field_refusal(
+// Keep references opaque. We need the argument tree, not the value or
+// rendered spelling of a link's label, which may itself be a name.
+struct LinkOperands;
+impl crate::formula_expr::DecodeContext for LinkOperands {
+    fn scope(&self, _: u16) -> Option<litchi_sheet::formula::SheetScope> {
+        Some(litchi_sheet::formula::SheetScope::Local)
+    }
+    fn name(&self, _: u16) -> Option<crate::formula_expr::NameTarget> {
+        Some(crate::formula_expr::NameTarget::Defined(
+            litchi_sheet::formula::NameRef {
+                scope: litchi_sheet::formula::SheetScope::Local,
+                name: String::new(),
+            },
+        ))
+    }
+    fn extern_name(&self, _: u16, index: u16) -> Option<crate::formula_expr::NameTarget> {
+        self.name(index)
+    }
+}
+
+fn formula_link(
+    tokens: &[u8],
+    extra: &[u8],
+    replacement: &dyn Fn(&str) -> Result<Option<String>>,
+) -> Result<()> {
+    use litchi_sheet::formula::{Expr, Function};
+    // The function index is only a prefilter. The BIFF decoder identifies
+    // calls and their first arguments at actual token boundaries.
+    if !tokens.contains(&b'#') || !tokens.windows(2).any(|w| w == 359u16.to_le_bytes()) {
+        return Ok(());
+    }
+    let Ok(expr) = crate::formula_expr::decode(tokens, extra, (0, 0), &LinkOperands) else {
+        return Ok(());
+    };
+    let mut check = Ok(());
+    expr.walk(&mut |node| {
+        if let Expr::Call(Function::Named(name), args) = node
+            && name == "HYPERLINK"
+            && let Some(Expr::Text(text)) = args.first()
+            && let Some(location) = text.strip_prefix('#')
+            && check.is_ok()
+        {
+            check = match replacement(location) {
+                Ok(None) => Ok(()),
+                Ok(Some(_)) => Err(field_refusal(
                     "name",
                     "an internal hyperlink formula refers to this name",
-                ));
-            }
+                )),
+                Err(e) => Err(e),
+            };
         }
-    }
-    Ok(())
+    });
+    check
 }
 
 // Shape links are OfficeArt IHlink properties, including in nested

@@ -515,7 +515,16 @@ fn embedded_internal_links_prevent_a_dangling_sheet_reference() {
         .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
         .unwrap()
         .file;
-    for picture in [true, false] {
+    let book = book
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Budget")
+                .prop(Key::wire("ref"), "Other!$A$2"),
+        )
+        .unwrap()
+        .file;
+    for (picture, named) in [(true, false), (false, false), (false, true)] {
         let node = if picture {
             NewNode::wire("picture")
                 .prop(Key::wire("src"), PNG)
@@ -539,13 +548,16 @@ fn embedded_internal_links_prevent_a_dangling_sheet_reference() {
                 .collect();
             data[at + 8..at + 44].copy_from_slice(&place);
         } else {
-            // Keep both literal arguments and select HYPERLINK instead of SUM.
+            // Select HYPERLINK. The label may reference a defined name.
             let at = data
                 .windows(6)
                 .position(|p| p == b"Go\x42\x02\x04\x00")
                 .unwrap()
                 + 4;
             data[at..at + 2].copy_from_slice(&359u16.to_le_bytes());
+            if named {
+                data[at - 7..at - 2].copy_from_slice(&[0x43, 1, 0, 0, 0]);
+            }
         }
         let mut ole = litchi_cfb::OleWriter::new();
         ole.create_stream_owned(&["Workbook"], data).unwrap();
@@ -558,7 +570,19 @@ fn embedded_internal_links_prevent_a_dangling_sheet_reference() {
         assert_eq!(e.code(), litchi_ops::Code::UnsupportedProperty);
         assert_eq!(e.property_wire(), Some("NaMe"));
         assert!(e.message().contains("hyperlink"));
-        assert!(file.remove("/Sheet1").is_err());
+        assert!(
+            file.remove("/Sheet1")
+                .unwrap_err()
+                .message()
+                .contains("hyperlink")
+        );
+        for props in [
+            props! {Key::wire("NaMe")=>"Renamed",Key::wire("hidden")=>true},
+            props! {Key::wire("hidden")=>true,Key::wire("NaMe")=>"Renamed"},
+        ] {
+            let error = file.set("/Sheet1", props).unwrap_err();
+            assert_eq!(error.property_wire(), Some("NaMe"));
+        }
         file.set("/Other", props! {Key::wire("name")=>"Elsewhere"})
             .unwrap();
     }

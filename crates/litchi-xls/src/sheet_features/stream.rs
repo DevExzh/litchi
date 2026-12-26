@@ -208,6 +208,12 @@ pub(super) fn visit_substream(
     start: usize,
     mut visit: impl FnMut(Raw),
 ) -> Result<()> {
+    walk_substream(stream, start, &mut visit)
+}
+
+// Share the BIFF framing loop between link dependency checks and projections.
+#[inline(never)]
+fn walk_substream(stream: &[u8], start: usize, visit: &mut dyn FnMut(Raw)) -> Result<()> {
     let (kind, end) = header(stream, start)?;
     if kind != BOF {
         return Err(Error::InvalidData(
