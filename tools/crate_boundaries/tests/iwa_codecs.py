@@ -281,6 +281,63 @@ class IwaCodecBoundaryTests(unittest.TestCase):
             schema.write_text(source + extra, encoding="utf-8")
             self.assertTrue(audit(self.root), extra)
 
+    def test_schema_rejects_grouped_projection_exports(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        source = schema.read_text(encoding="utf-8")
+        for export in (
+            "pub use self::{\n    buffa_archive_header_generated as archive,\n"
+            "    buffa_formula_generated as projection,\n};",
+            "pub use self::{Message as Other, /* ; } */ buffa_formula_generated::{\n"
+            "    self as projection, // ;\n    LitchiIwaFormulaProjection::{FormulaArchive},\n}};",
+            "pub use {crate::{Message as Other, r#buffa_formula_generated as view}};",
+        ):
+            with self.subTest(export=export):
+                schema.write_text(source + export, encoding="utf-8")
+                line = source.count("\n") + 1
+                self.assertEqual(
+                    iwa_codecs.audit_iwa_schema_projections(self.root),
+                    [f"schema re-exports a generated view: {common.IWA_PROTOS_FACADE_SOURCE}:{line}"],
+                )
+
+    def test_projection_imports_track_only_the_generated_branches(self):
+        imports = (
+            "use self::{buffa_formula_generated::{self as inner,\n"
+            "    LitchiIwaFormulaProjection::{FormulaArchive as Record}},\n"
+            "    Message as Ordinary};\n"
+        )
+        views = common.IWA_CODEC_EXPOSED_VIEWS
+        leaks = common._rust_root_generated_public_leaks
+        for export in (
+            "pub use self::{inner as exposed};",
+            "pub type Exposed = Record;",
+            "use inner as next; pub use next as exposed;",
+        ):
+            with self.subTest(export=export):
+                self.assertEqual(leaks(imports + export, views), (4,))
+        self.assertEqual(leaks("pub use self::Record as Exposed;\n" + imports, views), (1,))
+        safe = imports + (
+            "pub use self::{Ordinary as Public, /* inner */ DecodeError};\n"
+            "pub fn helper() { let _ = inner::LitchiIwaFormulaProjection::FormulaArchive::default(); }"
+        )
+        self.assertEqual(leaks(safe, views), ())
+
+    def test_duration_facade_rejects_grouped_transaction_exports(self):
+        semantic = numbers.NUMBERS_TABLE_CELL_DURATION_FORMAT_SEMANTIC_SOURCE
+        self.copy_sources(
+            semantic,
+            numbers.NUMBERS_TABLE_CELL_DURATION_FORMAT_OWNER_SOURCE,
+            numbers.NUMBERS_PACKAGE_SOURCE,
+            numbers.NUMBERS_SOURCE_ROOT / "cell/data_format.rs",
+            Path("crates/litchi-iwa-common/src/table/cell/data_format/duration.rs"),
+        )
+        self.assert_rejected(
+            numbers.audit_numbers_table_cell_duration_format_facade_source_topology,
+            semantic,
+            "pub use self::{transaction::{Edit, Error as TransactionError}};",
+            "flat transaction export Edit",
+        )
+
     def test_each_codec_view_requires_one_hidden_inline_projection(self):
         self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
         schema = self.root / common.IWA_PROTOS_FACADE_SOURCE

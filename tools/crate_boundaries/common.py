@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .codec_source import iwa_codec_source, iwa_codec_views
+from .rust_imports import root_imports
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -2982,45 +2983,30 @@ def _rust_root_generated_public_leaks(
     if not modules:
         return ()
     code = _mask_rust_non_code(source)
-    module_pattern = re.compile(
-        r"(?<![A-Za-z0-9_#])(?:" + "|".join(
-            re.escape(module) for module in sorted(modules, key=len, reverse=True)
-        ) + r")(?![A-Za-z0-9_#])"
-    )
-    aliases: set[str] = set()
+    # Each leaf has its own origin. An unrelated sibling of a generated
+    # import must not become a generated alias just because it comes later.
+    imports: dict[str, list[tuple[str, int | None]]] = {}
+    for visibility, line, path, binding in root_imports(code):
+        root = path[1] if len(path) > 1 and path[0] in {"self", "crate"} else path[0]
+        origin = next((name for name in path if name in modules), root)
+        imports.setdefault(origin, []).append((binding, line if visibility else None))
+
+    # Rust resolves imports independently of the order of their declarations.
     leaking_lines: set[int] = set()
-    use_pattern = re.compile(
-        r"(?m)^[ \t]*(?P<visibility>pub(?:[ \t]*\([^()\r\n]*\))?[ \t\r\n]+)?"
-        r"use\b"
-    )
+    generated = set(modules)
+    pending = list(modules)
+    while pending:
+        for binding, line in imports.get(pending.pop(), ()):
+            if line is not None:
+                leaking_lines.add(line)
+            if binding not in {"_", "*"} and binding not in generated:
+                generated.add(binding)
+                pending.append(binding)
+
     public_item_pattern = re.compile(
         r"(?m)^[ \t]*pub(?:[ \t]*\([^()\r\n]*\))?[ \t\r\n]+"
         r"(?P<kind>type|struct|enum|trait|union|const|static|fn)\b"
     )
-
-    for match in use_pattern.finditer(code):
-        if _rust_brace_depth_at(code, match.start()) != 0:
-            continue
-        end = _rust_statement_end(code, match.end())
-        declaration = code[match.start() : end]
-        direct = module_pattern.search(declaration) is not None
-        for alias in re.finditer(
-            r"\b(?:r#)?[A-Za-z_][A-Za-z0-9_]*\b[ \t\r\n]+as[ \t\r\n]+"
-            r"(?:r#)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\b",
-            declaration,
-        ):
-            prefix = declaration[: alias.start("name")]
-            if module_pattern.search(prefix) is not None:
-                aliases.add(alias.group("name"))
-        public = match.group("visibility") is not None
-        if public and (direct or any(
-            re.search(
-                rf"(?<![A-Za-z0-9_#]){re.escape(alias)}(?![A-Za-z0-9_#])",
-                declaration,
-            )
-            for alias in aliases
-        )):
-            leaking_lines.add(code.count("\n", 0, match.start()) + 1)
 
     for match in public_item_pattern.finditer(code):
         if _rust_brace_depth_at(code, match.start()) != 0:
@@ -3031,13 +3017,7 @@ def _rust_root_generated_public_leaks(
             if balanced_end is not None:
                 end = balanced_end
         declaration = code[match.start() : end]
-        if module_pattern.search(declaration) is not None or any(
-            re.search(
-                rf"(?<![A-Za-z0-9_#]){re.escape(alias)}(?![A-Za-z0-9_#])",
-                declaration,
-            )
-            for alias in aliases
-        ):
+        if any(word[1] in generated for word in RUST_IDENTIFIER.finditer(declaration)):
             leaking_lines.add(code.count("\n", 0, match.start()) + 1)
     return tuple(sorted(leaking_lines))
 

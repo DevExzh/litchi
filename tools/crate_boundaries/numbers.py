@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .iwa_codecs import WIRE_CRATE, check_cell_projection
 from .codec_source import iwa_codec_source
+from .rust_imports import root_imports
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_SECTION_HEADER,
@@ -71,7 +72,6 @@ from .common import (
     _rust_root_canonical_exports,
     _rust_root_level_matches,
     _rust_root_level_module_declarations,
-    _rust_statement_end,
     _rust_top_level_function_bodies,
     _table_merge_transaction_has_marker,
     field,
@@ -9590,20 +9590,20 @@ def audit_numbers_table_cell_duration_format_facade_source_topology(
 
     # Transaction types belong below the nested namespace; a root flat alias
     # silently recreates the retired monolithic surface.
-    semantic_code = _mask_rust_non_code(semantic_source)
-    for use_match in _rust_root_level_matches(
-        semantic_source,
-        re.compile(r"(?m)^[ \t]*pub\s+use\b"),
-    ):
-        statement_end = _rust_statement_end(semantic_code, use_match.end())
-        declaration = semantic_code[use_match.start() : statement_end]
+    for visibility, _, path, binding in root_imports(_mask_rust_non_code(semantic_source)):
+        if visibility != "pub":
+            continue
+        # The common duration value has its own range-construction Error.
+        if binding == "Error" and path == (
+            "litchi_iwa_common", "table", "cell", "data_format", "duration", "Error"
+        ):
+            continue
         for name in NUMBERS_TABLE_CELL_DURATION_FORMAT_TRANSACTION_TYPES:
-            if not re.search(rf"\b{re.escape(name)}\b", declaration):
-                continue
-            violations.append(
-                "focused litchi-numbers Duration-format public API retains flat "
-                f"transaction export {name}: {NUMBERS_TABLE_CELL_DURATION_FORMAT_SEMANTIC_SOURCE}"
-            )
+            if name in path or name == binding:
+                violations.append(
+                    "focused litchi-numbers Duration-format public API retains flat "
+                    f"transaction export {name}: {NUMBERS_TABLE_CELL_DURATION_FORMAT_SEMANTIC_SOURCE}"
+                )
 
     data_format_path = root / Path("crates/litchi-numbers/src/cell/data_format.rs")
     data_format_source = (
