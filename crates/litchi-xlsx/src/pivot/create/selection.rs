@@ -5,63 +5,10 @@ use super::grid::{datum, member};
 use super::view::View;
 use super::{Source, bad, unsupported};
 use crate::Result;
-use crate::pivot::{SortType, cache::Item};
+use crate::pivot::cache::Item;
 use crate::sheet::key;
 
-/// Order of the row and column labels, or of the outer rows by the first measure.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum Order {
-    #[default]
-    Manual,
-    Ascending,
-    Descending,
-    CustomAscending,
-    CustomDescending,
-    ValueAscending,
-    ValueDescending,
-}
-
-impl Order {
-    pub(in crate::pivot) fn custom(self) -> bool {
-        !matches!(self, Self::Ascending | Self::Descending)
-    }
-
-    pub(in crate::pivot) fn by_value(self) -> bool {
-        matches!(self, Self::ValueAscending | Self::ValueDescending)
-    }
-
-    pub(super) fn direction(self) -> SortType {
-        match self {
-            Self::Manual => SortType::Manual,
-            Self::Ascending | Self::CustomAscending | Self::ValueAscending => SortType::Ascending,
-            _ => SortType::Descending,
-        }
-    }
-}
-
-/// Optional changes to the order and selection of axis members.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Selection {
-    /// The axis order. Manual clears automatic sorting.
-    pub order: Option<Order>,
-    /// Rank outer row labels by the first measure, including ties.
-    pub top_n: Option<u32>,
-    /// Remove a stored top filter.
-    pub clear_top: bool,
-    /// A row field, comparison and one or two operands separated by colons.
-    pub label_filter: Option<String>,
-    pub(in crate::pivot) saved: Option<Caption>,
-}
-
-/// Preserve separate operands even when they contain wire delimiters.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::pivot) struct Caption {
-    pub column: String,
-    pub op: usize,
-    pub first: String,
-    pub second: String,
-}
+pub use litchi_sheet::pivot::{Order, Selection};
 
 // Excel's built-in English custom lists. Other labels retain their lexical order.
 pub(super) fn calendar(label: &str) -> i64 {
@@ -221,169 +168,171 @@ pub(super) enum Inclusion {
     Both,
 }
 
-impl Selection {
-    /// Select records without removing them from the cache.
-    pub(super) fn apply(&self, source: &Source, view: &mut View) -> Result<Vec<Inclusion>> {
-        if self.order.is_none()
-            && self.top_n.is_none()
-            && self.saved.is_none()
-            && self.label_filter.is_none()
-        {
-            return Ok(Vec::new());
-        }
-        self.select(source, view)
+/// Select records without removing them from the cache.
+pub(super) fn apply(
+    selection: &Selection,
+    source: &Source,
+    view: &mut View,
+) -> Result<Vec<Inclusion>> {
+    if selection.order.is_none()
+        && selection.top_n.is_none()
+        && selection.saved.is_none()
+        && selection.label_filter.is_none()
+    {
+        return Ok(Vec::new());
     }
+    select(selection, source, view)
+}
 
-    #[cold]
-    fn select(&self, source: &Source, view: &mut View) -> Result<Vec<Inclusion>> {
-        let records = &source.records.records;
-        let order = self.order.unwrap_or_default();
-        if order != Order::Manual && view.rows.is_empty() && view.cols.is_empty() {
-            return Err(unsupported("sort", "sorting needs a row or column field"));
+#[cold]
+fn select(selection: &Selection, source: &Source, view: &mut View) -> Result<Vec<Inclusion>> {
+    let records = &source.records.records;
+    let order = selection.order.unwrap_or_default();
+    if order != Order::Manual && view.rows.is_empty() && view.cols.is_empty() {
+        return Err(unsupported("sort", "sorting needs a row or column field"));
+    }
+    let label = if let Some(c) = &selection.saved {
+        Some(Label::bind(
+            source, view, &c.column, c.op, &c.first, &c.second,
+        )?)
+    } else {
+        selection
+            .label_filter
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|text| Label::parse(source, view, text))
+            .transpose()?
+    };
+    let top = selection.top_n;
+    let mut visible = Vec::new();
+    if let Some(label) = &label {
+        let column = &source.cache.cache_fields[label.field as usize];
+        let (a, b) = (key(label.first), key(label.second));
+        // Excel compares a suffix to the displayed label even when
+        // the field contains both numbers and strings.
+        if label.op != 3
+            && [label.first, label.second]
+                .iter()
+                .any(|v| v.trim().parse::<f64>().is_ok())
+            && column
+                .shared_items
+                .iter()
+                .any(|v| matches!(v, Item::Number(_)))
+            && column
+                .shared_items
+                .iter()
+                .any(|v| !matches!(v, Item::Number(_) | Item::Missing))
+        {
+            return Err(unsupported(
+                "labelFilter",
+                "numeric bounds on mixed pivot labels are ambiguous",
+            ));
         }
-        let label = if let Some(c) = &self.saved {
-            Some(Label::bind(
-                source, view, &c.column, c.op, &c.first, &c.second,
-            )?)
-        } else {
-            self.label_filter
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(|text| Label::parse(source, view, text))
-                .transpose()?
-        };
-        let top = self.top_n;
-        let mut visible = Vec::new();
-        if let Some(label) = &label {
-            let column = &source.cache.cache_fields[label.field as usize];
-            let (a, b) = (key(label.first), key(label.second));
-            // Excel compares a suffix to the displayed label even when
-            // the field contains both numbers and strings.
-            if label.op != 3
-                && [label.first, label.second]
-                    .iter()
-                    .any(|v| v.trim().parse::<f64>().is_ok())
-                && column
-                    .shared_items
-                    .iter()
-                    .any(|v| matches!(v, Item::Number(_)))
-                && column
-                    .shared_items
-                    .iter()
-                    .any(|v| !matches!(v, Item::Number(_) | Item::Missing))
-            {
-                return Err(unsupported(
-                    "labelFilter",
-                    "numeric bounds on mixed pivot labels are ambiguous",
-                ));
-            }
-            let mut keep = Vec::new();
-            for item in &column.shared_items {
-                let text;
-                let name = match item {
-                    Item::String(s) => s.as_str(),
-                    Item::Missing => "(blank)",
-                    Item::DateTime(_) => {
-                        return Err(unsupported(
-                            "labelFilter",
-                            "date filters require a calendar",
-                        ));
-                    },
-                    _ => {
-                        text = item.as_string();
-                        &text
-                    },
-                };
-                keep.push(if label.matches(&key(name), &a, &b) {
-                    Inclusion::Both
-                } else {
-                    Inclusion::Neither
-                });
-            }
-            visible.extend(
-                records
-                    .iter()
-                    .map(|row| keep[member(&row.values, label.field) as usize]),
-            );
-        }
-        if top.is_some() || order.by_value() {
-            let key = if top.is_some() { "topN" } else { "sort" };
-            let Some(row) = view.rows.first() else {
-                return Err(unsupported(key, "ranking needs a row field"));
+        let mut keep = Vec::new();
+        for item in &column.shared_items {
+            let text;
+            let name = match item {
+                Item::String(s) => s.as_str(),
+                Item::Missing => "(blank)",
+                Item::DateTime(_) => {
+                    return Err(unsupported(
+                        "labelFilter",
+                        "date filters require a calendar",
+                    ));
+                },
+                _ => {
+                    text = item.as_string();
+                    &text
+                },
             };
-            let field = row.x as usize;
-            let ranks = &mut view.ranks[field];
-            let items = &mut view.fields[field];
-            let data = &view.data[0];
-            // An empty measure contributes a zero to the top filter. An
-            // item excluded by the label filter must not participate at all.
-            let mut present = vec![false; ranks.len()];
-            let mut scores = vec![Summary::default(); ranks.len()];
-            for (line, record) in records.iter().enumerate() {
-                if !visible.is_empty() && visible[line] == Inclusion::Neither {
-                    continue;
-                }
-                let i = member(&record.values, row.x) as usize;
-                present[i] = true;
-                scores[i].add(0, datum(source, line, data)?);
+            keep.push(if label.matches(&key(name), &a, &b) {
+                Inclusion::Both
+            } else {
+                Inclusion::Neither
+            });
+        }
+        visible.extend(
+            records
+                .iter()
+                .map(|row| keep[member(&row.values, label.field) as usize]),
+        );
+    }
+    if top.is_some() || order.by_value() {
+        let key = if top.is_some() { "topN" } else { "sort" };
+        let Some(row) = view.rows.first() else {
+            return Err(unsupported(key, "ranking needs a row field"));
+        };
+        let field = row.x as usize;
+        let ranks = &mut view.ranks[field];
+        let items = &mut view.fields[field];
+        let data = &view.data[0];
+        // An empty measure contributes a zero to the top filter. An
+        // item excluded by the label filter must not participate at all.
+        let mut present = vec![false; ranks.len()];
+        let mut scores = vec![Summary::default(); ranks.len()];
+        for (line, record) in records.iter().enumerate() {
+            if !visible.is_empty() && visible[line] == Inclusion::Neither {
+                continue;
             }
-            let mut values = Vec::new();
-            for (summary, included) in scores.into_iter().zip(present) {
-                values.push(match summary.result(data.subtotal.as_str(), false) {
-                    Datum::Number(n) => n,
-                    Datum::Missing if included => 0.0,
-                    Datum::Missing => f64::NEG_INFINITY,
-                    _ => return Err(unsupported(key, "cannot rank pivot errors")),
-                });
+            let i = member(&record.values, row.x) as usize;
+            present[i] = true;
+            scores[i].add(0, datum(source, line, data)?);
+        }
+        let mut values = Vec::new();
+        for (summary, included) in scores.into_iter().zip(present) {
+            values.push(match summary.result(data.subtotal.as_str(), false) {
+                Datum::Number(n) => n,
+                Datum::Missing if included => 0.0,
+                Datum::Missing => f64::NEG_INFINITY,
+                _ => return Err(unsupported(key, "cannot rank pivot errors")),
+            });
+        }
+        let descending = order != Order::ValueAscending;
+        if descending {
+            for score in &mut values {
+                *score = -*score;
             }
-            let descending = order != Order::ValueAscending;
-            if descending {
-                for score in &mut values {
-                    *score = -*score;
-                }
+        }
+        let ranked = source.sorted(field, Order::Manual, &values);
+        if let Some(n) = top {
+            items.measure_filter = Some(true);
+            if n == 0 {
+                return Err(bad("topN", "expected a positive integer"));
             }
-            let ranked = source.sorted(field, Order::Manual, &values);
-            if let Some(n) = top {
-                items.measure_filter = Some(true);
-                if n == 0 {
-                    return Err(bad("topN", "expected a positive integer"));
-                }
-                if (n as usize) < ranked.len() {
-                    let at = if descending {
-                        n as usize - 1
-                    } else {
-                        ranked.len() - n as usize
-                    };
-                    let limit = values[ranked[at] as usize];
-                    visible.resize(records.len(), Inclusion::Both);
-                    for (record, keep) in records.iter().zip(&mut visible) {
-                        let value = values[member(&record.values, row.x) as usize];
-                        if *keep == Inclusion::Both
-                            && (if descending {
-                                value > limit
-                            } else {
-                                value < limit
-                            })
-                        {
-                            *keep = Inclusion::Columns;
-                        }
+            if (n as usize) < ranked.len() {
+                let at = if descending {
+                    n as usize - 1
+                } else {
+                    ranked.len() - n as usize
+                };
+                let limit = values[ranked[at] as usize];
+                visible.resize(records.len(), Inclusion::Both);
+                for (record, keep) in records.iter().zip(&mut visible) {
+                    let value = values[member(&record.values, row.x) as usize];
+                    if *keep == Inclusion::Both
+                        && (if descending {
+                            value > limit
+                        } else {
+                            value < limit
+                        })
+                    {
+                        *keep = Inclusion::Columns;
                     }
                 }
             }
-            if order.by_value() {
-                items.auto_sort_data_field = Some(0);
-                items.sort_type = order.direction();
-                for (i, &index) in ranked.iter().enumerate() {
-                    ranks[index as usize] = i as u32;
-                    items.items[i].index = Some(index);
-                }
+        }
+        if order.by_value() {
+            items.auto_sort_data_field = Some(0);
+            items.sort_type = order.direction();
+            for (i, &index) in ranked.iter().enumerate() {
+                ranks[index as usize] = i as u32;
+                items.items[i].index = Some(index);
             }
         }
-        view.filters = filters_xml(label.as_ref(), top.map(|n| (view.rows[0].x, n)))?;
-        Ok(visible)
     }
+    view.filters = filters_xml(label.as_ref(), top.map(|n| (view.rows[0].x, n)))?;
+    Ok(visible)
 }
-
 #[cold]
 fn filters_xml(label: Option<&Label<'_>>, top: Option<(u32, u32)>) -> Result<String> {
     use crate::{error::fmt_error, pivot::writer::xstring};
@@ -395,7 +344,9 @@ fn filters_xml(label: Option<&Label<'_>>, top: Option<(u32, u32)>) -> Result<Str
     }
     write!(xml, r#"<filters count="{n}">"#).map_err(fmt_error)?;
     if let Some(label) = label {
-        let (_, kind, operator) = LABELS[label.op];
+        let &(_, kind, operator) = LABELS
+            .get(label.op)
+            .ok_or_else(|| bad("labelFilter", "unknown comparison"))?;
         let a = xstring(label.first)?;
         let b = xstring(label.second)?;
         write!(

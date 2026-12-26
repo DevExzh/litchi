@@ -5,7 +5,7 @@ use super::{Element, Existing};
 use crate::error::{Result, invalid};
 use crate::part_edit::Staged;
 use crate::pivot::create::{grid::Grid, occupied, parts, source::Source};
-use crate::pivot::reader::reports::{apply, eager};
+use crate::pivot::reader::reports::{apply, eager, table_names};
 use crate::pivot::{Create, PivotFieldRole, Report};
 use crate::raw::worksheet::edit::{Action, Payload, rewrite};
 use crate::sheet::equivalent;
@@ -59,8 +59,15 @@ impl Package {
         let mut stage = Staged::new_with_options(self, "change_pivot", options)?;
         let owner = stage.worksheet(sheet)?;
         let present = |stage: &Staged| -> Result<Report> {
-            let mut reports = eager(stage.opc(), &owner, "")?.into_iter();
-            (reports.nth(index)).ok_or_else(|| invalid("missing pivot table"))
+            let names = table_names(stage.opc().get_part(&owner)?.rels())?;
+            let uri = names
+                .get(index)
+                .ok_or_else(|| invalid("missing pivot table"))?;
+            let report = eager(stage.opc(), uri, "", &Default::default())?;
+            if report.settings.layout.is_none() {
+                return Err(crate::Error::PivotContent("too many field labels".into()));
+            }
+            Ok(report)
         };
         let book = self.workbook_ref();
         let before = Existing::read(&stage, book, sheet, index)?;

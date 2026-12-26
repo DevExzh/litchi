@@ -1,11 +1,7 @@
 //! Worksheet PivotTable reports. Resolve the view and cache definition only
 //! when enumerating pivots. Saved cache records and worksheet cells stay lazy.
 
-use super::super::{
-    Display, Order, PivotTable, Selection,
-    create::selection::{Caption, LABELS},
-    styles::Style,
-};
+use super::super::{create::selection::LABELS, styles::Style};
 use super::codec::optional_xstring;
 use super::model::PivotTableParser;
 use crate::error::{Result, invalid, malformed};
@@ -16,76 +12,16 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, PackURI, Relationships, SourceBackedPackage, SourceLimits};
+use litchi_sheet::pivot::read::LabelBudget;
+use litchi_sheet::pivot::{Caption, Display, Order};
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
 
 mod edit;
 pub(crate) use edit::{apply, rewrite};
 
-/// Report form shared by the view and its axis fields.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Layout {
-    Compact,
-    Outline,
-    Tabular,
-    /// Tabular layout with in-grid field drop zones.
-    Classic,
-}
+pub use litchi_sheet::pivot::{Layout, Report, Settings};
 
-/// Presentation settings. Unspecified settings are preserved on edit.
-#[derive(Debug, Clone, Default)]
-pub struct Settings {
-    pub name: Option<String>,
-    pub style: Style,
-    pub row_grand_totals: Option<bool>,
-    pub col_grand_totals: Option<bool>,
-    pub grand_total_caption: Option<String>,
-    pub layout: Option<Layout>,
-    /// Merge and center outer item labels.
-    pub merge_labels: Option<bool>,
-    /// Insert a blank row after each group of the outermost row field.
-    pub blank_rows: Option<bool>,
-    /// Default subtotal for the outer row field, or the outer column field
-    /// when there are no row fields. Edits target the outer field of each axis.
-    pub subtotals: Option<bool>,
-    /// Apply a default subtotal to every row and column field on edit.
-    pub default_subtotal: Option<bool>,
-    /// Repeat outer item labels, or turn off repetition on both axes.
-    /// When reading, absent for field-specific repeat settings.
-    pub repeat_labels: Option<bool>,
-}
-
-/// A pivot view with display settings and cache-backed field names.
-#[derive(Debug, Clone)]
-pub struct Report {
-    pub table: PivotTable,
-    /// How each measure is displayed.
-    pub displays: Vec<Display>,
-    /// Whether all data-field calculations are recognized.
-    pub displays_known: bool,
-    /// Whether the report has item selections, groups or a page layout
-    /// that cannot be expressed by a new worksheet report.
-    pub custom_items: bool,
-    pub selection: Selection,
-    pub settings: Settings,
-    /// Refresh policy if the table has a readable cache.
-    pub refresh_on_load: Option<bool>,
-    /// Whether the values field is placed on rows.
-    pub data_on_rows: bool,
-    /// Caption used for the values field.
-    pub data_caption: String,
-    /// Whether any axis field requests repeated labels.
-    pub repeat_labels: bool,
-    /// Whether an axis field is also a data field.
-    pub axis_as_data_field: bool,
-    /// Axis fields with at least one collapsed item.
-    pub collapsed_fields: Vec<String>,
-    /// Axis fields with explicit ascending or descending sort order.
-    pub sorted_fields: Vec<(String, super::super::SortType)>,
-    /// Number format IDs in data field order. An absent ID inherits formatting.
-    pub number_formats: Vec<Option<u32>>,
-}
-
-fn table_names(rels: &Relationships) -> Result<Vec<PackURI>> {
+pub(crate) fn table_names(rels: &Relationships) -> Result<Vec<PackURI>> {
     related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
 }
 
@@ -105,7 +41,7 @@ fn cache_name(rels: &Relationships) -> Option<PackURI> {
 
 // Probe only the definition. Plain pivots and sheets with multiple
 // reports keep their saved cells without opening the cache.
-fn candidate(xml: &[u8]) -> bool {
+pub(crate) fn candidate(xml: &[u8]) -> bool {
     static MARKERS: &[&[u8]] = &[
         b"sortType",
         b"showDataAs",
@@ -124,73 +60,90 @@ fn candidate(xml: &[u8]) -> bool {
         && crate::pivot::edit::replayable(xml)
 }
 
-pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI, name: &str) -> Result<Vec<Report>> {
-    eager_reports(package, sheet, name, false)
-}
-
-pub(crate) fn eager_reports(
+pub(crate) fn eager(
     package: &OpcPackage,
-    sheet: &PackURI,
+    uri: &PackURI,
     name: &str,
-    replay: bool,
-) -> Result<Vec<Report>> {
-    let limits = package.read_limits();
-    let names = table_names(package.get_part(sheet)?.rels())?;
-    if replay && names.len() != 1 {
-        return Ok(Vec::new());
-    }
-    let mut reports = Vec::with_capacity(names.len());
-    for uri in &names {
-        let part = package.get_part(uri)?;
-        if replay && !candidate(part.blob()) {
-            continue;
-        }
-        let cache = cache_name(part.rels())
-            .and_then(|uri| package.get_part(&uri).ok())
-            .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
-        reports.push(read(
-            name,
-            part.content_type(),
-            part.blob(),
-            cache.map(|c| c.blob()),
-            limits,
-        )?);
-    }
-    Ok(reports)
+    labels: &LabelBudget,
+) -> Result<Report> {
+    let part = package.get_part(uri)?;
+    let cache = cache_name(part.rels())
+        .and_then(|uri| package.get_part(&uri).ok())
+        .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
+    read(
+        name,
+        part.content_type(),
+        part.blob(),
+        cache.map(|c| c.blob()),
+        package.read_limits(),
+        labels,
+    )
 }
 
 pub(crate) fn source(
     package: &SourceBackedPackage,
-    sheet: &PackURI,
+    uri: &PackURI,
     name: &str,
+    labels: &LabelBudget,
+) -> Result<Report> {
+    source_report(package, uri, name, labels, false)?.ok_or_else(|| invalid("missing pivot table"))
+}
+
+pub(crate) fn source_report(
+    package: &SourceBackedPackage,
+    uri: &PackURI,
+    name: &str,
+    labels: &LabelBudget,
     replay: bool,
-) -> Result<Vec<Report>> {
-    let limits = package.read_limits();
-    let names = table_names(package.part(sheet)?.rels())?;
-    if replay && names.len() != 1 {
-        return Ok(Vec::new());
+) -> Result<Option<Report>> {
+    let part = package.part(uri)?;
+    let data = part.data()?;
+    if replay && !candidate(data.as_bytes()) {
+        return Ok(None);
     }
-    let mut reports = Vec::with_capacity(names.len());
-    for uri in &names {
-        let part = package.part(uri)?;
-        let xml = part.data()?;
-        if replay && !candidate(xml.as_bytes()) {
-            continue;
-        }
-        let cache = cache_name(part.rels())
-            .and_then(|uri| package.part(&uri).ok())
-            .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
-            .map(|c| c.data())
-            .transpose()?;
-        reports.push(read(
-            name,
-            part.content_type(),
-            xml.as_bytes(),
-            cache.as_ref().map(|c| c.as_bytes()),
-            limits,
-        )?);
+    let cache = cache_name(part.rels())
+        .and_then(|uri| package.part(&uri).ok())
+        .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
+        .map(|c| c.data())
+        .transpose();
+    let cache = match cache {
+        Ok(cache) => cache,
+        Err(litchi_opc::OpcError::ZipError(_)) => {
+            let parser = checked_view(
+                name,
+                part.content_type(),
+                data.as_bytes(),
+                package.read_limits(),
+            )?;
+            return Ok(Some(Report {
+                table: parser.binding(),
+                ..Report::default()
+            }));
+        },
+        Err(error) => return Err(error.into()),
+    };
+    read(
+        name,
+        part.content_type(),
+        data.as_bytes(),
+        cache.as_ref().map(|c| c.as_bytes()),
+        package.read_limits(),
+        labels,
+    )
+    .map(Some)
+}
+
+fn checked_view(
+    sheet: &str,
+    content_type: &str,
+    xml: &[u8],
+    limits: SourceLimits,
+) -> Result<PivotTableParser> {
+    if content_type != ct::SML_PIVOT_TABLE {
+        return Err(invalid("unexpected pivot table content type"));
     }
-    Ok(reports)
+    validate_xml_limits(xml, limits)?;
+    parse(xml, sheet)
 }
 
 fn read(
@@ -199,14 +152,11 @@ fn read(
     xml: &[u8],
     cache: Option<&[u8]>,
     limits: SourceLimits,
+    labels: &LabelBudget,
 ) -> Result<Report> {
-    if content_type != ct::SML_PIVOT_TABLE {
-        return Err(invalid("unexpected pivot table content type"));
-    }
-    validate_xml_limits(xml, limits)?;
     // Some producers omit the definition or use an unsupported cache type.
     // Keep the independently readable table in those cases.
-    let mut parser = parse(xml, sheet)?;
+    let mut parser = checked_view(sheet, content_type, xml, limits)?;
     let row = parser.row_indexes.first().copied();
     let col = parser.column_indexes.first().copied();
     let mut cache = if let Some(bytes) = cache {
@@ -220,6 +170,12 @@ fn read(
     {
         parser.field_names = std::mem::take(&mut c.fields);
     }
+    if !parser.admit(labels) {
+        return Ok(Report {
+            table: parser.binding(),
+            ..Report::default()
+        });
+    }
     let mut table = parser.build()?;
     let custom_items = cache.as_ref().is_none_or(|c| c.groups);
     let refresh_on_load = cache.map(|c| {
@@ -232,22 +188,20 @@ fn read(
     });
     let mut report = Report {
         table,
-        settings: Settings::default(),
-        selection: Selection::default(),
-        displays: Vec::new(),
+        refresh_on_load,
         displays_known: true,
         custom_items,
-        refresh_on_load,
-        data_on_rows: false,
-        data_caption: String::new(),
-        repeat_labels: false,
-        axis_as_data_field: false,
-        collapsed_fields: Vec::new(),
-        sorted_fields: Vec::new(),
-        number_formats: Vec::new(),
+        ..Default::default()
     };
-    report.inspect(xml, row, col)?;
+    inspect(&mut report, xml, row, col)?;
     Ok(report)
+}
+
+// Occupancy depends only on the view. Expanding its labels or opening the
+// cache can turn a large neighbour into an obstacle anywhere on the sheet.
+pub(crate) fn extent(xml: &[u8]) -> Result<(String, u32)> {
+    let view = parse(xml, "")?;
+    Ok((view.location_ref, view.filter_indexes.len() as u32))
 }
 
 fn parse(xml: &[u8], sheet: &str) -> Result<PivotTableParser> {
@@ -498,195 +452,166 @@ impl Repeated {
     }
 }
 
-impl Report {
-    /// Whether one sort direction and scope describe the entire report.
-    pub fn uniform_sort(&self) -> bool {
-        let Some((name, direction)) = self.sorted_fields.first() else {
-            return true;
-        };
-        if self.selection.order.is_some_and(Order::by_value) {
-            self.sorted_fields.len() == 1
-                && self
-                    .table
-                    .row_fields
-                    .first()
-                    .is_some_and(|row| row.field_name == *name)
-        } else {
-            self.sorted_fields.len() == self.table.row_fields.len() + self.table.column_fields.len()
-                && self.sorted_fields.iter().all(|(_, sort)| sort == direction)
-        }
-    }
-
-    fn inspect(&mut self, xml: &[u8], row: Option<u32>, col: Option<u32>) -> Result<()> {
-        use super::super::SortType;
-        let s = &mut self.settings;
-        s.name = Some(self.table.name.clone());
-        let mut repeated = Repeated::new([row, col]);
-        let mut field = 0;
-        let mut names = self.table.field_names.iter().enumerate();
-        let mut field_name = None;
-        let mut collapsed = false;
-        let mut axis = false;
-        let mut custom = true;
-        let mut count = false;
-        let mut by_value = false;
-        let mut subtotal = None;
-        let mut filters = 0;
-        visit(xml, &mut |tag, e, _| {
-            let Some(e) = e else { return Ok(()) };
-            let attr = |key: &[u8]| attribute(e, key);
-            let flag = |key: &[u8]| boolean(e, key);
-            let text = |key: &[u8]| caption(e, key);
-            match tag {
-                Tag::Root => {
-                    self.custom_items |= flag(b"pageOverThenDown") == Some(true)
-                        || attr(b"pageWrap").is_some_and(|v| v != "0")
-                        || flag(b"showDrill") == Some(false);
-                    custom = flag(b"customListSort").unwrap_or(true);
-                    s.merge_labels = flag(b"mergeItem");
-                    s.row_grand_totals = flag(b"rowGrandTotals");
-                    s.col_grand_totals = flag(b"colGrandTotals");
-                    s.grand_total_caption = text(b"grandTotalCaption");
-                    s.layout = Some(if flag(b"gridDropZones") == Some(true) {
-                        Layout::Classic
-                    } else if flag(b"compact").unwrap_or(true) {
-                        Layout::Compact
-                    } else if flag(b"outline") == Some(true) {
-                        Layout::Outline
-                    } else {
-                        Layout::Tabular
-                    });
-                    self.data_on_rows = flag(b"dataOnRows").unwrap_or(matches!(
-                        self.table.data_layout,
-                        Some((super::super::PivotAxis::Row, _))
-                    ));
-                    self.data_caption = text(b"dataCaption").unwrap_or_default();
-                },
-                Tag::Style => {
-                    s.style = Style {
-                        name: text(b"name"),
-                        show_row_headers: flag(b"showRowHeaders"),
-                        show_col_headers: flag(b"showColHeaders"),
-                        show_row_stripes: flag(b"showRowStripes"),
-                        show_col_stripes: flag(b"showColStripes"),
-                        show_last_column: flag(b"showLastColumn"),
-                    };
-                },
-                Tag::Field => {
-                    let (index, name) =
-                        names.next().ok_or_else(|| invalid("missing pivot field"))?;
-                    field = index as u32;
-                    field_name = Some(name);
-                    collapsed = false;
-                    axis = matches!(attr(b"axis").as_deref(), Some("axisRow" | "axisCol"));
-                    if axis {
-                        let current = flag(b"defaultSubtotal").unwrap_or(true);
-                        self.custom_items |=
-                            subtotal.replace(current).is_some_and(|old| old != current);
-                        self.axis_as_data_field |= flag(b"dataField") == Some(true);
-                        if row.or(col) == Some(field) {
-                            s.subtotals = Some(current);
-                        }
-                        if row == Some(field) {
-                            s.blank_rows = flag(b"insertBlankRow");
-                        }
-                        if let Some(direction) = attr(b"sortType")
-                            .map(|v| SortType::parse_str(&v))
-                            .filter(|v| *v != SortType::Manual)
-                        {
-                            self.sorted_fields.push((name.clone(), direction));
-                        }
+fn inspect(report: &mut Report, xml: &[u8], row: Option<u32>, col: Option<u32>) -> Result<()> {
+    use super::super::SortType;
+    let s = &mut report.settings;
+    s.name = Some(report.table.name.clone());
+    let mut repeated = Repeated::new([row, col]);
+    let mut field = 0;
+    let mut names = report.table.field_names.iter().enumerate();
+    let mut field_name = None;
+    let mut collapsed = false;
+    let mut axis = false;
+    let mut custom = true;
+    let mut count = false;
+    let mut by_value = false;
+    let mut subtotal = None;
+    let mut filters = 0;
+    visit(xml, &mut |tag, e, _| {
+        let Some(e) = e else { return Ok(()) };
+        let attr = |key: &[u8]| attribute(e, key);
+        let flag = |key: &[u8]| boolean(e, key);
+        let text = |key: &[u8]| caption(e, key);
+        match tag {
+            Tag::Root => {
+                report.custom_items |= flag(b"pageOverThenDown") == Some(true)
+                    || attr(b"pageWrap").is_some_and(|v| v != "0")
+                    || flag(b"showDrill") == Some(false);
+                custom = flag(b"customListSort").unwrap_or(true);
+                s.merge_labels = flag(b"mergeItem");
+                s.row_grand_totals = flag(b"rowGrandTotals");
+                s.col_grand_totals = flag(b"colGrandTotals");
+                s.grand_total_caption = text(b"grandTotalCaption");
+                s.layout = Some(if flag(b"gridDropZones") == Some(true) {
+                    Layout::Classic
+                } else if flag(b"compact").unwrap_or(true) {
+                    Layout::Compact
+                } else if flag(b"outline") == Some(true) {
+                    Layout::Outline
+                } else {
+                    Layout::Tabular
+                });
+                report.data_on_rows = flag(b"dataOnRows").unwrap_or(matches!(
+                    report.table.data_layout,
+                    Some((super::super::PivotAxis::Row, _))
+                ));
+                report.data_caption = text(b"dataCaption").unwrap_or_default();
+            },
+            Tag::Style => {
+                s.style = Style {
+                    name: text(b"name"),
+                    show_row_headers: flag(b"showRowHeaders"),
+                    show_col_headers: flag(b"showColHeaders"),
+                    show_row_stripes: flag(b"showRowStripes"),
+                    show_col_stripes: flag(b"showColStripes"),
+                    show_last_column: flag(b"showLastColumn"),
+                };
+            },
+            Tag::Field => {
+                let (index, name) = names.next().ok_or_else(|| invalid("missing pivot field"))?;
+                field = index as u32;
+                field_name = Some(name);
+                collapsed = false;
+                axis = matches!(attr(b"axis").as_deref(), Some("axisRow" | "axisCol"));
+                if axis {
+                    let current = flag(b"defaultSubtotal").unwrap_or(true);
+                    report.custom_items |=
+                        subtotal.replace(current).is_some_and(|old| old != current);
+                    report.axis_as_data_field |= flag(b"dataField") == Some(true);
+                    if row.or(col) == Some(field) {
+                        s.subtotals = Some(current);
                     }
-                },
-                Tag::Page => self.custom_items |= attr(b"item").is_some(),
-                Tag::Location => {
-                    self.custom_items |= attr(b"colPageCount").is_some_and(|v| v != "1")
-                },
-                Tag::SortScope if axis => by_value = true,
-                Tag::Filter => {
-                    filters += 1;
-                    let fld = attr(b"fld").and_then(|v| v.parse::<u32>().ok());
-                    let kind = attr(b"type").unwrap_or_default();
-                    count = kind == "count"
-                        && fld == row
-                        && attr(b"iMeasureFld").as_deref() == Some("0");
-                    if let Some(op) = LABELS.iter().position(|l| l.1 == kind)
-                        && let Some(column) =
-                            fld.and_then(|i| self.table.field_names.get(i as usize))
-                        && let Some(a) = text(b"stringValue1")
+                    if row == Some(field) {
+                        s.blank_rows = flag(b"insertBlankRow");
+                    }
+                    if let Some(direction) = attr(b"sortType")
+                        .map(|v| SortType::parse_str(&v))
+                        .filter(|v| *v != SortType::Manual)
                     {
-                        let b = text(b"stringValue2").unwrap_or_default();
-                        let name = LABELS[op].0;
-                        if op < 10 {
-                            self.selection.label_filter = Some(format!("{column}:{name}:{a}"));
-                        } else if !a.contains([':', ','])
-                            && !b.contains([':', ','])
-                            && !b.is_empty()
-                        {
-                            self.selection.label_filter = Some(format!("{column}:{name}:{a}:{b}"));
-                        } else {
-                            self.custom_items = true;
-                        }
-                        self.selection.saved = Some(Caption {
-                            column: column.clone(),
-                            op,
-                            first: a,
-                            second: b,
-                        });
+                        report.sorted_fields.push((name.clone(), direction));
                     }
-                },
-                Tag::Top
-                    if count && flag(b"top") != Some(false) && flag(b"percent") != Some(true) =>
+                }
+            },
+            Tag::Page => report.custom_items |= attr(b"item").is_some(),
+            Tag::Location => report.custom_items |= attr(b"colPageCount").is_some_and(|v| v != "1"),
+            Tag::SortScope if axis => by_value = true,
+            Tag::Filter => {
+                filters += 1;
+                let fld = attr(b"fld").and_then(|v| v.parse::<u32>().ok());
+                let kind = attr(b"type").unwrap_or_default();
+                count =
+                    kind == "count" && fld == row && attr(b"iMeasureFld").as_deref() == Some("0");
+                if let Some(op) = LABELS.iter().position(|l| l.1 == kind)
+                    && let Some(column) = fld.and_then(|i| report.table.field_names.get(i as usize))
+                    && let Some(a) = text(b"stringValue1")
                 {
-                    self.selection.top_n = attr(b"val").and_then(|v| v.parse().ok());
-                },
-                Tag::Item if axis && !collapsed && flag(b"sd") == Some(false) => {
-                    if let Some(name) = field_name {
-                        self.collapsed_fields.push(name.clone());
+                    let b = text(b"stringValue2").unwrap_or_default();
+                    let name = LABELS[op].0;
+                    if op < 10 {
+                        report.selection.label_filter = Some(format!("{column}:{name}:{a}"));
+                    } else if !a.contains([':', ',']) && !b.contains([':', ',']) && !b.is_empty() {
+                        report.selection.label_filter = Some(format!("{column}:{name}:{a}:{b}"));
+                    } else {
+                        report.custom_items = true;
                     }
-                    collapsed = true;
-                },
-                Tag::Item
-                    if !self.custom_items
-                        && (e.attributes_raw().contains(&b'h')
-                            || e.attributes_raw().contains(&b's')) =>
-                {
-                    self.custom_items = flag(b"h") == Some(true) || flag(b"s") == Some(true);
-                },
-                // [MS-XLSX] 2.6.31 places fillDownLabels on x14:pivotField.
-                Tag::Labels if flag(b"fillDownLabels") == Some(true) => {
-                    repeated.mark(field);
-                    self.repeat_labels |= axis;
-                },
-                Tag::DataField => {
-                    self.number_formats
-                        .push(attr(b"numFmtId").and_then(|s| s.parse().ok()));
-                    let mode = attr(b"showDataAs");
-                    let parsed = Display::parse(mode.as_deref().unwrap_or("normal"));
-                    self.displays_known &= parsed.is_some();
-                    self.displays.push(parsed.unwrap_or_default());
-                },
-                _ => {},
-            }
-            Ok(())
-        })?;
-        s.repeat_labels = repeated.setting();
-        self.custom_items |= s.repeat_labels.is_none();
-        self.custom_items |= filters
-            != usize::from(self.selection.top_n.is_some())
-                + usize::from(self.selection.label_filter.is_some());
-        if let Some((_, direction)) = self.sorted_fields.first() {
-            self.selection.order = Some(
-                match (by_value, custom, *direction == SortType::Ascending) {
-                    (true, _, true) => Order::ValueAscending,
-                    (true, _, _) => Order::ValueDescending,
-                    (_, true, true) => Order::CustomAscending,
-                    (_, true, _) => Order::CustomDescending,
-                    (_, _, true) => Order::Ascending,
-                    _ => Order::Descending,
-                },
-            );
+                    report.selection.saved = Some(Caption {
+                        column: column.clone(),
+                        op,
+                        first: a,
+                        second: b,
+                    });
+                }
+            },
+            Tag::Top if count && flag(b"top") != Some(false) && flag(b"percent") != Some(true) => {
+                report.selection.top_n = attr(b"val").and_then(|v| v.parse().ok());
+            },
+            Tag::Item if axis && !collapsed && flag(b"sd") == Some(false) => {
+                if let Some(name) = field_name {
+                    report.collapsed_fields.push(name.clone());
+                }
+                collapsed = true;
+            },
+            Tag::Item
+                if !report.custom_items
+                    && (e.attributes_raw().contains(&b'h')
+                        || e.attributes_raw().contains(&b's')) =>
+            {
+                report.custom_items = flag(b"h") == Some(true) || flag(b"s") == Some(true);
+            },
+            // [MS-XLSX] 2.6.31 places fillDownLabels on x14:pivotField.
+            Tag::Labels if flag(b"fillDownLabels") == Some(true) => {
+                repeated.mark(field);
+                report.repeat_labels |= axis;
+            },
+            Tag::DataField => {
+                report
+                    .number_formats
+                    .push(attr(b"numFmtId").and_then(|s| s.parse().ok()));
+                let mode = attr(b"showDataAs");
+                let parsed = Display::parse(mode.as_deref().unwrap_or("normal"));
+                report.displays_known &= parsed.is_some();
+                report.displays.push(parsed.unwrap_or_default());
+            },
+            _ => {},
         }
         Ok(())
+    })?;
+    s.repeat_labels = repeated.setting();
+    report.custom_items |= s.repeat_labels.is_none();
+    report.custom_items |= filters
+        != usize::from(report.selection.top_n.is_some())
+            + usize::from(report.selection.label_filter.is_some());
+    if let Some((_, direction)) = report.sorted_fields.first() {
+        report.selection.order = Some(
+            match (by_value, custom, *direction == SortType::Ascending) {
+                (true, _, true) => Order::ValueAscending,
+                (true, _, _) => Order::ValueDescending,
+                (_, true, true) => Order::CustomAscending,
+                (_, true, _) => Order::CustomDescending,
+                (_, _, true) => Order::Ascending,
+                _ => Order::Descending,
+            },
+        );
     }
+    Ok(())
 }

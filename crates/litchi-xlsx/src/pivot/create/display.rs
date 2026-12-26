@@ -2,58 +2,7 @@
 
 use super::calculate::{Datum, Summary};
 
-/// The calculation displayed in a PivotTable data field.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Display {
-    #[default]
-    Normal,
-    PercentOfTotal,
-    PercentOfRow,
-    PercentOfCol,
-    RunningTotal,
-    Index,
-    Difference,
-    PercentDifference,
-}
-
-impl Display {
-    /// SpreadsheetML spelling of the calculation.
-    pub fn xml(self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::PercentOfTotal => "percentOfTotal",
-            Self::PercentOfRow => "percentOfRow",
-            Self::PercentOfCol => "percentOfCol",
-            Self::RunningTotal => "runTotal",
-            Self::Index => "index",
-            Self::Difference => "difference",
-            Self::PercentDifference => "percentDiff",
-        }
-    }
-
-    pub(in crate::pivot) fn parse(value: &str) -> Option<Self> {
-        use Display::*;
-        [
-            Normal,
-            PercentOfTotal,
-            PercentOfRow,
-            PercentOfCol,
-            RunningTotal,
-            Index,
-            Difference,
-            PercentDifference,
-        ]
-        .into_iter()
-        .find(|mode| mode.xml() == value)
-    }
-
-    pub(in crate::pivot) fn relative(self) -> bool {
-        matches!(
-            self,
-            Self::RunningTotal | Self::Difference | Self::PercentDifference
-        )
-    }
-}
+pub use litchi_sheet::pivot::Display;
 
 pub(super) struct Values<'a, 'b> {
     pub cells: &'b [Summary<'a>],

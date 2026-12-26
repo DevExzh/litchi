@@ -158,6 +158,10 @@ A dump can recreate a worksheet range pivot with these options. For complex
 reports or large batches it retains the displayed cells and warns that it
 omitted the pivot.
 
+If an XLSX or XLSB pivot would take a command over its 32 MiB label budget,
+only the name, cache ID and location are shown, so filters on other
+properties do not match it.
+
 ## Changing or removing an XLSX pivot table
 
 Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `position`,

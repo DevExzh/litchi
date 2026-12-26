@@ -207,7 +207,7 @@ impl Grid {
         {
             return Err(unsupported("values", "too many pivot group combinations"));
         }
-        let visible = request.selection.apply(source, &mut view)?;
+        let visible = super::selection::apply(&request.selection, source, &mut view)?;
         use super::selection::Inclusion;
         let include = |i: usize| visible.get(i).copied().unwrap_or(Inclusion::Both);
         let mut path = Vec::new();
