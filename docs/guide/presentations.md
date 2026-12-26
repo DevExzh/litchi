@@ -156,6 +156,39 @@ the connection but leaves that end of an existing line in place.
 On creation, an unresolved numeric site uses a facing edge for missing
 bounds. Explicit frame dimensions and flips take precedence.
 
+PowerPoint shows no text on a connector, so `text` is refused there. Put a
+text box beside the line for a label.
+
+## Groups in PPTX
+
+To group drawings, add a `group` to the slide and name its members in
+`shapes`, as paths or as numbers that count the drawings of the slide from
+the back, without placeholders:
+
+```sh
+litchi add deck.pptx "/slide[1]" --type group --prop "shapes=1,/slide[1]/picture[1]" --prop name=Logo
+```
+
+The group needs at least two drawings with the same parent. It takes the
+place of the topmost one in the drawing order, its frame is the box around
+them, and nothing moves on the slide. Animations and connectors of the
+members keep working. Placeholders and tables cannot be in a group, and a drawing with a
+comment is refused. `add` also takes the properties that `set` knows, such as
+`rotation`, `zorder` and `link`. Drawings that are now in the group have paths
+below it, and the numbers of the drawings after them change.
+
+Set `ungroup=true` on a group, and nothing else, to put its members back in
+its place. They keep the position, size, rotation and mirroring they had in a
+scaled or turned group, and shapes that used the fill of the group get that
+fill as their own.
+
+## Equations in PPTX
+
+An `equation` takes `latex` (or `formula`, another spelling of it) or `omml`.
+Its `x`, `y`, `width` and `height` are those of the text box or object that
+holds it, and `id` is the read-only number of that drawing. An equation in a
+placeholder takes its place from the layout and refuses a new one.
+
 ## Connectors in binary PPT
 
 On a PowerPoint 97–2003 slide, add a `connector` with

@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
+- PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
 - PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
@@ -888,6 +889,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Microsoft PowerPoint opens PPT files that Litchi edits, and PPT and PPTX files that it creates or converts from each other, also after the last slide is removed. It refused files that older versions edited, created or converted. To repair such a PPT file, change anything on one of its slides with this version (a change of the document properties alone is not enough), and convert files again that an older version converted. `litchi validate` accepts ordinary PPT files, and with `--json` it warns about files that need this repair, `add` takes `hidden` on PPT slides, and PPT text can use any `font`. Not repaired yet: PowerPoint can still refuse a PPT file after a slide with an embedded object or a chart was removed.
 - Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.

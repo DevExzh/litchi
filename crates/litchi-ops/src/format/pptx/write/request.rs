@@ -225,7 +225,7 @@ impl Request {
                 )
                 .with_property_wire(key.to_owned()));
             }
-            if key == "id" && super::super::stacking::supported(kind) {
+            if key == "id" && (kind == Kind::Equation || super::super::stacking::supported(kind)) {
                 return Err(error(
                     Code::UnsupportedProperty,
                     "drawing IDs are allocated automatically",
@@ -235,13 +235,16 @@ impl Request {
             if kind == Kind::Connector && key.eq_ignore_ascii_case("text") {
                 return Err(error(
                     Code::UnsupportedProperty,
-                    "PresentationML connectors have no text body",
+                    "PowerPoint shows no text on a connector; put a text box beside it",
                 )
                 .with_property_wire(name.as_str()));
             }
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            if kind == Kind::Group && matches!(operation, Operation::Set) {
+                super::super::group::admit(props)?;
+            }
             if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Cell) {
                 for (key, opacity) in [("fill", "opacity"), ("line", "lineOpacity")] {
                     let assigned = |key| fields.iter().position(|f| f.key == key);
@@ -454,7 +457,7 @@ impl Request {
                 // Geometry is reserved by the slide owner. A supplied ProgID
                 // is emitted in its canonical spelling, independently of case.
                 match field.key {
-                    "x" | "y" | "size" => {},
+                    "x" | "y" | "width" | "height" | "size" => {},
                     "progId" => self.add(
                         Owner::Frame,
                         super::super::equations::MATHTYPE_PROG_ID.len(),
