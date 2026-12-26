@@ -14,6 +14,9 @@ pub(crate) enum CellKey {
     Type,
     Formula,
     CachedValue,
+    Evaluated,
+    ArrayFormula,
+    ArrayRef,
     Empty,
     Bold,
     Italic,
@@ -60,10 +63,13 @@ pub(crate) enum CellKey {
 }
 
 /// Each [`CellKey`] with its shared workbook property name, in table order.
-static CELL_KEYS: [(CellKey, &str); 46] = [
+static CELL_KEYS: [(CellKey, &str); 49] = [
     (CellKey::Type, "type"),
     (CellKey::Formula, "formula"),
     (CellKey::CachedValue, "cachedValue"),
+    (CellKey::Evaluated, "evaluated"),
+    (CellKey::ArrayFormula, "arrayformula"),
+    (CellKey::ArrayRef, "arrayref"),
     (CellKey::Empty, "empty"),
     (CellKey::Bold, "font.bold"),
     (CellKey::Italic, "font.italic"),

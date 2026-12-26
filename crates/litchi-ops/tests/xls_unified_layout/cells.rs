@@ -90,3 +90,26 @@ fn typed_cells_with_hyperlinks() {
     assert_eq!(e.code(), Code::UnsupportedProperty);
     assert_eq!(e.property_wire(), Some("TooLTip"));
 }
+
+#[test]
+fn array_properties_follow_the_biff_owner() {
+    let mut builder = litchi_xls::Builder::new();
+    let tab = builder.add_worksheet("Data").unwrap();
+    builder
+        .write_array_formula(
+            tab,
+            litchi_xls::formula_metadata::Range::try_new(1, 1, 2, 2).unwrap(),
+            "A1+5",
+        )
+        .unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        for at in ["/Data/B2", "/Data/C3"] {
+            assert_eq!(property(&file, at, "arrayformula").as_deref(), Some("true"));
+            assert_eq!(property(&file, at, "arrayref").as_deref(), Some("B2:C3"));
+            assert_eq!(property(&file, at, "evaluated").as_deref(), Some("true"));
+        }
+        assert_eq!(file.query("cell[arrayformula=true]").unwrap().count(), 4);
+    }
+}

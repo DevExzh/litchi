@@ -589,6 +589,24 @@
           "set": false,
           "get": true
         },
+        "evaluated": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayformula": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "empty": {
           "type": "bool",
           "add": false,
@@ -3434,30 +3452,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "evaluated",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLS adapter has no formula evaluator or stable cached-result admission flag"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "arrayformula",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "array-formula metadata is not projected by the Package read bridge"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "arrayref",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "array-formula ranges are not projected by the Package read bridge"
     },
     {
       "subject": "operation",

@@ -318,39 +318,6 @@ const fn gap(element: &'static str, follow_up: &'static str, reason: &'static st
     }
 }
 
-const fn property_gap(
-    element: &'static str,
-    key: &'static str,
-    follow_up: &'static str,
-    reason: &'static str,
-) -> GapSpec {
-    GapSpec {
-        subject: Subject::PropertyWire { element, key },
-        code: Code::UnsupportedCapability,
-        follow_up,
-        reason,
-    }
-}
-
-static EVALUATED_GAP: GapSpec = property_gap(
-    "cell",
-    "evaluated",
-    "not supported yet",
-    "the XLS adapter has no formula evaluator or stable cached-result admission flag",
-);
-static ARRAY_FORMULA_GAP: GapSpec = property_gap(
-    "cell",
-    "arrayformula",
-    "not supported yet",
-    "array-formula metadata is not projected by the Package read bridge",
-);
-static ARRAY_REF_GAP: GapSpec = property_gap(
-    "cell",
-    "arrayref",
-    "not supported yet",
-    "array-formula ranges are not projected by the Package read bridge",
-);
-
 static SLICER_GAP: GapSpec = gap(
     "slicer",
     "not supported yet",
@@ -486,9 +453,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "not supported yet",
             reason: "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected",
         },
-        EVALUATED_GAP,
-        ARRAY_FORMULA_GAP,
-        ARRAY_REF_GAP,
     ],
 };
 

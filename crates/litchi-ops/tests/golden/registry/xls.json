@@ -514,6 +514,24 @@
           "set": false,
           "get": true
         },
+        "evaluated": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayformula": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "empty": {
           "type": "bool",
           "add": false,
@@ -1054,23 +1072,6 @@
           "add": true,
           "set": true,
           "get": false
-        }
-      },
-      "propertyGaps": {
-        "evaluated": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLS adapter has no formula evaluator or stable cached-result admission flag"
-        },
-        "arrayformula": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "array-formula metadata is not projected by the Package read bridge"
-        },
-        "arrayref": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "array-formula ranges are not projected by the Package read bridge"
         }
       },
       "predicates": {

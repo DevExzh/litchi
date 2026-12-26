@@ -98,6 +98,9 @@ impl<'a> CellProps<'a> {
                     | CellKey::Link
                     | CellKey::Formula
                     | CellKey::Type
+                    | CellKey::Evaluated
+                    | CellKey::ArrayFormula
+                    | CellKey::ArrayRef
                     | CellKey::CachedValue
                     | CellKey::FontName
                     | CellKey::FontSize
@@ -143,14 +146,45 @@ impl<'a> CellProps<'a> {
             let value = litchi_sheet::number_format::display(cell.value, code, date_1904);
             return Some(Value::Text(Cow::Owned(value.to_string())));
         }
-        let value = match self.state {
-            CellState::Stored(cell) => cell.value,
+        let cell = match self.state {
+            CellState::Stored(cell) => cell,
             CellState::Stub => {
                 return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
             },
             CellState::Missing => return None,
         };
+        let value = cell.value;
         match key {
+            CellKey::Evaluated => cell
+                .formula
+                .then_some(Value::Bool(!matches!(value, CellValue::Empty))),
+            CellKey::ArrayFormula => cell.array.then_some(Value::Bool(true)),
+            CellKey::ArrayRef if cell.array => {
+                // The PtgExp fallback has already resolved this owner. Look up only array
+                // participants, using the eager worksheet's indexed cell map.
+                let sheet = self
+                    .file
+                    .0
+                    .sheet_catalog
+                    .get()?
+                    .get(self.sheet)?
+                    .parsed_worksheet_index()?;
+                let ws = self
+                    .file
+                    .owner()
+                    .reader_ref()
+                    .ok()?
+                    .xls_worksheet(sheet)
+                    .ok()?;
+                let range = ws.array_formula_at(self.at.0, self.at.1)?.range();
+                let pos = |cell: litchi_xls::formula_metadata::Cell| {
+                    (u32::from(cell.col()), u32::from(cell.row()))
+                };
+                let label =
+                    crate::format::workbook::Label::range(pos(range.first()), pos(range.last()));
+                Some(Value::Text(Cow::Owned(label.as_str().to_owned())))
+            },
+            CellKey::ArrayRef => None,
             CellKey::Runs => {
                 if !self.file.0.has_runs {
                     return None;
