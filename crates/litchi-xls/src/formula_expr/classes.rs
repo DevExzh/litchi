@@ -3,9 +3,8 @@
 //! formula needs all of them, or the other way round.
 //!
 //! The class of a token depends on what its place takes, and that depends on
-//! the functions around it. The rules below give the classes Excel wrote for
-//! some twelve thousand formulas: every argument of every built-in function,
-//! alone, inside other functions and in array formulas.
+//! the functions around it. Excel documents only part of this; the rules follow
+//! the classes Excel writes when it saves formulas as XLS.
 
 use litchi_sheet::formula::functions::{Biff8Function, Class};
 
