@@ -170,9 +170,8 @@ fn resolve(
 }
 
 impl Source {
-    /// The members of a field in the order in which Excel lists them:
-    /// numbers and dates, text without regard to case, false, true, errors
-    /// and blanks.
+    /// Automatic sorting puts calendar items after errors. Manual pivot
+    /// items still compare numeric dates with other worksheet numbers.
     pub(super) fn sorted(&self, field: usize, sort: Order, scores: &[f64]) -> Vec<u32> {
         // The bits of a float in the order of `f64::total_cmp`.
         let bits = |n: f64| {
@@ -189,16 +188,21 @@ impl Source {
         {
             let (rank, number, text) = match item {
                 Item::Number(n) => (0, bits(*n), None),
-                Item::DateTime(d) if automatic => (3, 0, Some(d)),
+                Item::DateTime(d) if automatic => (5, 0, Some(d)),
                 Item::DateTime(d) => match self.serials[field].get(index as usize) {
                     Some(Some((n, _))) => (0, bits(*n), None),
                     _ => (1, 0, Some(d)),
                 },
                 Item::String(s) => (2, 0, Some(s)),
-                Item::Boolean(b) => (4, i64::from(*b), None),
+                Item::Boolean(b) => (3, i64::from(*b), None),
                 Item::Missing => (6, 0, None),
-                Item::Error(e) if automatic && e == "#N/A" => (5, -1, None),
-                _ => (5, 0, None),
+                // Excel compares the built-in errors by descending error code.
+                Item::Error(e) if automatic => {
+                    let code = litchi_sheet::formula::ErrorValue::from_text(e)
+                        .map_or(0, litchi_sheet::formula::ErrorValue::code);
+                    (4, -i64::from(code), None)
+                },
+                _ => (4, 0, None),
             };
             let number = match item {
                 Item::String(s) if automatic && sort.custom() => super::selection::calendar(s),
