@@ -278,3 +278,54 @@ fn ambiguous_style_refuses_only_the_paint_key() {
         }
     }
 }
+
+#[test]
+fn occupied_resource_names_survive_and_the_alternative_is_reused() {
+    for (key, value, kind) in [
+        ("gradient", "linear;112233;445566;30", "gradient"),
+        ("pattern", "horz:#112233:#FFFFFF", "hatch"),
+    ] {
+        let source = source();
+        let [_, flat] = presentations(&source);
+        let edited = flat.set(A, Props::from_wire([(key, value)])).unwrap();
+        let text = xml(&edited);
+        let name = text
+            .split("draw:name=\"")
+            .find_map(|s| {
+                s.starts_with("LitchiFill")
+                    .then(|| s.split('"').next().unwrap())
+            })
+            .unwrap();
+        let occupied = if kind == "gradient" {
+            format!(
+                r##"<d:gradient d:name="{name}" d:style="linear" d:start-color="#123456" d:end-color="#445566"/><svg:linearGradient d:name="{name}_1"/>"##
+            )
+        } else {
+            format!(
+                r##"<d:hatch d:name="{name}" d:style="single" d:color="#abcdef" d:distance="1mm"/>"##
+            )
+        };
+        let input = source.replace("</office:styles>", &format!("{occupied}</office:styles>"));
+        for file in presentations(&input) {
+            let first = file.set(A, Props::from_wire([(key, value)])).unwrap();
+            check(&first, A, key, value);
+            check(&first, B, "gradient", LINEAR);
+            let both = first.set(B, Props::from_wire([(key, value)])).unwrap();
+            check(&both, B, key, value);
+            assert!(styles(&both).contains(&occupied));
+            let suffix = if kind == "gradient" { "_2" } else { "_1" };
+            assert_eq!(
+                styles(&both)
+                    .matches(&format!(r#"draw:name="{name}{suffix}""#))
+                    .count(),
+                1
+            );
+            assert_eq!(
+                xml(&both)
+                    .matches(&format!(r#"-name="{name}{suffix}""#))
+                    .count(),
+                2
+            );
+        }
+    }
+}

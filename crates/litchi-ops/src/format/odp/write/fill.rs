@@ -160,9 +160,7 @@ impl<'a> Paint<'a> {
             let index = fill::index(file).ok_or_else(|| wire(style_refusal()))?;
             let attr = def.reference();
             let existing = old(attr).filter(|n| index.get(attr, n) == Some(def));
-            let name = existing
-                .or_else(|| index.name(def))
-                .ok_or_else(|| wire(unsupported("cannot add this ODF fill resource")))?;
+            let name = existing.unwrap_or_else(|| index.name(def));
             if index.get(attr, &name).is_some() {
                 fill = None;
             }

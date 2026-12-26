@@ -189,7 +189,9 @@ impl Outline {
                         inside = true;
                     } else if inside
                         && depth == 2
-                        && matches!(ns, ResolveResult::Bound(n) if n.as_ref() == DRAWNS.as_bytes())
+                        && matches!(ns, ResolveResult::Bound(n) if n.as_ref() == DRAWNS.as_bytes()
+                            || fills && n.as_ref() == SVGNS.as_bytes()
+                                && matches!(tag.local_name().as_ref(), b"linearGradient" | b"radialGradient"))
                     {
                         let kind = match tag.local_name().as_ref() {
                             b"stroke-dash" => 0,
@@ -360,7 +362,7 @@ impl Required {
         }
         let mut written = std::collections::HashSet::new();
         for fill in self.additions {
-            let name = index.fills.name(&fill).ok_or_else(refused)?;
+            let name = index.fills.name(&fill);
             if index.fills.get(fill.reference(), &name).is_none() && written.insert(name.clone()) {
                 fill.write(&name, &mut added, self.flat);
             }

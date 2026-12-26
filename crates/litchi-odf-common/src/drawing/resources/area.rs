@@ -168,15 +168,25 @@ impl Index {
         format!("LitchiFill{:016x}", hash.finish())
     }
 
-    pub fn name(&self, fill: &Fill) -> Option<String> {
-        let name = Self::key(fill);
+    pub fn name(&self, fill: &Fill) -> String {
+        let mut name = Self::key(fill);
         if let Some(&i) = self.by_value.get(&name) {
-            let (stored, _, n) = &self.definitions[i];
-            return (stored.as_ref() == Some(fill)).then(|| n.clone());
+            let (stored, _, existing) = &self.definitions[i];
+            if stored.as_ref() == Some(fill) {
+                return existing.clone();
+            }
         }
-        self.entry(fill.reference(), &name)
-            .is_none()
-            .then_some(name)
+        // An editor may keep a generated name after changing its definition.
+        // Resolve against the same immutable index at admission and publication.
+        let base = name.len();
+        let mut suffix = 0;
+        while self.entry(fill.reference(), &name).is_some() {
+            use std::fmt::Write as _;
+            name.truncate(base);
+            suffix += 1;
+            let _ = write!(name, "_{suffix}");
+        }
+        name
     }
 
     // Match by resolved names. Producer extensions or a broken definition
@@ -190,7 +200,7 @@ impl Index {
         aggregate: &mut usize,
     ) -> Option<()> {
         let kind = match tag.local_name().as_ref() {
-            b"gradient" => 0,
+            b"gradient" | b"linearGradient" | b"radialGradient" => 0,
             b"hatch" => 1,
             b"fill-image" => 2,
             _ => return Some(()),
