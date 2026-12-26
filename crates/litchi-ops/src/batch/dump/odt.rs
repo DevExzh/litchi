@@ -408,7 +408,7 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
     if skipped {
         metadata::warn(
             out,
-            "dump skipped ODT list styles outside the supported formats or replay limits",
+            "dump skipped ODT list styles or their names outside the supported formats or replay limits",
             Some("numbering"),
         );
     }

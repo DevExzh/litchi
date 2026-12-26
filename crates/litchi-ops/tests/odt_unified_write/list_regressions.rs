@@ -394,3 +394,21 @@ fn label_fonts_can_create_missing_containers_and_reuse_an_existing_face() {
         assert_eq!(xml.matches("svg:font-family=\"Arial\"").count(), 1);
     }
 }
+
+#[test]
+fn an_unaffordable_definition_name_gets_an_explicit_warning() {
+    let f = blank()
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum").prop(Key::wire("name"), "X".repeat(65536)),
+        )
+        .unwrap()
+        .file;
+    let dump = f.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.to_string().contains("name"))
+    );
+    blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+}
