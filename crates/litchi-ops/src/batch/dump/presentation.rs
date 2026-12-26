@@ -4,6 +4,8 @@ use super::{
 };
 
 #[cfg(feature = "pptx")]
+mod drawings;
+#[cfg(feature = "pptx")]
 mod history;
 #[cfg(feature = "pptx")]
 mod tables;
@@ -26,6 +28,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let mut pictures = crate::format::pptx::Pictures::default();
     #[cfg(feature = "pptx")]
     let mut have_pictures = false;
+    #[cfg(feature = "pptx")]
+    let mut groups = Vec::new();
     #[cfg(feature = "pptx")]
     let mut tables = false;
     #[cfg(feature = "pptx")]
@@ -167,6 +171,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         out.set(&path, slide_props);
         let mut added = Vec::new();
         #[cfg(feature = "pptx")]
+        let mut layer = drawings::Siblings::default();
+        #[cfg(feature = "pptx")]
         let mut targets = child
             .as_pptx()
             .filter(|s| s.has_timing())
@@ -275,7 +281,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 },
                 ElementKind::Shape => added.push(shape),
                 #[cfg(feature = "pptx")]
-                ElementKind::Picture | ElementKind::Table if shape.as_pptx().is_some() => {
+                ElementKind::Connector
+                | ElementKind::Group
+                | ElementKind::Picture
+                | ElementKind::Table
+                    if shape.as_pptx().is_some() =>
+                {
+                    layer.connected |= shape.kind() == ElementKind::Connector;
                     added.push(shape)
                 },
                 kind => {
@@ -305,7 +317,34 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let mut picture_count = 0;
         #[cfg(feature = "pptx")]
         let mut table_count = 0;
+        #[cfg(feature = "pptx")]
+        let placeholders_kept = count;
         for shape in added {
+            #[cfg(feature = "pptx")]
+            if matches!(shape.kind(), ElementKind::Group | ElementKind::Connector) {
+                let start = out.items.len();
+                let done = if shape.kind() == ElementKind::Group {
+                    layer
+                        .group(
+                            out,
+                            &shape,
+                            &path,
+                            count,
+                            count - placeholders_kept + picture_count + table_count,
+                            &mut omitted,
+                        )
+                        .unwrap_or(false)
+                } else {
+                    layer.connector(out, &shape, &path).is_ok()
+                };
+                if done {
+                    groups.push(start..out.items.len());
+                } else {
+                    out.items.truncate(start);
+                    layer.omitted = true;
+                }
+                continue;
+            }
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Picture {
                 let address = format!("{path}/picture[{}]", picture_count + 1);
@@ -324,6 +363,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     props.push(crate::Key::wire("src"), source);
                     out.add(&path, ElementKind::Picture, props);
                     picture_count += 1;
+                    layer.record(&shape, picture_count);
                     have_pictures = true;
                 } else if !std::mem::replace(&mut skipped[ElementKind::Picture as usize], true) {
                     out.skip(&shape);
@@ -339,6 +379,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     .unwrap_or(false)
                 {
                     table_count += 1;
+                    layer.record(&shape, table_count);
                 } else {
                     out.items.truncate(start);
                     lost_table = true;
@@ -347,37 +388,26 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 out.warnings.truncate(before);
                 continue;
             }
-            let mut props = shape_props(
-                out,
-                &mut omitted,
-                &shape,
-                ElementKind::Shape,
-                Command::Add,
-                // The outline names its color and width.
-                &["text", "textOutline.color", "textOutline.width"],
-            )?;
             count += 1;
-            let text = shape_text(&shape)?;
+            let _paragraphs = add_shape(out, &mut omitted, &shape, &path, count)?;
+            #[cfg(feature = "pptx")]
+            layer.record(&shape, count);
             #[cfg(feature = "pptx")]
             if let Some(targets) = &mut targets
                 && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
             {
-                targets.push((id, count, text.split_terminator('\n').count()));
+                targets.push((id, count, _paragraphs));
             }
-            // Keep adjacent additions in a single splice. Only multiline
-            // bodies need the paragraph replacement writer.
-            let multiline = text.contains(['\n', '\u{b}']);
-            if multiline {
-                out.add(&path, ElementKind::Shape, props);
-                out.set(
-                    &format!("{path}/shape[{count}]"),
-                    Props::new().with(crate::Key::wire("text"), text),
-                );
-            } else {
-                if !text.is_empty() {
-                    props.push(crate::Key::wire("text"), text);
-                }
-                out.add(&path, ElementKind::Shape, props);
+        }
+        #[cfg(feature = "pptx")]
+        {
+            let first = out.items.len();
+            layer.attach(out, &path);
+            if first != out.items.len() {
+                groups.push(first..out.items.len());
+            }
+            if layer.omitted {
+                out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump omitted groups, connectors or connections on {path} that cannot be replayed")));
             }
         }
         #[cfg(feature = "pptx")]
@@ -453,7 +483,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
     }
     #[cfg(feature = "pptx")]
-    if tables || have_pictures {
+    if tables || have_pictures || !groups.is_empty() {
         if out.items.len() + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes)
@@ -468,8 +498,19 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     .with_property_wire("picture"),
                 );
             }
+            if !groups.is_empty() {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    "dump omitted groups and connectors to fit the batch limits",
+                ));
+            }
+            let mut ranges = groups.into_iter().peekable();
+            let mut index = 0;
             out.items.retain(|item| {
-                !matches!(item.kind.as_deref(), Some("table" | "picture"))
+                ranges.next_if(|range| range.end == index);
+                let keep = ranges.peek().is_none_or(|range| index < range.start);
+                index += 1;
+                keep && !matches!(item.kind.as_deref(), Some("table" | "picture"))
                     && !item
                         .path
                         .as_ref()
@@ -519,6 +560,53 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         );
     }
     Ok(())
+}
+
+fn add_shape(
+    out: &mut Out,
+    omitted: &mut Omissions,
+    shape: &Node<'_>,
+    path: &str,
+    count: usize,
+) -> Result<usize> {
+    let mut props = shape_props(
+        out,
+        omitted,
+        shape,
+        ElementKind::Shape,
+        Command::Add,
+        // The outline names its color and width.
+        &["text", "textOutline.color", "textOutline.width"],
+    )?;
+    let text = shape_text(shape)?;
+    let mut paragraphs = usize::from(!text.is_empty());
+    #[cfg(feature = "pptx")]
+    if props
+        .get(crate::Key::wire("geometry"))
+        .and_then(|v| v.as_text())
+        == Some("custom")
+    {
+        // The shape writer accepts only a preset and its adjustments.
+        props.retain(&mut |k, _| !matches!(k, "geometry" | "adjustments"));
+        omitted.paint = true;
+    }
+    // Keep adjacent additions in a single splice. Only multiline
+    // bodies need the paragraph replacement writer.
+    let multiline = text.contains(['\n', '\u{b}']);
+    if multiline {
+        paragraphs = text.split_terminator('\n').count();
+        out.add(path, ElementKind::Shape, props);
+        out.set(
+            &format!("{path}/shape[{count}]"),
+            Props::new().with(crate::Key::wire("text"), text),
+        );
+    } else {
+        if !text.is_empty() {
+            props.push(crate::Key::wire("text"), text);
+        }
+        out.add(path, ElementKind::Shape, props);
+    }
+    Ok(paragraphs)
 }
 
 fn shape_text(shape: &Node<'_>) -> Result<String> {

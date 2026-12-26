@@ -33,7 +33,7 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
         // The first item adds the slide.
         let items = &out.items[slide.first + 1..end];
-        let mut table = false;
+        let mut drawing = false;
         let mut size = SLIDE;
         let mut steps = 0usize;
         let mut adding = false;
@@ -41,7 +41,10 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         for item in items {
             let growth = growth(item);
             size = size.saturating_add(growth);
-            table |= matches!(item.kind.as_deref(), Some("table" | "picture"));
+            drawing |= matches!(
+                item.kind.as_deref(),
+                Some("table" | "picture" | "connector" | "group")
+            );
             if item.kind.as_deref() == Some("picture") {
                 // Media parts enter history once and do not grow the slide.
                 if let Some(src) = item
@@ -72,7 +75,7 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             cells = cell;
         }
         let last = size.max(slide.content);
-        if table && last > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {
+        if drawing && last > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {
             return false;
         }
         // Spread what the source has beyond the properties over the items.
