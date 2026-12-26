@@ -98,6 +98,9 @@ repeat those rows and columns on each printed page. Set `autoFilter` to
 an A1 range such as `A1:D20` to show filter buttons. Clear the filter
 with `none`, `false` or an empty value.
 
+Excel shows the series of ordinary and percent-stacked ODS area charts
+in reverse order.
+
 On a single row or column, set `outline` to a level from 0 through 7 and
 read it back as `outlineLevel`. Adjacent lines at the same level form a
 group. Set `collapsed` on a group member or on the summary row below
