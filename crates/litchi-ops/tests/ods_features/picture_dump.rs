@@ -29,6 +29,9 @@ fn picture_dump_shares_one_payload_across_sheets() {
             .prop(Key::wire("rotation"), 45)
             .prop(Key::wire("contrast"), 15)
             .prop(Key::wire("cropLeft"), 20);
+        if name == "Page" {
+            node = node.prop(Key::wire("x"), "359999emu");
+        }
         if name == "Cell" {
             node = node.prop(Key::wire("anchor"), "C2:F7");
         }

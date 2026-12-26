@@ -2600,7 +2600,8 @@ fn drop_unreferenced_break_styles(source: &[u8], max_output: usize) -> Result<Ve
 // Drawings
 
 fn cm(value: f64) -> String {
-    let rounded = (value * 1_000.0).round() / 1_000.0;
+    // Retain a whole EMU through centimetres, including inch values from Excel.
+    let rounded = (value * 1_000_000.0).round() / 1_000_000.0;
     format!("{rounded}cm")
 }
 
