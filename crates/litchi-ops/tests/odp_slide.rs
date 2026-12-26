@@ -892,3 +892,16 @@ fn comment_edits_preserve_extension_children_and_the_annotation_prefix() {
         }
     }
 }
+
+#[test]
+fn list_comment_replacement_leaves_no_stale_list_item() {
+    let comment = r#"<office:annotation><text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list><x:list xmlns:x="urn:private">keep</x:list></office:annotation>"#;
+    let path = "/slide[1]/comment[1]";
+    for file in presentations(&FLAT.replace("</d:page>", &format!("{comment}</d:page>"))) {
+        check(&file, path, "text", "Item");
+        let changed = file.set(path, props! {Key::wire("text")=>"New"}).unwrap();
+        assert!(!xml(&changed).contains("Item"));
+        assert!(xml(&changed).contains(">keep</x:list>"));
+        check(&changed, path, "text", "New");
+    }
+}

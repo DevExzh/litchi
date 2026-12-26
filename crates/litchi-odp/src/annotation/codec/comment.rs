@@ -28,7 +28,7 @@ fn field(annotation: &Annotation, child: &Element) -> Option<usize> {
         (DC, "creator") => Some(AUTHOR),
         (DC, "date") => Some(DATE),
         (META, "creator-initials") | (LOEXT | TEXT, "sender-initials") => Some(INITIALS),
-        (TEXT, "p" | "h") => Some(BODY),
+        (TEXT, "p" | "h" | "list") => Some(BODY),
         _ => None,
     }
 }
