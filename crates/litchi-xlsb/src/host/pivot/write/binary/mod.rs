@@ -3,6 +3,8 @@
 mod semantic;
 mod validation;
 mod wire;
+mod worksheet;
+pub(crate) use worksheet::{error_code, worksheet_cache};
 
 #[cfg(test)]
 mod tests;

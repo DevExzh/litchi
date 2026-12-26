@@ -4,12 +4,11 @@
 //! cache/table records live in the nested modules so callers can opt into
 //! package-level fidelity without duplicating the semantic models.
 
-pub mod cache;
+pub use litchi_sheet::pivot::{AxisType, ItemType, cache, fields};
 mod create;
 mod edit;
 pub use create::Create;
 pub mod chart;
-pub mod fields;
 pub mod filters;
 #[path = "server_formats/mod.rs"]
 pub(crate) mod formats;
@@ -75,99 +74,4 @@ pub struct PivotCacheDefinition {
     pub id: u32,
     pub source_ref: Option<String>,
     pub fields: Vec<PivotCacheField>,
-}
-
-// These are XML vocabulary enums used by the lossless nested codecs. They
-// remain below the pivot facade rather than being duplicated in each codec.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ItemType {
-    Data,
-    Default,
-    Sum,
-    CountA,
-    Avg,
-    Max,
-    Min,
-    Product,
-    Count,
-    StdDev,
-    StdDevP,
-    Var,
-    VarP,
-    Grand,
-    Blank,
-}
-
-impl ItemType {
-    #[must_use]
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Data => "data",
-            Self::Default => "default",
-            Self::Sum => "sum",
-            Self::CountA => "countA",
-            Self::Avg => "avg",
-            Self::Max => "max",
-            Self::Min => "min",
-            Self::Product => "product",
-            Self::Count => "count",
-            Self::StdDev => "stdDev",
-            Self::StdDevP => "stdDevP",
-            Self::Var => "var",
-            Self::VarP => "varP",
-            Self::Grand => "grand",
-            Self::Blank => "blank",
-        }
-    }
-
-    #[must_use]
-    pub fn parse_str(value: &str) -> Self {
-        match value {
-            "default" => Self::Default,
-            "sum" => Self::Sum,
-            "countA" => Self::CountA,
-            "avg" => Self::Avg,
-            "max" => Self::Max,
-            "min" => Self::Min,
-            "product" => Self::Product,
-            "count" => Self::Count,
-            "stdDev" => Self::StdDev,
-            "stdDevP" => Self::StdDevP,
-            "var" => Self::Var,
-            "varP" => Self::VarP,
-            "grand" => Self::Grand,
-            "blank" => Self::Blank,
-            _ => Self::Data,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum AxisType {
-    AxisRow,
-    AxisCol,
-    AxisPage,
-    AxisValues,
-}
-
-impl AxisType {
-    #[must_use]
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::AxisRow => "axisRow",
-            Self::AxisCol => "axisCol",
-            Self::AxisPage => "axisPage",
-            Self::AxisValues => "axisValues",
-        }
-    }
-
-    #[must_use]
-    pub fn parse_str(value: &str) -> Self {
-        match value {
-            "axisCol" => Self::AxisCol,
-            "axisPage" => Self::AxisPage,
-            "axisValues" => Self::AxisValues,
-            _ => Self::AxisRow,
-        }
-    }
 }
