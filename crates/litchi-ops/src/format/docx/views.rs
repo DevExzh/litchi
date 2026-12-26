@@ -948,7 +948,7 @@ impl Distribution {
     }
 
     fn sort(&mut self) {
-        litchi_core::sort::by_key(&mut self.entries, |entry| std::cmp::Reverse(entry.1));
+        self.entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
         self.index.clear();
     }
 }

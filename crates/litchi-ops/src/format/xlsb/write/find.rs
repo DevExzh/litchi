@@ -183,7 +183,7 @@ fn read(file: &Xlsb, scopes: &[(usize, Rect)]) -> Result<Vec<TextCell>> {
                 }
             }
         }
-        litchi_core::sort::by_key(&mut found, |cell| cell.at);
+        found.sort_by_key(|cell| cell.at);
         cells.extend(found);
     }
     Ok(cells)

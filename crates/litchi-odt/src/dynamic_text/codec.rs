@@ -222,8 +222,8 @@ pub(crate) fn scan(xml: &str, wanted_paragraph: Option<usize>) -> Result<Scan> {
             "unterminated dynamic text field".to_string(),
         ));
     }
-    litchi_core::sort::by_key(&mut output.fields, |span| span.start);
-    litchi_core::sort::by_key(&mut output.database_fields, |span| span.start);
+    output.fields.sort_by_key(|span| span.start);
+    output.database_fields.sort_by_key(|span| span.start);
     Ok(output)
 }
 

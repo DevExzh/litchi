@@ -1424,7 +1424,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
             .all("dataPt")
             .filter_map(|point| Some((point.attribute("idx")?.parse().ok()?, fill_color(point)?)))
             .collect();
-        litchi_core::sort::by_key(&mut points, |(index, _)| *index);
+        points.sort_by_key(|(index, _)| *index);
         read_point_colors(&points, &series[0].values, kind, &mut appearance);
     }
     for axis in plot_area.all("axis") {

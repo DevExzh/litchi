@@ -445,9 +445,7 @@ fn expand_empty_element(
 }
 
 fn apply_patches(source: &[u8], mut patches: Vec<Patch>) -> Result<Vec<u8>> {
-    litchi_core::sort::by(&mut patches, |left, right| {
-        right.start.cmp(&left.start).then(right.end.cmp(&left.end))
-    });
+    patches.sort_by(|left, right| right.start.cmp(&left.start).then(right.end.cmp(&left.end)));
     let mut output = source.to_vec();
     let mut previous_start = output.len();
     for patch in patches {

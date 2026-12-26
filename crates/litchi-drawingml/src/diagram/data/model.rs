@@ -566,7 +566,7 @@ impl DiagramDataModel {
             }
         }
         for entries in children.values_mut() {
-            litchi_core::sort::by_key(entries, |(ord, _)| *ord);
+            entries.sort_by_key(|(ord, _)| *ord);
         }
         let mut visiting = HashSet::new();
         build_children(root.id, 0, &points, &children, &mut visiting)

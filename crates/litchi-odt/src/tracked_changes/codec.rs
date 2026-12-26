@@ -654,7 +654,7 @@ pub(super) fn apply_tracked_edits(
     xml: &str,
     mut edits: Vec<(Range<usize>, String)>,
 ) -> Result<String> {
-    litchi_core::sort::by(&mut edits, |left, right| {
+    edits.sort_by(|left, right| {
         right
             .0
             .start

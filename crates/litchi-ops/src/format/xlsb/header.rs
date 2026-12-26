@@ -475,7 +475,7 @@ fn nearest_positions(headers: &[&Header], keys: &[HeaderKey<'_>]) -> Vec<u32> {
                 })
         })
         .collect();
-    litchi_core::sort::by_key(&mut scored, |(score, _)| *score);
+    scored.sort_by_key(|(score, _)| *score);
     let mut positions = Vec::with_capacity(NEAREST);
     for (_, position) in scored {
         if !positions.contains(&position) {

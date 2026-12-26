@@ -175,7 +175,7 @@ impl Update {
 }
 
 pub(crate) fn splice(xml: &[u8], mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>> {
-    litchi_core::sort::by_key(&mut edits, |(range, _)| range.start);
+    edits.sort_by_key(|(range, _)| range.start);
     let mut output = Vec::with_capacity(xml.len());
     let mut cursor = 0;
     for (span, text) in edits {

@@ -295,7 +295,7 @@ impl RtfContext {
             }
         }
         for paragraph in inserts.values_mut() {
-            litchi_core::sort::by_key(paragraph, |(offset, _)| *offset);
+            paragraph.sort_by_key(|(offset, _)| *offset);
         }
         Ok(Self {
             inserts,
@@ -703,7 +703,7 @@ fn note_markdown(
     } else {
         &[]
     };
-    litchi_core::sort::by_key(&mut results, |(position, _)| *position);
+    results.sort_by_key(|(position, _)| *position);
     let mut segments = Vec::new();
     let mut at = 0;
     for (position, fields) in results {

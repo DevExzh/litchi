@@ -2321,7 +2321,7 @@ fn rewrite_tag(
 /// Apply non-overlapping edits to `xml`; insertions at one offset keep their
 /// order and precede a replacement that starts there.
 fn apply(xml: &[u8], mut edits: Vec<Edit>) -> Result<Vec<u8>, SpliceError> {
-    litchi_core::sort::by_key(&mut edits, |edit| (edit.start, edit.end));
+    edits.sort_by_key(|edit| (edit.start, edit.end));
     let capacity = edits.iter().try_fold(xml.len(), |total, edit| {
         bounded_add(total, edit.bytes.len())
     })?;

@@ -769,7 +769,7 @@ impl Relationships {
 
         // Sort relationships by rId for consistent output
         let mut rels: Vec<&Relationship> = self.rels.values().collect();
-        litchi_core::sort::by_key(&mut rels, |rel| rel.r_id());
+        rels.sort_by_key(|rel| rel.r_id());
 
         for rel in rels {
             let target_mode = match rel.target_mode() {

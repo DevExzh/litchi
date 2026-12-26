@@ -5901,7 +5901,7 @@ fn commit_body_run_formats(
     let snapshot = if let Some(tables) = tables {
         tables.splice(replacements)?
     } else {
-        litchi_core::sort::by_key(&mut replacements, |replacement| replacement.0.start);
+        replacements.sort_by_key(|replacement| replacement.0.start);
         let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
         Package::from_bytes_with_options(&bytes, edit.source.options())?
     };
@@ -6050,7 +6050,7 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
         let encoded = encoded_run_insertion(text, encoding_format, *plain, edit.source.limits())?;
         replacements.push((*source_offset..*source_offset, encoded));
     }
-    litchi_core::sort::by_key(&mut replacements, |replacement| replacement.0.start);
+    replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
     let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
@@ -6156,7 +6156,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
             ));
         }
     }
-    litchi_core::sort::by_key(&mut replacements, |replacement| replacement.0.start);
+    replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
     let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
@@ -12168,9 +12168,7 @@ fn run_insertion_position_changes(
             prefix_inserted_len: text.len(),
         });
     }
-    litchi_core::sort::by_key(&mut changes, |change| {
-        (change.semantic_position, change.source_offset)
-    });
+    changes.sort_by_key(|change| (change.semantic_position, change.source_offset));
     let mut prefix_inserted_len = 0usize;
     for change in &mut changes {
         prefix_inserted_len = prefix_inserted_len
@@ -12939,7 +12937,7 @@ fn body_layout_events(
             kind,
         });
     }
-    litchi_core::sort::by_key(&mut events, |event| (event.position, event.source_order));
+    events.sort_by_key(|event| (event.position, event.source_order));
     Ok(events)
 }
 

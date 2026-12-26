@@ -447,7 +447,7 @@ pub(in crate::elements::field) fn parse_meta_fields(xml: &str) -> Result<Vec<Dyn
             "incomplete meta-field XML".to_string(),
         ));
     }
-    litchi_core::sort::by_key(&mut completed, |(order, _)| *order);
+    completed.sort_by_key(|(order, _)| *order);
     let mut fields = Vec::new();
     fields
         .try_reserve_exact(completed.len())
@@ -657,7 +657,7 @@ impl NoteBodies {
         if self.depth != 0 || !self.note_parents.is_empty() || !self.active.is_empty() {
             return Err(Error::InvalidFormat("incomplete note-body XML".to_string()));
         }
-        litchi_core::sort::by_key(&mut self.completed, |(order, _)| *order);
+        self.completed.sort_by_key(|(order, _)| *order);
         let mut bodies = Vec::new();
         bodies
             .try_reserve_exact(self.completed.len())

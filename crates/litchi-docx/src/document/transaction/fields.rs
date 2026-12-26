@@ -2137,8 +2137,8 @@ impl Edit {
         if splices.is_empty() && regions.is_empty() {
             return Ok(outcome);
         }
-        litchi_core::sort::by_key(&mut splices, |splice| (splice.0, splice.1));
-        litchi_core::sort::by_key(&mut regions, |region| region.first);
+        splices.sort_by_key(|splice| (splice.0, splice.1));
+        regions.sort_by_key(|region| region.first);
         // Group the in-place splices by body child.
         let mut replaced: Vec<(usize, Vec<(usize, usize, Vec<u8>)>)> = Vec::new();
         for (start, end, bytes) in splices {
@@ -2249,7 +2249,7 @@ impl Edit {
             ranges.push((at, at, inserted));
             region_operations.push(list);
         }
-        litchi_core::sort::by_key(&mut ranges, |range| (range.0, range.1));
+        ranges.sort_by_key(|range| (range.0, range.1));
         let rewritten = replace_ranges(xml, &ranges)?;
         let candidate = self.projected_with_xml(rewritten)?;
         // Regions apply last to first, so earlier child indices hold.

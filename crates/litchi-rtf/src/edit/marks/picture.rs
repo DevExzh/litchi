@@ -228,7 +228,7 @@ impl Edit {
             )
             .map_err(|e| e.at_update(ordinal))?;
         }
-        litchi_core::sort::by_key(&mut out, |(range, _)| (range.start, range.end));
+        out.sort_by_key(|(range, _)| (range.start, range.end));
         if view.is_some() {
             byte_offsets(
                 input,

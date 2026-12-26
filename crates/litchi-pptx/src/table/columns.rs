@@ -1334,7 +1334,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             .into_iter()
             .map(|(range, value)| (range, value.to_string().into_bytes())),
     );
-    litchi_core::sort::by_key(&mut edits, |(range, _)| (range.start, range.end));
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
     if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return Err(invalid("table edits overlap"));
     }

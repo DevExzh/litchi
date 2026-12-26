@@ -272,9 +272,7 @@ pub(crate) fn plan(
         .cloned()
         .map(NormalizedCandidate::new)
         .collect::<Vec<_>>();
-    litchi_core::sort::by(&mut normalized, |left, right| {
-        left.candidate.cmp(&right.candidate)
-    });
+    normalized.sort_by(|left, right| left.candidate.cmp(&right.candidate));
     mark_overlaps(&mut normalized);
     if normalized.is_empty() {
         return Ok(finish_plan(source, normalized));
@@ -933,7 +931,7 @@ fn publish_raw_rewrite(source: &[u8], entries: Vec<RawRewriteEntry>) -> Result<V
         .enumerate()
         .filter_map(|(index, entry)| entry.local.as_ref().map(|_| (entry.original_start, index)))
         .collect::<Vec<_>>();
-    litchi_core::sort::by_key(&mut local_order, |(start, _)| *start);
+    local_order.sort_by_key(|(start, _)| *start);
     let mut output = Vec::new();
     output
         .try_reserve(source.len())
@@ -1093,7 +1091,7 @@ fn remove_manifest_records(source: &[u8], targets: &BTreeSet<String>) -> Result<
         return invalid("ODT embedded-resource GC manifest record set changed");
     }
     let mut ordered_spans = spans.into_values().collect::<Vec<_>>();
-    litchi_core::sort::by_key(&mut ordered_spans, |span| std::cmp::Reverse(span.start));
+    ordered_spans.sort_by_key(|span| std::cmp::Reverse(span.start));
     let mut output = source.to_vec();
     for span in ordered_spans {
         output.drain(span);

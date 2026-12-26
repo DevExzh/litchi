@@ -405,7 +405,7 @@ pub(crate) fn place(xml: &[u8], order: &[u32], position: usize) -> Result<Option
             (0, Neighbour::Last)
         },
     };
-    litchi_core::sort::by_key(&mut edits, |(range, _)| (range.start, range.end));
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
     let mut output = Vec::with_capacity(xml.len() + 32);
     let mut cursor = 0;
     for (range, bytes) in &edits {
@@ -483,9 +483,7 @@ pub(crate) fn sort(xml: &[u8], order: &[u32]) -> Result<Option<Vec<u8>>> {
             .iter()
             .filter(|member| rank.contains_key(&member.id))
             .collect();
-        litchi_core::sort::by_key(&mut sorted, |member| {
-            rank.get(&member.id).copied().unwrap_or(usize::MAX)
-        });
+        sorted.sort_by_key(|member| rank.get(&member.id).copied().unwrap_or(usize::MAX));
         let mut sorted = sorted.into_iter();
         let (Some(first), Some(last)) = (section.members.first(), section.members.last()) else {
             continue;

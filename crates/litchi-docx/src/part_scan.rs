@@ -439,7 +439,7 @@ pub(crate) fn rewrite_children(
         if inserts.is_empty() {
             return Ok(xml.to_vec());
         }
-        litchi_core::sort::by_key(&mut inserts, |(rank, _)| *rank);
+        inserts.sort_by_key(|(rank, _)| *rank);
         let mut replacement = xml[element.start..element.tag_end - 2].to_vec();
         while replacement.last().is_some_and(u8::is_ascii_whitespace) {
             replacement.pop();
@@ -460,9 +460,7 @@ pub(crate) fn rewrite_children(
             .map_or(element.close, |child| child.start);
         edits.push((anchor, anchor, new_rank, bytes));
     }
-    litchi_core::sort::by_key(&mut edits, |(start, end, rank, _)| {
-        (*start, *end != *start, *rank)
-    });
+    edits.sort_by_key(|(start, end, rank, _)| (*start, *end != *start, *rank));
     let mut output = Vec::with_capacity(xml.len());
     let mut cursor = 0usize;
     for (start, end, _, bytes) in edits {

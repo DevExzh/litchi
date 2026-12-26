@@ -273,7 +273,7 @@ impl Audit {
             };
             self.report.records.push(record);
         }
-        litchi_core::sort::by_key(&mut self.report.records, |r| r.offset);
+        self.report.records.sort_by_key(|r| r.offset);
         Ok(self.report)
     }
 }

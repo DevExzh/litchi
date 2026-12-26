@@ -728,7 +728,7 @@ pub(crate) fn parse(
         }
     }
     let mut order: Vec<usize> = (0..styles.len()).collect();
-    litchi_core::sort::by(&mut order, |&left, &right| {
+    order.sort_by(|&left, &right| {
         let (left, right) = (&styles[left], &styles[right]);
         (left.family.as_str(), left.name.as_str())
             .cmp(&(right.family.as_str(), right.name.as_str()))

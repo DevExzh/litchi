@@ -309,7 +309,7 @@ pub(crate) fn set(
     }
     // Remove only the old wrappers, retaining comments and extensions
     // in the gaps between runs. Never join adjacent physical rows.
-    litchi_core::sort::by_key(&mut remove, |r| r.start);
+    remove.sort_by_key(|r| r.start);
     let mut remove = remove.into_iter().peekable();
     let mut next = events.into_iter().peekable();
     let mut pos = start;

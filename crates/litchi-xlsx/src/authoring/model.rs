@@ -973,7 +973,7 @@ impl Sheet {
         {
             return;
         }
-        litchi_core::sort::by_key(&mut self.cells, key);
+        self.cells.sort_by_key(key);
         self.cells.dedup_by(|later, earlier| {
             let duplicate = key(later) == key(earlier);
             if duplicate {

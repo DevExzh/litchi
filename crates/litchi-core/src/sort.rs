@@ -1,7 +1,7 @@
-//! Shared sorting for infrequently used format-specific orders.
+//! Shared stable sorting for short, format-bounded lists.
 //!
-//! Only comparison and swapping depend on the element type. Keep hot paths
-//! on the standard slice methods so their comparisons can be inlined.
+//! Only comparison and swapping depend on the element type. Use the standard
+//! slice methods for lists that grow with the input or require hot comparisons.
 
 use std::cmp::Ordering;
 
@@ -16,12 +16,6 @@ pub fn by<T>(values: &mut [T], compare: impl FnMut(&T, &T) -> Ordering) {
     if len > 1 {
         sort(len, &mut Slice { values, compare });
     }
-}
-
-/// Sort indices in place without preserving the order of equal keys.
-#[inline(never)]
-pub fn unstable_indices(order: &mut [usize], compare: &mut dyn FnMut(&usize, &usize) -> Ordering) {
-    order.sort_unstable_by(compare);
 }
 
 struct Slice<'a, T, F> {
@@ -61,12 +55,9 @@ fn sort(len: usize, values: &mut dyn Indexed) {
         return;
     }
 
-    // Original positions break ties uniquely, so even an unstable index
-    // sort preserves the input order of equal elements.
+    // A stable index sort preserves ties and can merge existing runs.
     let mut order: Vec<_> = (0..len).collect();
-    unstable_indices(&mut order, &mut |&i, &j| {
-        values.compare(i, j).then(i.cmp(&j))
-    });
+    order.sort_by(|&i, &j| values.compare(i, j));
 
     // Each destination points to its source. Follow each cycle once,
     // marking settled positions as fixed points.
@@ -85,6 +76,22 @@ fn sort(len: usize, values: &mut dyn Indexed) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merges_two_ordered_runs_with_linear_comparisons() {
+        const N: usize = 100_000;
+        let mut items: Vec<_> = (0..N).step_by(2).chain((1..N).step_by(2)).collect();
+        let mut comparisons = 0;
+        by(&mut items, |a, b| {
+            comparisons += 1;
+            a.cmp(b)
+        });
+        assert!(items.into_iter().eq(0..N));
+        assert!(
+            comparisons <= 4 * N,
+            "{comparisons} comparisons for two runs"
+        );
+    }
 
     #[test]
     fn keeps_ties_and_moves_owned_values_through_cycles() {

@@ -460,7 +460,7 @@ fn publish(
     let mut publications = Vec::with_capacity(edits.len());
     for (path, mut changes) in edits {
         let part = XmlSourcePart::load(source, path)?;
-        litchi_core::sort::by_key(&mut changes, |(range, _)| range.start);
+        changes.sort_by_key(|(range, _)| range.start);
         let mut publication = XmlSplicePublication::new(part.clone());
         for (range, fragment) in changes {
             let expected = part

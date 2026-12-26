@@ -509,7 +509,8 @@ impl XmlSplicePublication {
         }
         // An insertion consumes no source bytes. At a shared start it must
         // precede the edit that advances the cursor past that position.
-        litchi_core::sort::by_key(&mut self.edits, |edit| (edit.range.start, edit.range.end));
+        self.edits
+            .sort_by_key(|edit| (edit.range.start, edit.range.end));
         let removed = self.edits.iter().try_fold(0usize, |total, edit| {
             total
                 .checked_add(edit.range.len())

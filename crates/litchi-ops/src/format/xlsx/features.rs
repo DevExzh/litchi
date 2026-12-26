@@ -689,7 +689,7 @@ pub(super) fn list_with(
                         .collect()
                 })
                 .unwrap_or_default();
-            litchi_core::sort::by_key(&mut notes, |note| row_major(&note.reference));
+            notes.sort_by_key(|note| row_major(&note.reference));
             notes.into_iter().map(Data::Comment).collect()
         },
         Kind::Hyperlink => handle

@@ -196,7 +196,7 @@ fn is_srp_stream(name: &str) -> bool {
 }
 
 fn sort_case_insensitively(names: &mut [String]) {
-    litchi_core::sort::by(names, |left, right| {
+    names.sort_by(|left, right| {
         left.to_ascii_lowercase()
             .cmp(&right.to_ascii_lowercase())
             .then_with(|| left.cmp(right))

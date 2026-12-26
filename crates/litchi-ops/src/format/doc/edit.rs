@@ -830,7 +830,7 @@ fn resolve_targets(
     }
     // Later spans first, so a run's text change never moves a span staged
     // after it.
-    litchi_core::sort::by_key(&mut targets, |target| std::cmp::Reverse(target.order()));
+    targets.sort_by_key(|target| std::cmp::Reverse(target.order()));
     Ok(targets)
 }
 

@@ -1008,7 +1008,7 @@ fn is_start_tag(bytes: &[u8]) -> bool {
 }
 
 fn sort_edits(edits: &mut [Splice]) {
-    litchi_core::sort::by_key(edits, |(range, _)| (range.start, range.end));
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
 }
 
 /// Apply splices to one XML part of a package in one publication.
@@ -1758,9 +1758,7 @@ fn set_cell_attribute(
             // The row's body with the cell edits applied.
             let mut body = xml.get(span.tag_end..span.end).unwrap_or("").to_owned();
             let mut local_edits = cell_edits(xml, spans, run.span, &columns, name, value)?;
-            litchi_core::sort::by_key(&mut local_edits, |(range, _)| {
-                std::cmp::Reverse(range.start)
-            });
+            local_edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
             for (range, bytes) in local_edits {
                 let start = range.start - span.tag_end;
                 let stop = range.end - span.tag_end;

@@ -295,7 +295,7 @@ impl Edit<Package> {
                 edits.push((element.close, element.close, markup));
             }
         }
-        litchi_core::sort::by_key(&mut edits, |(start, end, _)| (*start, *end != *start));
+        edits.sort_by_key(|(start, end, _)| (*start, *end != *start));
         let mut output = Vec::with_capacity(xml.len());
         let mut cursor = 0usize;
         for (start, end, bytes) in edits {

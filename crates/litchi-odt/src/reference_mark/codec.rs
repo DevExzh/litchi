@@ -178,7 +178,7 @@ pub(crate) fn parse_reference_marks(xml: &str) -> Result<Vec<ReferenceMark>> {
             "unclosed reference-mark range '{name}'"
         )));
     }
-    litchi_core::sort::by_key(&mut marks, |(order, _)| *order);
+    marks.sort_by_key(|(order, _)| *order);
     Ok(marks.into_iter().map(|(_, mark)| mark).collect())
 }
 

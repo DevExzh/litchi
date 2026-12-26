@@ -113,9 +113,7 @@ pub(crate) fn inventory(
             }
         }
     }
-    litchi_core::sort::by_key(&mut revisions, |r| {
-        (r.start_cp, r.end_cp, kind_order(r.kind))
-    });
+    revisions.sort_by_key(|r| (r.start_cp, r.end_cp, kind_order(r.kind)));
     merge_adjacent(&mut revisions);
     infer_moves(&mut revisions);
     Ok(revisions)

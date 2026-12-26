@@ -687,9 +687,7 @@ pub(super) fn relationship_graph_digest_opc(
         .try_iter_parts()
         .collect::<Result<Vec<_>, _>>()
         .map_err(crate::Error::from)?;
-    litchi_core::sort::by(&mut parts, |left, right| {
-        left.partname().as_str().cmp(right.partname().as_str())
-    });
+    parts.sort_by(|left, right| left.partname().as_str().cmp(right.partname().as_str()));
     let mut bytes = Vec::new();
     for part in parts {
         put_digest_field(&mut bytes, part.partname().as_str().as_bytes())?;
@@ -703,9 +701,7 @@ pub(super) fn relationship_graph_digest_opc(
             )?;
         }
         let mut relationships = part.rels().iter().collect::<Vec<_>>();
-        litchi_core::sort::by(&mut relationships, |left, right| {
-            left.r_id().cmp(right.r_id())
-        });
+        relationships.sort_by(|left, right| left.r_id().cmp(right.r_id()));
         for relationship in relationships {
             put_digest_field(&mut bytes, relationship.r_id().as_bytes())?;
             put_digest_field(&mut bytes, relationship.reltype().as_bytes())?;

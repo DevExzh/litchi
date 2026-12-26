@@ -635,7 +635,7 @@ impl Parts {
                 },
             }
         }
-        litchi_core::sort::by_key(&mut replacements, |(range, _)| (range.start, range.end));
+        replacements.sort_by_key(|(range, _)| (range.start, range.end));
         let output_length = replacements
             .iter()
             .try_fold(flat.len(), |length, (range, text)| {

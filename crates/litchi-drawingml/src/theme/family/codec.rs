@@ -1190,7 +1190,7 @@ fn source_rewrite<'a>(
             }
         })
         .collect::<Vec<_>>();
-    litchi_core::sort::by_key(&mut absolute, |replacement| replacement.range.start);
+    absolute.sort_by_key(|replacement| replacement.range.start);
     Ok(SourceRewrite {
         output_len,
         replacements: absolute,

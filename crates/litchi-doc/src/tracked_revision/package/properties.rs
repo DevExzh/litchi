@@ -346,9 +346,9 @@ impl RevisionEditor {
             }
         };
         let mut start_order = (0..bookmarks.len()).collect::<Vec<_>>();
-        litchi_core::sort::by_key(&mut start_order, |index| (bookmarks[*index].start, *index));
+        start_order.sort_by_key(|index| (bookmarks[*index].start, *index));
         let mut end_order = (0..bookmarks.len()).collect::<Vec<_>>();
-        litchi_core::sort::by_key(&mut end_order, |index| (bookmarks[*index].end, *index));
+        end_order.sort_by_key(|index| (bookmarks[*index].end, *index));
         let mut end_index = vec![0u16; bookmarks.len()];
         for (position, index) in end_order.iter().enumerate() {
             end_index[*index] =

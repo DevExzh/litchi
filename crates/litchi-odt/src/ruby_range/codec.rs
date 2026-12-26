@@ -226,7 +226,7 @@ pub(super) fn locate_balanced_ruby_ranges(
                 })
         })
         .collect::<Vec<_>>();
-    litchi_core::sort::by_key(&mut spans, |span| span.end - span.start);
+    spans.sort_by_key(|span| span.end - span.start);
     Ok(spans)
 }
 

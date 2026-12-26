@@ -36,7 +36,7 @@ pub(super) fn link(body: Body<'_>, splices: &mut Vec<Splice>) {
         content[start..end].ends_with("/>").then_some(start..end)
     }));
     if tags.len() > items {
-        litchi_core::sort::by_key(&mut tags, |tag| tag.start);
+        tags.sort_by_key(|tag| tag.start);
     }
     named::sort_splices(splices);
     let touched = splices.iter().any(|splice| {

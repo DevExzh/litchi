@@ -965,7 +965,7 @@ impl Edit {
         for (range, bytes) in edits {
             mapped.push((map(range.start)?..map(range.end)?, bytes));
         }
-        litchi_core::sort::by_key(&mut mapped, |(range, _)| (range.start, range.end));
+        mapped.sort_by_key(|(range, _)| (range.start, range.end));
         if mapped
             .windows(2)
             .any(|pair| pair[0].0.end > pair[1].0.start)

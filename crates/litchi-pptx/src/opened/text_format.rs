@@ -1731,7 +1731,7 @@ impl Splices {
         self.0.push((at..at, bytes));
     }
     fn apply(mut self, xml: &[u8]) -> Result<Vec<u8>> {
-        litchi_core::sort::by_key(&mut self.0, |(range, _)| (range.start, range.end));
+        self.0.sort_by_key(|(range, _)| (range.start, range.end));
         for pair in self.0.windows(2) {
             if pair[0].0.end > pair[1].0.start {
                 return Err(invalid("text property edit produced overlapping splices"));

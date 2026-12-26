@@ -129,9 +129,9 @@ pub(crate) fn build_tables(
     let depths = calculate_depths(events)?;
 
     let mut start_order = (0..entries.len()).collect::<Vec<_>>();
-    litchi_core::sort::by_key(&mut start_order, |&index| (entries[index].start, index));
+    start_order.sort_by_key(|&index| (entries[index].start, index));
     let mut end_order = (0..entries.len()).collect::<Vec<_>>();
-    litchi_core::sort::by_key(&mut end_order, |&index| (entries[index].end, index));
+    end_order.sort_by_key(|&index| (entries[index].end, index));
     let start_indexes = start_order
         .iter()
         .enumerate()

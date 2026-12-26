@@ -399,7 +399,7 @@ fn format_object(
     if edits.is_empty() {
         return Ok(None);
     }
-    litchi_core::sort::by_key(&mut edits, |(range, _)| range.start);
+    edits.sort_by_key(|(range, _)| range.start);
     let length = edits.iter().try_fold(xml.len(), |len, (span, text)| {
         len.checked_sub(span.len())
             .and_then(|n| n.checked_add(text.len()))

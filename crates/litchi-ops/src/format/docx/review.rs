@@ -214,7 +214,7 @@ pub(super) fn splice(
     mut replacements: Vec<(Range<usize>, Vec<u8>)>,
     budget: usize,
 ) -> Result<Arc<Vec<u8>>> {
-    litchi_core::sort::by_key(&mut replacements, |r| (r.0.start, r.0.end));
+    replacements.sort_by_key(|r| (r.0.start, r.0.end));
     let length = replacements
         .iter()
         .try_fold(xml.len(), |length, (range, data)| {

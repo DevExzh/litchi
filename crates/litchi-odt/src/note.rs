@@ -543,7 +543,7 @@ impl Notes {
                 "incomplete note XML structure".to_string(),
             ));
         }
-        litchi_core::sort::by_key(&mut self.notes, |(order, _)| *order);
+        self.notes.sort_by_key(|(order, _)| *order);
         let mut projected = Vec::new();
         projected
             .try_reserve_exact(self.notes.len())

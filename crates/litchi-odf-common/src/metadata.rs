@@ -795,7 +795,7 @@ fn plan(
         }
     }
     splices.retain(|(range, bytes)| text.get(range.clone()) != Some(bytes.as_str()));
-    litchi_core::sort::by_key(&mut splices, |(range, _)| (range.start, range.end));
+    splices.sort_by_key(|(range, _)| (range.start, range.end));
     Ok(splices)
 }
 

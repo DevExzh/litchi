@@ -526,7 +526,7 @@ impl Edit {
         stops: &[TabStop],
     ) -> Result<()> {
         let mut wanted = stops.to_vec();
-        litchi_core::sort::by_key(&mut wanted, |stop| stop.position);
+        wanted.sort_by_key(|stop| stop.position);
         if wanted.len() > 64
             || wanted
                 .windows(2)

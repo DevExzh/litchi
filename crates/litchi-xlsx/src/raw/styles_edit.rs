@@ -7866,7 +7866,7 @@ fn append_escaped_attribute(output: &mut Vec<u8>, value: &str, expected: usize) 
 }
 
 fn apply_edits(input: &[u8], mut edits: Vec<ByteEdit>, max_output: usize) -> Result<Vec<u8>> {
-    litchi_core::sort::by(&mut edits, |left, right| {
+    edits.sort_by(|left, right| {
         right
             .start
             .cmp(&left.start)

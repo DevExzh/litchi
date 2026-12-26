@@ -94,7 +94,7 @@ fn related(package: &OpcPackage, source: &PackURI, suffix: &str) -> Result<Vec<(
             .unwrap_or(usize::MAX);
         found.push((at, id.to_owned(), target));
     }
-    litchi_core::sort::by(&mut found, |left, right| {
+    found.sort_by(|left, right| {
         left.0
             .cmp(&right.0)
             .then_with(|| natural(&left.1, &right.1))

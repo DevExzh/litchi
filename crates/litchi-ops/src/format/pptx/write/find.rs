@@ -195,7 +195,7 @@ impl Pptx {
         }
         // Splits shift the runs after them: edit each paragraph from its
         // last run back, a run's text before its spans, spans from the last.
-        litchi_core::sort::by(&mut changes, |left, right| {
+        changes.sort_by(|left, right| {
             (left.locus, left.paragraph, left.run)
                 .cmp(&(right.locus, right.paragraph, right.run))
                 .reverse()
@@ -276,7 +276,7 @@ impl Pptx {
         }
         // A body reached twice (a query naming a shape and its paragraph)
         // searches once, with the widest scope.
-        litchi_core::sort::by_key(&mut scopes, |scope| scope.locus);
+        scopes.sort_by_key(|scope| scope.locus);
         let mut merged: Vec<Scope> = Vec::with_capacity(scopes.len());
         for scope in scopes {
             match merged.last_mut() {

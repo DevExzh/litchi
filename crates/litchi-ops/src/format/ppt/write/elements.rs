@@ -209,7 +209,7 @@ fn plan_comments(
             },
         ));
     }
-    litchi_core::sort::by_key(&mut targets, |t| t.0);
+    targets.sort_by_key(|t| t.0);
     Ok(targets
         .into_iter()
         .map(|((s, c), change)| super::Plan::Element(Action::Comment(s, c, change)))

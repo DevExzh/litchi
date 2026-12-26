@@ -97,7 +97,7 @@ struct Splice {
 }
 
 fn apply_splices(stream: &[u8], mut splices: Vec<Splice>) -> Result<Vec<u8>> {
-    litchi_core::sort::by_key(&mut splices, |splice| (splice.span.start, splice.span.end));
+    splices.sort_by_key(|splice| (splice.span.start, splice.span.end));
     let mut output = Vec::new();
     output
         .try_reserve(stream.len().saturating_add(256))

@@ -2201,7 +2201,7 @@ fn splice_with_limit(
     max_xml_bytes: usize,
 ) -> Result<Vec<u8>> {
     let mut replacements = replacements.iter().collect::<Vec<_>>();
-    litchi_core::sort::by_key(&mut replacements, |replacement| replacement.range.start);
+    replacements.sort_by_key(|replacement| replacement.range.start);
     let mut output_len = source.len();
     let mut previous = 0usize;
     for replacement in &replacements {

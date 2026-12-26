@@ -1948,7 +1948,7 @@ impl Edit {
                     (value != 0).then_some(Property::Simple(value as u32)),
                 );
             }
-            litchi_core::sort::by_key(&mut props, |prop| prop.0);
+            props.sort_by_key(|prop| prop.0);
             let fopt = encode_fopt(&props)?;
             self.rewrite_object(sheet, position, start, end, &fopt)?;
         }

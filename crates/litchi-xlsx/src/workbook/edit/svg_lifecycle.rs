@@ -619,7 +619,7 @@ fn project_svg_drawing_budget(
                 final_attachment_indices.push(picture_index);
             }
         }
-        litchi_core::sort::by_key(&mut final_attachment_indices, |index| {
+        final_attachment_indices.sort_by_key(|index| {
             drawing.picture_states[*index]
                 .last_attach_index
                 .unwrap_or(usize::MAX)
@@ -3450,7 +3450,7 @@ fn plan_composed_detach_batch(
         }
     }
     coalesce_extension_list_removals(state.before_xml.bytes(), &mut xml_removals, &ext_lists)?;
-    litchi_core::sort::by(&mut xml_removals, |left, right| {
+    xml_removals.sort_by(|left, right| {
         left.opening
             .start
             .cmp(&right.opening.start)
@@ -3487,7 +3487,7 @@ fn plan_composed_detach_batch(
         .try_reserve(xml_removals.len())
         .map_err(|source| allocation("SVG lifecycle removed ranges", source))?;
     removed_ranges.extend(xml_removals.iter().map(|removal| removal.removed));
-    litchi_core::sort::by_key(&mut removed_ranges, |range| range.start);
+    removed_ranges.sort_by_key(|range| range.start);
     let mut remaining_references = HashMap::<&str, usize>::new();
     remaining_references
         .try_reserve(references.len())
@@ -4047,7 +4047,7 @@ fn plan_composed_mixed_batch(
         .try_reserve(detach_operations.len())
         .map_err(|source| allocation("SVG lifecycle mixed relationship IDs", source))?;
     let mut removed_ranges: Vec<_> = xml_removals.iter().map(|removal| removal.removed).collect();
-    litchi_core::sort::by_key(&mut removed_ranges, |range| range.start);
+    removed_ranges.sort_by_key(|range| range.start);
     let mut remaining_references = HashMap::<&str, usize>::new();
     remaining_references
         .try_reserve(references.len())
@@ -4193,7 +4193,7 @@ fn plan_composed_mixed_batch(
             edit: OwnedElementEdit::AppendChild(&fragments[target.fragment_index]),
         });
     }
-    litchi_core::sort::by(&mut updates, |left, right| {
+    updates.sort_by(|left, right| {
         left.start_tag
             .start
             .cmp(&right.start_tag.start)
@@ -4406,7 +4406,7 @@ fn plan_composed_attach_batch(
             fragment_index,
         });
     }
-    litchi_core::sort::by(&mut append_targets, |left, right| {
+    append_targets.sort_by(|left, right| {
         left.range
             .start
             .cmp(&right.range.start)

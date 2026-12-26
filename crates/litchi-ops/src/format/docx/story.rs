@@ -381,7 +381,7 @@ impl Docx {
                 .map(|((_, path), _)| path)
                 .collect();
             // Later positions first, so no removal shifts another.
-            litchi_core::sort::by(&mut paths, |left, right| {
+            paths.sort_by(|left, right| {
                 super::nested::order_key(right).cmp(&super::nested::order_key(left))
             });
             eager.edit_story(target(&key), |story| -> Result<()> {

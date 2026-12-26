@@ -887,7 +887,7 @@ impl<'p> FieldScan<'p> {
         }
         if !links.is_empty() {
             projection.links.extend(links);
-            litchi_core::sort::by_key(&mut projection.links, |link| link.start_run);
+            projection.links.sort_by_key(|link| link.start_run);
             if projection
                 .links
                 .windows(2)

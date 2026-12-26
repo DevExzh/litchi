@@ -165,7 +165,7 @@ pub(crate) fn parse_text_index_marks(xml: &str) -> Result<Vec<TextIndexMark>> {
             key.kind, key.id
         )));
     }
-    litchi_core::sort::by_key(&mut marks, |(order, _)| *order);
+    marks.sort_by_key(|(order, _)| *order);
     Ok(marks.into_iter().map(|(_, mark)| mark).collect())
 }
 

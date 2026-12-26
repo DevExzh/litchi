@@ -1937,7 +1937,7 @@ impl Edit {
                 }
             },
         }
-        litchi_core::sort::by_key(&mut edits, |(range, _)| std::cmp::Reverse(range.start));
+        edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
         let mut after = before.as_ref().clone();
         for (range, bytes) in edits {
             after.splice(range, bytes);
@@ -1979,7 +1979,7 @@ impl Edit {
                     continue;
                 }
                 removed += ranges.len();
-                litchi_core::sort::by_key(&mut ranges, |range| std::cmp::Reverse(range.start));
+                ranges.sort_by_key(|range| std::cmp::Reverse(range.start));
                 let mut after = before.as_ref().clone();
                 for range in ranges {
                     after.drain(range);

@@ -430,9 +430,7 @@ impl Edit<Package> {
             ordered.push(transfer_part(part));
             if include_descendants {
                 let mut targets = internal_targets(part.rels(), false, Some(stored));
-                litchi_core::sort::by(&mut targets, |left, right| {
-                    right.as_str().cmp(left.as_str())
-                });
+                targets.sort_by(|left, right| right.as_str().cmp(left.as_str()));
                 pending.extend(targets);
             }
         }

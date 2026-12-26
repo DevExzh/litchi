@@ -390,7 +390,7 @@ fn scan_locations(xml: &str) -> Result<Scan> {
     if depth != 0 || !open_elements.is_empty() || !open_ranges.is_empty() {
         return invalid("incomplete mutable reference-mark XML");
     }
-    litchi_core::sort::by_key(&mut paragraphs, |paragraph| match paragraph.site {
+    paragraphs.sort_by_key(|paragraph| match paragraph.site {
         ParagraphSite::Paired { open_end, .. } => open_end,
         ParagraphSite::Empty { start, .. } => start,
     });
@@ -538,7 +538,7 @@ fn expand_empty(xml: &str, start: usize, end: usize, qname: &str, content: &str)
 }
 
 fn apply_edits(xml: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<String> {
-    litchi_core::sort::by_key(&mut edits, |edit| std::cmp::Reverse(edit.0.start));
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.0.start));
     let mut output = xml.to_string();
     let mut previous_start = xml.len();
     for (span, replacement) in edits {

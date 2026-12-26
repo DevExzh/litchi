@@ -347,7 +347,7 @@ impl<'a> Index<'a> {
 /// Deleted containers subsume their selected descendants. All other edits
 /// must be disjoint and still refer to the immutable input.
 fn combine(mut edits: Edits, mut drops: Vec<Range<usize>>) -> Result<Edits> {
-    litchi_core::sort::by_key(&mut drops, |r| (r.start, std::cmp::Reverse(r.end)));
+    drops.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
     let mut disjoint = Vec::<Range<usize>>::new();
     for r in drops {
         if let Some(last) = disjoint.last()
@@ -368,14 +368,14 @@ fn combine(mut edits: Edits, mut drops: Vec<Range<usize>>) -> Result<Edits> {
         .filter(|(r, _)| !r.is_empty())
         .map(|(r, _)| r.clone())
         .collect();
-    litchi_core::sort::by_key(&mut restored, |r| r.start);
+    restored.sort_by_key(|r| r.start);
     edits.extend(
         disjoint
             .into_iter()
             .filter(|r| !contains(&restored, r))
             .map(|r| (r, Vec::new())),
     );
-    litchi_core::sort::by_key(&mut edits, |(r, _)| (r.start, r.end));
+    edits.sort_by_key(|(r, _)| (r.start, r.end));
     Ok(edits)
 }
 
