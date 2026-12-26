@@ -450,10 +450,11 @@ fn multi_sheet_visibility_preserves_opaque_records_and_exact_inverse() {
     let mut builder = Builder::new();
     for name in ["Active", "First", "Second"] {
         let mut sheet = builder::Worksheet::new(name);
-        let mut view = litchi_sheet::view::View::default();
         // A group of all three tabs.
-        view.tab_selected = true;
-        sheet.set_view(view);
+        sheet.set_view(litchi_sheet::view::View {
+            tab_selected: true,
+            ..Default::default()
+        });
         builder.add_worksheet(sheet);
     }
     let grouped = builder.build().expect("worksheet fixture");

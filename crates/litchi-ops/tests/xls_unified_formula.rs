@@ -385,7 +385,7 @@ fn written_parentheses_keep_replayable_numeric_literals() {
         // Replace the unary plus on A1 with PtgParen, keeping the record size.
         let start = bytes
             .windows(6)
-            .position(|b| b == [0x24, 0, 0, 0, 0xc0, 0x12])
+            .position(|b| b == [0x44, 0, 0, 0, 0xc0, 0x12])
             .unwrap();
         bytes[start + 5] = 0x15;
         let file = open_owner(&bytes, true);
