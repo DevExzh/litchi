@@ -2608,14 +2608,14 @@ impl Edit {
         kind: crate::advanced::sheet_features::DrawingKind,
         index: usize,
     ) -> FamilyResult<()> {
-        let (bytes, image) = crate::advanced::sheet_features::remove_drawing(
+        let (bytes, images) = crate::advanced::sheet_features::remove_drawing(
             &self.candidate,
             sheet,
             kind,
             index,
             self.before.limits.package_bytes,
         )?;
-        let bytes = litchi_odf_common::package::edit::prune_pictures(bytes, image.as_slice())?;
+        let bytes = litchi_odf_common::package::edit::prune_pictures(bytes, &images)?;
         self.stage_structure("drawing.remove", sheet, bytes)
     }
 

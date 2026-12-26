@@ -98,7 +98,7 @@ const GROUPS: [&str; 3] = [
     "text-properties",
 ];
 
-fn descendants(spans: &[Span], i: usize) -> impl Iterator<Item = (usize, &Span)> {
+pub(super) fn descendants(spans: &[Span], i: usize) -> impl Iterator<Item = (usize, &Span)> {
     let end = spans[i].end;
     spans[i + 1..]
         .iter()

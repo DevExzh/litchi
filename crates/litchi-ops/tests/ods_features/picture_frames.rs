@@ -415,3 +415,30 @@ fn invalid_target_and_value_name_the_spelling() {
         }
     }
 }
+
+#[test]
+fn remove_all_image_representations_only_at_last_use() {
+    let file = anchored()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(
+                    Key::wire("src"),
+                    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+                )
+                .prop(Key::wire("anchor"), "H8:J10"),
+        )
+        .must()
+        .file;
+    let file = modify(&file, |s| {
+        s.replacen(
+            "</draw:frame>",
+            r#"<draw:image xlink:href="./Pictures/image1.gif"/></draw:frame>"#,
+            1,
+        )
+    });
+    let kept = file.remove("/Sheet1/picture[2]").must();
+    assert!(part(&kept, "META-INF/manifest.xml").contains("image/gif"));
+    let gone = kept.remove(PIC).must();
+    assert!(!part(&gone, "META-INF/manifest.xml").contains("image/"));
+}
