@@ -10,18 +10,18 @@ use litchi_xls::writer::{Column, Row};
 #[path = "xls_unified_layout/merges.rs"]
 mod merges;
 
-#[path = "xls_unified_layout/format.rs"]
-mod format;
 #[path = "xls_unified_layout/cells.rs"]
 mod cells;
-#[path = "xls_unified_layout/insertion.rs"]
-mod insertion;
-#[path = "xls_unified_layout/names.rs"]
-mod names;
 #[path = "xls_unified_layout/dropdown.rs"]
 mod dropdown;
+#[path = "xls_unified_layout/format.rs"]
+mod format;
+#[path = "xls_unified_layout/insertion.rs"]
+mod insertion;
 #[path = "xls_unified_layout/item_limit.rs"]
 mod item_limit;
+#[path = "xls_unified_layout/names.rs"]
+mod names;
 #[path = "xls_unified_layout/replay.rs"]
 mod replay;
 #[path = "xls_unified_layout/width.rs"]
