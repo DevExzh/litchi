@@ -61,8 +61,21 @@ pub(super) fn add(
     );
     layout.adding = true;
     let mut values = Vec::with_capacity(props.len() + 1);
+    let mut gap = None;
     for (name, value) in props.iter() {
+        let seen = layout.seen;
         layout.apply(name.as_str(), value, &mut values)?;
+        if (seen ^ layout.seen) & (1 << 12) != 0 {
+            gap = Some(name.as_str());
+        }
+    }
+    if let Some(key) = gap
+        && section.columns.equal().is_none()
+        && !values
+            .iter()
+            .any(|v| matches!(v, V::Columns(n) if usize::from(*n) != section.columns.count()))
+    {
+        return Err(refused(key, "unequal columns have individual gaps"));
     }
     if layout.seen & 1 == 0 {
         values.push(V::Break(BreakKind::NewPage));

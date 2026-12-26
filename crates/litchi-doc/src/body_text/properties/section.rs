@@ -427,10 +427,8 @@ impl Edit {
         let (_, _, before) = sections
             .last()
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
-        let origin = if self.editor.document_wide_notes().map_err(Error::Invalid)? {
-            Origin::DocumentNotes
-        } else {
-            Origin::Existing
+        let origin = Origin::Inserted {
+            document_notes: self.editor.document_wide_notes().map_err(Error::Invalid)?,
         };
         let after = encode_layout(before, values, origin)?;
         // With multiple sections a change to a document-wide note field
@@ -505,6 +503,7 @@ enum Origin {
     DocumentNotes,
     Existing,
     Authored,
+    Inserted { document_notes: bool },
 }
 
 #[cfg(test)]
@@ -622,8 +621,13 @@ fn encode_layout(
         let operand = payload(*op, data);
         // Only the DOP controls these values through Word 2000. Keep an
         // existing secondary copy in sync without introducing one.
-        if matches!(origin, Origin::DocumentNotes)
-            && matches!(*op, 0x303b | 0x303c | 0x303e | 0x503f..=0x5042)
+        if matches!(
+            origin,
+            Origin::DocumentNotes
+                | Origin::Inserted {
+                    document_notes: true
+                }
+        ) && matches!(*op, 0x303b | 0x303c | 0x303e | 0x503f..=0x5042)
         {
             return last(stored, *op).is_some();
         }
@@ -638,6 +642,11 @@ fn encode_layout(
             SPRM_S_XA_PAGE => 12240,
             SPRM_S_YA_PAGE => 15840,
             SPRM_S_DYA_TOP | SPRM_S_DYA_BOTTOM => 1440,
+            // Word can use one-inch side margins when absent. Preserve an
+            // explicit request for the reader's 1.25-inch default on insert.
+            SPRM_S_DXA_LEFT | SPRM_S_DXA_RIGHT if matches!(origin, Origin::Inserted { .. }) => {
+                return true;
+            },
             SPRM_S_DXA_LEFT | SPRM_S_DXA_RIGHT => 1800,
             SPRM_S_DZA_GUTTER | 0x5032 => 0,
             0x7030 => {

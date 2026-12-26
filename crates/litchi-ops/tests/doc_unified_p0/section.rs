@@ -349,6 +349,14 @@ fn column_gaps_are_per_section_and_survive_other_edits() {
         )
         .unwrap();
     let file = super::layout::built(writer);
+    let err = file
+        .add(
+            "/body",
+            litchi_ops::NewNode::wire("section").prop(Key::wire("Columns"), "3,1cm"),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("Columns"));
     let changed = file
         .set(
             FIRST,
@@ -723,10 +731,12 @@ fn added_break_owns_its_layout_and_keeps_the_final_section() {
                 "{key}"
             );
         }
+        assert_eq!(prop(&saved, FIRST, "marginLeft").as_deref(), Some("32pt"));
         assert_eq!(
-            prop(&saved, "/body/section[1]", "marginLeft").as_deref(),
-            Some("32pt")
+            prop(&saved, "/body/section[1]", "type").as_deref(),
+            Some("oddPage")
         );
+        assert!(saved.get("/body/section[2]").is_err());
         assert_eq!(
             prop(&saved, FIRST, "pageWidth"),
             prop(&doc, FIRST, "pageHeight")

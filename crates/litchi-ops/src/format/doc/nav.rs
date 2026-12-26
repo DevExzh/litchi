@@ -492,10 +492,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
             },
             (Kind::Document | Kind::Body, _, Kind::Section) => {
                 let sections = doc.reader()?.sections();
-                let Some(index) = pick(select, sections.len()) else {
+                // Like DOCX, the body path addresses just the final layout.
+                // Keep its logical index for edits, header slots and borders.
+                let base = if parent.kind == Kind::Body {
+                    sections.len().saturating_sub(1)
+                } else {
+                    0
+                };
+                let Some(index) = pick(select, sections.len() - base) else {
                     return Ok(Lookup::NotApplicable);
                 };
                 Ok(found(index.and_then(|index| {
+                    let index = base + index;
                     sections.get(index).map(|section| {
                         Node::top(
                             doc,
