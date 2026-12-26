@@ -7,6 +7,9 @@
 
 mod dom;
 mod props;
+mod table_look;
+mod theme;
+mod unread;
 
 use std::collections::HashMap;
 
@@ -20,7 +23,7 @@ use crate::compose::model::{
     HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
     ListDefinition, ListInstance, ListKind, ListLevel, Note, NoteKind, NumberFormat, Paragraph,
     Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
-    StyleKind, Table, VerticalFrom, Wrap,
+    StyleKind, Table, TableProps, VerticalFrom, Wrap,
 };
 use crate::compose::model::{CompositionResources, ImageKind};
 use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
@@ -129,6 +132,8 @@ fn read_document(
         ids: Ids {
             styles: HashMap::new(),
             lists: HashMap::new(),
+            theme: theme::ThemeFonts::default(),
+            unread: unread::Unread::default(),
         },
         images: HashMap::new(),
         image_mode,
@@ -137,6 +142,9 @@ fn read_document(
         comments: HashMap::new(),
         paragraphs: HashMap::new(),
         reported: Vec::new(),
+        conditional_styles: Vec::new(),
+        conditional_tables: 0,
+        mirrored: false,
         #[cfg(feature = "equation")]
         equation_limits,
     };
@@ -144,11 +152,20 @@ fn read_document(
         reader.model.metadata = metadata.clone();
     }
     let parts = reader.related_parts(&main);
-    if let Some(styles) = parts.get("styles") {
+    let bytes = |kind| parts.get(kind).and_then(|part| reader.part_bytes(part));
+    if let Some(theme) = bytes("theme") {
+        reader.ids.theme = theme::ThemeFonts::read(theme, bytes("settings"));
+    }
+    let styles = parts.get("styles").and_then(|part| reader.part_tree(part));
+    let styles = styles.as_ref().map(|tree| tree.root());
+    if let Some(styles) = styles {
         reader.read_styles(styles);
     }
     if let Some(numbering) = parts.get("numbering") {
         reader.read_numbering(numbering);
+        if let Some(styles) = styles {
+            reader.number_styles(styles);
+        }
     }
     if let Some(settings) = parts.get("settings") {
         reader.read_settings(settings);
@@ -163,6 +180,22 @@ fn read_document(
         reader.read_comments(comments)?;
     }
     reader.read_body(&main)?;
+    let uneven = |section: &Section| {
+        section.props.gutter != 0 || section.props.margin_left != section.props.margin_right
+    };
+    if reader.mirrored && reader.model.sections.iter().any(uneven) {
+        reader.ids.unread.note(Aspect::Sections, "mirrored margins");
+    }
+    std::mem::take(&mut reader.ids.unread).report(reader.recorder)?;
+    if reader.conditional_tables > 0 {
+        let cause = Cause::Property {
+            name: "table style row and column formatting",
+            count: reader.conditional_tables,
+        };
+        reader
+            .recorder
+            .dropped(Aspect::Tables, Place::Document, cause)?;
+    }
     #[cfg(feature = "vba-inspection")]
     if let Ok(Some(project)) = package.vba()
         && let Ok(part) = opc.get_part(project.project_part_name())
@@ -178,6 +211,27 @@ fn read_document(
             .dropped(Aspect::Macros, Place::Document, Cause::NotSupported)?;
     }
     Ok((reader.model, recorder.notices))
+}
+
+/// The most elements and attribute bytes read again for lists that share the
+/// levels of another definition.
+const MAX_LIST_COPIES: usize = 16 << 20;
+
+/// Whether `definition` may be read once more under the remaining `copies`.
+fn copy_of(definition: Node<'_>, copies: &mut usize) -> bool {
+    if *copies == 0 {
+        return false;
+    }
+    match copies.checked_sub(definition.size()) {
+        Some(rest) => {
+            *copies = rest;
+            true
+        },
+        None => {
+            *copies = 0;
+            false
+        },
+    }
 }
 
 struct Reader<'p, 'r> {
@@ -197,6 +251,12 @@ struct Reader<'p, 'r> {
     equation_limits: EquationLimits,
     /// (category, reason) pairs already reported once per document.
     reported: Vec<(Aspect, Cause)>,
+    /// The parts of a table that each style formats apart, if any does.
+    conditional_styles: Vec<u16>,
+    /// Whether the margins of even pages are those of odd ones exchanged.
+    mirrored: bool,
+    /// The tables that show such a part.
+    conditional_tables: u32,
 }
 
 /// The story a walk belongs to, and the relationships of its part.
@@ -283,11 +343,7 @@ impl<'p> Reader<'p, '_> {
         }
     }
 
-    fn read_styles(&mut self, part: &str) {
-        let Some(tree) = self.part_tree(part) else {
-            return;
-        };
-        let root = tree.root();
+    fn read_styles(&mut self, root: Node<'_>) {
         if let Some(defaults) = root.child("docDefaults") {
             let run = defaults
                 .child("rPrDefault")
@@ -333,6 +389,11 @@ impl<'p> Reader<'p, '_> {
                     .and_then(|other| self.ids.styles.get(other).copied())
                     .filter(|other| *other != index)
             };
+            let parts = table_look::parts(style);
+            if parts != 0 {
+                self.conditional_styles.resize(self.ids.styles.len(), 0);
+                self.conditional_styles[index] = parts;
+            }
             let mut paragraph = props::paragraph(style.child("pPr"), &self.ids);
             paragraph.style = None;
             let mut run = props::run(style.child("rPr"), &self.ids);
@@ -387,83 +448,135 @@ impl<'p> Reader<'p, '_> {
             .collect();
     }
 
+    /// Adds the list that an `abstractNum` defines, with the levels of its own
+    /// that `instance` states. A list without levels takes those of the list
+    /// style that it refers to.
+    fn add_list(
+        &mut self,
+        linked: &HashMap<&str, Node<'_>>,
+        definition: Node<'_>,
+        instance: Option<Node<'_>>,
+        id: u32,
+        copies: &mut usize,
+    ) -> usize {
+        let own = |ilvl: usize| {
+            instance?
+                .children_named("lvlOverride")
+                .find(|level| level.attr("ilvl").and_then(|v| v.parse().ok()) == Some(ilvl))?
+                .child("lvl")
+        };
+        let hex = |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
+        let source = definition
+            .child_val("numStyleLink")
+            .and_then(|style| linked.get(style).copied())
+            .filter(|source| definition.child("lvl").is_none() && copy_of(*source, copies))
+            .unwrap_or(definition);
+        // Levels are large, and most lists have all nine.
+        let mut levels = Vec::with_capacity(9);
+        for (ilvl, level) in source.children_named("lvl").take(9).enumerate() {
+            levels.push(self.list_level(own(ilvl).unwrap_or(level)));
+        }
+        let list = ListDefinition {
+            id: hex(definition.child_val("nsid"))
+                .filter(|_| instance.is_none())
+                .unwrap_or(id),
+            template: hex(definition.child_val("tmpl")),
+            kind: match source.child_val("multiLevelType") {
+                Some("singleLevel") => ListKind::Single,
+                Some("hybridMultilevel") => ListKind::HybridMulti,
+                _ => ListKind::Multi,
+            },
+            levels,
+            name: definition
+                .child_val("name")
+                .filter(|_| instance.is_none())
+                .map(str::to_owned),
+        };
+        self.model.numbering.definitions.push(list);
+        self.model.numbering.definitions.len() - 1
+    }
+
+    fn list_level(&self, level: Node<'_>) -> ListLevel {
+        let format = level
+            .child_val("numFmt")
+            .and_then(vocab::parse_number_format)
+            .unwrap_or(NumberFormat::DECIMAL);
+        let mut paragraph = props::paragraph(level.child("pPr"), &self.ids);
+        paragraph.style = None;
+        paragraph.numbering = None;
+        let mut run = props::run(level.child("rPr"), &self.ids);
+        run.style = None;
+        ListLevel {
+            start: level
+                .child_val("start")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1),
+            format,
+            text: level_text(level.child_val("lvlText").unwrap_or("")),
+            alignment: match level.child_val("lvlJc") {
+                Some("center") => LevelAlignment::Center,
+                Some("right" | "end") => LevelAlignment::Right,
+                _ => LevelAlignment::Left,
+            },
+            suffix: match level.child_val("suff") {
+                Some("space") => LevelSuffix::Space,
+                Some("nothing") => LevelSuffix::Nothing,
+                _ => LevelSuffix::Tab,
+            },
+            restart_after: level
+                .child_val("lvlRestart")
+                .and_then(|value| value.parse().ok()),
+            legal: level.child("isLgl").is_some(),
+            style: level
+                .child_val("pStyle")
+                .and_then(|id| self.ids.styles.get(id).copied()),
+            paragraph,
+            run,
+        }
+    }
+
     fn read_numbering(&mut self, part: &str) {
         let Some(tree) = self.part_tree(part) else {
             return;
         };
         let root = tree.root();
         let mut abstracts: HashMap<String, usize> = HashMap::new();
+        let mut sources = Vec::new();
+        let mut copies = MAX_LIST_COPIES;
+        // The definitions that list styles name.
+        let mut linked = HashMap::new();
+        for definition in root.children_named("abstractNum") {
+            if let Some(style) = definition.child_val("styleLink") {
+                linked.entry(style).or_insert(definition);
+            }
+        }
         for definition in root.children_named("abstractNum") {
             let Some(id) = definition.attr("abstractNumId") else {
                 continue;
             };
-            let mut levels = Vec::new();
-            for level in definition.children_named("lvl").take(9) {
-                let format = level
-                    .child_val("numFmt")
-                    .and_then(vocab::parse_number_format)
-                    .unwrap_or(NumberFormat::DECIMAL);
-                let mut paragraph = props::paragraph(level.child("pPr"), &self.ids);
-                paragraph.style = None;
-                paragraph.numbering = None;
-                let mut run = props::run(level.child("rPr"), &self.ids);
-                run.style = None;
-                levels.push(ListLevel {
-                    start: level
-                        .child_val("start")
-                        .and_then(|value| value.parse().ok())
-                        .unwrap_or(1),
-                    format,
-                    text: level_text(level.child_val("lvlText").unwrap_or("")),
-                    alignment: match level.child_val("lvlJc") {
-                        Some("center") => LevelAlignment::Center,
-                        Some("right" | "end") => LevelAlignment::Right,
-                        _ => LevelAlignment::Left,
-                    },
-                    suffix: match level.child_val("suff") {
-                        Some("space") => LevelSuffix::Space,
-                        Some("nothing") => LevelSuffix::Nothing,
-                        _ => LevelSuffix::Tab,
-                    },
-                    restart_after: level
-                        .child_val("lvlRestart")
-                        .and_then(|value| value.parse().ok()),
-                    legal: level.child("isLgl").is_some(),
-                    style: level
-                        .child_val("pStyle")
-                        .and_then(|id| self.ids.styles.get(id).copied()),
-                    paragraph,
-                    run,
-                });
-            }
-            let hex =
-                |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
             let index = self.model.numbering.definitions.len();
-            let list_id = hex(definition.child_val("nsid"))
-                .unwrap_or_else(|| 0x1000_0000 + u32::try_from(index).unwrap_or(0));
-            self.model.numbering.definitions.push(ListDefinition {
-                id: list_id,
-                template: hex(definition.child_val("tmpl")),
-                kind: match definition.child_val("multiLevelType") {
-                    Some("singleLevel") => ListKind::Single,
-                    Some("hybridMultilevel") => ListKind::HybridMulti,
-                    _ => ListKind::Multi,
-                },
-                levels,
-                name: definition.child_val("name").map(str::to_owned),
-            });
+            let list_id = 0x1000_0000 + u32::try_from(index).unwrap_or(0);
+            self.add_list(&linked, definition, None, list_id, &mut copies);
             abstracts.insert(id.to_owned(), index);
+            sources.push(definition);
         }
         for instance in root.children_named("num") {
             let Some(id) = instance.attr("numId").and_then(|id| id.parse::<u32>().ok()) else {
                 continue;
             };
-            let Some(&definition) = instance
+            let Some(&(mut definition)) = instance
                 .child_val("abstractNumId")
                 .and_then(|abstract_id| abstracts.get(abstract_id))
             else {
                 continue;
             };
+            // A list with levels of its own gets a definition of its own.
+            let source = sources[definition];
+            let own = |level: Node<'_>| level.child("lvl").is_some();
+            if instance.children_named("lvlOverride").any(own) && copy_of(source, &mut copies) {
+                let list_id = 0x2000_0000_u32.wrapping_add(id);
+                definition = self.add_list(&linked, source, Some(instance), list_id, &mut copies);
+            }
             let start_overrides = instance
                 .children_named("lvlOverride")
                 .filter_map(|level| {
@@ -479,6 +592,24 @@ impl<'p> Reader<'p, '_> {
                 definition,
                 start_overrides,
             });
+        }
+    }
+
+    /// Sets the lists of the styles. Lists refer to styles too, so that these
+    /// are read first.
+    fn number_styles(&mut self, root: Node<'_>) {
+        let mut seen = vec![false; self.model.styles.len()];
+        for style in root.children_named("style") {
+            let index = style.attr("styleId").and_then(|id| self.ids.styles.get(id));
+            // The first of several styles with one identifier counts.
+            let Some(&index) = index.filter(|index| !std::mem::replace(&mut seen[**index], true))
+            else {
+                continue;
+            };
+            self.model.styles[index].paragraph.numbering = style
+                .child("pPr")
+                .and_then(|node| node.child("numPr"))
+                .and_then(|node| props::numbering_ref(node, &self.ids));
         }
     }
 
@@ -507,6 +638,12 @@ impl<'p> Reader<'p, '_> {
             };
         }
         self.model.settings = settings;
+        self.mirrored = props::toggle(root, "mirrorMargins").unwrap_or(false);
+        if props::toggle(root, "autoHyphenation").unwrap_or(false) {
+            self.ids
+                .unread
+                .note(Aspect::ParagraphFormatting, "automatic hyphenation");
+        }
     }
 
     fn read_notes(&mut self, part: &str, kind: NoteKind) -> Result<()> {
@@ -643,6 +780,7 @@ impl<'p> Reader<'p, '_> {
                         self.body_blocks(choice, context, blocks, sections)?;
                     }
                 },
+                "permStart" => self.ids.unread.element(Aspect::ContentControls, node),
                 _ => {},
             }
         }
@@ -718,14 +856,55 @@ impl<'p> Reader<'p, '_> {
         }
         Ok(Section {
             end,
-            props: props::section(node, index, self.recorder)?,
+            props: props::section(node, index, &self.ids, self.recorder)?,
             headers,
             footers,
         })
     }
 
+    /// Whether a table style or one of its parents formats some of the
+    /// `shown` parts apart.
+    fn conditional(&self, mut style: Option<usize>, shown: u16) -> bool {
+        for _ in 0..64 {
+            let Some(index) = style else { break };
+            if self.conditional_styles.get(index).copied().unwrap_or(0) & shown != 0 {
+                return true;
+            }
+            style = self
+                .model
+                .styles
+                .get(index)
+                .and_then(|style| style.based_on);
+        }
+        false
+    }
+
+    /// The space between the cells of a table with these properties.
+    fn cell_spacing(&self, table: &TableProps) -> i32 {
+        let mut spacing = table.cell_spacing;
+        let mut style = table.style;
+        for _ in 0..64 {
+            let Some(parent) = style.and_then(|index| self.model.styles.get(index)) else {
+                break;
+            };
+            spacing = spacing.or(parent.table.as_ref().and_then(|table| table.cell_spacing));
+            style = parent.based_on;
+        }
+        spacing.unwrap_or(0)
+    }
+
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
+        if !self.conditional_styles.is_empty()
+            && self.conditional(props.style, table_look::shown(node.child("tblPr")))
+        {
+            self.conditional_tables = self.conditional_tables.saturating_add(1);
+        }
+        if self.conditional(props.style, table_look::CELLS) {
+            self.ids
+                .unread
+                .note(Aspect::Tables, "table style cell and row formatting");
+        }
         let grid = node
             .child("tblGrid")
             .map(|grid| {
@@ -737,16 +916,22 @@ impl<'p> Reader<'p, '_> {
         let row_nodes = row_nodes(node);
         let mut rows = Vec::with_capacity(row_nodes.len());
         for row in row_nodes {
+            let spacing = row
+                .child("trPr")
+                .and_then(|row| props::twips_width(row.child("tblCellSpacing")));
+            if spacing.is_some_and(|own| own != self.cell_spacing(&props)) {
+                self.ids.unread.note(Aspect::Tables, "row cell spacing");
+            }
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
                 cells.push(Cell {
-                    props: props::cell(cell.child("tcPr")),
+                    props: props::cell(cell.child("tcPr"), &self.ids),
                     blocks: self.blocks(cell, context)?,
                 });
             }
             rows.push(Row {
-                props: props::row(row.child("trPr")),
+                props: props::row(row.child("trPr"), &self.ids),
                 cells,
             });
         }
@@ -805,6 +990,11 @@ impl<'p> Reader<'p, '_> {
             match node.name() {
                 "r" => self.run(node, context, location, inlines)?,
                 "hyperlink" => {
+                    if node.attr("tooltip").is_some_and(|text| !text.is_empty()) {
+                        self.ids
+                            .unread
+                            .note(Aspect::CharacterFormatting, "link tooltips");
+                    }
                     let code = match (
                         node.attr("r:id")
                             .and_then(|id| self.relationship(context.part, id)),
@@ -866,6 +1056,7 @@ impl<'p> Reader<'p, '_> {
                         self.inlines(choice, context, location, inlines)?;
                     }
                 },
+                "permStart" => self.ids.unread.element(Aspect::ContentControls, node),
                 "bookmarkStart" => {
                     if let (Some(id), Some(name)) = (
                         node.attr("id").and_then(|id| id.parse().ok()),
@@ -999,7 +1190,10 @@ impl<'p> Reader<'p, '_> {
                     props,
                 }),
                 "fldChar" => match child.attr("fldCharType") {
-                    Some("begin") => inlines.push(Inline::FieldBegin(props)),
+                    Some("begin") => {
+                        self.ids.unread.all(Aspect::ContentControls, child);
+                        inlines.push(Inline::FieldBegin(props));
+                    },
                     Some("separate") => inlines.push(Inline::FieldSeparator(props)),
                     Some("end") => inlines.push(Inline::FieldEnd(props)),
                     _ => {},

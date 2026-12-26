@@ -625,7 +625,12 @@ impl Builder {
         }
         // The write encodes the rule with the same call; no API removes a
         // conditional format, so a rule it would refuse must not get in.
-        write_legacy_rule(&mut std::io::sink(), &cf.format_type, cf.pattern.as_ref())?;
+        write_legacy_rule(
+            &mut std::io::sink(),
+            &cf.format_type,
+            cf.pattern.as_ref(),
+            Some((cf.first_row, cf.first_col.into())),
+        )?;
 
         let worksheet = self
             .worksheets
@@ -673,6 +678,7 @@ impl Builder {
                 &mut std::io::sink(),
                 &rule.format_type,
                 rule.pattern.as_ref(),
+                super::super::conditional_format::origin(&group.ranges),
             )?;
         }
         let worksheet = self

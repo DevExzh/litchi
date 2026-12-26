@@ -365,8 +365,9 @@ impl Reader<'_, '_, '_> {
                 .unmapped(Category::ParagraphFormatting, location, "PAP.dropCap")?;
         }
         let style_index = pap.style_index.unwrap_or(0);
+        let stated = self.document.paragraph_flags(paragraph);
         let (base_para, base_pap) = self.para_base(style_index);
-        let mut props = super::props::para_props(pap).minus(base_para);
+        let mut props = super::props::para_props(pap, stated).minus(base_para);
         let direct_numbering = pap.list_format_override != base_pap.list_format_override
             || pap.list_level != base_pap.list_level;
         props.style = self.styles.get(&style_index).copied();
@@ -425,6 +426,7 @@ impl Reader<'_, '_, '_> {
                     mark.clone_from(&run_props);
                 }
                 run_props.revision = revision(run);
+                run_props.emphasis = run.emphasis().and_then(super::props::emphasis);
                 self.run_inlines(run, run_props, context, &mut fields, location, &mut inlines)?;
             }
         }

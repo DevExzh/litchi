@@ -1728,6 +1728,11 @@ impl Summary {
         )
         .map_err(|error| parsed(error, "chart part"))?;
         let mut summary = Self::of(chart);
+        for (index, name) in &header.series_names {
+            if let Some(series) = summary.series.iter_mut().find(|s| s.index == *index) {
+                series.name = Some(name.clone());
+            }
+        }
         summary.header = header;
         Ok(summary)
     }
@@ -1869,7 +1874,11 @@ impl Summary {
     /// The authoring spec the part reads as, when it has one.
     pub(crate) fn spec(&self) -> Option<&Spec> {
         self.spec
-            .get_or_init(|| self.chart.as_deref().and_then(|chart| Spec::of(chart).ok()))
+            .get_or_init(|| {
+                self.chart
+                    .as_deref()
+                    .and_then(|chart| Spec::of_source(chart, &self.header).ok())
+            })
             .as_ref()
     }
 
