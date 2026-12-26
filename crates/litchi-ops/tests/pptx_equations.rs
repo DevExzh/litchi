@@ -4,6 +4,10 @@
 #![cfg(feature = "pptx")]
 
 use litchi_core::FileFormat;
+#[cfg(feature = "equation")]
+use litchi_ops::batch::{Options, Unsupported};
+#[cfg(feature = "equation")]
+use litchi_ops::{BatchItem, BatchMode, ItemResult};
 use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
 const HANDOUT: &[u8] = include_bytes!(
@@ -495,6 +499,160 @@ fn an_equation_enters_and_leaves_a_group_with_its_picture() {
             )
             .unwrap();
         assert_eq!(back.to_bytes().unwrap(), before);
+    }
+}
+
+/// `add` or `set` of properties under `path`.
+#[cfg(feature = "equation")]
+fn step(
+    command: &'static str,
+    path: &'static str,
+    props: &[(&'static str, &'static str)],
+) -> BatchItem<'static> {
+    let mut item = BatchItem::new(command);
+    if command == "add" {
+        item.parent = Some(path.into());
+        item.kind = Some("equation".into());
+    } else {
+        item.path = Some(path.into());
+    }
+    item.props = Some(litchi_ops::Props::from_wire(props.iter().copied()));
+    item
+}
+
+/// The key that `item` is refused for is the only one that a warning skips:
+/// alone, in an atomic batch and in a best-effort batch.
+#[cfg(feature = "equation")]
+fn skips(file: &File, item: &BatchItem<'static>, key: &str) -> File {
+    let error = file.apply(item).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty, "{key}: {error}");
+    assert_eq!(error.property_wire(), Some(key), "{error}");
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let single = file.apply_with(item, &warn).unwrap();
+    let [warning] = &*single.value().warnings else {
+        panic!("{key}: one skipped property");
+    };
+    assert_eq!(warning.property_wire(), Some(key));
+    let bytes = single.file().to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let items = std::slice::from_ref(item);
+        let batch = file.batch_with(items, &warn.mode(mode)).unwrap();
+        assert!(matches!(&batch.value()[0], ItemResult::Applied(done)
+            if done.warnings.len() == 1 && done.warnings[0].property_wire() == Some(key)));
+        assert_eq!(batch.file().to_bytes().unwrap(), bytes, "{key}");
+    }
+    single.file().clone()
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn a_place_that_an_equation_cannot_take_is_refused_by_its_typed_name() {
+    for file in owners(HANDOUT) {
+        // An equation in the text of a shape has no place of its own.
+        for key in ["Width", "height", "X", "y", "Size"] {
+            let value = if key == "Size" { "20" } else { "2in" };
+            let add = step("add", "/slide[1]/shape[2]", &[(key, value), ("latex", "z")]);
+            let added = skips(&file, &add, key);
+            assert_eq!(
+                prop(&added, "/slide[1]/equation[1]", "latex").as_deref(),
+                Some("z")
+            );
+        }
+        // Nor has one in a placeholder that takes its place from the layout.
+        let set = step(
+            "set",
+            "/slide[2]/equation[1]",
+            &[("Width", "2in"), ("latex", "z")],
+        );
+        let changed = skips(&file, &set, "Width");
+        assert_eq!(
+            prop(&changed, "/slide[2]/equation[1]", "latex").as_deref(),
+            Some("z")
+        );
+        // A bad value keeps its code and names the key as it was typed.
+        for item in [
+            step("set", "/slide[2]/equation[1]", &[("Width", "wide")]),
+            step("add", "/slide[1]", &[("latex", "x"), ("Width", "wide")]),
+        ] {
+            let error = file.apply(&item).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some("Width"));
+        }
+    }
+}
+
+/// A deck with three equations as text boxes on slide 1.
+#[cfg(feature = "equation")]
+fn three() -> File {
+    let mut file = litchi_ops::open_bytes(HANDOUT.to_vec()).unwrap();
+    for (latex, x) in [("a", "1in"), ("b", "2in"), ("c", "3in")] {
+        file = file
+            .add("/slide[1]", props_node(&[("latex", latex), ("x", x)]))
+            .unwrap()
+            .file;
+    }
+    file
+}
+
+#[cfg(feature = "equation")]
+fn edit_slide(file: &File, edit: impl FnOnce(&str) -> String) -> Vec<u8> {
+    let bytes = file.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let xml = edit(std::str::from_utf8(part.blob()).unwrap());
+    part.set_blob(xml.into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    bytes
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn an_equation_with_an_unknown_drawing_leaves_the_others_their_place() {
+    let deck = three();
+    let id = prop(&deck, "/slide[1]/equation[1]", "id").unwrap();
+    // The first of the two branches of the text box has another ID.
+    let bytes = edit_slide(&deck, |xml| {
+        let old = format!(r#"<p:cNvPr id="{id}""#);
+        assert!(xml.contains(&old));
+        xml.replacen(&old, r#"<p:cNvPr id="999""#, 1)
+    });
+    for file in owners(&bytes) {
+        let place = ["1", "2", "3"].map(|n| prop(&file, &format!("/slide[1]/equation[{n}]"), "x"));
+        assert_eq!(
+            place.each_ref().map(Option::as_deref),
+            [None, Some("5.08cm"), Some("7.62cm")]
+        );
+        let moved = file.apply(&step("set", "/slide[1]/equation[2]", &[("x", "5in")]));
+        let moved = moved.unwrap();
+        assert_eq!(
+            prop(moved.file(), "/slide[1]/equation[2]", "x").as_deref(),
+            Some("12.7cm")
+        );
+    }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn an_equation_whose_drawing_shares_its_id_is_not_placed() {
+    let deck = three();
+    let [first, second] =
+        ["1", "2"].map(|n| prop(&deck, &format!("/slide[1]/equation[{n}]"), "id").unwrap());
+    let bytes = edit_slide(&deck, |xml| {
+        xml.replace(
+            &format!(r#"<p:cNvPr id="{second}""#),
+            &format!(r#"<p:cNvPr id="{first}""#),
+        )
+    });
+    for file in owners(&bytes) {
+        let item = step("set", "/slide[1]/equation[2]", &[("x", "5in")]);
+        let error = file.apply(&item).unwrap_err();
+        let error = std::error::Error::source(&error).unwrap().to_string();
+        assert!(error.contains("place_drawing"), "{error}");
+        assert!(!error.contains("group"), "{error}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
 

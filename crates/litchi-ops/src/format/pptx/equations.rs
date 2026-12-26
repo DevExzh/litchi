@@ -44,7 +44,7 @@ use super::node::{Item, TreeItem};
 use super::spec::{EQUATION_WRITE_TABLE, EquationKey, EquationSetter};
 use super::structure::{bound, error};
 use super::write::Commit;
-use super::write::request::{Owner, Request};
+use super::write::request::{Owner, Request, spelled};
 use super::{Nav, Pptx, PptxOwner};
 use crate::node::Value;
 use crate::path::PathArg;
@@ -268,20 +268,25 @@ impl Pptx {
     }
 }
 
+/// The keys of [`Input::axes`].
+const PLACE: [&str; 4] = ["x", "y", "width", "height"];
+
 /// Looks up the drawings that hold equations, in document order.
 struct Frames<I> {
+    /// The drawings after the last one found.
     rest: Option<I>,
     last: Option<Handle>,
 }
 
-impl<I: Iterator<Item = Handle>> Frames<I> {
+impl<I: Iterator<Item = Handle> + Clone> Frames<I> {
     fn find(&mut self, id: Option<u32>) -> Option<Handle> {
         let id = Some(id?);
         let holds = |handle: &Handle| handle.view().id() == id;
-        if !self.last.as_ref().is_some_and(holds)
-            && let Some(rest) = &mut self.rest
-        {
-            self.last = rest.find(holds);
+        if !self.last.as_ref().is_some_and(holds) {
+            // An unknown ID leaves the drawings to the later equations.
+            let mut rest = self.rest.clone()?;
+            self.last = Some(rest.find(holds)?);
+            self.rest = Some(rest);
         }
         self.last.clone()
     }
@@ -594,7 +599,8 @@ impl Pptx {
             &props,
             Operation::Add,
             &request.limits(Owner::Body, &available),
-        )?;
+        )
+        .map_err(|e| spelled(&props, e))?;
         let Some(content) = input.content.as_ref() else {
             return Err(error(
                 Code::MissingProperty,
@@ -608,6 +614,22 @@ impl Pptx {
                 "an OLE equation object is added to a slide, not to a shape's text",
             )
             .with_suggestion("add the equation to /slide[N]"));
+        }
+        if shape.is_some()
+            && let Some(name) = PLACE
+                .into_iter()
+                .zip(input.axes.map(|axis| axis.is_some()))
+                .chain([("size", input.size.is_some())])
+                .find_map(|(name, assigned)| assigned.then_some(name))
+        {
+            return Err(spelled(
+                &props,
+                error(
+                    Code::UnsupportedProperty,
+                    "an equation added to a shape's text takes no position or size",
+                )
+                .with_property_wire(name),
+            ));
         }
         #[cfg(not(feature = "equation"))]
         {
@@ -648,15 +670,7 @@ impl Pptx {
                 }
                 let written = match shape {
                     None => edit.add_equation(slide, self::source(content)?, origin, input.size),
-                    Some(id) => {
-                        if input.axes != [None; 4] || input.size.is_some() {
-                            return Err(error(
-                                Code::UnsupportedProperty,
-                                "an equation added to a shape's text takes no position or size",
-                            ));
-                        }
-                        edit.add_equation_to_shape(slide, id, self::source(content)?)
-                    },
+                    Some(id) => edit.add_equation_to_shape(slide, id, self::source(content)?),
                 }
                 .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
                 (written, 0)
@@ -689,11 +703,8 @@ impl Pptx {
             return Ok(None);
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let input = input(
-            crate::format::equation::inputs(props, cfg!(feature = "equation"))?.as_ref(),
-            Operation::Set,
-            limits,
-        )?;
+        let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
+        let input = input(&props, Operation::Set, limits).map_err(|e| spelled(&props, e))?;
         let ole = matches!(item.content, Content::Ole(_));
         if !ole && matches!(input.content, Some(Source::Mtef(_))) {
             return Err(mtef_on_omml());
@@ -703,16 +714,20 @@ impl Pptx {
         } else {
             let axis = input.axes.iter().position(Option::is_some).unwrap_or(0);
             let (handle, bounds) = item.frame.as_ref().zip(item.bounds()).ok_or_else(|| {
-                error(
-                    Code::UnsupportedProperty,
-                    "the text box of the equation takes its position from the layout",
+                spelled(
+                    &props,
+                    error(
+                        Code::UnsupportedProperty,
+                        "the text box of the equation takes its position from the layout",
+                    )
+                    .with_property_wire(PLACE[axis]),
                 )
-                .with_property_wire(["x", "y", "width", "height"][axis])
             })?;
             let id = handle.view().id().ok_or_else(|| {
                 error(Code::UnsupportedCapability, "the equation has no frame ID")
             })?;
-            let (x, y, width, height) = super::node::local_geometry(handle, bounds, &input.axes)?;
+            let (x, y, width, height) = super::node::local_geometry(handle, bounds, &input.axes)
+                .map_err(|e| spelled(&props, e))?;
             Some((id, [x, y, width, height].map(Some)))
         };
         if input.content.is_none() && place.is_none() {
