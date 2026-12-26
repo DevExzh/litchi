@@ -340,3 +340,6 @@ fn opaque_slide_tags_survive_without_hiding_object_deletions() {
         assert!(undo.package().to_bytes().unwrap() == bytes);
     }
 }
+
+#[path = "object_removal/sounds.rs"]
+mod sounds;

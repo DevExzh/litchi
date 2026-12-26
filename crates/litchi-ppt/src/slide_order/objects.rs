@@ -125,7 +125,7 @@ impl Transaction {
                 .record()
                 .children
                 .iter()
-                .any(|r| r.record_type == T::ExObjList)
+                .any(|r| matches!(r.record_type, T::ExObjList | T::SoundCollection))
             || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
         {
             return Ok(());
@@ -217,15 +217,18 @@ impl Transaction {
         gone.objects
             .retain(|id| *id != 0 && !live.objects.contains(id));
         gone.links.retain(|id| *id != 0 && !live.links.contains(id));
-        if gone.objects.is_empty() && gone.links.is_empty() {
+        // Actions, animations and transitions refer directly to the sound
+        // collection. A media object can also keep the same sound alive.
+        let mut sounds = gone.sounds;
+        sounds.remove(&0);
+        if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
             return Ok(());
         }
         let mut removed = BTreeSet::new();
         let mut retained = HashSet::new();
         let mut tips = HashSet::new();
-        let mut sounds = HashSet::new();
         let before = doc.bytes();
-        let after = filter(before, &mut |r| {
+        let mut after = filter(before, &mut |r| {
             if wire::record_type(r)? != T::ExObjList.as_u16() {
                 return Ok(None);
             }
@@ -253,13 +256,14 @@ impl Transaction {
             })?;
             Ok(list.map(|list| if list.len() == 20 { Vec::new() } else { list }))
         })?;
-        let Some(mut after) = after else {
-            return Ok(());
-        };
         sounds.retain(|id| !live.sounds.contains(id));
-        if !tips.is_empty() || !sounds.is_empty() {
-            after = prune_extras(&after, &tips, &sounds, 0)?.unwrap_or(after);
+        if (!tips.is_empty() || !sounds.is_empty())
+            && let Some(cleaned) =
+                prune_extras(after.as_deref().unwrap_or(before), &tips, &sounds, 0)?
+        {
+            after = Some(cleaned);
         }
+        let Some(after) = after else { return Ok(()) };
         let mut rewrites = vec![Rewrite {
             owner: Owner::Document,
             before: before.into(),
@@ -364,13 +368,18 @@ fn prune_extras(
         match (depth, ty) {
             (0, T::SoundCollection) if !sounds.is_empty() => {},
             (1, T::Sound) => {
-                if let Some(Ok(id)) = wire::children(r)?.nth(2)
-                    && wire::record_type(id)? == T::CString.as_u16()
-                    && let Ok(id) = crate::text_edit::decode_utf16(wire::payload(id)?)
-                    && let Ok(id) = id.parse::<u32>()
-                    && sounds.contains(&id)
-                {
-                    return Ok(Some(Vec::new()));
+                // The file extension before the ID is optional.
+                for field in wire::children(r)? {
+                    let field = field?;
+                    if wire::record_type(field)? == T::CString.as_u16()
+                        && wire::record_instance(field)? == 2
+                        && field.len() <= wire::HEADER_LEN + 20
+                        && let Ok(id) = crate::text_edit::decode_utf16(wire::payload(field)?)
+                        && let Ok(id) = id.parse::<u32>()
+                        && sounds.contains(&id)
+                    {
+                        return Ok(Some(Vec::new()));
+                    }
                 }
                 return Ok(None);
             },
