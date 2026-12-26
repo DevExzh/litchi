@@ -204,6 +204,13 @@ impl<'a> TextProperties<'a> {
             .and_then(|color| parse_color(color).ok())
     }
 
+    pub(super) fn label_fonts(&self) -> (Option<&str>, Option<&str>) {
+        (
+            self.fields[6].as_deref(),
+            self.fields[7].as_deref().map(scripts::unquote),
+        )
+    }
+
     /// The font: `style:font-name`, else `fo:font-family` without quotes.
     #[must_use]
     pub fn font(&self) -> Option<&str> {

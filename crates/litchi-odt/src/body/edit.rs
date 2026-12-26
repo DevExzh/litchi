@@ -329,7 +329,7 @@ pub(crate) struct BodyEdits {
     flat_page: Vec<Splice>,
     named_inserts: String,
     label_names: HashSet<String>,
-    list_fonts: Vec<String>,
+    list_fonts: Option<Box<label_fonts::Staged>>,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,

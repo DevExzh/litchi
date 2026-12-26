@@ -158,6 +158,7 @@ pub struct Parts {
     lists: Vec<ListData>,
     master_lists: Vec<ListData>,
     master_position: usize,
+    label_faces: [std::sync::OnceLock<xml::Faces>; 2],
     list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     masters: Vec<MasterData>,
     regions: Vec<RegionData>,
@@ -1196,11 +1197,12 @@ impl<'a> ListLevel<'a> {
         self.tag_attribute(self.data().properties.as_ref(), Ns::Text, "min-label-width")
     }
 
-    /// The label's font: `style:font-name`, else `fo:font-family`.
+    /// The label font family, resolving a face reference in its own part.
     #[must_use]
     pub fn font(self) -> Option<Cow<'a, str>> {
         let text = self.data().text.as_ref();
         self.tag_attribute(text, Ns::Style, "font-name")
+            .map(|name| self.resolve_font(name, self.style.storage()))
             .or_else(|| {
                 self.tag_attribute(text, Ns::Fo, "font-family")
                     .map(|value| {
@@ -1212,7 +1214,10 @@ impl<'a> ListLevel<'a> {
                         }
                     })
             })
-            .or_else(|| self.tag_attribute(self.data().properties.as_ref(), Ns::Style, "font-name"))
+            .or_else(|| {
+                self.tag_attribute(self.data().properties.as_ref(), Ns::Style, "font-name")
+                    .map(|name| self.resolve_font(name, self.style.storage()))
+            })
     }
 
     /// `fo:font-size` of the label.

@@ -319,8 +319,7 @@ impl BodyEdits {
             }
             let mut attrs = update.character.attributes();
             if let Some(font) = &update.character.font {
-                self.list_fonts.push(font.clone());
-                attrs.push((Ns::Style, "font-name", font.clone()));
+                attrs.push((Ns::Style, "font-name", self.label_font(body, font)?));
             }
             let parent = level
                 .and_then(ListLevel::style_name)

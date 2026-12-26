@@ -182,7 +182,11 @@ pub(super) fn parse(
             (5, Coerced::Token(s)) => update.follow = Some(if s == "tab" { "listtab" } else { s }),
             (6, Coerced::Int(n @ -31680..=31680)) => update.indent = Some(n as i32),
             (7, Coerced::Int(n @ 0..=31680)) => update.hanging = Some(n as i32),
-            (8, Coerced::Text(ref s)) if s.len() > 256 && !same => return Err(unsupported(raw)),
+            (8, Coerced::Text(ref s))
+                if s.contains(['\t', '\r', '\n']) || s.len() > 256 && !same =>
+            {
+                return Err(unsupported(raw));
+            },
             (8, Coerced::Text(ref s)) if s.trim().is_empty() => return Err(invalid(raw)),
             (8..=12, c) => {
                 let mut field = Default::default();

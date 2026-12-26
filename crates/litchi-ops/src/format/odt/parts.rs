@@ -588,6 +588,9 @@ pub(super) fn label_style_value(level: ListLevel<'_>, index: usize) -> Option<Va
     if !(8..=12).contains(&index) {
         return None;
     }
+    if index == 8 {
+        return text_value(level.character_font());
+    }
     let style = level.character_style()?;
     super::props::character(style.resolved_properties().1, [6, 4, 5, 0, 1][index - 8])
 }

@@ -19,13 +19,14 @@ pub(crate) fn style_container<'a>(
     prefixes: &Prefixes,
     name: &str,
     before: &[&[u8]],
-    mut faces: Option<&mut std::collections::HashSet<String>>,
+    mut faces: Option<&mut Faces>,
 ) -> Result<(usize, Option<&'a str>)> {
     use quick_xml::events::Event;
     let offsets = crate::core::private::XmlOffsets::new(xml);
     let mut reader = quick_xml::Reader::from_str(xml);
     let mut depth = 0usize;
     let mut header = None;
+    let mut root = "";
     loop {
         let at = offsets.position(reader.buffer_position())?;
         let event = reader
@@ -35,7 +36,15 @@ pub(crate) fn style_container<'a>(
             Event::Start(tag) | Event::Empty(tag) => {
                 let empty = matches!(event, Event::Empty(_));
                 match (depth, prefixes.resolve(tag.name().as_ref())) {
-                    (1, Some((Ns::Office, local))) if local == name.as_bytes() => {
+                    (1, resolved)
+                        if tag.local_name().as_ref() == name.as_bytes()
+                            && if name == "font-face-decls" {
+                                let start = &xml[at..offsets.position(reader.buffer_position())?];
+                                face_binding(tag_name(start), start, "", root, Ns::Office)
+                            } else {
+                                matches!(resolved, Some((Ns::Office, _)))
+                            } =>
+                    {
                         let end = offsets.position(reader.buffer_position())?;
                         header = Some(&xml[at..end]);
                         if empty || faces.is_none() {
@@ -45,13 +54,13 @@ pub(crate) fn style_container<'a>(
                     (1, Some((Ns::Office, local))) if before.contains(&local) => {
                         return Ok((at, None));
                     },
-                    (2, Some((Ns::Style, b"font-face"))) if header.is_some() => {
-                        let end = offsets.position(reader.buffer_position())?;
-                        if let Some(names) = faces.as_mut()
-                            && let Some(name) =
-                                attribute(&xml[at..end], prefixes, Ns::Style, "name")
-                        {
-                            names.insert(name.into_owned());
+                    (0, _) if name == "font-face-decls" => {
+                        root = &xml[at..offsets.position(reader.buffer_position())?]
+                    },
+                    (2, _) if tag.local_name().as_ref() == b"font-face" => {
+                        if let (Some(names), Some(catalog)) = (faces.as_mut(), header) {
+                            let end = offsets.position(reader.buffer_position())?;
+                            record_face(names, &xml[at..end], catalog, root);
                         }
                     },
                     _ => {},
@@ -69,6 +78,75 @@ pub(crate) fn style_container<'a>(
             Event::Eof => return Err(Error::InvalidFormat("flat ODT has no office body".into())),
             _ => {},
         }
+    }
+}
+
+pub(super) type Faces = std::collections::HashMap<String, String>;
+
+pub(super) fn symbol_font(name: &str) -> bool {
+    [
+        "Symbol",
+        "Wingdings",
+        "Wingdings 2",
+        "Wingdings 3",
+        "Webdings",
+    ]
+    .iter()
+    .any(|f| name.eq_ignore_ascii_case(f))
+}
+
+/// Resolve a face name against its own declarations before those of the
+/// catalog and the part. Rebinding a prefix hides its outer meaning.
+pub(crate) fn face_binding(name: &str, tag: &str, catalog: &str, root: &str, ns: Ns) -> bool {
+    let Some((prefix, _)) = name.split_once(':') else {
+        return false;
+    };
+    for scope in [tag, catalog, root] {
+        if scope.contains("xmlns:")
+            && let Some((_, uri)) =
+                attributes(scope).find(|(k, _)| k.strip_prefix("xmlns:") == Some(prefix))
+        {
+            return unescape(uri) == ns.uri();
+        }
+    }
+    false
+}
+
+// XML normalizes literal whitespace before expanding character references.
+fn face_attribute(raw: &str) -> String {
+    if raw.contains(['\t', '\r', '\n']) {
+        unescape(&raw.replace("\r\n", " ").replace(['\t', '\r', '\n'], " ")).into_owned()
+    } else {
+        unescape(raw).into_owned()
+    }
+}
+
+fn record_face(faces: &mut Faces, tag: &str, catalog: &str, root: &str) {
+    let bound = |key, ns| face_binding(key, tag, catalog, root, ns);
+    if !bound(tag_name(tag), Ns::Style) {
+        return;
+    }
+    let mut id = None;
+    let mut family = String::new();
+    let mut symbol = None;
+    for (key, raw) in attributes(tag) {
+        if key.ends_with(":name") && bound(key, Ns::Style) {
+            id = Some(face_attribute(raw));
+        } else if key.ends_with(":font-family") && bound(key, Ns::Svg) {
+            family = face_attribute(raw);
+        } else if key.ends_with(":font-charset") && bound(key, Ns::Style) {
+            symbol = Some(unescape(raw).eq_ignore_ascii_case("x-symbol"));
+        }
+    }
+    if let Some(id) = id {
+        if id != family {
+            family = super::properties::scripts::unquote(&family).to_owned();
+        }
+        // Reserve the identifier even if its charset prevents reuse.
+        if symbol.is_some_and(|s| s != symbol_font(&family)) {
+            family.clear();
+        }
+        faces.insert(id, family);
     }
 }
 

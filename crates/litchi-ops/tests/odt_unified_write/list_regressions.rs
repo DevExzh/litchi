@@ -482,3 +482,76 @@ fn appending_definitions_preserves_queried_master_paths() {
     let added = doc.add("/numbering", NewNode::wire("abstractNum")).unwrap();
     assert_eq!(added.path.to_string(), "/numbering/abstractNum[7]");
 }
+
+#[test]
+fn label_face_lookup_uses_scoped_names_and_matching_families() {
+    for (face, font, expected) in [
+        (
+            r#"<s:font-face xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" s:name="Wingdings" svg:font-family="Wingdings"/>"#,
+            "Wingdings",
+            "Wingdings",
+        ),
+        (
+            r#"<style:font-face style:name="Courier New" svg:font-family="Arial"/>"#,
+            "Courier New",
+            "Courier New-1",
+        ),
+        (
+            r#"<style:font-face style:name="Wingdings" svg:font-family="Wingdings" style:font-charset="UTF-8"/>"#,
+            "Wingdings",
+            "Wingdings-1",
+        ),
+        (
+            "<style:font-face style:name=\"A\tB\" svg:font-family=\"Other\"/>",
+            "A B",
+            "A B-1",
+        ),
+    ] {
+        let source = modify(&blank(), |_, s| {
+            Some(s.replace(
+                "<office:font-face-decls/>",
+                &format!("<office:font-face-decls>{face}</office:font-face-decls>"),
+            ))
+        });
+        let add = add("abstractNum", &[("type", "single"), ("level0.font", font)]);
+        let doc = source.batch([&add, &add], BatchMode::Atomic).unwrap();
+        for part_name in ["content.xml", "styles.xml"] {
+            let xml = part(doc.file(), part_name);
+            assert!(xml.contains(face));
+            assert_eq!(
+                xml.matches(":font-face ").count(),
+                if expected == font { 1 } else { 2 }
+            );
+            assert!(xml.contains(&format!("style:font-name=\"{expected}\"")));
+        }
+        assert_eq!(prop(doc.file(), SECOND, "font").as_deref(), Some(font));
+        let same = doc
+            .file()
+            .set(SECOND, Props::from_wire([("font", font)]))
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == doc.file().to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn attribute_whitespace_in_font_names_is_refused_before_staging() {
+    for value in ["A\tB", "A\rB", "A\nB"] {
+        for (key, err) in [
+            (
+                "FoNt",
+                blank()
+                    .set(FIRST, Props::from_wire([("FoNt", value)]))
+                    .unwrap_err(),
+            ),
+            (
+                "LeVeL0.FoNt",
+                blank()
+                    .apply(&add("abstractNum", &[("LeVeL0.FoNt", value)]))
+                    .unwrap_err(),
+            ),
+        ] {
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+        }
+    }
+}

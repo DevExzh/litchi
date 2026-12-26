@@ -1,6 +1,27 @@
 //! The original tags used for editing one indexed list level.
 
-use super::{ListLevel, Ns, Prefixes, StylePart};
+use super::{ListLevel, Ns, Prefixes, StylePart, xml};
+use std::borrow::Cow;
+
+impl<'a> super::PartsView<'a> {
+    pub(in crate::body) fn label_faces(self, part: StylePart) -> &'a xml::Faces {
+        self.parts.label_faces[usize::from(part == StylePart::Common)].get_or_init(|| {
+            let (source, p) = match part {
+                StylePart::Common => (self.body.styles, &self.parts.style_prefixes),
+                StylePart::Automatic => (self.body.content, self.body.prefixes()),
+            };
+            let mut faces = xml::Faces::new();
+            let _ = xml::style_container(
+                source,
+                p,
+                "font-face-decls",
+                xml::AFTER_FONTS,
+                Some(&mut faces),
+            );
+            faces
+        })
+    }
+}
 
 impl crate::body::Body<'_> {
     /// Whether a new common label style can be inserted.
@@ -91,16 +112,49 @@ impl<'a> ListLevel<'a> {
         }
     }
 
+    pub(super) fn resolve_font(self, name: Cow<'a, str>, part: StylePart) -> Cow<'a, str> {
+        self.style
+            .view
+            .label_faces(part)
+            .get(&*name)
+            .filter(|f| !f.is_empty())
+            .map_or(name, |font| Cow::Borrowed(font))
+    }
+
+    /// Resolved face of the label's character style.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn character_font(self) -> Option<Cow<'a, str>> {
+        let style = self.character_style()?;
+        let (id, family) = style.resolved_properties().1.label_fonts();
+        id.map(|name| self.resolve_font(Cow::Borrowed(name), style.part()))
+            .or_else(|| family.map(Cow::Borrowed))
+    }
+
     /// Whether another script or font declaration could override a label edit.
     #[doc(hidden)]
     #[must_use]
     pub fn conflicting_character(self, update: &crate::body::TextPropertyUpdate) -> bool {
-        let (_, p, _, [_, _, _, text, _]) = self.tags();
-        (!text.is_empty()
-            && crate::body::TextProperties::read(text, p).has_conflicting_attributes(update))
+        let (_, p, part, [_, _, _, text, _]) = self.tags();
+        let conflicts = |properties: &crate::body::TextProperties<'_>, part| {
+            let Some(font) = &update.font else {
+                return properties.has_conflicting_attributes(update);
+            };
+            let (id, family) = properties.label_fonts();
+            family.is_some_and(|v| v != font)
+                || id.is_some_and(|id| {
+                    self.style
+                        .view
+                        .label_faces(part)
+                        .get(id)
+                        .map_or(id, String::as_str)
+                        != font
+                })
+        };
+        (!text.is_empty() && conflicts(&crate::body::TextProperties::read(text, p), part))
             || self
                 .character_style()
-                .is_some_and(|s| s.resolved_properties().1.has_conflicting_attributes(update))
+                .is_some_and(|s| conflicts(s.resolved_properties().1, s.part()))
     }
 
     /// A named character style requires a styles part in this package.
