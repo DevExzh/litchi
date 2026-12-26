@@ -7,6 +7,7 @@
 //! replay, binary validation, signature policy, and retained patch proofs.
 
 pub(super) mod cell;
+mod content;
 
 use cell::admit_cell_properties;
 use std::collections::{BTreeMap, HashSet};
@@ -31,6 +32,7 @@ use super::node::{Item, Node};
 use super::spec::{Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::{Nav, Xlsb, XlsbEditor, XlsbOwner};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::cell_type::CellType;
 use crate::new_node::NewNode;
 use crate::path::PathArg;
 use crate::placement::Placement;
@@ -518,7 +520,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
         {
             return Ok(commit);
         }
-        if let Some(commit) = set_cells_with_limits(file, &target, &props, limits)? {
+        if let Some(commit) = set_cells_with_limits(file, &target, &props, limits)
+            .map_err(|error| content::spelled(error, &props))?
+        {
             return Ok(commit);
         }
         set_sheet_with_limits(file, target, &props, limits)
@@ -1315,6 +1319,8 @@ fn set_sheet_with_limits(
 #[derive(Debug, Clone)]
 struct CellAssignments {
     value: Option<NativeScalar>,
+    /// `type` without a value: each target's stored value is converted.
+    retype: Option<CellType>,
     formula: Option<String>,
     format: NativeFormat,
     staged_bytes: usize,
@@ -1415,17 +1421,31 @@ fn set_cells_with_limits(
             None => None,
         };
         for target in targets {
+            let mut value = match assignments.retype {
+                Some(cell_type) => {
+                    match content::retype(&mut edit, target.reference, cell_type)? {
+                        Some(value) => Some(value),
+                        // No value to convert, but the format still applies.
+                        None => {
+                            apply_cell_assignments(
+                                &mut edit,
+                                target.reference,
+                                None,
+                                &assignments,
+                            )?;
+                            continue;
+                        },
+                    }
+                },
+                None => assignments.value.clone(),
+            };
             if let Some(headers) = &mut headers
                 && headers.holds(target.reference)
             {
-                let mut value = assignments.value.clone();
                 let code = assignments.format.number_format.as_deref();
                 headers.take(file, target.reference, value.as_mut(), code, key)?;
-                apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
-            } else {
-                let value = assignments.value.clone();
-                apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
             }
+            apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
         }
         if let Some(headers) = headers {
             headers.check(key)?;
@@ -1501,18 +1521,26 @@ fn apply_cell_assignments(
     value: Option<NativeScalar>,
     assignments: &CellAssignments,
 ) -> Result<()> {
+    // The fonts of the runs start from the font of the cell.
+    let rich = matches!(value, Some(NativeScalar::Rich(_)));
+    let format = |edit: &mut NativeCellEdit| {
+        if !assignments.format.is_empty() {
+            edit.set_format(reference, &assignments.format)
+                .map_err(|error| cell::format_error(error, &assignments.format))?;
+        }
+        Ok(())
+    };
+    if rich {
+        format(edit)?;
+    }
     if let Some(value) = value {
-        edit.set_scalar(reference, value).map_err(native_error)?;
+        edit.set_scalar(reference, value).map_err(value_error)?;
     }
     if let Some(formula) = assignments.formula.as_deref() {
         edit.set_formula_text(reference, formula)
             .map_err(|error| caller_value_error(error, "formula"))?;
     }
-    if !assignments.format.is_empty() {
-        edit.set_format(reference, &assignments.format)
-            .map_err(|error| cell::format_error(error, &assignments.format))?;
-    }
-    Ok(())
+    if rich { Ok(()) } else { format(edit) }
 }
 
 /// Classify a leaf refusal of a caller-supplied value: invalid text is
@@ -2205,6 +2233,24 @@ fn allocation(resource: &'static str) -> Error {
 #[cold]
 pub(super) fn native_error(error: litchi_xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
+}
+
+/// The error of a cell value. Rich text names the reason of a refusal.
+pub(super) fn value_error(error: litchi_xlsb::package::PackageError) -> Error {
+    match &error {
+        litchi_xlsb::package::PackageError::Refused(refusal)
+            if refusal.operation() == "set_runs" =>
+        {
+            Error::new(
+                Code::UnsupportedCapability,
+                "the cell has phonetic text, which fits only its present text",
+            )
+            .with_format(FileFormat::Xlsb)
+            .with_property_wire("runs")
+            .with_suggestion("set `value` first, which removes the phonetic text")
+        },
+        _ => native_error(error),
+    }
 }
 
 fn rename_error(error: litchi_xlsb::package::PackageError) -> Error {

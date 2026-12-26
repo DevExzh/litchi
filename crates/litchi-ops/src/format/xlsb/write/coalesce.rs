@@ -59,7 +59,7 @@ impl Plan {
         match &self.action {
             Action::Set(value) => edit
                 .set_scalar(self.target.reference, value.clone())
-                .map_err(native_error),
+                .map_err(super::value_error),
             Action::Remove => edit.remove(self.target.reference).map_err(native_error),
             Action::Format { targets, format } => {
                 let mut changed = false;
@@ -124,8 +124,9 @@ impl Xlsb {
             }) {
                 return Ok(None);
             }
-            let assignments = admit_cell_properties(props, limits)?;
-            if assignments.formula.is_some() {
+            let assignments = admit_cell_properties(props, limits)
+                .map_err(|error| super::content::spelled(error, props))?;
+            if assignments.formula.is_some() || assignments.retype.is_some() {
                 return Ok(None);
             }
             if !assignments.format.is_empty() {

@@ -12,6 +12,7 @@
 //! records around any linked `DrawingML` theme resources.
 
 pub mod codec;
+pub mod direct;
 pub mod family;
 pub mod model;
 

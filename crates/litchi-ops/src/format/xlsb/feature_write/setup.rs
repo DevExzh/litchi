@@ -115,25 +115,25 @@ impl Xlsb {
         }
         let layout = Layout::parse(props)?;
         let base = self.editor_for_write()?;
-        let mut edit =
-            base.edit_worksheet_settings_with_options(feature_edit_options!(settings, maximum))?;
-        for pos in positions {
-            if layout.paper.is_some()
-                || layout.fit.is_some()
-                || layout.margins.iter().any(Option::is_some)
-            {
-                let mut page = projection(&base)?
-                    .sheet_features(pos.tab, FeatureSet::PAGE_SETUP)?
-                    .page_setup
-                    .unwrap_or_default();
-                layout.apply(&mut page);
-                edit.set_page_setup(pos.tab, &page).map_err(authored)?;
+        self.edit_settings(&base, maximum, &mut |edit| {
+            for pos in positions {
+                if layout.paper.is_some()
+                    || layout.fit.is_some()
+                    || layout.margins.iter().any(Option::is_some)
+                {
+                    let mut page = projection(&base)?
+                        .sheet_features(pos.tab, FeatureSet::PAGE_SETUP)?
+                        .page_setup
+                        .unwrap_or_default();
+                    layout.apply(&mut page);
+                    edit.set_page_setup(pos.tab, &page).map_err(authored)?;
+                }
+                if layout.gridlines.is_some() || layout.headings.is_some() {
+                    edit.set_display(pos.tab, layout.gridlines, layout.headings)
+                        .map_err(authored)?;
+                }
             }
-            if layout.gridlines.is_some() || layout.headings.is_some() {
-                edit.set_display(pos.tab, layout.gridlines, layout.headings)
-                    .map_err(authored)?;
-            }
-        }
-        self.publish(edit.commit()?, 1, maximum)
+            Ok(())
+        })
     }
 }

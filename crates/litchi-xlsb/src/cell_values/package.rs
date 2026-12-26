@@ -67,11 +67,10 @@ pub use litchi_core::edit::Diagnostics;
 
 /// A format-neutral scalar accepted by the package-owned XLSB cell writer.
 ///
-/// The value is deliberately narrower than [`Value`].  Formula caches,
-/// errors, rich-string runs, and shared-string indexes are preserved by the
-/// existing family-specific methods; a scalar assignment changes only the
-/// displayed direct value and retains the target cell's style and phonetic
-/// flag.
+/// The value is deliberately narrower than [`Value`].  Formula caches and
+/// shared-string indexes are preserved by the existing family-specific
+/// methods; a scalar assignment changes only the displayed direct value and
+/// retains the target cell's style and phonetic flag.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Scalar {
     /// A normalized IEEE-754 number or positive zero.
@@ -80,6 +79,11 @@ pub enum Scalar {
     Boolean(bool),
     /// Plain text, bounded by the selected worksheet string policy.
     Text(String),
+    /// An error value.
+    Error(CellError),
+    /// Text with formatting runs, each the text and what differs from the
+    /// font of the cell. No run is empty.
+    Rich(Vec<(String, super::Format)>),
     /// A direct blank cell value.
     Blank,
 }
@@ -108,7 +112,10 @@ impl Scalar {
                 }
                 Ok(())
             },
-            Self::Number(_) | Self::Boolean(_) | Self::Blank => Ok(()),
+            // The runs are checked while their text is joined.
+            Self::Number(_) | Self::Boolean(_) | Self::Blank | Self::Error(_) | Self::Rich(_) => {
+                Ok(())
+            },
         }
     }
 }
@@ -127,6 +134,7 @@ pub struct Edit {
     calculation_chain_present: Option<bool>,
     /// The styles part with the formats staged by [`Self::set_format`].
     styles: Option<StylesDraft>,
+    theme_fonts: super::ThemeFonts,
 }
 
 /// The working styles stream of an edit and the XF each staged format
@@ -182,7 +190,7 @@ impl StylesDraft {
         &mut self,
         old: u32,
         format: &super::Format,
-        limits: crate::raw::Limits,
+        base: (&OpcPackage, crate::raw::Limits, &super::ThemeFonts),
     ) -> Result<u32> {
         let slot = match self
             .restyled
@@ -206,7 +214,7 @@ impl StylesDraft {
             return Ok(*index);
         }
         let mut bytes = self.bytes.clone();
-        let index = super::format::restyle(&mut bytes, old, format, limits)?;
+        let index = super::format::restyle(&mut bytes, old, format, base)?;
         if bytes != self.bytes {
             self.bytes = bytes;
             self.changed = true;
@@ -234,6 +242,7 @@ impl Edit {
             shared_strings: None,
             calculation_chain_present: None,
             styles: None,
+            theme_fonts: super::ThemeFonts::default(),
         }
     }
 
@@ -347,6 +356,9 @@ impl Edit {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn set_scalar(&mut self, reference: Reference, scalar: Scalar) -> Result<bool> {
+        if let Scalar::Rich(runs) = &scalar {
+            return self.set_runs(reference, runs);
+        }
         scalar.validate(self.raw_mut()?.limits())?;
         self.raw_mut()?.scalar_assignment_guard(reference)?;
         if self.raw_mut()?.is_removed(reference) {
@@ -436,6 +448,8 @@ impl Edit {
                 | Value::FormulaBooleanCache(_)
                 | Value::FormulaErrorCache(_) => Value::InlineString(value),
             },
+            Scalar::Error(value) if *current.value() == Value::Error(value) => return Ok(false),
+            other @ (Scalar::Error(_) | Scalar::Rich(_)) => scalar_value(other),
             Scalar::Blank => match current.value() {
                 Value::Blank => return Ok(false),
                 Value::RkNumber(_)
@@ -516,7 +530,15 @@ impl Edit {
             .styles
             .as_mut()
             .ok_or(Error::InvalidFormat("the styles draft was not loaded"))?;
-        let new = styles.restyle(old, format, self.base.raw_limits_value())?;
+        let new = styles.restyle(
+            old,
+            format,
+            (
+                self.base.opc_package(),
+                self.base.raw_limits_value(),
+                &self.theme_fonts,
+            ),
+        )?;
         if new == old {
             return Ok(false);
         }
@@ -1104,6 +1126,8 @@ fn scalar_value(scalar: Scalar) -> Value {
         Scalar::Number(value) => Value::Number(value),
         Scalar::Boolean(value) => Value::Boolean(value),
         Scalar::Text(value) => Value::InlineString(value),
+        Scalar::Error(value) => Value::Error(value),
+        Scalar::Rich(runs) => Value::InlineString(runs.into_iter().map(|(text, _)| text).collect()),
         Scalar::Blank => Value::Blank,
     }
 }

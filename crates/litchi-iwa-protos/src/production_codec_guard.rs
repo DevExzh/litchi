@@ -7,17 +7,7 @@ pub(crate) mod source;
 mod tests {
     use super::source::{has_forbidden_codec_marker, production_codec_source};
 
-    const FOCUSED_CODECS: &[(&str, &str)] = &[
-        ("archive", include_str!("archive_codec.rs")),
-        (
-            "package_metadata",
-            include_str!("package_metadata_codec.rs"),
-        ),
-        (
-            "package_metadata_component_removal",
-            include_str!("package_metadata_codec/component_removal.rs"),
-        ),
-    ];
+    const FOCUSED_CODECS: &[(&str, &str)] = &[];
 
     #[test]
     fn ratchet_rejects_test_only_prost_oracle() {
@@ -435,12 +425,7 @@ mod oracle {
     fn build_script_tracks_every_codec_source() {
         let build_script = include_str!("../build.rs");
         for (name, _) in FOCUSED_CODECS {
-            let source_path = match *name {
-                "package_metadata_component_removal" => {
-                    "package_metadata_codec/component_removal.rs".to_owned()
-                },
-                _ => format!("{name}_codec.rs"),
-            };
+            let source_path = format!("{name}_codec.rs");
             let rerun_marker = format!("cargo:rerun-if-changed=src/{source_path}");
             assert!(
                 build_script.contains(&rerun_marker),

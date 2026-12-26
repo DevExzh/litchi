@@ -720,7 +720,7 @@ pub(crate) fn read(
         }
         let location = Location::Sheet { sheet: index };
         if projection.is_some() {
-            super::rules::read(worksheet, index, &mut sheet, recorder)?;
+            super::rules::read(worksheet, index, target, &mut objects, &mut sheet, recorder)?;
         } else {
             if !worksheet.data_validations().is_empty() {
                 recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;

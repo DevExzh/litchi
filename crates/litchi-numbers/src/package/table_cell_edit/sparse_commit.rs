@@ -2,11 +2,11 @@
 
 use std::{cell::Cell, mem::size_of, sync::Arc};
 
-use litchi_iwa_core::{ArchiveObject, MessageInfo, RawMessage};
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     Batch, ExternalReferenceAddition, ObjectUuidAddition, RewriteExecutionRequirements,
     RewriteOptions, RewriteOutput, RewriteReport, UuidBits, rewrite_package_metadata,
 };
+use litchi_iwa_core::{ArchiveObject, MessageInfo, RawMessage};
 
 use crate::{
     Package,
@@ -1744,7 +1744,7 @@ pub(super) fn map_sparse_error(error: sparse::SparseError, path: Path) -> Error 
 }
 
 pub(super) fn map_metadata_error(
-    error: litchi_iwa_protos::package_metadata_codec::RewriteError,
+    error: litchi_iwa_codecs::package::metadata::RewriteError,
     path: Path,
 ) -> Error {
     if let Some(amount) = error.allocation_request() {

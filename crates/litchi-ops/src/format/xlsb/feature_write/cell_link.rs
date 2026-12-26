@@ -59,68 +59,71 @@ impl Xlsb {
             }
         }
         let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
-        let base = middle.editor_for_write()?;
-        let mut edit = base.edit_hyperlinks_with_options(feature_edit_options!(
-            hyperlinks,
-            limits.max_snapshot_bytes()
-        ))?;
-        let links = edit.hyperlinks(sheet)?;
-        let current = links.iter().enumerate().find(|(_, l)| {
-            l.row_first <= row && row <= l.row_last && l.col_first <= col && col <= l.col_last
-        });
-        let clear = target_value.as_ref().is_some_and(|value| {
-            value
-                .as_ref()
-                .is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("none"))
-        });
-        if display.is_some() {
-            if clear || (current.is_none() && target_value.is_none()) {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "display text needs a link on the cell",
-                )
-                .with_property_wire("display")
-                .with_format(FileFormat::Xlsb));
-            }
-            if current.is_some_and(|(_, link)| {
-                link.row_first != link.row_last || link.col_first != link.col_last
-            }) {
-                return Err(invalid(
-                    "display",
-                    "edit a multi-cell link through its hyperlink path",
-                ));
-            }
-        }
-        if clear {
-            if let Some((i, _)) = current {
-                edit.remove(sheet, i)?;
-            }
-        } else {
-            let mut link = current.map(|(_, l)| l.clone()).unwrap_or_else(|| {
-                xlsb::hyperlinks::Hyperlink::new(row, row, col, col, String::new())
-            });
-            if let Some(Some(target)) = target_value {
-                (link.location, link.target) = link_target("link", &target)?;
-            }
-            if let Some(tooltip) = tooltip {
-                link.tooltip = tooltip;
-            }
-            if let Some(display) = display {
-                link.display = display.filter(|text| !text.is_empty());
-            }
-            if link.location.is_none() && link.target.is_none() {
-                return Err(invalid("tooltip", "a tooltip requires a hyperlink target"));
-            }
-            match current {
-                Some((i, _)) => {
-                    edit.set(sheet, i, link).map_err(authored)?;
-                },
-                None => {
-                    edit.add(sheet, link).map_err(authored)?;
-                },
-            }
-        }
-        let last = middle.publish(edit.commit()?, 1, limits.max_snapshot_bytes())?;
+        let last = middle.edit_feature(
+            limits.max_snapshot_bytes(),
+            &mut |edit: &mut xlsb::hyperlinks::edit::Edit| {
+                let links = edit.hyperlinks(sheet)?;
+                let current = links.iter().enumerate().find(|(_, l)| {
+                    l.row_first <= row
+                        && row <= l.row_last
+                        && l.col_first <= col
+                        && col <= l.col_last
+                });
+                let clear = target_value.as_ref().is_some_and(|value| {
+                    value
+                        .as_ref()
+                        .is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("none"))
+                });
+                if display.is_some() {
+                    if clear || (current.is_none() && target_value.is_none()) {
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "display text needs a link on the cell",
+                        )
+                        .with_property_wire("display")
+                        .with_format(FileFormat::Xlsb));
+                    }
+                    if current.is_some_and(|(_, link)| {
+                        link.row_first != link.row_last || link.col_first != link.col_last
+                    }) {
+                        return Err(invalid(
+                            "display",
+                            "edit a multi-cell link through its hyperlink path",
+                        ));
+                    }
+                }
+                if clear {
+                    if let Some((i, _)) = current {
+                        edit.remove(sheet, i)?;
+                    }
+                } else {
+                    let mut link = current.map(|(_, l)| l.clone()).unwrap_or_else(|| {
+                        xlsb::hyperlinks::Hyperlink::new(row, row, col, col, String::new())
+                    });
+                    if let Some(Some(target)) = &target_value {
+                        (link.location, link.target) = link_target("link", target)?;
+                    }
+                    if let Some(tooltip) = &tooltip {
+                        link.tooltip.clone_from(tooltip);
+                    }
+                    if let Some(display) = &display {
+                        link.display = display.clone().filter(|text| !text.is_empty());
+                    }
+                    if link.location.is_none() && link.target.is_none() {
+                        return Err(invalid("tooltip", "a tooltip requires a hyperlink target"));
+                    }
+                    match current {
+                        Some((i, _)) => {
+                            edit.set(sheet, i, link).map_err(authored)?;
+                        },
+                        None => {
+                            edit.add(sheet, link).map_err(authored)?;
+                        },
+                    }
+                }
+                Ok(())
+            },
+        )?;
         self.combine(prior, last, limits).map(Some)
     }
 }

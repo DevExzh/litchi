@@ -21,7 +21,7 @@ use super::spec::{
     COMMENT_WRITE_TABLE, CommentSetter, MODERN_COMMENT_WRITE_TABLE, ModernSetter, REPLY_WRITE_TABLE,
 };
 use super::structure::{bound, error};
-use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, validate_text};
+use super::write::{Commit, Proof, validate_text};
 use super::{Editable, Nav, Pptx};
 use crate::path::PathArg;
 use crate::registry::Operation;
@@ -129,12 +129,7 @@ impl Pptx {
     /// The eager base for an edit of separate parts: the eager owner itself,
     /// or the source owner's current bytes promoted to an eager package.
     pub(super) fn eager_base(&self, source: &Editable) -> Result<Arc<litchi_pptx::Package>> {
-        Ok(match source {
-            Editable::Eager(package) => Arc::clone(package),
-            Editable::Source(package) => {
-                super::eager_package_from_source(package.to_bytes()?, self.0.ooxml_limits)?
-            },
-        })
+        super::smartart::eager(source, self.0.ooxml_limits)
     }
 
     pub(super) fn set_comment(
@@ -156,10 +151,7 @@ impl Pptx {
             },
         };
         let source = self.editable_owner_for_write()?;
-        let base = self.eager_base(&source)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let mut changed = edit.set_comment_at(
             slide as usize,
             Position::new(position as usize),
@@ -236,10 +228,7 @@ impl Pptx {
             text.insert(0, RIGHT_TO_LEFT_MARK);
         }
         let source = self.editable_owner()?;
-        let base = self.eager_base(&source)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let position = edit.add_comment_text(
             slide,
             &author,
@@ -248,23 +237,12 @@ impl Pptx {
             (values.x.unwrap_or(0), values.y.unwrap_or(0)),
             values.date.as_deref(),
         )?;
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
+        let commit = self.commit_native(source, edit)?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("comment").with(Predicate::Index(position)),
         ]);
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        Ok((commit, path))
     }
 }
 
@@ -316,10 +294,7 @@ impl Pptx {
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let source = self.editable_owner()?;
-        let base = self.eager_base(&source)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let changed = match target {
             Target::Legacy(slide, index) => edit.remove_comment_at(slide, Position::new(index))?,
             Target::Modern(slide, index) => {
@@ -468,10 +443,7 @@ impl Pptx {
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let source = self.editable_owner_for_write()?;
-        let base = self.eager_base(&source)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let change = litchi_pptx::opened::ModernCommentChange {
             text: values.text.as_deref(),
             author: values.author.as_deref(),
@@ -581,10 +553,7 @@ impl Pptx {
         };
         let text = values.text.unwrap_or_default();
         let source = self.editable_owner()?;
-        let base = self.eager_base(&source)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let slide_step = Step::new("slide").with(Predicate::Index(Position::new(slide as usize)));
         let path = match thread {
             None => {
@@ -618,19 +587,8 @@ impl Pptx {
                 ])
             },
         };
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        let commit = self.commit_native(source, edit)?;
+        Ok((commit, path))
     }
 }
 

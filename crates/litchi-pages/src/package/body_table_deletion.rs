@@ -275,7 +275,7 @@ pub(super) struct ComponentRemoval {
 pub(super) struct UuidRemoval {
     pub(super) component_identifier: u64,
     pub(super) object_identifier: NonZeroU64,
-    pub(super) expected_uuid: litchi_iwa_protos::package_metadata_codec::UuidBits,
+    pub(super) expected_uuid: litchi_iwa_codecs::package::metadata::UuidBits,
 }
 
 /// One exact component-to-component object external-reference removal.

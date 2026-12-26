@@ -48,6 +48,10 @@ use crate::package::error::{Error as PackageError, Result};
 use crate::part_edit::{Rank, SheetLayout, Staged, family, invalid, snapshot_options, splice};
 use crate::raw::{Encoder, Records, kind};
 
+mod bars;
+
+pub use bars::BarStyle;
+
 family!("conditional-format");
 snapshot_options!("conditional-format");
 
@@ -617,12 +621,20 @@ impl Edit {
     }
 
     /// Replace the classic conditional format at `index`. Returns whether
-    /// anything changed.
+    /// anything changed. A data bar with an extension identifier gives the
+    /// lengths that its extension shows, not the classic fallback.
     ///
     /// # Errors
     ///
     /// The errors of [`Self::add`], and an error for a missing position.
     pub fn set(&mut self, sheet: usize, index: usize, format: Formatting) -> Result<bool> {
+        if format
+            .rules
+            .iter()
+            .any(|rule| rule.classic_extension_guid.is_some())
+        {
+            return self.set_linked(sheet, index, format);
+        }
         let encoded = self.encode(sheet, Some(index), &format)?;
         self.splice(sheet, Some(index), encoded)
     }
@@ -635,6 +647,9 @@ impl Edit {
     /// Returns an error for a missing position, a malformed stream or a
     /// changed edit of a signed workbook.
     pub fn remove(&mut self, sheet: usize, index: usize) -> Result<()> {
+        if let Some(format) = self.formats(sheet)?.get(index) {
+            self.unlink_bars(sheet, format)?;
+        }
         self.splice(sheet, Some(index), Vec::new()).map(|_| ())
     }
 

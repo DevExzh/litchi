@@ -8,18 +8,18 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::package::metadata::{
+    AdditionSaveTokenBatch, Batch as MetadataBatch, ComponentSelector, ObjectUuidAddition,
+    PackageMetadataVisitor, RewriteError as MetadataRewriteError,
+    RewriteOptions as MetadataRewriteOptions, SaveTokenBatch, UuidBits,
+    inspect_package_metadata_with_visitor, prepare_package_metadata_additions_and_save_tokens,
+};
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::archive::ObjectReferenceTransition;
 use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceOccurrence, ArchiveReferencePolicy,
     ArchiveReferenceVisitor, CanonicalObjectReferenceField, CanonicalObjectReferenceFields,
     RawMessage,
-};
-use litchi_iwa_protos::package_metadata_codec::{
-    AdditionSaveTokenBatch, Batch as MetadataBatch, ComponentSelector, ObjectUuidAddition,
-    PackageMetadataVisitor, RewriteError as MetadataRewriteError,
-    RewriteOptions as MetadataRewriteOptions, SaveTokenBatch, UuidBits,
-    inspect_package_metadata_with_visitor, prepare_package_metadata_additions_and_save_tokens,
 };
 
 use super::{
@@ -296,7 +296,7 @@ impl PackageMetadataVisitor for MetadataCensus<'_> {
 
     fn visit_component(
         &mut self,
-        component: litchi_iwa_protos::package_metadata_codec::ComponentDescriptor<'_>,
+        component: litchi_iwa_codecs::package::metadata::ComponentDescriptor<'_>,
     ) -> Result<(), MetadataRewriteError> {
         self.record(component.identifier());
         if component.is_current() {
@@ -311,7 +311,7 @@ impl PackageMetadataVisitor for MetadataCensus<'_> {
 
     fn visit_object_uuid(
         &mut self,
-        binding: litchi_iwa_protos::package_metadata_codec::ObjectUuidDescriptor<'_>,
+        binding: litchi_iwa_codecs::package::metadata::ObjectUuidDescriptor<'_>,
     ) -> Result<(), MetadataRewriteError> {
         self.record(binding.component().identifier());
         self.record(binding.object_identifier());
@@ -335,7 +335,7 @@ impl PackageMetadataVisitor for MetadataCensus<'_> {
 
     fn visit_external_reference(
         &mut self,
-        reference: litchi_iwa_protos::package_metadata_codec::ExternalReferenceDescriptor<'_>,
+        reference: litchi_iwa_codecs::package::metadata::ExternalReferenceDescriptor<'_>,
     ) -> Result<(), MetadataRewriteError> {
         self.record(reference.source().identifier());
         self.record(reference.target_component_identifier());
@@ -347,7 +347,7 @@ impl PackageMetadataVisitor for MetadataCensus<'_> {
 
     fn visit_data_reference(
         &mut self,
-        reference: litchi_iwa_protos::package_metadata_codec::DataReferenceDescriptor<'_>,
+        reference: litchi_iwa_codecs::package::metadata::DataReferenceDescriptor<'_>,
     ) -> Result<(), MetadataRewriteError> {
         self.record(reference.component().identifier());
         self.record(reference.data_identifier());
@@ -356,7 +356,7 @@ impl PackageMetadataVisitor for MetadataCensus<'_> {
 
     fn visit_data_reference_owner(
         &mut self,
-        owner: litchi_iwa_protos::package_metadata_codec::DataReferenceOwnerDescriptor<'_>,
+        owner: litchi_iwa_codecs::package::metadata::DataReferenceOwnerDescriptor<'_>,
     ) -> Result<(), MetadataRewriteError> {
         self.record(owner.component().identifier());
         self.record(owner.data_identifier());
@@ -366,7 +366,7 @@ impl PackageMetadataVisitor for MetadataCensus<'_> {
 
     fn visit_ambiguous_object_identifier(
         &mut self,
-        component: litchi_iwa_protos::package_metadata_codec::ComponentDescriptor<'_>,
+        component: litchi_iwa_codecs::package::metadata::ComponentDescriptor<'_>,
         identifier: u64,
     ) -> Result<(), MetadataRewriteError> {
         self.record(component.identifier());
@@ -408,7 +408,7 @@ impl PackageMetadataVisitor for MetadataUuidCollisionVisitor {
 
     fn visit_object_uuid(
         &mut self,
-        binding: litchi_iwa_protos::package_metadata_codec::ObjectUuidDescriptor<'_>,
+        binding: litchi_iwa_codecs::package::metadata::ObjectUuidDescriptor<'_>,
     ) -> Result<(), MetadataRewriteError> {
         if self.targets.contains(&binding.uuid()) {
             self.found = true;
@@ -449,7 +449,7 @@ fn metadata_options(
 
 fn charge_metadata_report(
     budget: &mut impl Budget,
-    report: litchi_iwa_protos::package_metadata_codec::RewriteReport,
+    report: litchi_iwa_codecs::package::metadata::RewriteReport,
 ) -> Result<(), Error> {
     budget
         .charge_codec_report(
@@ -479,7 +479,7 @@ fn charge_metadata_report(
 
 fn charge_metadata_requirements(
     budget: &mut impl Budget,
-    requirements: litchi_iwa_protos::package_metadata_codec::RewriteExecutionRequirements,
+    requirements: litchi_iwa_codecs::package::metadata::RewriteExecutionRequirements,
 ) -> Result<(), Error> {
     budget
         .charge_output_bytes(requirements.output_bytes())
@@ -2570,39 +2570,34 @@ fn map_metadata_error(error: MetadataRewriteError) -> Error {
         return Error::InvalidSource;
     };
     let (kind, observed, maximum) = match limit {
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::InputBytes {
-            observed,
-            maximum,
-        } => (LimitKind::WireBytes, observed, maximum),
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::OutputBytes {
-            observed,
-            maximum,
-        } => (LimitKind::WireOutputBytes, observed, maximum),
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::Fields { observed, maximum } => {
+        litchi_iwa_codecs::package::metadata::RewriteLimit::InputBytes { observed, maximum } => {
+            (LimitKind::WireBytes, observed, maximum)
+        },
+        litchi_iwa_codecs::package::metadata::RewriteLimit::OutputBytes { observed, maximum } => {
+            (LimitKind::WireOutputBytes, observed, maximum)
+        },
+        litchi_iwa_codecs::package::metadata::RewriteLimit::Fields { observed, maximum } => {
             (LimitKind::WireFields, observed, maximum)
         },
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::Work { observed, maximum } => {
+        litchi_iwa_codecs::package::metadata::RewriteLimit::Work { observed, maximum } => {
             (LimitKind::WireWork, observed, maximum)
         },
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::Nesting { observed, maximum } => {
+        litchi_iwa_codecs::package::metadata::RewriteLimit::Nesting { observed, maximum } => {
             return Error::Limit {
                 kind: LimitKind::WireNesting,
                 observed: u64::from(observed),
                 maximum: u64::from(maximum),
             };
         },
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::Components {
-            observed,
-            maximum,
-        } => (LimitKind::PayloadItems, observed, maximum),
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::References {
-            observed,
-            maximum,
-        } => (LimitKind::PayloadReferences, observed, maximum),
-        litchi_iwa_protos::package_metadata_codec::RewriteLimit::Additions {
-            observed,
-            maximum,
-        } => (LimitKind::PayloadItems, observed, maximum),
+        litchi_iwa_codecs::package::metadata::RewriteLimit::Components { observed, maximum } => {
+            (LimitKind::PayloadItems, observed, maximum)
+        },
+        litchi_iwa_codecs::package::metadata::RewriteLimit::References { observed, maximum } => {
+            (LimitKind::PayloadReferences, observed, maximum)
+        },
+        litchi_iwa_codecs::package::metadata::RewriteLimit::Additions { observed, maximum } => {
+            (LimitKind::PayloadItems, observed, maximum)
+        },
         _ => return Error::InvalidSource,
     };
     Error::Limit {

@@ -1401,6 +1401,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "pptx",
+        element: "group",
+        fixture: "ooxml/pptx/shapes.pptx",
+        parent: "/slide[1]",
+        props: &[("shapes", "1,2")],
+        start: false,
+    },
+    Recipe {
+        format: "pptx",
         element: "chart",
         fixture: "create() + add slide",
         parent: "/slide[1]",
