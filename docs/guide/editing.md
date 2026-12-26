@@ -264,9 +264,24 @@ On existing XLS embedded charts and chart sheets, use `axisMin`, `axisMax`,
 `majorUnit` and `minorUnit` for a single linear value axis. On its
 `/axis[@role=value]` path, use `min` and `max` for the bounds. Set
 `axisOrientation` to `minMax` or `maxMin`. The chart keys `gridlines` and
-`minorGridlines` show or hide value-axis gridlines. On a category or value
-axis, use `majorGridlines` and `minorGridlines`. XLS refuses changes that
-would conflict with extended line formatting.
+`minorGridlines` show, hide or style value-axis gridlines. On a category or
+value axis, use `majorGridlines` and `minorGridlines`.
+
+XLS axes also take `visible`, `format`, `labelRotation` and `logBase=10` on
+their own path. A secondary category axis takes `format` and `labelRotation`
+only if its labels already have a text format. On the chart, use `axisVisible`, `catAxisVisible`,
+`valAxisVisible`, `axisNumFmt`, `labelRotation`, `logBase`, `crosses` or
+`crossesAt`, `crossBetween`, `majorTickMark`, `minorTickMark`,
+`tickLabelPos`, `labelOffset` and `tickLabelSkip`. `axisLine`,
+`catAxisLine`, `valAxisLine`, `chartborder` and `plotborder` take
+`color:width:dash`, or `none` to remove the line. Hiding an axis removes its
+line; an axis shown again has no line until you set one. A logarithmic axis
+is crossed only at a power of ten, such as `crossesAt=100`, or at its lower
+end with `crossesAt=0`.
+
+`legend=none` removes the legend of an XLS chart, and a side adds it again.
+`plotvisonly` leaves out hidden cells. Chart keys such as `colors`, `marker`,
+`lineWidth`, `smooth` and `series2.name` change one or all series at once.
 
 XLS can replace existing plain text titles with `catTitle` or `axisTitle`
 on the chart, or `title` on the selected axis. Use `title=none` on the axis
