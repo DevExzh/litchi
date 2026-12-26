@@ -2033,12 +2033,8 @@ impl Edit {
         P: Into<crate::charts::Page<'a>>,
     {
         let page_index = self.content_page_index(page.into())?;
-        self.stage_content(crate::content::Operation::PutTable {
-            page: Some(page_index),
-            name: table.name().to_string(),
-            table: Box::new(table.clone()),
-        })
-        .map_err(PackageError::from)
+        self.stage_content(table.placement(Some(page_index), table.name()))
+            .map_err(PackageError::from)
     }
 
     /// Replace a named typed table, optionally changing its stable name.
@@ -2047,12 +2043,8 @@ impl Edit {
     ///
     /// Returns an error for a missing/ambiguous name, collision, malformed package, or limit.
     pub fn replace_table(&mut self, name: &str, table: &crate::content::Table) -> FamilyResult<()> {
-        self.stage_content(crate::content::Operation::PutTable {
-            page: None,
-            name: name.to_string(),
-            table: Box::new(table.clone()),
-        })
-        .map_err(PackageError::from)
+        self.stage_content(table.placement(None, name))
+            .map_err(PackageError::from)
     }
 
     /// Replace an arbitrary source-backed table, including spans, repeats, and formulas.
