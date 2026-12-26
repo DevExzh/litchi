@@ -817,8 +817,16 @@ impl Writer<'_, '_, '_> {
     fn run<'p>(&mut self, props: &'p RunProps) -> Cow<'p, RunProps> {
         let run = self.cascade.character(props);
         if self.paragraph.1 || is_complex(&run) {
-            return Cow::Owned(self.cascade.run(self.paragraph.0, props));
+            return Cow::Owned(self.sized(self.paragraph.0, props));
         }
+        run
+    }
+
+    /// The formatting in effect. Text without a size has 10 points, but 12
+    /// in RTF.
+    fn sized(&mut self, paragraph: Option<usize>, props: &RunProps) -> RunProps {
+        let mut run = self.cascade.run(paragraph, props);
+        run.size.get_or_insert(20);
         run
     }
 
@@ -835,7 +843,7 @@ impl Writer<'_, '_, '_> {
                     }
                     let props = self.cascade.paragraph(&p.props);
                     self.para_props(&props)?;
-                    let run = self.cascade.run(p.props.style, &RunProps::default());
+                    let run = self.sized(p.props.style, &RunProps::default());
                     self.paragraph = (p.props.style, is_complex(&run));
                     self.run_props(&run)?;
                     self.raw(" ")?;

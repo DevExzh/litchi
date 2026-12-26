@@ -713,3 +713,30 @@ fn odt_switches_a_line_off_with_its_padding() {
         "{content}"
     );
 }
+
+/// Text without a size has 10 points in Word, but 12 in RTF.
+#[test]
+fn rtf_states_the_size_of_text_without_one() {
+    let sizes = |default: Option<u16>| {
+        let mut document = Document::default();
+        document.defaults.run.size = default;
+        let complex = RunProps {
+            right_to_left: Some(true),
+            ..RunProps::default()
+        };
+        document.body = vec![
+            text("latin", ParaProps::default(), RunProps::default()),
+            text("complex", ParaProps::default(), complex),
+        ];
+        let docx = write(&document).unwrap().package.to_bytes().unwrap();
+        let rtf = to(&docx, FileFormat::Rtf);
+        let mut sizes = Vec::new();
+        for part in String::from_utf8(rtf).unwrap().split("\\fs").skip(1) {
+            sizes.push(part.chars().take(2).collect::<String>());
+        }
+        sizes.dedup();
+        sizes
+    };
+    assert_eq!(sizes(None), ["20"]);
+    assert_eq!(sizes(Some(24)).first().unwrap(), "24");
+}
