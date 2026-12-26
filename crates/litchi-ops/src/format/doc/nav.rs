@@ -1,8 +1,5 @@
 //! Path and query navigation for the DOC vocabulary.
 
-mod section;
-
-use section::BodySection;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
@@ -23,22 +20,11 @@ use crate::query::inspect::Inspect;
 #[derive(Clone, Copy)]
 pub(crate) struct Nav<'f> {
     doc: &'f Doc,
-    body_section: BodySection,
 }
 
 impl<'f> Nav<'f> {
-    pub(crate) fn new(doc: &'f Doc) -> Self {
-        Self {
-            doc,
-            body_section: BodySection::default(),
-        }
-    }
-
-    pub(crate) fn query<'q>(
-        self,
-        selector: impl crate::query::IntoQuery<'q>,
-    ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
-        crate::query::run(self, selector)
+    pub(crate) const fn new(doc: &'f Doc) -> Self {
+        Self { doc }
     }
 }
 
@@ -518,9 +504,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 };
                 Ok(found(index.and_then(|index| {
                     let index = base + index;
-                    sections.get(index).map(|section| {
-                        parent.child(Kind::Section, Item::Section(section), Position::new(index))
-                    })
+                    sections
+                        .get(index)
+                        .map(|section| section_node(doc, index, section))
                 })))
             },
             (Kind::Body, _, Kind::TextBox) => {
@@ -559,7 +545,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
             .iter()
             .any(|kind| kinds.contains(*kind));
         Ok(if wanted {
-            Children::filtered(parent, Some(kinds), self.body_section.visit)
+            Children::filtered(parent, Some(kinds))
         } else {
             Children::empty(self.doc)
         })
@@ -644,24 +630,6 @@ impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
 
-    fn prepare_query(&mut self, plan: &crate::query::Plan<'_>) {
-        self.body_section = BodySection::for_plan(plan);
-    }
-
-    fn accepts_subject(
-        &self,
-        node: &Node<'f>,
-        plan: &crate::query::Plan<'_>,
-        id: u32,
-        nested: bool,
-    ) -> bool {
-        self.body_section.accepts(node, plan, id, nested)
-    }
-
-    fn duplicate_match(&mut self, node: &Node<'f>) -> bool {
-        self.body_section.duplicate(node)
-    }
-
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind
     }
@@ -707,7 +675,21 @@ impl<'f> Inspect<'f> for Nav<'f> {
 // Parts and marks
 // ---------------------------------------------------------------------------
 
-/// The text boxes and shapes listed after the body's blocks, when wanted.
+/// The body's section uses the same path and edit index as a direct lookup.
+pub(super) fn section_node<'f>(
+    doc: &'f Doc,
+    index: usize,
+    section: &'f litchi_doc::section::Section,
+) -> Node<'f> {
+    Node::top(
+        doc,
+        Kind::Section,
+        Item::Section(section),
+        Position::new(index),
+    )
+}
+
+/// The text boxes, shapes and final section after the body blocks.
 pub(super) fn tail<'f>(
     parent: &Node<'f>,
     wants: &dyn Fn(Kind) -> bool,
@@ -717,16 +699,6 @@ pub(super) fn tail<'f>(
     }
     let doc = parent.doc;
     let mut nodes = Vec::new();
-    if wants(Kind::Section) {
-        let sections = doc.reader()?.sections();
-        if let Some(last) = sections.last() {
-            nodes.push(parent.child(
-                Kind::Section,
-                Item::Section(last),
-                Position::new(sections.len() - 1),
-            ));
-        }
-    }
     if wants(Kind::TextBox) {
         for (index, text_box) in super::marks::text_boxes(doc)?.into_iter().enumerate() {
             nodes.push(parent.child(
@@ -740,6 +712,11 @@ pub(super) fn tail<'f>(
         for (index, anchor) in doc.reader()?.shape_positions().iter().enumerate() {
             nodes.push(parent.child(Kind::Shape, Item::Shape(anchor), Position::new(index)));
         }
+    }
+    if wants(Kind::Section)
+        && let Some((last, earlier)) = doc.reader()?.sections().split_last()
+    {
+        nodes.push(section_node(doc, earlier.len(), last));
     }
     Ok((!nodes.is_empty()).then_some(nodes))
 }
@@ -817,16 +794,6 @@ pub(super) fn root_marks<'f>(
                 Position::new(i),
             ));
         }
-    }
-    if wants(Kind::Section)
-        && let Some((last, earlier)) = reader.sections().split_last()
-    {
-        nodes.push(Node::top(
-            doc,
-            Kind::Section,
-            Item::Section(last),
-            Position::new(earlier.len()),
-        ));
     }
     Ok(())
 }

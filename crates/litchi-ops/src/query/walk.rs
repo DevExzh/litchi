@@ -470,21 +470,7 @@ where
             self.finish();
             return Ok(None);
         }
-        let next = loop {
-            let next = self.engine().next_found();
-            if matches!(next, Ok(Some(_)))
-                && self
-                    .state
-                    .out
-                    .as_ref()
-                    .is_some_and(|node| self.nav.duplicate_match(node))
-            {
-                self.state.out = None;
-                continue;
-            }
-            break next;
-        };
-        match next {
+        match self.engine().next_found() {
             Ok(Some(found)) => {
                 self.state.yielded += 1;
                 Ok(Some(found))
@@ -907,11 +893,7 @@ where
             let ordinal = self.bump(kind);
             let depth = self.state.frames.len();
             let kind_bit = bit(kind);
-            let eligible = fast.kinds & kind_bit != 0
-                && self
-                    .nav
-                    .accepts_subject(&node, self.plan, self.plan.top[0], false);
-            let matched = eligible && {
+            let matched = fast.kinds & kind_bit != 0 && {
                 let candidate = Candidate {
                     node: &node,
                     kind,
@@ -1086,9 +1068,7 @@ where
             {
                 continue;
             }
-            if !self.nav.accepts_subject(node, plan, chain_id, false)
-                || !self.shortcut_matches(chain, chain_id, &candidate, &mut probe, 0)?
-            {
+            if !self.shortcut_matches(chain, chain_id, &candidate, &mut probe, 0)? {
                 continue;
             }
             match chain.position {
@@ -1605,7 +1585,6 @@ where
             for &chain in chains {
                 let plan_chain = plan.chains[chain as usize];
                 if plan_chain.kinds & bit(kind) != 0
-                    && self.nav.accepts_subject(&node, plan, chain, true)
                     && self.shortcut_matches(
                         plan_chain,
                         chain,

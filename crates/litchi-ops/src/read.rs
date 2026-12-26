@@ -488,9 +488,9 @@ impl File {
                 .query(selector?)
                 .map(Matches::docx),
             #[cfg(feature = "doc")]
-            Self::Doc(handle) => crate::format::doc::Nav::new(handle)
-                .query(selector?)
-                .map(Matches::doc),
+            Self::Doc(handle) => {
+                crate::query::run(crate::format::doc::Nav::new(handle), selector?).map(Matches::doc)
+            },
             #[cfg(feature = "xlsx")]
             Self::Xlsx(handle) => {
                 crate::query::run(crate::format::xlsx::Nav::new(handle), selector?)
