@@ -45,7 +45,7 @@ pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 /// `advanceTime` (int): slide in odp, ppt, pptx.
 pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
-/// `aggregate` (string): pivottable in xlsx.
+/// `aggregate` (string): pivottable in xlsb, xlsx.
 pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
 
 /// `alias` (string): sdt in docx.
@@ -120,7 +120,7 @@ pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 /// `axis` (string): series in odc, odp.
 pub const AXIS: PropKey<Text> = PropKey::new("axis");
 
-/// `axisAsDataField` (bool, read only): pivottable in xlsx.
+/// `axisAsDataField` (bool, read only): pivottable in xls, xlsb, xlsx.
 pub const AXIS_AS_DATA_FIELD: PropKey<bool> = PropKey::new("axisAsDataField");
 
 /// `axisColor` (color): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -198,7 +198,7 @@ pub const BIN_COUNT: PropKey<i64> = PropKey::new("binCount");
 /// `binSize` (number): chart in docx, pptx, xlsb, xlsx.
 pub const BIN_SIZE: PropKey<f64> = PropKey::new("binSize");
 
-/// `blankRows` (bool): pivottable in xlsx.
+/// `blankRows` (bool): pivottable in xls, xlsb, xlsx.
 pub const BLANK_ROWS: PropKey<bool> = PropKey::new("blankRows");
 
 /// `bodyFill` (color): table in pptx.
@@ -309,7 +309,7 @@ pub const CACHE: PropKey<Text> = PropKey::new("cache");
 /// `cacheFields` (list, read only): pivottable in xls.
 pub const CACHE_FIELDS: PropKey<List> = PropKey::new("cacheFields");
 
-/// `cacheId` (int, read only): pivottable in xlsb, xlsx.
+/// `cacheId` (int, read only): pivottable in xls, xlsb, xlsx.
 pub const CACHE_ID: PropKey<i64> = PropKey::new("cacheId");
 
 /// `cacheIndex` (int, read only): pivottable in xls.
@@ -405,7 +405,7 @@ pub const COL_BREAKS: PropKey<Text> = PropKey::new("colBreaks");
 /// `colFirst` (int): permStart in docx.
 pub const COL_FIRST: PropKey<i64> = PropKey::new("colFirst");
 
-/// `colGrandTotals` (bool): pivottable in xlsx.
+/// `colGrandTotals` (bool): pivottable in xls, xlsb, xlsx.
 pub const COL_GRAND_TOTALS: PropKey<bool> = PropKey::new("colGrandTotals");
 
 /// `colGroups` (string): sheet in ods.
@@ -426,7 +426,7 @@ pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 /// `collapsed` (bool): column, row in ods, xls, xlsb, xlsx.
 pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
-/// `collapsedFields` (string, read only): pivottable in xlsx.
+/// `collapsedFields` (string, read only): pivottable in xls, xlsb, xlsx.
 pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 
 /// `color` (color | string): cell, conditionalFormatting, connector, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, series, shape, sparkline, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -435,7 +435,7 @@ pub const COLOR: PropKey<Color> = PropKey::new("color");
 /// `colors` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
-/// `cols` (int | string): pivottable, row, table, tr in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+/// `cols` (int | string): pivottable, row, table, tr in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLS: PropKey<i64> = PropKey::new("cols");
 
 /// `colspan` (int): cell, tc in docx, odm, odt, oth, ppt, pptx.
@@ -465,7 +465,7 @@ pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 /// `compatMode` (bool): presentation in pptx.
 pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 
-/// `contentType` (string, read only): picture in ods, xls, xlsb, xlsx.
+/// `contentType` (string): ole, picture in docx, ods, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
 /// `contextualSpacing` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -525,19 +525,19 @@ pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 /// `data` (string): chart, table in docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
-/// `dataCaption` (string, read only): pivottable in xlsx.
+/// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
 pub const DATA_CAPTION: PropKey<Text> = PropKey::new("dataCaption");
 
-/// `dataFieldCount` (int, read only): pivottable in xlsx.
+/// `dataFieldCount` (int, read only): pivottable in xls, xlsb, xlsx.
 pub const DATA_FIELD_COUNT: PropKey<i64> = PropKey::new("dataFieldCount");
 
-/// `dataFieldNumberFormats` (string, read only): pivottable in xlsx.
+/// `dataFieldNumberFormats` (string, read only): pivottable in xls, xlsb, xlsx.
 pub const DATA_FIELD_NUMBER_FORMATS: PropKey<Text> = PropKey::new("dataFieldNumberFormats");
 
 /// `dataLabels` (string): chart in docx, pptx, xlsb, xlsx.
 pub const DATA_LABELS: PropKey<Text> = PropKey::new("dataLabels");
 
-/// `dataOnRows` (bool, read only): pivottable in xlsx.
+/// `dataOnRows` (bool, read only): pivottable in xls, xlsb, xlsx.
 pub const DATA_ON_ROWS: PropKey<bool> = PropKey::new("dataOnRows");
 
 /// `dataRange` (string): chart, detectedtable, sparkline in odc, ods, xls, xlsb, xlsx.
@@ -564,7 +564,7 @@ pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 /// `defaultFont` (string, read only): presentation in pptx.
 pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 
-/// `defaultSubtotal` (bool): pivottable in xlsx.
+/// `defaultSubtotal` (bool): pivottable in xlsb, xlsx.
 pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
 /// `defaultTabStop` (string): document in doc, docx.
@@ -657,6 +657,9 @@ pub const ELEMENT: PropKey<Text> = PropKey::new("element");
 /// `elementCount` (int, read only): math in odf.
 pub const ELEMENT_COUNT: PropKey<i64> = PropKey::new("elementCount");
 
+/// `embedExt` (string): ole in docx.
+pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
+
 /// `embedFonts` (bool): document in doc, docx.
 pub const EMBED_FONTS: PropKey<bool> = PropKey::new("embedFonts");
 
@@ -720,13 +723,13 @@ pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
 /// `family` (string, read only): style in odm, odt, oth.
 pub const FAMILY: PropKey<Text> = PropKey::new("family");
 
-/// `fieldCount` (int, read only): pivottable in xls, xlsx.
+/// `fieldCount` (int, read only): pivottable in xls, xlsb, xlsx.
 pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 
 /// `fieldType` (string): field in doc, docx, odm, odt, oth, rtf.
 pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-/// `fileSize` (int, read only): picture in ods, xls, xlsb, xlsx.
+/// `fileSize` (int, read only): ole, picture in docx, ods, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
 /// `fill` (color | string): cell, conditionalFormatting, heading, paragraph, placeholder, range, run, shape, tc, textbox in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -738,7 +741,7 @@ pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
 /// `fillRect` (string): placeholder, shape in pptx.
 pub const FILL_RECT: PropKey<Text> = PropKey::new("fillRect");
 
-/// `filters` (string): pivottable in xlsx.
+/// `filters` (string): pivottable in xls, xlsb, xlsx.
 pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
@@ -813,7 +816,7 @@ pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 /// `format` (string): abstractNum, axis, field, level, num, picture, sdt in doc, docx, odm, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
-/// `formula` (string): cell, conditionalFormatting, range, tc in keynote, numbers, ods, pages, xls, xlsb, xlsx.
+/// `formula` (string): cell, conditionalFormatting, equation, range, tc in docx, keynote, numbers, ods, pages, xls, xlsb, xlsx.
 pub const FORMULA: PropKey<Text> = PropKey::new("formula");
 
 /// `formula1` (string): dataValidation in ods, xls, xlsb, xlsx.
@@ -858,7 +861,7 @@ pub const GRADIENT_FILL: PropKey<Text> = PropKey::new("gradientFill");
 /// `gradients` (string): chart in docx, pptx, xlsb, xlsx.
 pub const GRADIENTS: PropKey<Text> = PropKey::new("gradients");
 
-/// `grandTotalCaption` (string): pivottable in xlsx.
+/// `grandTotalCaption` (string): pivottable in xls, xlsb, xlsx.
 pub const GRAND_TOTAL_CAPTION: PropKey<Text> = PropKey::new("grandTotalCaption");
 
 /// `gridAfter` (string): row in docx.
@@ -1326,7 +1329,7 @@ pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 /// `numCount` (int, read only): numbering in doc, docx, odm, odt, oth.
 pub const NUM_COUNT: PropKey<i64> = PropKey::new("numCount");
 
-/// `numId` (int | string): paragraph, style in doc, docx, rtf.
+/// `numId` (int | string): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const NUM_ID: PropKey<i64> = PropKey::new("numId");
 
 /// `numLevel` (int | string): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -1485,7 +1488,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsx.
+/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsb, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -1499,6 +1502,9 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
 /// `presetId` (int): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
+
+/// `preview` (string): ole in docx.
+pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
 /// `printArea` (string): sheet in ods, xls, xlsb, xlsx.
 pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
@@ -1572,7 +1578,7 @@ pub const REF: PropKey<Text> = PropKey::new("ref");
 /// `reflection` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
-/// `refreshOnLoad` (bool, read only): pivottable in xlsx.
+/// `refreshOnLoad` (bool, read only): pivottable in xls, xlsb, xlsx.
 pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 
 /// `relId` (string, read only): ole, picture in docx.
@@ -1593,7 +1599,7 @@ pub const REMOVE_PERSONAL_INFORMATION: PropKey<bool> = PropKey::new("removePerso
 /// `repeat` (string): animation in pptx.
 pub const REPEAT: PropKey<Text> = PropKey::new("repeat");
 
-/// `repeatLabels` (bool): pivottable in xlsx.
+/// `repeatLabels` (bool): pivottable in xls, xlsb, xlsx.
 pub const REPEAT_LABELS: PropKey<bool> = PropKey::new("repeatLabels");
 
 /// `resolved` (bool): modernComment in pptx.
@@ -1647,7 +1653,7 @@ pub const ROW_BREAKS: PropKey<Text> = PropKey::new("rowBreaks");
 /// `rowCount` (int): detectedtable, table in numbers, xls, xlsb, xlsx.
 pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
 
-/// `rowGrandTotals` (bool): pivottable in xlsx.
+/// `rowGrandTotals` (bool): pivottable in xls, xlsb, xlsx.
 pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
 
 /// `rowGroups` (string): sheet in ods.
@@ -1659,7 +1665,7 @@ pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 /// `rowSpan` (int, read only): tc in odp.
 pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
 
-/// `rows` (int | string): drawing, pivottable, table in doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf, xlsx.
+/// `rows` (int | string): drawing, pivottable, table in doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ROWS: PropKey<i64> = PropKey::new("rows");
 
 /// `rowspan` (int): cell, tc in odm, odt, oth, ppt, pptx.
@@ -1797,16 +1803,16 @@ pub const SHD: PropKey<Text> = PropKey::new("shd");
 /// `sheetCount` (int, read only): workbook in numbers.
 pub const SHEET_COUNT: PropKey<i64> = PropKey::new("sheetCount");
 
-/// `showColHeaders` (bool): pivottable in xlsx.
+/// `showColHeaders` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_COL_HEADERS: PropKey<bool> = PropKey::new("showColHeaders");
 
-/// `showColStripes` (bool): pivottable in xlsx.
+/// `showColStripes` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
-/// `showDrill` (bool): pivottable in xlsx.
+/// `showDrill` (bool): pivottable in xlsb, xlsx.
 pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
 /// `showDropDown` (bool): dataValidation in xlsb, xlsx.
@@ -1824,7 +1830,7 @@ pub const SHOW_HEADER: PropKey<bool> = PropKey::new("showHeader");
 /// `showInput` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const SHOW_INPUT: PropKey<bool> = PropKey::new("showInput");
 
-/// `showLastColumn` (bool): pivottable in xlsx.
+/// `showLastColumn` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_LAST_COLUMN: PropKey<bool> = PropKey::new("showLastColumn");
 
 /// `showMarker` (bool): chart in docx, pptx, xls, xlsb, xlsx.
@@ -1833,10 +1839,10 @@ pub const SHOW_MARKER: PropKey<bool> = PropKey::new("showMarker");
 /// `showMarkers` (bool): chart in docx, pptx, xlsb, xlsx.
 pub const SHOW_MARKERS: PropKey<bool> = PropKey::new("showMarkers");
 
-/// `showRowHeaders` (bool): pivottable in xlsx.
+/// `showRowHeaders` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_ROW_HEADERS: PropKey<bool> = PropKey::new("showRowHeaders");
 
-/// `showRowStripes` (bool): pivottable in xlsx.
+/// `showRowStripes` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_ROW_STRIPES: PropKey<bool> = PropKey::new("showRowStripes");
 
 /// `showSlideNumber` (bool, read only): slideLayout, slideMaster in pptx.
@@ -1887,7 +1893,7 @@ pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 /// `sort` (string): range, sheet in xlsx.
 pub const SORT: PropKey<Text> = PropKey::new("sort");
 
-/// `sortByField` (string, read only): pivottable in xlsx.
+/// `sortByField` (string, read only): pivottable in xls, xlsb, xlsx.
 pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
 
 /// `sortHeader` (bool): range, sheet in xlsx.
@@ -1929,7 +1935,7 @@ pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 /// `specVanish` (bool): run in docx.
 pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
-/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `src` (string): audio, media, ole, picture, video in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
 
 /// `srcRect` (string): placeholder, shape in pptx.
@@ -2204,11 +2210,11 @@ pub mod abstract_num {
     use super::*;
 
     /// `format` (string), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
     /// `indent` (int), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("indent");
 
     /// `levels` (int, read only), scoped to the `abstractNum` element.
@@ -2224,7 +2230,7 @@ pub mod abstract_num {
     pub const NUM_STYLE_LINK: PropKey<Text> = PropKey::new("numStyleLink");
 
     /// `start` (int), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `styleLink` (string), scoped to the `abstractNum` element.
@@ -2236,7 +2242,7 @@ pub mod abstract_num {
     pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 
     /// `text` (string), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `type` (enum), scoped to the `abstractNum` element.
@@ -2244,35 +2250,35 @@ pub mod abstract_num {
     pub const TYPE: PropKey<tokens::abstract_num::Type> = PropKey::new("type");
 
     /// `level0.bold` (bool), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level0.bold");
 
     /// `level0.color` (color), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level0.color");
 
     /// `level0.font` (string), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level0.font");
 
     /// `level0.hanging` (int), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level0.hanging");
 
     /// `level0.italic` (bool), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level0.italic");
 
     /// `level0.justification` (enum), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const JUSTIFICATION: PropKey<tokens::abstract_num::Justification> = PropKey::new("level0.justification");
 
     /// `level0.size` (font-size), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level0.size");
 
     /// `level0.suff` (enum), scoped to the `abstractNum` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SUFF: PropKey<tokens::abstract_num::Suff> = PropKey::new("level0.suff");
 }
 
@@ -5290,6 +5296,10 @@ pub mod equation {
     /// Declared by docx, ppt, pptx, xlsx.
     pub const ERROR: PropKey<Text> = PropKey::new("error");
 
+    /// `formula` (string), scoped to the `equation` element.
+    /// Declared by docx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
+
     /// `height` (length), scoped to the `equation` element.
     /// Declared by odm, odp, odt, oth, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
@@ -6035,6 +6045,10 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
 
+    /// `numId` (string), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
+
     /// `numLevel` (string), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -6438,34 +6452,34 @@ pub mod level {
 pub mod level0 {
     use super::*;
 
-    /// `level0.bold` (bool): abstractNum, num in doc, docx.
+    /// `level0.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level0.bold");
 
-    /// `level0.color` (color): abstractNum, num in doc, docx.
+    /// `level0.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level0.color");
 
-    /// `level0.font` (string): abstractNum, num in doc, docx.
+    /// `level0.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level0.font");
 
-    /// `level0.format` (string): abstractNum, num in doc, docx.
+    /// `level0.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level0.format");
 
-    /// `level0.hanging` (int): abstractNum, num in doc, docx.
+    /// `level0.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level0.hanging");
 
-    /// `level0.indent` (int): abstractNum, num in doc, docx.
+    /// `level0.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level0.indent");
 
-    /// `level0.italic` (bool): abstractNum, num in doc, docx.
+    /// `level0.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level0.italic");
 
-    /// `level0.size` (font-size): abstractNum, num in doc, docx.
+    /// `level0.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level0.size");
 
-    /// `level0.start` (int): abstractNum, num in doc, docx.
+    /// `level0.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level0.start");
 
-    /// `level0.text` (string): abstractNum, num in doc, docx.
+    /// `level0.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level0.text");
 }
 
@@ -6473,34 +6487,34 @@ pub mod level0 {
 pub mod level1 {
     use super::*;
 
-    /// `level1.bold` (bool): abstractNum, num in doc, docx.
+    /// `level1.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level1.bold");
 
-    /// `level1.color` (color): abstractNum, num in doc, docx.
+    /// `level1.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level1.color");
 
-    /// `level1.font` (string): abstractNum, num in doc, docx.
+    /// `level1.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level1.font");
 
-    /// `level1.format` (string): abstractNum, num in doc, docx.
+    /// `level1.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level1.format");
 
-    /// `level1.hanging` (int): abstractNum, num in doc, docx.
+    /// `level1.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level1.hanging");
 
-    /// `level1.indent` (int): abstractNum, num in doc, docx.
+    /// `level1.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level1.indent");
 
-    /// `level1.italic` (bool): abstractNum, num in doc, docx.
+    /// `level1.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level1.italic");
 
-    /// `level1.size` (font-size): abstractNum, num in doc, docx.
+    /// `level1.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level1.size");
 
-    /// `level1.start` (int): abstractNum, num in doc, docx.
+    /// `level1.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level1.start");
 
-    /// `level1.text` (string): abstractNum, num in doc, docx.
+    /// `level1.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level1.text");
 }
 
@@ -6508,34 +6522,34 @@ pub mod level1 {
 pub mod level2 {
     use super::*;
 
-    /// `level2.bold` (bool): abstractNum, num in doc, docx.
+    /// `level2.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level2.bold");
 
-    /// `level2.color` (color): abstractNum, num in doc, docx.
+    /// `level2.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level2.color");
 
-    /// `level2.font` (string): abstractNum, num in doc, docx.
+    /// `level2.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level2.font");
 
-    /// `level2.format` (string): abstractNum, num in doc, docx.
+    /// `level2.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level2.format");
 
-    /// `level2.hanging` (int): abstractNum, num in doc, docx.
+    /// `level2.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level2.hanging");
 
-    /// `level2.indent` (int): abstractNum, num in doc, docx.
+    /// `level2.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level2.indent");
 
-    /// `level2.italic` (bool): abstractNum, num in doc, docx.
+    /// `level2.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level2.italic");
 
-    /// `level2.size` (font-size): abstractNum, num in doc, docx.
+    /// `level2.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level2.size");
 
-    /// `level2.start` (int): abstractNum, num in doc, docx.
+    /// `level2.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level2.start");
 
-    /// `level2.text` (string): abstractNum, num in doc, docx.
+    /// `level2.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level2.text");
 }
 
@@ -6543,34 +6557,34 @@ pub mod level2 {
 pub mod level3 {
     use super::*;
 
-    /// `level3.bold` (bool): abstractNum, num in doc, docx.
+    /// `level3.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level3.bold");
 
-    /// `level3.color` (color): abstractNum, num in doc, docx.
+    /// `level3.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level3.color");
 
-    /// `level3.font` (string): abstractNum, num in doc, docx.
+    /// `level3.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level3.font");
 
-    /// `level3.format` (string): abstractNum, num in doc, docx.
+    /// `level3.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level3.format");
 
-    /// `level3.hanging` (int): abstractNum, num in doc, docx.
+    /// `level3.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level3.hanging");
 
-    /// `level3.indent` (int): abstractNum, num in doc, docx.
+    /// `level3.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level3.indent");
 
-    /// `level3.italic` (bool): abstractNum, num in doc, docx.
+    /// `level3.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level3.italic");
 
-    /// `level3.size` (font-size): abstractNum, num in doc, docx.
+    /// `level3.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level3.size");
 
-    /// `level3.start` (int): abstractNum, num in doc, docx.
+    /// `level3.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level3.start");
 
-    /// `level3.text` (string): abstractNum, num in doc, docx.
+    /// `level3.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level3.text");
 }
 
@@ -6578,34 +6592,34 @@ pub mod level3 {
 pub mod level4 {
     use super::*;
 
-    /// `level4.bold` (bool): abstractNum, num in doc, docx.
+    /// `level4.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level4.bold");
 
-    /// `level4.color` (color): abstractNum, num in doc, docx.
+    /// `level4.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level4.color");
 
-    /// `level4.font` (string): abstractNum, num in doc, docx.
+    /// `level4.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level4.font");
 
-    /// `level4.format` (string): abstractNum, num in doc, docx.
+    /// `level4.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level4.format");
 
-    /// `level4.hanging` (int): abstractNum, num in doc, docx.
+    /// `level4.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level4.hanging");
 
-    /// `level4.indent` (int): abstractNum, num in doc, docx.
+    /// `level4.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level4.indent");
 
-    /// `level4.italic` (bool): abstractNum, num in doc, docx.
+    /// `level4.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level4.italic");
 
-    /// `level4.size` (font-size): abstractNum, num in doc, docx.
+    /// `level4.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level4.size");
 
-    /// `level4.start` (int): abstractNum, num in doc, docx.
+    /// `level4.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level4.start");
 
-    /// `level4.text` (string): abstractNum, num in doc, docx.
+    /// `level4.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level4.text");
 }
 
@@ -6613,34 +6627,34 @@ pub mod level4 {
 pub mod level5 {
     use super::*;
 
-    /// `level5.bold` (bool): abstractNum, num in doc, docx.
+    /// `level5.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level5.bold");
 
-    /// `level5.color` (color): abstractNum, num in doc, docx.
+    /// `level5.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level5.color");
 
-    /// `level5.font` (string): abstractNum, num in doc, docx.
+    /// `level5.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level5.font");
 
-    /// `level5.format` (string): abstractNum, num in doc, docx.
+    /// `level5.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level5.format");
 
-    /// `level5.hanging` (int): abstractNum, num in doc, docx.
+    /// `level5.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level5.hanging");
 
-    /// `level5.indent` (int): abstractNum, num in doc, docx.
+    /// `level5.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level5.indent");
 
-    /// `level5.italic` (bool): abstractNum, num in doc, docx.
+    /// `level5.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level5.italic");
 
-    /// `level5.size` (font-size): abstractNum, num in doc, docx.
+    /// `level5.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level5.size");
 
-    /// `level5.start` (int): abstractNum, num in doc, docx.
+    /// `level5.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level5.start");
 
-    /// `level5.text` (string): abstractNum, num in doc, docx.
+    /// `level5.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level5.text");
 }
 
@@ -6648,34 +6662,34 @@ pub mod level5 {
 pub mod level6 {
     use super::*;
 
-    /// `level6.bold` (bool): abstractNum, num in doc, docx.
+    /// `level6.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level6.bold");
 
-    /// `level6.color` (color): abstractNum, num in doc, docx.
+    /// `level6.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level6.color");
 
-    /// `level6.font` (string): abstractNum, num in doc, docx.
+    /// `level6.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level6.font");
 
-    /// `level6.format` (string): abstractNum, num in doc, docx.
+    /// `level6.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level6.format");
 
-    /// `level6.hanging` (int): abstractNum, num in doc, docx.
+    /// `level6.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level6.hanging");
 
-    /// `level6.indent` (int): abstractNum, num in doc, docx.
+    /// `level6.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level6.indent");
 
-    /// `level6.italic` (bool): abstractNum, num in doc, docx.
+    /// `level6.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level6.italic");
 
-    /// `level6.size` (font-size): abstractNum, num in doc, docx.
+    /// `level6.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level6.size");
 
-    /// `level6.start` (int): abstractNum, num in doc, docx.
+    /// `level6.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level6.start");
 
-    /// `level6.text` (string): abstractNum, num in doc, docx.
+    /// `level6.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level6.text");
 }
 
@@ -6683,34 +6697,34 @@ pub mod level6 {
 pub mod level7 {
     use super::*;
 
-    /// `level7.bold` (bool): abstractNum, num in doc, docx.
+    /// `level7.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level7.bold");
 
-    /// `level7.color` (color): abstractNum, num in doc, docx.
+    /// `level7.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level7.color");
 
-    /// `level7.font` (string): abstractNum, num in doc, docx.
+    /// `level7.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level7.font");
 
-    /// `level7.format` (string): abstractNum, num in doc, docx.
+    /// `level7.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level7.format");
 
-    /// `level7.hanging` (int): abstractNum, num in doc, docx.
+    /// `level7.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level7.hanging");
 
-    /// `level7.indent` (int): abstractNum, num in doc, docx.
+    /// `level7.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level7.indent");
 
-    /// `level7.italic` (bool): abstractNum, num in doc, docx.
+    /// `level7.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level7.italic");
 
-    /// `level7.size` (font-size): abstractNum, num in doc, docx.
+    /// `level7.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level7.size");
 
-    /// `level7.start` (int): abstractNum, num in doc, docx.
+    /// `level7.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level7.start");
 
-    /// `level7.text` (string): abstractNum, num in doc, docx.
+    /// `level7.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level7.text");
 }
 
@@ -6718,34 +6732,34 @@ pub mod level7 {
 pub mod level8 {
     use super::*;
 
-    /// `level8.bold` (bool): abstractNum, num in doc, docx.
+    /// `level8.bold` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("level8.bold");
 
-    /// `level8.color` (color): abstractNum, num in doc, docx.
+    /// `level8.color` (color): abstractNum, num in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("level8.color");
 
-    /// `level8.font` (string): abstractNum, num in doc, docx.
+    /// `level8.font` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("level8.font");
 
-    /// `level8.format` (string): abstractNum, num in doc, docx.
+    /// `level8.format` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const FORMAT: PropKey<Text> = PropKey::new("level8.format");
 
-    /// `level8.hanging` (int): abstractNum, num in doc, docx.
+    /// `level8.hanging` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const HANGING: PropKey<i64> = PropKey::new("level8.hanging");
 
-    /// `level8.indent` (int): abstractNum, num in doc, docx.
+    /// `level8.indent` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const INDENT: PropKey<i64> = PropKey::new("level8.indent");
 
-    /// `level8.italic` (bool): abstractNum, num in doc, docx.
+    /// `level8.italic` (bool): abstractNum, num in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("level8.italic");
 
-    /// `level8.size` (font-size): abstractNum, num in doc, docx.
+    /// `level8.size` (font-size): abstractNum, num in doc, docx, odm, odt, oth.
     pub const SIZE: PropKey<Length> = PropKey::new("level8.size");
 
-    /// `level8.start` (int): abstractNum, num in doc, docx.
+    /// `level8.start` (int): abstractNum, num in doc, docx, odm, odt, oth.
     pub const START: PropKey<i64> = PropKey::new("level8.start");
 
-    /// `level8.text` (string): abstractNum, num in doc, docx.
+    /// `level8.text` (string): abstractNum, num in doc, docx, odm, odt, oth.
     pub const TEXT: PropKey<Text> = PropKey::new("level8.text");
 }
 
@@ -7354,9 +7368,21 @@ pub mod ole {
     /// Declared by odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
+    /// `contentType` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
     /// `display` (string, read only), scoped to the `ole` element.
     /// Declared by docx.
     pub const DISPLAY: PropKey<Text> = PropKey::new("display");
+
+    /// `embedExt` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
+
+    /// `fileSize` (int, read only), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
     /// `flipH` (bool, read only), scoped to the `ole` element.
     /// Declared by pptx.
@@ -7367,7 +7393,7 @@ pub mod ole {
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `height` (length), scoped to the `ole` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by docx, odp, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `linked` (bool, read only), scoped to the `ole` element.
@@ -7382,7 +7408,15 @@ pub mod ole {
     /// Declared by docx.
     pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
-    /// `progId` (string, read only), scoped to the `ole` element.
+    /// `oleKind` (enum), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const OLE_KIND: PropKey<tokens::ole::OleKind> = PropKey::new("oleKind");
+
+    /// `preview` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
+
+    /// `progId` (string), scoped to the `ole` element.
     /// Declared by docx, ppt.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
 
@@ -7398,8 +7432,12 @@ pub mod ole {
     /// Declared by odp.
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
+    /// `src` (string), scoped to the `ole` element.
+    /// Declared by docx.
+    pub const SRC: PropKey<Text> = PropKey::new("src");
+
     /// `width` (length), scoped to the `ole` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by docx, odp, ppt, pptx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `x` (length), scoped to the `ole` element.
@@ -7612,7 +7650,7 @@ pub mod paragraph {
     pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
 
     /// `numId` (int | string), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const NUM_ID: PropKey<i64> = PropKey::new("numId");
 
     /// `numLevel` (int | string), scoped to the `paragraph` element.
@@ -8337,15 +8375,15 @@ pub mod pivottable {
     use super::*;
 
     /// `aggregate` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
 
     /// `axisAsDataField` (bool, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const AXIS_AS_DATA_FIELD: PropKey<bool> = PropKey::new("axisAsDataField");
 
     /// `blankRows` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const BLANK_ROWS: PropKey<bool> = PropKey::new("blankRows");
 
     /// `cacheFields` (list, read only), scoped to the `pivottable` element.
@@ -8353,7 +8391,7 @@ pub mod pivottable {
     pub const CACHE_FIELDS: PropKey<List> = PropKey::new("cacheFields");
 
     /// `cacheId` (int, read only), scoped to the `pivottable` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const CACHE_ID: PropKey<i64> = PropKey::new("cacheId");
 
     /// `cacheIndex` (int, read only), scoped to the `pivottable` element.
@@ -8369,59 +8407,59 @@ pub mod pivottable {
     pub const CACHE_SAVED: PropKey<bool> = PropKey::new("cacheSaved");
 
     /// `colGrandTotals` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const COL_GRAND_TOTALS: PropKey<bool> = PropKey::new("colGrandTotals");
 
     /// `collapsedFields` (string, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 
     /// `cols` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const COLS: PropKey<Text> = PropKey::new("cols");
 
     /// `dataCaption` (string, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DATA_CAPTION: PropKey<Text> = PropKey::new("dataCaption");
 
     /// `dataFieldCount` (int, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DATA_FIELD_COUNT: PropKey<i64> = PropKey::new("dataFieldCount");
 
     /// `dataFieldNumberFormats` (string, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DATA_FIELD_NUMBER_FORMATS: PropKey<Text> = PropKey::new("dataFieldNumberFormats");
 
     /// `dataOnRows` (bool, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const DATA_ON_ROWS: PropKey<bool> = PropKey::new("dataOnRows");
 
     /// `defaultSubtotal` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
     /// `fieldCount` (int, read only), scoped to the `pivottable` element.
-    /// Declared by xls, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 
     /// `filters` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
     /// `grandTotalCaption` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const GRAND_TOTAL_CAPTION: PropKey<Text> = PropKey::new("grandTotalCaption");
 
     /// `grandTotals` (enum), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const GRAND_TOTALS: PropKey<tokens::pivottable::GrandTotals> = PropKey::new("grandTotals");
 
     /// `layout` (enum), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const LAYOUT: PropKey<tokens::pivottable::Layout> = PropKey::new("layout");
 
     /// `location` (string, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const LOCATION: PropKey<Text> = PropKey::new("location");
 
     /// `name` (string), scoped to the `pivottable` element.
@@ -8429,7 +8467,7 @@ pub mod pivottable {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `position` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const POSITION: PropKey<Text> = PropKey::new("position");
 
     /// `ref` (string, read only), scoped to the `pivottable` element.
@@ -8437,51 +8475,51 @@ pub mod pivottable {
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `refreshOnLoad` (bool, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 
     /// `repeatLabels` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const REPEAT_LABELS: PropKey<bool> = PropKey::new("repeatLabels");
 
     /// `rowGrandTotals` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
 
     /// `rows` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const ROWS: PropKey<Text> = PropKey::new("rows");
 
     /// `showColHeaders` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SHOW_COL_HEADERS: PropKey<bool> = PropKey::new("showColHeaders");
 
     /// `showColStripes` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
     /// `showDrill` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
     /// `showLastColumn` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SHOW_LAST_COLUMN: PropKey<bool> = PropKey::new("showLastColumn");
 
     /// `showRowHeaders` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SHOW_ROW_HEADERS: PropKey<bool> = PropKey::new("showRowHeaders");
 
     /// `showRowStripes` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SHOW_ROW_STRIPES: PropKey<bool> = PropKey::new("showRowStripes");
 
     /// `sortByField` (string, read only), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
 
     /// `source` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `sourceName` (string, read only), scoped to the `pivottable` element.
@@ -8497,15 +8535,15 @@ pub mod pivottable {
     pub const SOURCE_SHEET: PropKey<Text> = PropKey::new("sourceSheet");
 
     /// `style` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `subtotals` (enum), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SUBTOTALS: PropKey<tokens::pivottable::Subtotals> = PropKey::new("subtotals");
 
     /// `values` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("values");
 }
 
@@ -13904,6 +13942,12 @@ pub mod doc {
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
     }
+    pub mod section {
+        use super::super::*;
+        /// `pageNumFmt` in `doc`'s `section` element.
+        /// Declared by the format-qualified schema domain.
+        pub const PAGE_NUM_FMT: PropKey<tokens::section::PageNumFmt> = PropKey::new("pageNumFmt");
+    }
     pub mod style {
         use super::super::*;
         /// `id` in `doc`'s `style` element.
@@ -14173,6 +14217,9 @@ pub mod odm {
         /// `listStyle` in `odm`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `odm`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `odm`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -14449,6 +14496,9 @@ pub mod odt {
         /// `listStyle` in `odt`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `odt`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `odt`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -14560,6 +14610,9 @@ pub mod oth {
         /// `listStyle` in `oth`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `oth`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `oth`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");

@@ -2834,7 +2834,7 @@ fn reference_formula_shifts_are_durable_mergeable_and_history_safe() {
             .get_cell(6, 4)
             .unwrap()
             .formula(),
-        Some("=((A1+$B$4)+(C1:C5))")
+        Some("=((A1+$B$4)+C1:C5)")
     );
 
     let wire = commit.patch().semantic().to_deterministic_json().unwrap();
@@ -2868,7 +2868,7 @@ fn reference_formula_shifts_are_durable_mergeable_and_history_safe() {
             .get_cell(6, 4)
             .unwrap()
             .formula(),
-        Some("=((A1+$B$4)+(C1:C5))")
+        Some("=((A1+$B$4)+C1:C5)")
     );
 
     let column_source = Snapshot::from_bytes(
@@ -2887,7 +2887,7 @@ fn reference_formula_shifts_are_durable_mergeable_and_history_safe() {
             .get_cell(4, 6)
             .unwrap()
             .formula(),
-        Some("=((A1+$D$2)+(E1:E3))")
+        Some("=((A1+$D$2)+E1:E3)")
     );
     assert_eq!(
         column_commit

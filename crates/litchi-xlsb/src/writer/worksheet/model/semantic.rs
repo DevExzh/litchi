@@ -16,6 +16,7 @@ use crate::package::web_extension_bindings::Binding;
 use litchi_core::sheet::CellValue;
 use litchi_sheet::view::{Pane, Position, Selection, Split, State, View};
 use litchi_sheet::{Cell, Rect};
+use litchi_spreadsheet_drawing::vml::NoteBoxes;
 use std::collections::{BTreeMap, HashSet};
 
 use super::wire::{CellData, ColumnInfo, RowInfo, formula_requires_context_free_authoring};
@@ -87,6 +88,8 @@ pub struct Worksheet {
     pub(crate) sheet_protection: Option<SheetProtection>,
     /// Optional worksheet view configuration (zoom, pane, selections).
     pub(crate) view: Option<View>,
+    /// Whether this is the active tab of the workbook that is being written.
+    pub(crate) active: Option<bool>,
     /// Optional worksheet page and print settings.
     pub(crate) page_setup: Option<PageSetup>,
     pub(crate) first_page: Option<litchi_sheet::print::PageNumber>,
@@ -132,6 +135,10 @@ pub struct Worksheet {
     pub(crate) connections: Vec<crate::writer::ConnectionShapeSpec>,
     /// Relationship ID allocated for the sheet's Drawings part.
     pub(crate) drawing_rel_id: Option<String>,
+    /// Boxes of notes that do not take the default place beside their cell.
+    pub(crate) note_boxes: Option<std::sync::Arc<NoteBoxes>>,
+    /// Relationship ID allocated for the VML drawing of the notes.
+    pub(crate) legacy_drawing_rel_id: Option<String>,
     /// Relationship IDs allocated for `tables` by the workbook writer, in
     /// table order. Populated during `Builder::build`.
     pub(crate) table_rel_ids: Vec<String>,
@@ -179,6 +186,7 @@ impl Worksheet {
             auto_filter: None,
             sheet_protection: None,
             view: None,
+            active: None,
             page_setup: None,
             first_page: None,
             header_footer: None,
@@ -203,6 +211,8 @@ impl Worksheet {
             groups: Vec::new(),
             connections: Vec::new(),
             drawing_rel_id: None,
+            note_boxes: None,
+            legacy_drawing_rel_id: None,
             table_rel_ids: Vec::new(),
         }
     }
@@ -610,6 +620,8 @@ impl Worksheet {
         self.groups.clear();
         self.connections.clear();
         self.drawing_rel_id = None;
+        self.note_boxes = None;
+        self.legacy_drawing_rel_id = None;
         self.formula_groups.clear();
         self.formula_group_sources.clear();
     }
@@ -1013,6 +1025,12 @@ impl Worksheet {
     /// ```
     pub fn add_comment(&mut self, comment: Record) {
         self.comments.push(comment);
+    }
+
+    /// Place the boxes of the sheet's notes. A note without a place gets
+    /// Excel's default box.
+    pub fn set_note_boxes(&mut self, boxes: std::sync::Arc<NoteBoxes>) {
+        self.note_boxes = Some(boxes);
     }
 
     /// Get all merged cells

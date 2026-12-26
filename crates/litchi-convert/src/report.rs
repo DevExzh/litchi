@@ -683,6 +683,14 @@ pub enum Reason {
         /// Source field, element, attribute or RTF control with its context.
         name: String,
     },
+    /// The target file lacks a formatting property, or holds only the nearest
+    /// value it offers. The finding stands for the whole document.
+    FormattingProperty {
+        /// The property, in words.
+        name: &'static str,
+        /// The number of places that lost it.
+        count: u32,
+    },
     /// A top-level compound-file stream or storage was left out of the output.
     OmittedCompoundEntry {
         /// Entry name in the source root storage.

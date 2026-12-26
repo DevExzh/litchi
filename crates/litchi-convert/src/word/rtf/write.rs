@@ -1,17 +1,25 @@
 //! Emit the RTF resource tables before the stories that reference them.
 
-use super::format::highlight_color;
 use crate::convert::{LimitedOutput, write_limited};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
+use crate::word::cascade::Cascade;
+use crate::word::direction::is_complex;
+use crate::word::highlight;
+use crate::word::loss::Ledger;
 use crate::word::{inline_props, model::*};
 use litchi_core::{FileFormat, RGBColor};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
+use std::ops::RangeInclusive;
 
 macro_rules! put {
-    ($w:expr,$($arg:tt)*)=>{write!($w.out,$($arg)*).map_err(io_error)?}
+    ($w:expr,$($arg:tt)*)=>{$w.print(format_args!($($arg)*))?}
 }
+mod formatting;
+mod tables;
+
 fn io_error(e: std::io::Error) -> Error {
     Error::write(FileFormat::Rtf, litchi_core::Error::Io(e))
 }
@@ -66,6 +74,17 @@ fn background(shading: Shading) -> Option<RGBColor> {
     }
 }
 
+const fn edges(borders: &TableBorders) -> [Option<Border>; 6] {
+    [
+        borders.top,
+        borders.left,
+        borders.bottom,
+        borders.right,
+        borders.inside_horizontal,
+        borders.inside_vertical,
+    ]
+}
+
 #[derive(Default)]
 struct Resources {
     fonts: BTreeMap<String, usize>,
@@ -91,14 +110,15 @@ impl Resources {
         for color in [
             p.color.flatten(),
             p.underline_color,
-            p.shading.and_then(background),
-            p.highlight.and_then(highlight_color),
+            p.border.and_then(|border| border.color),
+            p.highlight.and_then(highlight::color),
         ]
         .into_iter()
         .flatten()
         {
             self.color(color);
         }
+        self.shading(p.shading);
         if let Some(r) = &p.revision {
             let i = self.authors.len();
             self.authors.entry(r.author.clone()).or_insert(i);
@@ -109,9 +129,33 @@ impl Resources {
         self.colors.entry([c.r, c.g, c.b]).or_insert(i);
     }
     fn paragraph(&mut self, p: &ParaProps) {
-        if let Some(color) = p.shading.and_then(background) {
+        self.shading(p.shading);
+        let lines = &p.borders;
+        self.borders([
+            lines.top,
+            lines.left,
+            lines.bottom,
+            lines.right,
+            lines.between,
+            lines.bar,
+        ]);
+    }
+    fn shading(&mut self, shading: Option<Shading>) {
+        let Some(shading) = shading else { return };
+        for color in [shading.color, shading.fill].into_iter().flatten() {
             self.color(color);
         }
+    }
+    fn borders(&mut self, borders: [Option<Border>; 6]) {
+        for border in borders {
+            if let Some(color) = border.and_then(|border| border.color) {
+                self.color(color);
+            }
+        }
+    }
+    fn table(&mut self, props: &TableProps) {
+        self.borders(edges(&props.borders));
+        self.shading(props.shading);
     }
     fn blocks(&mut self, blocks: &[Block]) {
         for b in blocks {
@@ -135,24 +179,11 @@ impl Resources {
                     }
                 },
                 Block::Table(t) => {
+                    self.table(&t.props);
                     for row in &t.rows {
                         for c in &row.cells {
-                            for b in [
-                                c.props.borders.top,
-                                c.props.borders.left,
-                                c.props.borders.bottom,
-                                c.props.borders.right,
-                            ]
-                            .into_iter()
-                            .flatten()
-                            {
-                                if let Some(color) = b.color {
-                                    self.color(color);
-                                }
-                            }
-                            if let Some(col) = c.props.shading.and_then(background) {
-                                self.color(col);
-                            }
+                            self.borders(edges(&c.props.borders));
+                            self.shading(c.props.shading);
                             self.blocks(&c.blocks);
                         }
                     }
@@ -162,6 +193,11 @@ impl Resources {
     }
     fn collect(d: &Document, extra: &CompositionResources) -> Self {
         let mut r = Self::default();
+        // Text without a font takes font 0: Word's default for a document
+        // that names none.
+        if d.defaults.run.fonts.ascii.is_none() {
+            r.fonts.insert("Times New Roman".to_owned(), 0);
+        }
         r.run(&d.defaults.run);
         r.paragraph(&d.defaults.paragraph);
         for font in extra.font_faces.iter() {
@@ -171,6 +207,9 @@ impl Resources {
         for s in &d.styles {
             r.run(&s.run);
             r.paragraph(&s.paragraph);
+            if let Some(table) = &s.table {
+                r.table(table);
+            }
         }
         for l in &d.numbering.definitions {
             for level in &l.levels {
@@ -204,11 +243,17 @@ struct Writer<'a, 'r, 'o> {
     extra: &'a CompositionResources,
     rec: &'r mut Recorder<'o>,
     out: &'r mut LimitedOutput,
+    /// The formatting controls to write next.
+    controls: String,
     res: Resources,
+    cascade: Cascade<'a>,
+    lost: Ledger,
     fields: Vec<bool>,
     comments: HashSet<usize>,
     notes: BTreeSet<(bool, usize)>,
     story: Story,
+    /// The style of the current paragraph, and whether its text is complex.
+    paragraph: (Option<usize>, bool),
 }
 impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
     fn new(
@@ -222,19 +267,70 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             extra,
             rec,
             out,
+            controls: String::new(),
             res: Resources::collect(doc, extra),
+            cascade: Cascade::new(doc),
+            lost: Ledger::default(),
             fields: Vec::new(),
             comments: HashSet::new(),
             notes: BTreeSet::new(),
             story: Story::Main,
+            paragraph: (None, false),
         }
     }
     fn loss(&mut self, c: Category) -> Result<()> {
         self.rec
             .degraded(c, Location::Document, Reason::NotYetSupported)
     }
+    // These are out of line because they have many callers.
+    #[inline(never)]
     fn raw(&mut self, s: &str) -> Result<()> {
         self.out.write_all(s.as_bytes()).map_err(io_error)
+    }
+    #[inline(never)]
+    fn print(&mut self, text: std::fmt::Arguments<'_>) -> Result<()> {
+        self.out.write_fmt(text).map_err(io_error)
+    }
+    /// Adds to the formatting controls.
+    #[inline(never)]
+    fn put(&mut self, s: &str) {
+        self.controls.push_str(s);
+    }
+    /// Adds a control and its number to the formatting controls.
+    fn number(&mut self, name: &str, value: impl TryInto<i64>) {
+        self.put_number(name, value.try_into().unwrap_or(0));
+    }
+    #[inline(never)]
+    fn put_number(&mut self, name: &str, value: i64) {
+        // Writing to a string does not fail.
+        let _ = std::fmt::Write::write_fmt(&mut self.controls, format_args!("{name}{value}"));
+    }
+    /// Adds the controls that have a number within the limits of RTF, and
+    /// notes the others by their name.
+    #[inline(never)]
+    fn put_numbers(
+        &mut self,
+        category: Category,
+        limits: RangeInclusive<i32>,
+        controls: &[(&str, Option<i32>, &'static str)],
+    ) {
+        for &(control, value, name) in controls {
+            if let Some(value) = value
+                && self.lost.holds(category, name, value, limits.clone())
+            {
+                self.put_number(control, value.into());
+            }
+        }
+    }
+    /// Writes the formatting controls.
+    #[inline(never)]
+    fn flush(&mut self) -> Result<()> {
+        let written = self
+            .out
+            .write_all(self.controls.as_bytes())
+            .map_err(io_error);
+        self.controls.clear();
+        written
     }
     fn text(&mut self, s: &str) -> Result<()> {
         let mut at = 0;
@@ -459,6 +555,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         if self.comments.len() != doc.comments.len() {
             self.loss(Category::Comments)?;
         }
+        self.lost.report(self.rec)?;
         self.raw("}")
     }
 
@@ -515,14 +612,12 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             if let Some(priority) = s.priority {
                 put!(self, "\\spriority{priority}");
             }
-            if s.table
-                .as_ref()
-                .is_some_and(|t| *t != TableProps::default())
-            {
-                self.loss(Category::Tables)?;
+            // The cells state the text formatting of a table style, and Word
+            // would switch its bold and the like off again.
+            if s.kind != StyleKind::Table {
+                self.para_props(&s.paragraph)?;
+                self.run_props(&s.run)?;
             }
-            self.para_props(&s.paragraph)?;
-            self.run_props(&s.run)?;
             self.raw(" ")?;
             self.name(&s.name)?;
             self.raw(";}")?;
@@ -574,6 +669,14 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                     lvl.format.0,
                     lvl.start
                 );
+                if lvl.legal {
+                    self.raw("\\levellegal1")?;
+                }
+                match lvl.restart_after {
+                    None => {},
+                    Some(0) => self.raw("\\levelnorestart1")?,
+                    Some(_) => self.lost.note(Category::Numbering, "list level restart"),
+                }
                 let mut number = String::new();
                 let mut offsets = Vec::new();
                 let mut len = 0usize;
@@ -617,18 +720,31 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         }
         self.raw("}{\\*\\listoverridetable")?;
         for (i, instance) in self.doc.numbering.instances.iter().enumerate() {
+            // An override names no level: it belongs to the level at its
+            // place, and there are none, one or nine.
+            let mut starts = [None; 9];
+            for (level, start) in &instance.start_overrides {
+                match starts.get_mut(usize::from(*level)) {
+                    Some(slot) => *slot = Some(start),
+                    None => self.loss(Category::Numbering)?,
+                }
+            }
+            let count = match starts.iter().rposition(Option::is_some) {
+                None => 0,
+                Some(0) => 1,
+                Some(_) => 9,
+            };
             put!(
                 self,
-                "{{\\listoverride\\listid{}\\listoverridecount{}",
+                "{{\\listoverride\\listid{}\\listoverridecount{count}",
                 instance.definition + 1,
-                instance.start_overrides.len()
             );
-            for (level, start) in &instance.start_overrides {
-                put!(
-                    self,
-                    "{{\\lfolevel\\listoverrideformat{}\\listoverridestartat\\levelstartat{start}}}",
-                    level
-                );
+            for start in &starts[..count] {
+                self.raw("{\\lfolevel")?;
+                if let Some(start) = start {
+                    put!(self, "\\listoverridestartat\\levelstartat{start}");
+                }
+                self.raw("}")?;
             }
             put!(self, "\\ls{}}}", i + 1);
         }
@@ -636,312 +752,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
     }
 }
 
-macro_rules! clear {
-    ($p:expr,$($key:ident),+)=>{$($p.$key=Default::default();)+}
-}
-
 impl Writer<'_, '_, '_> {
-    fn run_props(&mut self, p: &RunProps) -> Result<()> {
-        for (key, v) in [
-            ("b", p.bold),
-            ("i", p.italic),
-            ("strike", p.strike),
-            ("striked", p.double_strike),
-            ("caps", p.caps),
-            ("scaps", p.small_caps),
-            ("v", p.hidden),
-            ("outl", p.outline),
-            ("shad", p.shadow),
-            ("embo", p.emboss),
-            ("impr", p.imprint),
-            ("noproof", p.no_proof),
-        ] {
-            if let Some(v) = v {
-                put!(self, "\\{key}{}", u8::from(v));
-            }
-        }
-        if let Some(style) = p.style {
-            put!(self, "\\cs{}", style + 1);
-        }
-        if let Some(font) = p
-            .fonts
-            .ascii
-            .as_ref()
-            .or(p.fonts.high_ansi.as_ref())
-            .and_then(|n| self.res.fonts.get(n))
-        {
-            put!(self, "\\f{font}");
-        }
-        if let Some(size) = p.size {
-            if size == 0 {
-                self.rec.degraded(
-                    Category::CharacterFormatting,
-                    Location::Document,
-                    Reason::Approximated,
-                )?;
-            }
-            put!(self, "\\fs{}", size.max(1));
-        }
-        if let Some(v) = p.color {
-            put!(self, "\\cf{}", v.map_or(0, |c| self.res.color_id(c)));
-        }
-        if let Some(c) = p.underline_color {
-            put!(self, "\\ulc{}", self.res.color_id(c));
-        }
-        if let Some(s) = p.shading {
-            put!(
-                self,
-                "\\chcbpat{}",
-                background(s).map_or(0, |c| self.res.color_id(c))
-            );
-        }
-        if let Some(c) = p.highlight {
-            put!(
-                self,
-                "\\highlight{}",
-                highlight_color(c).map_or(0, |c| self.res.color_id(c))
-            );
-        }
-        if let Some(v) = p.underline {
-            self.raw(match v {
-                Underline::None => "\\ulnone",
-                Underline::Single => "\\ul",
-                Underline::Words => "\\ulw",
-                Underline::Double => "\\uldb",
-                Underline::Dotted => "\\uld",
-                Underline::Thick => "\\ulth",
-                Underline::Dash => "\\uldash",
-                Underline::DotDash => "\\uldashd",
-                Underline::DotDotDash => "\\uldashdd",
-                Underline::Wave => "\\ulwave",
-                Underline::DottedHeavy => "\\ulthd",
-                Underline::DashedHeavy => "\\ulthdash",
-                Underline::DashDotHeavy => "\\ulthdashd",
-                Underline::DashDotDotHeavy => "\\ulthdashdd",
-                Underline::WavyHeavy => "\\ulhwave",
-                Underline::DashLong => "\\ulldash",
-                Underline::WavyDouble => "\\ululdbwave",
-                Underline::DashLongHeavy => "\\ulthldash",
-            })?;
-        }
-        if let Some(v) = p.vertical {
-            self.raw(match v {
-                VerticalAlign::Baseline => "\\nosupersub",
-                VerticalAlign::Superscript => "\\super",
-                VerticalAlign::Subscript => "\\sub",
-            })?;
-        }
-        if let Some(v) = p.position {
-            if v < 0 {
-                put!(self, "\\dn{}", v.unsigned_abs());
-            } else {
-                put!(self, "\\up{v}");
-            }
-        }
-        if let Some(v) = p.spacing {
-            put!(self, "\\expndtw{v}");
-        }
-        if let Some(v) = p.kerning {
-            put!(self, "\\kerning{v}");
-        }
-        if let Some(v) = p.scale {
-            put!(self, "\\charscalex{v}");
-        }
-        if let Some(v) = p.language.latin {
-            put!(self, "\\lang{v}");
-        }
-        if let Some(v) = p.language.east_asia {
-            put!(self, "\\langfe{v}");
-        }
-        if let Some(v) = p.right_to_left {
-            self.raw(if v { "\\rtlch" } else { "\\ltrch" })?;
-        }
-        if let Some(r) = &p.revision {
-            self.raw(match r.kind {
-                RevisionKind::Inserted => "\\revised",
-                RevisionKind::Deleted => "\\deleted",
-            })?;
-            let author = self.res.authors.get(&r.author).copied().unwrap_or(0);
-            let (author_key, date_key) = match r.kind {
-                RevisionKind::Inserted => ("revauth", "revdttm"),
-                RevisionKind::Deleted => ("revauthdel", "revdttmdel"),
-            };
-            put!(self, "\\{author_key}{author}");
-            if let Some(d) = r.date {
-                put!(self, "\\{date_key}{}", packed_date(d));
-            }
-        }
-        let mut rest = p.clone();
-        clear!(
-            rest,
-            style,
-            bold,
-            italic,
-            strike,
-            double_strike,
-            caps,
-            small_caps,
-            hidden,
-            outline,
-            shadow,
-            emboss,
-            imprint,
-            no_proof,
-            size,
-            color,
-            underline_color,
-            highlight,
-            underline,
-            vertical,
-            position,
-            spacing,
-            kerning,
-            scale,
-            right_to_left,
-            revision
-        );
-        if p.fonts.ascii.is_none()
-            || p.fonts.high_ansi.is_none()
-            || p.fonts.ascii == p.fonts.high_ansi
-        {
-            rest.fonts.high_ansi = None;
-        }
-        rest.fonts.ascii = None;
-        rest.language.latin = None;
-        rest.language.east_asia = None;
-        if p.shading
-            .is_some_and(|s| s.pattern == ShadingPattern(0) && s.color.is_none())
-        {
-            rest.shading = None;
-        }
-        if rest != RunProps::default() {
-            self.loss(Category::CharacterFormatting)?;
-        }
-        Ok(())
-    }
-
-    fn para_props(&mut self, p: &ParaProps) -> Result<()> {
-        if let Some(v) = p.style {
-            put!(self, "\\s{}", v + 1);
-        }
-        if let Some(v) = p.alignment {
-            let align = match v {
-                Alignment::Left => "\\ql",
-                Alignment::Right => "\\qr",
-                Alignment::Center => "\\qc",
-                Alignment::Justify => "\\qj",
-                _ => {
-                    self.loss(Category::ParagraphFormatting)?;
-                    "\\qj"
-                },
-            };
-            self.raw(align)?;
-        }
-        for (key, v) in [
-            ("li", p.indent_left),
-            ("ri", p.indent_right),
-            ("fi", p.indent_first_line),
-            ("sb", p.space_before.map(i32::from)),
-            ("sa", p.space_after.map(i32::from)),
-        ] {
-            if let Some(v) = v {
-                put!(self, "\\{key}{v}");
-            }
-        }
-        for (key, v) in [
-            ("keep", p.keep_lines),
-            ("keepn", p.keep_next),
-            ("pagebb", p.page_break_before),
-            ("noline", p.suppress_line_numbers),
-        ] {
-            if let Some(true) = v {
-                put!(self, "\\{key}");
-            }
-        }
-        if let Some(v) = p.widow_control {
-            self.raw(if v { "\\widctlpar" } else { "\\nowidctlpar" })?;
-        }
-        if let Some(v) = p.outline_level {
-            put!(self, "\\outlinelevel{v}");
-        }
-        if let Some(v) = p.bidi {
-            self.raw(if v { "\\rtlpar" } else { "\\ltrpar" })?;
-        }
-        if let Some(n) = p.numbering {
-            put!(
-                self,
-                "\\ls{}\\ilvl{}",
-                n.instance.map_or(0, |v| v + 1),
-                n.level
-            );
-        }
-        if let Some(v) = p.line_spacing {
-            let (n, m) = match v {
-                LineSpacing::Auto(v) => (i32::from(v), 1),
-                LineSpacing::AtLeast(v) => (i32::from(v), 0),
-                LineSpacing::Exact(v) => (-i32::from(v), 0),
-            };
-            put!(self, "\\sl{n}\\slmult{m}");
-        }
-        for t in &p.tabs {
-            self.raw(match t.alignment {
-                TabAlignment::Right => "\\tqr",
-                TabAlignment::Center => "\\tqc",
-                TabAlignment::Decimal => "\\tqdec",
-                TabAlignment::Bar => "\\tb",
-                TabAlignment::Left => "",
-                TabAlignment::Clear => {
-                    self.loss(Category::ParagraphFormatting)?;
-                    continue;
-                },
-            })?;
-            self.raw(match t.leader {
-                TabLeader::None => "",
-                TabLeader::Dot => "\\tldot",
-                TabLeader::MiddleDot => "\\tlmdot",
-                TabLeader::Hyphen => "\\tlhyph",
-                TabLeader::Underscore => "\\tlul",
-                TabLeader::Heavy => "\\tlth",
-            })?;
-            put!(self, "\\tx{}", t.position);
-        }
-        let mut rest = p.clone();
-        clear!(
-            rest,
-            style,
-            alignment,
-            indent_left,
-            indent_right,
-            indent_first_line,
-            space_before,
-            space_after,
-            keep_lines,
-            keep_next,
-            page_break_before,
-            suppress_line_numbers,
-            widow_control,
-            outline_level,
-            bidi,
-            numbering,
-            line_spacing,
-            tabs
-        );
-        if let Some(shading) = p.shading {
-            put!(
-                self,
-                "\\cbpat{}",
-                background(shading).map_or(0, |color| self.res.color_id(color))
-            );
-            if shading.pattern == ShadingPattern(0) && shading.color.is_none() {
-                rest.shading = None;
-            }
-        }
-        if rest != ParaProps::default() {
-            self.loss(Category::ParagraphFormatting)?;
-        }
-        Ok(())
-    }
-
     fn section(&mut self, s: &Section) -> Result<()> {
         let p = &s.props;
         put!(
@@ -983,13 +794,7 @@ impl Writer<'_, '_, '_> {
         if p.right_to_left {
             self.raw("\\rtlsect")?;
         }
-        if p.line_numbering.is_some()
-            || p.document_grid != DocumentGrid::None
-            || p.page_number_format.is_some()
-            || p.vertical_align != SectionVerticalAlign::Top
-        {
-            self.loss(Category::Sections)?;
-        }
+        self.section_props(p)?;
         for (name, story, blocks) in [
             ("header", Story::Header, &s.headers.default),
             ("headerl", Story::Header, &s.headers.even),
@@ -1007,17 +812,40 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
+    /// The formatting that a run states beside its paragraph. Complex text
+    /// takes its controls from elsewhere than the paragraph, so it states all.
+    fn run<'p>(&mut self, props: &'p RunProps) -> Cow<'p, RunProps> {
+        let run = self.cascade.character(props);
+        if self.paragraph.1 || is_complex(&run) {
+            return Cow::Owned(self.sized(self.paragraph.0, props));
+        }
+        run
+    }
+
+    /// The formatting in effect. Text without a size has 10 points, but 12
+    /// in RTF.
+    fn sized(&mut self, paragraph: Option<usize>, props: &RunProps) -> RunProps {
+        let mut run = self.cascade.run(paragraph, props);
+        run.size.get_or_insert(20);
+        run
+    }
+
     fn blocks(&mut self, blocks: &[Block], cell: bool) -> Result<()> {
+        let outer = self.paragraph;
         for (i, b) in blocks.iter().enumerate() {
             match b {
                 Block::Paragraph(p) => {
-                    self.raw("\\pard")?;
+                    // A style names formatting but does not apply it: the
+                    // paragraph repeats what its style and list level set.
+                    self.raw("\\pard\\plain")?;
                     if cell {
                         self.raw("\\intbl")?;
                     }
-                    self.para_props(&self.doc.defaults.paragraph)?;
-                    self.para_props(&p.props)?;
-                    self.run_props(&self.doc.defaults.run)?;
+                    let props = self.cascade.paragraph(&p.props);
+                    self.para_props(&props)?;
+                    let run = self.sized(p.props.style, &RunProps::default());
+                    self.paragraph = (p.props.style, is_complex(&run));
+                    self.run_props(&run)?;
                     self.raw(" ")?;
                     for item in &p.inlines {
                         self.inline(item)?;
@@ -1045,6 +873,7 @@ impl Writer<'_, '_, '_> {
                 },
             }
         }
+        self.paragraph = outer;
         Ok(())
     }
 
@@ -1130,11 +959,12 @@ impl Writer<'_, '_, '_> {
                 )
             {
                 self.loss(Category::TrackedChanges)?;
-                let mut props = p.clone();
+                let mut props = self.run(p).into_owned();
                 props.revision = None;
                 self.run_props(&props)?;
             } else {
-                self.run_props(p)?;
+                let styled = self.run(p);
+                self.run_props(&styled)?;
             }
         }
         self.raw(" ")?;
@@ -1320,159 +1150,6 @@ impl Writer<'_, '_, '_> {
             self.raw("}")?;
         }
         self.raw("}")
-    }
-
-    fn table(&mut self, t: &Table) -> Result<()> {
-        let mut vertical = BTreeSet::new();
-        for row in &t.rows {
-            let mut next_vertical = BTreeSet::new();
-            self.raw("\\trowd")?;
-            if let Some(i) = t.props.style {
-                put!(self, "\\ts{}", i + 1);
-            }
-            if let Some(left) = t.props.indent {
-                put!(self, "\\trleft{left}");
-            }
-            if let Some(v) = t.props.alignment {
-                self.raw(match v {
-                    TableAlignment::Left => "\\trql",
-                    TableAlignment::Right => "\\trqr",
-                    TableAlignment::Center => "\\trqc",
-                })?;
-            }
-            if let Some(v) = t.props.width {
-                let (unit, w) = match v {
-                    Width::Auto => (1, 0),
-                    Width::Twips(v) => (3, v),
-                    Width::Percent(v) => (2, v),
-                };
-                put!(self, "\\trftsWidth{unit}\\trwWidth{w}");
-            }
-            if t.props.bidi_visual {
-                self.raw("\\taprtl")?;
-            }
-            if !t.props.borders.is_empty()
-                || !t.props.cell_margins.is_empty()
-                || t.props.shading.is_some()
-                || t.props.cell_spacing.is_some()
-            {
-                self.loss(Category::Tables)?;
-            }
-            if row.props.header {
-                self.raw("\\trhdr")?;
-            }
-            if row.props.cant_split {
-                self.raw("\\trkeep")?;
-            }
-            if let Some(h) = row.props.height {
-                let h = match h {
-                    RowHeight::AtLeast(v) => i32::from(v),
-                    RowHeight::Exact(v) => -i32::from(v),
-                };
-                put!(self, "\\trrh{h}");
-            }
-            let mut right = t.props.indent.unwrap_or(0);
-            let mut col = 0usize;
-            for c in &row.cells {
-                if c.props.fit_text {
-                    self.raw("\\clFitText")?;
-                }
-                if c.props.no_wrap {
-                    self.raw("\\clNoWrap")?;
-                }
-                if !c.props.margins.is_empty()
-                    || c.props.text_direction.is_some()
-                    || c.props
-                        .shading
-                        .is_some_and(|s| s.pattern != ShadingPattern(0) || s.color.is_some())
-                {
-                    self.loss(Category::Tables)?;
-                }
-                let span = usize::from(c.props.grid_span.max(1));
-                for i in 0..span {
-                    if span > 1 {
-                        self.raw(if i == 0 { "\\clmgf" } else { "\\clmrg" })?;
-                    }
-                    if let Some(v) = c.props.vertical_align {
-                        self.raw(match v {
-                            CellVerticalAlign::Top => "\\clvertalt",
-                            CellVerticalAlign::Center => "\\clvertalc",
-                            CellVerticalAlign::Bottom => "\\clvertalb",
-                        })?;
-                    }
-                    for (key, b) in [
-                        ("t", c.props.borders.top),
-                        ("l", c.props.borders.left),
-                        ("b", c.props.borders.bottom),
-                        ("r", c.props.borders.right),
-                    ] {
-                        if let Some(b) = b {
-                            let style = match b.style {
-                                BorderStyle::Single => "brdrs",
-                                BorderStyle::Double => "brdrdb",
-                                BorderStyle::Dashed => "brdrdash",
-                                BorderStyle::Dotted => "brdrdot",
-                                BorderStyle::None => "brdrnil",
-                                _ => {
-                                    self.loss(Category::Tables)?;
-                                    "brdrs"
-                                },
-                            };
-                            let width = i32::from(b.width) * 20 / 8;
-                            if width > 75 {
-                                self.loss(Category::Tables)?;
-                            }
-                            put!(self, "\\clbrdr{key}\\{style}\\brdrw{}", width.min(75));
-                            if let Some(color) = b.color {
-                                put!(self, "\\brdrcf{}", self.res.color_id(color));
-                            }
-                        }
-                    }
-                    if let Some(color) = c.props.shading.and_then(background) {
-                        put!(self, "\\clcbpat{}", self.res.color_id(color));
-                    }
-                    let width = t
-                        .grid
-                        .get(col)
-                        .copied()
-                        .filter(|v| *v > 0)
-                        .unwrap_or(c.props.width.unwrap_or(1440) / span as i32);
-                    let left = if col == 0 { 0 } else { right };
-                    right = right.saturating_add(width.max(1));
-                    if let Some(m) = c.props.vertical_merge {
-                        let span = (left, right);
-                        if m == VerticalMerge::Restart || vertical.contains(&span) {
-                            self.raw(if m == VerticalMerge::Restart {
-                                "\\clvmgf"
-                            } else {
-                                "\\clvmrg"
-                            })?;
-                            next_vertical.insert(span);
-                        } else {
-                            self.rec.degraded(
-                                Category::Merges,
-                                Location::Document,
-                                Reason::NotRepresentable,
-                            )?;
-                        }
-                    }
-                    col += 1;
-                    put!(self, "\\cellx{right}");
-                }
-            }
-            self.raw(" ")?;
-            for c in &row.cells {
-                self.blocks(&c.blocks, true)?;
-                self.raw("\\cell ")?;
-                for _ in 1..c.props.grid_span {
-                    self.raw("\\pard\\intbl\\cell ")?;
-                }
-            }
-            self.raw("\\row ")?;
-            vertical = next_vertical;
-        }
-        // Leave the last cell before a section break or an ordinary paragraph.
-        self.raw("\\pard ")
     }
 }
 

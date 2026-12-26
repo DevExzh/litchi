@@ -1,3 +1,4 @@
+use litchi_cfb::{OleFile, OleFileLimits};
 use litchi_ppt::animation::{AnimationInfo, AnimationSound, BuiltinSound};
 use litchi_ppt::writer::Builder;
 use litchi_ppt::{
@@ -10,6 +11,27 @@ fn write(writer: &mut Builder) -> Result<Vec<u8>, litchi_ppt::writer::WriteError
     let mut output = Cursor::new(Vec::new());
     litchi_ppt::raw::encode(writer, &mut output)?;
     Ok(output.into_inner())
+}
+
+/// Types of the records directly inside the document container.
+fn document_child_types(package: Vec<u8>) -> Vec<u16> {
+    let mut ole = OleFile::open(Cursor::new(package), OleFileLimits::default()).unwrap();
+    let stream = ole.open_stream(&["PowerPoint Document"]).unwrap();
+    let length = |at: usize| {
+        usize::try_from(u32::from_le_bytes(
+            stream[at + 4..at + 8].try_into().unwrap(),
+        ))
+        .unwrap()
+    };
+    assert_eq!(stream[2..4], 1000_u16.to_le_bytes());
+    let end = 8 + length(0);
+    let mut types = Vec::new();
+    let mut at = 8;
+    while at < end {
+        types.push(u16::from_le_bytes([stream[at + 2], stream[at + 3]]));
+        at += 8 + length(at);
+    }
+    types
 }
 
 fn minimal_wave() -> Vec<u8> {
@@ -208,4 +230,41 @@ fn missing_invalid_and_linked_sound_resources_fail_before_output() {
         .set_shape_animation(slide, 0, AnimationInfo::new())
         .unwrap();
     assert!(write(&mut writer).is_ok());
+}
+
+#[test]
+fn sounds_follow_the_text_environment() {
+    const ENVIRONMENT: u16 = 1010;
+    const SOUND_COLLECTION: u16 = 2020;
+
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_textbox(slide, 10, 10, 240, 40, "Silent")
+        .unwrap();
+    let silent = document_child_types(write(&mut writer).unwrap());
+    assert!(!silent.contains(&SOUND_COLLECTION));
+
+    let sound = writer
+        .add_embedded_sound("Custom tone", minimal_wave())
+        .unwrap();
+    writer
+        .set_last_shape_interaction(
+            slide,
+            Interaction::new(
+                InteractionTrigger::Click,
+                InteractionAction::NoAction,
+                InteractionLinkTarget::Nil,
+            )
+            .with_sound_reference(sound),
+        )
+        .unwrap();
+    let mut sounding = document_child_types(write(&mut writer).unwrap());
+    let position = sounding
+        .iter()
+        .position(|kind| *kind == SOUND_COLLECTION)
+        .unwrap();
+    assert_eq!(sounding[position - 1], ENVIRONMENT);
+    sounding.remove(position);
+    assert_eq!(sounding, silent);
 }

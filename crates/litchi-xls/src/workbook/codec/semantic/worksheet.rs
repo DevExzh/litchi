@@ -363,7 +363,20 @@ impl<R: Read + Seek> Reader<R> {
         );
         worksheet.set_formatting(formatting.clone());
 
-        let mut pivot_table_collector = pivot_table::PivotTableCollector::new();
+        let mut pivots = pivot_table::PivotTableCollector::new();
+        let close_view = |pivots: &mut pivot_table::PivotTableCollector,
+                          tolerance: &mut ToleranceReport|
+         -> Result<()> {
+            match pivots.push_current() {
+                Err(error) if is_unreadable_pivot(&error) => {
+                    RecordRepairs::new(tolerance, region.base_position)
+                        .record(WorksheetDefect::PivotTableUnreadable, 0);
+                    pivots.abandon();
+                    Ok(())
+                },
+                result => result,
+            }
+        };
 
         let mut comment_collector = comments::CommentCollector::new();
         let mut hyperlink_collector = hyperlinks::HyperlinkCollector::new(source_limits);
@@ -583,6 +596,7 @@ impl<R: Read + Seek> Reader<R> {
 
             if !query_table_consumed {
                 if record.kind().get() == pivot_table::SXVIEW_TYPE {
+                    close_view(&mut pivots, tolerance)?;
                     worksheet.source_pivot_table_count += 1;
                 }
                 let payload = if record.kind().get() == pivot_table::SXLI_TYPE {
@@ -590,18 +604,15 @@ impl<R: Read + Seek> Reader<R> {
                 } else {
                     std::borrow::Cow::Borrowed(record.payload())
                 };
-                match pivot_table_collector.feed_record(record.kind().get(), &payload) {
+                match pivots.feed_record(record.kind().get(), &payload) {
                     Ok(true) => continue,
                     Ok(false) => {},
                     Err(error) if is_unreadable_pivot(&error) => {
-                        // The sheet's PivotTables are left out and recorded;
-                        // their output cells read as stored, as Excel keeps
-                        // them when it removes an unreadable PivotTable.
                         RecordRepairs::new(tolerance, region.base_position).record(
                             WorksheetDefect::PivotTableUnreadable,
                             u32::from(record.kind().get()),
                         );
-                        pivot_table_collector.abandon();
+                        pivots.abandon();
                         continue;
                     },
                     Err(error) => return Err(error),
@@ -1252,18 +1263,9 @@ impl<R: Read + Seek> Reader<R> {
             .collect();
         shared.sort_unstable_by_key(crate::shared_formula::SharedFormula::anchor);
         worksheet.set_shared_formulas(shared);
-        let tables = match pivot_table_collector.finish() {
-            Ok(tables) => tables,
-            Err(error) if is_unreadable_pivot(&error) => {
-                RecordRepairs::new(tolerance, region.base_position)
-                    .record(WorksheetDefect::PivotTableUnreadable, 0);
-                Vec::new()
-            },
-            Err(error) => return Err(error),
-        };
-        for table in tables {
-            worksheet.add_pivot_table(table)?;
-        }
+        close_view(&mut pivots, tolerance)?;
+        worksheet.pivot_tables = pivots.completed;
+        worksheet.pivot_order = pivots.order;
         worksheet.set_query_tables(query_table_collector.finish());
         sort_data_collector.finish()?;
 
@@ -1301,13 +1303,13 @@ impl<R: Read + Seek> Reader<R> {
     }
 }
 
-/// Whether a PivotTable view error is one of an unreadable view (a record
-/// that breaks the PivotTable rules), not a resource limit or allocation
-/// failure, which stay errors.
+/// The pivot collector's fixed limits discard only that view's details.
+/// Allocation failures and limits on the underlying BIFF stream still propagate.
 fn is_unreadable_pivot(error: &Error) -> bool {
     matches!(
         error,
         Error::InvalidRecord { .. }
+            | Error::ReaderLimit { .. }
             | Error::InvalidLength { .. }
             | Error::InvalidData(_)
             | Error::UnexpectedEndOfStream(_)
