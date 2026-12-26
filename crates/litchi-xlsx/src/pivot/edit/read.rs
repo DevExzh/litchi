@@ -103,6 +103,31 @@ fn lost(element: &Element) -> Option<String> {
             return Some(format!("{name}=\"{value}\" in {}", element.name));
         }
     }
+    // Excel saves a literal equality as a list. Only accept the singleton
+    // that represents the same caption, with no additional criteria.
+    if &*element.name == "filter"
+        && element.attr("type") == Some("captionEqual")
+        && let [auto] = element.children.as_slice()
+        && let [column] = auto.children.as_slice()
+        && let [list] = column.children.as_slice()
+        && let [item] = list.children.as_slice()
+        && &*auto.name == "autoFilter"
+        && auto.attrs.len() == 1
+        && auto.attr("ref") == Some("A1")
+        && &*column.name == "filterColumn"
+        && column.attrs.len() == 1
+        && column.number("colId") == Some(0)
+        && &*list.name == "filters"
+        && list.attrs.is_empty()
+        && &*item.name == "filter"
+        && item.attrs.len() == 1
+        && item.children.is_empty()
+        && item
+            .attr("val")
+            .is_some_and(|v| Some(v) == element.attr("stringValue1"))
+    {
+        return None;
+    }
     element.children.iter().find_map(|child| {
         let listed = |rule: &str| rule.strip_prefix('<') == Some(&*child.name);
         if known.split_ascii_whitespace().any(listed) {
@@ -289,7 +314,7 @@ impl Existing {
                 + usize::from(report.selection.label_filter.is_some());
             if n == 0
                 || n != filters.children.len()
-                || (n > 1 && !root.flag("multipleFieldFilters", false))
+                || (n > 1 && !root.flag("multipleFieldFilters", true))
                 || root
                     .children
                     .iter()

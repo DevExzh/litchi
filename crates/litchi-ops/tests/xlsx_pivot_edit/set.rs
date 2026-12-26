@@ -622,3 +622,18 @@ fn dump_leaves_the_grid_for_hidden_items_and_nonstandard_pages() {
         );
     }
 }
+
+#[test]
+fn excel_saved_filters_can_be_changed() {
+    const TABLE: &str = "/xl/pivotTables/pivotTable1.xml";
+    let both = set(&pivot(), r#""topN":"1","labelFilter":"Region:equals:East""#);
+    let file = changed(&both, TABLE, r#" multipleFieldFilters="1""#, "");
+    let file = changed(
+        &file,
+        TABLE,
+        r#"<customFilters><customFilter operator="equal" val="East"/></customFilters>"#,
+        r#"<filters><filter val="East"/></filters>"#,
+    );
+    let edited = set(&file, r#""values":"Units:sum","topN":"""#);
+    assert_eq!(cells(&edited, "E6:E6"), [["5"]]);
+}
