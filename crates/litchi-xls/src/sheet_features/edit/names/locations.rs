@@ -6,9 +6,12 @@ use crate::hyperlinks::parse_hlink_record;
 use crate::sheet_features::encode::hyperlink_string;
 use std::collections::BTreeSet;
 
+/// Receives the one-based tab holding a link, if known, and its destination.
+type Replacement<'a> = &'a mut dyn FnMut(Option<u16>, &str) -> Result<Option<String>>;
+
 fn captured(location: &str, other: &str) -> super::Error {
     crate::Error::UnsupportedFeature(format!(
-        "hyperlink or formula reference {location:?} would select another defined name {other:?}"
+        "hyperlink destination {location:?} would select another defined name {other:?}"
     ))
     .into()
 }
@@ -35,13 +38,9 @@ pub(super) fn update(
     let mut new_locals = BTreeSet::new();
     let mut ambiguous = false;
     let mut global = false;
-    let mut ordinal = None;
-    for (index, label) in globals
-        .records
-        .iter()
-        .filter(|r| r.kind == stream::LBL)
-        .enumerate()
-    {
+    // A PtgName selects its record by ordinal, so formulas keep their
+    // binding. Only destinations stored as text depend on the spelling.
+    for label in globals.records.iter().filter(|r| r.kind == stream::LBL) {
         let p = label.payload(bytes);
         if p.len() < 15 || p[0] & 0x20 != 0 {
             continue;
@@ -49,9 +48,6 @@ pub(super) fn update(
         let scope = stream::u16_at(p, 8);
         let spelling = user_name(p)?;
         if scope == from && old.is_some_and(|n| unicode_name_eq(&spelling, n)) {
-            if from == 0 && to == 0 {
-                ordinal = Some(index as u32 + 1);
-            }
             continue;
         }
         if old.is_some_and(|n| unicode_name_eq(&spelling, n)) {
@@ -65,9 +61,6 @@ pub(super) fn update(
         if changed && new.is_some_and(|n| unicode_name_eq(&spelling, n)) {
             if scope == 0 {
                 global = true;
-                if to != 0 {
-                    ordinal = Some(index as u32 + 1);
-                }
             } else if let Some(tab) = tab_name(scope) {
                 new_locals.insert(crate::sheet_name::key(&tab));
             }
@@ -77,67 +70,35 @@ pub(super) fn update(
         return Ok(());
     }
 
-    // An unqualified PtgName holds its ordinal, but Excel resolves the
-    // rendered formula against the sheet's names. Check only tabs where
-    // the proposed spelling would hide the referenced workbook name.
-    if let (Some(index), Some(name)) = (ordinal, new) {
-        let check_tab = |scope: u16| {
-            (to != 0 && to == scope)
-                || (to == 0
-                    && !new_locals.is_empty()
-                    && tab_name(scope)
-                        .is_some_and(|s| new_locals.contains(&crate::sheet_name::key(&s))))
-        };
-        for (i, bound) in globals.bounds.iter().enumerate() {
-            if matches!(bound.kind, 0 | 1) && check_tab(i as u16 + 1) {
-                let mut conflict = false;
-                stream::visit_substream(bytes, bound.position, |record| {
-                    if let Some((tokens, _)) = formula_parts(record, bytes) {
-                        conflict |= refers_to(tokens, record.kind, index);
-                    }
-                })?;
-                if conflict {
-                    return Err(captured(old.unwrap_or(name), name));
-                }
-            }
-        }
-        for r in globals.records.iter().filter(|r| r.kind == stream::LBL) {
-            if check_tab(stream::u16_at(r.payload(bytes), 8))
-                && let Some((tokens, _)) = formula_parts(*r, bytes)
-                && refers_to(tokens, r.kind, index)
-            {
-                return Err(captured(old.unwrap_or(name), name));
-            }
-        }
-    }
-
-    rewrite(bytes, globals, limits, &mut |location| {
+    let tabs: Vec<_> = (1..=globals.bounds.len() as u16).map(tab_name).collect();
+    rewrite(bytes, globals, limits, &mut |holder, location| {
         let (prefix, name) = location.split_at(location.rfind('!').map_or(0, |i| i + 1));
         let sheet = prefix.strip_suffix('!').map(unquote);
-        let matches = |tab: &Option<String>| {
-            sheet.as_ref().is_none_or(|s| {
+        // Without a qualifier, the names of the link's own sheet come first.
+        let home = sheet
+            .as_deref()
+            .or_else(|| tabs.get(usize::from(holder?).checked_sub(1)?)?.as_deref());
+        let matches = |sheet: Option<&str>, tab: &Option<String>| {
+            sheet.is_none_or(|s| {
                 tab.as_ref()
                     .is_none_or(|t| crate::sheet_name::equivalent(s, t))
             })
         };
         let shadowed = |locals: &BTreeSet<String>| {
-            !locals.is_empty()
-                && sheet
-                    .as_ref()
-                    .is_none_or(|s| locals.contains(&crate::sheet_name::key(s)))
+            !locals.is_empty() && home.is_none_or(|s| locals.contains(&crate::sheet_name::key(s)))
         };
 
         // A new local spelling can take over an unchanged reference
         // that previously fell back to the workbook name.
         if let Some(new) = new
             && unicode_name_eq(name, new)
-            && ((to != 0 && global && matches(&proposed))
-                || (to == 0 && sheet.is_none() && !new_locals.is_empty()))
+            && ((to != 0 && global && matches(home, &proposed))
+                || (to == 0 && home.is_none() && !new_locals.is_empty()))
         {
             return Err(captured(location, new));
         }
         if !old.is_some_and(|n| unicode_name_eq(name, n))
-            || !matches(&original)
+            || !matches(sheet.as_deref(), &original)
             || (sheet.is_some() && shadowed(&old_locals))
         {
             return Ok(None);
@@ -166,14 +127,6 @@ pub(super) fn update(
         }
         Ok(Some(format!("{prefix}{new}")))
     })
-}
-
-fn refers_to(tokens: &[u8], kind: u16, index: u32) -> bool {
-    let mut found = false;
-    let _ = crate::formula_metadata::visit_formula_names(tokens, kind, &mut |xti, i| {
-        found |= xti.is_none() && i == index
-    });
-    found
 }
 
 fn formula_parts(record: stream::Raw, bytes: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -224,7 +177,7 @@ pub(crate) fn sheet_links(
         }
     }
     let mut forms = links.restore.split_terminator('\0');
-    rewrite(bytes, &globals, limits, &mut |location| {
+    rewrite(bytes, &globals, limits, &mut |_, location| {
         let Some((qualifier, target)) = location.rsplit_once('!') else {
             return Ok(None);
         };
@@ -283,23 +236,23 @@ fn rewrite(
     bytes: &mut Vec<u8>,
     globals: &Globals,
     limits: &crate::SourceLimits,
-    replacement: &mut dyn FnMut(&str) -> Result<Option<String>>,
+    replacement: Replacement<'_>,
 ) -> Result<()> {
     for record in globals.records.iter().filter(|r| r.kind == stream::LBL) {
         if let Some((tokens, extra)) = formula_parts(*record, bytes) {
-            formula_link(tokens, extra, replacement)?;
+            formula_link(None, tokens, extra, replacement)?;
         }
     }
     // BoundSheet order can differ from the physical sheet order.
     let mut sheets = Vec::new();
-    for sheet in &globals.bounds {
+    for (sheet, tab) in globals.bounds.iter().zip(1u16..) {
         if matches!(sheet.kind, 0 | 1) {
-            sheets.push(sheet.position);
+            sheets.push((sheet.position, tab));
         }
     }
     sheets.sort_unstable();
     let mut links = Vec::new();
-    for position in sheets {
+    for (position, tab) in sheets {
         let mut drawing = Vec::new();
         let mut continuation = false;
         let mut check = Ok(());
@@ -309,15 +262,15 @@ fn rewrite(
             if continuation {
                 drawing.extend_from_slice(r.payload(bytes));
             } else if r.kind == stream::HLINK {
-                links.push(r);
+                links.push((r, tab));
             } else if check.is_ok()
                 && let Some((tokens, extra)) = formula_parts(r, bytes)
             {
-                check = formula_link(tokens, extra, replacement);
+                check = formula_link(Some(tab), tokens, extra, replacement);
             }
         })?;
         check?;
-        drawing_links(&drawing, limits, replacement)?;
+        drawing_links(Some(tab), &drawing, limits, replacement)?;
     }
     if links.is_empty() {
         return Ok(());
@@ -326,7 +279,7 @@ fn rewrite(
     // pointer is relocated once. Preserve display, frame, GUID and time.
     let mut spans = Vec::new();
     let mut delta = 0i64;
-    for r in links {
+    for (r, tab) in links {
         let p = r.payload(bytes);
         if crate::hyperlinks::target_less_flags(p).is_some() || stream::u32_at(p, 28) & 9 != 8 {
             continue;
@@ -335,7 +288,7 @@ fn rewrite(
         let Some(location) = link.location() else {
             continue;
         };
-        let Some(new) = replacement(location)? else {
+        let Some(new) = replacement(Some(tab), location)? else {
             continue;
         };
         let end = p.len()
@@ -403,9 +356,10 @@ impl crate::formula_expr::DecodeContext for LinkOperands {
 }
 
 fn formula_link(
+    tab: Option<u16>,
     tokens: &[u8],
     extra: &[u8],
-    replacement: &mut dyn FnMut(&str) -> Result<Option<String>>,
+    replacement: Replacement<'_>,
 ) -> Result<()> {
     use litchi_sheet::formula::{Expr, Function};
     // The function index is only a prefilter. The BIFF decoder identifies
@@ -437,7 +391,7 @@ fn formula_link(
         if check.is_ok()
             && let Some(location) = destination(node)
         {
-            check = match replacement(location) {
+            check = match replacement(tab, location) {
                 Ok(None) => Ok(()),
                 Ok(Some(_)) => Err(field_refusal(
                     "name",
@@ -453,9 +407,10 @@ fn formula_link(
 // Shape links are OfficeArt IHlink properties, including in nested
 // groups. Reading them does not give permission to rebuild the drawing.
 fn drawing_links(
+    tab: Option<u16>,
     mut data: &[u8],
     limits: &crate::SourceLimits,
-    replacement: &mut dyn FnMut(&str) -> Result<Option<String>>,
+    replacement: Replacement<'_>,
 ) -> Result<()> {
     use litchi_odraw::{
         Record,
@@ -470,7 +425,7 @@ fn drawing_links(
             let mut payload = vec![0; 8];
             payload.extend_from_slice(link);
             if let Some(location) = parse_hlink_record(&payload, limits)?.location()
-                && replacement(location)?.is_some()
+                && replacement(tab, location)?.is_some()
             {
                 return Err(field_refusal(
                     "name",

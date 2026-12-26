@@ -574,6 +574,18 @@ fn adding_or_moving_a_name_cannot_capture_an_existing_link() {
     let err = linked.add("/", defined("BUDGET", "Data")).unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("NaMe"));
+    // A link without a sheet looks at the names of its own sheet first.
+    let plain = link(&book, "/Other", "A1", "#Budget");
+    plain.add("/", defined("Budget", "Data")).unwrap();
+    let err = plain.add("/", defined("Budget", "Other")).unwrap_err();
+    assert_eq!(err.property_wire(), Some("NaMe"));
+    let local = two_sheets()
+        .add("/", defined("Budget", "Data"))
+        .unwrap()
+        .file;
+    link(&local, "/Data", "A1", "#Budget")
+        .add("/", defined("Budget", "workbook"))
+        .unwrap();
     let elsewhere = linked.add("/", defined("Budget", "Other")).unwrap().file;
     let err = elsewhere
         .set("/namedrange[2]", props! {Key::wire("ScOpE")=>"Data"})
@@ -596,6 +608,69 @@ fn renaming_a_sheet_cannot_capture_a_qualified_link() {
         .unwrap_err();
     assert_eq!(err.property_wire(), Some("NaMe"));
     assert!(err.message().contains("hyperlink"));
+}
+
+fn workbook_stream(book: &litchi_ops::File) -> Vec<u8> {
+    litchi_xls::Package::from_bytes(&book.to_bytes().unwrap())
+        .unwrap()
+        .cell_values()
+        .unwrap()
+        .workbook_stream()
+        .to_vec()
+}
+
+fn compound(workbook: Vec<u8>) -> Vec<u8> {
+    let mut ole = litchi_cfb::OleWriter::new();
+    ole.create_stream_owned(&["Workbook"], workbook).unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    ole.write_to(&mut bytes).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn formulas_keep_their_name_when_a_local_name_has_the_same_spelling() {
+    let book = two_sheets()
+        .add("/", defined("Budget", "workbook"))
+        .unwrap()
+        .file
+        .add("/", defined("LocalOnly", "Data"))
+        .unwrap()
+        .file
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("ref"), "C1")
+                .prop(Key::wire("formula"), "Z99+0"),
+        )
+        .unwrap()
+        .file;
+    // The authoring route cannot name a defined name in a cell formula.
+    // PtgRef and PtgName have the same length.
+    let mut workbook = workbook_stream(&book);
+    let i = workbook
+        .windows(5)
+        .position(|b| b[0] & 0x1f == 4 && b[1..3] == [98, 0] && b[3] == 25)
+        .unwrap();
+    let token = [0x43, 1, 0, 0, 0];
+    workbook[i..i + 5].copy_from_slice(&token);
+    let file = open_owner(&compound(workbook), true);
+    assert_eq!(
+        property(&file, "/Data/C1", "formula").as_deref(),
+        Some("Budget+0")
+    );
+    let renamed = file
+        .set("/namedrange[1]", props! {Key::wire("name")=>"LocalOnly"})
+        .unwrap();
+    let added = file.add("/", defined("Budget", "Data")).unwrap().file;
+    for book in [renamed, added] {
+        assert_eq!(
+            workbook_stream(&book)
+                .windows(8)
+                .filter(|b| b[..5] == token && b[5..] == [0x1e, 0, 0])
+                .count(),
+            1
+        );
+    }
 }
 
 #[test]
@@ -622,12 +697,7 @@ fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
             }
             .unwrap()
             .file;
-            let mut workbook = litchi_xls::Package::from_bytes(&source.to_bytes().unwrap())
-                .unwrap()
-                .cell_values()
-                .unwrap()
-                .workbook_stream()
-                .to_vec();
+            let mut workbook = workbook_stream(&source);
             // The authoring route cannot emit HYPERLINK. Keep both arguments
             // and replace the variable-argument function index in the test input.
             let i = workbook
@@ -636,11 +706,7 @@ fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
                 .unwrap()
                 + 4;
             workbook[i..i + 2].copy_from_slice(&359u16.to_le_bytes());
-            let mut ole = litchi_cfb::OleWriter::new();
-            ole.create_stream_owned(&["Workbook"], workbook).unwrap();
-            let mut bytes = std::io::Cursor::new(Vec::new());
-            ole.write_to(&mut bytes).unwrap();
-            let file = open_owner(&bytes.into_inner(), true);
+            let file = open_owner(&compound(workbook), true);
             let err = file
                 .set(path, props! {Key::wire("NaMe")=>"Renamed"})
                 .unwrap_err();
