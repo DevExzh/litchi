@@ -913,10 +913,16 @@ fn equation_edits_preserve_sibling_drawings_in_both_branches() -> Result<()> {
 fn picture_fills_are_not_equation_previews() -> Result<()> {
     let fill =
         r#"<a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
-    for shared in [true, false] {
+    for (shared, empty) in [(true, false), (false, false), (false, true)] {
         let mut body = block(&format!("<a:p>{MATH}</a:p>"))
             .replace(r#"<a:spLocks noTextEdit="1" noMove="1" noResize="1"/>"#, "")
             .replace("<a:p/>", "<a:p><a:r><a:t>x</a:t></a:r></a:p>");
+        if empty {
+            body = body.replace(
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>",
+                "",
+            );
+        }
         if shared {
             body = body.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
         }
@@ -931,6 +937,11 @@ fn picture_fills_are_not_equation_previews() -> Result<()> {
             image_targets(&pkg, "/ppt/slides/slide2.xml"),
             image_targets(&after, "/ppt/slides/slide2.xml")
         );
+        let mut edit = after.edit()?;
+        edit.remove_equation(1usize, 0)?;
+        let removed = slide2(&edit.commit()?.into_package());
+        assert!(removed.contains(fill));
+        assert!(!removed.contains(">yz<"));
     }
     Ok(())
 }

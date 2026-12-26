@@ -835,6 +835,8 @@ impl Edit {
             .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
         if equation_only(block)
+            && !block.choice_picture
+            && (block.blip.is_none() || block.preview())
             && xml[block.range.clone()]
                 .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
         {
@@ -859,7 +861,10 @@ impl Edit {
             .get(index)
             .ok_or_else(|| invalid("the equation block disappeared"))?;
         let mut splice = Splice::default();
-        if !staged_block.shared && staged_block.equations == 0 {
+        if !staged_block.shared
+            && staged_block.equations == 0
+            && (block.blip.is_none() || block.preview() || block.choice_picture)
+        {
             let choice_shape = staged_block.drawing(site.element.start)?;
             // No equation is left: the shape stands without the block, with
             // the block's declarations it relies on.

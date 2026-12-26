@@ -34,10 +34,15 @@ pub(super) fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<
         let text = |range: &Range<usize>| block.bodies.iter().find(|b| range.contains(&b.start));
         for target in &block.fallback_shapes {
             if cnvpr_id(&xml[target.clone()])? == Some(id)
-                && let (Some(from), Some(to)) = (text(&shape), text(target))
+                && let Some(from) = text(&shape)
             {
                 shape = from.clone();
-                body = Some(to.clone());
+                body = text(target).cloned().or_else(|| {
+                    // A background-only shape may not have a text body yet.
+                    let end =
+                        target.start + xml[target.clone()].iter().rposition(|b| *b == b'<')?;
+                    Some(end..end)
+                });
                 break;
             }
         }
