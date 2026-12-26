@@ -962,7 +962,8 @@ pub(super) fn drawing_plan(
             let Some(attr) = key.attr() else {
                 return Ok(None);
             };
-            super::drawing::stage(&mut format, original, attr, name, &arg)?;
+            super::drawing::stage(&mut format, original, attr, name, &arg)
+                .map_err(|e| placement::spelled(e, props))?;
         }
     } else {
         for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
@@ -1098,7 +1099,16 @@ fn set_drawing(
     publish(file, limits, |edit| {
         if update.resource.is_some() || update.title.is_some() {
             edit.set_sheet_picture(&name, index, &change, &update)
-                .map_err(|err| placement::refusal(err, "src"))?;
+                .map_err(|err| {
+                    placement::refusal(
+                        err,
+                        if update.resource.is_some() {
+                            "src"
+                        } else {
+                            "title"
+                        },
+                    )
+                })?;
         } else if change != DrawingChange::default() {
             edit.set_sheet_drawing(&name, kind, index, &change)
                 .map_err(native)?;

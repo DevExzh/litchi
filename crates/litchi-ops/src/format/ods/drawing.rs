@@ -237,7 +237,8 @@ pub(super) fn stage(
         A::Brightness | A::Contrast => {
             let n: f64 = text
                 .trim()
-                .trim_end_matches('%')
+                .strip_suffix('%')
+                .unwrap_or(text.trim())
                 .parse()
                 .map_err(|_| bad())?;
             if !(-100.0..=100.0).contains(&n) {

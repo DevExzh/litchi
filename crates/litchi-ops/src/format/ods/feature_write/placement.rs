@@ -233,14 +233,24 @@ pub(super) fn refusal(error: litchi_odf_common::Error, key: &'static str) -> Err
 }
 
 pub(super) fn spelled(error: Error, props: &crate::Props<'_>) -> Error {
-    if let Some(name) = error.property_wire()
-        && let Some((key, _)) = props.iter().find(|(key, _)| {
-            super::features::PICTURE_TABLE
-                .resolve(key.as_str())
-                .is_ok_and(|(_, entry)| entry.spec.name == name)
-        })
-    {
-        return error.with_property_wire(key.as_str().to_owned());
+    if let Some(name) = error.property_wire() {
+        let mut geometry = None;
+        for (key, _) in props.iter() {
+            let Ok((_, entry)) = super::features::PICTURE_TABLE.resolve(key.as_str()) else {
+                continue;
+            };
+            if entry.spec.name == name {
+                return error.with_property_wire(key.as_str().to_owned());
+            }
+            if matches!(entry.spec.name, "x" | "y" | "width" | "height") {
+                geometry = Some(key.as_str());
+            }
+        }
+        if name == "rotation"
+            && let Some(key) = geometry
+        {
+            return error.with_property_wire(key.to_owned());
+        }
     }
     error
 }

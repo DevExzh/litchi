@@ -651,6 +651,15 @@ fn pictures_replace_only_one_reference_and_release_unused_images() {
             Ok(())
         })
         .must();
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .must()
+            .to_bytes()
+            .must(),
+        saved
+    );
     let result = edit.file();
     assert_eq!(
         prop(result, PICTURE, "contentType").as_deref(),

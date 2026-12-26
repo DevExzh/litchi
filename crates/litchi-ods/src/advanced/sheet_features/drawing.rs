@@ -669,7 +669,11 @@ pub(super) fn replace(
     if old.as_deref() == Some(path) {
         return splice_sheet(source, edits, limit);
     }
-    let new = super::set_attr(&xml[span.start..span.tag_end], &href, Some(path))?;
+    let new = crate::advanced::replace_attribute_value(
+        &xml[span.start..span.tag_end],
+        &href,
+        &litchi_core::xml::escape_xml(path),
+    )?;
     edits.push((span.start..span.tag_end, new.into_bytes()));
     let bytes = splice_sheet(source, edits, limit)?;
     litchi_odf_common::package::edit::prune_pictures(bytes, old.as_slice())
