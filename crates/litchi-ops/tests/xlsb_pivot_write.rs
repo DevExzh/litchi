@@ -215,3 +215,28 @@ fn empty_column_axis_has_no_member_index() {
     assert_eq!(line.payload(), [0; 12]);
     assert_eq!(axis.next().unwrap().kind(), kind::END_SXLI);
 }
+
+#[test]
+fn renaming_the_source_updates_both_views_of_a_shared_cache() {
+    let before = reports();
+    let edit = before
+        .edit(|tx| {
+            tx.set("/Sheet1", props! {Key::wire("name")=>"New one's data"})?;
+            Ok(())
+        })
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+    for index in [1, 2] {
+        let path = format!("/sheet[1]/pivottable[{index}]");
+        assert_eq!(prop(&reopened, &path, "source"), "'New one''s data'!A1:D4");
+    }
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before.to_bytes().unwrap()
+    );
+}
