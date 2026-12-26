@@ -7,6 +7,7 @@
 
 mod dom;
 mod props;
+mod table_look;
 mod theme;
 
 use std::collections::HashMap;
@@ -235,9 +236,9 @@ struct Reader<'p, 'r> {
     equation_limits: EquationLimits,
     /// (category, reason) pairs already reported once per document.
     reported: Vec<(Aspect, Cause)>,
-    /// The table styles that format some rows or columns apart.
-    conditional_styles: Vec<usize>,
-    /// The tables of such a style.
+    /// The parts of a table that each style formats apart, if any does.
+    conditional_styles: Vec<u16>,
+    /// The tables that show such a part.
     conditional_tables: u32,
 }
 
@@ -375,8 +376,10 @@ impl<'p> Reader<'p, '_> {
                     .and_then(|other| self.ids.styles.get(other).copied())
                     .filter(|other| *other != index)
             };
-            if style.child("tblStylePr").is_some() {
-                self.conditional_styles.push(index);
+            let parts = table_look::parts(style);
+            if parts != 0 {
+                self.conditional_styles.resize(self.ids.styles.len(), 0);
+                self.conditional_styles[index] = parts;
             }
             let mut paragraph = props::paragraph(style.child("pPr"), &self.ids);
             paragraph.style = None;
@@ -437,7 +440,7 @@ impl<'p> Reader<'p, '_> {
     /// style that it refers to.
     fn add_list(
         &mut self,
-        root: Node<'_>,
+        linked: &HashMap<&str, Node<'_>>,
         definition: Node<'_>,
         instance: Option<Node<'_>>,
         id: u32,
@@ -452,10 +455,7 @@ impl<'p> Reader<'p, '_> {
         let hex = |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
         let source = definition
             .child_val("numStyleLink")
-            .and_then(|style| {
-                root.children_named("abstractNum")
-                    .find(|source| source.child_val("styleLink") == Some(style))
-            })
+            .and_then(|style| linked.get(style).copied())
             .filter(|source| definition.child("lvl").is_none() && copy_of(*source, copies))
             .unwrap_or(definition);
         // Levels are large, and most lists have all nine.
@@ -530,13 +530,20 @@ impl<'p> Reader<'p, '_> {
         let mut abstracts: HashMap<String, usize> = HashMap::new();
         let mut sources = Vec::new();
         let mut copies = MAX_LIST_COPIES;
+        // The definitions that list styles name.
+        let mut linked = HashMap::new();
+        for definition in root.children_named("abstractNum") {
+            if let Some(style) = definition.child_val("styleLink") {
+                linked.entry(style).or_insert(definition);
+            }
+        }
         for definition in root.children_named("abstractNum") {
             let Some(id) = definition.attr("abstractNumId") else {
                 continue;
             };
             let index = self.model.numbering.definitions.len();
             let list_id = 0x1000_0000 + u32::try_from(index).unwrap_or(0);
-            self.add_list(root, definition, None, list_id, &mut copies);
+            self.add_list(&linked, definition, None, list_id, &mut copies);
             abstracts.insert(id.to_owned(), index);
             sources.push(definition);
         }
@@ -555,7 +562,7 @@ impl<'p> Reader<'p, '_> {
             let own = |level: Node<'_>| level.child("lvl").is_some();
             if instance.children_named("lvlOverride").any(own) && copy_of(source, &mut copies) {
                 let list_id = 0x2000_0000_u32.wrapping_add(id);
-                definition = self.add_list(root, source, Some(instance), list_id, &mut copies);
+                definition = self.add_list(&linked, source, Some(instance), list_id, &mut copies);
             }
             let start_overrides = instance
                 .children_named("lvlOverride")
@@ -817,12 +824,12 @@ impl<'p> Reader<'p, '_> {
         })
     }
 
-    /// Whether a table style or one of its parents formats rows or columns
-    /// apart.
-    fn conditional(&self, mut style: Option<usize>) -> bool {
+    /// Whether a table style or one of its parents formats some of the
+    /// `shown` parts apart.
+    fn conditional(&self, mut style: Option<usize>, shown: u16) -> bool {
         for _ in 0..64 {
             let Some(index) = style else { break };
-            if self.conditional_styles.contains(&index) {
+            if self.conditional_styles.get(index).copied().unwrap_or(0) & shown != 0 {
                 return true;
             }
             style = self
@@ -836,7 +843,9 @@ impl<'p> Reader<'p, '_> {
 
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
-        if !self.conditional_styles.is_empty() && self.conditional(props.style) {
+        if !self.conditional_styles.is_empty()
+            && self.conditional(props.style, table_look::shown(node.child("tblPr")))
+        {
             self.conditional_tables = self.conditional_tables.saturating_add(1);
         }
         let grid = node

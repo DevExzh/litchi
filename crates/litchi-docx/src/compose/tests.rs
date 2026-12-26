@@ -326,3 +326,79 @@ fn tabs_and_line_ends_in_run_text_become_tab_and_break_elements() {
         .collect::<String>();
     assert_eq!(shown, " a<tab>b<br>c  d<br>ebox<tab>cell<br>next");
 }
+
+/// The package of `document` with another payload for one part.
+fn with_part(document: &Document, part: &str, payload: String) -> crate::Package {
+    let bytes = write(document).unwrap().package.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new(part).unwrap();
+    package
+        .replace_part_payloads(vec![(uri, payload.into_bytes())])
+        .unwrap();
+    let mut output = Vec::new();
+    package.write_to(&mut output).unwrap();
+    crate::Package::from_bytes(&output).unwrap()
+}
+
+const NAMESPACE: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+
+/// Reading that compares every definition with every other one takes minutes.
+#[test]
+fn many_linked_lists_and_conditional_table_styles_read_in_linear_time() {
+    let lists: String = (0..40_000)
+        .map(|index| {
+            format!(
+                r#"<w:abstractNum w:abstractNumId="{index}"><w:numStyleLink w:val="Q"/></w:abstractNum>"#
+            )
+        })
+        .collect();
+    let numbering = format!(
+        r#"<w:numbering {NAMESPACE}>{lists}<w:abstractNum w:abstractNumId="50000"><w:styleLink w:val="Q"/><w:lvl w:ilvl="0"><w:start w:val="7"/></w:lvl></w:abstractNum></w:numbering>"#
+    );
+    let (result, _) = read(&with_part(&sample(), "/word/numbering.xml", numbering)).unwrap();
+    let definitions = &result.numbering.definitions;
+    assert_eq!(definitions.len(), 40_001);
+    assert_eq!(definitions[39_999].levels[0].start, 7);
+
+    let mut document = Document::default();
+    let plain = Table {
+        props: TableProps {
+            style: Some(20_000),
+            ..TableProps::default()
+        },
+        rows: vec![Row {
+            cells: vec![Cell {
+                blocks: vec![paragraph(vec![text("cell")])],
+                ..Cell::default()
+            }],
+            ..Row::default()
+        }],
+        ..Table::default()
+    };
+    document.body = (0..10_000).map(|_| Block::Table(plain.clone())).collect();
+    let style = |index: usize, content: &str| {
+        format!(
+            r#"<w:style w:type="table" w:styleId="S{index}"><w:name w:val="S{index}"/>{content}</w:style>"#
+        )
+    };
+    let styles: String = (0..20_000)
+        .map(|index| style(index, r#"<w:tblStylePr w:type="firstRow"/>"#))
+        .chain([style(20_000, "")])
+        .collect();
+    document.styles = (0..=20_000)
+        .map(|index| Style {
+            id: format!("S{index}"),
+            name: format!("S{index}"),
+            kind: StyleKind::Table,
+            ..sample().styles[0].clone()
+        })
+        .collect();
+    let package = with_part(
+        &document,
+        "/word/styles.xml",
+        format!(r#"<w:styles {NAMESPACE}>{styles}</w:styles>"#),
+    );
+    let (result, notices) = read(&package).unwrap();
+    assert_eq!(result.body.len(), 10_000);
+    assert!(notices.is_empty(), "{notices:?}");
+}
