@@ -170,10 +170,7 @@ impl Pptx {
         } else {
             self.editable_owner()?
         };
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut native = self.native_edit(&source, limits)?;
         let mut inserted = None;
         match change {
             Change::Insert {
@@ -202,6 +199,17 @@ impl Pptx {
             Change::Remove { row } => native.remove_table_row(slide, shape, Position::new(row))?,
         }
         self.commit_native(source, native).map(|c| (c, inserted))
+    }
+
+    /// Start a native edit of the whole package of `source`.
+    pub(super) fn native_edit(
+        &self,
+        source: &Editable,
+        limits: &SemanticLimits,
+    ) -> Result<litchi_pptx::opened::Edit> {
+        super::smartart::eager(source, self.0.ooxml_limits)?
+            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
+            .map_err(super::write::native_error)
     }
 
     /// Publish a native drawing edit over `source`.
@@ -255,10 +263,7 @@ impl Pptx {
         let slide = slide_table(&table)?;
         let shape = table.handle.position().get();
         let source = self.editable_owner_for_write()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut native = self.native_edit(&source, limits)?;
         let grid = if options.needs_grid() {
             table.table_grid()?
         } else {
@@ -763,10 +768,7 @@ impl Pptx {
             .name
             .get_or_insert_with(|| format!("Table {}", ordinal + 1));
         let source = self.editable_owner()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let id = edit.add_table(slide, &cells, bounds)?;
         let (position, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Table)?;
@@ -783,9 +785,7 @@ impl Pptx {
                 .limits(super::write::request::Owner::Payload, limits)
                 .max_staged_bytes(),
         )?;
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
+        let commit = self.commit_native(source, edit)?;
         let path = Path::parse(&format!(
             "/slide[{}]/table[{}]",
             slide + 1,
@@ -793,16 +793,9 @@ impl Pptx {
         ))
         .map(Path::into_owned)
         .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
-        after.verify_inserted_drawing(&path, Kind::Table, id, 0)?;
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        commit
+            .after
+            .verify_inserted_drawing(&path, Kind::Table, id, 0)?;
+        Ok((commit, path))
     }
 }
