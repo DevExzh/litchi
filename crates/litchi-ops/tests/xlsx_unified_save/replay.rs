@@ -162,3 +162,32 @@ fn many_short_sheets_keep_their_layout() {
     assert_eq!(last.matches("<col ").count(), 4);
     assert!(last.contains("zoomScale=\"130\"") && last.contains("pageMargins"));
 }
+
+#[test]
+fn punctuation_in_a_string_does_not_reorder_sheets() {
+    let source = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/",
+            litchi_ops::NewNode::wire("sheet").prop(Key::wire("name"), "Later"),
+        )
+        .unwrap()
+        .file;
+    for (formula, first) in [("LEN(\"!\")", false), ("Later!A1", true)] {
+        let file = source
+            .set("/Sheet1/B1", props! {Key::wire("formula")=>formula})
+            .unwrap();
+        let dump = file.dump().unwrap();
+        let add = dump
+            .items()
+            .iter()
+            .position(|i| i.kind.as_deref() == Some("sheet"))
+            .unwrap();
+        let cell = dump
+            .items()
+            .iter()
+            .position(|i| i.path.as_deref() == Some("/sheet[1]/B1"))
+            .unwrap();
+        assert_eq!(add < cell, first);
+    }
+}

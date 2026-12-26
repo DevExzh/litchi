@@ -108,18 +108,19 @@ impl Budget {
     pub(super) fn admit(
         &mut self,
         index: usize,
-        props: &Props<'_>,
+        props: Option<&Props<'_>>,
         columns: usize,
     ) -> Option<usize> {
         let s = self.sheets.get_mut(index)?;
         let (slot, growth, cost) = if columns != 0 {
-            let growth = 64 + 24 * props.len();
+            let growth = 112;
             let cost = 2 * (s.before + self.widths + s.widths)
                 + 2048
                 + columns * size_of::<Change>()
                 + 4 * growth * (self.edits - s.edits + 1);
             (s.slot, growth, cost)
         } else {
+            let props = props?;
             let growth = 128 + payload(props);
             let copies = if index == 0 || props.get(Key::wire("scope")).is_some() {
                 4 * (self.edits + 1)

@@ -4,10 +4,53 @@ use crate::{Key, transaction::SemanticLimits};
 
 mod history;
 
+// Keep spans as coordinates until the retained history admits them.
+// In particular, an omitted column never allocates a path or property list.
+struct Band {
+    sheet: usize,
+    first: litchi_sheet::Column,
+    last: litchi_sheet::Column,
+    width: Option<litchi_xlsx::Width>,
+    level: u8,
+    hidden: bool,
+    collapsed: bool,
+    slot: usize,
+}
+
+impl Band {
+    fn command(self) -> BatchItem<'static> {
+        let mut props = Props::with_capacity(1);
+        if let Some(w) = self.width {
+            props.push(Key::wire("width"), w.get());
+        }
+        if self.hidden {
+            props.push(Key::wire("hidden"), true);
+        }
+        if self.level > 0 {
+            props.push(Key::wire("outlineLevel"), i64::from(self.level));
+        }
+        if self.collapsed {
+            props.push(Key::wire("collapsed"), true);
+        }
+        let (index, first, last) = (self.sheet, self.first.a1(), self.last.a1());
+        let mut item = BatchItem::new("set");
+        item.path = Some(
+            if first == last {
+                format!("/sheet[{index}]/col[{first}]")
+            } else {
+                format!("/sheet[{index}]/{first}:{last}")
+            }
+            .into(),
+        );
+        item.props = Some(props);
+        item
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sheets {
     items: Vec<(usize, &'static str, BatchItem<'static>)>,
-    columns: Vec<(usize, usize, BatchItem<'static>)>,
+    columns: Vec<Band>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
     warnings: Vec<super::Error>,
 }
@@ -93,34 +136,29 @@ impl Sheets {
             while let Some(next) = cols.next_if(|c| c.index().get() == last.get() + 1 && same(c)) {
                 last = next.index();
             }
-            let mut props = Props::new();
-            if let Some(w) = col.width() {
-                props.push(Key::wire("width"), w.get());
+            if col.width().is_none()
+                && !col.hidden()
+                && !col.collapsed()
+                && col.outline().get() == 0
+            {
+                continue;
             }
-            if col.hidden() {
-                props.push(Key::wire("hidden"), true);
+            // Even the smallest span increases both subsequent endpoints.
+            let n = self.columns.len();
+            if n * n * 64 >= SemanticLimits::default().max_snapshot_bytes() {
+                self.skipped.insert((index, "column layout"));
+                break;
             }
-            if col.outline().get() > 0 {
-                props.push(Key::wire("outlineLevel"), i64::from(col.outline().get()));
-            }
-            if col.collapsed() {
-                props.push(Key::wire("collapsed"), true);
-            }
-            let count = (last.get() - first.get() + 1) as usize;
-            let (first, last) = (first.a1(), last.a1());
-            let mut item = BatchItem::new("set");
-            item.path = Some(
-                if first == last {
-                    format!("/sheet[{index}]/col[{first}]")
-                } else {
-                    format!("/sheet[{index}]/{first}:{last}")
-                }
-                .into(),
-            );
-            if !props.is_empty() {
-                item.props = Some(props);
-                self.columns.push((index, count, item));
-            }
+            self.columns.push(Band {
+                sheet: index,
+                first,
+                last,
+                width: col.width(),
+                level: col.outline().get(),
+                hidden: col.hidden(),
+                collapsed: col.collapsed(),
+                slot: 0,
+            });
         }
         let mut refs = String::new();
         for (number, area) in merges.enumerate() {
@@ -311,34 +349,36 @@ impl Sheets {
                         .as_ref()
                         .and_then(|p| p.get(Key::wire("formula")))
                         .and_then(crate::PropValue::as_text)
-                        .is_some_and(|s| s.contains('!'))
+                        .is_some_and(|s| {
+                            s.contains('!')
+                                && s.split('"').step_by(2).any(|part| part.contains('!'))
+                        })
                 });
             let mut budget = history::Budget::new(&out.items, sheets);
-            let mut early = Vec::new();
-            for (index, count, item) in self.columns {
-                if let Some(slot) = budget
-                    .admit(index, item.props.as_ref().expect("column"), count)
-                    .filter(|&i| i != 0)
-                {
-                    early.push((slot, item));
+            self.columns.retain_mut(|band| {
+                let count = (band.last.get() - band.first.get() + 1) as usize;
+                if let Some(slot) = budget.admit(band.sheet, None, count).filter(|&i| i != 0) {
+                    band.slot = slot;
+                    true
                 } else {
-                    self.skipped.insert((index, "column layout"));
+                    self.skipped.insert((band.sheet, "column layout"));
+                    false
                 }
-            }
+            });
             let mut end = out.items.len();
-            out.items.resize_with(end + early.len(), BatchItem::default);
-            for (offset, (slot, item)) in early.into_iter().enumerate().rev() {
+            out.items.reserve_exact(self.columns.len());
+            out.items
+                .resize_with(end + self.columns.len(), BatchItem::default);
+            for (offset, band) in self.columns.into_iter().enumerate().rev() {
+                let slot = band.slot;
                 for i in (slot..end).rev() {
                     out.items.swap(i, i + offset + 1);
                 }
-                out.items[slot + offset] = item;
+                out.items[slot + offset] = band.command();
                 end = slot;
             }
             for (index, what, item) in self.items {
-                if budget
-                    .admit(index, item.props.as_ref().expect("extra"), 0)
-                    .is_none()
-                {
+                if budget.admit(index, item.props.as_ref(), 0).is_none() {
                     // A populated anchor already has a command. Preserve its
                     // merge even when a separate list would exceed the budget.
                     if let Some(list) = item
@@ -393,16 +433,36 @@ impl Sheets {
                             .is_some_and(|p| p.get(Key::wire("name")).is_some())
                 })
                 .map_or(1, |i| i + 1);
-            let mut body = Vec::new();
-            for item in out.items.split_off(first) {
-                if item.kind.as_deref() == Some("sheet") {
-                    out.items.push(item);
-                } else {
-                    body.push(item);
+            // Stable permutation with one destination index per item.
+            // Rebuilding the body would hold several copies of the entire batch.
+            let mut tab = 0;
+            let mut body = out.items[first..]
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("sheet"))
+                .count()
+                + names.len();
+            let mut dest: Vec<_> = out.items[first..]
+                .iter()
+                .map(|item| {
+                    let next = if item.kind.as_deref() == Some("sheet") {
+                        &mut tab
+                    } else {
+                        &mut body
+                    };
+                    *next += 1;
+                    *next - 1
+                })
+                .collect();
+            dest.extend(tab..tab + names.len());
+            out.items.reserve_exact(names.len());
+            out.items.extend(names);
+            for i in 0..dest.len() {
+                while dest[i] != i {
+                    let to = dest[i];
+                    out.items.swap(first + i, first + to);
+                    dest.swap(i, to);
                 }
             }
-            out.items.extend(names);
-            out.items.extend(body);
         }
         // A print area or a title changes the defined-name catalog.
         if let Some(slot) = out.items.iter().position(|i| {
