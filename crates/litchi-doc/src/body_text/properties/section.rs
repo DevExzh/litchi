@@ -420,9 +420,14 @@ impl Edit {
         Ok(())
     }
 
-    pub(crate) fn append_section(&mut self, values: &[SectionValue]) -> Result<Position> {
+    pub(crate) fn append_section(
+        &mut self,
+        values: &[SectionValue],
+        at: Option<u32>,
+    ) -> Result<Position> {
         use crate::tracked_revision::{RevisionEditor, Splices, StorySlot, StoryText};
-        self.ensure_replacement_capacity(2)?;
+        let added = if at.is_some() { 1 } else { 2 };
+        self.ensure_replacement_capacity(added)?;
         self.ensure_operation_capacity()?;
         let sections = self.editor.sections().map_err(Error::Invalid)?;
         let (_, _, before) = sections
@@ -445,12 +450,30 @@ impl Edit {
             RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, bounds);
         }
         let mut candidate = self.editor.clone();
-        let text = StoryText::section_break().map_err(Error::Invalid)?;
+        let (end, text) = if let Some(cp) = at {
+            if cp < sections[sections.len() - 1].0
+                || cp >= end
+                || self.editor.is_in_table_at_cp(cp).map_err(Error::Invalid)?
+                || self
+                    .editor
+                    .is_inside_field(StorySlot::Main, cp)
+                    .map_err(Error::Invalid)?
+            {
+                return Err(Error::Refused(Refusal::StructuralContent));
+            }
+            self.refuse_tracked(cp, cp + 1)?;
+            (
+                cp,
+                StoryText::section_mark(&self.editor, cp).map_err(Error::Invalid)?,
+            )
+        } else {
+            (end, StoryText::section_break().map_err(Error::Invalid)?)
+        };
         candidate
             .splice_story(&mut work, StorySlot::Main, 0, (end, end), &text)
-            .and_then(|()| candidate.split_final_section(after.as_deref()))
+            .and_then(|()| candidate.split_final_section(end + 1, after.as_deref()))
             .map_err(Error::Invalid)?;
-        self.adopt_stories(candidate, work, 2)?;
+        self.adopt_stories(candidate, work, added)?;
         Ok(Position::new(sections.len() - 1))
     }
 

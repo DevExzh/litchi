@@ -17,7 +17,12 @@ pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
             "dump skipped DOC properties that cannot be replayed on a blank document",
         );
     }
-    let (section, skipped) = doc::replay_section(source);
+    let (section, skipped) = if source.parsed().sections().len() > 1 {
+        marks::final_layout(out, source);
+        (Props::new(), false)
+    } else {
+        doc::replay_section(source, 0)
+    };
     if skipped {
         warn(
             out,

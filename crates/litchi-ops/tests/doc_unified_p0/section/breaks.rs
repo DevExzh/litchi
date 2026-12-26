@@ -116,3 +116,81 @@ fn removing_a_break_keeps_the_page_break_beside_it() {
     );
     assert!(after.get("/section[2]").is_err());
 }
+
+#[test]
+fn replay_preserves_each_break_layout_and_own_story() {
+    let doc = sections()
+        .set(
+            FIRST,
+            Props::from_wire([
+                ("columns", "2"),
+                ("type", "continuous"),
+                ("titlePage", "true"),
+            ]),
+        )
+        .unwrap()
+        .set(
+            "/section[2]",
+            Props::from_wire([
+                ("pageStart", "7"),
+                ("orientation", "landscape"),
+                ("vAlign", "center"),
+            ]),
+        )
+        .unwrap()
+        .set("/section[3]", Props::from_wire([("marginRight", "45pt")]))
+        .unwrap()
+        .add(
+            FIRST,
+            NewNode::wire("header")
+                .prop(Key::wire("type"), "first")
+                .prop(Key::wire("text"), "title"),
+        )
+        .unwrap()
+        .file;
+    let back = crate::layout::replay(&doc);
+    for path in [FIRST, "/section[2]", "/section[3]"] {
+        for key in [
+            "type",
+            "columns",
+            "pageStart",
+            "orientation",
+            "vAlign",
+            "marginLeft",
+            "marginRight",
+            "titlePage",
+        ] {
+            assert_eq!(
+                prop(&back, path, key),
+                prop(&doc, path, key),
+                "{path} {key}"
+            );
+        }
+    }
+    for path in ["/header[1]", "/header[2]", "/header[3]", "/footer[1]"] {
+        assert_eq!(text(&back, path), text(&doc, path));
+    }
+}
+
+#[test]
+fn page_and_column_break_types_replay_beside_a_section() {
+    let mut doc = create(litchi_core::FileFormat::Doc).unwrap();
+    for kind in ["column", "page"] {
+        doc = doc
+            .add(
+                "/body/p[1]",
+                NewNode::wire("pagebreak").prop(Key::wire("type"), kind),
+            )
+            .unwrap()
+            .file;
+    }
+    let doc = doc.add("/body", NewNode::wire("section")).unwrap().file;
+    let copy = crate::layout::replay(&doc);
+    for (path, kind) in [
+        ("/body/p[1]/pagebreak[1]", "column"),
+        ("/body/p[1]/pagebreak[2]", "page"),
+    ] {
+        assert_eq!(prop(&copy, path, "breakType").as_deref(), Some(kind));
+    }
+    assert!(copy.get("/body/p[2]/pagebreak[1]").is_err());
+}

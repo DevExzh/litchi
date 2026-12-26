@@ -48,7 +48,25 @@ impl Edit<'_> {
         &mut self,
         values: &[super::body_text::SectionValue],
     ) -> Result<super::Position> {
-        self.inner_mut()?.append_section(values).map_err(Into::into)
+        self.inner_mut()?
+            .append_section(values, None)
+            .map_err(Into::into)
+    }
+
+    /// Split the final section immediately before the specified paragraph mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses positions outside the final section and tracked or protected content.
+    pub fn split_section(
+        &mut self,
+        position: super::Position,
+        values: &[super::body_text::SectionValue],
+    ) -> Result<super::Position> {
+        let cp = self.body_paragraph_range(position)?.end();
+        self.inner_mut()?
+            .append_section(values, Some(cp))
+            .map_err(Into::into)
     }
 
     /// Remove the break ending a section. Its text joins the following section.
