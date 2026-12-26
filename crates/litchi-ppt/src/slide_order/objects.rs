@@ -7,6 +7,23 @@ use super::{FormattingChange, Result, StructuralChange, Transaction, read_payloa
 use crate::{RecordType as T, record_wire as wire};
 use std::collections::{BTreeSet, HashSet};
 
+/// The name belongs to the tag, not to its opaque data blob. Only the
+/// named Office extensions define a record sequence inside the blob.
+pub(super) fn tag_version(mut payload: &[u8]) -> Option<u8> {
+    while !payload.is_empty() {
+        let field = wire::payload(payload).ok()?;
+        if wire::record_type(payload).ok()? == T::CString.as_u16() {
+            return match field.strip_prefix(b"_\0_\0_\0P\0P\0T\0")? {
+                [b'9', 0] => Some(9),
+                [b'1', 0, v @ b'0'..=b'2', 0] => Some(10 + v - b'0'),
+                _ => None,
+            };
+        }
+        payload = &payload[wire::HEADER_LEN + field.len()..];
+    }
+    None
+}
+
 #[derive(Default)]
 struct Uses {
     objects: HashSet<u32>,
@@ -74,6 +91,7 @@ impl Uses {
                 );
                 return Ok(());
             },
+            T::ProgBinaryTag if tag_version(data).is_none() => return Ok(()),
             T::PPDrawing
             | T::BinaryTagData
             | T::Slide
@@ -107,7 +125,7 @@ impl Transaction {
                 .record()
                 .children
                 .iter()
-                .any(|r| r.record_type == T::ExObjList)
+                .any(|r| matches!(r.record_type, T::ExObjList | T::SoundCollection))
             || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
         {
             return Ok(());
@@ -141,14 +159,10 @@ impl Transaction {
             };
             match T::from(wire::record_type(page)?) {
                 T::Slide if !kept.contains(&id) => {
-                    // Old, inactive payloads can be incomplete.
-                    let _ = gone.scan(page, depth);
+                    gone.scan(page, depth)?;
                 },
                 T::Slide | T::Notes | T::Handout | T::MainMaster => {
-                    if live.scan(page, depth).is_err() {
-                        // Opaque owners might still use a definition.
-                        return Ok(());
-                    }
+                    live.scan(page, depth)?;
                 },
                 _ => {},
             }
@@ -175,7 +189,7 @@ impl Transaction {
                     if matches!(rewrite.owner, Owner::Slide(_) | Owner::Persist(_))
                         && !rewrite.before.is_empty()
                     {
-                        let _ = gone.scan(&rewrite.before, depth);
+                        gone.scan(&rewrite.before, depth)?;
                     }
                 }
             }
@@ -189,7 +203,7 @@ impl Transaction {
                     && let Some(slide) = self.source.document.slides().get(pos)
                     && let Ok(record) = source.0.record_bytes_in_snapshot(slide.persist_id())
                 {
-                    let _ = gone.scan(record, depth);
+                    gone.scan(record, depth)?;
                 }
             }
         }
@@ -203,15 +217,18 @@ impl Transaction {
         gone.objects
             .retain(|id| *id != 0 && !live.objects.contains(id));
         gone.links.retain(|id| *id != 0 && !live.links.contains(id));
-        if gone.objects.is_empty() && gone.links.is_empty() {
+        // Actions, animations and transitions refer directly to the sound
+        // collection. A media object can also keep the same sound alive.
+        let mut sounds = gone.sounds;
+        sounds.remove(&0);
+        if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
             return Ok(());
         }
         let mut removed = BTreeSet::new();
         let mut retained = HashSet::new();
         let mut tips = HashSet::new();
-        let mut sounds = HashSet::new();
         let before = doc.bytes();
-        let after = filter(before, &mut |r| {
+        let mut after = filter(before, &mut |r| {
             if wire::record_type(r)? != T::ExObjList.as_u16() {
                 return Ok(None);
             }
@@ -239,13 +256,14 @@ impl Transaction {
             })?;
             Ok(list.map(|list| if list.len() == 20 { Vec::new() } else { list }))
         })?;
-        let Some(mut after) = after else {
-            return Ok(());
-        };
         sounds.retain(|id| !live.sounds.contains(id));
-        if !tips.is_empty() || !sounds.is_empty() {
-            after = prune_extras(&after, &tips, &sounds, 0)?.unwrap_or(after);
+        if (!tips.is_empty() || !sounds.is_empty())
+            && let Some(cleaned) =
+                prune_extras(after.as_deref().unwrap_or(before), &tips, &sounds, 0)?
+        {
+            after = Some(cleaned);
         }
+        let Some(after) = after else { return Ok(()) };
         let mut rewrites = vec![Rewrite {
             owner: Owner::Document,
             before: before.into(),
@@ -350,23 +368,24 @@ fn prune_extras(
         match (depth, ty) {
             (0, T::SoundCollection) if !sounds.is_empty() => {},
             (1, T::Sound) => {
-                if let Some(Ok(id)) = wire::children(r)?.nth(2)
-                    && wire::record_type(id)? == T::CString.as_u16()
-                    && let Ok(id) = crate::text_edit::decode_utf16(wire::payload(id)?)
-                    && let Ok(id) = id.parse::<u32>()
-                    && sounds.contains(&id)
-                {
-                    return Ok(Some(Vec::new()));
+                // The file extension before the ID is optional.
+                for field in wire::children(r)? {
+                    let field = field?;
+                    if wire::record_type(field)? == T::CString.as_u16()
+                        && wire::record_instance(field)? == 2
+                        && field.len() <= wire::HEADER_LEN + 20
+                        && let Ok(id) = crate::text_edit::decode_utf16(wire::payload(field)?)
+                        && let Ok(id) = id.parse::<u32>()
+                        && sounds.contains(&id)
+                    {
+                        return Ok(Some(Vec::new()));
+                    }
                 }
                 return Ok(None);
             },
             (0, T::DocInfoList) | (1, T::ProgTags) | (3, T::BinaryTagData) if !tips.is_empty() => {
             },
-            (2, T::ProgBinaryTag)
-                if wire::children(r)?
-                    .next()
-                    .transpose()?
-                    .is_some_and(|name| name.get(8..) == Some(&wire::utf16("___PPT9"))) => {},
+            (2, T::ProgBinaryTag) if tag_version(wire::payload(r)?) == Some(9) => {},
             (4, T::ExternalHyperlink9) => {
                 if let Some(Ok(atom)) = wire::children(r)?.next()
                     && wire::record_type(atom)? == T::ExternalHyperlinkAtom.as_u16()
@@ -398,10 +417,7 @@ pub(super) fn without_playback(page: &[u8], id: u32) -> Result<Option<Vec<u8>>> 
         }
         filter(tags, &mut |tag| {
             if wire::record_type(tag)? != T::ProgBinaryTag.as_u16()
-                || wire::children(tag)?
-                    .next()
-                    .transpose()?
-                    .is_none_or(|name| name.get(8..) != Some(&wire::utf16("___PPT10")))
+                || tag_version(wire::payload(tag)?) != Some(10)
             {
                 return Ok(None);
             }

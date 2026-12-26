@@ -290,19 +290,31 @@ impl Transaction {
             let old = without_playback.as_deref().unwrap_or(old);
             // BuildAtom and VisualShapeAtom both carry the shape ID at
             // offset 8 in their payload. Do not refuse unrelated animations.
-            for child in wire::children(old)? {
-                let child = child?;
-                if matches!(
-                    RecordType::from(wire::record_type(child)?),
-                    RecordType::ProgTags | RecordType::BuildList
-                ) && child.windows(20).any(|w| {
+            let mentions_target = |records: &[u8]| {
+                records.windows(20).any(|w| {
                     w[16..] == id.to_le_bytes()
                         && matches!(
                             RecordType::from(u16::from_le_bytes([w[2], w[3]])),
                             RecordType::VisualShapeAtom | RecordType::BuildAtom
                         )
-                }) {
-                    return Err(fixed(ANIMATED));
+                })
+            };
+            for child in wire::children(old)? {
+                let child = child?;
+                match RecordType::from(wire::record_type(child)?) {
+                    RecordType::BuildList if mentions_target(child) => return Err(fixed(ANIMATED)),
+                    RecordType::ProgTags => {
+                        for tag in wire::children(child)? {
+                            let tag = tag?;
+                            if wire::record_type(tag)? == RecordType::ProgBinaryTag.as_u16()
+                                && super::objects::tag_version(wire::payload(tag)?) == Some(10)
+                                && mentions_target(tag)
+                            {
+                                return Err(fixed(ANIMATED));
+                            }
+                        }
+                    },
+                    _ => {},
                 }
             }
             let dg = drawing(old)?;

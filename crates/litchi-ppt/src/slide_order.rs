@@ -4147,9 +4147,9 @@ impl Patch {
 
     /// Converts this patch to the common bounded deterministic-JSON envelope.
     ///
-    /// Operations use only semantic zero-based positions, exact artifact
-    /// SHA-256, and a content-free order fingerprint; native slide and persist
-    /// identifiers are never serialized.
+    /// Structural operations use zero-based positions and exact artifact
+    /// and order fingerprints. A restoration payload may retain slide and
+    /// persist identifiers so the next operation can verify the document.
     ///
     /// Structural operations bind the SHA-256 of the exact artifacts they
     /// start from and end at. Commit does not compute those digests: the
@@ -6634,6 +6634,11 @@ fn scan_slide_relationships(root: &crate::Record) -> Result<SlideRelationships> 
 }
 
 fn scan_ppt_record(record: &crate::Record, output: &mut SlideRelationships) -> Result<()> {
+    if record.record_type == crate::RecordType::ProgBinaryTag
+        && objects::tag_version(&record.data).is_none()
+    {
+        return Ok(());
+    }
     if record.record_type == crate::RecordType::InteractiveInfoAtom {
         scan_interactive_atom(&record.data, output)?;
     } else if record.record_type == crate::RecordType::ExternalObjectRefAtom {
@@ -7571,6 +7576,11 @@ fn rewrite_slide_relationships(
     pictures: &BTreeMap<u32, u32>,
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
+    if root.record_type == crate::RecordType::ProgBinaryTag
+        && objects::tag_version(&root.data).is_none()
+    {
+        return Ok(());
+    }
     if root.record_type == crate::RecordType::InteractiveInfoAtom {
         rewrite_interactive_atom(&mut root.data, hyperlinks, sounds)?;
     } else if root.record_type == crate::RecordType::ExternalObjectRefAtom {

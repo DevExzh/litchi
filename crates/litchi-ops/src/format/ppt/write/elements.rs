@@ -814,19 +814,35 @@ fn admit_run(
             .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
+        // Validate against the shared vocabulary before narrowing a valid
+        // request to the single bit available in a binary character style.
+        let mut entry = *entry;
+        if entry.spec.name == "underline" {
+            entry.spec.ty =
+                crate::value::ValueType::Token(&crate::format::presentation_values::UNDERLINE);
+        }
         entry
             .prepare(op, value, |setter, scalar| {
                 match (setter, scalar) {
                     (RunSetter::Language, Some(Scalar::Text(tag))) => {
                         language = Some(TextLanguage::from_tag(tag).ok_or_else(|| {
-                            invalid(
-                                "a PPT proofing language needs a tag with a Windows language ID",
-                            )
-                            .with_property_wire("lang")
+                            if tag.trim().is_empty()
+                                || tag.len() > 1024
+                                || litchi_core::metadata::keywords::Lang::new(tag).is_err()
+                            {
+                                invalid("invalid proofing language tag")
+                            } else {
+                                unsupported(
+                                    "no matching Windows language identifier for this PPT language",
+                                )
+                            }
                             .with_suggestion("for example en-US or ja-JP")
                         })?);
                     },
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
+                        if name.len() <= 1024 && !name.contains(char::is_control) && name.encode_utf16().count() > 31 {
+                            return Err(unsupported("PPT typefaces are limited to 31 UTF-16 units"));
+                        }
                         let index = fonts.index(file, name)?;
                         let slot = if entry.spec.name == "font.ea" {
                             &mut style.east_asian_font
@@ -842,14 +858,16 @@ fn admit_run(
                             return Err(unsupported("conflicting PowerPoint property assignments"));
                         }
                         let n = match value {
-                            Scalar::Text(s) => crate::value::parse_integer(
-                                s.strip_suffix('%').unwrap_or(s),
-                            )
-                            .ok()
-                            .filter(|n| (-100..=100).contains(n))
-                            .ok_or_else(|| {
-                                invalid("baseline is an integral percentage between -100 and 100")
-                            })? as i16,
+                            Scalar::Text(s) => {
+                                let number = s.strip_suffix('%').unwrap_or(s);
+                                if matches!(s.trim(), "super" | "sub" | "none" | "false") ||
+                                    crate::value::parse_number(number).is_ok_and(|n| n.fract() != 0.0 && n.abs() <= 100.0) {
+                                    return Err(unsupported("PPT baseline requires a whole percentage"));
+                                }
+                                crate::value::parse_integer(number).ok()
+                                    .filter(|n| (-100..=100).contains(n))
+                                    .ok_or_else(|| invalid("baseline is an integral percentage between -100 and 100"))? as i16
+                            },
                             Scalar::Bool(enabled) => {
                                 script = Some(Script {
                                     subscript: entry.spec.name == "subscript",
@@ -880,7 +898,15 @@ fn admit_run(
                     (RunSetter::Bold, Some(Scalar::Bool(value))) => format.bold = Some(value),
                     (RunSetter::Italic, Some(Scalar::Bool(value))) => format.italic = Some(value),
                     (RunSetter::Underline, Some(Scalar::Token(value))) => {
-                        format.underline = Some(value != "none");
+                        format.underline = Some(match value {
+                            "single" => true,
+                            "none" => false,
+                            _ => {
+                                return Err(unsupported(
+                                    "PPT supports only single underline or none",
+                                ));
+                            },
+                        });
                     },
                     (RunSetter::Size, Some(Scalar::Length(length))) => {
                         let points = length.points();

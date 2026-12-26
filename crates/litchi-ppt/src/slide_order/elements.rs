@@ -635,9 +635,9 @@ impl Transaction {
     /// A URL or slide link appends an `ExHyperlinkContainer` to the live
     /// document's external-object list (raising its identifier seed) and,
     /// with a tooltip, an `ExHyperlink9Container` screen tip to its
-    /// `___PPT9` tag; a jump needs no definition. Definitions a replaced or
-    /// removed link leaves unused are kept, as `PowerPoint` keeps them. An
-    /// equal link is an exact no-op.
+    /// `___PPT9` tag. A jump needs no definition. At commit, removing or
+    /// replacing the last reference releases the definition and its screen
+    /// tip. Shared definitions survive. An equal link is an exact no-op.
     ///
     /// # Errors
     ///
