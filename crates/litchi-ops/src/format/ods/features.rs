@@ -661,6 +661,7 @@ impl Rule {
     }
 
     /// The projection of a format's first rule.
+    #[cold]
     pub(super) fn of(format: &cf::Format) -> Option<Self> {
         Some(match format.rules.first()? {
             cf::Rule::ColorScale(_) => Self::new(CfKind::ColorScale),
@@ -700,6 +701,7 @@ impl Rule {
     }
 
     /// The projection of a `calcext:condition` value.
+    #[cold]
     fn condition(value: &str) -> Option<Self> {
         let value = value.trim();
         let a1 = |text: &str| shown(text.trim());

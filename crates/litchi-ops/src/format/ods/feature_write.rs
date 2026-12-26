@@ -1164,84 +1164,74 @@ struct CfType {
     below: bool,
 }
 
+// The first spelling is the element word when OfficeCLI accepts the
+// kind directly. The other spellings are aliases of the type property.
+static RULE_TYPES: &[(&str, CfKind)] = &[
+    ("cellIs highlight", CfKind::CellIs),
+    ("formulaCF formula expression", CfKind::Formula),
+    ("colorScale", CfKind::ColorScale),
+    ("dataBar", CfKind::DataBar),
+    ("iconSet", CfKind::IconSet),
+    (
+        "topN top10 top topPercent bottom bottomN bottomPercent",
+        CfKind::TopN,
+    ),
+    ("aboveAverage belowAverage", CfKind::AboveAverage),
+    ("duplicateValues", CfKind::DuplicateValues),
+    ("uniqueValues", CfKind::UniqueValues),
+    ("containsText contains", CfKind::Text(0)),
+    ("dateOccurring timePeriod", CfKind::TimePeriod),
+    ("notContainsText notContains", CfKind::Text(1)),
+    ("beginsWith", CfKind::Text(2)),
+    ("endsWith", CfKind::Text(3)),
+    ("containsBlanks", CfKind::ContainsBlanks),
+    ("notContainsBlanks", CfKind::NotContainsBlanks),
+    ("containsErrors", CfKind::ContainsErrors),
+    ("notContainsErrors", CfKind::NotContainsErrors),
+];
+
+#[inline(never)]
+fn accepts(names: &str, value: &str) -> bool {
+    names.split(' ').any(|s| s.eq_ignore_ascii_case(value))
+}
+
 fn cf_type(value: &str) -> Option<CfType> {
-    let plain = |kind| CfType {
+    let value = value.trim();
+    let &(_, kind) = RULE_TYPES.iter().find(|(names, _)| accepts(names, value))?;
+    Some(CfType {
         kind,
-        percent: false,
-        bottom: false,
-        below: false,
-    };
-    Some(match value.trim().to_ascii_lowercase().as_str() {
-        "cellis" | "highlight" => plain(CfKind::CellIs),
-        "formula" | "expression" | "formulacf" => plain(CfKind::Formula),
-        "colorscale" => plain(CfKind::ColorScale),
-        "databar" => plain(CfKind::DataBar),
-        "iconset" => plain(CfKind::IconSet),
-        "top10" | "top" | "topn" => plain(CfKind::TopN),
-        "toppercent" => CfType {
-            percent: true,
-            ..plain(CfKind::TopN)
-        },
-        "bottom" | "bottomn" => CfType {
-            bottom: true,
-            ..plain(CfKind::TopN)
-        },
-        "bottompercent" => CfType {
-            percent: true,
-            bottom: true,
-            ..plain(CfKind::TopN)
-        },
-        "aboveaverage" => plain(CfKind::AboveAverage),
-        "belowaverage" => CfType {
-            below: true,
-            ..plain(CfKind::AboveAverage)
-        },
-        "duplicatevalues" => plain(CfKind::DuplicateValues),
-        "uniquevalues" => plain(CfKind::UniqueValues),
-        "containstext" | "contains" => plain(CfKind::Text(0)),
-        "notcontains" | "notcontainstext" => plain(CfKind::Text(1)),
-        "beginswith" => plain(CfKind::Text(2)),
-        "endswith" => plain(CfKind::Text(3)),
-        "containsblanks" => plain(CfKind::ContainsBlanks),
-        "notcontainsblanks" => plain(CfKind::NotContainsBlanks),
-        "containserrors" => plain(CfKind::ContainsErrors),
-        "notcontainserrors" => plain(CfKind::NotContainsErrors),
-        "dateoccurring" | "timeperiod" => plain(CfKind::TimePeriod),
-        _ => return None,
+        percent: accepts("topPercent bottomPercent", value),
+        bottom: accepts("bottom bottomN bottomPercent", value),
+        below: value.eq_ignore_ascii_case("belowAverage"),
     })
 }
 
-/// The CF element words OfficeCLI adds directly (`--type databar`).
+/// The CF element words OfficeCLI adds directly.
 pub(super) fn cf_element(name: &str) -> Option<&'static str> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "cf" | "conditionalformatting" | "cfextended" => "",
-        "databar" => "dataBar",
-        "colorscale" => "colorScale",
-        "iconset" => "iconSet",
-        "formulacf" => "formula",
-        "cellis" => "cellIs",
-        "topn" => "top10",
-        "aboveaverage" => "aboveAverage",
-        "duplicatevalues" => "duplicateValues",
-        "uniquevalues" => "uniqueValues",
-        "containstext" => "containsText",
-        "dateoccurring" => "dateOccurring",
-        _ => return None,
-    })
+    if accepts("cf conditionalFormatting cfExtended", name) {
+        return Some("");
+    }
+    RULE_TYPES[..11]
+        .iter()
+        .map(|(names, _)| names.split_once(' ').map_or(*names, |n| n.0))
+        .find(|s| s.eq_ignore_ascii_case(name))
 }
 
 fn cf_operator(key: &'static str, value: &str) -> Result<usize> {
-    Ok(match value.trim().to_ascii_lowercase().as_str() {
-        "between" => 0,
-        "notbetween" => 1,
-        "equal" | "eq" | "=" | "==" => 2,
-        "notequal" | "ne" | "!=" | "<>" => 3,
-        "greaterthan" | "gt" | ">" => 4,
-        "lessthan" | "lt" | "<" => 5,
-        "greaterthanorequal" | "gte" | "ge" | ">=" => 6,
-        "lessthanorequal" | "lte" | "le" | "<=" => 7,
-        _ => return Err(invalid(key, "the operator is not a cellIs comparison")),
-    })
+    static ALIASES: &[&str] = &[
+        "between",
+        "notBetween",
+        "equal eq = ==",
+        "notEqual ne != <>",
+        "greaterThan gt >",
+        "lessThan lt <",
+        "greaterThanOrEqual gte ge >=",
+        "lessThanOrEqual lte le <=",
+    ];
+    ALIASES
+        .iter()
+        .position(|names| accepts(names, value.trim()))
+        .ok_or_else(|| invalid(key, "the operator is not a cellIs comparison"))
 }
 
 /// A threshold: its entry type and value (OpenFormula for a formula).
@@ -1344,6 +1334,7 @@ fn merge_style(target: &mut FormatStyle, change: &FormatStyle) {
     }
 }
 
+#[cold]
 fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
     let mut request = CfRequest::default();
     for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
@@ -1527,6 +1518,7 @@ impl CfState {
     }
 
     /// Apply a request; `fresh` fills the defaults a new rule needs.
+    #[cold]
     fn apply(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
         if let Some(operator) = request.operator {
             self.operator = operator;
@@ -1699,6 +1691,7 @@ impl CfState {
     }
 
     /// The leaf format over `ranges` of `sheet`.
+    #[cold]
     fn format(&self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
         let addresses: Vec<String> = ranges.iter().map(|rect| address(sheet, *rect)).collect();
         let cells = || ranges.iter().map(|rect| (rect.0, rect.1));
@@ -1815,6 +1808,7 @@ fn icon_set(kind: cf::IconSetType) -> cf::IconSet {
     cf::IconSet::new(kind, entries)
 }
 
+#[cold]
 fn add_cf(
     file: &Ods,
     parent: &Parent,
@@ -1871,6 +1865,7 @@ fn mark_calc_only(commit: &Commit, state: &CfState) {
     }
 }
 
+#[cold]
 fn set_cf(
     file: &Ods,
     sheet: u32,
