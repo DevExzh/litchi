@@ -1797,6 +1797,8 @@ pub(crate) struct Parser<'a> {
     source: Option<&'a str>,
     limits: SourceLimits,
     parse_provenance: crate::validation::ParseProvenance,
+    /// The document whose fonts and styles this source refers to.
+    base: Option<&'a crate::raw::Tree<'static>>,
     /// Repairs applied while tokenizing and parsing, in discovery order.
     tolerance: crate::leniency::ToleranceReport,
     /// Sorted token indices of the starred groups read as inert opaque
