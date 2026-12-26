@@ -150,6 +150,7 @@ impl Transaction {
             }
         }
         let editor = super::records_of(&self.working)?;
+        let mut pages: Vec<_> = Vec::new();
         for page in self.inserted_records.values() {
             live.scan(page, depth)?;
         }
@@ -162,7 +163,7 @@ impl Transaction {
                     gone.scan(page, depth)?;
                 },
                 T::Slide | T::Notes | T::Handout | T::MainMaster => {
-                    live.scan(page, depth)?;
+                    pages.push((id, page));
                 },
                 _ => {},
             }
@@ -183,9 +184,20 @@ impl Transaction {
                 }
             }
         }
+        let mut touched = HashSet::new();
         for change in &self.formatting {
             if let FormattingChange::Element(elements) = change {
                 for rewrite in &elements.rewrites {
+                    match rewrite.owner {
+                        Owner::Slide(at) => {
+                            let slide = self.source.document.slides().get(at.get());
+                            touched.extend(slide.map(|slide| slide.persist_id()));
+                        },
+                        Owner::Persist(id) => {
+                            touched.insert(id);
+                        },
+                        _ => {},
+                    }
                     if matches!(rewrite.owner, Owner::Slide(_) | Owner::Persist(_))
                         && !rewrite.before.is_empty()
                     {
@@ -214,13 +226,26 @@ impl Transaction {
                 }
             }
         }
-        gone.objects
-            .retain(|id| *id != 0 && !live.objects.contains(id));
-        gone.links.retain(|id| *id != 0 && !live.links.contains(id));
+        for ids in [&mut gone.objects, &mut gone.links, &mut gone.sounds] {
+            ids.remove(&0);
+        }
+        // Most edits keep every reference on the page they change. Look
+        // there first and at the other pages only for those still missing.
+        pages.sort_by_key(|(id, _)| !touched.contains(id));
+        for (_, page) in pages {
+            if gone.objects.is_subset(&live.objects)
+                && gone.links.is_subset(&live.links)
+                && gone.sounds.is_subset(&live.sounds)
+            {
+                return Ok(());
+            }
+            live.scan(page, depth)?;
+        }
+        gone.objects.retain(|id| !live.objects.contains(id));
+        gone.links.retain(|id| !live.links.contains(id));
         // Actions, animations and transitions refer directly to the sound
         // collection. A media object can also keep the same sound alive.
         let mut sounds = gone.sounds;
-        sounds.remove(&0);
         if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
             return Ok(());
         }
