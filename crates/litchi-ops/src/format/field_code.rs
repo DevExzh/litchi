@@ -8,7 +8,7 @@ pub(crate) mod instruction;
 pub(in crate::format) mod tokens;
 
 /// The fields a new header or footer can end with.
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(crate) static STORY_FIELD: crate::value::Tokens = crate::value::Tokens::new(
     "story field",
     &[
@@ -18,7 +18,7 @@ pub(crate) static STORY_FIELD: crate::value::Tokens = crate::value::Tokens::new(
 );
 
 /// The instruction of a [`STORY_FIELD`].
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(in crate::format) fn story_instruction(name: &str) -> String {
     match name {
         "date" => " DATE \\@ \"yyyy-MM-dd\" ".to_owned(),
