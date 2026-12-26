@@ -491,3 +491,28 @@ fn qualified_link_resolves_local_before_global() {
     assert!(book.remove("/namedrange[2]").is_err());
     book.remove("/namedrange[1]").unwrap();
 }
+
+#[test]
+fn quoted_scope_decodes_doubled_apostrophes() {
+    let book = two_sheets()
+        .set("/Data", props! {Key::wire("name")=>"O'Brien"})
+        .unwrap();
+    let added = book
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Budget")
+                .prop(Key::wire("scope"), "'O''Brien'")
+                .prop(Key::wire("ref"), "$A$1"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        property(&added, "/namedrange[1]", "scope").as_deref(),
+        Some("O'Brien")
+    );
+    let same = added
+        .set("/namedrange[1]", props! {Key::wire("scope")=>"'O''Brien'"})
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == added.to_bytes().unwrap());
+}

@@ -70,7 +70,8 @@ impl Xls {
         if quoted.is_none() && text.eq_ignore_ascii_case("workbook") {
             return Ok(tabs.iter().position(|t| t.name() == text));
         }
-        let tab = quoted.unwrap_or(text);
+        let unescaped = quoted.map(|t| t.replace("''", "'"));
+        let tab = unescaped.as_deref().unwrap_or(text);
         tabs.iter()
             .position(|t| litchi_xls::sheet_name::equivalent(t.name(), tab))
             .map(Some)
