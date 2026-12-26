@@ -13,7 +13,7 @@ use super::super::{
     TableVerticalReference, TextDirection, Write, Writer, invalid_story_reference, io,
 };
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     /// Write a table
     pub(in super::super) fn write_table(
         &mut self,
