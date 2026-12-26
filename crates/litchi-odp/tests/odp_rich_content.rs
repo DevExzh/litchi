@@ -870,3 +870,41 @@ fn typed_hyperlinks_attach_character_styles_to_the_link() {
         r#"xlink:href="https://example.org/" text:style-name="Strong">Read docs</text:a>"#
     ));
 }
+#[test]
+fn typed_tables_have_a_frame_matching_the_grid() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut tx = source.edit().unwrap();
+    tx.add("Table", "body").unwrap();
+    let table = Table::new(
+        "Grid",
+        vec![vec![Cell::new(RichText::plain("Cell").unwrap()); 3]; 3],
+    )
+    .unwrap();
+    tx.add_table(0usize, &table).unwrap();
+    let file = tx.commit().unwrap().into_package();
+    let p = file.presentation().unwrap();
+    let xml = p.content_xml();
+    let scene = litchi_odp::scene::Scene::parse(xml).unwrap();
+    let frame = scene.pages()[0]
+        .objects()
+        .iter()
+        .find(|o| o.table().is_some())
+        .unwrap();
+    assert_eq!(frame.width(), Some("15cm"));
+    assert_eq!(frame.height(), Some("6cm"));
+    let styles = scene.automatic_styles(xml).unwrap();
+    for (key, want) in [
+        (
+            litchi_odp::scene::TableAttribute::ColumnWidth,
+            "5cm,5cm,5cm",
+        ),
+        (litchi_odp::scene::TableAttribute::RowHeight, "2cm"),
+    ] {
+        assert_eq!(
+            scene
+                .table_property(xml, &styles, frame.table().unwrap(), key)
+                .as_deref(),
+            Some(want)
+        );
+    }
+}
