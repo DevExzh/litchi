@@ -106,6 +106,8 @@ impl Scanner<'_> {
 
 /// Where the root group's `\info` group and its members are.
 pub(super) struct InfoLayout {
+    pub(super) style_end: Option<usize>,
+    pub(super) next_style: usize,
     pub(super) list_end: Option<usize>,
     pub(super) override_end: Option<usize>,
     pub(super) font_end: Option<usize>,
@@ -199,6 +201,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     // directly follow it. Before the first table, RTF 1.9.1 lets document
     // properties occur among the header's own controls, so every header
     // control there extends the header.
+    let (mut style_end, mut next_style) = (None, 1);
     let (mut list_end, mut override_end) = (None, None);
     let (mut font_end, mut color_end, mut file_end) = (None, None, None);
     let mut font_at = insertion;
@@ -248,6 +251,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                             Some(b"fonttbl") => font_end = Some(range.start),
                             Some(b"filetbl") => file_end = Some(range.end),
                             Some(b"colortbl") => color_end = Some(range.start),
+                            Some(b"stylesheet") => style_end = Some(range.start),
                             _ => {},
                         }
                     }
@@ -277,6 +281,12 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 // must keep their meaning when a table grows.
                 if let Some(id) = index {
                     let next = usize::from(id) + 1;
+                    if matches!(
+                        name,
+                        b"s" | b"cs" | b"ds" | b"ts" | b"sbasedon" | b"snext" | b"slink"
+                    ) {
+                        next_style = next_style.max(next);
+                    }
                     if matches!(
                         name,
                         b"f" | b"deff"
@@ -351,6 +361,8 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         None => None,
     };
     Ok(InfoLayout {
+        style_end,
+        next_style,
         list_end,
         override_end,
         font_end,

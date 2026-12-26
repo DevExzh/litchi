@@ -18,6 +18,8 @@ pub struct RunTables {
     colors: HashMap<Value, NonZeroU16>,
     names: Vec<u8>,
     palette: Vec<u8>,
+    note_styles: [Option<(u16, u16)>; 2],
+    styles: Vec<u8>,
 }
 
 fn index(n: usize) -> Result<NonZeroU16, Error> {
@@ -42,6 +44,8 @@ impl RunTables {
             colors: HashMap::new(),
             names: Vec::new(),
             palette: Vec::new(),
+            note_styles: [None; 2],
+            styles: Vec::new(),
         }
     }
 
@@ -66,17 +70,60 @@ impl RunTables {
             .ok_or(Error::Internal("missing RTF header"))
     }
 
+    /// Reuse Word's named styles, allocating the missing definitions once
+    /// for the batch. IDs in the source include unresolved references.
+    pub(in crate::edit) fn note_styles(&mut self, footnote: bool) -> Result<(u16, u16), Error> {
+        let index = usize::from(footnote);
+        if let Some(ids) = self.note_styles[index] {
+            return Ok(ids);
+        }
+        let (text, reference) = if footnote {
+            ("Footnote Text", "Footnote Reference")
+        } else {
+            ("Endnote Text", "Endnote Reference")
+        };
+        let mut slot = |name: &str, kind, word: &str, format: &str| {
+            if let Some(style) = self
+                .source
+                .styles()
+                .iter()
+                .find(|s| s.style_type == kind && s.name.eq_ignore_ascii_case(name))
+            {
+                return Ok(style.id);
+            }
+            let layout = self.layout()?;
+            let id = u16::try_from(layout.next_style)
+                .map_err(|_| Error::unsupported_source("no free RTF note style"))?;
+            layout.next_style += 1;
+            let _ = write!(self.styles, "{{{word}{id}{format} {name};}}");
+            Ok::<_, Error>(id)
+        };
+        let body = slot(text, crate::StyleType::Paragraph, r"\s", r"\fs20")?;
+        let mark = slot(
+            reference,
+            crate::StyleType::Character,
+            r"\*\cs",
+            r"\additive\super",
+        )?;
+        self.note_styles[index] = Some((body, mark));
+        Ok((body, mark))
+    }
+
     /// Bytes of new font and color definitions staged for this document.
     pub fn staged_bytes(&self) -> usize {
         self.names
             .len()
             .saturating_add(self.palette.len())
+            .saturating_add(self.styles.len())
             .saturating_add(self.lists.as_ref().map_or(0, |l| l.staged_bytes()))
     }
 
     /// Whether any new entries are needed.
     pub fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.palette.is_empty() && self.lists.is_none()
+        self.names.is_empty()
+            && self.palette.is_empty()
+            && self.lists.is_none()
+            && self.styles.is_empty()
     }
 
     /// Whether a name can be written as the primary name of a new RTF font.
@@ -330,10 +377,20 @@ impl RunTables {
     ) -> Result<Option<T>, E> {
         let (names, palette) = (self.names.len(), self.palette.len());
         let next = self.layout.as_ref().map(|h| (h.next_font, h.next_color));
+        let styles = (
+            self.styles.len(),
+            self.note_styles,
+            self.layout.as_ref().map(|l| l.next_style),
+        );
         let result = assign(self);
         if !matches!(result, Ok(Some(_)))
             && let Some(layout) = &mut self.layout
         {
+            self.styles.truncate(styles.0);
+            self.note_styles = styles.1;
+            if let Some(next) = styles.2 {
+                layout.next_style = next;
+            }
             if names != self.names.len() {
                 self.names.truncate(names);
                 if let Some((font, _)) = next {
@@ -394,6 +451,12 @@ impl RunTables {
                 layout.color_at,
                 br"{\colortbl".as_slice(),
                 self.palette,
+            ),
+            (
+                layout.style_end,
+                layout.color_end.map_or(layout.color_at, |end| end + 1),
+                br"{\stylesheet".as_slice(),
+                self.styles,
             ),
         ] {
             if entries.is_empty() {

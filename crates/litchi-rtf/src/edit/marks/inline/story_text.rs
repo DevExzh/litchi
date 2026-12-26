@@ -2,15 +2,9 @@
 //! the mark, the note behind it, and the same mark in front of its text.
 
 use super::{Error, Expected, InlineObject};
+use crate::edit::RunTables;
 use crate::edit::{RunFormatPatch, destination_splice, encoded_run_format_controls};
-use crate::{Alignment, Package, StyleType};
-
-/// The number of a style that Word gives to notes, if the package has it.
-fn style(package: &Package, name: &str, kind: StyleType) -> Option<u16> {
-    let mut styles = package.styles().iter();
-    let style = styles.find(|s| s.style_type == kind && s.name.eq_ignore_ascii_case(name));
-    style.map(|style| style.id)
-}
+use crate::{Alignment, Package};
 
 /// The text of a new header, footer or note.
 #[derive(Debug, Default)]
@@ -69,18 +63,15 @@ impl StoryText<'_> {
     ///
     /// # Errors
     /// Refuses text that RTF cannot hold.
-    pub fn note(&self, package: &Package, footnote: bool) -> Result<InlineObject, Error> {
-        let (body, mark, kind) = if footnote {
-            ("footnote text", "footnote reference", "")
-        } else {
-            ("endnote text", "endnote reference", r"\ftnalt")
-        };
-        let body = style(package, body, StyleType::Paragraph)
-            .map_or_else(String::new, |id| format!(r"\s{id}"));
-        let mark = style(package, mark, StyleType::Character)
-            .map_or_else(String::new, |id| format!(r"\cs{id}"));
-        let mark = format!(r"{{{mark}\super\chftn");
-        let text = self.write(package, &body, &[r"\fs20", &mark, "}"].concat())?;
+    pub fn note(&self, tables: &mut RunTables, footnote: bool) -> Result<InlineObject, Error> {
+        let (body, reference) = tables.note_styles(footnote)?;
+        let kind = if footnote { "" } else { r"\ftnalt" };
+        let mark = format!(r"{{\cs{reference}\super\chftn");
+        let text = self.write(
+            &tables.source,
+            &format!(r"\s{body}"),
+            &[r"\fs20", &mark, "}"].concat(),
+        )?;
         let start = [mark.as_str(), r"{\footnote", kind].concat();
         let bytes = [start.as_bytes(), &text, b"}}"].concat();
         let expected = Expected::Note(footnote, self.text.to_owned());

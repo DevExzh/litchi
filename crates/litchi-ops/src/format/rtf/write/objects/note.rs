@@ -17,5 +17,5 @@ pub(super) fn create(
         let message = "a new note needs its text";
         return Err(refuse(Code::MissingProperty, "text", message.into()));
     }
-    Ok(text.note(file.package(), footnote)?)
+    Ok(text.note(tables, footnote)?)
 }

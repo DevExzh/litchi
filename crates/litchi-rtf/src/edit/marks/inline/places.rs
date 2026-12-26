@@ -308,7 +308,9 @@ fn paragraphs(
         }
         match token {
             Token::OpenBrace => {
-                _ = opened.get_or_insert((scopes.len(), span.start));
+                if !scopes.is_empty() {
+                    _ = opened.get_or_insert((scopes.len(), span.start));
+                }
                 scopes.push(scope);
                 scope.destination |= holds_no_text(source.bytes().get(span.end..));
                 if groups.next().is_some_and(|group| is_object(&group.word)) && body {

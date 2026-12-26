@@ -71,6 +71,14 @@ fn notes_are_added_changed_and_removed() {
     }
     assert_eq!(prop(&file, "/footnote[1]", "size").as_deref(), Some("10pt"));
     let written = source(&file);
+    for name in [
+        "Footnote Text",
+        "Footnote Reference",
+        "Endnote Text",
+        "Endnote Reference",
+    ] {
+        assert_eq!(written.matches(name).count(), 1, "{name} in {written}");
+    }
     assert_eq!(written.matches(r"\ftnbj").count(), 1);
     assert!(written.contains(r"\footnote\ftnalt") && written.contains(r"\rtlpar"));
 
@@ -218,4 +226,20 @@ fn index_is_a_run_boundary_in_a_single_byte_document() {
     let bytes = file.to_bytes().unwrap();
     let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();
     assert_eq!(native.notes()[0].position, "café ".len());
+}
+
+#[test]
+fn repeated_leading_notes_stay_inside_the_document() {
+    let source = open(br"{\rtf1\ansi One\par}");
+    let first = run(
+        &source,
+        r#"[{"command":"add","parent":"/body/p[1]","type":"footnote","index":0,"props":{"text":"First"}}]"#,
+    );
+    let next = run(
+        &first,
+        r#"[{"command":"add","parent":"/body/p[1]","type":"footnote","index":0,"props":{"text":"Next"}}]"#,
+    );
+    assert_eq!(text(&next, "/footnote[1]"), "Next");
+    assert_eq!(text(&next, "/footnote[2]"), "First");
+    assert_eq!(text(&next, "/body/p[1]"), "One");
 }
