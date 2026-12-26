@@ -71,6 +71,15 @@ pub(super) fn requested(fields: &ParagraphProperties<'_>) -> bool {
         .any(|f| matches!(f.0, 11 | 12 | 31 | 32))
 }
 
+pub(super) fn requested_level(fields: &ParagraphProperties<'_>) -> u8 {
+    fields
+        .appearance
+        .iter()
+        .find(|f| f.0 == 12)
+        .and_then(|f| f.2.to_string().parse::<u8>().ok())
+        .unwrap_or(0)
+}
+
 /// An addition at a shallower level continues the previous outer list.
 /// An unnumbered paragraph ends the search, even across more deeply nested items.
 pub(super) fn previous(
@@ -78,12 +87,7 @@ pub(super) fn previous(
     position: usize,
     fields: &ParagraphProperties<'_>,
 ) -> Option<Binding> {
-    let level = fields
-        .appearance
-        .iter()
-        .find(|f| f.0 == 12)
-        .and_then(|f| f.2.to_string().parse::<u8>().ok())
-        .unwrap_or(0);
+    let level = requested_level(fields);
     let mut previous = None;
     for paragraph in file.package().body().paragraphs().take(position) {
         let current = binding(paragraph.format());

@@ -16,6 +16,7 @@ pub(crate) struct Appends {
     tables: RunTables,
     grids: litchi_rtf::edit::BodyTables,
     lists: super::lists::Planner,
+    previous: [Option<super::lists::Binding>; 9],
     paragraphs: Vec<(Option<litchi_rtf::Alignment>, ParagraphLayoutPatch)>,
     overrides: Vec<(usize, litchi_rtf::edit::ParagraphAppearance)>,
     runs: Vec<RunTextInsertion>,
@@ -86,6 +87,32 @@ fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         })
 }
 
+// Direct list additions carry text on the paragraph itself. Character
+// properties and paragraph styles still need the individual editor.
+fn numbered(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
+    !parent.raw
+        && parent.is_absolute()
+        && matches!(parent.path().steps(), [s] if coalesce::body_step(s))
+        && node.kind() == Some(ElementKind::Paragraph)
+        && matches!(node.placement(), None | Some(super::Placement::End))
+        && node.props().iter().any(|(k, _)| {
+            matches!(
+                super::appearance::field(k.as_str()),
+                Some((11 | 12 | 31 | 32, _))
+            )
+        })
+        && node
+            .props()
+            .iter()
+            .all(|(k, v)| match super::appearance::field(k.as_str()) {
+                Some((0, _)) => v
+                    .as_text()
+                    .is_some_and(|s| !s.chars().any(char::is_control)),
+                Some((1 | 11 | 12 | 31 | 32, _)) => true,
+                _ => false,
+            })
+}
+
 impl Appends {
     pub(crate) fn start(
         base: &Rtf,
@@ -118,8 +145,8 @@ impl Appends {
         if objects.is_none()
             && !text
             && rows.is_none()
-            && (!replay
-                || !(paragraph(parent, node) || grid(parent, node))
+            && (!(numbered(parent, node)
+                || replay && (paragraph(parent, node) || grid(parent, node)))
                 || base.0.package.paragraph_count() != 0
                 || !base.0.package.tables().is_empty())
         {
@@ -145,6 +172,7 @@ impl Appends {
             tables: RunTables::new(&base.0.package),
             grids: Default::default(),
             lists: Default::default(),
+            previous: [None; 9],
             paragraphs: Vec::new(),
             overrides: Vec::new(),
             runs: Vec::new(),
@@ -264,7 +292,7 @@ impl Appends {
             counts.push(n);
             self.bytes = self.bytes.saturating_add(32 + n * 64);
             structure::path(litchi_rtf::edit::TableTarget::Row(*t, at))
-        } else if grid(parent, node) {
+        } else if self.replay && grid(parent, node) {
             let index = self.grids.len();
             let Some(bytes) = structure::stage(
                 &self.base,
@@ -279,17 +307,15 @@ impl Appends {
             };
             self.bytes = self.bytes.saturating_add(bytes);
             structure::path(litchi_rtf::edit::TableTarget::Table(index))
-        } else if paragraph(parent, node) {
+        } else if self.replay && paragraph(parent, node) || numbered(parent, node) {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
+            let mut binding = None;
             if !fields.appearance.is_empty() {
                 let mut patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
                 if super::lists::requested(&fields) {
-                    let previous = self
-                        .overrides
-                        .last()
-                        .filter(|(i, _)| *i + 1 == position)
-                        .and_then(|(_, p)| p.numbering.flatten());
+                    let level = super::lists::requested_level(&fields);
+                    let previous = self.previous.get(usize::from(level)).copied().flatten();
                     self.lists.plan(
                         &self.base,
                         &mut self.tables,
@@ -298,18 +324,34 @@ impl Appends {
                         previous,
                         &mut patch,
                     )?;
+                    binding = patch.numbering.flatten();
                 }
                 self.bytes = self
                     .bytes
                     .saturating_add(super::appearance::staged_bytes(&patch));
                 self.overrides.push((position, patch));
             }
+            // An item at a shallower level replaces all deeper predecessors.
+            let from = binding.map_or(0, |(_, n)| usize::from(n));
+            self.previous[from..].fill(binding);
+            if let Some(text) = fields.text.filter(|s| !s.is_empty()) {
+                self.bytes = self
+                    .bytes
+                    .saturating_add(text.len())
+                    .saturating_add(size_of::<RunTextInsertion>());
+                self.runs.push(RunTextInsertion::new(
+                    Position::new(position),
+                    Position::new(0),
+                    text,
+                ));
+            }
             self.paragraphs
                 .push((fields.alignment, fields.layout.unwrap_or_default()));
             self.ordinal = 0;
             self.bytes = self.bytes.saturating_add(size_of::<ParagraphLayoutPatch>());
             super::paragraph_path(position)
-        } else if node.kind() == Some(ElementKind::Run)
+        } else if self.replay
+            && node.kind() == Some(ElementKind::Run)
             && matches!(node.placement(), None | Some(super::Placement::End))
             && !parent.raw
             && let Some(coalesce::Target::Paragraph(p)) = coalesce::direct_target(parent.path())

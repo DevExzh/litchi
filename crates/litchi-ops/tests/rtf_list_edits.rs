@@ -199,3 +199,28 @@ fn new_story_lists_do_not_resolve_other_dangling_references() {
     let bytes = file.to_bytes().unwrap();
     assert!(String::from_utf8_lossy(&bytes).contains(r"\ls2"));
 }
+
+#[test]
+fn ordinary_numbered_text_appends_share_a_publication() {
+    let file = create(FileFormat::Rtf).unwrap();
+    let item = r#"{"command":"add","parent":"/body","type":"paragraph","props":{"text":"Item {😀} שלום","listStyle":"ordered"}}"#;
+    let json = format!("[{}]", [item; 64].join(","));
+    let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+    let result = file.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(result.diagnostics().commits(), 1);
+    assert_eq!(
+        prop(result.file(), 64, "numId"),
+        prop(result.file(), 1, "numId")
+    );
+    assert_eq!(
+        result
+            .file()
+            .get("/body/p[64]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "Item {😀} שלום"
+    );
+}
