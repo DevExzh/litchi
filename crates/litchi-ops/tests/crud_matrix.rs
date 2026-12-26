@@ -498,6 +498,22 @@ const WRITER_BOX: Recipe = Recipe {
 
 const RECIPES: &[Recipe] = &[
     Recipe {
+        format: "rtf",
+        element: "header",
+        fixture: "create()",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "footer",
+        fixture: "create()",
+        parent: "/",
+        props: &[("type", "even"), ("text", "Even")],
+        start: false,
+    },
+    Recipe {
         format: "odt",
         element: "header",
         fixture: "create()",

@@ -392,3 +392,150 @@ fn a_style_takes_the_level_that_is_linked_to_it() {
         assert_eq!(property(&copy, path, "numLevel").as_deref(), Some(level));
     }
 }
+
+/// The warnings of a dump about lists, for one paragraph in each definition.
+fn list_warnings(definitions: &[String]) -> (File, Vec<String>) {
+    let ids = 1..=u32::try_from(definitions.len()).unwrap();
+    let paragraphs: String = ids.clone().map(|id| paragraph("a", id, 0)).collect();
+    let mut numbering = definitions.concat();
+    numbering.extend(ids.map(|id| instance(id, id, "")));
+    let (copy, mut warnings) = round_trip(&document(&paragraphs, &numbering, ""));
+    warnings.retain(|text| text.contains("list"));
+    (copy, warnings)
+}
+
+/// No key states the text of a custom format, so the dump names it.
+#[test]
+fn a_custom_number_format_is_reported() {
+    let zeros = |format: &str| {
+        level(0, "decimal", "%1.", "").replace(r#"<w:numFmt w:val="decimal"/>"#, format)
+    };
+    let custom = r#"<w:numFmt w:val="custom" w:format="001, 002, 003, ..."/>"#;
+    let choice = format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" Requires="w14">{custom}</mc:Choice><mc:Fallback><w:numFmt w:val="decimal"/></mc:Fallback></mc:AlternateContent>"#
+    );
+    let (copy, warnings) = list_warnings(&[
+        definition(1, &zeros(custom)),
+        definition(2, &zeros(&choice)),
+        definition(3, &zeros(r#"<w:numFmt w:val="upperRoman"/>"#)),
+    ]);
+    assert_eq!(
+        warnings,
+        [1, 2].map(|at| format!(
+            "dump skipped format of the list definition at /numbering/abstractNum[{at}]"
+        ))
+    );
+    // Word numbers a custom format without its text like this one.
+    for at in [1, 2] {
+        assert_eq!(of_level(&copy, at, 0, "format").as_deref(), Some("decimal"));
+    }
+}
+
+#[test]
+fn a_font_that_a_level_cannot_be_given_is_reported() {
+    let font = |id: u32, format: &str, fonts: &str| {
+        let run = format!("</w:pPr><w:rPr><w:rFonts {fonts}/></w:rPr>");
+        definition(id, &level(0, format, "%1", "").replace("</w:pPr>", &run))
+    };
+    let courier = r#"w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New""#;
+    let (copy, warnings) = list_warnings(&[
+        font(1, "chineseCounting", r#"w:eastAsia="SimHei""#),
+        font(2, "decimal", r#"w:eastAsiaTheme="minorEastAsia""#),
+        font(3, "decimal", r#"w:cs="Arial""#),
+        font(4, "decimal", r#"w:cstheme="minorBidi""#),
+        font(5, "decimal", r#"w:hint="eastAsia""#),
+        font(6, "arabicAlpha", courier),
+        // What Word writes for its own bullets.
+        font(7, "bullet", &format!(r#"{courier} w:hint="default""#)),
+        font(8, "decimal", r#"w:hint="default""#),
+    ]);
+    assert_eq!(
+        warnings,
+        [1, 2, 3, 4, 5, 6].map(|at| format!(
+            "dump skipped font of the list definition at /numbering/abstractNum[{at}]"
+        ))
+    );
+    let font = of_level(&copy, 7, 0, "font");
+    assert_eq!(font.as_deref(), Some("Courier New"));
+}
+
+/// The indents of a style win over those of its list.
+#[test]
+fn a_built_in_style_with_a_list_keeps_its_indents() {
+    let style = |id: &str, level: u8, indents: &str| {
+        format!(
+            r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{id}"/><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr>{indents}</w:pPr></w:style>"#
+        )
+    };
+    let levels: String = (0..3).map(|at| level(at, "decimal", "%1", "")).collect();
+    let file = document(
+        "<w:p/>",
+        &(definition(1, &levels) + &instance(1, 1, "")),
+        &[
+            style("Heading1", 0, ""),
+            style("Heading2", 1, r#"<w:ind w:left="0" w:firstLine="300"/>"#),
+            style("Heading3", 2, r#"<w:ind w:left="1500" w:hanging="700"/>"#),
+            // A new document has these two with a left indent.
+            style("TOC2", 0, ""),
+            style("TOC3", 0, r#"<w:ind w:left="880"/>"#),
+        ]
+        .concat(),
+    );
+    let (copy, _) = round_trip(&file);
+    for id in ["Heading1", "Heading2", "Heading3", "TOC2", "TOC3"] {
+        let path = format!("/styles/{id}");
+        assert!(property(&copy, &path, "numId").is_some(), "{id}");
+        for key in ["leftIndent", "hangingIndent", "firstLineIndent"] {
+            assert_eq!(
+                property(&copy, &path, key),
+                property(&file, &path, key),
+                "{id} {key}"
+            );
+        }
+    }
+    assert_eq!(
+        property(&copy, "/styles/Heading3", "leftIndent").as_deref(),
+        Some("75pt")
+    );
+    // Only what differs is written.
+    let dump = file.dump().unwrap();
+    let written = |id: &str| {
+        let path = format!("/styles/{id}");
+        let item = dump
+            .items()
+            .iter()
+            .find(|item| item.path.as_deref() == Some(&path));
+        item.unwrap().props.as_ref().unwrap().iter().count()
+    };
+    assert_eq!([written("Heading1"), written("TOC3")], [2, 2]);
+}
+
+/// A new definition has nine levels, also where the source has fewer.
+#[test]
+fn a_level_that_the_list_does_not_define_numbers_nothing() {
+    let levels = level(0, "decimal", "%1.", "") + &level(1, "decimal", "%2.", "");
+    let file = document(
+        &[
+            paragraph("a", 1, 0),
+            paragraph("b", 1, 4),
+            paragraph("c", 1, 4),
+            paragraph("d", 1, 1),
+            paragraph("e", 1, 8),
+        ]
+        .concat(),
+        &(definition(1, &levels) + &instance(1, 1, "")),
+        "",
+    );
+    let (copy, mut warnings) = round_trip_lossy(&file);
+    warnings.retain(|text| text.contains("list"));
+    assert_eq!(
+        warnings,
+        ["dump dropped list 1 at level 4, 8, which it does not define"]
+    );
+    let numbers = [1, 2, 3, 4, 5].map(|at| list_of(&copy, at).unwrap());
+    for at in [1, 2, 4] {
+        assert_eq!(numbers[at], "0");
+    }
+    assert_ne!(numbers[0], "0");
+    assert_eq!(numbers[0], numbers[3]);
+}

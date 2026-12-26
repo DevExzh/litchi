@@ -78,8 +78,9 @@ impl Lists {
             );
             return Ok(());
         };
-        let mut body = out.items.split_off(1);
-        for item in &mut body {
+        // What is added comes before the body, which stays in the one buffer.
+        let old = out.items.len();
+        for item in &mut out.items[1..] {
             if item.parent.as_deref() == Some("/styles") {
                 linked_level(item, docx);
             }
@@ -94,9 +95,11 @@ impl Lists {
             if let Some(level) = style.level.filter(|_| number != 0) {
                 props.push(Key::wire("numLevel"), i64::from(level));
             }
+            props.extend(style.indents);
             out.set(&format!("/styles/{}", style.id), props);
         }
-        out.items.extend(body);
+        let added = out.items.len() - old;
+        out.items[1..].rotate_right(added);
         if out.items.len() > SemanticLimits::default().max_operations() {
             out.items.retain(|item| {
                 let below = item.parent.as_deref().or(item.path.as_deref());
@@ -109,15 +112,40 @@ impl Lists {
             );
             return Ok(());
         }
-        if written.numbers.contains(&0) {
-            // A list without a definition numbers nothing.
-            each_number(out, &mut |number| {
+        // The levels that each list is used at but does not define, by bit.
+        let mut missing = vec![0_u16; lists.nums.len()];
+        if written.levels.iter().any(|levels| *levels != 0x1FF) {
+            // Neither a list nor a level without a definition numbers
+            // anything, while a new definition has all nine levels.
+            each_number(out, &mut |number, level| {
                 let place = usize::try_from(*number - FIRST).ok();
-                if let Some(0) = place.and_then(|place| written.numbers.get(place)) {
+                let Some((place, levels)) =
+                    place.and_then(|place| Some((place, written.levels.get(place)?)))
+                else {
+                    return true;
+                };
+                let bit = 1 << level.min(15);
+                if levels & bit == 0 {
                     *number = 0;
+                    missing[place] |= bit;
                 }
                 true
             });
+        }
+        for ((num, missing), number) in lists.nums.iter().zip(missing).zip(&written.numbers) {
+            if missing == 0 || *number == 0 {
+                continue;
+            }
+            let levels: Vec<String> = (0..16)
+                .filter(|level| missing & (1 << level) != 0)
+                .map(|level: u8| level.to_string())
+                .collect();
+            let levels = levels.join(", ");
+            let message =
+                format!("dump dropped list {num} at level {levels}, which it does not define");
+            out.warnings.push(
+                Error::new(Code::UnsupportedProperty, message).with_property_wire("numLevel"),
+            );
         }
         for num in written.undefined {
             let message = format!("dump dropped list {num}, which the document does not define");
@@ -156,14 +184,14 @@ fn linked_level(item: &mut BatchItem<'static>, docx: &Docx) {
 
 /// Leave out every reference to a list.
 fn strip(out: &mut Out) {
-    each_number(out, &mut |number| *number == 0);
+    each_number(out, &mut |number, _| *number == 0);
     out.items
         .retain(|item| item.command != "set" || item.props.as_ref().is_some_and(|p| !p.is_empty()));
 }
 
-/// Change the list numbers of paragraphs and styles, or leave them out
-/// together with the level.
-fn each_number(out: &mut Out, keep: &mut dyn FnMut(&mut i64) -> bool) {
+/// Change the list numbers of paragraphs and styles, which stand with their
+/// level, or leave them out together with it.
+fn each_number(out: &mut Out, keep: &mut dyn FnMut(&mut i64, u8) -> bool) {
     for item in &mut out.items {
         let numbering = |path: &str| path.starts_with("/numbering");
         if item.parent.as_deref().is_some_and(numbering) {
@@ -172,12 +200,20 @@ fn each_number(out: &mut Out, keep: &mut dyn FnMut(&mut i64) -> bool) {
         let Some(props) = item.props.as_mut() else {
             continue;
         };
+        let level = match props.get(Key::wire("numLevel")) {
+            Some(PropValue::Int(level)) => u8::try_from(*level).unwrap_or(u8::MAX),
+            Some(level) => level
+                .as_text()
+                .and_then(|text| text.trim().parse().ok())
+                .unwrap_or(0),
+            None => 0,
+        };
         let mut kept = true;
         props.retain(&mut |key, value| {
             if let PropValue::Int(number) = value
                 && key == "numId"
             {
-                kept = keep(number);
+                kept = keep(number, level);
             }
             kept || key != "numId"
         });

@@ -65,20 +65,22 @@ impl Catalog {
         }))
     }
 
-    /// The first element of `level` that its getters and property readers do
-    /// not cover, such as a picture bullet.
-    #[must_use]
-    pub fn other_level_content(&self, level: &Lvl) -> Option<&'static str> {
-        self.tree.children(level.element).find_map(|child| {
+    /// What `level` has that its getters and property readers do not cover,
+    /// such as a picture bullet or the text of a custom number `format`.
+    pub fn other_level_content(&self, level: &Lvl) -> impl Iterator<Item = &'static str> {
+        self.tree.children(level.element).filter_map(|child| {
             let child = &self.tree.elements[child];
-            if LEVEL_ORDER.iter().any(|name| {
-                child.is(name.as_bytes()) && !matches!(*name, "lvlPicBulletId" | "legacy")
-            }) {
-                return None;
-            }
+            let format = |text: &[u8]| text.windows(6).any(|name| name == b"numFmt");
             Some(match () {
                 () if child.is(b"lvlPicBulletId") => "lvlPicBulletId",
                 () if child.is(b"legacy") => "legacy",
+                () if child.is(b"numFmt") => {
+                    child.attribute(b"format").filter(|text| !text.is_empty())?;
+                    "format"
+                },
+                () if LEVEL_ORDER.iter().any(|name| child.is(name.as_bytes())) => return None,
+                // The older form of a custom format, with one to fall back to.
+                () if format(&self.xml[child.start..child.end]) => "format",
                 () => "lvl",
             })
         })

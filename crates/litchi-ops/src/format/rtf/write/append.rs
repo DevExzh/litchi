@@ -11,6 +11,7 @@ use litchi_rtf::edit::RunTextInsertion;
 
 pub(crate) struct Appends {
     pub(crate) first: usize,
+    replay: bool,
     base: Rtf,
     tables: RunTables,
     grids: litchi_rtf::edit::BodyTables,
@@ -20,6 +21,7 @@ pub(crate) struct Appends {
     ordinal: usize,
     bytes: usize,
     objects: Option<super::objects::Objects>,
+    stories: Option<Box<super::story::Stories>>,
     rows: Option<(usize, Vec<usize>)>,
     plain: Option<String>,
 }
@@ -93,6 +95,9 @@ impl Appends {
         let objects = super::objects::target(parent, node)
             .map(|_| super::objects::Objects::new(base))
             .transpose()?;
+        if super::story::joins(parent, node) {
+            return Self::stories(base, first, replay).map(Some);
+        }
         let rows = row(parent, node).filter(|&t| t < base.0.package.tables().len());
         // Joining plain paragraphs preserves their text and breaks. The
         // native writer can spell Unicode escapes differently in a batch.
@@ -113,8 +118,19 @@ impl Appends {
         }
         base.admit_edit()?;
         Ok(Some(Self {
-            first,
             objects,
+            plain: text.then(String::new),
+            rows: rows.map(|t| (t, Vec::new())),
+            ..Self::new(base, first, replay)
+        }))
+    }
+
+    fn new(base: &Rtf, first: usize, replay: bool) -> Self {
+        Self {
+            first,
+            replay,
+            objects: None,
+            stories: None,
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
             grids: Default::default(),
@@ -123,9 +139,46 @@ impl Appends {
             runs: Vec::new(),
             ordinal: 0,
             bytes: 0,
-            plain: text.then(String::new),
-            rows: rows.map(|t| (t, Vec::new())),
-        }))
+            plain: None,
+            rows: None,
+        }
+    }
+
+    /// Join commands on headers, footers and notes.
+    pub(crate) fn stories(base: &Rtf, first: usize, replay: bool) -> Result<Self> {
+        let stories = super::story::Stories::new(base)?;
+        Ok(Self {
+            stories: Some(Box::new(stories)),
+            ..Self::new(base, first, replay)
+        })
+    }
+
+    /// Whether an addition starts another run: this one adds to the body, and
+    /// the addition to a header, footer or note.
+    pub(crate) fn yields(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
+        self.stories.is_none() && super::story::joins(parent, node)
+    }
+
+    /// Whether [`Self::set`] can take an assignment.
+    pub(crate) fn sets(target: &crate::TargetArg<'_>, props: &super::Props<'_>) -> bool {
+        super::story::sets_join(target, props)
+    }
+
+    /// Set properties of a header, footer or note, or below one. Declines if
+    /// this is a run of other additions.
+    pub(crate) fn set(
+        &mut self,
+        target: &crate::TargetArg<'_>,
+        props: &super::Props<'_>,
+        item: usize,
+        limits: &SemanticLimits,
+    ) -> Result<Option<bool>> {
+        match (&mut self.stories, target.path()) {
+            (Some(stories), Some(path)) if Self::sets(target, props) => {
+                stories.set(path, props, limits, item).map(Some)
+            },
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn push(
@@ -133,7 +186,21 @@ impl Appends {
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
         limits: &SemanticLimits,
+        item: usize,
     ) -> Result<Option<Path<'static>>> {
+        if let Some(stories) = &mut self.stories {
+            if !super::story::joins(parent, node) {
+                return Ok(None);
+            }
+            let path = match stories.add(parent, node, limits, self.replay, item) {
+                Ok(path) => path,
+                Err(e) if e.code() == crate::Code::UnsupportedProperty && e.item().is_none() => {
+                    return Ok(None);
+                },
+                Err(e) => return Err(e),
+            };
+            return Ok(Some(path));
+        }
         if let Some(objects) = &mut self.objects {
             let Some(p) = super::objects::target(parent, node) else {
                 return Ok(None);
@@ -235,6 +302,10 @@ impl Appends {
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
+        if let Some(stories) = self.stories {
+            let commit = stories.commit(limits, true)?;
+            return Ok((self.base, commit));
+        }
         if let Some(objects) = self.objects {
             let commit = objects.commit(&self.base, limits, Some(self.first))?;
             return Ok((self.base, commit));
