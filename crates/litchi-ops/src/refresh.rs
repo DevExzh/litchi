@@ -1164,19 +1164,25 @@ mod word {
                 Some("heading-relative SEQ resets (\\s) need heading numbering"),
             ));
         }
-        let value = if let Some(reset) = instruction.switch('r') {
-            let Ok(reset) = reset.trim().parse::<u64>() else {
+        let value = if instruction.has('r') {
+            let Some(reset) = instruction
+                .switch('r')
+                .and_then(|s| s.trim().parse::<u64>().ok())
+            else {
                 counter.1 = true;
                 return Err((
                     Status::Unsupported,
-                    Some("the SEQ \\r reset is not a number"),
+                    Some("the SEQ \\r reset requires an unsigned integer"),
                 ));
             };
             reset
         } else if instruction.has('c') {
             counter.0
         } else {
-            counter.0 + 1
+            counter.0.checked_add(1).ok_or_else(|| {
+                counter.1 = true;
+                (Status::Unsupported, Some("the SEQ counter would overflow"))
+            })?
         };
         counter.0 = value;
         if instruction.has('h') {
@@ -1204,8 +1210,7 @@ mod word {
         Ok(text)
     }
 }
-#[cfg(any(feature = "docx", feature = "doc"))]
-#[cfg(all(test, feature = "docx"))]
+#[cfg(any(feature = "doc", all(test, feature = "docx")))]
 pub(crate) use word::sequence;
 #[cfg(any(feature = "docx", feature = "doc"))]
 pub(crate) use word::word_field;
