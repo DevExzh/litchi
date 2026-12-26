@@ -275,6 +275,11 @@ impl<'f> Node<'f> {
         }
     }
 
+    /// The document of the node.
+    pub(crate) const fn document(&self) -> &'f Docx {
+        self.docx
+    }
+
     /// The document root, `/`.
     pub(super) fn root(docx: &'f Docx) -> Self {
         Self::new(docx, Kind::Document, Value::Document, Address::root())

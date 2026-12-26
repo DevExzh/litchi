@@ -8,11 +8,12 @@ mod durable;
 mod element_tests;
 mod formatting;
 mod paragraph_index;
+#[cfg(feature = "equation")]
+pub(crate) use formatting::ObjectRewrite;
 pub(crate) use formatting::{
     ChartMarkup, FontHint, PictureMarkup, PictureRewrite, SmartArtMarkup, object_numbers,
 };
-#[cfg(feature = "equation")]
-pub(crate) use formatting::{ObjectMarkup, ObjectRewrite};
+pub(crate) use formatting::{DECIMALS, EmbeddedRewrite, ObjectMarkup};
 use litchi_core::xml::is_xml_char as is_legal_revision_xml_character;
 pub(super) use paragraph_index::ParagraphIndex;
 pub(crate) mod fields;

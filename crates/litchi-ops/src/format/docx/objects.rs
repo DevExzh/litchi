@@ -32,12 +32,6 @@ crate::registry::registry! {
     }
 }
 pub(super) use super::shape::SHAPE_PROPS;
-pub(super) const OLE_PROPS: &[PropSpec] = &[
-    PropSpec::new("objectType", ValueType::Text),
-    PropSpec::new("display", ValueType::Text),
-    PropSpec::new("progId", ValueType::Text),
-    PropSpec::new("relId", ValueType::Text),
-];
 
 pub(super) fn revision_type(rev: &Revision) -> &'static str {
     use RevisionType as R;
@@ -132,22 +126,6 @@ pub(super) fn value(mark: &MarkValue, index: usize) -> Option<NodeValue<'static>
             "width" => Some(length(shape.width_emu())),
             "height" => Some(length(shape.height_emu())),
             key => placement_value(shape.floating_position(), key),
-        },
-        MarkValue::Ole(object) => match OLE_PROPS.get(index)?.name {
-            "objectType" => Some(text("ole")),
-            "progId" => object.prog_id().map(text),
-            "relId" => object.ole_r_id().map(text),
-            "display" => Some(text(
-                if object
-                    .draw_aspect()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("icon"))
-                {
-                    "icon"
-                } else {
-                    "content"
-                },
-            )),
-            _ => None,
         },
         _ => None,
     }
