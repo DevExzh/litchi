@@ -296,3 +296,18 @@ fn dump_shares_picture_data_across_slides_and_restores_each_frame() {
         }
     }
 }
+
+#[test]
+fn missing_shared_picture_names_the_supplied_key() {
+    for props in [
+        [("SrC", "cid:/slide[1]/picture[99]"), ("alt", "fresh")],
+        [("alt", "fresh"), ("SrC", "cid:/slide[1]/picture[99]")],
+    ] {
+        let node = NewNode::wire("picture")
+            .with_props(litchi_ops::Props::from_wire(props))
+            .unwrap();
+        let error = open(&fixture(), false).add("/slide[1]", node).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("SrC"));
+    }
+}

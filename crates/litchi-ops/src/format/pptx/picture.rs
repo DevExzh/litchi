@@ -96,7 +96,7 @@ impl Pptx {
                     (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Effect(key), value) => effects.stage(key, value)?,
                     (PictureSetter::Src, Some(Scalar::Text(value))) => {
-                        src = Some(value.to_owned());
+                        src = Some((key.as_str(), value.to_owned()));
                     },
                     (PictureSetter::Name, Some(Scalar::Text(value))) => {
                         validate_text(value)?;
@@ -129,7 +129,7 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        let src = src.ok_or_else(|| {
+        let (spelling, src) = src.ok_or_else(|| {
             error(Code::MissingProperty, "pictures require a src").with_property_wire("src")
         })?;
         let balance = request.limits(super::write::request::Owner::Payload, limits);
@@ -137,13 +137,14 @@ impl Pptx {
             .strip_prefix("cid:")
             .filter(|path| path.starts_with("/slide["));
         let resource = if shared.is_none() {
-            let data = read_source(&src, balance.max_staged_bytes())?;
+            let data = read_source(&src, balance.max_staged_bytes())
+                .map_err(|e| e.with_property_wire(spelling.to_owned()))?;
             let (content_type, extension) = classify(&data).ok_or_else(|| {
                 error(
                     Code::UnsupportedCapability,
                     "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
                 )
-                .with_property_wire("src")
+                .with_property_wire(spelling.to_owned())
             })?;
             Some(litchi_pptx::media_parts::Resource::new(
                 format!("/ppt/media/image1.{extension}"),
@@ -194,7 +195,7 @@ impl Pptx {
                         Code::InvalidValue,
                         "a picture reference must name an existing embedded picture",
                     )
-                    .with_property_wire("src")
+                    .with_property_wire(spelling.to_owned())
                 })?;
             edit.add_picture_from_part(slide, &name, &image, bounds)?
         };
