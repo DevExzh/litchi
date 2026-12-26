@@ -11,18 +11,19 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ReassemblyExecutionRequirements},
 };
+use litchi_iwa_codecs::package::metadata::{
+    self as package_metadata_codec, ComponentSelector, DataReferenceOwnerRemoval,
+    ExternalReferenceAddition, ExternalReferenceRemoval, ObjectUuidAddition, ObjectUuidRemoval,
+    PackageMetadataVisitor, RemovalBatch, RemovalSaveTokenBatch,
+    RewriteError as MetadataRewriteError, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
+    UuidBits,
+};
 use litchi_iwa_codecs::pages::footnote_graph::{
     self as graph_codec, BodyFootnoteEntryWrite, BodyFootnoteTableWrite,
     DecodeOptions as GraphDecodeOptions, FootnoteGraphWrite,
 };
 use litchi_iwa_common::{WireLimits, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::{
-    self, ComponentSelector, DataReferenceOwnerRemoval, ExternalReferenceAddition,
-    ExternalReferenceRemoval, ObjectUuidAddition, ObjectUuidRemoval, PackageMetadataVisitor,
-    RemovalBatch, RemovalSaveTokenBatch, RewriteError as MetadataRewriteError,
-    RewriteOptions as MetadataRewriteOptions, SaveTokenBatch, UuidBits,
-};
 use litchi_iwa_text_wire::{RewriteBehavior, RewriteLimits, StorageRewriteExecutionLimits};
 use thiserror::Error as ThisError;
 

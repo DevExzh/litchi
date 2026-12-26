@@ -22,7 +22,7 @@ use litchi_numbers_wire::{
     formula_cache as cache, formula_dependencies as formula_metadata, formula_list,
 };
 
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     Batch, ObjectUuidAddition, PreparedPackageMetadataRewrite, UuidBits,
     prepare_package_metadata_rewrite,
 };

@@ -11,11 +11,10 @@ use std::mem::size_of;
 use std::path::{Component, Path};
 
 use litchi_iwa_archive::SourceCatalog;
+use litchi_iwa_codecs::package::media as media_codec;
+use litchi_iwa_codecs::package::metadata as identity_codec;
 use litchi_iwa_common::media::Type as MediaType;
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::{
-    package_metadata_codec as identity_codec, package_metadata_media_codec as media_codec,
-};
 use sha1::{Digest, Sha1};
 
 use crate::slide::audio::creation::{

@@ -2065,13 +2065,13 @@ impl AxisSupportBudget for ChartGraphScanBudget {
     fn metadata_options(
         &self,
         _package: &Package,
-    ) -> Result<litchi_iwa_protos::package_metadata_codec::RewriteOptions, AxisSupportError> {
+    ) -> Result<litchi_iwa_codecs::package::metadata::RewriteOptions, AxisSupportError> {
         Err(AxisSupportError::InvalidSource)
     }
 
     fn charge_metadata_report(
         &mut self,
-        report: litchi_iwa_protos::package_metadata_codec::RewriteReport,
+        report: litchi_iwa_codecs::package::metadata::RewriteReport,
     ) -> Result<(), AxisSupportError> {
         let amount = report
             .input_bytes()

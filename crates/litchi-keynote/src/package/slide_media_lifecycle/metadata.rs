@@ -19,9 +19,8 @@
 
 use core::mem::size_of;
 
-use litchi_iwa_protos::{
-    package_metadata_codec as identity_codec, package_metadata_media_codec as media_codec,
-};
+use litchi_iwa_codecs::package::media as media_codec;
+use litchi_iwa_codecs::package::metadata as identity_codec;
 
 /// A strict identity-registry component selector owned by the lifecycle
 /// snapshot.  The selector is private to the Keynote owner; native component

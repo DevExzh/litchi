@@ -46,6 +46,7 @@
 | `numbers_table_model` | Read Numbers table models and their cell storage. |
 | `numbers_tile_storage` | Decode Numbers cell-storage tiles and row offsets. |
 | `table_dimension` | Decode table row and column header storage. |
+| `package_metadata_media_codec` | Read and rewrite media entries in package metadata. |
 
 ```sh
 cargo +nightly fuzz run <target>

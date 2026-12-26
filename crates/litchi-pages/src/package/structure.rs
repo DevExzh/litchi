@@ -17,14 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts, SharedBytes};
-use litchi_iwa_common::wire::{
-    parse_wire_view, repeated_length_delimited_payloads, repeated_varint_values,
-    transform_length_delimited_fields_at_path,
-};
-use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
-use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::DataReferenceOwnerDescriptor;
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::DataReferenceOwnerDescriptor;
+use litchi_iwa_codecs::package::metadata::{
     Batch, ComponentDescriptor, ComponentSelector, ExternalReferenceAddition,
     ExternalReferenceDescriptor, ExternalReferenceRemoval, ObjectUuidAddition,
     ObjectUuidDescriptor, ObjectUuidRemoval, PackageMetadataVisitor, RemovalBatch,
@@ -32,6 +26,12 @@ use litchi_iwa_protos::package_metadata_codec::{
     inspect_package_metadata_with_visitor, rewrite_package_metadata,
     rewrite_package_metadata_removals_and_save_tokens,
 };
+use litchi_iwa_common::wire::{
+    parse_wire_view, repeated_length_delimited_payloads, repeated_varint_values,
+    transform_length_delimited_fields_at_path,
+};
+use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
+use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 
 use super::Package;
 
