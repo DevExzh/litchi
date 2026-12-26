@@ -539,3 +539,31 @@ fn native_edits_publish_every_sheet_and_release_deleted_maps() {
     assert_eq!(xml(&single).matches("<style:map ").count(), 1);
     assert!(!xml(&single).contains("B.A1"));
 }
+
+#[test]
+fn removed_maps_never_discard_authored_row_settings() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            comparison("B1:B9", "greaterThan", "1", "#FF0000"),
+        )
+        .must()
+        .file;
+    let hidden = file
+        .set("/Sheet1/row[5]", props! {Key::wire("hidden")=>true})
+        .must();
+    let removed = hidden.remove("/Sheet1/cf[1]").must();
+    assert_eq!(
+        prop(&removed, "/Sheet1/row[5]", "hidden").as_deref(),
+        Some("true")
+    );
+    let rows = r#"<table:table-row xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:style-name="h" table:default-cell-style-name="Good"><table:table-cell/></table:table-row>"#;
+    let source = input("", "", rows, "", "");
+    let removed = source
+        .add("/S", comparison("A1", "greaterThan", "1", "#FF0000"))
+        .must()
+        .file
+        .remove("/S/cf[1]")
+        .must();
+    assert!(xml(&removed).contains(rows));
+}

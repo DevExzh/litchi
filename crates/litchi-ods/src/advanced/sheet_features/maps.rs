@@ -281,7 +281,8 @@ pub(crate) fn source<'a>(
         {
             let s = &spans[row.span];
             let tag = &xml[s.start..s.tag_end];
-            if tag.starts_with("<table:table-row xmlns:table=")
+            if s.parent == Some(table)
+                && grid::padding_row(tag)?
                 && xml[s.tag_end..s.end].split_inclusive('>').all(|part| {
                     part == "</table:table-row>"
                         || part.starts_with("<table:table-cell")

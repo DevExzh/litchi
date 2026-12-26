@@ -16,6 +16,13 @@ fn repeated(tag: &str, key: &str, n: u32) -> Result<String> {
     set_attr(tag, key, (n > 1).then(|| n.to_string()).as_deref())
 }
 
+// A local namespace declaration identifies padding without changing the
+// ODF data model. Any authored attribute makes the row permanent.
+pub(super) fn padding_row(tag: &str) -> Result<bool> {
+    Ok(tag.contains("xmlns:cfpad=")
+        && repeated(tag, ROWS, 1)? == format!(r#"<table:table-row xmlns:cfpad="{TABLE}">"#))
+}
+
 fn cuts(runs: &[RowRun], boundaries: &mut Vec<u32>) {
     boundaries.push(0);
     boundaries.extend(runs.iter().map(|r| r.first.saturating_add(r.repeat)));
@@ -208,7 +215,17 @@ pub(super) fn project(
                 replacement.push_str(&body);
                 replacement.push_str(&xml[s.close_start..s.end]);
             }
-            if tag.starts_with("<table:table-row xmlns:table=") && count == run.repeat && empty {
+            if s.parent == Some(table)
+                && empty
+                && count == run.repeat
+                && padding_row(&tag)?
+                && xml[s.tag_end..s.close_start.max(s.tag_end)]
+                    .split_inclusive('>')
+                    .all(|c| {
+                        c.starts_with("<table:table-cell ") && c.ends_with("/>")
+                            || c == "<table:table-cell/>"
+                    })
+            {
                 padding.push(edits.len());
             } else {
                 padding.clear();
@@ -219,7 +236,7 @@ pub(super) fn project(
             }
         } else {
             let tag = repeated(
-                &format!(r#"<table:table-row xmlns:table="{TABLE}">"#),
+                &format!(r#"<table:table-row xmlns:cfpad="{TABLE}">"#),
                 ROWS,
                 end - first,
             )?;
