@@ -521,6 +521,55 @@ fn a_move_into_a_header_and_an_insert_after_a_blank_keep_the_name_in_sync() {
 }
 
 #[test]
+fn replace_or_clear_unusable_local_print_titles() {
+    let other = r#"<table:named-expression table:name="Keep" table:expression="of:=2"/>"#;
+    for definition in [
+        r#"expression="of:=[$S.#REF!]""#,
+        r##"expression="#REF!""##,
+        r#"expression="[$A:$B]~[#REF!]""#,
+        r#"expression="of:=[S.$1:.$2]~[S.$4:.$5]""#,
+        r#"expression="of:=OFFSET([.A1];0;0)""#,
+        r#"expression="of:=[Other.$1:.$2]""#,
+        r#"cell-range-address="S.$A$1:.$C$2""#,
+    ] {
+        let kind = if definition.starts_with("expression") {
+            "expression"
+        } else {
+            "range"
+        };
+        let names = format!(
+            r#"<table:named-expressions>{other}<table:named-{kind} table:name="Print_Titles" table:{definition}/></table:named-expressions>"#
+        );
+        let file = super::structure::input("", "", "<table:table-row/>", &names, "");
+        for (key, input, reference) in [
+            ("printTitleRows", "1:2", "[S.$1:.$2]"),
+            ("printTitleCols", "A:B", "[S.$A:.$B]"),
+            ("printTitleRows", "none", ""),
+            ("printTitleCols", "none", ""),
+        ] {
+            let settings = props! {Key::wire(key)=>input};
+            let tx = file.edit(|edit| edit.set("/S", settings.clone())).must();
+            let book = tx.file();
+            let xml = part(book, "content.xml");
+            assert!(xml.contains(other) && !xml.contains(definition), "{xml}");
+            assert_eq!(
+                xml.matches("Print_Titles").count(),
+                usize::from(input != "none")
+            );
+            assert!(xml.contains(reference));
+            assert_eq!(
+                book.to_bytes().must(),
+                book.set("/S", settings).must().to_bytes().must()
+            );
+            assert_eq!(
+                tx.patch().inverse().apply(book).must().to_bytes().must(),
+                file.to_bytes().must()
+            );
+        }
+    }
+}
+
+#[test]
 fn name_only_print_titles_follow_the_original_lines() {
     use litchi_ops::{NewNode, Placement};
     let at = |i| Placement::Position(litchi_core::Position::new(i));

@@ -69,13 +69,12 @@ pub(crate) fn set(
             }
         }
     }
-    if let Some(span) = existing {
-        let Some([old_cols, old_rows]) = bands(&xml, span, sheet)? else {
-            return invalid("the local Print_Titles name is not a whole row or column range");
-        };
-        if old_cols.as_ref() == cols && old_rows.as_ref() == rows {
-            return Ok(None);
-        }
+    if let Some(span) = existing
+        && let Some([old_cols, old_rows]) = bands(&xml, span, sheet)?
+        && old_cols.as_ref() == cols
+        && old_rows.as_ref() == rows
+    {
+        return Ok(None);
     }
     let (base, formula) = expression(sheet, cols, rows);
     let empty = cols.is_none() && rows.is_none();
