@@ -195,3 +195,32 @@ fn splitting_repeats_keeps_anchored_content_once() {
         assert_eq!(prop(&moved, PIC, "x").as_deref(), Some("3"));
     }
 }
+use litchi_ops::BatchMode;
+
+#[test]
+fn omitted_column_width_cannot_break_picture_replay() {
+    let book = workbook()
+        .set("/Sheet1/col[A]", props! {Key::wire("width")=>"5mm"})
+        .must()
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("width"), 4429)
+                .prop(Key::wire("height"), 1),
+        )
+        .must()
+        .file;
+    let dump = book.dump().must();
+    let replay = litchi_ops::create(litchi_core::FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert!(
+        replay.query("picture").must().count() == 1
+            || dump
+                .warnings()
+                .iter()
+                .any(|e| e.to_string().contains("picture"))
+    );
+}

@@ -182,7 +182,12 @@ impl super::Frame {
         }
         if let Some((r, c)) = d.cell
             && let Some((end, right)) = d.end_cell
-            && (end <= r || right <= c)
+            // The dump omits explicit grid sizes. Both the replayed physical
+            // box and Calc's default grid must fit the drawing size bound.
+            && (end <= r || right <= c
+                || end >= litchi_sheet::ROWS || right >= litchi_sheet::COLUMNS
+                || f64::from(right-c)*2.258 > 10_000.
+                || f64::from(end-r)*(15.*2.54/72.) > 10_000.)
         {
             return false;
         }
