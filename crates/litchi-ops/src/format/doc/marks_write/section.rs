@@ -263,12 +263,16 @@ impl<'a> Layout<'a> {
             return Ok(());
         }
         let key = name;
-        if matches!(i, 33 | 34)
+        if matches!(i, 22 | 33 | 34)
             && (value.is_null()
                 || value.as_text().is_some_and(|s| {
-                    s.eq_ignore_ascii_case("none") || (i == 33 && s.eq_ignore_ascii_case("off"))
+                    s.eq_ignore_ascii_case("none") || (i != 34 && s.eq_ignore_ascii_case("off"))
                 }))
         {
+            if i == 22 {
+                out.push(V::VerticalAlignment(VerticalJustification::Top));
+                return Ok(());
+            }
             return Err(refused(
                 key,
                 "use an explicit DOC section value instead of clearing this setting",
