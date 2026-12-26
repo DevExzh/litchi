@@ -565,7 +565,9 @@ impl Sheets {
             } in self.catalog
             {
                 let name = kind == Some(ElementKind::NamedRange);
-                if (name && names_full) || budget.admit(index, Some(&props), 0).is_none() {
+                // Both sheet-local and global names change the workbook part.
+                let owner = if name { 0 } else { index };
+                if (name && names_full) || budget.admit(owner, Some(&props), 0).is_none() {
                     names_full = true;
                     self.skipped.insert((index, what));
                 } else if name {

@@ -263,7 +263,42 @@ impl super::Node<'_> {
                     Some(managed.contains(&(id as usize + 1, builtin == BuiltinName::PrintArea)));
             }
         }
-        for mut i in 0..names.len() {
+        // Keep dependencies of cell formulas ahead of unrelated names
+        // if the workbook cannot retain the entire catalog.
+        let references = |visit: &mut dyn FnMut(usize, &str, usize)| {
+            for item in items {
+                let Some(path) = item.path.as_deref() else {
+                    continue;
+                };
+                let Some(formula) = item
+                    .props
+                    .as_ref()
+                    .and_then(|p| p.get(Key::wire("formula")))
+                    .and_then(crate::PropValue::as_text)
+                else {
+                    continue;
+                };
+                let Some(sheet) = path
+                    .strip_prefix("/sheet[")
+                    .and_then(|s| s.split_once(']'))
+                    .and_then(|(s, _)| s.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                if let Ok(expr) = text::parse(formula) {
+                    expr.walk(&mut |e| {
+                        if let Some(i) = binding(e, NameScope::Sheet(sheet - 1)) {
+                            visit(sheet, path, i);
+                        }
+                    });
+                }
+            }
+        };
+        let mut used = vec![false; names.len()];
+        if names.len() > 1 {
+            references(&mut |_, _, i| used[i] = true);
+        }
+        for mut i in (0..names.len()).filter(|&i| used[i]).chain(0..names.len()) {
             if done[i].is_some() {
                 continue;
             }
@@ -339,45 +374,18 @@ impl super::Node<'_> {
         }
         if !omitted.is_empty() {
             let mut warned = 0;
-            for item in items {
-                let Some(path) = item.path.as_deref() else {
-                    continue;
-                };
-                let Some(formula) = item
-                    .props
-                    .as_ref()
-                    .and_then(|p| p.get(Key::wire("formula")))
-                    .and_then(crate::PropValue::as_text)
-                else {
-                    continue;
-                };
-                let Some(sheet) = path
-                    .strip_prefix("/sheet[")
-                    .and_then(|s| s.split_once(']'))
-                    .and_then(|(s, _)| s.parse::<usize>().ok())
-                else {
-                    continue;
-                };
-                if warned != sheet
-                    && let Ok(expr) = text::parse(formula)
-                {
-                    expr.walk(&mut |e| {
-                        if warned != sheet
-                            && let Some(i) = binding(e, NameScope::Sheet(sheet - 1))
-                            && done[i] == Some(false)
-                        {
-                            warnings.push(Error::new(
-                                Code::UnsupportedProperty,
-                                format!(
-                                    "formula at {path} depends on omitted name {}",
-                                    names[i].name
-                                ),
-                            ));
-                            warned = sheet;
-                        }
-                    });
+            references(&mut |sheet, path, i| {
+                if warned != sheet && done[i] == Some(false) {
+                    warnings.push(Error::new(
+                        Code::UnsupportedProperty,
+                        format!(
+                            "formula at {path} depends on omitted name {}",
+                            names[i].name
+                        ),
+                    ));
+                    warned = sheet;
                 }
-            }
+            });
         }
     }
 

@@ -579,3 +579,39 @@ fn expanded_text_fits_the_published_worksheet_across_blocks() {
         );
     }
 }
+
+#[test]
+fn formula_alias_chain_precedes_unreferenced_names_at_the_history_limit() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><f>Current*2</f></c></row></sheetData></worksheet>"#
+    );
+    let mut names = String::from("<definedNames>");
+    for i in 0..1_200 {
+        names.push_str(&format!(
+            r#"<definedName name="Unused_{i}">1</definedName>"#
+        ));
+    }
+    names.push_str(r#"<definedName name="Current">Target</definedName><definedName name="Target">21</definedName></definedNames>"#);
+    let source = open_bytes_owner(package_with_parts(false, &xml, &names, ""), false);
+    let dump = source.dump().unwrap();
+    let catalog: Vec<_> = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("namedrange"))
+        .filter_map(|i| {
+            i.props
+                .as_ref()?
+                .get(litchi_ops::Key::wire("name"))?
+                .as_text()
+        })
+        .collect();
+    assert_eq!(&catalog[..2], ["Target", "Current"]);
+    assert!(catalog.len() < 1_200);
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("named ranges"))
+            .count(),
+        1
+    );
+}

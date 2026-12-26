@@ -175,6 +175,11 @@ impl Plan {
         columns: usize,
     ) -> Option<usize> {
         let s = self.sheets.get_mut(index)?;
+        let record = if index == 0 {
+            size_of::<litchi_xlsx::raw::DefinedName>()
+        } else {
+            0
+        };
         let (slot, growth, cost) = if columns != 0 {
             let growth = 112;
             let cost = 2 * (s.before + self.widths + s.widths)
@@ -185,11 +190,7 @@ impl Plan {
         } else {
             let props = props?;
             let growth = 128 + payload(props);
-            let copies = if index == 0 || props.get(Key::wire("scope")).is_some() {
-                4 * (self.edits + 1)
-            } else {
-                4
-            };
+            let copies = if index == 0 { 4 * (self.edits + 1) } else { 4 };
             (0, growth, 2 * (self.book + s.part) + 4096 + copies * growth)
         };
         let fields = props.map_or(3, Props::len);
@@ -206,7 +207,7 @@ impl Plan {
             &mut s.xml,
             Cost {
                 commands: 1,
-                history: cost,
+                history: cost + 2 * record * (self.edits + 1),
                 targets: columns.max(merges),
                 staged: growth,
                 xml,
@@ -215,7 +216,7 @@ impl Plan {
         ) {
             return None;
         }
-        self.book += growth;
+        self.book += growth + record;
         s.part += growth;
         if slot != 0 {
             self.widths += growth;
