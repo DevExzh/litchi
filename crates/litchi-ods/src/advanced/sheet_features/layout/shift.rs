@@ -15,6 +15,7 @@ mod columns;
 mod database;
 mod insert;
 mod parts;
+mod pictures;
 mod references;
 mod removal;
 use references::Origin;
@@ -155,6 +156,7 @@ impl Grid<'_> {
         let mut row = 0u32;
         let mut column = 0u32;
         let mut deleted_row = false;
+        let mut positions = None;
         for (index, s) in spans.iter().enumerate() {
             if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;
@@ -209,6 +211,16 @@ impl Grid<'_> {
                 continue;
             }
             let selected = parent.is_some() && sheet.start <= s.start && s.start < sheet.end;
+            if sf::is_element(s, TABLE, "shapes") {
+                continue;
+            }
+            if parent.is_some()
+                && sf::is_element(s, sf::DRAW, "frame")
+                && self.picture(index, change, selected, &mut positions, edits)?
+            {
+                database_end = s.end;
+                continue;
+            }
             if sf::is_element(s, sf::TEXT, "a") {
                 return invalid("ODS structural edit cannot update hyperlink targets");
             }

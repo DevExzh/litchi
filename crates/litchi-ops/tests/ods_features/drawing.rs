@@ -775,3 +775,65 @@ fn picture_warning_keeps_the_callers_spelling_and_applies_the_other_key() {
         }
     }
 }
+
+#[test]
+fn picture_cell_and_far_edge_follow_sheet_and_line_edits() {
+    use litchi_ops::Placement;
+    let at = |n| Placement::Position(litchi_core::Position::new(n));
+    let book = workbook()
+        .set("/Sheet1/F6", props! {Key::wire("value")=>6})
+        .must()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("anchor"), "B2:C4"),
+        )
+        .must()
+        .file;
+    let check = |book: &File, x: &str, y: &str| {
+        for (key, expected) in [("x", x), ("y", y), ("width", "2"), ("height", "3")] {
+            assert_eq!(prop(book, PICTURE, key).as_deref(), Some(expected), "{key}");
+        }
+    };
+    check(
+        &book
+            .add("/Sheet1", NewNode::wire("row").at(at(0)))
+            .must()
+            .file,
+        "1",
+        "2",
+    );
+    check(
+        &book
+            .add("/Sheet1", NewNode::wire("col").at(at(0)))
+            .must()
+            .file,
+        "2",
+        "1",
+    );
+    check(&book.remove("/Sheet1/row[1]").must(), "1", "0");
+    check(&book.remove("/Sheet1/col[A]").must(), "0", "1");
+    check(&book.move_to("/Sheet1/row[2]", at(3)).must(), "1", "3");
+    check(&book.move_to("/Sheet1/col[B]", at(2)).must(), "2", "1");
+    let gone = book.remove("/Sheet1/row[2]").must();
+    assert!(!part(&gone, "META-INF/manifest.xml").contains("image/png"));
+    let mut copy = litchi_ops::BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.from = Some("/Sheet1".into());
+    copy.props = Some(litchi_ops::Props::from_props(props! {Key::wire("name")=>"Copy"}).must());
+    let copied = book.apply(copy).must();
+    let renamed = copied
+        .file()
+        .set("/Sheet1", props! {Key::wire("name")=>"New Name"})
+        .must();
+    let moved = renamed.move_to("/Copy", at(0)).must();
+    let xml = part(&moved, "content.xml");
+    assert!(
+        xml.contains("Copy.D5") && xml.contains("New Name") && !xml.contains("Sheet1.D5"),
+        "{xml}"
+    );
+    let kept = moved.remove("/Copy").must();
+    assert_eq!(kept.query("picture").must().count(), 1);
+    assert!(part(&kept, "META-INF/manifest.xml").contains("image/png"));
+}

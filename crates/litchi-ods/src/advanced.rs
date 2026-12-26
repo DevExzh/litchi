@@ -723,6 +723,7 @@ pub(crate) fn edit_logical_rows(
         .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
         || spans.iter().any(|s| {
             is_element(s, STYLE, "map")
+                || is_element(s, DRAW, "image")
                 || is_element(s, CALCEXT, "conditional-formats")
                 || is_element(s, TABLE, "table")
                     && xml[s.start..s.tag_end].contains("table:print-ranges")
@@ -1824,7 +1825,7 @@ pub(crate) fn move_sheet(
     if package.package().has_file("settings.xml")?
         || spans
             .iter()
-            .any(|s| is_element(s, TABLE, "database-ranges"))
+            .any(|s| is_element(s, TABLE, "database-ranges") || is_element(s, DRAW, "image"))
     {
         audit_logical_row_package(&package, true)?;
         let grid = Grid {
@@ -1940,6 +1941,7 @@ pub(crate) fn copy_sheet(
         || package.styles_xml().is_some_and(|x| x.contains(":map"))
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
+                || is_element(s, DRAW, "image")
                 || copy_at.is_none()
                     && (is_element(s, STYLE, "map")
                         || is_element(s, TABLE, "named-range")
@@ -2020,6 +2022,7 @@ pub(crate) fn copy_sheet(
     if !mapped {
         return splice_content(source, insertion..insertion, replacement, max_output);
     }
+    grid.copy_anchors(&mut edits, &mut replacement)?;
     let replacement = sheet_features::layout::compact(
         String::from_utf8(replacement).map_err(|_| invalid_error("invalid ODS sheet encoding"))?,
     )?;
