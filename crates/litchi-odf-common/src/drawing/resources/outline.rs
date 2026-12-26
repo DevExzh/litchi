@@ -375,7 +375,7 @@ impl Required {
             {
                 for (key, names) in area::REFERENCES.into_iter().zip(self.retired) {
                     for name in names {
-                        if let Some((_, range)) = index.fills.entry(key, &name)
+                        if let Some((_, range, _)) = index.fills.entry(key, &name)
                             && !range.is_empty()
                         {
                             let proof =

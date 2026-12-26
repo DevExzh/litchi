@@ -213,27 +213,19 @@ impl<'a> Edit<'a> {
 /// Attach direct paint to the shape addition. Report fills a dump cannot carry.
 pub(crate) fn dump_graphic(
     file: &Odp,
-    xml: &str,
-    object: &litchi_odp::scene::Object,
+    style: &GraphicProperties<'_>,
     props: &mut crate::Props<'static>,
     outlines: bool,
     fills: bool,
 ) -> bool {
     use crate::{Key, PropValue, value::LengthContext};
-    let Some(style) = file
-        .scene()
-        .ok()
-        .and_then(|scene| scene.graphic_properties(xml, file.automatic_styles().ok()?, object))
-    else {
-        return false;
-    };
-    let lost = fills && super::fill::dump(file, &style, props);
+    let lost = fills && super::fill::dump(file, style, props);
     if !outlines {
         return lost;
     }
     let mut disabled = false;
     for &(attr, ref spec) in super::OUTLINE {
-        let Some(value) = read(file, &style, attr) else {
+        let Some(value) = read(file, style, attr) else {
             continue;
         };
         let value = match value {

@@ -121,6 +121,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         let mut styled_text = false;
         let mut styled_shape = false;
         let mut lost_fill = false;
+        let mut last_style = None;
+        let mut paint = Props::new();
         let mut omitted = page.notes().is_some() || page.style_name().is_some();
         let mut props = Props::new();
         if let Some(name) = page
@@ -246,10 +248,23 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             if !line
                 && (outlines || fills)
                 && object.style_name().or(object.text_style_name()).is_some()
+                && let Ok(styles) = file.automatic_styles()
+                && let Some(style) = scene.graphic_properties(xml, styles, object)
             {
-                lost_fill |= crate::format::odp::dump_graphic(
-                    file, xml, object, &mut props, outlines, fills,
-                );
+                // Many boxes can point at the same pair of styles. Keep
+                // the last projection so sharing does not cost another scan.
+                if last_style
+                    .as_ref()
+                    .is_none_or(|previous| !style.same_source(previous))
+                {
+                    paint = Props::new();
+                    lost_fill |=
+                        crate::format::odp::dump_graphic(file, &style, &mut paint, outlines, fills);
+                    last_style = Some(style);
+                }
+                for (key, value) in paint.iter() {
+                    props.push(key.clone(), value.clone());
+                }
             }
             // The first insertion can expand an empty page or publish
             // the preceding run. Subsequent appends of that kind share a splice.

@@ -112,8 +112,9 @@ impl Fill {
 
 #[derive(Debug, Default)]
 pub struct Index {
-    items: [HashMap<String, (Option<Fill>, Range<usize>)>; 3],
-    names: HashMap<Fill, String>,
+    items: [HashMap<String, usize>; 3],
+    by_value: HashMap<String, usize>,
+    definitions: Vec<(Option<Fill>, Range<usize>, String)>,
     pending: Option<Pending>,
 }
 
@@ -132,17 +133,29 @@ impl Index {
         self.entry(key, name)?.0.as_ref()
     }
 
-    pub(super) fn entry(&self, key: Attr, name: &str) -> Option<&(Option<Fill>, Range<usize>)> {
-        self.items[REFERENCES.iter().position(|&a| a == key)?].get(name)
+    pub(super) fn entry(
+        &self,
+        key: Attr,
+        name: &str,
+    ) -> Option<&(Option<Fill>, Range<usize>, String)> {
+        let kind = REFERENCES.iter().position(|&a| a == key)?;
+        self.definitions.get(*self.items[kind].get(name)?)
+    }
+
+    // A compact name is also the lookup key. Verify the whole definition
+    // before reusing a result, including a producer's existing name.
+    fn key(fill: &Fill) -> String {
+        let mut hash = DefaultHasher::new();
+        fill.hash(&mut hash);
+        format!("LitchiFill{:016x}", hash.finish())
     }
 
     pub fn name(&self, fill: &Fill) -> Option<String> {
-        if let Some(name) = self.names.get(fill) {
-            return (self.get(fill.reference(), name) == Some(fill)).then(|| name.clone());
+        let name = Self::key(fill);
+        if let Some(&i) = self.by_value.get(&name) {
+            let (stored, _, n) = &self.definitions[i];
+            return (stored.as_ref() == Some(fill)).then(|| n.clone());
         }
-        let mut hash = DefaultHasher::new();
-        fill.hash(&mut hash);
-        let name = format!("LitchiFill{:016x}", hash.finish());
         self.entry(fill.reference(), &name)
             .is_none()
             .then_some(name)
@@ -269,23 +282,23 @@ impl Index {
         if p.stops == 1 {
             p.fill = None;
         }
+        let id = self.definitions.len();
+        if let Some(existing) = self.items[p.kind].get(&p.name) {
+            let entry = &mut self.definitions[*existing];
+            entry.0 = None;
+            entry.1 = 0..0;
+            return;
+        }
         if let Some(f) = &p.fill {
-            self.names
-                .entry(f.clone())
-                .or_insert_with(|| p.name.clone());
+            self.by_value.entry(Self::key(f)).or_insert(id);
         }
         let range = if p.extended || p.fill.is_none() {
             0..0
         } else {
             p.start..end
         };
-        self.items[p.kind]
-            .entry(p.name)
-            .and_modify(|e| {
-                e.0 = None;
-                e.1 = 0..0;
-            })
-            .or_insert((p.fill, range));
+        self.items[p.kind].insert(p.name.clone(), id);
+        self.definitions.push((p.fill, range, p.name));
     }
 }
 
