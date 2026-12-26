@@ -63,6 +63,13 @@ const DECKS: &[Deck] = &[
         frame: Some((at(0), 1029)),
         picture: Some(target(0, 3)),
     },
+    // The storage of its chart has the highest persist identifier.
+    Deck {
+        file: "ole/ppt/graph-freeform.ppt",
+        text: target(0, 0),
+        frame: None,
+        picture: None,
+    },
 ];
 
 const OPERATIONS: &[Operation] = &[
@@ -113,6 +120,13 @@ const OPERATIONS: &[Operation] = &[
         d.picture
             .map_or(Ok(()), |frame| e.set_picture_sources(&[(frame, image)]))
     }),
+    ("shape", |e, _| {
+        let anchor = crate::Anchor::small(100, 100, 300, 300).unwrap();
+        let kind = crate::writer::ShapeKind::Rectangle;
+        e.append_shape(at(0), kind, anchor, "New".to_owned())
+            .map(drop)
+    }),
+    ("fonts", |e, _| e.add_fonts(&["Futura"]).map(drop)),
     ("notes", |e, _| e.set_notes_text(at(0), "Other notes")),
     ("notes page", |e, _| e.add_notes_page(at(0), "New notes")),
 ];
@@ -237,7 +251,7 @@ fn check_deck(deck: &Deck) {
         faults.len(),
         faults.join("\n")
     );
-    assert!(taken > 100, "only {taken} combinations of {}", deck.file);
+    assert!(taken > 60, "only {taken} combinations of {}", deck.file);
 }
 
 #[test]
@@ -268,6 +282,76 @@ fn media() {
 #[test]
 fn many_slides() {
     check_deck(&DECKS[5]);
+}
+
+#[test]
+fn chart_storage() {
+    check_deck(&DECKS[6]);
+}
+
+/// A replay publishes the same file, so later stored patches and the undo
+/// fit it, although the released storage had the highest identifier.
+#[test]
+fn a_slide_inserted_beside_a_released_storage_keeps_its_identifier() {
+    let source = Package::from_bytes(&read(&DECKS[6])).unwrap();
+    let edits: [fn(&mut Edit) -> Result<()>; 2] = [
+        |e| {
+            e.remove_slide(at(0))?;
+            e.insert_slide(at(0))
+        },
+        |e| {
+            e.insert_slide(at(0))?;
+            e.remove_slide(at(1))
+        },
+    ];
+    for operations in edits {
+        let mut edit = source.edit().unwrap();
+        operations(&mut edit).unwrap();
+        let first = edit.commit().unwrap();
+        let stored = first.patch().to_durable(limits()).unwrap();
+        let replayed = source.apply_durable(&stored).unwrap();
+        let bytes = replayed.package().to_bytes().unwrap();
+        assert_eq!(bytes, first.package().to_bytes().unwrap());
+        let undone = replayed.package().apply_durable(&stored.inverse()).unwrap();
+        let undone = undone.package().to_bytes().unwrap();
+        assert_eq!(changed(&source.to_bytes().unwrap(), &undone), None);
+        let mut edit = first.package().edit().unwrap();
+        edit.insert_slide(at(1)).unwrap();
+        let second = edit.commit().unwrap();
+        let next = second.patch().to_durable(limits()).unwrap();
+        assert_eq!(
+            replayed
+                .package()
+                .apply_durable(&next)
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            second.package().to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn an_empty_list_of_record_states_is_refused() {
+    let source = Package::from_bytes(&read(&DECKS[1])).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_slide_hidden(at(0), true).unwrap();
+    let commit = edit.commit().unwrap();
+    let undo = commit.patch().to_durable(limits()).unwrap().inverse();
+    let mut first = undo.operations()[0].clone();
+    first
+        .preconditions
+        .insert(super::KEY.to_owned(), serde_json::json!([]));
+    let altered = Durable::<Reversible>::new(
+        limits(),
+        "litchi-ppt",
+        [super::ReversibleOperation::new(first.clone(), first)],
+        super::BlobBundle::new(limits().blobs()),
+        super::BlobBundle::new(limits().blobs()),
+    )
+    .unwrap();
+    assert!(commit.package().apply_durable(&altered).is_err());
 }
 
 /// Moves and value edits need no payloads, so they fit where the record

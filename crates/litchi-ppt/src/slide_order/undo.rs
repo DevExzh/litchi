@@ -175,7 +175,8 @@ pub(super) fn restore<Mode>(
     operations[0].preconditions.remove(KEY);
     let states = states
         .as_array()
-        .ok_or_else(|| invalid_durable_patch("record states must be an array"))?;
+        .filter(|states| !states.is_empty())
+        .ok_or_else(|| invalid_durable_patch("record states must be a nonempty array"))?;
     let bound = first.preconditions.get("artifact_sha256");
     if snapshot.has_signature
         || bound.is_some_and(|hash| hash.as_str() != Some(snapshot.artifact_digest()))
