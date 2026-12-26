@@ -466,3 +466,31 @@ fn equal_set_compares_effective_maps_including_empty_runs() {
         assert_eq!(equal(&fixed).to_bytes().must(), fixed.to_bytes().must());
     }
 }
+
+fn with_parts(content: &str, common: &str) -> File {
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer.add_file("content.xml", content.as_bytes()).unwrap();
+    writer.add_file("styles.xml", common.as_bytes()).unwrap();
+    litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must()
+}
+
+#[test]
+fn automatic_names_cannot_shadow_named_styles_or_display_names() {
+    let file = input(
+        &mapped("a", MAP),
+        "",
+        r#"<table:table-row><table:table-cell table:style-name="a"/><table:table-cell table:style-name="LitchiMap1"/></table:table-row>"#,
+        "",
+        "",
+    );
+    let styles = part(&file,"styles.xml").replace("</office:styles>",r#"<style:style style:name="LitchiMap1" style:display-name="LitchiMap2" style:family="table-cell"/></office:styles>"#);
+    let file = with_parts(&xml(&file), &styles);
+    let next = file
+        .set("/S/cf[1]", props! {Key::wire("value")=>"4"})
+        .must();
+    assert!(xml(&next).contains("style:name=\"LitchiMap3\""));
+    assert!(xml(&next).contains("table:style-name=\"LitchiMap1\""));
+}

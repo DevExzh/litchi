@@ -86,11 +86,17 @@ impl Styles {
                     used: false,
                 });
             }
+            if let Some(alias) = attribute(xml, s, b"style:display-name")? {
+                styles.bases.entry(alias).or_insert_with(|| base.clone());
+            }
             styles.bases.insert(name.clone(), base.clone());
             base.push_str(&maps);
             styles.names.insert(base, name);
         }
-        for name in names.values() {
+        for (alias, name) in names {
+            if !styles.bases.contains_key(alias) {
+                styles.bases.insert(alias.clone(), plain(name)?);
+            }
             styles.names.insert(plain(name)?, name.clone());
         }
         Ok(styles)
