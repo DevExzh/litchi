@@ -88,15 +88,20 @@ fn oversized_axis_keeps_the_binding() {
 
 #[test]
 fn unreadable_cache_keeps_the_binding() {
-    let mut bytes = workbook("xlsb", |_, _| {});
-    let offset = ZipArchive::new(Cursor::new(&bytes))
-        .unwrap()
-        .by_name(CACHE)
-        .unwrap()
-        .data_start()
-        .unwrap();
-    bytes[usize::try_from(offset).unwrap() + 32] ^= 1;
-    assert_binding(bytes, SourceMode::Auto);
+    for (ext, cache) in [
+        ("xlsb", CACHE),
+        ("xlsx", "xl/pivotCache/pivotCacheDefinition1.xml"),
+    ] {
+        let mut bytes = workbook(ext, |_, _| {});
+        let offset = ZipArchive::new(Cursor::new(&bytes))
+            .unwrap()
+            .by_name(cache)
+            .unwrap()
+            .data_start()
+            .unwrap();
+        bytes[usize::try_from(offset).unwrap() + 32] ^= 1;
+        assert_binding(bytes, SourceMode::Auto);
+    }
 }
 
 fn expanded_views(ext: &str, count: usize, more_sheets: bool, width: usize) -> Vec<u8> {

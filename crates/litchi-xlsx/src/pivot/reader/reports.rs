@@ -69,7 +69,24 @@ pub(crate) fn source(
         .and_then(|uri| package.part(&uri).ok())
         .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
         .map(|c| c.data())
-        .transpose()?;
+        .transpose();
+    let cache = match cache {
+        Ok(cache) => cache,
+        Err(litchi_opc::OpcError::ZipError(_)) => {
+            let data = part.data()?;
+            let parser = checked_view(
+                name,
+                part.content_type(),
+                data.as_bytes(),
+                package.read_limits(),
+            )?;
+            return Ok(Report {
+                table: parser.binding(),
+                ..Report::default()
+            });
+        },
+        Err(error) => return Err(error.into()),
+    };
     read(
         name,
         part.content_type(),
@@ -80,6 +97,19 @@ pub(crate) fn source(
     )
 }
 
+fn checked_view(
+    sheet: &str,
+    content_type: &str,
+    xml: &[u8],
+    limits: SourceLimits,
+) -> Result<PivotTableParser> {
+    if content_type != ct::SML_PIVOT_TABLE {
+        return Err(invalid("unexpected pivot table content type"));
+    }
+    validate_xml_limits(xml, limits)?;
+    parse(xml, sheet)
+}
+
 fn read(
     sheet: &str,
     content_type: &str,
@@ -88,13 +118,9 @@ fn read(
     limits: SourceLimits,
     labels: &LabelBudget,
 ) -> Result<Report> {
-    if content_type != ct::SML_PIVOT_TABLE {
-        return Err(invalid("unexpected pivot table content type"));
-    }
-    validate_xml_limits(xml, limits)?;
     // Some producers omit the definition or use an unsupported cache type.
     // Keep the independently readable table in those cases.
-    let mut parser = parse(xml, sheet)?;
+    let mut parser = checked_view(sheet, content_type, xml, limits)?;
     let row = parser.row_indexes.first().copied();
     let outer = row.or_else(|| parser.column_indexes.first().copied());
     let mut cache = if let Some(bytes) = cache {
