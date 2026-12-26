@@ -1398,10 +1398,22 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
     operation: Operation,
     limits: &SemanticLimits,
 ) -> Result<TextValues> {
+    admit_resolved(&|key| table.resolve(key), props, operation, limits)
+}
+
+// Cell, paragraph and run replay use the same validation and staging.
+// Only the property lookup depends on the registry's array lengths.
+#[inline(never)]
+fn admit_resolved<'a>(
+    resolve: &dyn Fn(&str) -> Result<(usize, &'a crate::registry::Entry<TextSetter>)>,
+    props: &Props<'_>,
+    operation: Operation,
+    limits: &SemanticLimits,
+) -> Result<TextValues> {
     let mut values = TextValues::default();
     let mut seen = 0_u64;
     for (key, value) in props.iter() {
-        let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
+        let (index, entry) = resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(litchi_core::FileFormat::Pptx)
                 .with_property_wire(key.as_str().to_owned())
