@@ -440,7 +440,10 @@ impl File {
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)
-                        || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                        || item
+                            .path
+                            .as_deref()
+                            .is_some_and(|p| p.ends_with(']') || p.contains(':')))
                     && items.try_group(&mut item, edit, options, results)?
                 {
                     continue;

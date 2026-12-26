@@ -378,3 +378,39 @@ fn protected_bands_do_not_rollback_unrelated_commands() {
         }
     }
 }
+
+#[test]
+fn alternating_row_bands_share_a_history_step_with_or_without_values() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let opts = Options::new().edit_options(
+        EditOptions::new().semantic_limits(
+            SemanticLimits::builder()
+                .max_snapshot_bytes(512 * 1024)
+                .unwrap()
+                .build()
+                .unwrap(),
+        ),
+    );
+    for with_cells in [false, true] {
+        let mut items = Vec::new();
+        for i in 0..96 {
+            let n = 2 * i + 1;
+            items.push(set(
+                format!("/Sheet1/{n}:{}", n + 1),
+                props! {Key::wire("height")=>18+i%2},
+            ));
+            if with_cells {
+                items.push(set(format!("/Sheet1/A{n}"), props! {Key::wire("value")=>i}));
+            }
+        }
+        compare(&blank, &items[..10], &opts);
+        let source = blank.batch_with(&items, &opts).unwrap().into_file();
+        let replay = blank
+            .batch_with(source.dump().unwrap().items(), &opts)
+            .unwrap();
+        assert_eq!(
+            source.to_bytes().unwrap(),
+            replay.file().to_bytes().unwrap()
+        );
+    }
+}
