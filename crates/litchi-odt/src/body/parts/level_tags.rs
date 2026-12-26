@@ -68,6 +68,13 @@ impl<'a> ListLevel<'a> {
         !tail.is_empty()
     }
 
+    /// Whether a level can carry label character properties.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_label_format(self) -> bool {
+        self.data().text.is_some() || self.style_name().is_some() || self.font().is_some()
+    }
+
     /// The referenced character style in this declaration's scope.
     #[doc(hidden)]
     #[must_use]

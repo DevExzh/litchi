@@ -131,7 +131,8 @@ impl super::Node<'_> {
             {
                 continue;
             }
-            if list.name().is_some_and(|n| body.implicit_list(&n)) {
+            let name = list.name();
+            if name.as_ref().is_some_and(|n| body.implicit_list(n)) {
                 continue;
             }
             let count = list.levels().len();
@@ -151,7 +152,7 @@ impl super::Node<'_> {
             );
             if let Some(name) = list
                 .display_name()
-                .or_else(|| list.name())
+                .or(name)
                 .filter(|n| !n.trim().is_empty())
             {
                 if let Some(rest) = left.checked_sub(64 + name.len()) {
@@ -168,27 +169,81 @@ impl super::Node<'_> {
                     skipped = true;
                     continue 'style;
                 }
-                let mut seeds = Props::new();
+                let mut seeds = Props::with_capacity(6);
+                let mut check = false;
+                use crate::PropValue;
+                use crate::node::Value;
                 for (j, index) in [2, 3, 1, 6, 7, 4, 5, 8, 9, 10, 11, 12]
                     .into_iter()
                     .enumerate()
                 {
-                    if let Some(v) = super::super::parts::level_value(level, index) {
-                        let value = v.to_string();
-                        left = left.saturating_sub(64 + value.len());
-                        if left == 0 {
-                            skipped = true;
-                            break 'style;
-                        }
-                        seeds.push(key(LEVEL_SEEDS[i * 12 + j].name), value);
+                    if index == 8 && !level.has_label_format() {
+                        break;
                     }
+                    let Some(v) = super::super::parts::level_value(level, index) else {
+                        continue;
+                    };
+                    // Charge the original setting even if the constructor
+                    // supplies it by default. Keep scalar values typed.
+                    left = left.saturating_sub(64);
+                    let value = match v {
+                        Value::Int(n) => {
+                            left = left.saturating_sub(6);
+                            if matches!((index, n), (1, 1) | (7, 360))
+                                || index == 6 && n == 720 * (i as i64 + 1)
+                            {
+                                continue;
+                            }
+                            check |= match index {
+                                1 => !(0..=32767).contains(&n),
+                                6 => !(-31680..=31680).contains(&n),
+                                _ => !(0..=31680).contains(&n),
+                            };
+                            PropValue::Int(n)
+                        },
+                        Value::Token(t) => {
+                            left = left.saturating_sub(t.len());
+                            if index == 5 && t == "tab" {
+                                continue;
+                            }
+                            PropValue::from(t)
+                        },
+                        Value::Bool(flag) => PropValue::Bool(flag),
+                        other => {
+                            let text = match other {
+                                Value::Text(v) => v.into_owned(),
+                                v => v.to_string(),
+                            };
+                            left = left.saturating_sub(text.len());
+                            check |= match index {
+                                2 => levels::format(&text, "format").is_err(),
+                                3 => {
+                                    level.kind() != litchi_odt::body::parts::ListLevelKind::Number
+                                        || i != 0
+                                        || text.split_once("%1").is_none_or(|(pre, post)| {
+                                            pre.contains('%')
+                                                || post.contains('%')
+                                                || post.starts_with(|c: char| c.is_ascii_digit())
+                                        })
+                                },
+                                _ => true,
+                            };
+                            PropValue::from(text)
+                        },
+                    };
+                    seeds.push(key(LEVEL_SEEDS[i * 12 + j].name), value);
                 }
-                if levels::parse(self.odt, None, level.level(), &seeds, Some("1")).is_err() {
+                if left == 0 {
+                    skipped = true;
+                    break 'style;
+                }
+                if check && levels::parse(self.odt, None, level.level(), &seeds, Some("1")).is_err()
+                {
                     skipped = true;
                     continue 'style;
                 }
-                for (k, v) in seeds.iter() {
-                    props.push(k.clone(), v.clone());
+                for (k, v) in seeds {
+                    props.push(k, v);
                 }
             }
             originals.push(list.index() as u32);

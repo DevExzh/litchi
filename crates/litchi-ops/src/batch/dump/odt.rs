@@ -228,6 +228,62 @@ fn literal(text: &str) -> bool {
         && memchr::memmem::find(bytes, b"  ").is_none()
 }
 
+/// A literal list item without a paragraph style has only its label
+/// and text to emit. Avoid materializing and then folding a separate run.
+pub(super) fn plain_item(out: &mut Out, node: &Node<'_>) -> bool {
+    use litchi_odt::body::{Kind, Numbering};
+    let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
+        return false;
+    };
+    if !p.is_numbered() || p.style_name().is_some() {
+        return false;
+    }
+    let Some(c) = p.children().next().filter(|c| {
+        c.kind() == Kind::Text
+            && c.range() == p.content_range()
+            && c.next_sibling().is_none()
+            && literal(c.xml())
+    }) else {
+        return false;
+    };
+    let Some((label, id, _)) = p.list_binding() else {
+        return false;
+    };
+    let (kind, depth, start) = match label {
+        Numbering::Bullet(n) => ("bullet", n, None),
+        Numbering::Ordered(n, start) => ("ordered", n, start),
+        Numbering::None => return false,
+    };
+    let mut props = Props::with_capacity(
+        2 + usize::from(id.is_some())
+            + usize::from(depth != 0)
+            + usize::from(start.is_some() || id.is_none()),
+    );
+    let key = crate::Key::wire;
+    props.push(key("listStyle"), kind);
+    if depth != 0 {
+        props.push(key("numLevel"), depth.to_string())
+    }
+    if let Some(v) = start {
+        props.push(key("start"), i64::from(v))
+    }
+    if let Some(id) = id {
+        props.push(key("numId"), id.to_string())
+    }
+    let mut dropped = Vec::new();
+    omitted(node, &mut props, &mut dropped, out);
+    if !dropped.is_empty() {
+        metadata::warn(
+            out,
+            "dump cannot preserve the original list numbering. Replay may restart or omit the list.",
+            Some("listStyle"),
+        );
+    }
+    props.push(key("text"), c.xml().to_owned());
+    out.add("/body", ElementKind::Paragraph, props);
+    true
+}
+
 /// A bare character run covering the paragraph has no attributes or
 /// style of its own. Emit it once without reconstructing a second copy
 /// for comparison before budgeting the final document edit.
@@ -315,6 +371,7 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
     let (items, mut skipped) = odt.list_seeds(file.body()?, left, &mut originals)?;
     let count = items.len();
     if count != 0 {
+        out.items.reserve_exact(count);
         for props in items {
             out.add("/numbering", ElementKind::AbstractNum, props);
         }

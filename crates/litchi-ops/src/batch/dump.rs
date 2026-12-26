@@ -1636,6 +1636,15 @@ fn paragraph(
 ) -> Result<bool> {
     #[cfg(feature = "odt")]
     let first = out.items.len();
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt
+        && !existing
+        && doc.runs
+        && parent == "/body"
+        && odt::plain_item(out, node)
+    {
+        return Ok(false);
+    }
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
     // and set. The numbering check already visits every property in it.

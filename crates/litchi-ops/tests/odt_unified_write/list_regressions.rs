@@ -353,3 +353,23 @@ fn explicit_replay_continues_across_plain_and_differently_numbered_paragraphs() 
         assert_eq!(prop(&rebuilt, "/body/p[4]", "start"), None);
     }
 }
+
+#[test]
+fn compact_definition_dump_keeps_typed_values_and_omits_redundant_defaults() {
+    let d = add(
+        "abstractNum",
+        &[("type", "single"), ("format", "upperRoman"), ("start", "3")],
+    );
+    let f = blank().batch([&d, &d], BatchMode::Atomic).unwrap();
+    let dump = f.file().dump().unwrap();
+    let p = dump.items()[1].props.as_ref().unwrap();
+    assert_eq!(p.get(Key::wire("level0.indent")), None);
+    assert_eq!(
+        p.get(Key::wire("level0.start")),
+        Some(&litchi_ops::PropValue::Int(3))
+    );
+    assert_eq!(
+        prop(&replay(f.file()), SECOND, "indent").as_deref(),
+        Some("720")
+    );
+}
