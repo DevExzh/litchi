@@ -791,7 +791,8 @@ fn commit_scene(
                 matches!(
                     c,
                     Change::InsertConnector { .. }
-                        | Change::InsertSlide { .. } | Change::InsertNotes { .. }
+                        | Change::InsertSlide { .. }
+                        | Change::InsertNotes { .. }
                         | Change::InsertStyledTextBox { .. }
                         | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
