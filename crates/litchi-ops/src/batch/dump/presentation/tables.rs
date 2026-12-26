@@ -3,6 +3,7 @@ use super::{
     Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, history,
 };
 use crate::Key;
+use crate::format::pptx::fits_attribute;
 use litchi_drawingml::text::body::RunKind;
 
 #[derive(Default)]
@@ -177,6 +178,10 @@ fn write(
             || frame.transform()?.is_some_and(|t| {
                 t.flip_horizontal() || t.flip_vertical() || t.rotation().value() != 0
             });
+        if frame.name().is_some_and(|name| !fits_attribute(name)) {
+            flags.frame = true;
+            add.retain(&mut |key, _| key != "name");
+        }
     }
     let uniform = add.get(Key::wire("rowHeight")).is_some();
     let path = format!("{slide}/table[{index}]");
@@ -190,7 +195,7 @@ fn write(
         && let Some(alt) = shape.view().description()?
         && !alt.is_empty()
     {
-        if alt.len() <= 65536 {
+        if fits_attribute(&alt) {
             out.set(&path, Props::new().with(Key::wire("alt"), alt.into_owned()));
         } else {
             flags.alt = true;

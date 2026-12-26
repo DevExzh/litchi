@@ -63,6 +63,7 @@ mod effective;
 mod elements;
 mod equations;
 mod frame;
+pub(crate) use frame::fits_attribute;
 mod group;
 mod links;
 mod masters;

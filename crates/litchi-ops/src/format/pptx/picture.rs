@@ -518,8 +518,10 @@ impl Pictures {
             if matches!(key, "link" | "tooltip") {
                 return keep;
             }
-            let too_long =
-                matches!(key, "alt" | "name") && value.as_text().is_some_and(|v| v.len() > 65536);
+            let too_long = matches!(key, "alt" | "name")
+                && value
+                    .as_text()
+                    .is_some_and(|v| !super::frame::fits_attribute(v));
             self.omitted |= too_long;
             !too_long
         });
