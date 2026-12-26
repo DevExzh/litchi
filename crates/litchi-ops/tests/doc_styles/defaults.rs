@@ -693,3 +693,23 @@ fn ambiguous_character_style_names_only_the_affected_default() {
     );
     check(changed.file(), "/", "docDefaults.font", "Georgia");
 }
+
+#[test]
+fn normal_can_override_only_the_non_ascii_faces() {
+    let file = open_bytes(
+        include_bytes!(
+            "../../../../test-data/libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    check(&file, NORMAL, "font.ea", "Arial");
+    check(&file, NORMAL, "font.cs", "Tahoma");
+    check(&file, "/", "docDefaults.font.eastAsia", "Times New Roman");
+    check(
+        &file,
+        "/",
+        "docDefaults.font.complexScript",
+        "Times New Roman",
+    );
+}

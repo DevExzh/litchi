@@ -25,7 +25,17 @@ impl StyleSheet {
         let has_face = |s: &StyleDefinition| {
             s.character_properties()
                 .and_then(|g| Grpprl::parse(g).ok())
-                .is_some_and(|g| g.iter().any(|r| r.opcode == op::SPRM_C_RG_FTC0))
+                .is_some_and(|g| {
+                    g.iter().any(|r| {
+                        matches!(
+                            r.opcode,
+                            op::SPRM_C_RG_FTC0
+                                | op::SPRM_C_RG_FTC1
+                                | op::SPRM_C_RG_FTC2
+                                | op::SPRM_C_FTC_BI
+                        )
+                    })
+                })
         };
         if self.get(0).is_some_and(has_face) {
             return roots(self).find(|s| !has_face(s)).map_or(0, |s| s.index);
