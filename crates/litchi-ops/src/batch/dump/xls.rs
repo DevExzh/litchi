@@ -21,6 +21,23 @@ pub(super) fn workbook(
     sheets: usize,
 ) -> Result<()> {
     let format = FileFormat::Xls;
+    // The layout pass has already materialized the workbook's Lbl catalog.
+    if sheets > 0
+        && book.owner().reader_ref().is_ok_and(|reader| {
+            reader
+                .defined_names()
+                .iter()
+                .any(|name| name.kind == litchi_xls::DefinedNameKind::User)
+        })
+    {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped XLS defined names at /",
+            )
+            .with_format(format),
+        );
+    }
     // Select the active tab after creating and hiding sheets, before
     // applying protection. OLE metadata uses a separate transaction.
     let mut settings = Props::new();

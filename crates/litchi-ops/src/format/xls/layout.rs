@@ -618,14 +618,14 @@ impl super::Node<'_> {
         &self,
         index: usize,
         set: &mut dyn FnMut(&str, crate::Props<'static>, bool),
-    ) -> Result<(bool, bool)> {
+    ) -> Result<[bool; 5]> {
         use crate::value::{Length, LengthStyle};
         use crate::{Key, Props};
         let super::node::Item::Sheet(sheet) = self.item() else {
-            return Ok((false, false));
+            return Ok([false; 5]);
         };
         if !sheet.handle.is_grid() {
-            return Ok((false, false));
+            return Ok([false; 5]);
         }
         let flags = |hidden: bool, level: u8, collapsed: bool| {
             let mut props = Props::new();
@@ -642,6 +642,15 @@ impl super::Node<'_> {
         };
         self.file().finish(|| {
             let worksheet = sheet.handle.eager_worksheet()?;
+            let omissions = |heights, columns| {
+                [
+                    heights,
+                    columns,
+                    !worksheet.hyperlinks().is_empty(),
+                    !worksheet.data_validations().is_empty(),
+                    worksheet.array_formulas().len() != 0,
+                ]
+            };
             let default_height = worksheet.layout().default_row_height_twips();
             // If the heights alone cannot fit, avoid rendering thousands
             // of paths and lengths only to discard them at the end.
@@ -705,7 +714,7 @@ impl super::Node<'_> {
                 }
             }
             if !has_column_edits {
-                return Ok((skip_heights, omitted));
+                return Ok(omissions(skip_heights, omitted));
             }
             for column in 0..=u8::MAX {
                 let Some(layout) = worksheet.column_layout(column) else {
@@ -731,7 +740,7 @@ impl super::Node<'_> {
                 let step = crate::node::PathStep::column("col", u32::from(column));
                 set(&format!("/sheet[{index}]/{step}"), props, true);
             }
-            Ok((skip_heights, omitted))
+            Ok(omissions(skip_heights, omitted))
         })
     }
 }

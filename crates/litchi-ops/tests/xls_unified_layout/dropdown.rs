@@ -47,3 +47,51 @@ fn hidden_sheet_creation_and_dropdown_polarity() {
         assert_eq!(err.property_wire(), Some("ShowDropDown"));
     }
 }
+
+#[test]
+fn dump_warns_once_for_each_omitted_kind() {
+    let mut file = litchi_ops::open_bytes(fixture()).unwrap();
+    for address in ["D3", "E4"] {
+        file = file
+            .add(
+                "/Data",
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), address)
+                    .prop(Key::wire("value"), "link")
+                    .prop(Key::wire("link"), "https://example.org/"),
+            )
+            .unwrap()
+            .file;
+        file = file
+            .add(
+                "/Data",
+                NewNode::wire("validation")
+                    .prop(Key::wire("ref"), address)
+                    .prop(Key::wire("type"), "list")
+                    .prop(Key::wire("formula1"), "X,Y")
+                    .prop(Key::wire("showDropDown"), false),
+            )
+            .unwrap()
+            .file;
+    }
+    let added = file
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Budget")
+                .prop(Key::wire("comment"), "info")
+                .prop(Key::wire("ref"), "Data!$A$1"),
+        )
+        .unwrap();
+    let dump = added.file.dump().unwrap();
+    for what in ["hyperlinks", "data validation", "defined names"] {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|e| e.message().contains(what))
+                .count(),
+            1,
+            "{what}"
+        );
+    }
+}

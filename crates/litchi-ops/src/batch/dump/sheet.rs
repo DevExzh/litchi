@@ -75,7 +75,7 @@ impl XlsLayout {
         node: &crate::format::xls::Node<'_>,
         sheet: usize,
     ) -> Result<()> {
-        let (skipped_heights, skipped_columns) =
+        let [heights, columns, links, validation, arrays] =
             node.dump_layout(sheet, &mut |path, props, extra| {
                 if props.get(crate::Key::wire("numberformat")).is_some() {
                     let mut rest = crate::Props::new();
@@ -105,11 +105,16 @@ impl XlsLayout {
                 }
                 out.set(path, props);
             })?;
-        if skipped_heights {
-            out.skip_sheet_format(sheet, "XLS empty-row heights at the batch item limit");
-        }
-        if skipped_columns {
-            out.skip_sheet_format(sheet, "XLS column widths or visibility");
+        for (omitted, what) in [
+            (heights, "XLS empty-row heights at the batch item limit"),
+            (columns, "XLS column widths or visibility"),
+            (links, "XLS hyperlinks"),
+            (validation, "XLS data validation"),
+            (arrays, "XLS array formula ranges"),
+        ] {
+            if omitted {
+                out.skip_sheet_format(sheet, what);
+            }
         }
         Ok(())
     }
