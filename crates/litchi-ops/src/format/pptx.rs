@@ -63,6 +63,7 @@ mod effective;
 mod elements;
 mod equations;
 mod frame;
+mod group;
 mod links;
 mod masters;
 mod media;
@@ -171,6 +172,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "animation",
     "shape",
+    "group",
     "connector",
     "chart",
     "smartart",

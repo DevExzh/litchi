@@ -27,8 +27,17 @@ const NOTES_XML_BODY_PREFIX: &str = concat!(
     "<p:grpSpPr>",
     r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
     r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm>"#,
-    "</p:grpSpPr><p:sp><p:nvSpPr>",
-    r#"<p:cNvPr id="2" name="Notes Placeholder"/>"#,
+    "</p:grpSpPr>",
+);
+/// The picture of the slide. Like the text, it takes its place from the
+/// notes master.
+const NOTES_XML_SLIDE_IMAGE: &str = concat!(
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr>"#,
+    r#"<p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>"#,
+);
+const NOTES_XML_TEXT_PREFIX: &str = concat!(
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/>"#,
     r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>"#,
     r#"<p:nvPr><p:ph type="body" idx="1"/></p:nvPr>"#,
     "</p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>",
@@ -69,6 +78,17 @@ pub fn write_text(text: &str, limits: Limits) -> Result<Vec<u8>> {
 ///
 /// Returns an error if the output cannot be encoded or written.
 pub fn write_text_with(conformance: Conformance, text: &str, limits: Limits) -> Result<Vec<u8>> {
+    write_page(conformance, text, true, limits)
+}
+
+/// Encode a notes slide, with the picture of the slide only where the notes
+/// master has a place for it.
+pub(crate) fn write_page(
+    conformance: Conformance,
+    text: &str,
+    slide_image: bool,
+    limits: Limits,
+) -> Result<Vec<u8>> {
     if text.len() > limits.max_text_bytes {
         return Err(Error::Limit {
             kind: crate::error::LimitKind::Codec(crate::error::CodecLimitKind::TextBytes),
@@ -90,6 +110,12 @@ pub fn write_text_with(conformance: Conformance, text: &str, limits: Limits) -> 
         conformance.r(),
         r#"">"#,
         NOTES_XML_BODY_PREFIX,
+        if slide_image {
+            NOTES_XML_SLIDE_IMAGE
+        } else {
+            ""
+        },
+        NOTES_XML_TEXT_PREFIX,
     ];
     let prefix_len = prefix
         .iter()

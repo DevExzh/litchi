@@ -95,7 +95,7 @@ struct Fit {
 /// An untransformed subgroup uses its parent's coordinate system. Its
 /// visible children supply its extent even when the subgroup was not edited.
 fn children_bounds<'a>(
-    children: impl Iterator<Item = Shape<'a>>,
+    children: &mut dyn Iterator<Item = Shape<'a>>,
     fitted: &BTreeMap<usize, Fit>,
 ) -> Result<Option<Rect>> {
     let mut union = None;
@@ -108,7 +108,7 @@ fn children_bounds<'a>(
         let bounds = match (outer, child) {
             (Some(bounds), _) => bounds,
             (None, Shape::Group(group)) if transform.is_none() => {
-                let Some(bounds) = children_bounds(group.shapes(), fitted)? else {
+                let Some(bounds) = children_bounds(&mut group.shapes(), fitted)? else {
                     continue;
                 };
                 bounds
@@ -119,6 +119,15 @@ fn children_bounds<'a>(
         union = Some(union.map_or(bounds, |previous: Rect| previous.union(bounds)));
     }
     Ok(union)
+}
+
+/// `x`, `y`, width and height of the box around `shapes`, which share one
+/// coordinate system. `None` when one of them has no bounds.
+pub(super) fn around<'a>(
+    shapes: &mut dyn Iterator<Item = Shape<'a>>,
+) -> Option<(i64, i64, i64, i64)> {
+    let Rect { x, y, w, h } = children_bounds(shapes, &BTreeMap::new()).ok()??;
+    Some((x, y, w, h))
 }
 
 fn fit(outer: Option<Bounds>, transform: Option<Transform>, children: Rect) -> Result<Fit> {
@@ -233,7 +242,7 @@ pub(super) fn remove_from(
                 return Err(refusal("a grouped shape requires a group parent"));
             };
             let children = children_bounds(
-                group
+                &mut group
                     .shapes()
                     .filter(|c| c.id().is_none_or(|id| !removed.contains(&id))),
                 &fitted,

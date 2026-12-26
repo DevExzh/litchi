@@ -933,7 +933,7 @@ pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
 /// `iconset` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 
-/// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, field, footnote, group, permEnd, permStart, picture, placeholder, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
+/// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, equation, field, footnote, group, permEnd, permStart, picture, placeholder, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
 /// `ilvl` (int): paragraph in doc.
@@ -1788,6 +1788,9 @@ pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
 /// `shapeType` (string, read only): connector, placeholder, shape in odg, odp, ppt.
 pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
 
+/// `shapes` (list): group in pptx.
+pub const SHAPES: PropKey<List> = PropKey::new("shapes");
+
 /// `shd` (string): paragraph in doc, docx, rtf.
 pub const SHD: PropKey<Text> = PropKey::new("shd");
 
@@ -2108,6 +2111,9 @@ pub const UI_PRIORITY: PropKey<i64> = PropKey::new("uiPriority");
 
 /// `underflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const UNDERFLOW_BIN: PropKey<f64> = PropKey::new("underflowBin");
+
+/// `ungroup` (bool): group in pptx.
+pub const UNGROUP: PropKey<bool> = PropKey::new("ungroup");
 
 /// `unhideWhenUsed` (bool): style in doc, docx.
 pub const UNHIDE_WHEN_USED: PropKey<bool> = PropKey::new("unhideWhenUsed");
@@ -5284,9 +5290,13 @@ pub mod equation {
     /// Declared by docx, ppt, pptx, xlsx.
     pub const ERROR: PropKey<Text> = PropKey::new("error");
 
-    /// `height` (length, read only), scoped to the `equation` element.
-    /// Declared by odm, odp, odt, oth, ppt.
+    /// `height` (length), scoped to the `equation` element.
+    /// Declared by odm, odp, odt, oth, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `id` (int, read only), scoped to the `equation` element.
+    /// Declared by pptx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `latex` (string), scoped to the `equation` element.
     /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, xls, xlsx.
@@ -5316,8 +5326,8 @@ pub mod equation {
     /// Declared by ppt, pptx, xlsx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
-    /// `width` (length, read only), scoped to the `equation` element.
-    /// Declared by odm, odp, odt, oth, ppt.
+    /// `width` (length), scoped to the `equation` element.
+    /// Declared by odm, odp, odt, oth, ppt, pptx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `x` (length), scoped to the `equation` element.
@@ -5833,9 +5843,17 @@ pub mod group {
     /// Declared by keynote, ppt, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
+    /// `shapes` (list), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const SHAPES: PropKey<List> = PropKey::new("shapes");
+
     /// `tooltip` (string), scoped to the `group` element.
     /// Declared by ppt, pptx.
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `ungroup` (bool), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const UNGROUP: PropKey<bool> = PropKey::new("ungroup");
 
     /// `width` (length), scoped to the `group` element.
     /// Declared by keynote, ppt, pptx.

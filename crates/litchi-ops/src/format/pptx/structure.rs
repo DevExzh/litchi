@@ -235,7 +235,7 @@ impl Pptx {
                 "this element kind cannot be added to a PPTX presentation yet",
             )
             .with_suggestion(
-                "addable: slide, shape (textbox), animation, connector, picture, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
+                "addable: slide, shape (textbox), group, animation, connector, picture, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
             ));
         }
         if ["connector", "connection"]
@@ -244,6 +244,11 @@ impl Pptx {
         {
             return self
                 .add_connector(parent, &node, limits)
+                .map_err(|e| super::write::request::spelled(node.props(), e));
+        }
+        if node.kind_name().eq_ignore_ascii_case("group") {
+            return self
+                .add_group(parent, &node, limits)
                 .map_err(|e| super::write::request::spelled(node.props(), e));
         }
         if ["picture", "image", "img"]
@@ -577,6 +582,7 @@ const ADDABLE: &[&str] = &[
     "slide",
     "shape",
     "textbox",
+    "group",
     "connector",
     "connection",
     "picture",
