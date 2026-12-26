@@ -672,3 +672,59 @@ fn hostile_latex_does_not_panic() -> Result<()> {
     edit.add_equation(0, EquationSource::Latex(&wide), Marker::cell(0, 0), None)?;
     Ok(())
 }
+
+#[test]
+fn editing_an_equation_preserves_shared_anchors_and_background_pictures() -> Result<()> {
+    let drawing = "/xl/drawings/drawing1.xml";
+    let pkg = hand_made();
+    let before = text(&pkg, drawing);
+    let start = before.find("<xdr:oneCellAnchor>").unwrap();
+    let end = before.find("</mc:Choice>").unwrap();
+    let neighbor = before[start..end]
+        .replace("id=\"2\"", "id=\"8\"")
+        .replace("TextBox 1", "Label");
+    let neighbor = format!(
+        "{}<a:r><a:t>Keep me</a:t></a:r>{}",
+        &neighbor[..neighbor.find("<a14:m>").unwrap()],
+        &neighbor[neighbor.find("</a14:m>").unwrap() + "</a14:m>".len()..]
+    );
+    for shared in [true, false] {
+        let mut opc = pkg.opc().clone();
+        let body = if shared {
+            before
+                .replacen(
+                    "<xdr:oneCellAnchor>",
+                    &format!("{neighbor}<xdr:oneCellAnchor>"),
+                    1,
+                )
+                .replacen("</mc:Fallback>", &format!("{neighbor}</mc:Fallback>"), 1)
+        } else {
+            let fill = &before[before.find("<a:blipFill").unwrap()
+                ..before.find("</a:blipFill>").unwrap() + "</a:blipFill>".len()];
+            before.replacen("<a:noFill/>", fill, 1)
+        };
+        opc.get_part_mut(&part_name(drawing))
+            .unwrap()
+            .set_blob(body.into_bytes());
+        let book = pkg.derive(opc)?;
+        let mut edit = book.edit_drawings()?;
+        assert_eq!(
+            edit.set_equation(0, 0, EquationSource::Latex("yz"))?
+                .unwrap()
+                .shape_id,
+            2
+        );
+        let after = edit.commit()?.into_package();
+        let xml = text(&after, drawing);
+        assert!(xml.contains(">yz<"));
+        assert_eq!(xml.matches(&neighbor).count(), if shared { 2 } else { 0 });
+        assert!(has_part(&after, "/xl/media/image1.png"));
+        let mut edit = after.edit_drawings()?;
+        assert_eq!(edit.remove_equation(0, 0)?, 2);
+        let removed = edit.commit()?.into_package();
+        let xml = text(&removed, drawing);
+        assert_eq!(xml.matches(&neighbor).count(), if shared { 2 } else { 0 });
+        assert_eq!(latex_of(&removed, 0), ["x"]);
+    }
+    Ok(())
+}

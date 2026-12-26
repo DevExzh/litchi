@@ -612,12 +612,7 @@ fn located(
         )
     })?;
     let record = &blocks[block];
-    if record.nested
-        || record.choices != 1
-        || record.choice_shape.is_none()
-        || record.choice_children != 1
-        || record.level == Level::Inner
-    {
+    if record.nested || record.choices != 1 || record.level == Level::Inner {
         return Err(refused(
             operation,
             "the equation's block holds more than its text box",
@@ -628,22 +623,34 @@ fn located(
 
 /// Whether the block's text box holds this one equation and no other text.
 const fn equation_only(block: &Block) -> bool {
-    block.equations == 1 && !block.other_content
+    !block.shared() && !block.background() && block.equations == 1 && !block.other_content
 }
 
 /// The edit that gives block `index` of `xml` a text Fallback: a copy of
 /// its Choice branch in which every equation is a run of its linear form,
 /// with no picture fill. Office ignores the Fallback; other readers show
 /// the text.
-fn text_fallback(xml: &[u8], index: usize) -> Result<(Range<usize>, String)> {
+fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<usize>, String)> {
     let (sites, blocks) = math::scan(xml)?;
     let block = blocks
         .get(index)
         .ok_or_else(|| invalid("the equation block disappeared"))?;
-    let content = block
-        .choice_content
-        .clone()
-        .ok_or_else(|| invalid("the equation block has no Choice branch"))?;
+    let (content, target) = if block.shared() || block.background() {
+        // Edit just the corresponding text body. A different drawing, its
+        // anchor and any picture behind the text are independent content.
+        let (Some(from), Some(to)) = (block.body(true, id), block.body(false, id)) else {
+            return Ok((0..0, String::new()));
+        };
+        (from, Some(to))
+    } else {
+        (
+            block
+                .choice_content
+                .clone()
+                .ok_or_else(|| invalid("the equation block has no Choice branch"))?,
+            None,
+        )
+    };
     let mut copy = Splice::default();
     for site in sites
         .iter()
@@ -657,6 +664,12 @@ fn text_fallback(xml: &[u8], index: usize) -> Result<(Range<usize>, String)> {
         );
     }
     let copy = copy.apply(&xml[content.clone()], usize::MAX)?;
+    if let Some(target) = target {
+        return Ok((
+            target,
+            String::from_utf8(copy).map_err(|e| invalid(e.to_string()))?,
+        ));
+    }
     // The branch's object keeps the declarations of the block and Choice
     // start tags, which do not enclose the Fallback.
     let copy = carry_declarations(&xml[block.range.start..content.start], trimmed(&copy))?;
@@ -1089,13 +1102,9 @@ impl Edit {
         if prepared.omml == old.trim() {
             return Ok(None);
         }
-        let shape_id = litchi_drawingml::math::cnvpr_id(
-            &xml[block
-                .choice_shape
-                .clone()
-                .ok_or_else(|| invalid("the equation block has no text box"))?],
-        )?
-        .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let shape_id = site
+            .shape_id
+            .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
         let worksheet = self.staged.worksheet(sheet)?;
         let framed = frame_anchors(&block, &anchors);
@@ -1190,7 +1199,7 @@ impl Edit {
             },
             None => {
                 let next = splice.apply(&xml, limits.max_drawing_bytes)?;
-                let (range, fallback) = text_fallback(&next, index)?;
+                let (range, fallback) = text_fallback(&next, index, shape_id)?;
                 let mut splice = Splice::default();
                 splice.replace(range, fallback);
                 splice.apply(&next, limits.max_drawing_bytes)?
@@ -1226,13 +1235,9 @@ impl Edit {
         let (sites, blocks, anchors) = math::scan_all(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, OPERATION)?;
         let block = &blocks[index];
-        let shape_id = litchi_drawingml::math::cnvpr_id(
-            &xml[block
-                .choice_shape
-                .clone()
-                .ok_or_else(|| invalid("the equation block has no text box"))?],
-        )?
-        .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let shape_id = site
+            .shape_id
+            .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
         if equation_only(block)
             && xml[block.range.clone()]
@@ -1258,7 +1263,7 @@ impl Edit {
             .get(index)
             .ok_or_else(|| invalid("the equation block disappeared"))?;
         let mut splice = Splice::default();
-        if staged_block.equations == 0 {
+        if staged_block.equations == 0 && !staged_block.shared() && !staged_block.background() {
             // No equation is left: the Choice branch stands without the
             // block, with the block's declarations it relies on.
             let content = staged_block
@@ -1271,7 +1276,7 @@ impl Edit {
             )?;
             splice.replace(staged_block.range.clone(), object);
         } else {
-            let (range, fallback) = text_fallback(&staged, index)?;
+            let (range, fallback) = text_fallback(&staged, index, shape_id)?;
             splice.replace(range, fallback);
         }
         let next = splice.apply(&staged, limits.max_drawing_bytes)?;

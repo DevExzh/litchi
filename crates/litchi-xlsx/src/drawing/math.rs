@@ -200,11 +200,11 @@ pub(crate) struct Block {
     pub(crate) choice_tag: Option<Range<usize>>,
     /// The content of the first `mc:Choice`, between its tags.
     pub(crate) choice_content: Option<Range<usize>>,
-    /// The element children of the first `mc:Choice`.
-    pub(crate) choice_children: usize,
-    /// The Choice branch's shape (`xdr:sp`, a child of the branch or of the
-    /// branch's anchor).
-    pub(crate) choice_shape: Option<Range<usize>>,
+    /// Drawings by branch (Choice, Fallback), and their text bodies by ID.
+    children: [usize; 2],
+    pub(crate) bodies: Vec<(bool, u32, Range<usize>)>,
+    pub(crate) choice_picture: bool,
+    pub(crate) fallback_text: bool,
     /// The anchor that holds an anchor-level block.
     pub(crate) outer_anchor: Option<usize>,
     /// The `mc:Fallback` element, and whether it is empty.
@@ -307,7 +307,7 @@ pub(crate) struct Site {
     /// The element's content: the OMML.
     pub(crate) content: Range<usize>,
     text: String,
-    shape_id: Option<u32>,
+    pub(crate) shape_id: Option<u32>,
     name: Option<String>,
     placement: Option<Placement>,
     anchor: Option<usize>,
@@ -420,6 +420,24 @@ fn decoded(event: &Event<'_>) -> Result<Option<String>> {
         },
         _ => None,
     })
+}
+
+#[cfg(feature = "equation")]
+impl Block {
+    pub(crate) const fn shared(&self) -> bool {
+        self.children[0] != 1 || self.children[1] > 1
+    }
+
+    pub(crate) const fn background(&self) -> bool {
+        self.blip.is_some() && (self.choice_picture || self.fallback_text)
+    }
+
+    pub(crate) fn body(&self, choice: bool, id: u32) -> Option<Range<usize>> {
+        self.bodies
+            .iter()
+            .find(|(branch, shape, _)| *branch == choice && *shape == id)
+            .map(|(_, _, range)| range.clone())
+    }
 }
 
 /// Every equation of a drawing part's XML, in document order, and the
@@ -564,12 +582,20 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                     Tag::Paragraph => paragraph_align = None,
                     _ => {},
                 }
-                if parent_tag == Tag::Choice
-                    && let Some((block, true)) = owner
-                    && blocks[block].choice_tag.as_ref().map(|tag| tag.start)
-                        == parent.map(|frame| frame.start)
+                if let Some((block, choice)) = owner
+                    && (matches!(parent_tag, Tag::Choice | Tag::Fallback) && tag != Tag::Anchor
+                        || parent_tag == Tag::Anchor
+                            && matches!(
+                                local,
+                                b"sp"
+                                    | b"cxnSp"
+                                    | b"pic"
+                                    | b"grpSp"
+                                    | b"graphicFrame"
+                                    | b"contentPart"
+                            ))
                 {
-                    blocks[block].choice_children += 1;
+                    blocks[block].children[usize::from(!choice)] += 1;
                 }
                 if space == Space::Xdr
                     && local == b"cNvPr"
@@ -607,6 +633,9 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                         },
                         (Space::Dml, b"spAutoFit", Tag::BodyProperties) if choice => {
                             record.autofit = true;
+                        },
+                        (Space::Dml, b"blipFill", Tag::ShapeProperties) if choice => {
+                            record.choice_picture = true;
                         },
                         (Space::Dml, b"blip", Tag::BlipFill)
                             if !choice && record.blip.is_none() =>
@@ -707,11 +736,12 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                         }
                     },
                     Tag::Text if math.is_none() => {
-                        if let Some((block, true)) = frame.owner
+                        if let Some((block, choice)) = frame.owner
                             && decoded(&event)?
                                 .is_some_and(|text| text.chars().any(|ch| !ch.is_whitespace()))
                         {
-                            blocks[block].other_content = true;
+                            blocks[block].other_content |= choice;
+                            blocks[block].fallback_text |= !choice;
                         }
                     },
                     _ => {},
@@ -757,11 +787,12 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                             anchors[index].to_marker = Some(frame.start..end);
                         }
                     },
-                    Tag::Shape => {
-                        if let (Some((block, true)), Some((_, true))) = (frame.owner, frame.shape)
-                            && blocks[block].choice_shape.is_none()
+                    Tag::TextBody => {
+                        if let (Some((block, choice)), Some((shape, true))) =
+                            (frame.owner, frame.shape)
+                            && let Some(id) = shapes[shape].0
                         {
-                            blocks[block].choice_shape = Some(frame.start..end);
+                            blocks[block].bodies.push((choice, id, frame.start..end));
                         }
                     },
                     Tag::Stretch => {
@@ -880,7 +911,7 @@ mod tests {
         assert!(root.autofit);
         assert_eq!(root.text_anchor.as_deref(), Some("ctr"));
         assert_eq!(root.insets[0], 0);
-        assert_eq!(root.choice_children, 1);
+        assert_eq!(root.children, [1, 1]);
         assert!(root.choice_extent.is_some() && root.fallback_extent.is_some());
         // The two anchors of the root-level block come first.
         assert_eq!(blocks[1].outer_anchor, Some(2));
