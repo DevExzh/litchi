@@ -279,10 +279,9 @@ impl<'s> Surface<'s, '_, '_> {
                         inner(self.content, &own).is_some_and(surface::odf_text_only),
                         false,
                     ),
-                    RunKind::Link => (
-                        inner(self.content, &own).is_some_and(surface::odf_text_only),
-                        true,
-                    ),
+                    // A link can span several pieces separated by ODF whitespace.
+                    // The scanner checked their children and common target.
+                    RunKind::Link => (run.accepts_link_edit(), true),
                     // Fields (page numbers, dates) are computed, as PPTX
                     // fields: a boundary, never searched.
                     _ => {

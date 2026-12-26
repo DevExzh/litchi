@@ -154,3 +154,18 @@ fn spaced_link_tags_are_normalized_for_publication() {
         URL,
     );
 }
+#[test]
+fn find_after_link_formatting_keeps_style_and_target() {
+    let f = deck(r#"<text:a xlink:href="https://example.org">Read docs</text:a>"#)
+        .set(FIRST, props! {Key::wire("kern")=>1200})
+        .unwrap();
+    let mut item = litchi_ops::BatchItem::new("set");
+    item.path = Some("/".into());
+    item.props = Some(litchi_ops::Props::from_wire([
+        ("find", "Read"),
+        ("replace", "Use"),
+    ]));
+    let changed = f.apply(&item).unwrap();
+    visible(changed.file(), "Use docs", URL);
+    assert_eq!(prop(changed.file(), FIRST, "kern").as_deref(), Some("1200"));
+}
