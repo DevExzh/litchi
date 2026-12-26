@@ -1817,6 +1817,7 @@ PropertyKey: TypeAlias = Literal[
     "shapeCount",
     "shapeId",
     "shapeType",
+    "shapes",
     "shd",
     "sheetCount",
     "show.animation",
@@ -2012,6 +2013,7 @@ PropertyKey: TypeAlias = Literal[
     "underflowBin",
     "underline",
     "underline.color",
+    "ungroup",
     "unhideWhenUsed",
     "updateFields",
     "updateFieldsOnOpen",
@@ -3220,12 +3222,14 @@ EquationProps = TypedDict(
     {
         "anchor": str,
         "formula": str,
+        "height": Union[int, float, str, Length],
         "latex": str,
         "mode": Literal["display", "inline"],
         "mtef": str,
         "omml": str,
         "progId": str,
         "size": Union[int, float, str, Length],
+        "width": Union[int, float, str, Length],
         "x": Union[int, float, str, Length],
         "y": Union[int, float, str, Length],
     },
@@ -3330,7 +3334,26 @@ FormfieldProps = TypedDict(
 FrameProps = TypedDict("FrameProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Frame``."""
 
-GroupProps = TypedDict("GroupProps", {}, total=False)
+GroupProps = TypedDict(
+    "GroupProps",
+    {
+        "alt": str,
+        "flipH": bool,
+        "flipV": bool,
+        "height": Union[int, float, str, Length],
+        "keepAspect": bool,
+        "link": str,
+        "name": str,
+        "rotation": Union[int, float],
+        "shapes": Union[str, Sequence[str]],
+        "tooltip": str,
+        "width": Union[int, float, str, Length],
+        "x": Union[int, float, str, Length],
+        "y": Union[int, float, str, Length],
+        "zorder": int,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Group``."""
 
 HeaderProps = TypedDict(

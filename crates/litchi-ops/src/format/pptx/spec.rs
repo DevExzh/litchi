@@ -1050,13 +1050,19 @@ props! {
     /// Editor 3.0 `Equation.3`). `latex` is its OMML or MTEF converted to
     /// LaTeX, `omml` the Office Math XML (absent on OLE objects), `mtef` an
     /// OLE object's `Equation Native` stream (base64), `progId` its ProgID
-    /// and `error` why its embedding cannot be read.
+    /// and `error` why its embedding cannot be read. The other keys are those
+    /// of the text box or frame that holds it.
     EQUATION_PROPS, EquationKey {
         Latex = "latex": ValueType::Text,
         Omml = "omml": ValueType::Text,
         Mtef = "mtef": ValueType::Text,
         ProgId = "progId": ValueType::Text,
         Error = "error": ValueType::Text,
+        Id = "id": ValueType::Int,
+        X = "x": POSITION,
+        Y = "y": POSITION,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
     }
 }
 
@@ -3310,8 +3316,8 @@ pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
 pub(crate) static PICTURE_CAPABILITY_PROPS: &[PropSpec] =
     &super::frame::properties::<PICTURE_WRITE_COUNT>(Picture, &PICTURE_WRITE_TABLE.readable());
 
-/// Equation assignments: `latex`, `omml` or `mtef` (one of them) on `add`
-/// and `set`; `add` also takes the new frame's position and text size, and
+/// Equation assignments: `latex`, `omml` or `mtef` (one of them) and the
+/// position and size of its frame; `add` also takes the text size, and
 /// `progId` (`Equation.DSMT4`) to add an OLE equation object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EquationSetter {
@@ -3319,11 +3325,11 @@ pub(super) enum EquationSetter {
     Omml,
     Mtef,
     ProgId,
-    X,
-    Y,
+    /// `x`, `y`, `width` and `height`.
+    Axis(usize),
     Size,
 }
-const EQUATION_WRITE_COUNT: usize = EQUATION_PROPS.len() + 3;
+const EQUATION_WRITE_COUNT: usize = EQUATION_PROPS.len() + 1;
 const fn equation_write_entries() -> [crate::registry::Entry<EquationSetter>; EQUATION_WRITE_COUNT]
 {
     use crate::registry::{Access, Constraint, Entry};
@@ -3340,6 +3346,15 @@ const fn equation_write_entries() -> [crate::registry::Entry<EquationSetter>; EQ
             spec,
             access: Access::Add(setter),
             constraint: Constraint::None,
+            clear: false,
+        }
+    }
+    const fn axis(key: EquationKey, axis: usize) -> Entry<EquationSetter> {
+        let spec = EQUATION_PROPS[key as usize];
+        Entry {
+            spec,
+            access: Access::SetAndAdd(EquationSetter::Axis(axis)),
+            constraint: bounds_constraint(spec.name, 1),
             clear: false,
         }
     }
@@ -3361,8 +3376,11 @@ const fn equation_write_entries() -> [crate::registry::Entry<EquationSetter>; EQ
             EquationSetter::ProgId,
         ),
         Entry::read(EQUATION_PROPS[EquationKey::Error as usize]),
-        creation(write_only("x", POSITION), EquationSetter::X),
-        creation(write_only("y", POSITION), EquationSetter::Y),
+        Entry::read(EQUATION_PROPS[EquationKey::Id as usize]),
+        axis(EquationKey::X, 0),
+        axis(EquationKey::Y, 1),
+        axis(EquationKey::Width, 2),
+        axis(EquationKey::Height, 3),
         creation(write_only("size", FONT_SIZE), EquationSetter::Size),
     ]
 }
@@ -3383,14 +3401,14 @@ const fn group_write_entries() -> [crate::registry::Entry<ClickKey>; LINKED_FRAM
         entries[index] = if index == LinkedFrameKey::Link as usize {
             Entry {
                 spec,
-                access: Access::Set(ClickKey::Link),
+                access: Access::SetAndAdd(ClickKey::Link),
                 constraint: Constraint::None,
                 clear: true,
             }
         } else if index == LinkedFrameKey::Tooltip as usize {
             Entry {
                 spec,
-                access: Access::Set(ClickKey::Tooltip),
+                access: Access::SetAndAdd(ClickKey::Tooltip),
                 constraint: Constraint::None,
                 clear: true,
             }
@@ -3406,15 +3424,21 @@ pub(super) const GROUP_WRITE_TABLE: crate::registry::Table<
     { LINKED_FRAME_PROPS.len() },
     0,
 > = crate::registry::Table::new(group_write_entries(), []);
+/// The keys above, then `keepAspect`, `ungroup` and `shapes`.
+const GROUP_COUNT: usize = LINKED_FRAME_PROPS.len() + 3;
 pub(crate) static GROUP_CAPABILITY_PROPS: &[PropSpec] = &{
     let base = GROUP_WRITE_TABLE.readable();
-    let mut props = [write_only("keepAspect", ValueType::Bool); LINKED_FRAME_PROPS.len() + 1];
+    let mut props = [write_only("keepAspect", ValueType::Bool); GROUP_COUNT];
     let mut i = 0;
     while i < base.len() {
         props[i] = base[i];
         i += 1;
     }
-    super::frame::properties::<{ LINKED_FRAME_PROPS.len() + 1 }>(Group, &props)
+    props[i + 1] = write_only("ungroup", ValueType::Bool);
+    props[i + 1].access.set = true;
+    props[i + 2] = write_only("shapes", ValueType::List);
+    props[i + 2].access.add = true;
+    super::frame::properties::<GROUP_COUNT>(Group, &props)
 };
 pub(crate) const SLIDE_READ_PROPS: &[PropSpec] =
     SLIDE_WRITE_TABLE.props.split_at(SLIDE_PROPS.len()).0;
