@@ -1,0 +1,209 @@
+//! Footnotes and endnotes of RTF documents: add, set, remove and dump.
+#![cfg(feature = "rtf")]
+#![allow(clippy::unwrap_used, reason = "fixed fixtures")]
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, Code, File, batch, create, open_bytes};
+
+const PLAIN: &[u8] = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd\pard One {\b bold} rest\par Two {\field{\*\fldinst PAGE}{\fldrslt 1}} end\par}";
+
+fn open(bytes: &[u8]) -> File {
+    open_bytes(bytes.to_vec()).unwrap()
+}
+
+fn source(file: &File) -> String {
+    String::from_utf8(file.to_bytes().unwrap()).unwrap()
+}
+
+fn prop(file: &File, path: &str, key: &str) -> Option<String> {
+    let node = file.get(path).unwrap();
+    let view = node.view();
+    let mut format = view.format().unwrap();
+    format.find(|p| p.key() == key).map(|p| p.to_string())
+}
+
+fn text(file: &File, path: &str) -> String {
+    let node = file.get(path).unwrap();
+    node.view().text().unwrap().unwrap_or_default().into_owned()
+}
+
+fn commands(json: &str) -> Vec<litchi_ops::BatchItem<'_>> {
+    batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap()
+}
+
+fn run(file: &File, json: &str) -> File {
+    let result = file.batch(&commands(json), BatchMode::Atomic).unwrap();
+    let undone = result.patch().inverse().apply(result.file()).unwrap();
+    assert!(source(&undone) == source(file));
+    open(source(result.file()).as_bytes())
+}
+
+fn notes() -> File {
+    run(
+        &open(PLAIN),
+        r##"[
+        {"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"End {x} \\ é 😀 שלום"}},
+        {"command":"add","parent":"/body/p[1]/r[2]","type":"footnote","props":{"text":"Bold","bold":true,"font":"Georgia","color":"#FF0000","size":12,"align":"center"}},
+        {"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"First"},"index":0},
+        {"command":"add","parent":"/body/p[2]","type":"endnote","props":{"text":"Last","direction":"rtl"}}
+    ]"##,
+    )
+}
+
+#[test]
+fn notes_are_added_changed_and_removed() {
+    let file = notes();
+    for (path, wanted) in [
+        ("/footnote[1]", "First"),
+        ("/footnote[2]", "Bold"),
+        ("/footnote[3]", "End {x} \\ é 😀 שלום"),
+        ("/endnote[1]", "Last"),
+        ("/body/p[1]", "One bold rest"),
+    ] {
+        assert_eq!(text(&file, path), wanted);
+    }
+    for (key, value) in [
+        ("font", "Georgia"),
+        ("size", "12pt"),
+        ("color", "#FF0000"),
+        ("bold", "true"),
+    ] {
+        assert_eq!(prop(&file, "/footnote[2]", key).as_deref(), Some(value));
+    }
+    assert_eq!(prop(&file, "/footnote[1]", "size").as_deref(), Some("10pt"));
+    let written = source(&file);
+    assert_eq!(written.matches(r"\ftnbj").count(), 1);
+    assert!(written.contains(r"\footnote\ftnalt") && written.contains(r"\rtlpar"));
+
+    let edited = run(
+        &file,
+        r#"[
+        {"command":"set","path":"/footnote[1]","props":{"text":"Changed","italic":true}},
+        {"command":"add","parent":"/footnote[1]","type":"paragraph","props":{"text":"more"}},
+        {"command":"remove","path":"/footnote[2]"},
+        {"command":"remove","path":"/endnote[1]"}
+    ]"#,
+    );
+    assert_eq!(text(&edited, "/footnote[1]"), "Changed\nmore");
+    assert_eq!(
+        prop(&edited, "/footnote[1]", "italic").as_deref(),
+        Some("true")
+    );
+    assert_eq!(text(&edited, "/footnote[2]"), "End {x} \\ é 😀 שלום");
+    assert!(edited.get("/endnote[1]").is_err());
+
+    let none = run(
+        &edited,
+        r#"[{"command":"remove","path":"/footnote[2]"},{"command":"remove","path":"/footnote[1]"}]"#,
+    );
+    assert!(!source(&none).contains(r"\chftn"));
+    let body = |text: &str| text.split_once(r"\sectd").unwrap().1.to_owned();
+    assert_eq!(
+        body(&source(&none)),
+        body(std::str::from_utf8(PLAIN).unwrap())
+    );
+}
+
+#[test]
+fn a_note_names_what_it_refuses() {
+    let file = open(PLAIN);
+    for (item, code) in [
+        (
+            r#"{"command":"add","parent":"/body/p[1]","type":"footnote","props":{"bold":true}}"#,
+            Code::MissingProperty,
+        ),
+        (
+            r#"{"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"x","width":"1in"}}"#,
+            Code::UnsupportedProperty,
+        ),
+        (
+            r#"{"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"x","align":"up"}}"#,
+            Code::InvalidValue,
+        ),
+        (
+            r#"{"command":"add","parent":"/body","type":"endnote","props":{"text":"x"}}"#,
+            Code::UnsupportedCapability,
+        ),
+        (
+            r#"{"command":"add","parent":"/body/p[1]","type":"endnote","props":{"text":"x"},"index":9}"#,
+            Code::UnsupportedCapability,
+        ),
+    ] {
+        let ok = r#"{"command":"set","path":"/body/p[1]","props":{"align":"center"}}"#;
+        let json = format!("[{ok},{item}]");
+        let error = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+        assert_eq!((error.code(), error.item()), (code, Some(1)), "{item}");
+    }
+}
+
+#[test]
+fn a_dump_rebuilds_notes() {
+    let file = notes();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .filter(|item| item
+                .kind
+                .as_deref()
+                .is_some_and(|kind| kind.ends_with("note")))
+            .count()
+            == 4
+    );
+    let blank = create(FileFormat::Rtf).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let replay = open(source(replay.file()).as_bytes());
+    for path in [
+        "/footnote[1]",
+        "/footnote[2]",
+        "/footnote[3]",
+        "/endnote[1]",
+    ] {
+        assert_eq!(text(&replay, path), text(&file, path));
+    }
+    assert_eq!(
+        prop(&replay, "/footnote[2]", "font").as_deref(),
+        Some("Georgia")
+    );
+}
+
+#[test]
+fn stories_of_a_source_with_raw_bytes_keep_their_places() {
+    let bytes = b"{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0 Arial;}}\\sectd{\\header caf\xe9 top\\par}\\pard \xe9\xe9 one{\\super\\chftn}{\\footnote\\pard\\plain {\\super\\chftn} r\xe9sum\xe9} two\\par{\\cs1\\super \\chftn{\\footnote\\ftnalt\\pard last \xe9}}\\par}";
+    let file = open(bytes);
+    let change = |json: &str| {
+        let result = file.batch(&commands(json), BatchMode::Atomic).unwrap();
+        result.file().to_bytes().unwrap()
+    };
+    let removed = change(
+        r#"[{"command":"remove","path":"/endnote[1]"},{"command":"remove","path":"/footnote[1]"},{"command":"remove","path":"/header[1]"}]"#,
+    );
+    let left = b"{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0 Arial;}}\\sectd\\pard \xe9\xe9 one{\\super} two\\par\\par}";
+    assert_eq!(removed, left);
+    let edited = change(
+        r#"[{"command":"set","path":"/footnote[1]/p[1]/r[1]","props":{"bold":true}},{"command":"add","parent":"/","type":"header","props":{"type":"first","text":"new"}},{"command":"set","path":"/header[1]","props":{"text":"changed"}}]"#,
+    );
+    let edited = open_bytes(edited).unwrap();
+    assert_eq!(text(&edited, "/header[1]"), "changed");
+    assert_eq!(text(&edited, "/header[2]"), "new");
+    assert_eq!(text(&edited, "/body/p[1]"), "\u{e9}\u{e9} one two");
+    assert_eq!(text(&edited, "/endnote[1]"), "last \u{e9}");
+}
+
+#[test]
+fn numbered_notes_keep_custom_styles_and_script_formatting() {
+    let file = open(br"{\rtf1\ansi{\stylesheet{\s7 Footnote Text;}{\*\cs8 Footnote Reference;}}\pard one{\b two}three\par}");
+    let file = run(
+        &file,
+        r#"[{"command":"add","parent":"/body/p[1]","type":"footnote","index":1,"props":{"text":"שלום 😀","italic.cs":true,"size.cs":14,"bold.cs":true,"font.cs":"Arial"}}]"#,
+    );
+    assert_eq!(text(&file, "/footnote[1]"), "שלום 😀");
+    let bytes = source(&file);
+    for word in [r"\s7", r"\cs8\super\chftn", r"\afs28", r"\ab", r"\ai"] {
+        assert!(bytes.contains(word), "{word} in {bytes}");
+    }
+    let unchanged = run(
+        &file,
+        r#"[{"command":"set","path":"/footnote[1]","props":{"text":"שלום 😀"}}]"#,
+    );
+    assert_eq!(source(&file), source(&unchanged));
+}

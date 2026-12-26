@@ -297,6 +297,16 @@ impl StoryPlaces {
         }
     }
 
+    /// The document of a story, which can read differently than the story.
+    ///
+    /// # Errors
+    /// Refuses a story without a place in the source.
+    pub fn isolate(&self, id: StoryId, tables: Option<&Package>) -> Result<Package, Error> {
+        let bytes = source_bytes(&self.package)?;
+        let content = bytes.get(self.place(id)?.1[1].clone());
+        self.assemble(content.ok_or_else(refused)?, tables)
+    }
+
     /// The document of a story with this content.
     ///
     /// # Errors

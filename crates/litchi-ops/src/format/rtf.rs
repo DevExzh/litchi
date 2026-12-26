@@ -17,9 +17,9 @@ pub(crate) mod write;
 
 pub(crate) use nav::Nav;
 pub use node::Node;
-pub(crate) use node::Props;
+pub(crate) use node::{Props, look};
 pub use spec::Kind;
-pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS};
+pub(crate) use spec::{ADDABLE, NOTE_PROPS, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS};
 pub(crate) use spec::{alignment_name, underline_name};
 pub(crate) use stories::{is_header, story_type};
 

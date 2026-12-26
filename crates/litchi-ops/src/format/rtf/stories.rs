@@ -5,7 +5,7 @@
 //! These helpers map the unified ordinal axes onto them without building a
 //! second document model.
 
-use litchi_rtf::{HeaderFooter, HeaderFooterType, Note};
+use litchi_rtf::{HeaderFooter, HeaderFooterType, Note, Package};
 
 use super::Rtf;
 use litchi_rtf::edit::{StoryId, StoryPlaces};
@@ -57,6 +57,13 @@ impl Rtf {
             }
         }
         Some(self.with_package(document))
+    }
+
+    /// The document of a note without the fonts, colors and styles of the
+    /// file, which `blank` gives.
+    pub(crate) fn plain_note(&self, index: usize, blank: &Package) -> Option<Package> {
+        let places = &self.documents()?.places;
+        places.isolate(StoryId::Note(index), Some(blank)).ok()
     }
 }
 

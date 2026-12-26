@@ -499,6 +499,22 @@ const WRITER_BOX: Recipe = Recipe {
 const RECIPES: &[Recipe] = &[
     Recipe {
         format: "rtf",
+        element: "footnote",
+        fixture: "create()",
+        parent: "/body/p[1]",
+        props: &[("text", "Note"), ("size", "9pt")],
+        start: true,
+    },
+    Recipe {
+        format: "rtf",
+        element: "endnote",
+        fixture: "create()",
+        parent: "/body/p[1]",
+        props: &[("text", "Note"), ("align", "right")],
+        start: true,
+    },
+    Recipe {
+        format: "rtf",
         element: "header",
         fixture: "create()",
         parent: "/",

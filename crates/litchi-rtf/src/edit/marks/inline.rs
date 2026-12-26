@@ -1,6 +1,6 @@
 //! Whole inline destinations spliced into the retained main story.
 
-use super::{Bump, Commit, Error, Package, Source};
+use super::{Bump, Commit, Error, Package, Source, control_name};
 use crate::edit::{
     Edit, byte_offsets, ensure_changed_publication_allowed, producer_paragraphs::opens_destination,
     run_transport, same_source_runs, splice_body_ranges,
@@ -10,11 +10,11 @@ use std::ops::Range;
 
 mod bookmark;
 mod field;
+mod story_text;
+pub use story_text::StoryText;
 mod picture;
 mod places;
-mod story_text;
 pub use places::{InlinePlace, InlinePlaces};
-pub use story_text::StoryText;
 
 type Splices = Vec<(Range<usize>, Vec<u8>)>;
 /// Sets the number of fallback characters that a picture's description
@@ -41,6 +41,8 @@ pub enum InlineKind {
     Field,
     /// The start of a bookmark.
     Bookmark,
+    /// A footnote or an endnote.
+    Note,
 }
 
 /// A complete, escaped group to insert into a body paragraph.
@@ -55,6 +57,7 @@ enum Expected {
     Picture(Box<super::picture::PicturePatch>),
     Field(String, String),
     Bookmark(String),
+    Note(bool, String),
 }
 
 impl InlineObject {
@@ -212,17 +215,27 @@ impl Edit {
         let mut edits = Vec::with_capacity(count);
         let mut removed = Vec::new();
         if let InlineChange::Insert(places, items) = &mut change {
-            if !places.belong_to(bytes) {
+            let Some(grown) = places.growth(bytes) else {
                 return Err(Error::unsupported_source(
                     "the places for RTF objects come from another document",
                 ));
+            };
+            // Without this switch, Word reads footnotes as endnotes.
+            if let Some(at) = places.switch
+                && items
+                    .iter()
+                    .any(|(_, object)| matches!(object.expected, Expected::Note(..)))
+            {
+                let switch = super::story::delimiter(input.as_bytes(), at + grown, r"\ftnbj");
+                edits.push((at + grown..at + grown, switch));
             }
             bookmark::admit(&package, items)?;
             picture::unwrap_neighbors(&package, items);
             for (ordinal, (place, object)) in items.iter_mut().enumerate() {
                 self.charge_replacement(object.encoded_len())
                     .map_err(|e| e.at_update(ordinal))?;
-                edits.push((place.at..place.at, std::mem::take(&mut object.bytes)));
+                let at = place.at + grown;
+                edits.push((at..at, std::mem::take(&mut object.bytes)));
             }
         } else {
             let arena = Bump::new();
@@ -273,9 +286,9 @@ impl Edit {
     }
 }
 
-/// The native index and the text position of every picture, field and
-/// bookmark of the body and its cells.
-fn positions(package: &Package) -> [Vec<(usize, usize)>; 3] {
+/// The native index and the text position of every picture, field, bookmark
+/// and note of the body and its cells.
+fn positions(package: &Package) -> [Vec<(usize, usize)>; 4] {
     let fields = package.fields().iter().enumerate();
     let marks = package.model().bookmarks().bookmarks().iter().enumerate();
     [
@@ -290,6 +303,12 @@ fn positions(package: &Package) -> [Vec<(usize, usize)>; 3] {
             .map(|(i, f)| (i, f.position))
             .collect(),
         marks.map(|(i, mark)| (i, mark.position)).collect(),
+        package
+            .notes()
+            .iter()
+            .enumerate()
+            .map(|(i, note)| (i, note.position))
+            .collect(),
     ]
 }
 
@@ -300,12 +319,13 @@ fn verify(
     items: &[(InlinePlace, InlineObject)],
 ) -> Result<(), Error> {
     let after = positions(new);
-    let mut added = [0; 3];
+    let mut added = [0; 4];
     for (i, (place, object)) in items.iter().enumerate() {
         let (list, kind) = match object.expected {
             Expected::Picture(_) => (0, InlineKind::Picture),
             Expected::Field(..) => (1, InlineKind::Field),
             Expected::Bookmark(_) => (2, InlineKind::Bookmark),
+            Expected::Note(..) => (3, InlineKind::Note),
         };
         let earlier = added.get_mut(list).ok_or_else(refused)?;
         let valid = places
@@ -346,6 +366,10 @@ impl Expected {
                 .bookmarks()
                 .get(index)
                 .is_some_and(|mark| mark.content.is_empty() && mark.name == *name),
+            Self::Note(footnote, text) => package
+                .notes()
+                .get(index)
+                .is_some_and(|note| note.is_footnote == *footnote && note.content == *text),
         }
     }
 }

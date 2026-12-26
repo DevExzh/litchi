@@ -848,16 +848,26 @@ pub(crate) static STORY_PROPS: &[PropSpec] = &[
 
 /// Footnote and endnote properties.
 pub(crate) static NOTE_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET),
+    prop("text", ValueType::Text, READ_SET_ADD),
     prop("number", ValueType::Int, Access::READ),
-    prop("font", ValueType::Text, READ_SET),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
-    prop("bold", ValueType::Bool, READ_SET),
-    prop("italic", ValueType::Bool, READ_SET),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
-    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET),
-    prop("align", ValueType::Token(&ALIGNMENT), SET_ONLY),
-    prop("direction", ValueType::Token(&DIRECTION), SET_ONLY),
+    prop("font", ValueType::Text, READ_SET_ADD),
+    prop(
+        "size",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        READ_SET_ADD,
+    ),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET_ADD),
+    prop("align", ValueType::Token(&ALIGNMENT), SET_ADD),
+    prop("direction", ValueType::Token(&DIRECTION), SET_ADD),
+    prop("font.latin", ValueType::Text, SET_ADD),
+    prop("font.ea", ValueType::Text, SET_ADD),
+    prop("font.cs", ValueType::Text, SET_ADD),
+    prop("size.cs", ValueType::Length(LengthSpec::FONT_SIZE), SET_ADD),
+    prop("bold.cs", ValueType::Bool, SET_ADD),
+    prop("italic.cs", ValueType::Bool, SET_ADD),
 ];
 
 /// Comment properties.
@@ -1557,6 +1567,8 @@ pub(crate) const ADDABLE: &[&str] = &[
     "field",
     "header",
     "footer",
+    "footnote",
+    "endnote",
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
@@ -1606,7 +1618,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 25] = [
     operation_gap(
         "get",
         "metadata",
@@ -1717,14 +1729,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
         "footnote",
         "native-source-closure",
         STORY_EDITOR,
-        "note text is spliced into the retained source; notes with drawings, fields or page breaks are refused",
-    ),
-    operation_gap(
-        "add",
-        "footnote",
-        "native-story-lifecycle",
-        STORY_EDITOR,
-        "the native RTF editor cannot insert or remove footnotes or endnotes",
+        "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note",
     ),
     operation_gap(
         "add",

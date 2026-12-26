@@ -553,6 +553,12 @@ impl<'a> Run<'a> {
         self.text
     }
 
+    /// Whether the character formatting of both runs is the same.
+    #[must_use]
+    pub fn same_format(self, other: Self) -> bool {
+        self.format().raw() == other.format().raw()
+    }
+
     /// Read this run's local character formatting.
     #[must_use]
     pub const fn format(self) -> Format<'a> {

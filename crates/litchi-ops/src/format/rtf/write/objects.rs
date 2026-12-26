@@ -8,11 +8,14 @@ use super::{
 };
 use crate::{Code, ElementKind as K, Error, Props, Result, transaction::LimitKind};
 use litchi_core::FileFormat;
-use litchi_rtf::edit::{InlineChange, InlineKind as Kind, InlineObject, InlinePlace, InlinePlaces};
+use litchi_rtf::edit::{
+    InlineChange, InlineKind as Kind, InlineObject, InlinePlace, InlinePlaces, RunTables,
+};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
 pub(super) mod field;
+mod note;
 
 /// An error that names the key as it was typed.
 #[cold]
@@ -29,6 +32,7 @@ fn kind(node: &NewNode<'_>) -> Option<Kind> {
         Some(K::Hyperlink) => Some(Kind::Hyperlink),
         Some(K::Bookmark) => Some(Kind::Bookmark),
         Some(K::Field) => Some(Kind::Field),
+        Some(K::Footnote | K::Endnote) => Some(Kind::Note),
         _ if ["picture", "image", "img"]
             .iter()
             .any(|s| name.eq_ignore_ascii_case(s)) =>
@@ -43,30 +47,46 @@ pub(super) fn accepts(node: &NewNode<'_>) -> bool {
     kind(node).is_some()
 }
 
-/// A place in the body: a paragraph, and the number of its links and pictures
-/// that stay before the object. Without a number, the object goes to the end.
-pub(super) type Place = (usize, Option<usize>);
+/// Where an object goes in its paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum At {
+    /// After this number of links and pictures that precede the text.
+    Leading(usize),
+    /// Before the run with this number.
+    Run(usize),
+    End,
+}
 
-/// The number of a [`Place`], if the placement can be served at all.
-fn index(node: &NewNode<'_>) -> Option<Option<usize>> {
+/// A place in the body: a paragraph, and where the object goes in it.
+pub(super) type Place = (usize, At);
+
+/// The place that a placement names, if it can be served at all.
+fn at(node: &NewNode<'_>) -> Option<At> {
     match node.placement() {
-        None | Some(Placement::End) => Some(None),
-        Some(Placement::Start) => Some(Some(0)),
-        Some(Placement::Position(position)) => Some(Some(position.get())),
+        None | Some(Placement::End) => Some(At::End),
+        Some(Placement::Start) => Some(At::Leading(0)),
+        Some(Placement::Position(position)) => Some(match (kind(node), position.get()) {
+            (Some(Kind::Note), run @ 1..) => At::Run(run),
+            (_, index) => At::Leading(index),
+        }),
         _ => None,
     }
 }
 
 /// The place of an object that can share an edit with others.
 pub(super) fn target(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<Place> {
-    if accepts(node)
-        && !parent.raw
-        && let Some(index @ (None | Some(0))) = index(node)
-        && let Some(coalesce::Target::Paragraph(p)) = coalesce::direct_target(parent.path())
-    {
-        return Some((p.get(), index));
+    let kind = kind(node)?;
+    if parent.raw {
+        return None;
     }
-    None
+    let at = at(node)?;
+    match coalesce::direct_target(parent.path())? {
+        coalesce::Target::Paragraph(p) if !matches!(at, At::Leading(1..)) => Some((p.get(), at)),
+        coalesce::Target::Run { paragraph, run } if kind == Kind::Note && at == At::End => {
+            Some((paragraph.get(), At::Run(run.get() + 1)))
+        },
+        _ => None,
+    }
 }
 
 #[cold]
@@ -81,19 +101,33 @@ pub(super) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let p = parent
-        .body_paragraph()
-        .and(parent.paragraph_position())
-        .filter(|_| parent.element_kind() == super::super::Kind::Paragraph)
-        .ok_or_else(|| {
-            refusal(
-                Code::UnsupportedCapability,
-                "RTF pictures, links, fields and bookmarks go under a paragraph of the body",
-            )
-        })?;
-    let index = index(node).ok_or_else(|| refusal(Code::UnsupportedCapability, PLACES))?;
+    let note = kind(node) == Some(Kind::Note);
+    let at = at(node).ok_or_else(|| refusal(Code::UnsupportedCapability, PLACES))?;
+    let place = match (parent.paragraph_position(), parent.run_position()) {
+        (Some(p), None) if parent.body_paragraph().is_some() => Some((p.get(), at)),
+        (Some(p), Some(run)) if note => {
+            if at != At::End {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "a note under a run goes right after the run",
+                ));
+            }
+            Some((p.get(), At::Run(run.get() + 1)))
+        },
+        _ => None,
+    };
+    let place = place.ok_or_else(|| {
+        refusal(
+            Code::UnsupportedCapability,
+            if note {
+                "footnotes and endnotes are added under a body paragraph or its runs"
+            } else {
+                "RTF pictures, links, fields and bookmarks go under a paragraph of the body"
+            },
+        )
+    })?;
     let mut batch = Objects::new(file)?;
-    let path = batch.push((p.get(), index), node, limits)?;
+    let path = batch.push(place, node, limits)?;
     Ok((batch.commit(file, limits, None)?, path))
 }
 
@@ -101,17 +135,25 @@ const PLACES: &str = "place an RTF object at the start or the end of its paragra
 
 /// An object that waits for the edit of its batch.
 struct Staged {
-    /// Sorts the objects into source order.
+    /// Sorts the objects into source order: the offset, doubled to put the
+    /// objects at the end of a paragraph behind others, and the order there.
     key: (usize, usize),
+    paragraph: usize,
     kind: Kind,
+    /// Whether a field is a link.
     is_link: bool,
     place: InlinePlace,
     object: InlineObject,
 }
 
 pub(super) struct Objects {
+    file: Rtf,
     places: InlinePlaces,
+    tables: RunTables,
     names: HashSet<String>,
+    footnotes: Vec<usize>,
+    // Dump order is source order. Keep ranks separately for the two kinds.
+    notes: [Vec<usize>; 2],
     bytes: usize,
     items: Vec<Staged>,
 }
@@ -121,8 +163,23 @@ impl Objects {
         let places = InlinePlaces::new(&file.0.package)?;
         let marks = file.0.package.raw().bookmarks().bookmarks();
         let names = marks.iter().map(|mark| mark.name.to_string()).collect();
+        let mut count = 0;
+        let footnotes = file
+            .0
+            .package
+            .notes()
+            .iter()
+            .map(|note| {
+                count += usize::from(note.is_footnote);
+                count
+            })
+            .collect();
         Ok(Self {
+            footnotes,
+            notes: Default::default(),
+            file: file.clone(),
             places,
+            tables: RunTables::new(&file.0.package),
             names,
             bytes: 0,
             items: Vec::new(),
@@ -165,17 +222,25 @@ impl Objects {
 
     pub(super) fn push(
         &mut self,
-        (p, index): Place,
+        (p, at): Place,
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Path<'static>> {
-        let place = match index {
-            Some(index) => self.places.leading(p, index),
-            None => self.places.end(p),
+        let place = match at {
+            At::Leading(index) => self.places.leading(p, index),
+            At::Run(run) => self.places.run(p, run),
+            At::End => self.places.end(p),
         }
         .ok_or_else(|| {
-            if index.unwrap_or_default() > 0 {
-                return refusal(Code::UnsupportedCapability, PLACES);
+            match at {
+                At::Leading(1..) => return refusal(Code::UnsupportedCapability, PLACES),
+                At::Run(_) => {
+                    return refusal(
+                        Code::UnsupportedCapability,
+                        "the RTF paragraph has no run at that place, or its runs cannot be located",
+                    );
+                },
+                _ => {},
             }
             refusal(Code::PathNotFound, "the RTF body paragraph does not exist")
         })?;
@@ -186,6 +251,17 @@ impl Objects {
                 "cannot number the objects of this RTF source",
             )
         })?;
+        let footnote = node.kind() == Some(K::Footnote);
+        let count = if kind == Kind::Note {
+            let feet = count
+                .checked_sub(1)
+                .and_then(|i| self.footnotes.get(i))
+                .copied()
+                .unwrap_or_default();
+            if footnote { feet } else { count - feet }
+        } else {
+            count
+        };
         let (object, is_link) = match kind {
             Kind::Picture => (
                 super::picture::create(node.props(), limits.max_staged_bytes())?,
@@ -193,6 +269,10 @@ impl Objects {
             ),
             Kind::Bookmark => (self.bookmark(node.props())?, false),
             Kind::Field | Kind::Hyperlink => field::create(node)?,
+            Kind::Note => (
+                note::create(&self.file, node, footnote, &mut self.tables)?,
+                false,
+            ),
         };
         self.bytes = self
             .bytes
@@ -200,31 +280,44 @@ impl Objects {
             .saturating_add(size_of::<Staged>());
         bound(
             LimitKind::StagedBytes,
-            self.bytes,
+            self.bytes.saturating_add(self.tables.staged_bytes()),
             limits.max_staged_bytes(),
         )?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let end = index.is_none();
         let i = self.items.len();
-        let key = if end { (p * 2 + 1, i) } else { (p * 2, !i) };
+        let key = match at {
+            At::End => (place.offset() * 2 + 1, i),
+            _ => (place.offset() * 2, !i),
+        };
         let under = matches!(kind, Kind::Picture | Kind::Hyperlink);
         // The number of items in a batch is limited. An object at the start
         // precedes what others have put there.
         let staged = self.items.iter().filter(|item| {
             item.key < key
-                && (!under || item.key.0 / 2 == p)
+                && (!under || item.paragraph == p)
                 && match kind {
-                    Kind::Hyperlink => item.is_link,
+                    Kind::Hyperlink => item.is_link && item.kind == kind,
                     Kind::Field => matches!(item.kind, Kind::Field | Kind::Hyperlink),
                     _ => item.kind == kind,
                 }
         });
-        let position = count + staged.count() + 1;
+        let rank = if kind == Kind::Note {
+            let notes = &mut self.notes[usize::from(footnote)];
+            let rank = notes
+                .partition_point(|&offset| offset < key.0 || offset == key.0 && key.0 % 2 == 1);
+            notes.insert(rank, key.0);
+            rank
+        } else {
+            staged.count()
+        };
+        let position = count + rank + 1;
         let name = match kind {
             Kind::Picture => "picture",
             Kind::Hyperlink => "hyperlink",
             Kind::Field => "field",
             Kind::Bookmark => "bookmark",
+            Kind::Note if footnote => "footnote",
+            Kind::Note => "endnote",
         };
         let path = if under {
             format!("/body/p[{}]/{name}[{position}]", p + 1)
@@ -235,6 +328,7 @@ impl Objects {
         let path = path.map_err(|_| refusal(Code::PathNotFound, "no path to the RTF object"))?;
         self.items.push(Staged {
             key,
+            paragraph: p,
             kind,
             is_link,
             place,
@@ -252,14 +346,18 @@ impl Objects {
         let mut order: Vec<_> = self.items.iter().map(|item| item.key).collect();
         order.sort_unstable();
         let mut items: Vec<_> = self.items.into_iter().map(Some).collect();
-        let command = |(p, i): &(usize, usize)| if p % 2 == 0 { !i } else { *i };
+        let command = |(at, i): &(usize, usize)| if at % 2 == 1 { *i } else { !i };
         let items = order
             .iter()
             .filter_map(|key| items.get_mut(command(key))?.take())
             .map(|item| (item.place, item.object))
             .collect();
-        let native = native_edit(file, limits)?
-            .commit_inline(InlineChange::Insert(&self.places, items))
+        let edit = native_edit(file, limits)?;
+        let native = self
+            .tables
+            .commit(edit, |edit| {
+                edit.commit_inline(InlineChange::Insert(&self.places, items))
+            })
             .map_err(|e| {
                 if let litchi_rtf::edit::Error::Update { index, source } = e {
                     let error = Error::from(*source);

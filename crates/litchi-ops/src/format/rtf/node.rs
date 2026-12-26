@@ -1011,7 +1011,7 @@ fn paragraph_value<'a>(
 
 /// The character format at `index` of a header, footer or note, whose tables
 /// hold these properties at the same places.
-fn look<'a>(
+pub(crate) fn look<'a>(
     doc: &'a Rtf,
     raw: &'a litchi_rtf::Formatting,
     index: usize,

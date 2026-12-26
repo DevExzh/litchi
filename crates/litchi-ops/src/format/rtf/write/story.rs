@@ -709,7 +709,7 @@ impl Stories {
 }
 
 /// Split the type and the field from the text and formatting.
-fn split<'a>(
+pub(super) fn split<'a>(
     props: &'a Props<'_>,
     kind: usize,
     add: bool,
@@ -720,24 +720,36 @@ fn split<'a>(
         super::super::spec::NOTE_PROPS
     };
     let (mut native, mut field) = (None, None);
+    let mut seen = 0_u32;
     for (key, value) in props.iter() {
         let name = key.as_str();
         let spec = table
             .iter()
-            .find(|spec| key.eq_ignore_ascii_case(spec.name));
-        let allowed = spec.is_some_and(|spec| {
+            .enumerate()
+            .find(|(_, spec)| key.eq_ignore_ascii_case(spec.name));
+        let allowed = spec.is_some_and(|(_, spec)| {
             if add {
                 spec.access.add
             } else {
                 spec.access.set
             }
         });
-        let Some(spec) = spec.filter(|_| allowed) else {
+        let Some((index, spec)) = spec.filter(|_| allowed) else {
             return Err(unsupported(
                 name,
                 "RTF headers, footers and notes do not have this property",
             ));
         };
+        if kind >= 2 {
+            let bit = 1 << index;
+            if seen & bit != 0 {
+                return Err(unsupported(
+                    name,
+                    "a note property can only be assigned once",
+                ));
+            }
+            seen |= bit;
+        }
         let text = value.as_text().unwrap_or_default();
         let message = match spec.name {
             "type" => {
@@ -766,7 +778,11 @@ fn split<'a>(
 }
 
 /// The text of a new header, footer or note with its formatting.
-fn text<'a>(file: &Rtf, props: &'a Props<'_>, tables: &mut RunTables) -> Result<StoryText<'a>> {
+pub(super) fn text<'a>(
+    file: &Rtf,
+    props: &'a Props<'_>,
+    tables: &mut RunTables,
+) -> Result<StoryText<'a>> {
     let mut format = RunFormatPatch::new();
     let fields = formatting::paragraph_fields(props, Some((file, &mut format, tables)))?;
     let mut right_to_left = None;

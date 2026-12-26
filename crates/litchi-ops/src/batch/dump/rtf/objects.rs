@@ -3,7 +3,7 @@
 //! be replayed where a paragraph starts or ends.
 
 use super::{Code, ElementKind, Error, Out, Props};
-use crate::{BatchItem, Key, transaction::SemanticLimits};
+use crate::{BatchItem, Key, format::rtf::Rtf, transaction::SemanticLimits};
 use litchi_rtf::edit::InlineObject;
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
 use std::collections::HashSet;
@@ -16,6 +16,7 @@ enum Object {
     Field(usize),
     Bookmark(usize),
     Picture(usize),
+    Note(usize),
 }
 
 /// Every object of the body with its text position, in source order.
@@ -46,6 +47,10 @@ fn objects(package: &Package) -> Vec<(usize, Object)> {
             Event::BookmarkStart(i) => bookmarks
                 .get(i)
                 .map(|mark| (mark.position, Object::Bookmark(i))),
+            Event::Note(i) => package
+                .notes()
+                .get(i)
+                .map(|note| (note.position, Object::Note(i))),
             _ => None,
         });
     }
@@ -59,11 +64,13 @@ fn objects(package: &Package) -> Vec<(usize, Object)> {
         .collect()
 }
 
-pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &str) {
+pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
+    let package = file.package();
     let raw = package.raw();
     if package.fields().is_empty()
         && package.pictures().is_empty()
         && raw.bookmarks().bookmarks().is_empty()
+        && package.notes().is_empty()
     {
         return;
     }
@@ -73,12 +80,33 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &st
     let placed = package.tables().is_empty() || !package.has_cell_marks();
     let mut budget = BUDGET;
     let mut exact = true;
+    let blank = if package.notes().is_empty() {
+        None
+    } else {
+        Package::new().ok()
+    };
     let max = SemanticLimits::default().max_operations();
     for (i, paragraph) in package.body().paragraphs().enumerate() {
         let range = paragraph.text_range();
         let first = out.items.len();
+        let mut runs = paragraph.runs().enumerate();
+        let mut end = range.start;
+        let mut previous = None;
         while let Some((at, object)) = objects.next_if(|(at, _)| *at <= range.end) {
-            let item = if at != range.start && at != range.end || out.items.len() >= max {
+            // A note can also follow a run.
+            let run = if matches!(object, Object::Note(_)) && at > range.start && at < range.end {
+                while end < at {
+                    let Some((i, run)) = runs.next() else { break };
+                    end += run.text().len();
+                    previous = Some(i + 1);
+                }
+                previous.filter(|_| end == at)
+            } else {
+                None
+            };
+            let item = if at != range.start && at != range.end && run.is_none()
+                || out.items.len() >= max
+            {
                 None
             } else {
                 match object {
@@ -94,6 +122,10 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &st
                         .get(i)
                         .filter(|pic| pic.data().len() < budget / 2)
                         .and_then(picture),
+                    Object::Note(i) => blank
+                        .as_ref()
+                        .filter(|_| placed)
+                        .and_then(|blank| note(file, i, blank, &mut exact)),
                 }
             };
             // A name is unique, and one copy of an image is enough of a script.
@@ -118,8 +150,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &st
             budget -= charge;
             let mut item = BatchItem::new("add");
             item.kind = Some(kind.as_str().into());
-            item.parent = Some(format!("{path}/p[{}]", i + 1).into());
-            item.index = (at != range.end).then_some(0);
+            item.parent = Some(match run {
+                Some(run) => format!("{path}/p[{}]/r[{run}]", i + 1).into(),
+                None => format!("{path}/p[{}]", i + 1).into(),
+            });
+            item.index = (at != range.end && run.is_none()).then_some(0);
             item.props = Some(props);
             out.items.push(item);
         }
@@ -127,11 +162,21 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &st
         let added = out.items.get_mut(first..).unwrap_or_default();
         let start = added.partition_point(|item| item.index.is_some());
         added[..start].reverse();
+        // So does each note behind one run.
+        for notes in added[start..].chunk_by_mut(|a, b| a.parent == b.parent) {
+            if notes.first().is_some_and(|item| {
+                item.parent
+                    .as_deref()
+                    .is_some_and(|parent| parent.contains("/r["))
+            }) {
+                notes.reverse();
+            }
+        }
     }
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, with settings that replay cannot write, or beyond its limits",
+            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, objects or notes with settings that replay cannot write, or those beyond its limits",
         ));
     }
 }
@@ -220,4 +265,52 @@ fn picture(pic: &Picture<'_>) -> Option<Item> {
         push(&mut props, "crop", Some(&crop));
     }
     Some((ElementKind::Picture, props))
+}
+
+/// A note with one format for its text. Another format is lost.
+fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<Item> {
+    let native = file.package().notes().get(index)?;
+    let text = native.content.trim_end_matches('\n');
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
+    {
+        return None;
+    }
+    let mut props = Props::new();
+    let mut align = "left";
+    match file.plain_note(index, blank) {
+        Some(story) => {
+            let body = story.body();
+            let mut runs = body.runs();
+            let first = runs.next();
+            *exact &= runs.all(|run| first.is_some_and(|first| run.same_format(first)));
+            let layout = body.paragraphs().next().map(|p| p.format().alignment());
+            align = crate::format::rtf::alignment_name(layout.unwrap_or_default());
+            *exact &= story.fields().is_empty() && story.tables().is_empty();
+        },
+        None => *exact = false,
+    }
+    push(&mut props, "text", Some(text));
+    push(&mut props, "align", Some(align));
+    for (index, spec) in crate::format::rtf::NOTE_PROPS.iter().enumerate() {
+        if spec.access.add
+            && spec.access.get
+            && let Some(value) = crate::format::rtf::look(file, &native.formatting, index)
+        {
+            let value = value.to_string();
+            if spec.name != "font" || litchi_rtf::edit::RunTables::can_append_font(&value) {
+                push(&mut props, spec.name, Some(&value));
+            } else {
+                *exact = false;
+            }
+        }
+    }
+    let kind = if native.is_footnote {
+        ElementKind::Footnote
+    } else {
+        ElementKind::Endnote
+    };
+    Some((kind, props))
 }

@@ -1,9 +1,10 @@
 //! Where objects go in the source, and how many others precede each place.
 
 use super::{
-    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, field, holds_no_text, picture, refused,
-    source_text,
+    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, control_name, field, holds_no_text,
+    picture, refused, source_text,
 };
+use crate::edit::{header, mapped_run_sources};
 use crate::lexer::{ControlWord, Token};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
@@ -29,7 +30,13 @@ pub struct InlinePlaces {
     paragraphs: Vec<Paragraph>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
-    ends: [Option<Vec<usize>>; 4],
+    ends: [Option<Vec<usize>>; 5],
+    /// The end of the header.
+    head: usize,
+    /// Where the switch for footnotes goes, if the document has none.
+    pub(super) switch: Option<usize>,
+    /// Where the text of every run starts, located when it is needed.
+    runs: Option<Vec<((usize, usize), InlinePlace)>>,
 }
 
 /// A place beside the text of a body paragraph.
@@ -38,6 +45,14 @@ pub struct InlinePlace {
     pub(super) at: usize,
     /// The place in the body text.
     pub(super) position: usize,
+}
+
+impl InlinePlace {
+    /// The place in the source, which orders the places of a document.
+    #[must_use]
+    pub const fn offset(self) -> usize {
+        self.at
+    }
 }
 
 fn before(ends: &[usize], at: usize) -> usize {
@@ -68,6 +83,19 @@ impl InlinePlaces {
         }
         let marks = super::super::bookmark_starts(&source);
         let held = package.model().bookmarks().bookmarks().len();
+        let notes = source
+            .groups
+            .iter()
+            .filter(|group| matches!(group.word.as_slice(), b"footnote" | b"endnote"));
+        let notes: Vec<_> = notes.map(|group| group.range.end).collect();
+        let layout = header::layout(view.as_bytes()).ok();
+        let switched = source
+            .tokens
+            .iter()
+            .any(|token| matches!(token, Token::Control(ControlWord::FootnotePlacement(_))));
+        let switch = layout
+            .as_ref()
+            .map(|l| l.group.as_ref().map_or(l.insertion, |g| g.end));
         Ok(Self {
             package: package.clone(),
             paragraphs,
@@ -77,13 +105,58 @@ impl InlinePlaces {
                 fields,
                 (marks.len() == held)
                     .then(|| marks.into_iter().map(|group| group.range.end).collect()),
+                (notes.len() == package.notes().len()).then_some(notes),
             ],
+            head: layout.map_or(0, |l| l.insertion),
+            switch: switch.filter(|_| !switched),
+            runs: None,
         })
     }
 
-    /// Whether the places were located in this source.
-    pub(super) fn belong_to(&self, source: &[u8]) -> bool {
-        self.package.source_bytes() == Some(source)
+    /// How much longer the header of `source` is than the header the places
+    /// were located behind. Returns nothing if the rest differs.
+    pub(super) fn growth(&self, source: &[u8]) -> Option<usize> {
+        let held = self.package.source_bytes()?;
+        let grown = source.len().checked_sub(held.len())?;
+        let same = grown == 0 && source == held
+            || source.get(self.head + grown..) == held.get(self.head..);
+        same.then_some(grown)
+    }
+
+    /// The place before a run of a paragraph. The number of its runs gives
+    /// the end of the paragraph.
+    pub fn run(&mut self, paragraph: usize, run: usize) -> Option<InlinePlace> {
+        if self.runs.is_none() {
+            let sources = mapped_run_sources(&self.package, true).ok()?;
+            let mut places = Vec::with_capacity(sources.len());
+            let mut sources = sources.iter();
+            for (i, p) in self.package.body().paragraphs().enumerate() {
+                let mut position = p.text_range().start;
+                let mut count = 0;
+                for (j, r) in p.runs().enumerate() {
+                    let source = sources.next()?;
+                    if (source.paragraph, source.run) != (i, j) {
+                        return None;
+                    }
+                    places.push((
+                        (i, j),
+                        InlinePlace {
+                            at: source.source.start,
+                            position,
+                        },
+                    ));
+                    position += r.text().len();
+                    count += 1;
+                }
+                places.push(((i, count), self.end(i)?));
+            }
+            self.runs = Some(places);
+        }
+        let places = self.runs.as_ref()?;
+        let index = places
+            .binary_search_by_key(&(paragraph, run), |p| p.0)
+            .ok()?;
+        Some(places.get(index)?.1)
     }
 
     /// The place at the end of a paragraph.
@@ -169,6 +242,9 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
     let mut start = None;
     let mut text = None;
     let mut root = None;
+    // The first group since the paragraph started, which can hold the mark of
+    // a note.
+    let mut opened = None;
     let mut groups = source.groups.iter();
     // The paragraph mark that closes a table is no paragraph of the body.
     let mut separators = package
@@ -183,6 +259,7 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
         let body = !(scope.destination || scope.in_table || scope.level >= 2 || structural);
         match token {
             Token::OpenBrace => {
+                _ = opened.get_or_insert((scopes.len(), span.start));
                 scopes.push(scope);
                 scope.destination |= holds_no_text(source.bytes().get(span.end..));
                 if groups.next().is_some_and(|group| is_object(&group.word)) && body {
@@ -194,12 +271,14 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
             },
             Token::CloseBrace => {
                 scope = scopes.pop().ok_or_else(refused)?;
+                opened = opened.filter(|(depth, _)| *depth < scopes.len());
                 if scopes.is_empty() {
                     root = Some(span.start);
                     break;
                 }
             },
             Token::Control(ControlWord::Pard) => {
+                opened = None;
                 scope.in_table = false;
                 scope.level = 0;
             },
@@ -216,6 +295,7 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
             },
             _ if !body => {},
             Token::Control(ControlWord::Par) => {
+                opened = None;
                 found.push((start.take(), text.take(), span.start));
             },
             // A line break of the source is no character.
@@ -229,6 +309,12 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
                 ) || control_symbol_text(control).is_some() =>
             {
                 _ = text.get_or_insert(span.start)
+            },
+            Token::Control(_)
+                if control_name(source.bytes().get(span.clone()).unwrap_or_default())
+                    == b"chftn" =>
+            {
+                _ = start.get_or_insert(opened.map_or(span.start, |(_, at)| at));
             },
             _ => {},
         }

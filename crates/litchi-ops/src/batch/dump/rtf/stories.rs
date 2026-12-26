@@ -24,7 +24,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
             Some(story) if !types.contains(&native) && story.package().tables().is_empty() => {
                 let file = File::Rtf(story.clone());
                 body(out, &file.get("/body")?, &path, doc, false)?;
-                super::objects::append(out, story.package(), &path);
+                super::objects::append(out, &story, &path);
                 true
             },
             _ => false,

@@ -1832,7 +1832,7 @@
       "element": "footnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1846,7 +1846,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1864,18 +1864,18 @@
             "center",
             "justify"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "color": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "color"
@@ -1886,24 +1886,24 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "italic": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "size": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "font-size"
@@ -1931,9 +1931,45 @@
             "heavyWave",
             "doubleWave"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1949,7 +1985,7 @@
       "element": "endnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1963,7 +1999,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1981,18 +2017,18 @@
             "center",
             "justify"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "color": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "color"
@@ -2003,24 +2039,24 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "italic": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "size": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "font-size"
@@ -2048,9 +2084,45 @@
             "heavyWave",
             "doubleWave"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -3704,16 +3776,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "note text is spliced into the retained source; notes with drawings, fields or page breaks are refused"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "footnote",
-      "context": "native-story-lifecycle",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "the native RTF editor cannot insert or remove footnotes or endnotes"
+      "reason": "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note"
     },
     {
       "subject": "operation",
