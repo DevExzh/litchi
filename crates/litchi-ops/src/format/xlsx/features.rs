@@ -27,6 +27,7 @@
 mod data_bars;
 mod dump;
 
+use litchi_sheet::pivot::read::{LabelBudget, Reports};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -622,7 +623,34 @@ pub(super) fn row_major(reference: &str) -> (u32, u32) {
 
 /// The features of `kind` on a worksheet, in position order.
 pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature>> {
-    let handle = &sheet.handle;
+    list_with(file, &sheet.handle, kind, &LabelBudget::new())
+}
+
+pub(super) type Pivots<'f> = Reports<'f, Error, Feature>;
+
+pub(super) fn pivots<'f>(handle: &SheetHandle, labels: &LabelBudget) -> Result<Pivots<'f>> {
+    if !handle.is_grid() {
+        return Ok(Reports::new(0, |_| {
+            unreachable!("no pivots on a non-worksheet")
+        }));
+    }
+    let reports: Reports<'f, xlsx::Error> = match handle {
+        SheetHandle::Source { sheet, .. } => sheet.iter_pivot_reports(labels.clone())?,
+        SheetHandle::Eager { sheet, .. } => sheet.iter_pivot_reports(labels.clone())?,
+    };
+    Ok(reports.project(|index, report| Feature {
+        kind: Kind::PivotTable,
+        index: u32::try_from(index).unwrap_or(u32::MAX),
+        data: Data::Pivot(Arc::new(report)),
+    }))
+}
+
+pub(super) fn list_with(
+    file: &Xlsx,
+    handle: &SheetHandle,
+    kind: Kind,
+    labels: &LabelBudget,
+) -> Result<Vec<Feature>> {
     if !handle.is_grid() {
         return Ok(Vec::new());
     }
@@ -637,13 +665,7 @@ pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
                 .map(|r| Data::Object(Object::Merge(r.to_string())))
                 .collect()
         },
-        Kind::PivotTable => match handle {
-            SheetHandle::Source { sheet } => sheet.pivot_reports()?,
-            SheetHandle::Eager { sheet, .. } => sheet.pivot_reports()?,
-        }
-        .into_iter()
-        .map(|report| Data::Pivot(Arc::new(report)))
-        .collect(),
+        Kind::PivotTable => return pivots(handle, labels)?.collect(),
         Kind::Slicer => {
             let views = match handle {
                 SheetHandle::Source { sheet } => sheet.slicer_views()?,
@@ -809,17 +831,29 @@ pub(super) fn lookup<'f>(
     sheet: &Sheet,
     kind: Kind,
     select: Select<'_>,
+    labels: &LabelBudget,
 ) -> Result<Lookup<Node<'f>, GapSpec>> {
     if kind == Kind::Comment {
         return comment(file, sheet, select);
     }
-    let mut features = list(file, sheet, kind)?;
     let index = match select {
         Select::Ordinal(position) => Some(position.get()),
         Select::None => Some(0),
-        Select::Last => features.len().checked_sub(1),
+        Select::Last => None,
         _ => return Ok(Lookup::NotApplicable),
     };
+    if kind == Kind::PivotTable {
+        let mut reports = pivots(&sheet.handle, labels)?;
+        let Some(index) = index.or_else(|| reports.len().checked_sub(1)) else {
+            return Ok(Lookup::Missing);
+        };
+        return Ok(match reports.nth(index).transpose()? {
+            Some(feature) => Lookup::Found(Node::new_feature(file, sheet.position, feature)),
+            None => Lookup::Missing,
+        });
+    }
+    let mut features = list(file, sheet, kind)?;
+    let index = index.or_else(|| features.len().checked_sub(1));
     Ok(match index.filter(|index| *index < features.len()) {
         Some(index) => Lookup::Found(Node::new_feature(
             file,
