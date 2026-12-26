@@ -20,6 +20,8 @@ mod warnings;
 mod xlsb;
 #[cfg(feature = "xlsx")]
 mod xlsx;
+#[cfg(feature = "xlsx")]
+pub(super) use xlsx::ROW_LOOKAHEAD;
 use warnings::{apply_item, style_warning};
 
 use super::Command as BatchCommand;

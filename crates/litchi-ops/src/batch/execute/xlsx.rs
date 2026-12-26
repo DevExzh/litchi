@@ -10,6 +10,10 @@ use litchi_core::FileFormat;
 use std::collections::VecDeque;
 use std::iter::Peekable;
 
+/// Only cells *between* row commands belong to a run of rows. A wider
+/// stretch streams as a normal cell run, without a history split.
+pub(in crate::batch) const ROW_LOOKAHEAD: usize = 32;
+
 // Bound the text held for a retry even when the input is a lazy iterator.
 // An oversized item still goes through normal single-command admission.
 fn input_bytes(item: &BatchItem<'_>) -> usize {
@@ -77,10 +81,7 @@ impl<'a, 'i> Input<'a, 'i> {
         let limits = options.edit.semantic_limits_value();
         let mut remaining = limits.max_staged_bytes().saturating_sub(input_bytes(first));
         let mut group = Vec::new();
-        // Only cells *between* row commands belong to this run. A wider
-        // stretch streams as a normal cell run, without a history split.
-        const LOOKAHEAD: usize = 32;
-        while self.cells.len() < LOOKAHEAD
+        while self.cells.len() < ROW_LOOKAHEAD
             && let Some((i, next)) = self.source.peek()
         {
             if *i >= limits.max_operations() {
