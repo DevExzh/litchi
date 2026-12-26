@@ -59,6 +59,8 @@ pub(super) fn controls(
     // the same call may be expressible without it.
     let mut reset = if before.paragraph_style != after.paragraph_style {
         Some("style")
+    } else if before.list_override.is_some() && after.list_override.is_none() {
+        Some("numId")
     } else if before.tab_stops != after.tab_stops && !before.tab_stops.is_empty() {
         Some("tabs")
     } else if before.direction.is_some() && after.direction.is_none() {
@@ -114,6 +116,10 @@ pub(super) fn controls(
     } else {
         if before.alignment != after.alignment {
             delta.alignment = after.alignment;
+        }
+        if (before.list_override, before.list_level) != (after.list_override, after.list_level) {
+            delta.list_override = after.list_override;
+            delta.list_level = after.list_level;
         }
         if before.direction != after.direction {
             delta.direction = after.direction;

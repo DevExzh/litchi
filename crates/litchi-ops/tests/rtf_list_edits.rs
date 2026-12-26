@@ -1,0 +1,98 @@
+//! Automatic numbering and scoped list changes.
+#![cfg(feature = "rtf")]
+#![allow(clippy::unwrap_used, reason = "fixed fixtures")]
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, File, batch, create, open_bytes};
+
+fn edit(file: &File, commands: &str) -> File {
+    let items = batch::from_bytes(commands.as_bytes(), &batch::SourceLimits::default()).unwrap();
+    let result = file
+        .batch(&items, BatchMode::Atomic)
+        .unwrap_or_else(|e| panic!("{commands}: {e}"));
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    open_bytes(result.file().to_bytes().unwrap()).unwrap()
+}
+
+fn prop(file: &File, n: usize, key: &str) -> Option<String> {
+    let path = format!("/body/p[{n}]");
+    let node = file.get(&path).unwrap();
+    node.view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.to_string())
+}
+
+#[test]
+fn ordered_bullet_existing_and_restart() {
+    let file = create(FileFormat::Rtf).unwrap();
+    let file = edit(
+        &file,
+        r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"One {x} \\ 😀 שלום","listStyle":"ordered","start":7}},{"command":"add","parent":"/body","type":"p","props":{"text":"Two","listStyle":"ordered","numLevel":1}},{"command":"add","parent":"/body","type":"p","props":{"text":"Three","listStyle":"bullet"}},{"command":"add","parent":"/body","type":"p","props":{"text":"Four","numId":1,"numLevel":0}}]"#,
+    );
+    for (n, key, value) in [
+        (1, "start", "7"),
+        (1, "listStyle", "ordered"),
+        (2, "numId", "1"),
+        (2, "numLevel", "1"),
+        (3, "listStyle", "bullet"),
+        (4, "start", "7"),
+    ] {
+        assert_eq!(prop(&file, n, key).as_deref(), Some(value), "{n} {key}");
+    }
+    let held = file.to_bytes().unwrap();
+    for fields in [
+        r#""start":7,"numId":1,"numLevel":0,"listStyle":"ordered""#,
+        r#""listStyle":"ordered","numLevel":0,"numId":1,"start":7"#,
+    ] {
+        let json = format!(r#"[{{"command":"set","path":"/body/p[1]","props":{{{fields}}}}}]"#);
+        assert_eq!(edit(&file, &json).to_bytes().unwrap(), held);
+    }
+    let file = edit(
+        &file,
+        r#"[{"command":"set","path":"/body/p[2]","props":{"start":4}},{"command":"set","path":"/body/p[1]","props":{"listStyle":"none"}}]"#,
+    );
+    assert_eq!(prop(&file, 1, "numId"), None);
+    assert_eq!(prop(&file, 2, "start").as_deref(), Some("4"));
+    assert_eq!(prop(&file, 4, "start").as_deref(), Some("7"));
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for n in 1..=4 {
+        for key in ["listStyle", "start", "numId", "numLevel"] {
+            assert_eq!(
+                prop(replay.file(), n, key),
+                prop(&file, n, key),
+                "{n} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn setting_a_list_does_not_affect_a_neighbor() {
+    let file = open_bytes(br"{\rtf1\ansi\pard One\par Two\par Three\par}".to_vec()).unwrap();
+    let file = edit(
+        &file,
+        r#"[{"command":"set","path":"/body/p[2]","props":{"numLevel":2,"listStyle":"ordered","start":3}}]"#,
+    );
+    assert_eq!(prop(&file, 2, "start").as_deref(), Some("3"));
+    assert_eq!(prop(&file, 3, "numId"), None);
+    let file = edit(
+        &file,
+        r#"[{"command":"set","path":"/body/p[2]","props":{"listStyle":"bullet"}},{"command":"set","path":"/body/p[2]","props":{"numId":1,"numLevel":2}}]"#,
+    );
+    assert_eq!(prop(&file, 2, "start").as_deref(), Some("3"));
+    assert_eq!(prop(&file, 3, "numId"), None);
+}

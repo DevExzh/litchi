@@ -1011,6 +1011,8 @@ fn paragraph_value<'a>(
         17 => Some(Value::Bool(layout.automatic_after())),
         18 => Some(Value::Bool(layout.contextual_spacing())),
         19..=30 => super::paragraph::get(doc, format, index),
+        31 => Some(Value::Token(doc.list_level(format)?.0)),
+        32 => Some(Value::Int(i64::from(doc.list_level(format)?.1))),
         _ => None,
     }
 }

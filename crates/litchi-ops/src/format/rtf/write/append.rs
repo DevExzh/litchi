@@ -15,6 +15,7 @@ pub(crate) struct Appends {
     base: Rtf,
     tables: RunTables,
     grids: litchi_rtf::edit::BodyTables,
+    lists: super::lists::Planner,
     paragraphs: Vec<(Option<litchi_rtf::Alignment>, ParagraphLayoutPatch)>,
     overrides: Vec<(usize, litchi_rtf::edit::ParagraphAppearance)>,
     runs: Vec<RunTextInsertion>,
@@ -134,6 +135,7 @@ impl Appends {
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
             grids: Default::default(),
+            lists: Default::default(),
             paragraphs: Vec::new(),
             overrides: Vec::new(),
             runs: Vec::new(),
@@ -261,7 +263,22 @@ impl Appends {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
             if !fields.appearance.is_empty() {
-                let patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
+                let mut patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
+                if super::lists::requested(&fields) {
+                    let previous = self
+                        .overrides
+                        .last()
+                        .filter(|(i, _)| *i + 1 == position)
+                        .and_then(|(_, p)| p.numbering.flatten());
+                    self.lists.plan(
+                        &self.base,
+                        &mut self.tables,
+                        &fields,
+                        None,
+                        previous,
+                        &mut patch,
+                    )?;
+                }
                 self.bytes = self
                     .bytes
                     .saturating_add(super::appearance::staged_bytes(&patch));

@@ -1,0 +1,263 @@
+//! Resolve paragraph numbering against the original document and the lists
+//! created by earlier additions to this body.
+
+use super::{
+    Commit, ParagraphProperties, Position, Result, Rtf, RunTables, SemanticLimits, appearance,
+    bound, native_edit, publish_format,
+};
+use crate::{Code, Error, transaction::LimitKind, value::Scalar};
+use litchi_rtf::edit::ParagraphAppearance;
+use litchi_rtf::text::ParagraphFormat;
+use std::collections::HashMap;
+
+pub(in super::super) type Binding = (i32, u8);
+type Level = (bool, i32);
+
+pub(in super::super) fn binding(p: ParagraphFormat<'_>) -> Option<Binding> {
+    Some((
+        p.list_override().filter(|n| *n > 0)?,
+        p.list_level().unwrap_or(0),
+    ))
+}
+
+#[derive(Clone, Default)]
+pub(in super::super) struct Catalog(HashMap<i32, [Option<Level>; 9]>);
+
+impl Rtf {
+    fn catalog(&self) -> &Catalog {
+        self.0.lists.get_or_init(|| {
+            let definitions: HashMap<_, _> =
+                self.0.package.lists().iter().map(|l| (l.id, l)).collect();
+            let mut catalog = Catalog::default();
+            for entry in self.0.package.list_overrides() {
+                let mut levels = [None; 9];
+                if let Some(list) = definitions.get(&entry.list_id) {
+                    for level in &list.levels {
+                        let start = entry
+                            .levels
+                            .iter()
+                            .find(|l| l.level == level.level)
+                            .and_then(|l| l.start_at)
+                            .or(entry.start_at_override.filter(|_| level.level == 0))
+                            .unwrap_or(level.start_at);
+                        if let Some(slot) = levels.get_mut(usize::from(level.level)) {
+                            *slot = Some((level.is_bullet(), start));
+                        }
+                    }
+                }
+                catalog.0.insert(entry.index, levels);
+            }
+            catalog
+        })
+    }
+
+    pub(crate) fn list_level(&self, p: ParagraphFormat<'_>) -> Option<(&'static str, i32)> {
+        let (id, level) = binding(p)?;
+        let (bullet, start) = self
+            .catalog()
+            .0
+            .get(&id)?
+            .get(usize::from(level))
+            .copied()
+            .flatten()?;
+        Some((if bullet { "bullet" } else { "ordered" }, start))
+    }
+}
+
+pub(super) fn requested(fields: &ParagraphProperties<'_>) -> bool {
+    fields
+        .appearance
+        .iter()
+        .any(|f| matches!(f.0, 11 | 12 | 31 | 32))
+}
+
+#[derive(Default)]
+pub(super) struct Planner {
+    added: HashMap<i32, [Option<Level>; 9]>,
+    next: i32,
+}
+
+impl Planner {
+    pub(super) fn plan(
+        &mut self,
+        file: &Rtf,
+        tables: &mut RunTables,
+        fields: &ParagraphProperties<'_>,
+        current: Option<Binding>,
+        previous: Option<Binding>,
+        patch: &mut ParagraphAppearance,
+    ) -> Result<()> {
+        let (mut id, mut level, mut style, mut start) = (None, None, None, None);
+        let mut wire = "listStyle";
+        for &(i, key, value) in &fields.appearance {
+            if !matches!(i, 11 | 12 | 31 | 32) {
+                continue;
+            }
+            wire = key;
+            let bad = || {
+                Error::new(Code::InvalidValue, "invalid RTF list property")
+                    .with_property_wire(key.to_owned())
+            };
+            if i == 31 {
+                let text = value.as_text().ok_or_else(bad)?.trim();
+                if text.is_empty() {
+                    return Err(bad());
+                }
+                let is = |names: &[&str]| names.iter().any(|n| text.eq_ignore_ascii_case(n));
+                style = Some(if is(&["none", "clear", "remove"]) {
+                    None
+                } else {
+                    Some(is(&["bullet", "ul", "unordered"]))
+                });
+            } else {
+                let n = value
+                    .with_coerced(crate::value::ValueType::Int, |v| match v {
+                        Some(Scalar::Int(n)) => {
+                            i32::try_from(n).ok().filter(|n| *n >= 0).ok_or_else(bad)
+                        },
+                        _ => Err(bad()),
+                    })
+                    .map_err(|e| e.with_property_wire(key))?;
+                match i {
+                    11 => id = Some(n),
+                    12 if n <= 8 => level = Some(n as u8),
+                    32 => start = Some(n),
+                    _ => return Err(bad()),
+                }
+            }
+            if (id == Some(0) || style == Some(None))
+                && (id.is_some_and(|n| n > 0)
+                    || style.flatten().is_some()
+                    || level.is_some()
+                    || start.is_some())
+            {
+                return Err(appearance::unsupported(
+                    key,
+                    "removing a list conflicts with numbering properties",
+                ));
+            }
+        }
+        if id == Some(0) || style == Some(None) {
+            patch.numbering = Some(None);
+            return Ok(());
+        }
+        let level = level.or(current.map(|c| c.1)).unwrap_or(0);
+        let catalog = &file.catalog().0;
+        let lookup = |id: &i32| self.added.get(id).or_else(|| catalog.get(id));
+        let at = |id: i32| lookup(&id)?.get(usize::from(level)).copied().flatten();
+        let matches = |n| {
+            at(n).is_some_and(|(b, s)| {
+                style.flatten().is_none_or(|v| v == b) && start.is_none_or(|v| v == s)
+            })
+        };
+        if let Some(n) = id {
+            if matches(n) {
+                patch.numbering = Some(Some((n, level)));
+                return Ok(());
+            }
+            if lookup(&n).is_some() || style.is_none() {
+                return Err(appearance::unsupported(
+                    wire,
+                    "the requested list must define this style, start and level",
+                ));
+            }
+        } else {
+            if let Some((n, _)) = current.filter(|c| matches(c.0)) {
+                patch.numbering = Some(Some((n, level)));
+                return Ok(());
+            }
+            if start.is_none()
+                && let Some((n, _)) = previous.filter(|c| matches(c.0))
+            {
+                patch.numbering = Some(Some((n, level)));
+                return Ok(());
+            }
+        }
+        let bullet = style
+            .flatten()
+            .or_else(|| current.and_then(|c| at(c.0)).map(|l| l.0))
+            .unwrap_or(false);
+        let n = if let Some(n) = id {
+            n
+        } else {
+            if self.next == 0 {
+                self.next = file
+                    .0
+                    .package
+                    .body()
+                    .paragraphs()
+                    .filter_map(|p| p.format().list_override())
+                    .chain(catalog.keys().copied())
+                    .max()
+                    .unwrap_or(0)
+                    .max(0);
+            }
+            self.next = self.next.saturating_add(1);
+            self.next
+        };
+        let start = start.unwrap_or(1);
+        tables
+            .add_list(n, bullet, level, start)
+            .map_err(|e| appearance::refusal(e, wire))?;
+        self.next = self.next.max(n);
+        let mut levels = [Some((bullet, 1)); 9];
+        levels[usize::from(level)] = Some((bullet, start));
+        self.added.insert(n, levels);
+        patch.numbering = Some(Some((n, level)));
+        Ok(())
+    }
+}
+
+pub(super) fn set(
+    file: &Rtf,
+    positions: &[Position],
+    fields: &ParagraphProperties<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let wire = fields
+        .appearance
+        .iter()
+        .find(|f| matches!(f.0, 11 | 12 | 31 | 32))
+        .map_or("listStyle", |f| f.1);
+    if fields.text.is_some() {
+        return Err(appearance::unsupported(
+            wire,
+            "set list properties separately from paragraph text",
+        ));
+    }
+    bound(
+        LimitKind::Operations,
+        positions.len(),
+        limits.max_operations(),
+    )?;
+    let mut tables = RunTables::new(file.package());
+    let mut patches = Vec::new();
+    let mut planner = Planner::default();
+    let mut previous = None;
+    let mut selected = positions.iter().peekable();
+    for (i, p) in file.package().body().paragraphs().enumerate() {
+        let current = binding(p.format());
+        if selected.next_if(|n| n.get() == i).is_some() {
+            let mut patch = appearance::parse(file, fields, &mut tables)?;
+            planner.plan(file, &mut tables, fields, current, previous, &mut patch)?;
+            previous = patch.numbering.flatten();
+            patches.push(patch);
+            bound(
+                LimitKind::StagedBytes,
+                patches
+                    .len()
+                    .saturating_mul(size_of::<ParagraphAppearance>())
+                    .saturating_add(tables.staged_bytes()),
+                limits.max_staged_bytes(),
+            )?;
+        } else {
+            previous = current;
+        }
+    }
+    let native = tables
+        .commit(native_edit(file, limits)?, |edit| {
+            edit.commit_paragraph_appearances(positions, &patches)
+        })
+        .map_err(|e| appearance::refusal(e, wire))?;
+    publish_format(file, native, limits)
+}

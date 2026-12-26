@@ -13,6 +13,8 @@ pub(super) struct Tables {
     pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
     bytes: usize,
     warned: bool,
+    lists: std::collections::HashMap<i32, (&'static str, u8, i32)>,
+    warned_numbering: bool,
 }
 
 pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
@@ -216,5 +218,43 @@ pub(super) fn order(out: &mut Out, first: usize) {
     }
     for (_, table) in pending {
         out.items.push(table);
+    }
+}
+
+/// Replay the first use of each list with a new definition. Later uses
+/// refer to that override without restarting the counter.
+pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>) {
+    let Some(p) = node.body_paragraph() else {
+        return;
+    };
+    let p = p.format();
+    let Some(id) = p.list_override().filter(|id| *id > 0) else {
+        return;
+    };
+    let level = p.list_level().unwrap_or(0);
+    let mut exact = false;
+    if let Some((style, start)) = node.file().list_level(p).filter(|(_, s)| *s >= 0) {
+        if let Some(&(first, l, s)) = out.rtf_tables.lists.get(&id) {
+            exact = style == first && start == if level == l { s } else { 1 };
+        } else if out.rtf_tables.lists.len() < 512 {
+            out.rtf_tables.lists.insert(id, (style, level, start));
+            props.push(Key::wire("listStyle"), style);
+            props.push(Key::wire("start"), start.to_string());
+            exact = true;
+        }
+        if out.rtf_tables.lists.contains_key(&id) {
+            props.push(Key::wire("numId"), id.to_string());
+            props.push(Key::wire("numLevel"), level.to_string());
+        }
+    }
+    if !exact && !out.rtf_tables.warned_numbering {
+        out.rtf_tables.warned_numbering = true;
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump omitted unsupported RTF list definitions or levels",
+            )
+            .with_property_wire("numId"),
+        );
     }
 }

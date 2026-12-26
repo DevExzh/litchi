@@ -425,7 +425,7 @@ pub(super) fn paragraph_fields<'a>(
             }
             seen |= bit;
             if spec.access.set {
-                if matches!(index, 10 | 19..=30) {
+                if matches!(index, 10..=12 | 19..=32) {
                     if !duplicate {
                         appearance.push((index, key.as_str(), value));
                     }

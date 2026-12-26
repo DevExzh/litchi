@@ -243,14 +243,14 @@
         },
         "numId": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "numLevel": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "outlineLvl": {
@@ -404,6 +404,18 @@
             "multiple": "auto"
           },
           "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "listStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "start": {
+          "type": "int",
           "add": true,
           "set": true,
           "get": true
@@ -3485,6 +3497,10 @@
       "format": "rtf",
       "element": "break",
       "parent": "paragraph",
+      "elementAliases": [
+        "br",
+        "pagebreak"
+      ],
       "operations": {
         "add": true,
         "set": false,
@@ -3529,11 +3545,7 @@
           "text",
           "type"
         ]
-      },
-      "aliases": [
-        "br",
-        "pagebreak"
-      ]
+      }
     }
   ],
   "gaps": [
@@ -3756,15 +3768,6 @@
       "code": "unsupported_capability",
       "followUp": "RTF atomic native run edits",
       "reason": "run swapping requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "paragraph",
-      "context": "style-application",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF style application",
-      "reason": "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition"
     },
     {
       "subject": "operation",

@@ -34,6 +34,7 @@ use formatting::{
     ParagraphProperties, Resources, paragraph_fields, paragraph_properties, run_format_patch,
     run_property, run_text,
 };
+pub(super) mod lists;
 mod marks;
 mod metadata;
 mod objects;
@@ -239,7 +240,7 @@ pub(crate) fn add_command(
     let mut tables = RunTables::new(&file.0.package);
     let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
     let styled = !properties.appearance.is_empty();
-    let appearance = appearance::parse(file, &properties, &mut tables)?;
+    let mut appearance = appearance::parse(file, &properties, &mut tables)?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -251,6 +252,20 @@ pub(crate) fn add_command(
     }
     let count = file.0.package.paragraph_count();
     let position = add_position(file, count, node.placement())?;
+    if lists::requested(&properties) {
+        let previous = position
+            .checked_sub(1)
+            .and_then(|i| file.package().body().paragraphs().nth(i))
+            .and_then(|p| lists::binding(p.format()));
+        lists::Planner::default().plan(
+            file,
+            &mut tables,
+            &properties,
+            None,
+            previous,
+            &mut appearance,
+        )?;
+    }
 
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
@@ -659,6 +674,9 @@ fn set_properties(
     };
     let positions = positions.as_slice();
     let properties = paragraph_properties(&props)?;
+    if lists::requested(&properties) {
+        return lists::set(file, positions, &properties, limits);
+    }
     if !properties.appearance.is_empty() {
         return appearance::set(file, positions, &properties, limits);
     }

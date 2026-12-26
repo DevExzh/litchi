@@ -106,6 +106,8 @@ impl Scanner<'_> {
 
 /// Where the root group's `\info` group and its members are.
 pub(super) struct InfoLayout {
+    pub(super) list_end: Option<usize>,
+    pub(super) override_end: Option<usize>,
     pub(super) font_end: Option<usize>,
     pub(super) color_end: Option<usize>,
     pub(super) font_at: usize,
@@ -197,6 +199,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     // directly follow it. Before the first table, RTF 1.9.1 lets document
     // properties occur among the header's own controls, so every header
     // control there extends the header.
+    let (mut list_end, mut override_end) = (None, None);
     let (mut font_end, mut color_end, mut file_end) = (None, None, None);
     let mut font_at = insertion;
     // Slot zero is also the implicit font when there is no table.
@@ -235,6 +238,11 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 if depth == 2 {
                     let start = group_start.take().unwrap_or(range.start);
                     let name = keyword.and_then(|(from, to)| bytes.get(from..to));
+                    match name {
+                        Some(b"listtable") => list_end = Some(range.start),
+                        Some(b"listoverridetable") => override_end = Some(range.start),
+                        _ => {},
+                    }
                     if !starred {
                         match name {
                             Some(b"fonttbl") => font_end = Some(range.start),
@@ -343,6 +351,8 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         None => None,
     };
     Ok(InfoLayout {
+        list_end,
+        override_end,
         font_end,
         color_end,
         font_at,

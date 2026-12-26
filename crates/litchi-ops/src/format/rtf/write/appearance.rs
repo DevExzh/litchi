@@ -24,13 +24,13 @@ pub(super) fn can_coalesce(props: &Props<'_>) -> bool {
         if !name
             .as_bytes()
             .first()
-            .is_some_and(|b| b"bdflpst".contains(&b.to_ascii_lowercase()))
+            .is_some_and(|b| b"bdflnpst".contains(&b.to_ascii_lowercase()))
         {
             return true;
         }
         match field(name) {
             Some((10 | 20, _)) => props.len() == 1,
-            Some((19..=30, _)) => false,
+            Some((11 | 12 | 19..=32, _)) => false,
             _ => true,
         }
     })

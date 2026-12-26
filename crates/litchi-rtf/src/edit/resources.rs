@@ -1,5 +1,6 @@
 //! Append-only font and color selections for one source-bound edit.
 
+mod lists;
 use super::{Commit, Edit, Error, Package, RunFormatPatch, header, slot};
 use crate::color::Value;
 use std::collections::HashMap;
@@ -9,6 +10,7 @@ use std::num::NonZeroU16;
 /// Resource additions shared by the run patches of a single RTF transaction.
 pub struct RunTables {
     pub(super) source: Package,
+    lists: Option<Box<lists::Lists>>,
     layout: Option<header::InfoLayout>,
     existing_only: bool,
     themes: Option<[Option<NonZeroU16>; 8]>,
@@ -32,6 +34,7 @@ impl RunTables {
     pub fn new(source: &Package) -> Self {
         Self {
             source: source.clone(),
+            lists: None,
             layout: None,
             existing_only: false,
             themes: None,
@@ -65,12 +68,15 @@ impl RunTables {
 
     /// Bytes of new font and color definitions staged for this document.
     pub fn staged_bytes(&self) -> usize {
-        self.names.len().saturating_add(self.palette.len())
+        self.names
+            .len()
+            .saturating_add(self.palette.len())
+            .saturating_add(self.lists.as_ref().map_or(0, |l| l.staged_bytes()))
     }
 
     /// Whether any new entries are needed.
     pub fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.palette.is_empty()
+        self.names.is_empty() && self.palette.is_empty() && self.lists.is_none()
     }
 
     /// Whether a name can be written as the primary name of a new RTF font.
@@ -399,6 +405,9 @@ impl RunTables {
                 entries.push(b'}');
             }
             inserts.push((offset..offset, entries));
+        }
+        if let Some(lists) = self.lists {
+            lists.splice(&layout, &mut inserts)?;
         }
         let tables_only = changes.is_empty();
         inserts.extend(changes);

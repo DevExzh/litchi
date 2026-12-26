@@ -1,0 +1,111 @@
+//! Append list definitions without rewriting the source's existing tables.
+
+use super::{Error, RunTables};
+use crate::edit::header::InfoLayout;
+use crate::list::{List, ListLevel, ListLevelType, ListOverride, ListOverrideTable, ListTable};
+use crate::write::Writer;
+use std::ops::Range;
+
+#[derive(Default)]
+pub(super) struct Lists {
+    definitions: ListTable<'static>,
+    overrides: ListOverrideTable,
+    next: i32,
+}
+
+impl RunTables {
+    /// Stage a nine-level list and its override. The override number is
+    /// the paragraph's \ls value. Word derives the counters from the levels.
+    ///
+    /// # Errors
+    /// Refuses occupied IDs, invalid levels and exhausted list tables.
+    pub fn add_list(&mut self, id: i32, bullet: bool, level: u8, start: i32) -> Result<(), Error> {
+        let lists = self.lists.get_or_insert_with(|| {
+            let next = self
+                .source
+                .lists()
+                .iter()
+                .map(|l| l.id)
+                .max()
+                .unwrap_or(0)
+                .max(0);
+            Box::new(Lists {
+                next,
+                ..Default::default()
+            })
+        });
+        if id <= 0
+            || self.source.raw().list_override_table().get(id).is_some()
+            || lists.overrides.get(id).is_some()
+            || level > 8
+            || start < 0
+        {
+            return Err(Error::unsupported_source(
+                "invalid RTF list number, level or start",
+            ));
+        }
+        lists.next = lists
+            .next
+            .checked_add(1)
+            .ok_or(Error::unsupported_source("no free RTF list id"))?;
+        let mut list = List::new(lists.next);
+        list.simple = false;
+        list.hybrid = true;
+        for n in 0..9 {
+            let mut item = ListLevel::new(n);
+            item.start_at = if n == level { start } else { 1 };
+            if bullet {
+                item.level_type = ListLevelType::Bullet;
+                item.number_text = "•".into();
+            } else {
+                item.level_type = ListLevelType::Decimal;
+                item.number_text = format!("{}.", char::from(n)).into();
+            }
+            let indent = 720 * (1 + i32::from(n));
+            item.left_indent = Some(indent);
+            item.first_line_indent = Some(-360);
+            item.tabs.push(indent);
+            list.add_level(item);
+        }
+        lists.overrides.add(ListOverride::new(id, list.id));
+        lists.definitions.add(list);
+        Ok(())
+    }
+}
+
+impl Lists {
+    pub(super) fn staged_bytes(&self) -> usize {
+        self.definitions.lists().len().saturating_mul(2048)
+    }
+
+    pub(super) fn splice(
+        self,
+        layout: &InfoLayout,
+        inserts: &mut Vec<(Range<usize>, Vec<u8>)>,
+    ) -> Result<(), Error> {
+        let mut defs = Vec::new();
+        let mut overrides = Vec::new();
+        Writer::new(&mut defs)
+            .write_list_table(&self.definitions)
+            .map_err(|e| Error::Write(e.to_string()))?;
+        Writer::new(&mut overrides)
+            .write_list_override_table(&self.overrides)
+            .map_err(|e| Error::Write(e.to_string()))?;
+        for (end, word, mut group) in [
+            (layout.list_end, br"{\*\listtable".as_slice(), defs),
+            (
+                layout.override_end,
+                br"{\*\listoverridetable".as_slice(),
+                overrides,
+            ),
+        ] {
+            if end.is_some() {
+                group.drain(..word.len());
+                group.pop();
+            }
+            let at = end.unwrap_or(layout.insertion);
+            inserts.push((at..at, group));
+        }
+        Ok(())
+    }
+}

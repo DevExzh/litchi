@@ -1643,9 +1643,7 @@ fn paragraph(
                 out.omitted_paragraph_properties = true;
                 out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
             }
-            native
-                .body_paragraph()
-                .is_some_and(|p| p.format().list_override().is_some())
+            false
         },
         _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
@@ -1727,6 +1725,10 @@ fn paragraph(
         };
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
+        #[cfg(feature = "rtf")]
+        if let Node::Rtf(native) = node {
+            rtf::number(out, native, &mut add);
+        }
         if let Some(text) = text {
             add.push(crate::Key::wire("text"), break_lines(&text));
         }

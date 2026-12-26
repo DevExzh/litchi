@@ -25,6 +25,8 @@ pub enum LineRule {
 pub struct ParagraphAppearance {
     /// Local style id. An inner None detaches the style while retaining direct formatting.
     pub style: Option<Option<u16>>,
+    /// List override and level, or an explicit request to detach the list.
+    pub numbering: Option<Option<(i32, u8)>>,
     /// Explicit alignment override.
     pub alignment: Option<crate::Alignment>,
     /// Explicit spacing, indent and pagination overrides.
@@ -48,6 +50,7 @@ pub struct ParagraphAppearance {
 impl ParagraphAppearance {
     pub(in crate::edit) fn has_appearance(&self) -> bool {
         self.style.is_some()
+            || self.numbering.is_some()
             || self.shading.is_some()
             || self.fill.is_some()
             || self.line.is_some()
@@ -72,6 +75,25 @@ impl ParagraphAppearance {
                 run = style::apply(source, id, &mut p, existing)?;
             }
             p.paragraph_style = style;
+        }
+        if let Some(binding) = self.numbering {
+            if let Some((id, level)) = binding {
+                let doc = source.model();
+                let list = doc
+                    .list_override_table()
+                    .get(id)
+                    .and_then(|entry| doc.list_table().get(entry.list_id));
+                if level > 8 || list.and_then(|l| l.get_level(level)).is_none() {
+                    return Err(Error::unsupported_source(
+                        "the list does not define that RTF level",
+                    ));
+                }
+                p.list_override = Some(id);
+                p.list_level = Some(level);
+            } else if p.list_override.is_some_and(|n| n > 0) {
+                p.list_override = None;
+                p.list_level = None;
+            }
         }
         let before = ParagraphLayout::from_raw(&p);
         let mut after = before;
@@ -338,7 +360,7 @@ impl Edit {
             // The marker is a fallback for readers that do not understand
             // list overrides. It can precede or follow the paragraph reset.
             if original.list_override.is_some_and(|n| n > 0)
-                && p.list_override.unwrap_or(0) == 0
+                && (original.list_override, original.list_level) != (p.list_override, p.list_level)
                 && let Some(marker) = scope.list_text
             {
                 let at = inserts

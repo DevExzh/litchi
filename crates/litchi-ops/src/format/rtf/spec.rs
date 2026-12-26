@@ -445,8 +445,8 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = with_scripts!(ADD_ONLY;
         admission: crate::registry::Admission::NONE,
     },
     paragraph_property("style", ValueType::Text),
-    prop("numId", ValueType::Int, Access::READ),
-    prop("numLevel", ValueType::Int, Access::READ),
+    prop("numId", ValueType::Int, READ_SET_ADD),
+    prop("numLevel", ValueType::Int, READ_SET_ADD),
     prop("outlineLvl", ValueType::Int, READ_SET_ADD),
     prop("widowControl", ValueType::Bool, READ_SET_ADD),
     prop(
@@ -469,6 +469,8 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = with_scripts!(ADD_ONLY;
     paragraph_property("direction", ValueType::Token(&DIRECTION)),
     paragraph_property("lineSpacing", ValueType::Text),
     paragraph_property("lineRule", ValueType::Token(&LINE_RULE)),
+    prop("listStyle", ValueType::Text, READ_SET_ADD),
+    prop("start", ValueType::Int, READ_SET_ADD),
     // Character properties apply to the initial run of an added paragraph.
     prop("font", ValueType::Text, ADD_ONLY),
     prop("color", ValueType::Color(ColorContext::Word), ADD_ONLY),
@@ -1651,7 +1653,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 24] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
     operation_gap(
         "get",
         "metadata",
@@ -1714,13 +1716,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 24] = [
         "native-run-edit",
         "RTF atomic native run edits",
         "run swapping requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls",
-    ),
-    operation_gap(
-        "set",
-        "paragraph",
-        "style-application",
-        STYLE_EDITOR,
-        "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition",
     ),
     operation_gap(
         "set",

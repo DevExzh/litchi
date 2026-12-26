@@ -5922,7 +5922,14 @@ fn ordinary_run_insertion_source_offsets(
     source: &Package,
     operations: &[Operation],
 ) -> Result<Vec<usize>, Error> {
-    let source_runs = ordinary_run_source_map(source)?;
+    // A fresh list paragraph has no runs yet. The paragraph marker
+    // anchors insertion, and validation below checks its full formatting.
+    let source_runs =
+        if !source.list_overrides().is_empty() && source.body().runs().next().is_none() {
+            mapped_run_sources(source, true)?
+        } else {
+            ordinary_run_source_map(source)?
+        };
     let paragraph_run_counts = source
         .body()
         .paragraphs()
