@@ -177,6 +177,8 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
         let mut props = Props::new();
         for (i, spec) in SECTION_PROPS.iter().enumerate() {
             let Some(v) = section_value(&section.properties, i) else {
+                // Negative extents have no public length representation.
+                *exact &= section_value(&defaults, i).is_none();
                 continue;
             };
             let value = v.to_string();

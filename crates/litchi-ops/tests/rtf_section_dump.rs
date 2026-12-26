@@ -65,7 +65,13 @@ fn a_table_at_a_section_boundary_never_changes_sections_silently() {
 
 #[test]
 fn invalid_source_values_do_not_make_a_dump_unreplayable() {
-    for bad in [r"\pgwsxn0", r"\pgnstarts-1\pgnrestart", r"\pghsxn0"] {
+    for bad in [
+        r"\pgwsxn0",
+        r"\pgnstarts-1\pgnrestart",
+        r"\pghsxn0",
+        r"\pghsxn-30",
+        r"\marglsxn-10",
+    ] {
         let input =
             format!(r"{{\rtf1\ansi\sectd\cols2{bad}\pard First\par\sect\sectd\pard Second\par}}");
         let dump = open_bytes(input.into_bytes()).unwrap().dump().unwrap();
