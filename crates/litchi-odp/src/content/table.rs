@@ -1,9 +1,10 @@
 //! Default frame and track sizes for typed tables.
 use super::{
-    StyleDependency, Table, add_object, inject_automatic_styles, plan_style_names, replace_object,
+    OFFICE_NS, StyleDependency, Table, add_object, locate_matching_elements, plan_style_names,
+    replace_object, splice,
 };
 use litchi_core::Result;
-use litchi_odf_common::core::OwnedPackage;
+use litchi_odf_common::{core::OwnedPackage, drawing::style::StartTag};
 
 impl Table {
     pub(super) fn place(
@@ -30,10 +31,41 @@ impl Table {
             self.rows[0].len() * sizes[0].2,
             self.rows.len() * sizes[1].2,
         )?;
-        let styled = inject_automatic_styles(content, &defs)?;
+        let styled = add_grid_styles(content, &defs)?;
         match page {
             Some(index) => add_object(&styled, index, super::ObjectKind::Table, name, &xml),
             None => replace_object(&styled, super::ObjectKind::Table, name, self.name(), &xml),
         }
     }
+}
+
+// Automatic styles are optional. Insert before the body when the source has none.
+fn add_grid_styles(xml: &str, defs: &str) -> Result<String> {
+    let styles = locate_matching_elements(xml, OFFICE_NS, &[b"automatic-styles"])?;
+    if let Some(owner) = styles.first() {
+        if let Some(end) = xml[owner.start..owner.end].rfind("</") {
+            let at = owner.start + end;
+            return splice(xml, at, at, defs);
+        }
+        let tag = StartTag::parse(&xml[owner.start..owner.end])?;
+        let open = tag.write(&[], false, false);
+        return splice(
+            xml,
+            owner.start,
+            owner.end,
+            &format!("{open}{defs}</{}>", tag.name),
+        );
+    }
+    let bodies = locate_matching_elements(xml, OFFICE_NS, &[b"body"])?;
+    let Some(body) = bodies.first() else {
+        return super::invalid("ODP content has no office body");
+    };
+    splice(
+        xml,
+        body.start,
+        body.start,
+        &format!(
+            r#"<office:automatic-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0">{defs}</office:automatic-styles>"#
+        ),
+    )
 }

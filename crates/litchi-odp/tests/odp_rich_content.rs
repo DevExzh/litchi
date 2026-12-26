@@ -921,3 +921,47 @@ fn slides_created_with_the_typed_edit_use_presentation_roles() {
     assert!(xml.contains(r#"presentation:style-name="Default-title""#));
     assert!(xml.contains(r#"presentation:style-name="Default-outline1""#));
 }
+
+#[test]
+fn typed_tables_accept_missing_or_empty_automatic_styles() {
+    let mut builder = Builder::new();
+    builder.add_slide("Hello").unwrap();
+    let src = builder.build().unwrap().to_bytes().unwrap();
+    let source = Package::from_bytes(&src).unwrap();
+    let owned = OwnedPackage::from_bytes(src).unwrap();
+    let doc = source.presentation().unwrap();
+    let (before, rest) = doc
+        .content_xml()
+        .split_once("<office:automatic-styles>")
+        .unwrap();
+    let (_, after) = rest.split_once("</office:automatic-styles>").unwrap();
+    for styles in ["", "<office:automatic-styles />"] {
+        let xml = format!("{before}{styles}{after}").replace(" draw:style-name=\"dp1\"", "");
+        let mut archive = StreamingArchiveWriter::new(Default::default());
+        archive
+            .write_stored("mimetype", &owned.get_file("mimetype").unwrap())
+            .unwrap();
+        archive
+            .write_deflated("content.xml", xml.as_bytes())
+            .unwrap();
+        let manifest = "META-INF/manifest.xml";
+        archive
+            .write_deflated(manifest, &owned.get_file(manifest).unwrap())
+            .unwrap();
+        let pkg = Package::from_bytes(&archive.finish_to_bytes().unwrap()).unwrap();
+        let mut tx = pkg.edit().unwrap();
+        let table = Table::new(
+            "Grid",
+            vec![vec![Cell::new(RichText::plain("cell").unwrap())]],
+        )
+        .unwrap();
+        tx.add_table(0usize, &table).unwrap();
+        let grid = tx.commit().unwrap().into_package();
+        assert!(
+            grid.presentation()
+                .unwrap()
+                .content_xml()
+                .contains("style:column-width=\"5cm\"")
+        );
+    }
+}
