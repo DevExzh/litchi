@@ -292,3 +292,46 @@ fn table_behind_a_title_stays_behind_it() {
         .kind();
     assert_eq!(first, litchi_ops::ElementKind::Table);
 }
+
+#[test]
+fn joining_runs_must_not_create_an_unpublishable_text_token() {
+    let file = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "2in")
+                .prop(Key::wire("height"), "1in")
+                .prop(Key::wire("text"), "RUN"),
+        )
+        .unwrap()
+        .file;
+    let half = "x".repeat(2 * 1024 * 1024);
+    for extra in ["", "x"] {
+        let source = rewrite(&file, |xml| {
+            xml.replace(
+                ">RUN<",
+                &format!(">{half}</a:t></a:r><a:r><a:t>{half}{extra}<"),
+            )
+        });
+        let result = replay(&source);
+        let text = result
+            .get("/slide[1]/shape[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap_or_default()
+            .len();
+        assert_eq!(text, if extra.is_empty() { 2 * half.len() } else { 0 });
+        assert_eq!(
+            source
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.property_wire() == Some("text")),
+            !extra.is_empty()
+        );
+        result.to_bytes().unwrap();
+    }
+}

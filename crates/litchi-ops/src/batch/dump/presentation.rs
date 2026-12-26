@@ -19,6 +19,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
     let mut slides = 0_usize;
+    let mut long_text = None;
     let mut skipped = Vec::new();
     #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
@@ -249,7 +250,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                             ),
                         ).with_property_wire("x"));
                     }
-                    let text = shape_text(&shape)?;
+                    let text = shape_text(&shape, &mut long_text)?;
                     #[cfg(feature = "pptx")]
                     if let Some(targets) = &mut targets
                         && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
@@ -305,7 +306,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 &["text", "textOutline.color", "textOutline.width"],
             )?;
             count += 1;
-            let text = shape_text(&shape)?;
+            let text = shape_text(&shape, &mut long_text)?;
             #[cfg(feature = "pptx")]
             if let Some(targets) = &mut targets
                 && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
@@ -387,6 +388,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             );
         }
     }
+    if let Some((first, count)) = long_text {
+        let plural = if count == 1 { "" } else { "s" };
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("dump omitted oversized text in {count} drawing{plural}, first at {first}"),
+            )
+            .with_property_wire("text"),
+        );
+    }
     for (kind, path, count) in skipped {
         let mut message = format!("dump skipped the {kind} at {path}");
         if count > 1 {
@@ -432,8 +443,20 @@ fn skip(skipped: &mut Vec<(ElementKind, String, usize)>, node: &Node<'_>) {
     }
 }
 
-fn shape_text(shape: &Node<'_>) -> Result<String> {
+fn shape_text(shape: &Node<'_>, long_text: &mut Option<(String, usize)>) -> Result<String> {
     let flat = text(shape)?;
+    // Joining individually valid runs can exceed the OPC publication
+    // limit for one XML token. Breaks and entity references split tokens.
+    const TOKEN: usize = 4 * 1024 * 1024;
+    if flat.len() > TOKEN
+        && flat
+            .split(['\n', '\r', '\u{b}', '&', '<', '>', '"', '\''])
+            .any(|s| s.len() > TOKEN)
+    {
+        let (_, count) = long_text.get_or_insert_with(|| (shape.positional_path().to_string(), 0));
+        *count += 1;
+        return Ok(String::new());
+    }
     #[cfg(feature = "pptx")]
     if flat.contains('\n')
         && let Some(node) = shape.as_pptx()
