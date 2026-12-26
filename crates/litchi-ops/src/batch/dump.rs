@@ -33,6 +33,8 @@ use presentation::presentation;
 mod charts;
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
+mod omissions;
 #[cfg(feature = "xlsx")]
 mod sorts;
 #[cfg(feature = "xlsb")]
@@ -111,6 +113,8 @@ impl Dump {
     /// warning for omitted XLSB or ODS row and column layout and one for
     /// omitted XLSX, XLSB or ODS charts. XLSX also warns once per sheet whose
     /// drawing refers to images, including picture fills and fallbacks.
+    /// XLSX, XLSB and XLS name each further kind of content once per sheet:
+    /// panes, notes, conditional formatting, data validation and others.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
         &self.warnings
@@ -601,6 +605,17 @@ impl Out {
                 self.writable.len() - 1
             },
         };
+        #[cfg(feature = "xlsb")]
+        let format = if let Node::Xlsb(sheet) = node
+            && element == ElementKind::Sheet
+        {
+            let mut content = Default::default();
+            let props = sheet.dump_sheet_props(&mut content)?;
+            omissions::warn(self, &node.positional_path().to_string(), &content);
+            Some(props)
+        } else {
+            format
+        };
         let Some(writable) = &self.writable[index].1 else {
             return Ok(props);
         };
@@ -624,25 +639,6 @@ impl Out {
             && let Node::Doc(doc) = node
         {
             Some(doc.dump_run(&mut dropped, &mut self.doc_border_effect))
-        } else {
-            format
-        };
-        #[cfg(feature = "xlsb")]
-        let format = if let Node::Xlsb(sheet) = node
-            && element == ElementKind::Sheet
-        {
-            let mut omitted = false;
-            let props = sheet.dump_sheet_props(&mut omitted)?;
-            if omitted {
-                self.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump skipped XLSB worksheet setup on {}",
-                        node.positional_path()
-                    ),
-                ));
-            }
-            Some(props)
         } else {
             format
         };
@@ -2189,6 +2185,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         let locks = xlsb_settings(out, root, workbook_start)?;
+        if let File::Xlsb(book) = file {
+            // Unreadable names must not stop a dump that has no use for them.
+            let names = book.defined_names().unwrap_or_default();
+            omissions::names(out, &mut names.iter().map(String::as_str));
+        }
         std::mem::take(&mut out.xlsb_styles).emit(out);
         std::mem::take(&mut out.xlsb_charts).emit(out);
         out.set("/", locks);
@@ -2200,6 +2201,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             book.owner().reader_ref()?.get_ref().get_ref().len()
         };
+        omissions::xls(out, book, sheets, &sheet_settings);
+        omissions::xls_names(out, book);
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
         xls::filters::emit(out, book, filters, source);
     }
@@ -2210,12 +2213,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
-        if workbook.dump_omits_print_titles() {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped XLSX print titles",
-            ));
-        }
+        omissions::names(out, &mut workbook.dump_names());
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2386,16 +2384,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     #[cfg(feature = "xlsb")]
-    let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
+    let (xlsb_sparklines, xlsb_layout) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,
-        _ => (false, false, false),
+        _ => (false, false),
     };
-    #[cfg(feature = "xlsb")]
-    if xlsb_rules {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped XLSB conditional formatting on /sheet[{index}]"),
-        ));
+    #[cfg(feature = "xlsx")]
+    if let Node::Xlsx(node) = sheet
+        && let Some(content) = node.dump_content_kinds()
+    {
+        omissions::warn(out, &format!("/sheet[{index}]"), &content);
     }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
@@ -2431,7 +2428,14 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
         ));
     }
+    #[cfg(feature = "xlsx")]
+    let first_item = out.items.len();
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = sheet.as_xlsx() {
+        let written = out.items.get(first_item..).unwrap_or_default();
+        omissions::merges(&mut out.warnings, written, node.dump_merge_count(), index);
+    }
     #[cfg(feature = "xlsx")]
     if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
         out.warnings.push(Error::new(

@@ -200,8 +200,8 @@ fn parse_processed(xml: &[u8]) -> Result<VolatileDependencies> {
                 | Event::CData(_)
                 | Event::Comment(_)
                 | Event::Decl(_)
-                | Event::GeneralRef(_)
-                | Event::Eof => {},
+                | Event::GeneralRef(_) => {},
+                Event::Eof => return Err(invalid("unterminated volatile-dependencies XML")),
             }
             if *depth == 0 {
                 writer
