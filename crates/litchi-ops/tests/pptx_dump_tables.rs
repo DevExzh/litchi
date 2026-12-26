@@ -655,3 +655,51 @@ fn proofing_metadata_and_empty_properties_are_not_table_losses() {
     assert!(table_warnings(&office).is_empty());
     assert!(replay(&office).get("/slide[3]/table[1]").is_ok());
 }
+
+#[test]
+fn unsupported_cell_paint_and_mixed_paragraph_spacing_are_reported() {
+    let file = deck();
+    for (from, to) in [
+        (
+            "<a:tcPr/>",
+            r#"<a:tcPr><a:lnL w="12700"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:lnL></a:tcPr>"#,
+        ),
+        ("<a:r>", r#"<a:r><a:rPr><a:noFill/></a:rPr>"#),
+        (
+            "<a:p>",
+            r#"<a:p><a:pPr rtl="0"/><a:r><a:t>First</a:t></a:r></a:p><a:p><a:pPr rtl="1"><a:spcBef><a:spcPts val="1200"/></a:spcBef></a:pPr>"#,
+        ),
+    ] {
+        let source = rewrite(&file, |xml| xml.replacen(from, to, 1));
+        let warnings = table_warnings(&source);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("formatting") && w.contains(TABLE)),
+            "{to}: {warnings:?}"
+        );
+        assert!(replay(&source).get(TABLE).is_ok());
+    }
+}
+
+#[test]
+fn each_table_paragraph_keeps_its_line_spacing() {
+    let file = rewrite(&deck(), |xml| {
+        xml.replacen("<a:p>",r#"<a:p><a:pPr><a:lnSpc><a:spcPct val="125000"/></a:lnSpc></a:pPr><a:r><a:t>First</a:t></a:r></a:p><a:p><a:pPr><a:lnSpc><a:spcPct val="175000"/></a:lnSpc></a:pPr>"#,1)
+    });
+    let restored = replay(&file);
+    for n in 1..=2 {
+        let path = format!("{TABLE}/tr[1]/tc[1]/paragraph[{n}]");
+        let spacing = |doc: &File| {
+            doc.get(path.as_str())
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "lineSpacing")
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(spacing(&restored), spacing(&file));
+    }
+}

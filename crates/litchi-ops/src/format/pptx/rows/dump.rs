@@ -16,7 +16,6 @@ use litchi_drawingml::text::body::{Paragraph, Run, RunKind};
 
 static CELL_PARAGRAPH: &[(ParagraphKey, &str)] = &[
     (ParagraphKey::Direction, "direction"),
-    (ParagraphKey::LineSpacing, "lineSpacing"),
     (ParagraphKey::SpaceBefore, "spaceBefore"),
     (ParagraphKey::SpaceAfter, "spaceAfter"),
 ];
@@ -40,6 +39,7 @@ static PARAGRAPH: &[(ParagraphKey, &str)] = &[
     (ParagraphKey::Level, "level"),
     (ParagraphKey::List, "list"),
     (ParagraphKey::Lang, "lang"),
+    (ParagraphKey::LineSpacing, "lineSpacing"),
 ];
 
 #[derive(Default)]
@@ -156,6 +156,14 @@ impl Node<'_> {
             for &(key, name) in CELL_PARAGRAPH {
                 if let Some(v) = text::uniform_paragraph_value(&body, key) {
                     props.push(Key::wire(name), v.to_string());
+                } else if body
+                    .paragraphs
+                    .iter()
+                    .any(|p| text::paragraph_value(p, key).is_some())
+                {
+                    // Direction and before/after spacing are writable only
+                    // as one broadcast to every paragraph in the cell.
+                    *loss = true;
                 }
             }
             if let [para] = body.paragraphs.as_mut_slice()

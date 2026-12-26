@@ -350,7 +350,16 @@ impl Loss {
                 parent.as_ref().map_or(b"", |n| n.as_ref()),
                 name.as_ref(),
             );
+            // A run cannot be set to noFill. A theme colour can be
+            // assigned to a cell, but not to a line or a run.
             let mut lost = allowed.is_none();
+            if name.as_ref() == b"schemeClr" {
+                lost |= stack
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_none_or(|owner| owner.local_name().as_ref() != b"tcPr");
+            }
             for attr in tag.checked_attributes() {
                 let Ok(attr) = attr else {
                     lost = true;
@@ -398,7 +407,7 @@ static DRAWING: &[&[u8]] = &[
     b"defRPr pPr lang dirty err smtClean",
     b"latin rPr typeface",
     b"solidFill tcPr,rPr,lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr",
-    b"noFill tcPr,rPr,lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr",
+    b"noFill tcPr,lnL,lnR,lnT,lnB,lnTlToBr,lnBlToTr",
     b"srgbClr solidFill val",
     b"schemeClr solidFill val",
     b"alpha srgbClr,schemeClr val",
@@ -412,7 +421,7 @@ static DRAWING: &[&[u8]] = &[
     b"lnSpc pPr",
     b"spcBef pPr",
     b"spcAft pPr",
-    b"spcPct lnSpc,spcBef,spcAft val",
+    b"spcPct lnSpc val",
     b"spcPts lnSpc,spcBef,spcAft val",
     b"buNone pPr",
     b"buChar pPr char",
