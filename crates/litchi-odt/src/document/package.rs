@@ -17,12 +17,6 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 impl Document {
-    /// The revision tracking setting and its editability.
-    #[must_use]
-    pub fn track_revisions(&self) -> crate::metadata::Tracking {
-        self.state.tracking
-    }
-
     pub(crate) fn default_index(&self) -> &crate::metadata::defaults::Index {
         &self.state.pages.defaults
     }
@@ -205,7 +199,6 @@ impl Document {
         // the fused pass above; its recorded error surfaces at this point,
         // after the styles.xml parse.
         // Merge content styles into main registry (content styles take precedence)
-        let tracking = content_styles.tracking;
         style_registry.try_extend(content_styles.finish()?)?;
 
         Ok(Self {
@@ -215,7 +208,6 @@ impl Document {
                 styles,
                 meta,
                 pages,
-                tracking,
                 style_registry,
                 tolerance,
                 xml_limits,
@@ -417,7 +409,6 @@ mod tests {
                 content,
                 styles,
                 meta,
-                tracking: Default::default(),
                 pages: Default::default(),
                 style_registry,
                 tolerance,

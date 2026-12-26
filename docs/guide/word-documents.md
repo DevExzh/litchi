@@ -452,10 +452,7 @@ or a fixed length such as `14pt`.
 
 `defaultTabStop` accepts a positive interval in twips or a length such as
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
-breaking and `overflowPunct` for hanging punctuation. `trackRevisions`
-controls the tracking switch in Writer. Existing changes stay in the
-document. Word can open an ODT with tracking switched off even when the
-file requests it.
+breaking and `overflowPunct` for hanging punctuation.
 
 ## ODT and FODT page layout
 

@@ -29,7 +29,7 @@ static ALIGN: Tokens = Tokens::new(
 );
 
 use spec::write;
-pub(in crate::format::odt) static FIELDS: [PropSpec; 17] = [
+pub(in crate::format::odt) static FIELDS: [PropSpec; 16] = [
     write("docDefaults.font", ValueType::Text),
     write("docDefaults.font.eastAsia", ValueType::Text),
     write("docDefaults.font.complexScript", ValueType::Text),
@@ -46,7 +46,6 @@ pub(in crate::format::odt) static FIELDS: [PropSpec; 17] = [
     write("autoHyphenation", ValueType::Bool),
     write("kinsoku", ValueType::Bool),
     write("overflowPunct", ValueType::Bool),
-    write("trackRevisions", ValueType::Bool),
 ];
 
 fn valid_font(name: &str) -> bool {
@@ -132,14 +131,6 @@ fn value(d: &Defaults<'_>, i: usize) -> Option<Value<'static>> {
 pub(in crate::format::odt) type Values = [Option<Value<'static>>; FIELDS.len()];
 
 impl Odt {
-    pub(in crate::format::odt) fn tracking(&self) -> Result<litchi_odt::metadata::Tracking> {
-        match self.owner() {
-            OdtOwner::Eager(doc) => Ok(doc.track_revisions()),
-            #[cfg(any(unix, windows))]
-            OdtOwner::Source(doc) => self.owner().finish(doc.track_revisions()),
-        }
-    }
-
     fn defaults(&self) -> Result<Option<Defaults<'_>>> {
         match self.owner() {
             OdtOwner::Eager(doc) => Ok(doc.document_defaults()),
@@ -153,14 +144,11 @@ impl Odt {
             return Ok(v.as_deref());
         }
         let defaults = self.defaults()?;
-        let tracking = self.tracking()?;
         Ok(self
             .0
             .defaults
             .get_or_init(|| {
-                let mut values =
-                    std::array::from_fn(|i| defaults.as_ref().and_then(|d| value(d, i)));
-                values[16] = tracking.enabled.map(Value::Bool);
+                let values = std::array::from_fn(|i| defaults.as_ref().and_then(|d| value(d, i)));
                 values.iter().any(Option::is_some).then(|| Box::new(values))
             })
             .as_deref())
@@ -210,20 +198,11 @@ fn spacing(s: &str) -> Result<LineHeight> {
 pub(super) struct Assignments<'a> {
     names: [Option<&'a str>; FIELDS.len()],
     change: DefaultsUpdate,
-    tracking: Option<bool>,
 }
 
 impl<'a> Assignments<'a> {
     pub(super) fn accept(&mut self, name: &'a str, v: &PropValue<'_>) -> Result<bool> {
-        let canonical = if name.eq_ignore_ascii_case("trackChanges") {
-            "trackRevisions"
-        } else {
-            name
-        };
-        let Some(i) = PROPS
-            .iter()
-            .position(|p| p.name.eq_ignore_ascii_case(canonical))
-        else {
+        let Some(i) = PROPS.iter().position(|p| p.name.eq_ignore_ascii_case(name)) else {
             return Ok(false);
         };
         self.assign(i, name, v)
@@ -268,7 +247,6 @@ impl<'a> Assignments<'a> {
             (13, Coerced::Bool(v)) => d.hyphenate = Some(v),
             (14, Coerced::Bool(v)) => d.strict = Some(v),
             (15, Coerced::Bool(v)) => d.hanging = Some(v),
-            (16, Coerced::Bool(v)) => self.tracking = Some(v),
             (7, Coerced::Bool(rtl)) => d.rtl = Some(rtl),
             (8, Coerced::Token(align)) => {
                 d.paragraph.align = Some(align.parse().map_err(|_| unsupported())?)
@@ -291,18 +269,6 @@ impl<'a> Assignments<'a> {
     #[cold]
     #[inline(never)]
     pub(super) fn stage(mut self, file: &Odt, edit: &mut Edit) -> Result<()> {
-        if let Some(enabled) = self.tracking
-            && let Some(key) = self.names[16].take()
-        {
-            edit.set_track_revisions(enabled).map_err(|e| match e {
-                litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_)) => refusal(
-                    Code::UnsupportedProperty,
-                    "cannot edit protected or ambiguous ODT tracking settings",
-                )
-                .with_property_wire(key.to_owned()),
-                _ => super::odf_error(e),
-            })?;
-        }
         let Some(first) = self.names.iter().flatten().next() else {
             return Ok(());
         };

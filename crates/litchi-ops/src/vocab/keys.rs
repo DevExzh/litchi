@@ -2076,7 +2076,7 @@ pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
 /// `totalsRowFunction` (string): table in xlsx.
 pub const TOTALS_ROW_FUNCTION: PropKey<Text> = PropKey::new("totalsRowFunction");
 
-/// `trackRevisions` (bool): document in docx, odm, odt, oth.
+/// `trackRevisions` (bool): document in docx.
 pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 
 /// `transition` (string): slide in odp, ppt, pptx.
@@ -4730,7 +4730,7 @@ pub mod document {
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `trackRevisions` (bool), scoped to the `document` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by docx.
     pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 
     /// `updateFields` (bool), scoped to the `document` element.

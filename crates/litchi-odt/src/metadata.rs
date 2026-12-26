@@ -28,75 +28,6 @@
 pub(crate) mod defaults;
 pub use defaults::{Defaults, DefaultsUpdate};
 
-/// The recording switch and whether its declaration can be edited.
-#[derive(Clone, Copy, Debug, Default)]
-#[non_exhaustive]
-pub struct Tracking {
-    /// Explicit recording state of the document.
-    pub enabled: Option<bool>,
-    /// A protected or ambiguous declaration cannot be replaced or replayed.
-    pub locked: bool,
-    pub(crate) at: Option<usize>,
-    pub(crate) attribute: Option<usize>,
-}
-
-#[inline]
-pub(crate) fn record_tracking(
-    tracking: &mut Tracking,
-    resolver: &quick_xml::name::NamespaceResolver,
-    event: &quick_xml::events::Event<'_>,
-    content: &str,
-) {
-    use quick_xml::{
-        events::Event,
-        name::{Namespace, ResolveResult},
-    };
-    let (Event::Start(tag) | Event::Empty(tag)) = event else {
-        return;
-    };
-    if !tag.name().as_ref().ends_with(b"tracked-changes")
-        || tag.local_name().as_ref() != b"tracked-changes"
-    {
-        return;
-    }
-    let text = |name| matches!(name,ResolveResult::Bound(Namespace(uri)) if uri==litchi_odf_common::namespace::TEXTNS.as_bytes());
-    if !text(resolver.resolve_element(tag.name()).0) {
-        return;
-    }
-    if tracking
-        .at
-        .replace(tag.as_ptr() as usize - content.as_ptr() as usize - 1)
-        .is_some()
-    {
-        tracking.locked = true;
-        tracking.enabled = None;
-        return;
-    }
-    for (i, attr) in tag.attributes().enumerate() {
-        let Ok(attr) = attr else {
-            tracking.locked = true;
-            return;
-        };
-        let (ns, local) = resolver.resolve_attribute(attr.key);
-        if !text(ns) {
-            continue;
-        }
-        match local.as_ref() {
-            b"protection-key" => tracking.locked = true,
-            b"track-changes" => {
-                tracking.locked |= tracking.attribute.replace(i).is_some();
-                let raw = std::str::from_utf8(&attr.value).unwrap_or_default();
-                tracking.enabled = match crate::body::xml::unescape(raw).as_ref() {
-                    "true" | "1" => Some(true),
-                    "false" | "0" => Some(false),
-                    _ => None,
-                };
-            },
-            _ => {},
-        }
-    }
-}
-
 /// The family error: typed limits plus the common-core payload.
 pub use litchi_odf_common::Error;
 /// The dimension named by [`Error::Limit`] and [`Error::InvalidLimit`].
@@ -128,16 +59,6 @@ impl Edit {
             inner: package.edit_flat_projection(),
             fields: 0,
         }
-    }
-
-    /// Set the revision tracking switch without replacing recorded changes.
-    ///
-    /// # Errors
-    /// Refuses protected or ambiguous tracking declarations.
-    pub fn set_track_revisions(&mut self, enabled: bool) -> Result<(), Error> {
-        self.inner.set_track_revisions(enabled)?;
-        self.fields += 1;
-        Ok(())
     }
 
     /// Change the first master page's layout using ODF attribute values.

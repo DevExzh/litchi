@@ -20,7 +20,6 @@ static DEFAULTS: &[(&str, &str, &str)] = &[
     ("autoHyphenation", "true", "false"),
     ("kinsoku", "true", "false"),
     ("overflowPunct", "false", "true"),
-    ("trackRevisions", "true", "false"),
 ];
 
 fn set(props: Props<'static>) -> BatchItem<'static> {
@@ -167,82 +166,6 @@ fn warning_mode_skips_only_unrepresentable_defaults() {
         )
         .is_err()
     );
-}
-
-#[test]
-fn tracking_keeps_the_table_and_protected_tracking_names_the_requested_alias() {
-    let keep = r#"<t:changed-region t:id="keep"><t:insertion><o:change-info/></t:insertion></t:changed-region>"#;
-    for protection in ["", r#"t:protection-key="AQID""#] {
-        let file = super::with_body(
-            "",
-            &format!(
-                r#"<t:tracked-changes t:track-changes="false" {protection}>{keep}</t:tracked-changes><t:p>Still here</t:p>"#
-            ),
-        );
-        let props = Props::from_wire([("title", "Kept"), ("TrackChanges", "true")]);
-        let result = file
-            .batch_with(
-                &[set(props)],
-                &Options::new().unsupported(Unsupported::Warn),
-            )
-            .unwrap();
-        let saved = result.file();
-        assert_eq!(property(saved, "title").as_deref(), Some("Kept"));
-        assert_eq!(
-            property(saved, "trackRevisions").as_deref(),
-            Some(if protection.is_empty() {
-                "true"
-            } else {
-                "false"
-            })
-        );
-        assert!(
-            String::from_utf8(saved.to_bytes().unwrap())
-                .unwrap()
-                .contains(keep)
-        );
-    }
-}
-
-#[test]
-fn tracking_uses_expanded_names_and_skips_protected_replay() {
-    for locked in [true, false] {
-        let key = if locked {
-            r#" x:protection-key="AQID""#
-        } else {
-            ""
-        };
-        let file = super::with_body(
-            "",
-            &format!(
-                r#"<t:tracked-changes xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0" x:track-changes="true"{key}/><t:p>Body</t:p>"#
-            ),
-        );
-        assert_eq!(property(&file, "trackRevisions").as_deref(), Some("true"));
-        let dump = file.dump().unwrap();
-        let replay = create(FileFormat::Odt)
-            .unwrap()
-            .batch(dump.items(), BatchMode::Atomic)
-            .unwrap();
-        assert_eq!(
-            property(replay.file(), "trackRevisions").as_deref(),
-            (!locked).then_some("true")
-        );
-        if !locked {
-            let edited = file
-                .set("/", Props::from_wire([("trackRevisions", "false")]))
-                .unwrap();
-            assert_eq!(
-                property(&edited, "trackRevisions").as_deref(),
-                Some("false")
-            );
-            assert!(
-                String::from_utf8(edited.to_bytes().unwrap())
-                    .unwrap()
-                    .contains(r#"x:track-changes="false""#)
-            );
-        }
-    }
 }
 
 #[test]

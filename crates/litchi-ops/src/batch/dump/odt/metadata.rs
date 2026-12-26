@@ -30,14 +30,6 @@ pub(in crate::batch::dump) fn document_properties(
             Some("pageLayout"),
         );
     }
-    let locked = odt.locked_tracking()?;
-    if locked {
-        warn(
-            out,
-            "dump skipped protected or ambiguous ODT revision tracking",
-            Some("trackRevisions"),
-        );
-    }
     let mut regions = [false; 2];
     let before = out.items.len();
     let mut omitted = odt.dump_regions(&mut |header, props| {
@@ -84,12 +76,7 @@ pub(in crate::batch::dump) fn document_properties(
         )? {
             warning = Some("dump skipped ODT metadata to stay within the replay history limit");
         } else {
-            let mut props = out.props(
-                root,
-                ElementKind::Document,
-                Command::Set,
-                if locked { &["trackRevisions"] } else { &[] },
-            )?;
+            let mut props = out.props(root, ElementKind::Document, Command::Set, &[])?;
             // Region offsets share their ODF attributes with the page
             // margins. Use the specific spelling once its region exists.
             for (present, name, side) in [
@@ -103,7 +90,7 @@ pub(in crate::batch::dump) fn document_properties(
                 };
                 props.retain(&mut |k, _| k != skip);
             }
-            if props.is_empty() && !locked {
+            if props.is_empty() {
                 warning = Some("dump skipped unreadable ODT document properties");
             }
             if matches!(props.get(crate::keys::KEYWORDS), Some(PropValue::List(words)) if words.iter().any(String::is_empty))

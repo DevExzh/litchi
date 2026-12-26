@@ -463,12 +463,6 @@
           "add": false,
           "set": true,
           "get": true
-        },
-        "trackRevisions": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": true
         }
       }
     },

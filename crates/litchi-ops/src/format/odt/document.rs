@@ -209,10 +209,6 @@ impl Node<'_> {
         }))
     }
 
-    pub(crate) fn locked_tracking(&self) -> Result<bool> {
-        Ok(self.odt.tracking()?.locked)
-    }
-
     /// Borrow the metadata already retained at open for dump planning.
     pub(crate) fn metadata_xml(&self) -> Result<Option<Cow<'_, [u8]>>> {
         let owner = self.odt.owner();

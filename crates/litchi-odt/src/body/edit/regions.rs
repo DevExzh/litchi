@@ -317,7 +317,7 @@ impl BodyEdits {
                 super::AutomaticInsert::Before(a) => a as usize..a as usize,
                 _ => return Err(unavailable()),
             };
-            self.document_splices.push(Splice {
+            self.flat_page.push(Splice {
                 range,
                 bytes: splice.bytes.clone(),
                 start_tag: false,
