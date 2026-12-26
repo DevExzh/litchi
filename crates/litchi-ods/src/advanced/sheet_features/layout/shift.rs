@@ -553,7 +553,6 @@ impl Grid<'_> {
         let Some(old) = axes[axis].as_ref() else {
             return Ok(());
         };
-        let mut band = old.clone();
         let header = if rows {
             "table-header-rows"
         } else {
@@ -565,10 +564,6 @@ impl Grid<'_> {
                 .parent
                 .is_some_and(|p| sf::is_element(&self.spans[p], TABLE, header))
         });
-        if let Some(first) = wrapped.next() {
-            let last = wrapped.next_back().unwrap_or(first);
-            band = first.first..last.first.saturating_add(last.repeat);
-        }
         let offset = |bound: u32| match change {
             Change::InsertRows(at) => bound.saturating_add(
                 u32::try_from(at.partition_point(|&n| n < bound)).unwrap_or(u32::MAX),
@@ -599,7 +594,16 @@ impl Grid<'_> {
             },
             _ => bound,
         };
-        let new = offset(band.start)..offset(band.end);
+        let new = if let Some(first) = wrapped.next() {
+            let last = wrapped.next_back().unwrap_or(first);
+            offset(first.first)..offset(last.first.saturating_add(last.repeat))
+        } else {
+            // Excel saves just a name. Its lines move like any other reference,
+            // including when a single title moves to a new position.
+            change
+                .range(old.start, old.end - 1)
+                .map_or(0..0, |(lo, hi)| lo..hi.saturating_add(1))
+        };
         if new == *old {
             return Ok(());
         }

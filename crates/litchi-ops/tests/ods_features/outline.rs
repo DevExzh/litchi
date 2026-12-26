@@ -519,3 +519,115 @@ fn a_move_into_a_header_and_an_insert_after_a_blank_keep_the_name_in_sync() {
     );
     assert!(part(&book, "content.xml").contains("[Sheet1.$2:.$4]"));
 }
+
+#[test]
+fn name_only_print_titles_follow_the_original_lines() {
+    use litchi_ops::{NewNode, Placement};
+    let at = |i| Placement::Position(litchi_core::Position::new(i));
+    let body = concat!(
+        r#"<table:table-row table:number-rows-repeated="6"><table:table-cell/>"#,
+        r#"<table:table-cell office:value-type="float" office:value="2"/>"#,
+        r#"<table:table-cell table:number-columns-repeated="4"/></table:table-row>"#
+    );
+    for (kind, key, second, fifth, one, two, moved, shifted, top) in [
+        (
+            "row",
+            "printTitleRows",
+            "row[2]",
+            "row[5]",
+            "2:2",
+            "2:3",
+            "6:6",
+            "3:4",
+            "1:2",
+        ),
+        (
+            "col",
+            "printTitleCols",
+            "col[B]",
+            "col[E]",
+            "B:B",
+            "B:C",
+            "F:F",
+            "C:D",
+            "A:B",
+        ),
+    ] {
+        for range in [false, true] {
+            let title = |label: &str| {
+                let (a, b) = label.split_once(':').unwrap();
+                let decl = if range {
+                    let address = if kind == "row" {
+                        format!("S.$A${a}:S.$XFD${b}")
+                    } else {
+                        format!("S.${a}$1:S.${b}$1048576")
+                    };
+                    format!(
+                        r#"<table:named-range table:name="Print_Titles" table:cell-range-address="{address}" table:base-cell-address="S.$A$1"/>"#
+                    )
+                } else {
+                    format!(
+                        r#"<table:named-expression table:name="Print_Titles" table:expression="of:=[S.${a}:.${b}]" table:base-cell-address="S.$A$1"/>"#
+                    )
+                };
+                let names = format!("<table:named-expressions>{decl}</table:named-expressions>");
+                super::structure::input("", "", body, &names, "")
+            };
+            let check = |book: &super::File, want: &str| {
+                assert_eq!(
+                    prop(book, "/S", key).as_deref(),
+                    Some(want),
+                    "{}",
+                    part(book, "content.xml")
+                );
+            };
+            let single = title(one);
+            let pair = title(two);
+            let path = format!("/S/{second}");
+            check(&single.move_to(path.as_str(), at(5)).must(), moved);
+            check(&pair.move_to(path.as_str(), at(2)).must(), two);
+            check(
+                &pair.move_to(format!("/S/{fifth}").as_str(), at(1)).must(),
+                shifted,
+            );
+            check(
+                &pair.add("/S", NewNode::wire(kind).at(at(1))).must().file,
+                shifted,
+            );
+            check(
+                &title(top)
+                    .add("/S", NewNode::wire(kind).at(at(0)))
+                    .must()
+                    .file,
+                two,
+            );
+            check(&pair.remove(path.as_str()).must(), one);
+            assert_eq!(prop(&single.remove(path.as_str()).must(), "/S", key), None);
+        }
+    }
+}
+
+#[test]
+fn inserting_at_a_header_boundary_with_and_without_a_local_name() {
+    use litchi_ops::{NewNode, Placement};
+    for (kind, key, band, expected) in [
+        ("row", "printTitleRows", "2:2", "2:3"),
+        ("row", "printTitleRows", "2:3", "2:4"),
+        ("col", "printTitleCols", "B:B", "B:C"),
+        ("col", "printTitleCols", "B:C", "B:D"),
+    ] {
+        let file = super::workbook()
+            .set("/Sheet1", props! {Key::wire(key)=>band})
+            .must();
+        let mut xml = part(&file, "content.xml");
+        let start = xml.find("<table:named-expressions>").unwrap();
+        let end =
+            xml.find("</table:named-expressions>").unwrap() + "</table:named-expressions>".len();
+        xml.replace_range(start..end, "");
+        for book in [file, super::structure::packed(&xml).must()] {
+            let node = NewNode::wire(kind).at(Placement::Position(litchi_core::Position::new(1)));
+            let edited = book.add("/Sheet1", node).must().file;
+            assert_eq!(prop(&edited, "/Sheet1", key).as_deref(), Some(expected));
+        }
+    }
+}
