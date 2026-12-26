@@ -28,6 +28,12 @@ enum Pointer {
     StartTag,
     /// Wrap this plain-text range in a new `text:span`.
     Wrap,
+    /// Move the sole span inside a hyperlink to the outside.
+    Lift {
+        start: usize,
+        end: usize,
+        content_end: usize,
+    },
 }
 
 /// Keep first-use order for style names and locate repeated edits without
@@ -105,62 +111,36 @@ impl Planner<'_> {
             ),
             Some(run) => {
                 let selected = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
-                match (selected.kind, &selected.inner_span) {
-                    // A span, or the span that formats a field: derive its style.
-                    (RunKind::Span, _) | (RunKind::Link, None) => (
+                match selected.kind {
+                    _ if selected.kind == RunKind::Span || selected.wrapped.is_some() => (
                         selected.start_tag.clone(),
                         Pointer::StartTag,
                         "text",
                         selected.style_name.clone(),
                     ),
-                    (RunKind::Field, _) if selected.field.is_some() => (
-                        selected.start_tag.clone(),
-                        Pointer::StartTag,
-                        "text",
-                        selected.style_name.clone(),
-                    ),
-                    // Plain text and a bare field: a new span wraps them.
-                    (RunKind::Text | RunKind::Field, _) => {
-                        (selected.range.clone(), Pointer::Wrap, "text", None)
+                    RunKind::Link => {
+                        // Impress preserves formatting on an enclosing span,
+                        // but ignores a style on the link itself.
+                        let pointer =
+                            selected
+                                .inner_span
+                                .as_ref()
+                                .map_or(Pointer::Wrap, |(tag, _)| Pointer::Lift {
+                                    start: tag.start,
+                                    end: tag.end,
+                                    content_end: selected.content.end,
+                                });
+                        (
+                            selected.range.clone(),
+                            pointer,
+                            "text",
+                            selected
+                                .link_text_style_name()
+                                .or(selected.style_name())
+                                .map(str::to_owned),
+                        )
                     },
-                    // Repair the single span older writers placed inside
-                    // text:a. Impress drops the text of such links.
-                    (RunKind::Link, Some((tag, style))) => {
-                        let text = self.text_prefix()?;
-                        let simple = style.as_deref().is_some_and(|name| {
-                            self.xml[tag.clone()]
-                                == format!(
-                                    r#"<{text}:span {text}:style-name="{}">"#,
-                                    escape_attribute(name)
-                                )
-                        });
-                        if selected.style_name.is_none() && simple {
-                            self.tag(
-                                &selected.start_tag,
-                                format!("{text}:style-name"),
-                                style.clone(),
-                            );
-                            let end = selected.content.end;
-                            let close = self.xml[tag.end..end]
-                                .rfind("</")
-                                .ok_or_else(|| missing("span end"))?
-                                + tag.end;
-                            if !self.edits.iter().any(|(range, _)| {
-                                range == &selected.content || range == &selected.range
-                            }) {
-                                self.push(tag.clone(), Fragment::Delete);
-                                self.push(close..end, Fragment::Delete);
-                            }
-                            (
-                                selected.start_tag.clone(),
-                                Pointer::StartTag,
-                                "text",
-                                style.clone(),
-                            )
-                        } else {
-                            (tag.clone(), Pointer::StartTag, "text", style.clone())
-                        }
-                    },
+                    _ => (selected.range.clone(), Pointer::Wrap, "text", None),
                 }
             },
         };
@@ -265,13 +245,15 @@ impl Planner<'_> {
                 .base
                 .as_deref()
                 .and_then(|name| styles.get(format.family, name));
-            if base.is_some_and(|style| {
-                style.text.satisfies(&format.properties)
-                    && format
-                        .properties
-                        .align
-                        .is_none_or(|align| style.paragraph_align == Some(align))
-            }) {
+            if format.pointer == Pointer::StartTag
+                && base.is_some_and(|style| {
+                    style.text.satisfies(&format.properties)
+                        && format
+                            .properties
+                            .align
+                            .is_none_or(|align| style.paragraph_align == Some(align))
+                })
+            {
                 continue;
             }
             let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
@@ -293,24 +275,47 @@ impl Planner<'_> {
                         Some(name.clone()),
                     );
                 },
-                Pointer::Wrap => {
+                Pointer::Wrap | Pointer::Lift { .. } => {
                     // A text set of the same run in this plan is folded
                     // into the wrapper; a deleted run needs none.
                     let staged = self
                         .edits
                         .iter()
                         .position(|(range, _)| *range == format.range);
-                    let inner = match staged {
-                        Some(position) => {
-                            let (_, fragment) = self.edits.remove(position);
-                            fragment.bytes(self.xml).to_owned()
-                        },
-                        None => self.xml[format.range.clone()].to_owned(),
+                    let replacement = staged.map(|position| self.edits.remove(position).1);
+                    let markup = if let Pointer::Lift {
+                        start,
+                        end,
+                        content_end,
+                    } = format.pointer
+                    {
+                        let tag = StartTag::parse(&self.xml[start..end])?;
+                        let mut outer = tag.write(
+                            &[(format!("{text}:style-name"), Some(name.clone()))],
+                            false,
+                            false,
+                        );
+                        if let Some(fragment) = replacement {
+                            outer.push_str(fragment.bytes(self.xml));
+                        } else {
+                            let close = self.xml[end..content_end]
+                                .rfind("</")
+                                .map_or(end, |i| end + i);
+                            outer.push_str(&self.xml[format.range.start..start]);
+                            outer.push_str(&self.xml[end..close]);
+                            outer.push_str(&self.xml[content_end..format.range.end]);
+                        }
+                        outer.push_str(&format!("</{}>", tag.name));
+                        outer
+                    } else {
+                        let inner = replacement
+                            .as_ref()
+                            .map_or(&self.xml[format.range.clone()], |f| f.bytes(self.xml));
+                        format!(
+                            r#"<{text}:span {text}:style-name="{}">{inner}</{text}:span>"#,
+                            escape_attribute(&name)
+                        )
                     };
-                    let markup = format!(
-                        "<{text}:span {text}:style-name=\"{}\">{inner}</{text}:span>",
-                        escape_attribute(&name)
-                    );
                     self.push(format.range, Fragment::Markup(markup));
                 },
             }

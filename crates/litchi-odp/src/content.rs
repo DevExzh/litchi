@@ -812,21 +812,21 @@ impl Paragraph {
         optional_attribute(&mut output, "text:style-name", self.style_name())?;
         output.push('>');
         for run in self.runs() {
+            if let Some(style) = run.style_name() {
+                output.push_str("<text:span text:style-name=\"");
+                output.push_str(&escape_xml(style));
+                output.push_str("\">");
+            }
             if let Some(href) = run.href() {
                 output.push_str("<text:a xlink:type=\"simple\" xlink:href=\"");
                 output.push_str(&escape_xml(href));
-                output.push('"');
-                optional_attribute(&mut output, "text:style-name", run.style_name())?;
-                output.push('>');
-            } else if let Some(style) = run.style_name() {
-                output.push_str("<text:span text:style-name=\"");
-                output.push_str(&escape_xml(style));
                 output.push_str("\">");
             }
             output.push_str(&escape_xml(run.text()));
             if run.href().is_some() {
                 output.push_str("</text:a>");
-            } else if run.style_name().is_some() {
+            }
+            if run.style_name().is_some() {
                 output.push_str("</text:span>");
             }
         }

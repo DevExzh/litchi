@@ -808,16 +808,16 @@ pub struct Run {
     pub(crate) style_name: Option<String>,
     pub(crate) href: Option<String>,
     pub(crate) text: String,
-    /// The field element of a field run its formatting span wraps.
-    pub(crate) field: Option<WrappedField>,
+    /// The link or field element inside its formatting span.
+    pub(crate) wrapped: Option<WrappedInline>,
     pub(crate) nested_styles: Box<[String]>,
     /// The start tag and style of the one span a link's content is.
     pub(crate) inner_span: Option<(Range<usize>, Option<String>)>,
 }
 
-/// The field element inside the span of a formatted field run.
+/// An inline element inside a formatting span.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WrappedField {
+pub(crate) struct WrappedInline {
     pub(crate) range: Range<usize>,
     pub(crate) start_tag: Range<usize>,
     pub(crate) content: Range<usize>,

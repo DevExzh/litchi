@@ -327,11 +327,11 @@ fn formatted_links_keep_text_outside_nested_spans() {
 fn editing_an_old_nested_link_restores_visible_content() {
     let file = text_fixture(
         r#"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>"#,
-        r#"<text:p><text:a xlink:href="https://example.com/"><text:span text:style-name="T1">Read docs</text:span></text:a></text:p>"#,
+        r#"<text:p><text:a xlink:href="https://example.com/"><text:span xml:id="retained" text:style-name="T1">Read docs</text:span></text:a></text:p>"#,
     );
     let edited = file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap();
     let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
-    assert!(xml.contains("Read docs</text:a>"));
+    assert!(xml.contains("Read docs</text:a>") && xml.contains(r#"xml:id="retained""#));
     assert_eq!(prop(&edited, FIRST, "bold").as_deref(), Some("true"));
     assert_eq!(prop(&edited, FIRST, "italic").as_deref(), Some("true"));
     let unlinked = edited
@@ -370,4 +370,45 @@ fn conflicting_nested_and_field_edits_name_the_original_key() {
             assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
         }
     }
+}
+
+#[test]
+fn impress_outer_link_styles_survive_retarget_text_and_unlink() {
+    let file = text_fixture(
+        "",
+        r#"<text:p><text:a xlink:href="https://example.org/">Read docs</text:a></text:p>"#,
+    );
+    let edited = file
+        .set(
+            FIRST,
+            props! {Key::wire("bold")=>true,Key::wire("text")=>"New docs"},
+        )
+        .unwrap();
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(
+        xml.contains(
+            r#""><text:a xlink:href="https://example.org/">New docs</text:a></text:span>"#
+        )
+    );
+    let path = "/slide[1]/shape[1]/p[1]/r[1]/hyperlink";
+    let edited = edited
+        .set(path, props! {Key::wire("url")=>"https://example.net/"})
+        .unwrap()
+        .set(
+            FIRST,
+            props! {Key::wire("text")=>"Read now",Key::wire("italic")=>true},
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&edited, FIRST, "link").as_deref(),
+        Some("https://example.net/")
+    );
+    let plain = edited.remove(path).unwrap();
+    assert_eq!(prop(&plain, FIRST, "link"), None);
+    assert_eq!(prop(&plain, FIRST, "bold").as_deref(), Some("true"));
+    assert_eq!(prop(&plain, FIRST, "italic").as_deref(), Some("true"));
+    assert_eq!(
+        plain.get(FIRST).unwrap().view().text().unwrap().as_deref(),
+        Some("Read now")
+    );
 }
