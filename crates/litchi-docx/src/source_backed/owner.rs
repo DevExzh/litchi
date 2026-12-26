@@ -209,14 +209,9 @@ impl Package {
 
     /// Publish the effective package, preserving unchanged physical members.
     pub fn write_to<W: Write>(&self, mut writer: W) -> Result<()> {
-        self.write_package(&mut writer)
-    }
-
-    #[inline(never)]
-    fn write_package(&self, writer: &mut dyn Write) -> Result<()> {
         match (&self.effective, &self.deferred) {
             (Some(topology), _) => Ok(topology.publish_to_stream(writer)?),
-            (None, Some(deferred)) => deferred.write(writer),
+            (None, Some(deferred)) => deferred.write(&mut writer),
             (None, None) => Ok(self
                 .physical
                 .clone()

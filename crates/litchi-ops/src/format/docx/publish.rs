@@ -48,14 +48,7 @@ impl Docx {
         self.owner().finish(result)
     }
 
-    pub(crate) fn write_to<W: Write>(&self, mut sink: W) -> Result<()> {
-        self.write_document(&mut sink)
-    }
-
-    // A batch may publish to a file, a buffer or a patch sink. The source
-    // checks and the writer of the Word parts are the same in each case.
-    #[inline(never)]
-    fn write_document(&self, sink: &mut dyn Write) -> Result<()> {
+    pub(crate) fn write_to<W: Write>(&self, sink: W) -> Result<()> {
         self.owner().check_source()?;
         let result = (|| {
             if self.signature() == Signature::RemovalAuthorized {
