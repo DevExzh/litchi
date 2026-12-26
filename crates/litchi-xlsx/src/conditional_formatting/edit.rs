@@ -296,10 +296,11 @@ impl Attributes<'_> {
     }
 
     fn plain_rgb(&self) -> bool {
+        use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
         self.rgb().is_some()
             && self
                 .0
-                .attributes()
+                .checked_attributes()
                 .all(|attr| attr.is_ok_and(|a| a.key.local_name().as_ref() == b"rgb"))
     }
 
