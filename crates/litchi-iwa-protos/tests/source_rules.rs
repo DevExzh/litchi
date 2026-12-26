@@ -8,5 +8,5 @@ mod build_script;
 
 #[test]
 fn sources_follow_the_build_script_rules() {
-    build_script::enforce_source_rules().unwrap();
+    build_script::provenance::enforce_source_rules().unwrap();
 }

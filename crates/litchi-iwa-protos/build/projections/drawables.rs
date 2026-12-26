@@ -1,0 +1,189 @@
+use std::{
+    env,
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use super::super::generated_cache::Unless as _;
+
+pub(super) fn generate(
+    buffa_projection_directory: &Path,
+    restored: bool,
+) -> Result<(), Box<dyn Error>> {
+    // Object-index reference extraction needs only the optional parent edge
+    // from a native drawable. Keep geometry, wrapping, accessibility, and
+    // annotation fields outside this private lazy closure.
+    let buffa_drawable_parent_out_directory =
+        PathBuf::from(env::var("OUT_DIR")?).join("buffa-drawable-parent");
+    buffa_build::Config::new()
+        .files(&[buffa_projection_directory.join("TSDDrawableParentArchive.proto")])
+        .includes(&[buffa_projection_directory])
+        .out_dir(&buffa_drawable_parent_out_directory)
+        .include_file("iwa_drawable_parent_buffa_protos.rs")
+        .generate_views(true)
+        .lazy_views(true)
+        .preserve_unknown_fields(false)
+        .generate_json(false)
+        .generate_text(false)
+        .reflect_mode(buffa_build::ReflectMode::Off)
+        .idiomatic_field_names(true)
+        .unless(restored)
+        .compile()?;
+    enforce_drawable_parent_projection_budget(&buffa_drawable_parent_out_directory)?;
+
+    // Object-index reference extraction needs only the parent and child
+    // edges from native containers/groups. Keep the complete drawable and
+    // extension graphs outside this private lazy closure.
+    let buffa_drawable_container_out_directory =
+        PathBuf::from(env::var("OUT_DIR")?).join("buffa-drawable-container");
+    buffa_build::Config::new()
+        .files(&[buffa_projection_directory.join("TSDDrawableContainerArchive.proto")])
+        .includes(&[buffa_projection_directory])
+        .out_dir(&buffa_drawable_container_out_directory)
+        .include_file("iwa_drawable_container_buffa_protos.rs")
+        .generate_views(true)
+        .lazy_views(true)
+        .preserve_unknown_fields(false)
+        .generate_json(false)
+        .generate_text(false)
+        .reflect_mode(buffa_build::ReflectMode::Off)
+        .idiomatic_field_names(true)
+        .unless(restored)
+        .compile()?;
+    enforce_drawable_container_projection_budget(&buffa_drawable_container_out_directory)?;
+
+    // Pages drawable ordering needs only the scalar fields of each repeated
+    // TSP.Reference. The repeated TP envelope stays handwritten and borrowed
+    // so no generated Vec/reference storage can cross the codec boundary.
+    let buffa_pages_drawable_order_out_directory =
+        PathBuf::from(env::var("OUT_DIR")?).join("buffa-pages-drawable-order");
+    buffa_build::Config::new()
+        .files(&[buffa_projection_directory.join("TPDrawableOrderReferenceArchive.proto")])
+        .includes(&[buffa_projection_directory])
+        .out_dir(&buffa_pages_drawable_order_out_directory)
+        .include_file("iwa_pages_drawable_order_buffa_protos.rs")
+        .generate_views(true)
+        .lazy_views(true)
+        .preserve_unknown_fields(false)
+        .generate_json(false)
+        .generate_text(false)
+        .reflect_mode(buffa_build::ReflectMode::Off)
+        .idiomatic_field_names(true)
+        .unless(restored)
+        .compile()?;
+    enforce_pages_drawable_order_projection_budget(&buffa_pages_drawable_order_out_directory)?;
+    Ok(())
+}
+
+fn enforce_pages_drawable_order_projection_budget(
+    output_directory: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let generated =
+        fs::read_to_string(output_directory.join("iwa_pages_drawable_order_buffa_protos.rs"))?;
+    if generated.len() > 24 * 1024
+        || generated.contains("Vec<")
+        || generated.contains("to_owned_message")
+        || generated.contains("encode_to_vec")
+        || generated.contains("try_encode")
+        || generated.contains("prost")
+    {
+        return Err(
+            "derived Pages drawable-order Buffa projection exceeded its bounded borrowed-view budget or exposed owned/generated encoding"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn enforce_drawable_parent_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
+    const EXPECTED_FILES: usize = 5;
+    // One optional nested Reference is deliberately the entire generated
+    // closure. Keep enough headroom for Buffa's generated lazy-view helpers
+    // while rejecting accidental collection-valued schema expansion.
+    const MAX_GENERATED_BYTES: u64 = 128 * 1024;
+
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    let mut repeated_views = 0usize;
+    let mut lazy_repeated_views = 0usize;
+    for entry_result in fs::read_dir(directory)? {
+        let entry = entry_result?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        files = files
+            .checked_add(1)
+            .ok_or("drawable-parent generated file count overflow")?;
+        bytes = bytes
+            .checked_add(entry.metadata()?.len())
+            .ok_or("drawable-parent generated byte count overflow")?;
+        let generated = fs::read_to_string(entry.path())?;
+        repeated_views = repeated_views
+            .checked_add(generated.matches("RepeatedView").count())
+            .ok_or("drawable-parent repeated-view count overflow")?;
+        lazy_repeated_views = lazy_repeated_views
+            .checked_add(generated.matches("LazyRepeatedView").count())
+            .ok_or("drawable-parent lazy-repeated-view count overflow")?;
+    }
+
+    if files != EXPECTED_FILES
+        || bytes > MAX_GENERATED_BYTES
+        || repeated_views != 0
+        || lazy_repeated_views != 0
+    {
+        return Err(format!(
+            "TSD drawable-parent projection generated {files} files/{bytes} bytes/{repeated_views} RepeatedView mentions/{lazy_repeated_views} LazyRepeatedView mentions; expected {EXPECTED_FILES} files, at most {MAX_GENERATED_BYTES} bytes, and no repeated views"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn enforce_drawable_container_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
+    const EXPECTED_FILES: usize = 5;
+    // The closure contains one nested drawable, two repeated reference views,
+    // and no archive extensions. Keep a finite ceiling while allowing Buffa's
+    // generated repeated-view helpers to evolve within this narrow schema.
+    const MAX_GENERATED_BYTES: u64 = 256 * 1024;
+    const MAX_REPEATED_VIEW_MENTIONS: usize = 16;
+    const MAX_LAZY_REPEATED_VIEW_MENTIONS: usize = 16;
+
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    let mut repeated_views = 0usize;
+    let mut lazy_repeated_views = 0usize;
+    for entry_result in fs::read_dir(directory)? {
+        let entry = entry_result?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        files = files
+            .checked_add(1)
+            .ok_or("drawable-container generated file count overflow")?;
+        bytes = bytes
+            .checked_add(entry.metadata()?.len())
+            .ok_or("drawable-container generated byte count overflow")?;
+        let generated = fs::read_to_string(entry.path())?;
+        repeated_views = repeated_views
+            .checked_add(generated.matches("RepeatedView").count())
+            .ok_or("drawable-container repeated-view count overflow")?;
+        lazy_repeated_views = lazy_repeated_views
+            .checked_add(generated.matches("LazyRepeatedView").count())
+            .ok_or("drawable-container lazy-repeated-view count overflow")?;
+    }
+
+    if files != EXPECTED_FILES
+        || bytes > MAX_GENERATED_BYTES
+        || repeated_views == 0
+        || repeated_views > MAX_REPEATED_VIEW_MENTIONS
+        || lazy_repeated_views == 0
+        || lazy_repeated_views > MAX_LAZY_REPEATED_VIEW_MENTIONS
+    {
+        return Err(format!(
+            "TSD drawable-container projection generated {files} files/{bytes} bytes/{repeated_views} RepeatedView mentions/{lazy_repeated_views} LazyRepeatedView mentions; expected {EXPECTED_FILES} files, at most {MAX_GENERATED_BYTES} bytes, and bounded repeated views"
+        )
+        .into());
+    }
+    Ok(())
+}

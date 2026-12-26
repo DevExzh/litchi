@@ -436,9 +436,13 @@ mod oracle {
 
     #[test]
     fn build_script_pins_numbers_table_schema_provenance() {
-        let build_script = include_str!("../build.rs");
+        let build_script = concat!(
+            include_str!("../build/provenance/proto.rs"),
+            include_str!("../build/provenance/cells.rs"),
+            include_str!("../build/projections/cells.rs"),
+        );
         for marker in [
-            "fn proto_message_block<'source>(source: &'source str, name: &str)",
+            "fn proto_message_block<'source>(\n    source: &'source str,\n    name: &str,\n)",
             "fn enforce_numbers_table_data_list_provenance(",
             "const TABLE_DATA_LIST_NATIVE_IDS: [u32; 2] = [6005, 6201];",
             "const TABLE_DATA_LIST_SEGMENT_NATIVE_ID: u32 = 6011;",
@@ -458,7 +462,7 @@ mod oracle {
 
     #[test]
     fn build_script_pins_pages_native_footnote_routes() {
-        let build_script = include_str!("../build.rs");
+        let build_script = include_str!("../build/provenance/pages_routes.rs");
         for marker in [
             "fn enforce_pages_native_message_provenance(",
             "const ROUTE_DECLARATIONS: [(&str, &str, &str, &str); 9]",
@@ -480,7 +484,10 @@ mod oracle {
 
     #[test]
     fn build_script_pins_pages_hidden_state_projection_boundary() {
-        let build_script = include_str!("../build.rs");
+        let build_script = concat!(
+            include_str!("../build/provenance/hidden_state.rs"),
+            include_str!("../build/projections/pages.rs"),
+        );
         let projection = include_str!("buffa-projections/TSTPagesHiddenStateProjection.proto");
         let library = include_str!("lib.rs");
 
@@ -516,7 +523,12 @@ mod oracle {
 
     #[test]
     fn keynote_soundtrack_projection_keeps_canonical_scalar_provenance() {
-        let build_script = include_str!("../build.rs");
+        let build_script = concat!(
+            include_str!("../build/provenance/slides.rs"),
+            include_str!("../build/projections/slides.rs"),
+            include_str!("../build/projections/archive.rs"),
+            include_str!("../build/projections/budget.rs"),
+        );
         let canonical = include_str!("protos/KNArchives.proto");
         let projection = include_str!("buffa-projections/KNSoundtrackSettingsArchive.proto");
         let library = include_str!("lib.rs");
