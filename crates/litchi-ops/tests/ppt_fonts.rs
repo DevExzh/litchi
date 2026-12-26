@@ -120,7 +120,14 @@ fn groups_of_text_boxes_share_new_typefaces() {
 #[test]
 fn a_name_that_the_format_cannot_hold_is_refused() {
     let source = sample();
-    for name in ["", "A typeface name of more than thirty-one units"] {
+    let names = [
+        "",
+        " Arial ",
+        "+mn-lt",
+        "+mj-ea",
+        "A typeface name of more than thirty-one units",
+    ];
+    for name in names {
         let error = source
             .batch(
                 [text_box(Props::new().with(Key::wire("font"), name))],

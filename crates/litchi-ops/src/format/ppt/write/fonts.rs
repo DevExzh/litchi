@@ -7,9 +7,15 @@ use litchi_ppt::package::edit;
 /// The most typefaces that a presentation can list.
 pub(crate) const MAX: usize = 129;
 
-/// Whether a presentation can list a typeface of this name.
+/// Whether a presentation can list a typeface of this name. The names of
+/// theme fonts, such as `+mn-lt`, only have a meaning in PPTX files.
 pub(crate) fn valid(name: &str) -> bool {
-    !name.is_empty() && name.encode_utf16().count() < 32 && !name.contains(char::is_control)
+    !name.is_empty()
+        && name.trim() == name
+        && name.encode_utf16().count() < 32
+        && !name.contains(char::is_control)
+        && !name.starts_with("+mn-")
+        && !name.starts_with("+mj-")
 }
 
 /// The typefaces of an edit that the presentation does not have yet.
@@ -27,7 +33,10 @@ impl NewFonts {
         let index = match base.fonts.iter().position(|font| same(&font.name)) {
             Some(index) => index,
             None if !valid(name) => {
-                return Err(invalid("a PPT typeface name has 1 to 31 characters"));
+                return Err(invalid(
+                    "a PPT typeface name has 1 to 31 characters, no space at either end, and is \
+                     not a theme font such as +mn-lt",
+                ));
             },
             None => {
                 let new = self.0.iter().position(|other| same(other));
