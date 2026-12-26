@@ -26,6 +26,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
+    /// An invalid worksheet pivot request.
+    Pivot(litchi_sheet::pivot::Error),
     /// A textual sheet-name dependency could not be rewritten safely.
     SheetNameDependency(litchi_ooxml_common::xml::sheet_name::Error),
     /// A formula still refers to the name selected for removal.
@@ -494,6 +496,7 @@ impl fmt::Display for Error {
             Error::UnsupportedOpenPolicy { policy } => {
                 write!(f, "this XLSB open route does not support {policy}")
             },
+            Error::Pivot(e) => fmt::Display::fmt(e, f),
             Error::Refused(refusal) => fmt::Display::fmt(refusal, f),
             Error::InvalidLimit {
                 kind,
@@ -524,6 +527,7 @@ impl std::error::Error for Error {
             Error::Sparkline(e) => Some(e),
             Error::Coordinate(e) => Some(e),
             Error::Range(e) => Some(e),
+            Error::Pivot(e) => Some(e),
             Error::DrawingTransfer(refusal) => Some(refusal),
             Error::Allocation { source, .. } => Some(source),
             Error::Drawing(e) => Some(e),
@@ -833,7 +837,10 @@ impl From<Error> for litchi_core::sheet::Error {
                 RefusalKind::NotFound,
                 "the XLSB workbook has no such worksheet",
             ),
-            Error::InvalidCellReference(_) | Error::Coordinate(_) | Error::Range(_) => {
+            Error::Pivot(_)
+            | Error::InvalidCellReference(_)
+            | Error::Coordinate(_)
+            | Error::Range(_) => {
                 refused(RefusalKind::InvalidValue, "the cell reference is not valid")
             },
             Error::UnsupportedFeature(_) => refused(

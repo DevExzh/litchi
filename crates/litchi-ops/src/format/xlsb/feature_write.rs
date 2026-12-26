@@ -21,6 +21,7 @@
 
 pub(crate) mod chart;
 mod dimensions;
+mod pivot;
 pub(super) mod sparkline;
 pub(super) mod table;
 
@@ -854,6 +855,9 @@ impl Xlsb {
             ));
         }
         match kind {
+            Kind::PivotTable if parent.reference.is_none() => {
+                self.add_pivot(parent.sheet, node.props(), max_snapshot_bytes)
+            },
             Kind::Sparkline if parent.reference.is_none() => {
                 self.sparkline(parent.sheet, None, Some(node.props()), max_snapshot_bytes)
             },

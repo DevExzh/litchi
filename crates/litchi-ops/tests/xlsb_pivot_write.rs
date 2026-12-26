@@ -1,0 +1,155 @@
+//! Saved worksheet results and reversible XLSB report edits.
+#![cfg(feature = "xlsb")]
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, OpenOptions, SourceMode, batch, props};
+
+fn source() -> File {
+    let file = litchi_ops::create(FileFormat::Xlsb).unwrap();
+    file.edit(|tx| {
+        for (at, value) in [
+            ("A1", "Region"),
+            ("B1", "Year"),
+            ("C1", "Amount"),
+            ("D1", "Channel"),
+            ("A2", "West"),
+            ("A3", "East"),
+            ("A4", "WEST"),
+            ("D2", "Web"),
+            ("D3", "Store"),
+        ] {
+            tx.set(
+                format!("/Sheet1/{at}").as_str(),
+                props! {Key::wire("value")=>value},
+            )?;
+        }
+        for (at, value) in [
+            ("B2", 2020),
+            ("B3", 2021),
+            ("B4", 2021),
+            ("C2", 10),
+            ("C3", 40),
+            ("C4", 20),
+        ] {
+            tx.set(
+                format!("/Sheet1/{at}").as_str(),
+                props! {Key::wire("value")=>value},
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap()
+    .into_file()
+}
+
+fn pivot() -> NewNode<'static> {
+    NewNode::wire("pivottable")
+        .prop(Key::wire("src"), "A1:D4")
+        .prop(Key::wire("rowFields"), "Region")
+        .prop(Key::wire("values"), "Amount")
+}
+fn prop(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap_or_else(|| panic!("missing {key} at {path}"))
+        .value()
+        .to_string()
+}
+const FIRST: &str = "/Sheet1/pivottable[1]";
+const SECOND: &str = "/Sheet1/pivottable[2]";
+fn reports() -> File {
+    let file = source();
+    let edit = file
+        .edit(|tx| {
+            tx.add(
+                "/Sheet1",
+                pivot()
+                    .prop(Key::wire("col"), "Year")
+                    .prop(Key::wire("filter"), "Channel"),
+            )?;
+            tx.add(
+                "/Sheet1",
+                pivot()
+                    .prop(Key::wire("pos"), "F10")
+                    .prop(Key::wire("aggregate"), "avg"),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    edit.into_file()
+}
+
+#[test]
+fn saved_output_shares_cache_and_preserves_source() {
+    let bytes = reports().to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let f = litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+            .unwrap();
+        assert_eq!(prop(&f, FIRST, "cacheId"), prop(&f, SECOND, "cacheId"));
+        assert_eq!(prop(&f, FIRST, "location"), "F3:I7");
+        assert_eq!(prop(&f, FIRST, "filters"), "Channel");
+        assert_eq!(prop(&f, SECOND, "values"), "Amount:avg");
+        for (at, value) in [
+            ("A4", "WEST"),
+            ("F1", "Channel"),
+            ("G1", "(All)"),
+            ("F5", "East"),
+            ("I6", "30"),
+            ("I7", "70"),
+            ("G12", "15"),
+        ] {
+            assert_eq!(prop(&f, &format!("/Sheet1/{at}"), "display"), value, "{at}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_grouping_is_skippable_but_invalid_fields_fail() {
+    let file = source();
+    for options in [
+        r#""values":"Amount,Amount:max","aggregate":"avg""#,
+        r#""aggregate":"avg","values":"Amount,Amount:max""#,
+    ] {
+        let json = format!(
+            r#"[{{"command":"add","parent":"/Sheet1","type":"pivot","props":{{"source":"A1:D4","row":"Region","CoLs":"Year:quarter",{options}}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let err = file.apply(&items[0]).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("CoLs"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = batch::Options::new()
+                .mode(mode)
+                .unsupported(batch::Unsupported::Warn);
+            let commit = file.batch_with(&items, &options).unwrap();
+            let litchi_ops::ItemResult::Applied(result) = &commit.value()[0] else {
+                panic!("pivot failed")
+            };
+            assert_eq!(result.warnings[0].property_wire(), Some("CoLs"));
+            assert_eq!(
+                prop(commit.file(), FIRST, "values"),
+                "Amount:avg,Amount:max"
+            );
+        }
+    }
+    for (key, value) in [("col", "Region"), ("pos", "A2"), ("col", "Missing")] {
+        let e = file
+            .add("/Sheet1", pivot().prop(Key::wire(key), value))
+            .err()
+            .unwrap();
+        assert_eq!(e.code(), Code::InvalidValue);
+        assert_eq!(e.property_wire(), Some(key));
+    }
+}

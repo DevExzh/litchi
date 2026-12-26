@@ -11,9 +11,9 @@ use litchi_sheet::pivot::{
     SortType,
 };
 
-pub(super) const CACHE_TYPE: &str = "application/vnd.ms-excel.pivotCacheDefinition";
+pub(crate) const CACHE_TYPE: &str = "application/vnd.ms-excel.pivotCacheDefinition";
 
-pub(super) fn tables(rels: &Relationships) -> Result<Vec<PackURI>> {
+pub(crate) fn tables(rels: &Relationships) -> Result<Vec<PackURI>> {
     super::features::related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
 }
 
