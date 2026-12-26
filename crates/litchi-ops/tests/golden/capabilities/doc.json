@@ -454,6 +454,70 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "pageWidth": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginTop": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginBottom": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginLeft": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginRight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginHeader": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginFooter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginGutter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },

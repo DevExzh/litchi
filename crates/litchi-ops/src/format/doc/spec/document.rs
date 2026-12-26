@@ -64,4 +64,20 @@ pub(in crate::format::doc) static DOCUMENT_PROPS: &[PropSpec] = &[
         READ_SET,
     ),
     prop("docDefaults.lineSpacing", ValueType::Text, READ_SET),
+    shortcut(1),
+    shortcut(2),
+    shortcut(3),
+    shortcut(4),
+    shortcut(5),
+    shortcut(6),
+    shortcut(7),
+    shortcut(8),
+    shortcut(9),
+    shortcut(10),
 ];
+
+const fn shortcut(index: usize) -> PropSpec {
+    let mut spec = SECTION_PROPS[index];
+    spec.access = SET_ONLY;
+    spec
+}

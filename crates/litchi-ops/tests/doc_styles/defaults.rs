@@ -133,3 +133,51 @@ fn default_refusals_name_the_exact_key_and_leave_other_settings_writable() {
         assert!(file.apply(&set("/", &values)).is_err());
     }
 }
+
+#[test]
+fn root_page_settings_rotate_staged_dimensions_and_replay() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let mut geometry = [
+        ("orientation", "landscape"),
+        ("pageWidth", "12in"),
+        ("pageHeight", "7in"),
+        ("marginTop", "36pt"),
+        ("marginHeader", "18pt"),
+        ("marginGutter", "6pt"),
+    ];
+    for _ in 0..2 {
+        let item = set("/", &geometry);
+        let edited = blank.apply(&item).unwrap();
+        assert!(edited.file().apply(&item).unwrap().patch().is_noop());
+        let replay = blank
+            .batch(edited.file().dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+        for (key, _) in geometry {
+            assert_eq!(
+                read(edited.file(), "/section[1]", key),
+                read(replay.file(), "/section[1]", key)
+            );
+        }
+        let batch = blank
+            .batch(
+                &[item, set("/", &[("orientation", "portrait")])],
+                BatchMode::Atomic,
+            )
+            .unwrap();
+        check(batch.file(), "/section[1]", "orientation", "portrait");
+        assert_eq!(
+            read(batch.file(), "/section[1]", "pageWidth"),
+            read(edited.file(), "/section[1]", "pageHeight")
+        );
+        geometry.reverse();
+    }
+    let bad = set(
+        "/",
+        &[
+            ("pageWidth", "11in"),
+            ("pageHeight", "8in"),
+            ("orientation", "portrait"),
+        ],
+    );
+    assert_eq!(blank.apply(&bad).unwrap_err().code(), Code::InvalidValue);
+}

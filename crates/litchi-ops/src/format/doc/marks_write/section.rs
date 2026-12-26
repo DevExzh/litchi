@@ -553,7 +553,7 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     let b = &s.page_borders;
     // The flat replay restores only the settings below. Check other
     // layout fields on the already parsed section without building props.
-    let mut skipped = s.page != Default::default()
+    let mut skipped = s.page.vertical_justification != VerticalJustification::Top
         || s.break_kind != BreakKind::NewPage
         || s.page_numbering != Default::default()
         || s.columns.equal() != Some((1, 720, false))
@@ -566,8 +566,15 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     if s.behavior.different_first_page {
         props.push(Key::wire("titlePage"), true);
     }
-    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(17) {
+    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(1) {
         let v = match i {
+            1..=10 if s.page != Default::default() => {
+                if (i == 1 && s.page.width_twips < 144) || (i == 2 && s.page.height_twips < 144) {
+                    skipped = true;
+                    continue;
+                }
+                super::super::marks::section_value(s, i)
+            },
             17..=19 if s.line_numbering.interval > 0 => super::super::marks::section_value(s, i),
             24..=27 => {
                 let Some(edge) = lines.and_then(|l| l[i - 24]) else {

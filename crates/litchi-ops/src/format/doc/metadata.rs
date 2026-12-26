@@ -391,6 +391,7 @@ impl<'a> Root<'a> {
         use litchi_doc::section::PageGridMode as Grid;
         let mut settings = DocumentSettings::default();
         let mut defaults = Props::new();
+        let mut page = Props::new();
         let mut grid = Vec::new();
         let mut first = [None; DOCUMENT_PROPS.len()];
         let mut mapped = Props::new();
@@ -407,6 +408,15 @@ impl<'a> Root<'a> {
             };
             if (25..38).contains(&index) {
                 defaults.push(key.reborrow(), v.reborrow());
+                layout_key.get_or_insert(name);
+                continue;
+            }
+            if (38..48).contains(&index) {
+                if first[index].replace(v).is_some() {
+                    return Err(invalid("repeated page layout property", name));
+                }
+                page.push(key.reborrow(), v.reborrow());
+                grid_key.get_or_insert(name);
                 layout_key.get_or_insert(name);
                 continue;
             }
@@ -483,6 +493,13 @@ impl<'a> Root<'a> {
             }
         }
 
+        if !page.is_empty() {
+            grid.extend(super::marks_write::section_values(
+                &page,
+                Default::default(),
+                None,
+            )?);
+        }
         Ok(Self {
             defaults,
             settings,
