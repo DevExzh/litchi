@@ -531,6 +531,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The CLI is smaller because compound file readers, Office Open XML writers and OpenDocument writers share more compiled code.
 - **Breaking:** In the Rust API, `litchi_xlsb::cell_values::Scalar` has the new variants `Error` and `Rich`, `litchi_xls::writer::book::FormatRule` has the new variant `IconSet`, and `litchi_xls::sheet_features::edit::FormatRule` has the new variant `ComparedIconSet`. Add these cases to exhaustive matches.
 - `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula. Formulas of validations and conditional formats read and take `,` between arguments, too, and no longer hang on a reference in brackets with a sheet name.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
@@ -891,9 +892,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Excel shows `chartFill` and `plotFill` set on XLS charts that had the default look, and opens XLS charts after an axis bound was set to `-0`.
 - Removing a PPT slide also removes its notes page. Editing a slide clears orphaned notes left by older versions. PPT users can insert and format paragraphs, set the reading direction and language of speaker notes, add slides with backgrounds and timing, and add shapes with links and screen tips.
 - Microsoft PowerPoint opens PPT files that Litchi edits, and PPT and PPTX files that it creates or converts from each other, also after the last slide is removed. It refused files that older versions edited, created or converted. To repair such a PPT file, change anything on one of its slides with this version (a change of the document properties alone is not enough), and convert files again that an older version converted. `litchi validate` accepts ordinary PPT files, and with `--json` it warns about files that need this repair, `add` takes `hidden` on PPT slides, and PPT text can use any `font`. Removing a slide or frame now releases unused objects, charts, sounds and hyperlinks. A later slide edit can repair orphaned entries left by older versions.
+- Excel shows `chartFill` and `plotFill` set on XLS charts that had the default look, and opens XLS charts after an axis bound was set to `-0`.
 - Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
