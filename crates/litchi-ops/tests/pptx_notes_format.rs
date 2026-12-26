@@ -113,3 +113,64 @@ fn what_notes_do_not_take_is_named_and_can_be_skipped() {
         assert_eq!(value(saved.file(), &run, "lang").as_deref(), Some("fr-FR"));
     }
 }
+
+fn part(bytes: &[u8], name: &str) -> String {
+    use std::io::Read as _;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut text = String::new();
+    let mut member = archive.by_name(name).unwrap();
+    member.read_to_string(&mut text).unwrap();
+    text
+}
+
+/// `bytes` with the notes master changed.
+fn with_master(bytes: &[u8], change: impl Fn(&str) -> String) -> Vec<u8> {
+    use std::io::Write as _;
+    const MASTER: &str = "ppt/notesMasters/notesMaster1.xml";
+    let master = change(&part(bytes, MASTER));
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let member = archive.by_index_raw(index).unwrap();
+        if member.name().unwrap() == MASTER {
+            let options = zip::write::SimpleFileOptions::default();
+            out.start_file(MASTER, options).unwrap();
+            out.write_all(master.as_bytes()).unwrap();
+        } else {
+            out.raw_copy_file(member).unwrap();
+        }
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// PowerPoint finds the text of a notes page as its second placeholder.
+#[test]
+fn a_new_notes_page_shows_the_slide_before_the_text() {
+    let page = "ppt/notesSlides/notesSlide1.xml";
+    let kinds = |xml: &str| {
+        xml.split("<p:ph type=\"")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    for text in ["one", "one\ntwo"] {
+        let file = add(&[("text", text)]);
+        let xml = part(&file.to_bytes().unwrap(), page);
+        assert_eq!(kinds(&xml), ["sldImg", "body"], "{text:?}");
+    }
+    // A notes master without a place for the slide gives none to the page.
+    let file = create(litchi_core::FileFormat::Pptx).unwrap();
+    let file = file.add("/", NewNode::wire("slide")).unwrap().file;
+    let bytes = with_master(&file.to_bytes().unwrap(), |xml| {
+        let at = xml.find("type=\"sldImg\"").unwrap();
+        let start = xml[..at].rfind("<p:sp>").unwrap();
+        let end = at + xml[at..].find("</p:sp>").unwrap() + "</p:sp>".len();
+        [&xml[..start], &xml[end..]].concat()
+    });
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    let notes = NewNode::wire("notes").prop(Key::wire("text"), "one");
+    let file = file.add("/slide[1]", notes).unwrap().file;
+    let xml = part(&file.to_bytes().unwrap(), page);
+    assert_eq!(kinds(&xml), ["body"]);
+    assert_eq!(value(&file, NOTES, "text").as_deref(), Some("one"));
+}

@@ -688,3 +688,26 @@ fn transparent_fills_and_outline_colors_keep_their_alpha() {
     assert!(xml.contains(r#"val="123456"><a:alpha val="50196"/>"#));
     assert!(!xml.contains("stCxn") && !xml.contains("endCxn"));
 }
+
+/// PowerPoint opens a connector with a text body and shows none of its text.
+#[test]
+fn a_connector_takes_no_text() {
+    use litchi_ops::Key;
+
+    let connector = || NewNode::wire("connector").prop(Key::wire("width"), "2in");
+    let file = slide().add("/slide[1]", connector()).unwrap().file;
+    let added = file
+        .add("/slide[1]", connector().prop(Key::wire("text"), "yes"))
+        .unwrap_err();
+    let set = file
+        .set(
+            "/slide[1]/connector[1]",
+            props! { Key::wire("text") => "yes" },
+        )
+        .unwrap_err();
+    for error in [added, set] {
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("text"));
+        assert!(format!("{error}").contains("text box"), "{error}");
+    }
+}
