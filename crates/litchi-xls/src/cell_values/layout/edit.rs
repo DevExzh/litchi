@@ -192,8 +192,7 @@ impl Edit {
                 state.custom = true;
             }
             state.hidden = hidden.unwrap_or(state.hidden);
-            state.present |=
-                state.custom || state.hidden || state.outline != layout::Outline::default();
+            state.present |= height.is_some() || *state != before;
             changed = *state != before;
         })?;
         Ok(changed)

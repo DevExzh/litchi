@@ -276,3 +276,47 @@ fn repeated_indices_and_invalid_rows_keep_batch_order() {
         );
     }
 }
+
+fn layout_book(height: u16, hidden: bool) -> litchi_ops::File {
+    let mut builder = litchi_xls::Builder::new();
+    let tab = builder.add_worksheet("Data").unwrap();
+    builder
+        .set_worksheet_layout(
+            tab,
+            litchi_xls::writer::WorksheetLayoutOptions {
+                default_row_height_twips: height,
+                default_row_height_unsynced: true,
+                empty_rows_hidden: hidden,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    litchi_ops::open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn inserted_rows_inherit_custom_height_and_visibility() {
+    for (height, hidden) in [(460, false), (400, true)] {
+        let book = layout_book(height, hidden);
+        for (cols, visible) in [(2, None), (1, Some(true)), (0, Some(false)), (0, None)] {
+            let mut row = NewNode::wire("row").prop(Key::wire("cols"), cols);
+            if let Some(v) = visible {
+                row = row.prop(Key::wire("hidden"), !v);
+            }
+            let added = book.add("/Data", row).unwrap().file;
+            let path = "/Data/row[1]";
+            assert_eq!(
+                property(&added, path, "height"),
+                Some(format!("{}pt", height / 20))
+            );
+            assert_eq!(
+                property(&added, path, "customHeight").as_deref(),
+                Some("true")
+            );
+            assert_eq!(
+                property(&added, path, "hidden").is_some(),
+                visible.map_or(hidden, |v| !v)
+            );
+        }
+    }
+}

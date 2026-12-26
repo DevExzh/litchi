@@ -132,9 +132,10 @@ pub(super) fn apply(
             for (offset, line) in lines.iter().enumerate() {
                 let index = index + offset;
                 let row = index as u16;
-                if line.layout.size.is_none() && line.layout.hidden != Some(true) {
+                if line.layout.size.is_none() {
                     edit.ensure_row(sheet, row).map_err(native_edit_error)?;
-                } else {
+                }
+                if line.layout.size.is_some() || line.layout.hidden.is_some() {
                     line.layout.apply_row(&mut edit, sheet, row)?;
                 }
                 for col in 0..line.cells {

@@ -190,13 +190,13 @@ pub(super) fn row_record_state(record: &[u8]) -> Result<RowState> {
 /// of a gap, inclusive. A match makes no claim about subsequent rows.
 pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowState, usize, u16)> {
     let mut gap_end = u16::MAX;
-    let mut height = None;
+    let mut defaults = None;
     for item in Records::new(&stream[offset..], litchi_biff::Limits::default())? {
         let record = item?;
         match record.kind().get() {
             EOF => break,
-            DEFAULT_ROW_HEIGHT if height.is_none() && record.payload().len() >= 4 => {
-                height = Some(binary::read_u16_le_at(record.payload(), 2)? & 0x7fff);
+            DEFAULT_ROW_HEIGHT if defaults.is_none() && record.payload().len() >= 4 => {
+                defaults = Some(binary::read_u32_le_at(record.payload(), 0)?);
             },
             ROW => {
                 let stored = binary::read_u16_le_at(record.payload(), 0)?;
@@ -213,12 +213,15 @@ pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowSta
             _ => {},
         }
     }
+    // DefaultRowHeight uses bits 0 and 1 for fUnsynced and fDyZero.
+    // A materialized ROW needs both flags even if it also gains cells.
+    let defaults = defaults.unwrap_or(u32::from(FALLBACK_ROW_HEIGHT) << 16);
     Ok((
         RowState {
             present: false,
-            height: height.unwrap_or(FALLBACK_ROW_HEIGHT),
-            custom: false,
-            hidden: false,
+            height: (defaults >> 16) as u16 & 0x7fff,
+            custom: defaults & 1 != 0,
+            hidden: defaults & 2 != 0,
             outline: Outline::default(),
         },
         stream.len(),
