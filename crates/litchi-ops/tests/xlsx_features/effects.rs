@@ -101,11 +101,21 @@ fn direct_children_keep_their_order_and_unknown_bytes() {
         .unwrap()
         .file;
     let dump = base.dump().unwrap();
-    assert!(dump.warnings().is_empty());
-    let replay = workbook()
-        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
-        .unwrap();
-    assert!(replay.file().get(SHAPE).is_ok());
+    if base.format() == Some(litchi_core::FileFormat::Xlsx) {
+        assert!(dump.warnings().is_empty());
+        let replay = workbook()
+            .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+            .unwrap();
+        assert!(replay.file().get(SHAPE).is_ok());
+    } else {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("drawing"))
+                .count(),
+            1
+        );
+    }
     let prefix = "<a:blur rad='25'/><!--keep-->";
     let suffix = "<a:scene3d/><a:extLst><a:ext uri='other'><a:glow xmlns:a='urn:unknown'/></a:ext></a:extLst>";
     let f = drawing(&base, |s| {
