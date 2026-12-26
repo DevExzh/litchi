@@ -73,6 +73,7 @@ pub(crate) struct TextProvenance {
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     pub(crate) table_starts: Vec<TableSource>,
     pub(crate) cell_marks: bool,
+    pub(crate) cell_annotations: Vec<usize>,
     pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
     pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
     /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
@@ -245,6 +246,16 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
+    /// Whether the comment at this index is anchored in a table cell.
+    #[must_use]
+    pub fn annotation_in_cell(&self, index: usize) -> bool {
+        self.model()
+            .text_provenance()
+            .cell_annotations
+            .binary_search(&index)
+            .is_ok()
+    }
+
     /// Whether a table cell holds a bookmark or a note. Such a bookmark has
     /// the text position of the body text that follows its table.
     #[must_use]

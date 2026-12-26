@@ -309,6 +309,9 @@ impl Parser<'_> {
         };
         annotation.validate()?;
         let index = self.annotations.len();
+        if self.current_state()?.in_table {
+            self.text_provenance.cell_annotations.push(index);
+        }
         self.record_annotation_source(index, text_tokens, close_token);
         self.annotations.push(annotation);
         if !has_reference {

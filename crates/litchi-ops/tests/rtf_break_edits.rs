@@ -145,3 +145,42 @@ fn replay_inserts_all_interior_breaks_in_one_pass() {
         assert_eq!(before.view().text().unwrap(), after.view().text().unwrap());
     }
 }
+
+#[test]
+fn replay_preserves_break_order_at_a_note_and_comment() {
+    for word in ["page", "column"] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard A{{\{word}}}{{\super\chftn{{\footnote\pard\plain{{\super\chftn}}Next}}}}\chatn{{\*\annotation Hi}}\par}}"
+        );
+        let file = open_bytes(input.into_bytes()).unwrap();
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let bytes = replay.file().to_bytes().unwrap();
+        let s = String::from_utf8_lossy(&bytes);
+        assert!(
+            s.find(&format!(r"{{\{word}}}")).unwrap() < s.find(r"\chftn").unwrap(),
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn replay_does_not_attach_a_cell_comment_to_following_text() {
+    let input=br"{\rtf1\ansi\trowd\cellx2000\pard\intbl Cell{\*\atnid AA}{\*\atnauthor Ada}\chatn{\*\annotation Note}\cell\row\pard After\par}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("comment"))
+    );
+    assert!(!dump.warnings().is_empty());
+    create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+}

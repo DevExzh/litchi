@@ -54,6 +54,13 @@ fn objects(file: &Rtf) -> Vec<(usize, Object)> {
                 .annotations()
                 .get(i)
                 .map(|a| (a.range_end, Object::Comment(i))),
+            Event::PageBreak(b) => {
+                Some((b.position, Object::Break(litchi_rtf::edit::BreakKind::Page)))
+            },
+            Event::ColumnBreak(b) => Some((
+                b.position,
+                Object::Break(litchi_rtf::edit::BreakKind::Column),
+            )),
             Event::Note(i) => package
                 .notes()
                 .get(i)
@@ -64,6 +71,7 @@ fn objects(file: &Rtf) -> Vec<(usize, Object)> {
     out.extend(
         file.breaks()
             .iter()
+            .filter(|(_, kind)| *kind == litchi_rtf::edit::BreakKind::Line)
             .map(|&(at, kind)| (at, Object::Break(kind))),
     );
     out.extend(pictures.map(|(i, at)| (at, Object::Picture(i))));
@@ -169,6 +177,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                         .get(i)
                         .filter(|a| {
                             path == "/body"
+                                && !package.annotation_in_cell(i)
                                 && a.position == a.range_end
                                 && !a.text.is_empty()
                                 && a.story_events.is_empty()
