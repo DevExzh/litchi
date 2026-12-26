@@ -119,7 +119,7 @@ fn expression(
 pub(crate) fn read(sheet: &str, formula: &str) -> Option<[Option<Range<u32>>; 2]> {
     let quoted = quoted_sheet(sheet);
     let mut axes = [None, None];
-    for part in super::super::split_unquoted(formula.strip_prefix("of:=")?, '~') {
+    for part in super::super::split_unquoted(formula.strip_prefix("of:=").unwrap_or(formula), '~') {
         let inner = part.strip_prefix('[')?.strip_suffix(']')?;
         fn line<'a>(part: &'a str, quoted: &str) -> Option<&'a str> {
             let (owner, line) = part.rsplit_once('.')?;

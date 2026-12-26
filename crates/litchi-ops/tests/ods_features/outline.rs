@@ -365,3 +365,18 @@ fn excel_saves_single_axis_titles_as_a_full_grid_range() {
         );
     }
 }
+
+#[test]
+fn calc_unqualified_print_titles_are_editable_without_normalizing_on_readback() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Print_Titles" table:expression="[S.$B:.$C]~[S.$2:.$3]" table:base-cell-address="S.$A$1"/></table:named-expressions>"#;
+    let rows = r#"<table:table-row/><table:table-header-rows><table:table-row table:number-rows-repeated="2"/></table:table-header-rows>"#;
+    let book = super::structure::input("", "", rows, names, "");
+    let again = book
+        .set("/S", props! {Key::wire("printTitleRows")=>"2:3"})
+        .must();
+    assert_eq!(book.to_bytes().must(), again.to_bytes().must());
+    let edited = book
+        .set("/S", props! {Key::wire("printTitleRows")=>"1:2"})
+        .must();
+    assert!(part(&edited, "content.xml").contains("[S.$B:.$C]~[S.$1:.$2]"));
+}
