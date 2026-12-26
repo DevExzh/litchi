@@ -1,9 +1,38 @@
-use super::{File, FileFormat};
+use super::{File, FileFormat, open_bytes};
 use litchi_ops::{Code, Key, NewNode, Props};
+use std::io::{Cursor, Read, Write};
 
 const FIRST: &str = "/numbering/abstractNum[1]/level[1]";
 fn blank() -> File {
     litchi_ops::create(FileFormat::Odt).unwrap()
+}
+
+fn part(file: &File, name: &str) -> String {
+    let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut s = String::new();
+    z.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+    s
+}
+
+fn modify(file: &File, mut f: impl FnMut(&str, String) -> Option<String>) -> File {
+    let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut entry = z.by_index(i).unwrap();
+        let mut data = String::new();
+        entry.read_to_string(&mut data).unwrap();
+        let name = entry.name().unwrap();
+        if let Some(s) = f(&name, data) {
+            w.start_file(
+                name,
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+            w.write_all(s.as_bytes()).unwrap();
+        }
+    }
+    open_bytes(w.finish().unwrap().into_inner()).unwrap()
 }
 
 #[test]
@@ -34,4 +63,40 @@ fn labels_reject_illegal_xml_before_publication() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("LvLTeXt"));
+}
+
+#[test]
+fn missing_prefixes_are_bound_for_add_and_layout_only_sets() {
+    let src = modify(&blank(), |name, s| {
+        Some(if name == "content.xml" {
+            s.replace(
+                " xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"",
+                "",
+            )
+        } else if name == "styles.xml" {
+            let mut s = s.replace(
+                " xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\"",
+                "",
+            );
+            let end = s.find("</text:list-style>").unwrap();
+            let start = s.find("<style:list-level-properties").unwrap();
+            s.replace_range(start..end,r#"<style:list-level-properties text:space-before="12pt" text:min-label-width="8pt"/></text:list-level-style-number>"#);
+            s
+        } else {
+            s
+        })
+    });
+    let created = src
+        .add("/numbering", NewNode::wire("abstractNum"))
+        .unwrap()
+        .file;
+    assert!(part(&created, "content.xml").contains("xmlns:text="));
+    for (key, value) in [
+        ("indent", "440"),
+        ("justification", "right"),
+        ("hanging", "120"),
+    ] {
+        let changed = src.set(FIRST, Props::from_wire([(key, value)])).unwrap();
+        assert!(part(&changed, "styles.xml").contains("xmlns:fo="), "{key}");
+    }
 }

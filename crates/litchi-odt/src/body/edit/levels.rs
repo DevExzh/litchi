@@ -126,7 +126,7 @@ impl BodyEdits {
             super::push_attribute(&mut style, p, Ns::Style, "display-name", name);
         }
         style.push('>');
-        layout::declare(&mut style, p);
+        layout::bind(&mut style, p, &[Ns::Style, Ns::Fo, Ns::Text]);
         for (i, level) in levels.iter().enumerate() {
             let mut edits = self.render_level(body, index, i, level, None)?;
             let tag = edits
@@ -337,9 +337,13 @@ impl BodyEdits {
                 insert.push_str(&child);
             }
         }
-        if tag != root || !attrs.is_empty() || !insert.is_empty() {
+        if tag != root
+            || !attrs.is_empty()
+            || !insert.is_empty()
+            || (!edits.is_empty() && !p.is_bound(Ns::Fo))
+        {
             let mut tag = rewrite_tag(&tag, p, &attrs);
-            layout::declare(&mut tag, p);
+            layout::bind(&mut tag, p, &[Ns::Style, Ns::Fo, Ns::Text]);
             super::page::replace(
                 source,
                 &mut edits,

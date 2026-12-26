@@ -112,7 +112,7 @@ impl StyleAllocator {
             let s = p.prefix(Ns::Style);
             loop {
                 let mut def = format!("<{t}:list-style {s}:name=\"{name}\">");
-                layout::declare(&mut def, p);
+                layout::bind(&mut def, p, &[Ns::Style, Ns::Fo, Ns::Text]);
                 let kind = if bullet { "bullet" } else { "number" };
                 for i in 1..=9 {
                     let _ = write!(def, "<{t}:list-level-style-{kind} {t}:level=\"{i}\"");
@@ -209,7 +209,6 @@ impl super::BodyEdits {
         }
         .unwrap_or_default();
         let lists = &mut self.styles.lists;
-        let t = body.prefixes().prefix(Ns::Text);
         let mut out = String::new();
         if group == 0 {
             if lists.last_id == 0 {
@@ -246,7 +245,7 @@ impl super::BodyEdits {
             Some((name, _)) => name.as_str(),
             None => self.styles.list_name(body, bullet)?,
         };
-        open(&mut out, t, name, group, first, level, start);
+        open(&mut out, body.prefixes(), name, group, first, level, start);
         Ok(Label {
             open: out,
             group,
@@ -292,18 +291,20 @@ impl super::BodyEdits {
 
 fn open(
     out: &mut String,
-    t: &str,
+    prefixes: &super::Prefixes,
     name: &str,
     group: u32,
     first: bool,
     level: u8,
     start: Option<u16>,
 ) {
+    let t = prefixes.prefix(Ns::Text);
     let _ = write!(
         out,
         "<{t}:list {t}:style-name=\"{name}\" {}>",
         list_ids::identity(t, group, first)
     );
+    layout::bind(out, prefixes, &[Ns::Text]);
     for _ in 0..level {
         let _ = write!(out, "<{t}:list-item><{t}:list>");
     }
@@ -356,7 +357,7 @@ impl Node<'_> {
                 let mut expected = String::new();
                 open(
                     &mut expected,
-                    p.prefix(Ns::Text),
+                    p,
                     &name,
                     w.group,
                     w.is_first(node.body()),
