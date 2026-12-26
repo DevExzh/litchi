@@ -698,6 +698,7 @@ mod photo_album;
 mod scheme;
 mod stacking;
 mod table;
+mod undo;
 pub use insert::NewSlide;
 pub use layout::SlideLayout;
 pub use table::TableChange;
@@ -1345,7 +1346,12 @@ impl Snapshot {
             return Ok(self.clone());
         }
         let mut current = self.clone();
-        let operations = patch.operations();
+        let plain = match undo::restore(self, patch)? {
+            Some((_, Some(restored))) => return Ok(restored),
+            Some((plain, None)) => Some(plain),
+            None => None,
+        };
+        let operations = plain.as_deref().unwrap_or(patch.operations());
         let mut index = 0usize;
         while index < operations.len() {
             if is_formatting_operation(&operations[index].op) {
@@ -3163,16 +3169,7 @@ impl Transaction {
         )?;
         // Nothing is staged yet, so the publishing editor reads exactly the
         // working artifact's persisted slide payloads.
-        let mut before_slides = editor_persisted_slides(&editor, &working.document)?;
-        // A stored undo can reattach a removed slide under its original ID.
-        for slide in document_commit.snapshot().slides() {
-            let id = slide.persist_id();
-            if !self.inserted_records.contains_key(&id)
-                && let std::collections::btree_map::Entry::Vacant(slot) = before_slides.entry(id)
-            {
-                slot.insert(editor.persisted_record(id)?);
-            }
-        }
+        let before_slides = editor_persisted_slides(&editor, &working.document)?;
         let live = editor.persisted_record(source.document_persist_id)?;
         if live.as_slice() != working.document.bytes() {
             return Err(PackageError::Corrupted(
@@ -4148,8 +4145,9 @@ impl Patch {
     /// Converts this patch to the common bounded deterministic-JSON envelope.
     ///
     /// Structural operations use zero-based positions and exact artifact
-    /// and order fingerprints. A restoration payload may retain slide and
-    /// persist identifiers so the next operation can verify the document.
+    /// and order fingerprints. The first undo operation also names the
+    /// records and streams the edit changed, with their original contents,
+    /// so that an undo restores them exactly.
     ///
     /// Structural operations bind the SHA-256 of the exact artifacts they
     /// start from and end at. Commit does not compute those digests: the
@@ -4170,22 +4168,18 @@ impl Patch {
     > {
         use litchi_core::patch::{BlobBundle, ReversibleOperation};
 
-        // Always encode from the publication direction. Otherwise the
-        // inverse of a deletion looks like an ordinary transfer and loses
-        // the original slide IDs before the document can be restored.
+        // Always encode from the publication direction: only its undo has
+        // earlier record states to restore.
         if !self.formatting_first {
             return self
                 .inverse()
                 .to_durable(limits)
                 .map(|patch| patch.inverse());
         }
-        let last_document = self.formatting.iter().rposition(|change| {
-            matches!(change, FormattingChange::Element(edit) if edit.rewrites.iter().any(|r| r.owner == records::Owner::Document))
-        });
         let mut forward_blobs = BlobBundle::new(limits.blobs());
         let mut reverse_blobs = BlobBundle::new(limits.blobs());
         let mut formatting_operations = Vec::new();
-        for (index, change) in self.formatting.iter().enumerate() {
+        for change in &self.formatting {
             let pair = match change {
                 FormattingChange::NotesText(notes_change) => ReversibleOperation::new(
                     durable_notes_text_operation(
@@ -4303,19 +4297,13 @@ impl Patch {
                     records::durable_operation(limits, element_change, &mut forward_blobs)?,
                     records::durable_operation(
                         limits,
-                        &element_change.durable_inverse(
-                            (!self.structural.is_empty() && index + 1 == self.formatting.len())
-                                .then_some(self),
-                        )?,
+                        &element_change.inverse(),
                         &mut reverse_blobs,
                     )?,
                 ),
             };
             formatting_operations.push(pair);
         }
-        // A later structural step checks the exact slide order, just as a
-        // document rewrite checks the original slide-list record.
-        let restore = last_document.is_some() || self.structural.len() > 1;
         let mut structural_operations = Vec::new();
         for structural_change in &self.structural {
             let (forward, inverse) = match structural_change {
@@ -4336,16 +4324,10 @@ impl Patch {
                     )?,
                 ),
                 StructuralChange::Remove(list_change) => {
-                    let payload = if restore {
-                        encode_payload(&list_change.payload)
-                    } else {
-                        encode_payload(&normalized_payload(&list_change.payload))
-                    }
-                    .map_err(|_error| {
-                        litchi_core::patch::PatchError::InvalidText {
+                    let payload = encode_payload(&normalized_payload(&list_change.payload))
+                        .map_err(|_error| litchi_core::patch::PatchError::InvalidText {
                             field: "slide transfer payload",
-                        }
-                    })?;
+                        })?;
                     let reverse_blob = reverse_blobs.insert(payload)?;
                     (
                         durable_remove_operation(
@@ -4414,13 +4396,7 @@ impl Patch {
         );
         operations.extend(formatting_operations);
         operations.extend(structural_operations);
-        litchi_core::patch::Patch::<litchi_core::patch::Reversible>::new(
-            limits,
-            "litchi-ppt",
-            operations,
-            forward_blobs,
-            reverse_blobs,
-        )
+        undo::store(self, limits, operations, forward_blobs, reverse_blobs)
     }
 }
 
@@ -5539,9 +5515,6 @@ fn apply_durable_structural(
                 return Err(invalid_durable_patch(
                     "slide insertion master precondition disagrees with its blob",
                 ));
-            }
-            if objects::reattach(transaction, position, &payload)? {
-                return Ok(());
             }
             let plan = TransferPlan {
                 target_artifact: artifact.to_string(),
@@ -10397,9 +10370,27 @@ mod tests {
         inverse: (&str, usize),
     ) {
         let digest = |bytes: &[u8]| (exact_digest(bytes), bytes.len());
+        // Room for the slide payload alone keeps the record states out.
+        let payload = commit.patch().structural.iter().map(|change| match change {
+            StructuralChange::Remove(list) | StructuralChange::Insert(list) => {
+                encode_payload(&normalized_payload(&list.payload))
+                    .unwrap()
+                    .len()
+            },
+            _ => 0,
+        });
+        let room = payload.max().unwrap_or(0);
+        let limits = litchi_core::patch::PatchLimits::new(
+            litchi_core::patch::BlobLimits::new(usize::from(room > 0), room, room),
+            20 * 1024 * 1024,
+            64,
+            8,
+            4096,
+            18 * 1024 * 1024,
+        );
         let wire = |patch: &Patch| {
             patch
-                .to_durable(transfer_patch_limits())
+                .to_durable(limits)
                 .unwrap()
                 .to_deterministic_json()
                 .unwrap()
@@ -10422,9 +10413,9 @@ mod tests {
         );
     }
 
-    /// The expected values were produced over the same fixtures, edits and
-    /// limits. Computing the structural artifact digests late must leave every
-    /// durable byte unchanged.
+    /// The expected values were produced over the same fixtures and edits.
+    /// Computing the structural artifact digests late must leave every
+    /// durable byte of the operations unchanged.
     #[test]
     fn durable_wire_bytes_match_the_eager_digest_implementation() {
         let deck = || Snapshot::from_bytes(fixture("45543.ppt")).unwrap();
