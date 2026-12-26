@@ -5,7 +5,9 @@ use crate::format::docx::Node as WordNode;
 use std::fmt::Write as _;
 
 mod breaks;
+mod lists;
 pub(super) use breaks::Breaks;
+pub(super) use lists::Lists;
 
 #[derive(Default)]
 struct Table {
@@ -130,7 +132,7 @@ pub(super) fn finish(
             "dump skipped pictures in the DOCX body",
         ));
     }
-    Ok(())
+    Lists::finish(out, docx)
 }
 
 #[derive(Default)]

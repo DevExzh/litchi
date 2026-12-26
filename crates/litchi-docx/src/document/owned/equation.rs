@@ -106,6 +106,37 @@ impl<P: Clone> Edit<P> {
             .replace_math_paragraph_equations_at(paragraph, index, math)
     }
 
+    /// Show an inline equation on a line of its own; see
+    /// [`crate::document::raw::Tree::display_equation_at`].
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::document::raw::Tree::display_equation_at`].
+    pub fn display_equation_at(
+        &mut self,
+        paragraph: &ElementPath,
+        index: Position,
+    ) -> Result<&mut Self> {
+        self.inner_mut()?.display_equation_at(paragraph, index)?;
+        Ok(self)
+    }
+
+    /// Put the equations of a math paragraph into the line; see
+    /// [`crate::document::raw::Tree::inline_math_paragraph_at`].
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::document::raw::Tree::inline_math_paragraph_at`].
+    pub fn inline_math_paragraph_at(
+        &mut self,
+        paragraph: &ElementPath,
+        index: Position,
+    ) -> Result<&mut Self> {
+        self.inner_mut()?
+            .inline_math_paragraph_at(paragraph, index)?;
+        Ok(self)
+    }
+
     /// Remove one math paragraph of a paragraph; see
     /// [`crate::document::raw::Tree::remove_math_paragraph_at`].
     ///

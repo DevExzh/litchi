@@ -29,6 +29,7 @@ pub(super) fn project(expected: &mut serde_json::Value, format: FileFormat) {
                     && cfg!(any(feature = "conversion", feature = "markdown-equations"));
                 (native || doc, latex, latex)
             },
+            "formula" => (false, latex, latex),
             "omml" => (
                 matches!(format, Docx | Xlsx | Pptx),
                 word || native,

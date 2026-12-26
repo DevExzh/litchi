@@ -15,7 +15,7 @@
 //! `add` under a paragraph inserts inline math beside the paragraph's runs;
 //! under the body, a cell, a content control, a header, a footer or a note
 //! it inserts a display-equation paragraph. `set` replaces an equation's
-//! content from `latex` or `omml`, keeping the paragraph's properties and a
+//! content from `latex` or `omml` and its `mode`, keeping the paragraph's properties and a
 //! display equation's math-paragraph properties; `remove` removes an inline
 //! equation's `m:oMath`, a paragraph's math paragraph, or a display
 //! equation's paragraph (only its math when the paragraph is the last of a
@@ -226,14 +226,15 @@ impl Source {
 /// new equation object, its ProgID.
 struct Request {
     mode: Option<Mode>,
-    source: Source,
+    /// Always given on `add`.
+    source: Option<Source>,
     prog_id: Option<String>,
 }
 
 impl Request {
     /// Whether the request writes an OLE equation object.
     const fn is_object(&self) -> bool {
-        self.prog_id.is_some() || matches!(self.source, Source::Mtef(_))
+        self.prog_id.is_some() || matches!(self.source, Some(Source::Mtef(_)))
     }
 }
 
@@ -244,7 +245,8 @@ enum Mode {
 }
 
 /// Admit an equation's `add` or `set` properties: exactly one of `latex`,
-/// `omml` and `mtef`, and, for `add`, the `mode` and the `progId`.
+/// `omml` and `mtef`, the `mode`, which `set` also takes alone, and, for
+/// `add`, the `progId`.
 fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
     let props = crate::format::equation::inputs(props, FileFormat::Docx)?;
     let mut mode = None;
@@ -299,19 +301,23 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
                     .with_format(FileFormat::Docx)
             })?;
     }
-    let source = source.ok_or_else(|| {
-        Error::new(
-            Code::MissingProperty,
-            "a DOCX equation needs its content: latex or omml",
-        )
-        .with_property_wire("latex")
-        .with_format(FileFormat::Docx)
-    })?;
+    if source.is_none() && (mode.is_none() || matches!(operation, Operation::Add)) {
+        return Err(no_content());
+    }
     Ok(Request {
         mode,
         source,
         prog_id,
     })
+}
+
+fn no_content() -> Error {
+    Error::new(
+        Code::MissingProperty,
+        "a DOCX equation needs its content: latex or omml",
+    )
+    .with_property_wire("latex")
+    .with_format(FileFormat::Docx)
 }
 
 /// Refuse MTEF for Office Math, which holds none.
@@ -451,6 +457,9 @@ trait Equations {
         index: Position,
         math: &OfficeMath,
     ) -> Result<bool>;
+    /// Show the inline equation at `index` on a line of its own, or put the
+    /// math paragraph at `index` into the line.
+    fn set_mode(&mut self, paragraph: &ElementPath, index: Position, mode: Mode) -> Result<()>;
     fn remove(&mut self, paragraph: &ElementPath, which: ParagraphEquation) -> Result<()>;
     fn remove_paragraph(&mut self, paragraph: &ElementPath, index: Position) -> Result<()>;
     fn remove_element(&mut self, path: &ElementPath) -> Result<()>;
@@ -506,6 +515,20 @@ macro_rules! equations {
             ) -> Result<bool> {
                 self.replace_math_paragraph_equations_at(paragraph, index, math)
                     .map_err(leaf)
+            }
+
+            fn set_mode(
+                &mut self,
+                paragraph: &ElementPath,
+                index: Position,
+                mode: Mode,
+            ) -> Result<()> {
+                match mode {
+                    Mode::Display => self.display_equation_at(paragraph, index),
+                    Mode::Inline => self.inline_math_paragraph_at(paragraph, index),
+                }
+                .map_err(leaf)?;
+                Ok(())
             }
 
             fn remove(&mut self, paragraph: &ElementPath, which: ParagraphEquation) -> Result<()> {
@@ -686,6 +709,12 @@ impl Target {
     }
 }
 
+/// Order `targets` from the end, each once.
+fn last_first(targets: &mut Vec<Target>) {
+    targets.sort_by_key(|target| std::cmp::Reverse(target.key()));
+    targets.dedup_by(|left, right| left.key() == right.key());
+}
+
 impl Docx {
     /// `add` of an equation under a paragraph (inline) or a block container
     /// (display).
@@ -715,6 +744,7 @@ impl Docx {
             .with_property_wire("mode"));
         }
         request.mode = request.mode.or(named);
+        let source = request.source.as_ref().ok_or_else(no_content)?;
         if request.is_object() {
             if request.mode == Some(Mode::Display) || parent.element_kind() != Kind::Paragraph {
                 return Err(error(
@@ -722,7 +752,7 @@ impl Docx {
                     "an equation object is added inline, under a paragraph",
                 ));
             }
-            return self.add_object(editor, parent, node, &request.source);
+            return self.add_object(editor, parent, node, source);
         }
         match parent.element_kind() {
             Kind::Paragraph => {
@@ -732,7 +762,7 @@ impl Docx {
                         "display math is added under the body, a cell, a content control, a header, a footer or a note",
                     ));
                 }
-                self.add_inline(editor, parent, node, &request.source)
+                self.add_inline(editor, parent, node, source)
             },
             Kind::Body
             | Kind::Cell
@@ -747,7 +777,7 @@ impl Docx {
                         "inline math is added under a paragraph",
                     ));
                 }
-                self.add_display(editor, parent, node, &request.source)
+                self.add_display(editor, parent, node, source)
             },
             _ => Err(error(
                 Code::UnsupportedCapability,
@@ -933,35 +963,58 @@ impl Docx {
         }
         let request = request(props, Operation::Set)?;
         let mut targets = Vec::with_capacity(nodes.len());
+        let mut mode_only = Vec::new();
         for node in nodes {
-            if !request.source.matches(node)? {
+            if let Some(source) = &request.source
+                && source.matches(node)?
+            {
+                if request.mode.is_some() {
+                    mode_only.push(Target::of(self, node)?);
+                }
+            } else {
                 targets.push(Target::of(self, node)?);
             }
         }
-        let inline = targets
-            .iter()
-            .any(|target| matches!(target.which, Which::Inline(_)))
-            .then(|| inline_math(&request.source))
+        let source = request.source.as_ref();
+        let inline = source
+            .filter(|_| {
+                let mut targets = targets.iter();
+                targets.any(|target| matches!(target.which, Which::Inline(_)))
+            })
+            .map(inline_math)
             .transpose()?;
-        let display = targets
-            .iter()
-            .any(|target| matches!(target.which, Which::MathParagraph { .. }))
-            .then(|| display_math(&request.source))
+        let display = source
+            .filter(|_| {
+                let mut targets = targets.iter();
+                targets.any(|target| matches!(target.which, Which::MathParagraph { .. }))
+            })
+            .map(display_math)
             .transpose()?;
         let objects = targets
             .iter()
+            .chain(&mode_only)
             .any(|target| matches!(target.which, Which::Object(_)));
+        if objects && request.mode == Some(Mode::Display) {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "an equation object is always inline",
+            )
+            .with_property_wire("mode"));
+        }
         #[cfg(not(feature = "equation"))]
-        if objects {
+        if objects && source.is_some() {
             return Err(object::unavailable());
         }
         self.owner().check_source()?;
-        let stories = targets.iter().any(|target| target.story.is_some());
+        let stories = targets
+            .iter()
+            .chain(&mode_only)
+            .any(|target| target.story.is_some());
         let mut edit = self.equation_edit(editor, stories || objects)?;
-        for target in &targets {
+        for target in targets.iter().filter(|_| source.is_some()) {
             if let Which::Object(index) = target.which {
                 #[cfg(feature = "equation")]
-                {
+                if let Some(source) = source {
                     let eager = eager(&mut edit)?;
                     let story = target.story.as_ref().map(super::story::target);
                     let kind = eager
@@ -975,7 +1028,7 @@ impl Docx {
                     let size = eager
                         .existing_equation_object_font_size_pt(story, &target.paragraph, index)
                         .map_err(Error::from)?;
-                    let content = object::content(&request.source, Some(&kind), size)?;
+                    let content = object::content(source, Some(&kind), size)?;
                     eager
                         .set_equation_object_at(story, &target.paragraph, index, &content)
                         .map_err(Error::from)?;
@@ -1007,6 +1060,21 @@ impl Docx {
                 Ok(())
             })?;
         }
+        if let Some(mode) = request.mode {
+            targets.extend(mode_only);
+            // From the end, so that no change moves another place.
+            last_first(&mut targets);
+            for target in &targets {
+                let index = match (mode, target.which) {
+                    (Mode::Display, Which::Inline(index))
+                    | (Mode::Inline, Which::MathParagraph { index, .. }) => index,
+                    _ => continue,
+                };
+                in_story(&mut edit, target.story.as_ref(), |edit| {
+                    edit.set_mode(&target.paragraph, index, mode)
+                })?;
+            }
+        }
         edit.commit(self).map(Ok)
     }
 
@@ -1021,8 +1089,7 @@ impl Docx {
             targets.push(Target::of(self, node)?);
         }
         // Later equations first, so no removal shifts another.
-        targets.sort_by_key(|target| std::cmp::Reverse(target.key()));
-        targets.dedup_by(|left, right| left.key() == right.key());
+        last_first(&mut targets);
         let objects = targets
             .iter()
             .any(|target| matches!(target.which, Which::Object(_)));

@@ -245,8 +245,8 @@ fn ordinary_reports_hide_native_selection_fields() {
             "axis" => (true, false, false),
             // Charts are added, set and removed.
             "chart" => (true, true, true),
-            // Equations are added, set and removed.
-            "equation" => (true, true, true),
+            // Equations and embedded objects are added, set and removed.
+            "equation" | "ole" => (true, true, true),
             "sdt" => (true, true, true),
             "revision" => (true, false, false),
             "section" | "shape" | "textbox" => (true, true, false),
@@ -316,25 +316,42 @@ fn ordinary_reports_hide_native_selection_fields() {
                             | "rStyle"
                     );
                 if paragraph_initial_run {
-                    assert!(!property.get(), "{}", property.name());
+                    // What all runs have in common is read too.
+                    let shared = matches!(
+                        property.name(),
+                        "font.latin"
+                            | "font.ea"
+                            | "font.cs"
+                            | "font.asciiTheme"
+                            | "font.hAnsiTheme"
+                            | "font.eaTheme"
+                            | "font.csTheme"
+                            | "size.cs"
+                            | "bold.cs"
+                            | "italic.cs"
+                            | "underline.color"
+                            | "rStyle"
+                    );
+                    assert_eq!(property.get(), shared, "{}", property.name());
                     assert_eq!(
                         property.set(),
-                        matches!(
-                            property.name(),
-                            "font"
-                                | "size"
-                                | "bold"
-                                | "italic"
-                                | "underline"
-                                | "strike"
-                                | "highlight"
-                                | "color"
-                                | "textOutline"
-                                | "textFill"
-                                | "w14shadow"
-                                | "w14glow"
-                                | "w14reflection"
-                        ),
+                        shared
+                            || matches!(
+                                property.name(),
+                                "font"
+                                    | "size"
+                                    | "bold"
+                                    | "italic"
+                                    | "underline"
+                                    | "strike"
+                                    | "highlight"
+                                    | "color"
+                                    | "textOutline"
+                                    | "textFill"
+                                    | "w14shadow"
+                                    | "w14glow"
+                                    | "w14reflection"
+                            ),
                         "{}",
                         property.name()
                     );
@@ -538,15 +555,29 @@ fn ordinary_reports_hide_native_selection_fields() {
                 let object = cfg!(feature = "equation");
                 let latex = cfg!(feature = "markdown-equations");
                 let expected = match property.name() {
-                    "mode" => (true, true, false),
+                    "mode" => (true, true, true),
                     "omml" => (true, true, true),
                     "latex" => (object, latex, latex),
+                    "formula" => (false, latex, latex),
                     "mtef" => (object, object, object),
                     "progId" => (true, object, false),
                     "error" => (object, false, false),
                     other => panic!("unexpected equation key {other}"),
                 };
                 assert_eq!((property.get(), property.add(), property.set()), expected);
+            } else if element.name() == "ole" {
+                // Its file is never reported, and the hints about a new
+                // file count only when the object is added.
+                let name = property.name();
+                let input = matches!(name, "src" | "preview" | "embedExt" | "oleKind");
+                let set = matches!(name, "src" | "progId" | "width" | "height");
+                assert_eq!(property.get(), !input, "ole {name}");
+                assert_eq!(property.set(), set, "ole {name}");
+                assert_eq!(
+                    property.add(),
+                    set || input || name == "contentType",
+                    "ole {name}"
+                );
             } else if element.name() == "document" {
                 let name = property.name();
                 let (get, set) = match name {

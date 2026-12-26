@@ -180,7 +180,10 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         feature = "xls",
         feature = "xlsx"
     ))]
-    if canonical == "equation" && crate::format::equation::writes_latex(adapter.format()) {
+    if canonical == "equation"
+        && adapter.format() != FileFormat::Docx
+        && crate::format::equation::writes_latex(adapter.format())
+    {
         return &[PropAlias {
             name: "latex",
             alias: "formula",

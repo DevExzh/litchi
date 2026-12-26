@@ -141,7 +141,7 @@ pub(super) const fn projection<const N: usize>(
                 FileFormat::Pptx => writes_latex(format) && !matches!(key, b"progId" | b"mtef"),
                 FileFormat::Docx => {
                     matches!(key, b"omml" | b"mode")
-                        || (matches!(key, b"latex") && writes_latex(format))
+                        || (matches!(key, b"latex" | b"formula") && writes_latex(format))
                 },
                 _ => false,
             };

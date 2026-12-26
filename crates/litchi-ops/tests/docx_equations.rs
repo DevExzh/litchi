@@ -467,10 +467,10 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
     let error = file
         .set(
             inline.as_str(),
-            props! { litchi_ops::Key::wire("mode") => "display" },
+            props! { litchi_ops::Key::wire("mode") => "between" },
         )
-        .expect_err("mode is chosen when adding");
-    assert_eq!(error.code(), Code::UnsupportedProperty);
+        .expect_err("an equation is inline or display math");
+    assert_eq!(error.code(), Code::InvalidValue);
     // OMML holding what an equation does not own is an invalid value.
     for omml in [
         r#"<m:oMath xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><m:r><v:shape><v:imagedata o:relid="rId3"/></v:shape></m:r></m:oMath>"#,
