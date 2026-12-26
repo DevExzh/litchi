@@ -470,21 +470,44 @@ impl SourceWorksheet {
     ///
     /// Returns a package, XML or limit error if a report cannot be read.
     pub fn pivot_reports(&self) -> Result<Vec<crate::pivot::Report>> {
+        self.iter_pivot_reports(Default::default())?.collect()
+    }
+
+    /// Iterate in worksheet relationship order, loading each view on demand.
+    #[doc(hidden)]
+    pub fn iter_pivot_reports(
+        &self,
+        labels: litchi_sheet::pivot::read::LabelBudget,
+    ) -> Result<litchi_sheet::pivot::read::Reports<'static, Error>> {
+        use crate::pivot::reader::reports;
         self.owner.execution_check()?;
-        self.finish_result(crate::pivot::reader::reports::source(
-            &self.owner.package,
-            &self.data.part_uri,
-            self.name(),
+        let names = self.finish_result((|| {
+            let part = self.owner.package.part(&self.data.part_uri)?;
+            reports::table_names(part.rels())
+        })())?;
+        let sheet = self.clone();
+        Ok(litchi_sheet::pivot::read::Reports::new(
+            names.len(),
+            move |index| {
+                sheet.owner.execution_check()?;
+                sheet.finish_result(reports::source(
+                    &sheet.owner.package,
+                    &names[index],
+                    sheet.name(),
+                    &labels,
+                ))
+            },
         ))
     }
 
     /// PivotTable definitions belonging to this worksheet, in relationship order.
     pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
         use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+        let labels = litchi_sheet::pivot::read::LabelBudget::new();
         self.read_related(
             &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
             ct::SML_PIVOT_TABLE,
-            super::super::worksheet::parse_pivot,
+            |xml| super::super::worksheet::parse_pivot_with(xml, &labels),
         )
     }
 
@@ -521,7 +544,7 @@ impl SourceWorksheet {
         &self,
         types: &[&str],
         content_type: &str,
-        parse: fn(&[u8]) -> Result<T>,
+        parse: impl Fn(&[u8]) -> Result<T>,
     ) -> Result<Vec<T>> {
         self.owner.execution_check()?;
         let result = (|| {
