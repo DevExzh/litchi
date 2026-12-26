@@ -39,10 +39,10 @@ use crate::sheet_features::edit as feature;
 pub use model::{
     Alignment, Book, Border, Cell, CellStyle, CellStyleKind, Color, ColumnInfo, CompareOp,
     ConditionalFormat, DefinedName, ErrorStyle, ExternalBook, Fill, Font, FormatRule, FormatStyle,
-    Formula, FormulaKind, HAlign, Hyperlink, Line, LineStyle, Margins, NameScope, Note,
-    Orientation, PageSetup, Pane, Pattern, Range, ReadingOrder, RichText, RowInfo, Run, Script,
-    Sheet, SheetProtection, SheetView, Styles, Underline, VAlign, Validation, ValidationKind,
-    Value, Visibility, WorkbookProtection, Xf,
+    Formula, FormulaKind, HAlign, Hyperlink, IconThreshold, Line, LineStyle, Margins, NameScope,
+    Note, Orientation, PageSetup, Pane, Pattern, Range, ReadingOrder, RichText, RowInfo, Run,
+    Script, Sheet, SheetProtection, SheetView, Styles, Underline, VAlign, Validation,
+    ValidationKind, Value, Visibility, WorkbookProtection, Xf,
 };
 
 /// The last BIFF8 row.
@@ -1300,6 +1300,34 @@ impl<'a> Writer<'a> {
                         percent: *percent,
                         rank: *rank,
                     }),
+                    FormatRule::IconSet {
+                        set,
+                        thresholds,
+                        reverse,
+                        show_value,
+                    } => thresholds
+                        .iter()
+                        .map(|threshold| {
+                            let formula = threshold
+                                .formula
+                                .as_ref()
+                                .map(|formula| self.encode_plain(formula, Root::Cell, origin))
+                                .transpose()
+                                .ok()?;
+                            let bound = feature::Threshold {
+                                kind: threshold.kind,
+                                number: threshold.number,
+                                formula,
+                            };
+                            Some((bound, threshold.inclusive))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .map(|thresholds| feature::FormatRule::ComparedIconSet {
+                            set: *set,
+                            thresholds,
+                            reverse: *reverse,
+                            show_value: *show_value,
+                        }),
                 };
                 let Some(rule) = rule else {
                     indices.push(rule_index);

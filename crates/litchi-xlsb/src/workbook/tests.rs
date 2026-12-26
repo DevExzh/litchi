@@ -74,6 +74,7 @@ fn empty_workbook() -> Workbook {
         tolerance: crate::leniency::ToleranceReport::default(),
         leniency: crate::leniency::Leniency::Strict,
         semantic_limits: crate::SemanticLimits::new(),
+        flags: Default::default(),
     }
 }
 
@@ -420,6 +421,7 @@ fn parse_external_link_with_relationship_type(
         tolerance: crate::leniency::ToleranceReport::default(),
         leniency: crate::leniency::Leniency::Strict,
         semantic_limits: crate::SemanticLimits::new(),
+        flags: Default::default(),
     };
     let mut budget = ExternalLinkLimits::default().budget();
     workbook.load_external_book_with_budget(&uri, &mut budget)
@@ -1408,6 +1410,7 @@ fn reads_external_book_metadata_from_local_fixture() {
         tolerance: crate::leniency::ToleranceReport::default(),
         leniency: crate::leniency::Leniency::Strict,
         semantic_limits: crate::SemanticLimits::new(),
+        flags: Default::default(),
     };
     let uri = PackURI::new("/xl/externalLinks/externalLink1.bin").unwrap();
     let mut budget = ExternalLinkLimits::default().budget();
@@ -1827,6 +1830,7 @@ fn workbook_projection(workbook: &Workbook) -> String {
         tolerance,
         leniency,
         semantic_limits,
+        flags,
     } = workbook;
     let package = package_digest(package).join("\n  ");
     let styles = styles_projection(styles);
@@ -1846,7 +1850,7 @@ fn workbook_projection(workbook: &Workbook) -> String {
          structured_tables={structured_tables:?}\nchart_sheets={chart_sheets:?}\n\
          sheet_drawings={sheet_drawings:?}\ndrawing_load_policy={drawing_load_policy:?}\n\
          connections={connections:?}\ntolerance={tolerance:?}\nleniency={leniency:?}\n\
-         semantic_limits={semantic_limits:?}"
+         semantic_limits={semantic_limits:?}\nflags={flags:?}"
     )
 }
 

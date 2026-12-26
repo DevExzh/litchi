@@ -838,6 +838,30 @@ pub enum FormatRule {
         /// How many values (or what percentage).
         rank: u16,
     },
+    /// An icon for each band of values.
+    IconSet {
+        /// The BIFF8 icon set, 0 (three arrows) to 16 (five quarters).
+        set: u8,
+        /// The lower bound of each icon, lowest first.
+        thresholds: Vec<IconThreshold>,
+        /// The icons are in reverse order.
+        reverse: bool,
+        /// The cell value is shown beside the icon.
+        show_value: bool,
+    },
+}
+
+/// The lower bound of one icon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IconThreshold {
+    /// The BIFF8 kind: 1 number, 4 percent, 5 percentile, 7 formula.
+    pub kind: u8,
+    /// The number, unless a formula supplies the bound.
+    pub number: Option<f64>,
+    /// The formula of kind 7.
+    pub formula: Option<Expr>,
+    /// The bound itself belongs to the icon.
+    pub inclusive: bool,
 }
 
 /// The differential format of a conditional-format rule.

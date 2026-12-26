@@ -10,6 +10,28 @@ use std::collections::{BTreeSet, HashMap};
 const MAX_RANGES: usize = 64;
 type Address = (u32, u32);
 
+/// The colors and typefaces of a new workbook's theme, in the order of
+/// [`crate::format::workbook::settings::THEME_PROPS`]. An empty typeface is
+/// not reported.
+pub(super) static THEME: [&str; 16] = [
+    "#4472C4",
+    "#ED7D31",
+    "#A5A5A5",
+    "#FFC000",
+    "#5B9BD5",
+    "#70AD47",
+    "#0563C1",
+    "#954F72",
+    "#000000",
+    "#44546A",
+    "#FFFFFF",
+    "#E7E6E6",
+    "Calibri Light",
+    "",
+    "Calibri",
+    "",
+];
+
 /// Where one cell of a mixed format goes if the format loses its range slot.
 enum Slot {
     /// The item that writes the cell's value.
