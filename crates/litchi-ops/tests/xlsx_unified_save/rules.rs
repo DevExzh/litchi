@@ -463,3 +463,37 @@ fn differential_appearance_loss_is_reported_once_per_sheet() {
         );
     }
 }
+
+#[test]
+fn print_name_aliases_do_not_depend_on_declaration_order() {
+    let sheet = format!(r#"<worksheet xmlns="{MAIN}"><sheetData/></worksheet>"#);
+    for (name, area) in [("Print_Area", "$A$1:$D$5"), ("Print_Titles", "$1:$2")] {
+        let alias =
+            format!(r#"<definedName name="MyArea" localSheetId="0">_xlnm.{name}</definedName>"#);
+        let print = format!(
+            r#"<definedName name="_xlnm.{name}" localSheetId="0">Data!{area}</definedName>"#
+        );
+        for pair in [format!("{alias}{print}"), format!("{print}{alias}")] {
+            let names = format!("<definedNames>{pair}</definedNames>");
+            let file = open_bytes_owner(package_with_parts(false, &sheet, &names, ""), false);
+            let dump = file.dump().unwrap();
+            assert_eq!(
+                dump.items()
+                    .iter()
+                    .filter(|i| i.kind.as_deref() == Some("namedrange"))
+                    .count(),
+                1,
+                "{pair}"
+            );
+            let blank = create(FileFormat::Xlsx).unwrap();
+            let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+            let xml = String::from_utf8(member(
+                &commit.file().to_bytes().unwrap(),
+                "xl/workbook.xml",
+            ))
+            .unwrap();
+            assert!(xml.contains("MyArea") && xml.contains(area), "{xml}");
+            assert_eq!(xml.matches("<definedName ").count(), 2);
+        }
+    }
+}

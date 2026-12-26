@@ -145,6 +145,20 @@ pub(super) struct Sheets {
     warnings: Vec<super::Error>,
 }
 
+// The print area and print titles are sheet-local built-ins. Worksheet
+// settings own their definitions and must precede aliases of those names.
+fn print_name(props: &Props<'_>) -> Option<bool> {
+    if props.get(Key::wire("printArea")).is_some() {
+        Some(true)
+    } else if props.get(Key::wire("printTitleRows")).is_some()
+        || props.get(Key::wire("printTitleCols")).is_some()
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 impl Sheets {
     #[inline(never)]
     fn push(
@@ -369,9 +383,20 @@ impl Sheets {
 
     #[cold]
     pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
-        node.dump_names(&out.items, &mut out.warnings, &mut |index, props| {
-            self.add(index, "named ranges", ElementKind::NamedRange, props);
-        });
+        let mut managed = std::collections::HashSet::new();
+        for item in &self.items {
+            if let Some(area) = print_name(&item.props) {
+                managed.insert((item.index, area));
+            }
+        }
+        node.dump_names(
+            &out.items,
+            &managed,
+            &mut out.warnings,
+            &mut |index, props| {
+                self.add(index, "named ranges", ElementKind::NamedRange, props);
+            },
+        );
     }
 
     #[cold]
@@ -537,7 +562,7 @@ impl Sheets {
             {
                 let name = kind == Some(ElementKind::NamedRange);
                 if (name && names_full) || budget.admit(index, Some(&props), 0).is_none() {
-                    names_full |= name;
+                    names_full |= name || print_name(&props).is_some();
                     // A populated anchor already has a command. Preserve its
                     // merge even when a separate list would exceed the budget.
                     if let Some(list) = props
@@ -591,13 +616,17 @@ impl Sheets {
                 .iter()
                 .filter(|i| i.kind.as_deref() == Some("sheet"))
                 .count();
-            let mut body = name + names;
+            let print = |item: &BatchItem<'_>| {
+                names != 0 && item.props.as_ref().and_then(print_name).is_some()
+            };
+            let mut body = name + names + out.items[first..].iter().filter(|i| print(i)).count();
             let mut dest: Vec<_> = out.items[first..]
                 .iter()
                 .map(|item| {
                     let next = match item.kind.as_deref() {
                         Some("sheet") => &mut tab,
                         Some("namedrange") => &mut name,
+                        _ if print(item) => &mut name,
                         _ => &mut body,
                     };
                     *next += 1;

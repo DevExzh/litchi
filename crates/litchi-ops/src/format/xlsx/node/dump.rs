@@ -223,6 +223,7 @@ impl super::Node<'_> {
     pub(crate) fn dump_names(
         &self,
         items: &[crate::BatchItem<'_>],
+        managed: &std::collections::HashSet<(usize, bool)>,
         warnings: &mut Vec<crate::Error>,
         add: &mut dyn FnMut(usize, crate::Props<'static>),
     ) {
@@ -252,16 +253,17 @@ impl super::Node<'_> {
         let mut done = vec![None; names.len()];
         let mut chain = Vec::new();
         let mut omitted = std::collections::HashSet::new();
-        for mut i in 0..names.len() {
-            // Worksheet settings restore the sheet-local print names.
-            if names[i].local_sheet_id.is_some()
-                && matches!(
-                    table.entries()[i].builtin,
-                    Some(BuiltinName::PrintArea | BuiltinName::PrintTitles)
-                )
+        // Classify all sheet-owned names before following any alias.
+        for (i, entry) in table.entries().iter().enumerate() {
+            if let Some(id) = names[i].local_sheet_id
+                && let Some(builtin @ (BuiltinName::PrintArea | BuiltinName::PrintTitles)) =
+                    entry.builtin
             {
-                done[i] = Some(false);
+                done[i] =
+                    Some(managed.contains(&(id as usize + 1, builtin == BuiltinName::PrintArea)));
             }
+        }
+        for mut i in 0..names.len() {
             if done[i].is_some() {
                 continue;
             }
