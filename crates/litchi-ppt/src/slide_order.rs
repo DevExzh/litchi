@@ -1243,6 +1243,7 @@ impl Snapshot {
             dual_text_only,
             edit_report: Default::default(),
             source: self.clone(),
+            allocation_base: self.clone(),
             working: self.clone(),
             document: self.document.edit(),
             changes: Vec::new(),
@@ -1394,6 +1395,7 @@ impl Snapshot {
             // inner commit computes none.
             let structural_artifact = current.artifact_digest().to_owned();
             let mut transaction = current.edit()?;
+            transaction.allocation_base = self.clone();
             while index < operations.len() && !is_formatting_operation(&operations[index].op) {
                 apply_durable_structural(
                     &mut transaction,
@@ -1981,6 +1983,10 @@ pub(crate) struct Transaction {
     pub(crate) dual_text_only: bool,
     pub(crate) edit_report: crate::leniency::ToleranceReport,
     source: Snapshot,
+    /// New persist identifiers follow those of this presentation, also after
+    /// the edit released records. A stored patch replays in several
+    /// transactions, which all name the presentation it started from.
+    allocation_base: Snapshot,
     working: Snapshot,
     document: document_structure::Transaction,
     changes: Vec<Change>,
@@ -6326,15 +6332,18 @@ fn require_master_closure(target: &Snapshot, donor: &Snapshot, master_id: u32) -
     }
 }
 
-fn next_persist_id(source: &Snapshot, inserted: &BTreeMap<u32, Vec<u8>>) -> Result<u32> {
-    let editor = crate::embedded::object::Editor::open_records_arc_with_limit(
-        source.shared_bytes(),
-        source.limits.max_package_bytes,
-        source.limits,
-    )?;
-    editor
-        .persist_ids()
-        .into_iter()
+/// The first persist identifier above those of both presentations and of the
+/// staged records.
+fn next_persist_id(
+    base: &Snapshot,
+    working: &Snapshot,
+    inserted: &BTreeMap<u32, Vec<u8>>,
+) -> Result<u32> {
+    let mut used = records_of(working)?.persist_ids();
+    if !base.artifact.same_allocation(&working.artifact) {
+        used.extend(records_of(base)?.persist_ids());
+    }
+    used.into_iter()
         .chain(inserted.keys().copied())
         .max()
         .unwrap_or(0)

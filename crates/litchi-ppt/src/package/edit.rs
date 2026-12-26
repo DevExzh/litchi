@@ -374,7 +374,9 @@ impl Patch {
     /// contents of every record the edit changed, under its native persist
     /// identifier. On a presentation that still has all of those records as
     /// the edit left them, the undo restores the originals together.
-    /// Otherwise it replays the operations one by one.
+    /// Otherwise it replays the operations one by one. The undo of a text
+    /// change in a file that also holds a PowerPoint 95 presentation restores
+    /// the text, but not the streams of that older presentation.
     ///
     /// # Errors
     ///
