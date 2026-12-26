@@ -134,11 +134,7 @@ pub(crate) enum ObjectKind {
 
 #[derive(Clone)]
 pub(crate) enum Operation {
-    PutTable {
-        page: Option<usize>,
-        name: String,
-        table: Box<Table>,
-    },
+    PutTable(std::sync::Arc<table::Placement>),
     AddObject {
         page: usize,
         kind: ObjectKind,
@@ -2257,9 +2253,7 @@ pub(crate) fn apply(source: &crate::core::OwnedPackage, operation: &Operation) -
     let content = String::from_utf8(source.get_file("content.xml")?)
         .map_err(|cause| Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {cause}")))?;
     let (updated, resources) = match operation {
-        Operation::PutTable { page, name, table } => {
-            (table.place(source, &content, *page, name)?, Vec::new())
-        },
+        Operation::PutTable(place) => (place(source, &content)?, Vec::new()),
         Operation::AddObject {
             page,
             kind,

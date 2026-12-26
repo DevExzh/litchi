@@ -6,8 +6,24 @@ use super::{
 use litchi_core::Result;
 use litchi_odf_common::{core::OwnedPackage, drawing::style::StartTag};
 
+// Re-resolve style names in the destination on replay. Keep the renderer with
+// the typed edit, so unrelated scene edits need no rich table serializer.
+pub(crate) type Placement = dyn Fn(&OwnedPackage, &str) -> Result<String>
+    + Send
+    + Sync
+    + std::panic::UnwindSafe
+    + std::panic::RefUnwindSafe;
+
 impl Table {
-    pub(super) fn place(
+    pub(crate) fn placement(&self, page: Option<usize>, name: &str) -> super::Operation {
+        let table = self.clone();
+        let name = name.to_owned();
+        super::Operation::PutTable(std::sync::Arc::new(move |source, content| {
+            table.place(source, content, page, &name)
+        }))
+    }
+
+    fn place(
         &self,
         source: &OwnedPackage,
         content: &str,

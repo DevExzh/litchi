@@ -965,3 +965,24 @@ fn typed_tables_accept_missing_or_empty_automatic_styles() {
         );
     }
 }
+
+#[test]
+fn replacing_a_staged_table_publishes_its_new_dimensions() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut tx = source.edit().unwrap();
+    tx.add("Table", "body").unwrap();
+    let cell = Cell::new(RichText::plain("Cell").unwrap());
+    let first = Table::new("Grid", vec![vec![cell.clone()]]).unwrap();
+    let next = Table::new("Replaced", vec![vec![cell; 2]; 3]).unwrap();
+    tx.add_table(0usize, &first).unwrap();
+    tx.replace_table("Grid", &next).unwrap();
+    let file = tx.commit().unwrap().into_package();
+    let presentation = file.presentation().unwrap();
+    let scene = litchi_odp::scene::Scene::parse(presentation.content_xml()).unwrap();
+    let frame = scene.pages()[0]
+        .objects()
+        .iter()
+        .find(|o| o.table().is_some())
+        .unwrap();
+    assert_eq!((frame.width(), frame.height()), (Some("10cm"), Some("6cm")));
+}
