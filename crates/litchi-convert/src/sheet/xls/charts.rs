@@ -168,19 +168,6 @@ impl Cache {
     }
 }
 
-fn scale_value(value: f64, log: bool, lost: &mut bool) -> Option<f64> {
-    if !log {
-        return Some(value);
-    }
-    let v = 10f64.powf(value);
-    if v.is_finite() && v > 0.0 {
-        Some(v)
-    } else {
-        *lost = true;
-        None
-    }
-}
-
 fn axes(
     chart: &mut dst::Chart,
     axes: &[src::Axis],
@@ -222,14 +209,12 @@ fn axes(
         } else {
             let mut val = dst::ValueAxis::new(id, pos, 3 - id);
             if let Some(s) = axis.and_then(|a| a.scale.as_ref()) {
-                let log = s.flags & 0x20 != 0;
-                val.log_base = log.then_some(10.0);
-                if s.flags & 1 == 0 {
-                    val.min = scale_value(s.minimum, log, lost);
+                if let Some(settings) = sources[index].and_then(|i| details.axes.get(i)) {
+                    val.log_base = settings.log_base;
+                    [val.min, val.max] = settings.bounds;
                 }
-                if s.flags & 2 == 0 {
-                    val.max = scale_value(s.maximum, log, lost);
-                }
+                *lost |= (s.flags & 1 == 0 && val.min.is_none())
+                    || (s.flags & 2 == 0 && val.max.is_none());
                 val.major_unit = (s.flags & 4 == 0 && s.major > 0.0).then_some(s.major);
                 val.minor_unit = (s.flags & 8 == 0 && s.minor > 0.0).then_some(s.minor);
                 if s.flags & 0x40 != 0 {
@@ -252,7 +237,11 @@ fn axes(
             if s.flags & 0x80 != 0 {
                 common.cross_mode = dst::axis::AxisCrossMode::Max;
             } else if s.flags & 0x10 == 0 {
-                common.crosses_at = scale_value(s.crossing, s.flags & 0x20 != 0, lost);
+                common.crosses_at = match other.and_then(|i| details.axes.get(i)?.crossing) {
+                    Some(src::AxisCrossing::At(n)) if n.is_finite() => Some(n),
+                    _ => None,
+                };
+                *lost |= common.crosses_at.is_none();
             }
         } else if let Some(r) = other_range {
             if r.maximum {
