@@ -240,8 +240,10 @@ impl<'a> Parser<'a> {
             return Ok(Some(frame));
         }
         if let Some(style_id) = state.paragraph.paragraph_style {
-            if let Some(frame) = self
-                .stylesheet
+            let styles = self
+                .base
+                .map_or(&self.stylesheet, crate::raw::Tree::stylesheet);
+            if let Some(frame) = styles
                 .inheritance_chain(crate::StyleType::Paragraph, style_id)?
                 .iter()
                 .rev()

@@ -28,6 +28,12 @@ impl<'a> Parser<'a> {
         self
     }
 
+    /// Look up fonts and styles in another document.
+    pub(crate) fn with_base(mut self, base: Option<&'a crate::raw::Tree<'static>>) -> Self {
+        self.base = base;
+        self
+    }
+
     /// Seed the parser's report with the repairs the lexer already applied,
     /// so the document reports both phases in discovery order.
     pub(crate) fn with_tolerance_report(
@@ -57,6 +63,7 @@ impl<'a> Parser<'a> {
             },
             tolerance: crate::leniency::ToleranceReport::default(),
             uninterpretable_groups: Vec::new(),
+            base: None,
             retainable_failure: None,
             nested_entry_controls: None,
             mixed_story_baselines: RefCell::new(Vec::new()),

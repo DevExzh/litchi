@@ -39,6 +39,7 @@ mod objects;
 mod picture;
 pub(crate) mod removal;
 mod scripts;
+mod story;
 pub(super) mod table;
 mod update;
 
@@ -180,6 +181,11 @@ pub(crate) fn add_command(
     replay: bool,
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
+    if story::adds(&parent, &node) {
+        let mut stories = story::Stories::new(file)?;
+        let path = stories.add(&parent, &node, limits, replay, 0)?;
+        return Ok((stories.commit(limits, false)?, path));
+    }
     let parent = resolve_exact(file, &parent)?;
     if let Some(kind) = table::structure::kind(&node) {
         return table::structure::add(file, &parent, kind, &node, limits)
@@ -501,6 +507,13 @@ fn set_properties(
     if metadata::is_target(&target) {
         return metadata::set(file, &props, limits);
     }
+    if story::sets(&target, &props)
+        && let Some(path) = target.path()
+    {
+        let mut stories = story::Stories::new(file)?;
+        stories.set(path, &props, limits, 0)?;
+        return stories.commit(limits, false);
+    }
     let named_style = super::nav::style_path(&target)?;
     if let Some(path) = target.path().or(named_style.as_ref())
         && matches!(path.path().steps(), [styles, _] if styles.name().eq_ignore_ascii_case("styles"))
@@ -783,8 +796,8 @@ enum MutationTargets {
 fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
     match node.element_kind() {
         super::Kind::Paragraph if node.body_paragraph().is_some() => Some(MutationKind::Paragraph),
-        super::Kind::Run => Some(MutationKind::Run),
-        super::Kind::Picture => Some(MutationKind::Picture),
+        super::Kind::Run if node.paragraph_position().is_some() => Some(MutationKind::Run),
+        super::Kind::Picture if node.paragraph_position().is_some() => Some(MutationKind::Picture),
         super::Kind::Section
         | super::Kind::Bookmark
         | super::Kind::Hyperlink
@@ -1109,6 +1122,13 @@ pub(crate) fn remove_with_limits<'p>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
+    if story::removes(&target)
+        && let Some(path) = target.path()
+    {
+        let mut stories = story::Stories::new(file)?;
+        stories.remove(path, limits, 0)?;
+        return stories.commit(limits, false);
+    }
     let mut removed_bytes = 0usize;
     let targets = resolve_mutation_targets(
         file,
