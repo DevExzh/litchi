@@ -684,3 +684,15 @@ fn rtf_uses_the_forms_that_word_reads() {
     let borders = rtf(cell_borders());
     assert!(borders.contains("\\clbrdrt\\brdrnone"));
 }
+
+/// A paragraph of RTF without a style has the style Normal, and states its
+/// own lines all the same.
+#[test]
+fn an_rtf_paragraph_without_lines_has_none_of_its_style() {
+    let rtf = r"{\rtf1{\stylesheet{\brdrt\brdrs\brdrw20 \brdrb\brdrs\brdrw20 Normal;}}\pard\brdrt\brdrs\brdrw20 \brdrb\brdrs\brdrw20 framed\par\pard plain\par}";
+    let document = read(rtf.as_bytes(), FileFormat::Rtf);
+    assert_eq!(
+        see_paragraph_borders(&document),
+        "framed true true; plain false false; "
+    );
+}

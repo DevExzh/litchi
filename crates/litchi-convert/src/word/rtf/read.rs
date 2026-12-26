@@ -995,7 +995,7 @@ pub(super) fn lower(
         }
         let mut paragraph = Paragraph {
             props: styles
-                .paragraph(&para.properties, raw)
+                .paragraph_of_text(&para.properties, raw)
                 .minus(&doc.defaults.paragraph),
             ..Default::default()
         };
@@ -1924,7 +1924,7 @@ fn section_props(
                 inlines.extend(items);
             }
             text_items(&mut inlines, &p.text[from..], &props, budget)?;
-            let props = styles.paragraph(&p.paragraph, raw);
+            let props = styles.paragraph_of_text(&p.paragraph, raw);
             budget.charge(retained::para_heap(&props))?;
             budget.reserve(&mut blocks, 1)?;
             blocks.push(Block::Paragraph(Paragraph {

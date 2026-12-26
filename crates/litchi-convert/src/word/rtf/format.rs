@@ -193,6 +193,16 @@ impl Styles {
         props
     }
 
+    /// The properties of a paragraph of text: without a style it has the
+    /// style Normal, number 0.
+    pub(super) fn paragraph_of_text(&self, p: &r::Paragraph, raw: &r::Tree<'_>) -> ParaProps {
+        let mut props = self.paragraph(p, raw);
+        if props.style.is_none() {
+            self.switch_off(&mut props, self.paragraphs.get(&0).copied());
+        }
+        props
+    }
+
     pub(super) fn paragraph(&self, p: &r::Paragraph, raw: &r::Tree<'_>) -> ParaProps {
         let logical = &p.logical_indentation;
         let mut props = ParaProps {
