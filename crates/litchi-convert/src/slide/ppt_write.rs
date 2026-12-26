@@ -3,6 +3,8 @@
 //!
 //! Slide masters and layouts are mapped to native master drawings.
 
+mod sounds;
+
 use litchi_core::{FileFormat, Position, RGBColor};
 use litchi_ppt::odraw::Native;
 use litchi_ppt::writer::shape_style::{
@@ -45,6 +47,7 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
+        sounds: sounds::Sounds::default(),
     };
     let masters = writer.masters()?;
     writer.write(&masters)?;
@@ -288,6 +291,7 @@ struct Writer<'d, 'r, 'o> {
     recorder: &'r mut Recorder<'o>,
     builder: Builder,
     fonts: HashMap<String, u16>,
+    sounds: sounds::Sounds,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
 }
 
@@ -1101,90 +1105,10 @@ impl Writer<'_, '_, '_> {
                         )?;
                         return Ok(());
                     };
-                    let object = match payload.media_kind {
-                        Some(litchi_pptx::authoring::MediaKind::Audio)
-                            if matches!(
-                                payload.content_type.as_str(),
-                                "audio/wav" | "audio/x-wav"
-                            ) && !payload.bytes.is_empty() =>
-                        {
-                            let sound = self
-                                .builder
-                                .add_embedded_sound("media.wav", payload.bytes.clone())
-                                .map_err(write_error)?;
-                            litchi_ppt::external_media::Object::EmbeddedWav(
-                                litchi_ppt::external_media::EmbeddedWav {
-                                    media: litchi_ppt::external_media::Media {
-                                        id: 1,
-                                        loop_playback: false,
-                                        rewind_after_playing: false,
-                                        narration: false,
-                                        unused: [0, 0],
-                                    },
-                                    sound_id: Some(sound.get()),
-                                    duration_ms: 0,
-                                },
-                            )
-                        },
-                        Some(litchi_pptx::authoring::MediaKind::Audio)
-                            if let Some(target) = payload.target.clone() =>
-                        {
-                            let Some(kind) = linked_audio_kind(&payload.content_type, &target)
-                            else {
-                                self.recorder.dropped(
-                                    Category::Media,
-                                    location,
-                                    Reason::NotRepresentable,
-                                )?;
-                                return Ok(());
-                            };
-                            litchi_ppt::external_media::Object::LinkedAudio(
-                                litchi_ppt::external_media::LinkedAudio {
-                                    kind,
-                                    media: litchi_ppt::external_media::Media {
-                                        id: 1,
-                                        loop_playback: false,
-                                        rewind_after_playing: false,
-                                        narration: false,
-                                        unused: [0, 0],
-                                    },
-                                    path: Some(target),
-                                },
-                            )
-                        },
-                        Some(litchi_pptx::authoring::MediaKind::Video)
-                            if let Some(target) = payload.target.clone() =>
-                        {
-                            let Some(kind) = movie_kind(&payload.content_type, &target) else {
-                                self.recorder.dropped(
-                                    Category::Media,
-                                    location,
-                                    Reason::NotRepresentable,
-                                )?;
-                                return Ok(());
-                            };
-                            litchi_ppt::external_media::Object::Movie(
-                                litchi_ppt::external_media::Movie {
-                                    kind,
-                                    video: litchi_ppt::external_media::Video {
-                                        media: litchi_ppt::external_media::Media {
-                                            id: 1,
-                                            loop_playback: false,
-                                            rewind_after_playing: false,
-                                            narration: false,
-                                            unused: [0, 0],
-                                        },
-                                        path: Some(target),
-                                    },
-                                },
-                            )
-                        },
-                        _ => {
-                            self.recorder.dropped(
-                                Category::Media,
-                                location,
-                                Reason::NotRepresentable,
-                            )?;
+                    let object = match self.sounds.frame(&mut self.builder, payload, usize::MAX) {
+                        Ok(object) => object,
+                        Err(reason) => {
+                            self.recorder.dropped(Category::Media, location, reason)?;
                             return Ok(());
                         },
                     };
@@ -1837,45 +1761,6 @@ impl Writer<'_, '_, '_> {
 
 fn clamp32(value: i64) -> i32 {
     i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
-}
-
-fn linked_audio_kind(
-    content_type: &str,
-    target: &str,
-) -> Option<litchi_ppt::external_media::LinkedAudioKind> {
-    let content_type = content_type.split(';').next()?.trim().to_ascii_lowercase();
-    let extension = std::path::Path::new(target)
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_ascii_lowercase);
-    if content_type == "audio/midi"
-        || content_type == "audio/x-midi"
-        || matches!(extension.as_deref(), Some("mid" | "midi"))
-    {
-        Some(litchi_ppt::external_media::LinkedAudioKind::Midi)
-    } else if content_type == "audio/wav"
-        || content_type == "audio/x-wav"
-        || matches!(extension.as_deref(), Some("wav"))
-    {
-        Some(litchi_ppt::external_media::LinkedAudioKind::Wav)
-    } else {
-        None
-    }
-}
-
-fn movie_kind(content_type: &str, target: &str) -> Option<litchi_ppt::external_media::MovieKind> {
-    let content_type = content_type.split(';').next()?.trim().to_ascii_lowercase();
-    let extension = std::path::Path::new(target)
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_ascii_lowercase);
-    if content_type == "video/mci" || matches!(extension.as_deref(), Some("mci")) {
-        Some(litchi_ppt::external_media::MovieKind::Mci)
-    } else if content_type == "video/avi" || matches!(extension.as_deref(), Some("avi")) {
-        Some(litchi_ppt::external_media::MovieKind::Avi)
-    } else {
-        None
-    }
 }
 
 fn emu_to_points(value: i64) -> i32 {

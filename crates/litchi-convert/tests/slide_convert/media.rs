@@ -1,67 +1,181 @@
-use super::{FileFormat, Options, convert, convert_ok, fixture};
+//! Embedded audio in presentations with shared, missing or unusable media.
 
-#[test]
-fn authored_audio_media_keeps_payload_through_legacy_ppt() {
-    let mut audio = litchi_pptx::authoring::Shape::new(
-        11,
-        litchi_pptx::authoring::ShapeKind::Opaque {
-            what: litchi_pptx::authoring::Opaque::Media,
+use super::{Category, Error, FileFormat, OnLoss, Options, Severity, convert, convert_ok, fixture};
+use litchi_pptx::authoring::{
+    self, Deck, MediaKind, Opaque, OpaquePayload, Shape, ShapeKind, Slide, Xfrm,
+};
+
+const WAV: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\x01\x02";
+
+fn audio(id: u32, data: &[u8], link: Option<&str>) -> Shape {
+    let mut audio = Shape::new(
+        id,
+        ShapeKind::Opaque {
+            what: Opaque::Media,
             fallback: None,
-            payload: Some(litchi_pptx::authoring::OpaquePayload {
+            payload: Some(OpaquePayload {
                 content_type: "audio/wav".into(),
-                bytes: vec![
-                    b'R', b'I', b'F', b'F', 36, 0, 0, 0, b'W', b'A', b'V', b'E', b'f', b'm', b't',
-                    b' ', 16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0,
-                    b'd', b'a', b't', b'a', 0, 0, 0, 0,
-                ],
-                media_kind: Some(litchi_pptx::authoring::MediaKind::Audio),
-                target: Some("/ppt/media/input.wav".into()),
+                bytes: data.to_vec(),
+                media_kind: Some(MediaKind::Audio),
+                target: link.map(str::to_owned),
             }),
         },
     );
-    audio.xfrm = Some(litchi_pptx::authoring::Xfrm {
-        x: 914_400,
+    audio.xfrm = Some(Xfrm {
+        x: 914_400 * i64::from(id),
         y: 914_400,
-        cx: 1_828_800,
+        cx: 914_400,
         cy: 914_400,
-        ..litchi_pptx::authoring::Xfrm::default()
+        ..Xfrm::default()
     });
-    let deck = litchi_pptx::authoring::Deck {
+    audio
+}
+
+fn authored(shapes: Vec<Shape>) -> Vec<u8> {
+    let deck = Deck {
         width: 9_144_000,
         height: 6_858_000,
-        slides: vec![litchi_pptx::authoring::Slide::new(vec![audio])],
-        ..litchi_pptx::authoring::Deck::default()
+        slides: vec![Slide::new(shapes)],
+        ..Deck::default()
     };
-    let source = litchi_pptx::authoring::write(&deck)
-        .expect("author PPTX")
-        .to_bytes()
-        .expect("PPTX bytes");
-    let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
-    assert_eq!(embedded_waves(&converted.output), 1);
+    authoring::write(&deck).unwrap().to_bytes().unwrap()
+}
+
+fn wave_parts(pptx: &[u8]) -> Vec<Vec<u8>> {
+    let package = litchi_pptx::Package::from_bytes(pptx).unwrap();
+    let opc = package.opc().unwrap();
+    opc.try_iter_parts()
+        .map(Result::unwrap)
+        .filter(|part| part.partname().as_str().ends_with(".wav"))
+        .map(|part| part.blob().to_vec())
+        .collect()
+}
+
+fn round_trip(source: &[u8], frames: usize) {
+    let original = wave_parts(source);
+    assert_eq!(original.len(), 1);
+    let ppt = convert_ok(source, FileFormat::Ppt, "write PPT");
+    assert_eq!(ppt.report.converted(Category::Media), frames as u64);
+    let package = litchi_ppt::Package::from_bytes(&ppt.output).unwrap();
+    let presentation = package.presentation().unwrap();
+    let objects = presentation.external_media().unwrap().unwrap();
+    let sounds = presentation.embedded_sounds().unwrap().unwrap();
+    assert_eq!(sounds.sounds.len(), 1);
+    assert!(sounds.get(1).unwrap().data == original[0]);
+    assert_eq!(
+        objects
+            .objects
+            .iter()
+            .filter(|object| {
+                matches!(object, litchi_ppt::external_media::Object::EmbeddedWav(value)
+            if value.sound_id == Some(1))
+            })
+            .count(),
+        frames
+    );
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "read media frames");
+    assert!(wave_parts(&back.output) == original);
+    // PowerPoint discards an audioFile without the companion p14:media embed on save.
+    let package = litchi_pptx::Package::from_bytes(&back.output).unwrap();
+    let opc = package.opc().unwrap();
+    let mut embedded = 0;
+    for part in opc.try_iter_parts().map(Result::unwrap) {
+        if part.partname().as_str().starts_with("/ppt/slides/slide") {
+            let media = litchi_pptx::media_parts::load(opc, part.partname()).unwrap();
+            for picture in media.pictures {
+                assert!(
+                    picture
+                        .office_extension
+                        .unwrap()
+                        .embed_relationship_id
+                        .is_some()
+                );
+                assert!(picture.resource.unwrap().data.as_slice() == original[0]);
+                embedded += 1;
+            }
+        }
+    }
+    assert_eq!(embedded, frames);
+}
+
+#[test]
+fn authored_audio_media_keeps_payload_through_legacy_ppt() {
+    round_trip(&authored(vec![audio(2, WAV, None)]), 1);
 }
 
 #[test]
 fn wave_audio_that_powerpoint_saved_reaches_legacy_ppt() {
-    // PowerPoint declares WAV parts as `audio/x-wav`.
-    let source = fixture("powerpoint-media-objects.pptx");
-    let converted = convert_ok(&source, FileFormat::Ppt, "wave-audio");
-    assert_eq!(embedded_waves(&converted.output), 1);
+    for name in [
+        "powerpoint-media-objects.pptx",
+        "powerpoint-modern-media.pptx",
+    ] {
+        round_trip(&fixture(name), 1);
+    }
 }
 
-/// Embedded WAV objects of a PPT that name a sound.
-fn embedded_waves(ppt: &[u8]) -> usize {
-    litchi_ppt::Package::from_bytes(ppt)
-        .expect("open PPT")
-        .presentation()
-        .expect("presentation")
-        .external_media()
-        .expect("media")
-        .expect("media collection")
-        .objects
-        .iter()
-        .filter(|object| {
-            matches!(object, litchi_ppt::external_media::Object::EmbeddedWav(value)
-                if value.sound_id.is_some())
-        })
-        .count()
+#[test]
+fn shared_wave_has_two_frames_and_one_resource() {
+    let source = fixture("powerpoint-media-objects.pptx");
+    let mut package = litchi_opc::OpcPackage::from_bytes(&source, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/ppt/slides/slide3.xml").unwrap();
+    let xml = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+    let picture = &xml[xml.find("<p:pic>").unwrap()..xml.find("</p:pic>").unwrap() + 8];
+    let extra = picture.replace("id=\"4\"", "id=\"42\"");
+    let xml = xml.replace("</p:spTree>", &format!("{extra}</p:spTree>"));
+    package
+        .replace_part_payloads(vec![(uri, xml.into_bytes())])
+        .unwrap();
+    let mut output = Vec::new();
+    package.write_to(&mut output).unwrap();
+    round_trip(&output, 2);
+}
+
+#[test]
+fn invalid_and_external_audio_are_individual_media_losses() {
+    for bad in [
+        audio(2, &[], Some("https://example.invalid/sound.wav")),
+        audio(2, &[], None),
+        audio(2, b"FORM\0\0\0\x04AIFF", None),
+        audio(2, b"RIFF\x04\0\0\0WAVE", None),
+        audio(2, &WAV[..45], None),
+        audio(2, b"garbage", None),
+    ] {
+        let source = authored(vec![bad, audio(3, WAV, None)]);
+        let ppt = convert_ok(&source, FileFormat::Ppt, "bad media");
+        assert_eq!(ppt.report.converted(Category::Media), 1);
+        let mut losses = ppt.report.findings_in(Category::Media);
+        assert_eq!(losses.next().unwrap().severity, Severity::Dropped);
+        assert!(losses.next().is_none());
+        let presentation = litchi_ppt::Package::from_bytes(&ppt.output)
+            .unwrap()
+            .presentation()
+            .unwrap();
+        assert_eq!(
+            presentation
+                .external_media()
+                .unwrap()
+                .unwrap()
+                .objects
+                .len(),
+            1
+        );
+        assert_eq!(
+            presentation
+                .embedded_sounds()
+                .unwrap()
+                .unwrap()
+                .get(1)
+                .unwrap()
+                .data,
+            WAV
+        );
+        assert!(matches!(
+            convert(
+                &source,
+                FileFormat::Ppt,
+                &Options::new().on_loss(OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { .. })
+        ));
+    }
 }
