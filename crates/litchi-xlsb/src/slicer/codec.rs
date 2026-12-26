@@ -62,7 +62,7 @@ fn strings(
     Ok((first_value, second_value))
 }
 
-fn pivot_tables(payload: &[u8], limits: crate::raw::Limits) -> Result<Vec<PivotTable>> {
+pub(crate) fn pivot_tables(payload: &[u8], limits: crate::raw::Limits) -> Result<Vec<PivotTable>> {
     let mut cursor = Cursor::new(payload, "slicer cache PivotTables", limits);
     let count = usize::try_from(cursor.read_u32()?).map_err(|_| Error::InvalidLength {
         expected: usize::MAX,

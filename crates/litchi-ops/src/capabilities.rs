@@ -3612,7 +3612,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "cell" | "sheet" | "namedrange" | "chart"
+                    "cell" | "sheet" | "namedrange" | "chart" | "pivottable"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "xls")]

@@ -1,5 +1,6 @@
 //! Worksheet PivotTables, their saved cells and workbook cache bindings.
 mod parts;
+mod remove;
 mod source;
 mod view;
 
@@ -13,7 +14,7 @@ use litchi_core::edit::RefusalKind;
 use litchi_ooxml_common::excel_key;
 use litchi_sheet::{
     Cell, Rect,
-    pivot::{self, Create, Grid, Source},
+    pivot::{self, Create, Grid},
 };
 
 impl From<pivot::Error> for Error {
@@ -58,15 +59,7 @@ impl Package {
         let mut stage = Staged::of_package(self)?;
         let uri = stage.worksheet(sheet)?;
         let book = stage.workbook()?;
-        let target = book
-            .grid(sheet)?
-            .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
-        let ws = target.worksheet();
-        if ws.sheet_protection().is_some_and(|p| p.locked) {
-            return Err(unsupported(
-                "a pivot on a protected worksheet cannot be written",
-            ));
-        }
+        let (target, ordinal) = target(&book, sheet)?;
         let source = source::read(&book, sheet, request)?;
         let anchor = request.anchor(sheet, &source)?;
         let mut names = std::collections::HashSet::new();
@@ -75,11 +68,16 @@ impl Package {
         }
         let name = pivot::name(&names, request.settings.name.as_deref(), excel_key)?;
         let grid = Grid::new(&source, request, anchor)?;
-        let ordinal = book
-            .worksheet_for_catalog_position(sheet)
-            .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
-        ensure_empty(&grid, &source, &book, ordinal, sheet, ws)?;
-        let data = cells(&book, ordinal, &grid.areas, grid.cells)?;
+        ensure_apart(
+            &grid.areas,
+            (source.sheet == sheet).then_some(source.area),
+            &book,
+            ordinal,
+            sheet,
+            target.worksheet(),
+            None,
+        )?;
+        let data = cells(&book, ordinal, &grid.areas, Some(grid.cells))?;
         stage.replace_worksheet(&uri, data)?;
         let (id, cache) = parts::cache(&mut stage, &source)?;
         let table = view::encode(
@@ -98,16 +96,35 @@ impl Package {
     }
 }
 
-fn ensure_empty(
-    grid: &Grid,
-    source: &Source,
+fn target(book: &Workbook, sheet: usize) -> Result<(crate::sheet::Grid, usize)> {
+    let target = book
+        .grid(sheet)?
+        .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
+    let ws = target.worksheet();
+    if ws.sheet_protection().is_some_and(|p| p.locked) {
+        return Err(unsupported(
+            "a pivot on a protected worksheet cannot be written",
+        ));
+    }
+    let ordinal = book
+        .worksheet_for_catalog_position(sheet)
+        .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
+    Ok((target, ordinal))
+}
+
+/// Check all reserved areas before the first cell is changed.
+#[inline(never)]
+fn ensure_apart(
+    areas: &[Rect],
+    source: Option<Rect>,
     book: &Workbook,
     ordinal: usize,
     sheet: usize,
     ws: &crate::Worksheet,
+    ignore: Option<usize>,
 ) -> Result<()> {
     let shared = |[top, bottom, left, right]: [u32; 4]| -> Result<()> {
-        for area in &grid.areas {
+        for area in areas {
             let [a, b, c, d] = bounds(*area);
             if top <= b && a <= bottom && left <= d && c <= right {
                 return Err(pivot::Error::Occupied(Cell::at(a.max(top), c.max(left))?).into());
@@ -115,8 +132,8 @@ fn ensure_empty(
         }
         Ok(())
     };
-    if source.sheet == sheet {
-        shared(bounds(source.area))?;
+    if let Some(source) = source {
+        shared(bounds(source))?;
     }
     for m in ws.merged_cells() {
         shared([m.row_first, m.row_last, m.col_first, m.col_last])?;
@@ -125,8 +142,13 @@ fn ensure_empty(
         let r = t.range;
         shared([r.first_row, r.last_row, r.first_column, r.last_column])?;
     }
-    for report in book.iter_pivot_reports(sheet, Default::default())? {
-        shared(bounds(report?.occupied_area()?))?;
+    for (i, report) in book
+        .iter_pivot_reports(sheet, Default::default())?
+        .enumerate()
+    {
+        if ignore != Some(i) {
+            shared(bounds(report?.occupied_area()?))?;
+        }
     }
     Ok(())
 }
@@ -135,18 +157,27 @@ fn cells(
     book: &Workbook,
     ordinal: usize,
     areas: &[Rect],
-    output: Vec<pivot::OutputCell>,
+    output: Option<Vec<pivot::OutputCell>>,
 ) -> Result<Vec<u8>> {
     let before = book.cell_values(ordinal)?;
+    let mut clear = Vec::new();
     for cell in before.cells() {
         let r = cell.reference();
         let at = Cell::at(r.row(), r.column())?;
-        if areas.iter().any(|a| a.contains(at)) && !matches!(cell.value(), Value::Blank) {
-            return Err(pivot::Error::Occupied(at).into());
+        if areas.iter().any(|a| a.contains(at)) {
+            if output.is_none() {
+                clear.push(r)
+            } else if !matches!(cell.value(), Value::Blank) {
+                return Err(pivot::Error::Occupied(at).into());
+            }
         }
     }
     let mut draft = before.into_draft();
-    for (at, value, style) in output {
+    for r in clear {
+        draft.scalar_assignment_guard(r)?;
+        draft.remove(r)?;
+    }
+    for (at, value, style) in output.unwrap_or_default() {
         let r = Reference::new(at.row().get(), at.column().get())?;
         draft.scalar_assignment_guard(r)?;
         let mut format = 0;

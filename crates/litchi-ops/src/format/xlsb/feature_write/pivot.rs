@@ -43,6 +43,22 @@ impl Xlsb {
         self.publish_staged(Ok(staged), 1, maximum)
     }
 
+    pub(super) fn remove_pivot(
+        &self,
+        sheet: usize,
+        index: usize,
+        maximum: usize,
+    ) -> Result<Commit> {
+        let base = self.editor_for_write()?;
+        let commit = base
+            .remove_pivot(
+                sheet,
+                index,
+                xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
+            )
+            .map_err(authored)?;
+        self.publish_pivot(commit, maximum)
+    }
     pub(super) fn add_pivot(
         &self,
         sheet: usize,
