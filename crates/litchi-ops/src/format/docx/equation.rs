@@ -198,6 +198,24 @@ enum Source {
     Mtef(Vec<u8>),
 }
 
+impl Source {
+    // Test the representation the caller actually read. Parsing and writing
+    // it again can change empty tags, run properties or matrix layout.
+    fn matches(&self, node: &Node<'_>) -> Result<bool> {
+        Ok(match (self, &node.value) {
+            (Self::Omml(text), Value::Math(math)) => math.omml() == text,
+            (Self::Omml(text), Value::Equation(block)) => {
+                display_omml(block)?.as_ref() == Some(text)
+            },
+            (Self::Latex(text), Value::Math(math)) => latex(math.omml()).as_ref() == Some(text),
+            (Self::Latex(text), Value::Equation(block)) => {
+                super::props::equation_latex(block)?.as_ref() == Some(text)
+            },
+            _ => false,
+        })
+    }
+}
+
 /// An admitted `add` or `set`: the requested mode, the content and, for a
 /// new equation object, its ProgID.
 struct Request {
@@ -910,7 +928,9 @@ impl Docx {
         let request = request(props, Operation::Set)?;
         let mut targets = Vec::with_capacity(nodes.len());
         for node in nodes {
-            targets.push(Target::of(self, node)?);
+            if !request.source.matches(node)? {
+                targets.push(Target::of(self, node)?);
+            }
         }
         let inline = targets
             .iter()

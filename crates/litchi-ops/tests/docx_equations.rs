@@ -681,3 +681,36 @@ fn malformed_formula_names_the_wire_key_after_rollback() {
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("FoRmUlA"));
 }
+
+#[cfg(feature = "markdown-equations")]
+#[test]
+fn reported_word_math_does_not_round_trip_through_a_writer() {
+    for eager in [false, true] {
+        let mut file = fixture(eager);
+        for formula in [r"\hat{x}", r"\begin{pmatrix}a&b\\c&d\end{pmatrix}"] {
+            file = file
+                .add(
+                    "/body",
+                    NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), formula),
+                )
+                .unwrap()
+                .file;
+        }
+        let file = reopen(&file, eager);
+        let before = file.to_bytes().unwrap();
+        for path in paths(&file, "equation") {
+            for key in ["omml", "latex"] {
+                let Some(source) = property(&file, &path, key) else {
+                    continue;
+                };
+                let result = file
+                    .set(
+                        &path,
+                        props! {litchi_ops::Key::wire(key) => source.as_str()},
+                    )
+                    .unwrap();
+                assert!(result.to_bytes().unwrap() == before, "{key} {path}");
+            }
+        }
+    }
+}
