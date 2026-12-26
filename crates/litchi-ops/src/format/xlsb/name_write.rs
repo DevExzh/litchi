@@ -33,6 +33,7 @@ struct NameAssignments {
     name: Option<String>,
     reference: Option<String>,
     scope: Option<String>,
+    comment: Option<Option<String>>,
 }
 
 fn admit(operation: Operation, props: &Props<'_>) -> Result<NameAssignments> {
@@ -44,6 +45,17 @@ fn admit(operation: Operation, props: &Props<'_>) -> Result<NameAssignments> {
         let entry = *entry;
         entry
             .prepare(operation, value, |setter, value| {
+                if setter == NamedRangeSetter::Comment {
+                    let text = match value {
+                        Some(Scalar::Text(text)) => Some(text.to_owned()),
+                        None => None,
+                        _ => return Err(invalid_comment()),
+                    };
+                    return match assignments.comment.replace(text) {
+                        Some(_) => Err(repeated(entry.spec.name)),
+                        None => Ok(()),
+                    };
+                }
                 let Some(Scalar::Text(text)) = value else {
                     return Err(Error::new(Code::InvalidValue, "the property must be text")
                         .with_property_wire(entry.spec.name));
@@ -51,14 +63,10 @@ fn admit(operation: Operation, props: &Props<'_>) -> Result<NameAssignments> {
                 let slot = match setter {
                     NamedRangeSetter::Name => &mut assignments.name,
                     NamedRangeSetter::Ref => &mut assignments.reference,
-                    NamedRangeSetter::Scope => &mut assignments.scope,
+                    _ => &mut assignments.scope,
                 };
                 if slot.is_some() {
-                    return Err(Error::new(
-                        Code::InvalidArgument,
-                        "the same XLSB defined-name property was supplied more than once",
-                    )
-                    .with_property_wire(entry.spec.name));
+                    return Err(repeated(entry.spec.name));
                 }
                 *slot = Some(text.to_owned());
                 Ok(())
@@ -66,6 +74,46 @@ fn admit(operation: Operation, props: &Props<'_>) -> Result<NameAssignments> {
             .map_err(|error| error.with_format(FileFormat::Xlsb))?;
     }
     Ok(assignments)
+}
+
+#[cold]
+fn repeated(property: &'static str) -> Error {
+    Error::new(
+        Code::InvalidArgument,
+        "the same XLSB defined-name property was supplied more than once",
+    )
+    .with_property_wire(property)
+}
+
+#[cold]
+fn invalid_comment() -> Error {
+    Error::new(
+        Code::InvalidValue,
+        "a defined-name comment is text of at most 255 characters",
+    )
+    .with_format(FileFormat::Xlsb)
+    .with_property_wire("comment")
+}
+
+/// Set or remove the comment of the name at the visible `index`.
+fn set_comment(
+    file: &Xlsb,
+    index: usize,
+    comment: Option<&str>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    if comment.is_some_and(|text| text.encode_utf16().count() > 255) {
+        return Err(invalid_comment());
+    }
+    let ordinal = file
+        .named_ranges()?
+        .physical(index)
+        .ok_or_else(ambiguous_name)?;
+    let base = file.editor_for_write()?;
+    file.edit_settings(&base, limits.max_snapshot_bytes(), &mut |edit| {
+        edit.set_name_comment(ordinal, comment)
+            .map_err(super::feature_write::authored)
+    })
 }
 
 /// Resolve `Sheet!$A$1:$B$2` to a worksheet's catalog position and range.
@@ -231,7 +279,20 @@ pub(super) fn add_named_range(
     )
     .map_err(name_error)?
     .ok_or_else(internal_missing_tab)?;
-    Ok((commit(file, edit, limits)?, named_range_path(index)))
+    let added = commit(file, edit, limits)?;
+    let commit = match assignments.comment {
+        None => added,
+        Some(comment) => {
+            let prior = added.snapshot_bytes();
+            let last = set_comment(added.file(), index, comment.as_deref(), limits)?;
+            if last.is_noop() {
+                added
+            } else {
+                file.combine(prior, last, limits)?
+            }
+        },
+    };
+    Ok((commit, named_range_path(index)))
 }
 
 fn internal_missing_tab() -> Error {
@@ -239,7 +300,7 @@ fn internal_missing_tab() -> Error {
 }
 
 /// The defined name a target path selects, if it selects one.
-fn selected_name(file: &Xlsb, target: &TargetArg<'_>) -> Result<Option<NameBinding>> {
+fn selected_name(file: &Xlsb, target: &TargetArg<'_>) -> Result<Option<(NameBinding, usize)>> {
     let Some(path) = target.path() else {
         return Ok(None);
     };
@@ -274,7 +335,7 @@ fn selected_name(file: &Xlsb, target: &TargetArg<'_>) -> Result<Option<NameBindi
             return Err(ambiguous_name());
         }
     }
-    Ok(Some(identity))
+    Ok(Some((identity, *index)))
 }
 
 fn ambiguous_name() -> Error {
@@ -292,23 +353,27 @@ fn selector(scope: NameScope) -> Option<NativeSelector<'static>> {
     }
 }
 
-/// `set` of a defined name's `ref`; `None` for targets that are not names.
+/// `set` of a defined name's `ref` and `comment`; `None` for targets that are not names.
 pub(super) fn try_set_named_range(
     file: &Xlsb,
     target: &TargetArg<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Option<Commit>> {
-    let Some(entry) = selected_name(file, target)? else {
+    let Some((entry, index)) = selected_name(file, target)? else {
         return Ok(None);
     };
     let assignments = admit(Operation::Set, props)?;
     let Some(reference) = assignments.reference else {
-        return Err(
-            Error::new(Code::InvalidArgument, "a defined-name set needs `ref`")
-                .with_format(FileFormat::Xlsb)
-                .with_property_wire("ref"),
-        );
+        if let Some(comment) = assignments.comment {
+            return set_comment(file, index, comment.as_deref(), limits).map(Some);
+        }
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "a defined-name set needs `ref` or `comment`",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_property_wire("ref"));
     };
     let (sheet, range) = parse_reference(file, &reference)?;
     let mut edit = edit(file, limits)?;
@@ -320,7 +385,20 @@ pub(super) fn try_set_named_range(
     )
     .map_err(name_error)?
     .ok_or_else(internal_missing_tab)?;
-    commit(file, edit, limits).map(Some)
+    let changed = commit(file, edit, limits)?;
+    let Some(comment) = assignments.comment else {
+        return Ok(Some(changed));
+    };
+    let prior = if changed.is_noop() {
+        0
+    } else {
+        changed.snapshot_bytes()
+    };
+    let last = set_comment(changed.file(), index, comment.as_deref(), limits)?;
+    if last.is_noop() {
+        return Ok(Some(changed));
+    }
+    file.combine(prior, last, limits).map(Some)
 }
 
 /// `remove` of a defined name; `None` for targets that are not names.
@@ -329,7 +407,7 @@ pub(super) fn try_remove_named_range(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Option<Commit>> {
-    let Some(entry) = selected_name(file, target)? else {
+    let Some((entry, _)) = selected_name(file, target)? else {
         return Ok(None);
     };
     let mut edit = edit(file, limits)?;

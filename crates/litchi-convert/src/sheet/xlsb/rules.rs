@@ -8,10 +8,12 @@ use crate::sheet::formula::{Expr, Target, text};
 use crate::sheet::model::{
     CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Range, Sheet, Validation,
 };
+use litchi_core::FileFormat;
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::{
     conditional_formatting as cf, data_validation as dv, formula::ParsedFormula, raw::Limits,
 };
+use litchi_xlsx::authoring::{ObjectParts, VisualRule};
 use std::collections::{HashMap, HashSet};
 
 fn ranges<'a>(refs: impl Iterator<Item = &'a str>) -> Option<Vec<Range>> {
@@ -140,9 +142,62 @@ fn conditional_of(group: &cf::Formatting, rule: &cf::Rule) -> Option<Conditional
     })
 }
 
+/// A classic icon-set rule. Office 2010 sets and custom icons use extension
+/// records and have no counterpart in the core rule.
+fn icon_rule(group: &cf::Formatting, rule: &cf::Rule) -> Option<(Vec<Range>, VisualRule)> {
+    use litchi_xlsx::conditional_formatting::{Icons, Value, ValueKind};
+    if group.pivot_only
+        || rule.extension14.is_some()
+        || rule.classic_extension_guid.is_some()
+        || !matches!(rule.rule_type, cf::RuleType::IconSet)
+    {
+        return None;
+    }
+    let icons = rule.icon_set.as_ref()?;
+    let set = *super::super::xls::visual::ICON_SETS.get(usize::from(icons.icon_set_type))?;
+    if usize::from(set.len()) != icons.cfvos.len() {
+        return None;
+    }
+    let thresholds = icons
+        .cfvos
+        .iter()
+        .map(|bound| {
+            let value = bound.value.clone()?;
+            if bound.formula_binary.is_some() {
+                text::parse(&value).ok()?;
+            }
+            Some(Value {
+                kind: match bound.cfvo_type {
+                    1 => ValueKind::Number,
+                    4 => ValueKind::Percent,
+                    5 => ValueKind::Percentile,
+                    7 => ValueKind::Formula,
+                    _ => return None,
+                },
+                value: Some(value),
+                formula: None,
+                greater_than_or_equal: bound.greater_than_or_equal,
+            })
+        })
+        .collect::<Option<_>>()?;
+    let icons = Icons {
+        set,
+        thresholds,
+        show_value: icons.show_value,
+        percent: true,
+        reverse: icons.reverse,
+    };
+    Some((
+        ranges(group.ranges.iter().map(String::as_str))?,
+        VisualRule::IconSet(icons),
+    ))
+}
+
 pub(super) fn read(
     source: &litchi_xlsb::sheet::Worksheet,
     sheet: usize,
+    format: FileFormat,
+    objects: &mut ObjectParts,
     target: &mut Sheet,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
@@ -172,6 +227,29 @@ pub(super) fn read(
         if let Some(v) = conditional_of(g, v) {
             formats.push(index);
             target.conditional_formats.push(v);
+        } else if format != FileFormat::Ods
+            && let Some((ranges, icons)) = icon_rule(g, v)
+            && (format != FileFormat::Xls
+                || super::super::xls::visual::leaf_icons(&icons).is_some())
+        {
+            if format == FileFormat::Xls {
+                // The BIFF8 writer numbers the rules of both kinds together.
+                formats.push(index);
+                if v.stop_if_true {
+                    rec.degraded(
+                        Category::ConditionalFormatting,
+                        Location::SheetObject { sheet, index },
+                        Reason::Approximated,
+                    )?;
+                }
+            }
+            objects.add_visual_rule(
+                sheet,
+                target.conditional_formats.len(),
+                ranges,
+                icons,
+                v.stop_if_true,
+            );
         } else {
             rec.dropped(
                 Category::ConditionalFormatting,

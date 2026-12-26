@@ -81,7 +81,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             .properties()
             .map(|property| property.name())
             .collect::<Vec<_>>(),
-        vec!["name", "ref", "scope", "comment", "hidden"]
+        vec!["name", "ref", "scope", "comment", "hidden", "volatile"]
     );
     let cell = caps.element(litchi_ops::ElementKind::Cell).unwrap();
     // The native number-format id stays a raw key, as in XLSX.
@@ -120,6 +120,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
         // The cell setters (also accepted by ranges) and `merge`.
         const CELL_WRITES: &[&str] = &[
             "value",
+            "type",
+            "runs",
             "formula",
             "clear",
             "font.bold",
@@ -224,6 +226,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         | "margin.header"
                         | "margin.footer"
                         | "autoFilter"
+                        | "password"
+                        | "merge"
                 );
             let metadata = element.name() == "workbook"
                 && matches!(
@@ -243,7 +247,10 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         | "extended.template"
                 );
             let payload = matches!(element.name(), "cell" | "range")
-                && matches!(name, "value" | "clear" | "border.all" | "border.all.color");
+                && matches!(
+                    name,
+                    "value" | "runs" | "clear" | "border.all" | "border.all.color"
+                );
             let range_write_only = element.name() == "range" && name != "merge";
             let dimension = matches!(element.name(), "row" | "column");
             let payload = payload || dimension && matches!(name, "outline" | "autofit");
@@ -254,7 +261,14 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     || matches!(
                         (element.name(), name),
                         ("cell", "ref")
-                            | ("sheet", "direction" | "printTitleRows" | "printTitleCols")
+                            | (
+                                "sheet",
+                                "direction"
+                                    | "printTitleRows"
+                                    | "printTitleCols"
+                                    | "password"
+                                    | "merge"
+                            )
                     )),
                 "{}.{name}",
                 element.name()
@@ -265,11 +279,15 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     || metadata
                     || sheet_setting
                     || (element.name() == "workbook"
-                        && (name == "workbook.date1904" || name.starts_with("calc.")))
+                        && (name.starts_with("workbook.")
+                            || name.starts_with("calc.")
+                            || name.starts_with("theme.color.")
+                            || name.starts_with("theme.font.")))
                     || (dimension && !matches!(name, "customWidth" | "customHeight"))
                     || (element.name() == "cell" && matches!(name, "link" | "tooltip" | "display"))
-                    || (element.name() == "namedrange" && name == "ref")
-                    || (element.name() == "cell" && CELL_WRITES.contains(&name))
+                    || (element.name() == "namedrange" && matches!(name, "ref" | "comment"))
+                    || (element.name() == "cell"
+                        && (CELL_WRITES.contains(&name) || name == "merge"))
                     || (element.name() == "range"
                         && (CELL_WRITES.contains(&name) || name == "merge")),
                 "{}.{}",
@@ -282,13 +300,13 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     "name" | "hidden" | "visibility" | "tabColor" | "autoFilter"
                 ))
                 || (element.name() == "namedrange"
-                    && matches!(property.name(), "name" | "ref" | "scope"));
+                    && matches!(property.name(), "name" | "ref" | "scope" | "comment"));
             assert_eq!(
                 property.add(),
                 sheet_add
                     || (element.name() == "cell"
                         && (CELL_WRITES.contains(&name)
-                            || matches!(name, "link" | "tooltip" | "display" | "ref"))),
+                            || matches!(name, "link" | "tooltip" | "display" | "ref" | "merge"))),
                 "{}.{}",
                 element.name(),
                 property.name()

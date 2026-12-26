@@ -309,21 +309,7 @@ fn write_rule_visualization14<W: Write>(writer: &mut Encoder<W>, rule: &Rule) ->
             )?;
             write_cfvo14(writer, &bar.min_cfvo, false)?;
             write_cfvo14(writer, &bar.max_cfvo, false)?;
-            for color in [
-                bar.positive_color,
-                bar.border_color,
-                bar.negative_color,
-                bar.negative_border_color,
-                bar.axis_color,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                writer.write_record(
-                    kind::COLOR14,
-                    &color.serialize_extension14(writer.limits())?,
-                )?;
-            }
+            write_bar14_colors(writer, bar)?;
             writer.write_record(kind::END_DATABAR14, &[])?;
         },
         RuleType::IconSet => {
@@ -363,6 +349,26 @@ fn write_rule_visualization14<W: Write>(writer: &mut Encoder<W>, rule: &Rule) ->
                 ));
             }
         },
+    }
+    Ok(())
+}
+
+/// Write the color records of an Office 2013 data bar in their fixed order.
+pub(crate) fn write_bar14_colors<W: Write>(writer: &mut Encoder<W>, bar: &Bar14) -> Result<()> {
+    for color in [
+        bar.positive_color,
+        bar.border_color,
+        bar.negative_color,
+        bar.negative_border_color,
+        bar.axis_color,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        writer.write_record(
+            kind::COLOR14,
+            &color.serialize_extension14(writer.limits())?,
+        )?;
     }
     Ok(())
 }
