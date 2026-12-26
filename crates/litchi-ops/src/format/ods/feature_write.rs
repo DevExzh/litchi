@@ -1054,7 +1054,23 @@ fn set_drawing(
                         .ok_or_else(|| invalid("src", "a picture needs a src"))?;
                     if Some(&src) != drawing.image.as_ref() {
                         let new = resource(file, &src)?;
-                        if Some(new.path()) != drawing.image.as_deref() {
+                        let path = drawing
+                            .image
+                            .as_deref()
+                            .and_then(|p| litchi_odf_common::package::resolve_package_path(p).ok());
+                        let same = if let Some(path) = path {
+                            path == new.path()
+                                || (info.size == i64::try_from(new.as_bytes().len()).ok()
+                                    && file
+                                        .materialized()?
+                                        .resource(&path)
+                                        .ok()
+                                        .flatten()
+                                        .is_some_and(|old| old.as_bytes() == new.as_bytes()))
+                        } else {
+                            false
+                        };
+                        if !same {
                             update.resource = Some(new);
                         }
                     }

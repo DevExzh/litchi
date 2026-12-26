@@ -451,3 +451,12 @@ fn large_finite_angles_never_emit_nan() {
     assert!(!part(&rotated, "content.xml").contains("NaN"));
     assert_eq!(prop(&rotated, PIC, "rotation").as_deref(), Some("296"));
 }
+
+#[test]
+fn relative_path_survives_equal_bytes() {
+    let file = modify(&anchored(), |s| {
+        s.replace("Pictures/image1.png", "./Pictures/image1.png")
+    });
+    let same = file.set(PIC, props! {Key::wire("src")=>PNG}).must();
+    assert_eq!(file.to_bytes().must(), same.to_bytes().must());
+}
