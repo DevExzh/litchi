@@ -212,6 +212,8 @@ fn unsupported_run_values_warn_and_invalid_values_fail() {
         ("LaNg", "en--GB"),
         ("LANG", "123"),
         ("LaNg", "en GB"),
+        ("BaseLine", "100.5%"),
+        ("BaseLine", "ten%"),
     ] {
         let json = format!(
             r#"[{{"command":"add","type":"run","parent":"{BODY}","props":{{"text":"Other","{key}":"{val}"}}}}]"#
@@ -220,6 +222,25 @@ fn unsupported_run_values_warn_and_invalid_values_fail() {
         let error = src.apply_with(&items[0], &options).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn a_whole_baseline_percentage_can_have_a_decimal_point_and_spaces() {
+    let src = super::eager(&fixture("ole/ppt/text_shapes.ppt"));
+    for (value, expected) in [("10.0%", "10%"), (" -25% ", "-25%"), (" 40.00 ", "40%")] {
+        for text_first in [true, false] {
+            let (text, baseline) = (Key::wire("text"), Key::wire("BaseLine"));
+            let node = NewNode::wire("run");
+            let node = if text_first {
+                node.prop(text, "Up").prop(baseline, value)
+            } else {
+                node.prop(baseline, value).prop(text, "Up")
+            };
+            let file = reopen(&src.add(BODY, node).unwrap().file);
+            let run = format!("{BODY}/run[2]");
+            assert_eq!(prop(&file, &run, "baseline").as_deref(), Some(expected));
+        }
     }
 }
 
