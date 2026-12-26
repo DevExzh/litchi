@@ -696,7 +696,7 @@ impl Stories {
             {
                 return Err(unsupported(
                     "text",
-                    "the RTF header, footer or note has text in several paragraphs; set the text of one of them",
+                    "this RTF header, footer or note contains several paragraphs. Edit the text in Word or remove and recreate the whole header, footer or note",
                 ));
             }
             let mut commits = Vec::new();
@@ -782,7 +782,7 @@ fn advise(error: Error, props: &Props<'_>) -> Error {
         {
             unsupported(
                 key.as_str(),
-                "the text of this RTF header, footer or note has a named style or stands beside a field, picture or note; set the text of its paragraph, or remove it and add it again",
+                "this RTF text has a named style or shares a paragraph with a field, picture or note. Edit the text in Word to preserve that content",
             )
         },
         _ => error,
