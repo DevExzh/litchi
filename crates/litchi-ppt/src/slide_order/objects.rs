@@ -259,7 +259,7 @@ impl Transaction {
                 && gone.links.is_subset(&live.links)
                 && gone.sounds.is_subset(&live.sounds)
             {
-                return Ok(());
+                return self.publish_cleanup(notes);
             }
             live.scan(page, depth)?;
         }

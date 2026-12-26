@@ -432,6 +432,17 @@ mod tests {
     }
 
     #[test]
+    fn a_slide_without_objects_still_detaches_its_notes() {
+        let source = Package::from_bytes(DECK).unwrap();
+        let mut kept = entries(&source);
+        kept.remove(8);
+        let mut edit = source.edit().unwrap();
+        edit.remove_slide(Position::new(8)).unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(entries(commit.package()), kept);
+    }
+
+    #[test]
     fn an_old_deletion_can_leave_a_notes_page_named_after_a_reused_slide_id() {
         let mut raw = Snapshot::from_bytes(DECK.to_vec()).unwrap().edit().unwrap();
         let index = Position::new(8);
