@@ -664,21 +664,22 @@ fn slides_by_layout(
         out.warnings.truncate(start.1);
         return slides_by_layout(out, root, format, false, _extras, &[]);
     }
+    #[cfg(feature = "pptx")]
+    for slide in sizes {
+        out.items
+            .extend(slide.links.into_iter().map(|(item, _)| item));
+    }
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]
     if !animations.is_empty() {
-        let limit = if out.items.len() + link_count + animations.len()
+        let limit = if out.items.len() + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
         {
             "operation"
         } else if !fits {
             "history"
         } else {
-            for slide in sizes {
-                out.items
-                    .extend(slide.links.into_iter().map(|(item, _)| item));
-            }
             out.items.extend(animations);
             return Ok(());
         };
@@ -690,11 +691,6 @@ fn slides_by_layout(
             .with_format(FileFormat::Pptx)
             .with_property_wire("animation"),
         );
-    }
-    #[cfg(feature = "pptx")]
-    for slide in sizes {
-        out.items
-            .extend(slide.links.into_iter().map(|(item, _)| item));
     }
     Ok(())
 }

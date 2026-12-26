@@ -432,9 +432,12 @@ impl super::Node<'_> {
     pub(crate) fn picture_source(&self, pictures: &mut Pictures, path: &str) -> Option<String> {
         use std::collections::hash_map::Entry;
         let part = self.picture_part()?;
-        let slot = match pictures.parts.entry(part.clone()) {
-            Entry::Occupied(entry) => return entry.get().clone(),
-            Entry::Vacant(entry) => entry.insert(None),
+        // As in ODT, an empty reference caches a failed read.
+        let slot = match pictures.parts.entry(part.as_str().to_owned()) {
+            Entry::Occupied(entry) => {
+                return (!entry.get().is_empty()).then(|| entry.get().clone());
+            },
+            Entry::Vacant(entry) => entry.insert(String::new()),
         };
         let data;
         let bytes = match &self.file().0.owner {
@@ -458,9 +461,9 @@ impl super::Node<'_> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use sha2::{Digest, Sha256};
         let (mime, _) = classify(bytes)?;
-        let hash: [u8; 32] = Sha256::digest(bytes).into();
+        let hash = STANDARD.encode(Sha256::digest(bytes));
         let src = if let Some(shared) = pictures.sources.get(&hash) {
-            *slot = Some(shared.clone());
+            slot.clone_from(shared);
             shared.clone()
         } else {
             if bytes.len() + pictures.bytes > MAX_IMAGE_BYTES {
@@ -471,7 +474,7 @@ impl super::Node<'_> {
             STANDARD.encode_string(bytes, &mut src);
             let reference = format!("cid:{path}");
             pictures.sources.insert(hash, reference.clone());
-            *slot = Some(reference);
+            *slot = reference;
             src
         };
         Some(src)
@@ -485,7 +488,7 @@ const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024 - 8192;
 /// parts containing the same bytes also share one picture on replay.
 #[derive(Default)]
 pub(crate) struct Pictures {
-    parts: std::collections::HashMap<litchi_opc::PackURI, Option<String>>,
-    sources: std::collections::HashMap<[u8; 32], String>,
+    parts: std::collections::HashMap<String, String>,
+    sources: std::collections::HashMap<String, String>,
     bytes: usize,
 }

@@ -20,7 +20,7 @@ pub(super) struct Siblings {
     groups: usize,
     base_groups: usize,
     address: String,
-    ids: HashMap<u32, (ElementKind, usize)>,
+    ids: HashMap<u32, String>,
     ends: Vec<(usize, [u32; 4], String)>,
     pub(super) connected: bool,
 }
@@ -41,7 +41,7 @@ impl Siblings {
     pub(super) fn placeholders(&mut self, targets: &[(u32, usize, usize)]) {
         if self.connected {
             for &(id, slot, _) in targets {
-                self.ids.insert(id, (ElementKind::Shape, slot));
+                self.ids.insert(id, format!("shape[{slot}]"));
             }
         }
     }
@@ -50,7 +50,7 @@ impl Siblings {
         if self.connected
             && let Some(id) = node.as_pptx().and_then(|p| p.shape()?.view().id())
         {
-            self.ids.insert(id, (node.kind(), index));
+            self.ids.insert(id, format!("{}[{index}]", node.kind()));
         }
     }
 
@@ -112,7 +112,7 @@ impl Siblings {
                 if id == 0 {
                     continue;
                 }
-                let Some(&(kind, n)) = self.ids.get(&id) else {
+                let Some(target) = self.ids.get(&id) else {
                     detached = true;
                     continue;
                 };
@@ -120,7 +120,7 @@ impl Siblings {
                     detached = true;
                     continue;
                 }
-                props.push(Key::wire(reference), format!("{path}/{kind}[{n}]"));
+                props.push(Key::wire(reference), format!("{path}/{target}"));
                 props.push(Key::wire(site), i64::from(ends[i + 1]));
             }
             if detached {
