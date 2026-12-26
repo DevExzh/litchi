@@ -209,7 +209,6 @@ pub(crate) struct Run {
     // Consecutive appends share the page, kind and next ordinal.
     append: Option<(usize, super::Kind, usize)>,
     changes: Vec<Change>,
-    stacking: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
     staged: usize,
@@ -263,7 +262,6 @@ impl Run {
             base: base.clone(),
             append: None,
             changes: Vec::new(),
-            stacking: Vec::new(),
             index: Index::default(),
             first_index: None,
             staged: 0,
@@ -332,13 +330,9 @@ impl Run {
                 objects.iter().filter(|o| object_kind(o) == kind).count()
             },
         };
-        let mut z_index = None;
         let mut area = None;
         let change = if kind == Kind::Connector {
-            let (change, z) =
-                super::connector::insertion(&self.base, page, node, limits, replay).ok()?;
-            z_index = z;
-            change
+            super::connector::insertion(&self.base, page, node, limits, replay).ok()?
         } else {
             let v = super::admit(&self.base, None, kind, node.props(), limits).ok()?;
             area = v.area;
@@ -383,10 +377,6 @@ impl Run {
         }
         self.first_index.get_or_insert(index);
         self.staged = staged;
-        if let Some(z) = z_index {
-            let pos = slide.scene().page(page)?.objects().len() + self.changes.len();
-            self.stacking.push(super::connector::stack(page, pos, z));
-        }
         if let Some(definition) = area {
             self.changes.push(*definition);
         }
@@ -496,9 +486,7 @@ impl Run {
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Odp, WriteCommit)> {
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
-        let commit = if !self.stacking.is_empty() {
-            super::commit_scene(&self.base, &self.changes, &self.stacking, limits)?
-        } else if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
+        let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
             let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
                 matches!(
                     change,

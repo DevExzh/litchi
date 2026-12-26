@@ -411,8 +411,7 @@ pub(super) fn admit(
                             paint.opacity = Some(key);
                         }
                         let before = values.graphic.len();
-                        let line = (kind != Kind::Connector
-                            || !matches!(attr, Attr::Stroke | Attr::StrokeWidth))
+                        let line = kind != Kind::Connector
                             && matches!(
                                 attr,
                                 Attr::Stroke
@@ -430,14 +429,8 @@ pub(super) fn admit(
                         } else {
                             false
                         };
-                        if line || kind == Kind::Connector {
-                            // A connector colour keeps its stored opacity.
-                            outline.record(
-                                key,
-                                attr,
-                                value,
-                                equal || kind == Kind::Connector && attr == Attr::Stroke,
-                            );
+                        if line {
+                            outline.record(key, attr, value, equal);
                         }
                         if equal {
                             return Ok(());
@@ -469,12 +462,6 @@ pub(super) fn admit(
                                 }
                                 error
                             })?;
-                        }
-                        if line
-                            && kind == Kind::Connector
-                            && !file.scene()?.can_style_connector(file.is_flat())
-                        {
-                            return Err(style_refusal());
                         }
                         if line
                             && !file.scene()?.can_write_outline(

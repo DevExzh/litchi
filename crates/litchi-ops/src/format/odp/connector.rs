@@ -97,15 +97,6 @@ pub(crate) fn bounds([x, y, u, v]: [i64; 4]) -> Option<[i64; 4]> {
     ])
 }
 
-pub(super) static SIDES: crate::value::Tokens = crate::value::Tokens::new(
-    "connection side",
-    &["top", "left", "bottom", "right", "center"],
-    &[],
-);
-
-pub(crate) static PEN: &[(GraphicAttribute, crate::node::spec::PropSpec)] =
-    super::graphic::OUTLINE.split_at(4).1;
-
 // Indices after the common drawing properties in registry::CONNECTOR.
 pub(crate) const SHAPE: usize = 4;
 pub(crate) const COLOR: usize = 13;
@@ -140,17 +131,19 @@ impl<'a> Properties<'a> {
                 Some(Value::Int(i64::from(reverse(site))))
             },
             SHAPE => preset(object, get("type").as_deref()),
-            COLOR | WIDTH | 15..=18 => {
+            COLOR | WIDTH => {
                 let style = self.graphic.get_or_init(|| {
                     object.style_name()?;
                     scene.graphic_properties(xml, file.automatic_styles().ok()?, object)
                 });
-                let attr = match index {
-                    COLOR => GraphicAttribute::Stroke,
-                    WIDTH => GraphicAttribute::StrokeWidth,
-                    _ => PEN[index - 15].0,
-                };
-                super::graphic::outline::read(file, style.as_ref()?, attr)
+                super::graphic::read(
+                    style.as_ref()?,
+                    if index == COLOR {
+                        GraphicAttribute::Stroke
+                    } else {
+                        GraphicAttribute::StrokeWidth
+                    },
+                )
             },
             9..=12 => Some(Value::Length(Length::from_emu(
                 self.bounds
@@ -179,7 +172,7 @@ impl<'a> Decorations<'a> {
         scene: &Scene,
         xml: &str,
         object: &Object,
-    ) -> [bool; 5] {
+    ) -> [bool; 4] {
         let styles = self.styles.get_or_init(|| {
             let common = file
                 .styles_xml()
@@ -198,9 +191,9 @@ impl<'a> Decorations<'a> {
         });
         match *styles {
             Some((automatic, common)) => {
-                scene.connector_effects(xml, object, automatic, common.unwrap_or(&self.empty))
+                scene.connector_decorations(xml, object, automatic, common.unwrap_or(&self.empty))
             },
-            None => [false; 5],
+            None => [false; 4],
         }
     }
 }

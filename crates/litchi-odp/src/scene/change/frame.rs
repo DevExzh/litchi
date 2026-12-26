@@ -191,8 +191,7 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
     let mut pictures = Vec::new();
     for change in changes {
         if let super::Change::SetGraphicProperties { properties, .. }
-        | super::Change::InsertStyledTextBox { properties, .. }
-        | super::Change::InsertConnector { properties, .. } = change
+        | super::Change::InsertStyledTextBox { properties, .. } = change
         {
             resources.include(properties);
         }
