@@ -212,6 +212,23 @@ pub(super) fn admit(
                             value.expect("style properties cannot be cleared"),
                         )?;
                     },
+                    Setter::Slide(i) => {
+                        let Some(Scalar::Text(text)) = value else {
+                            unreachable!("slide content")
+                        };
+                        bound(
+                            LimitKind::StagedBytes,
+                            text.len(),
+                            limits.max_staged_bytes(),
+                        )?;
+                        let slide = values.slide.get_or_insert_default();
+                        match i {
+                            2 => slide.title = Some(text.to_owned()),
+                            3 => slide.layout = Some(super::super::slide::layout(file, text)?),
+                            5 => slide.text = Some(text.to_owned()),
+                            _ => slide.notes = Some(text.to_owned()),
+                        }
+                    },
                     Setter::Comment(i) => {
                         let Some(Scalar::Text(text)) = value else {
                             unreachable!("comment property")

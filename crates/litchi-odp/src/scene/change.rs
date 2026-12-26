@@ -8,7 +8,7 @@ pub(super) mod frame;
 pub use frame::PictureSource;
 mod merge;
 mod page;
-pub use page::PageSettings;
+pub use page::{PageSettings, SlideContent};
 mod table;
 use formatting::{Formats, fresh_style_name};
 
@@ -387,6 +387,15 @@ pub enum Change {
         first: ObjectRef,
         /// The other object, on the same page.
         second: ObjectRef,
+    },
+    /// Insert a slide with optional placeholders and speaker notes.
+    InsertSlide {
+        /// Zero-based insertion position.
+        index: usize,
+        /// Name and model page.
+        page: NewPage,
+        /// Initial layout and text.
+        content: Box<SlideContent>,
     },
     /// Insert a blank page at a final position.
     InsertPage {
@@ -850,7 +859,12 @@ impl<'a> Planner<'a> {
             Change::RemoveObject { object } => self.remove_object(object),
             Change::MoveObject { object, to } => self.move_object(object, *to),
             Change::SwapObjects { first, second } => self.swap_objects(first, second),
-            Change::InsertPage { index, page } => self.insert_page(*index, page),
+            Change::InsertPage { index, page } => self.insert_page(*index, page, None),
+            Change::InsertSlide {
+                index,
+                page,
+                content,
+            } => self.insert_page(*index, page, Some(content)),
             Change::RemovePage { page } => self.remove_page(*page),
             Change::MovePage { page, to } => self.move_page(*page, *to),
             Change::SwapPages { first, second } => self.swap_pages(*first, *second),
@@ -1603,7 +1617,12 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn insert_page(&mut self, index: usize, page: &NewPage) -> Result<()> {
+    fn insert_page(
+        &mut self,
+        index: usize,
+        page: &NewPage,
+        content: Option<&SlideContent>,
+    ) -> Result<()> {
         let count = self.scene.pages.len();
         if index > count {
             return Err(invalid("the ODP page position is outside the presentation"));
@@ -1652,7 +1671,10 @@ impl<'a> Planner<'a> {
             escape_attribute(master)
         ));
         if let (Some(layout), Some(presentation)) = (
-            model.and_then(|model| model.layout.as_ref()),
+            content
+                .and_then(|c| c.layout.as_ref())
+                .or_else(|| model.and_then(|model| model.layout.as_ref()))
+                .filter(|s| !s.is_empty()),
             self.scene.prefixes.presentation.as_ref(),
         ) {
             markup.push_str(&format!(
@@ -1660,7 +1682,11 @@ impl<'a> Planner<'a> {
                 escape_attribute(layout)
             ));
         }
-        markup.push_str("/>");
+        if let Some(content) = content {
+            self.slide_body(&mut markup, content, draw)?;
+        } else {
+            markup.push_str("/>");
+        }
         self.names.push(name);
         let at = match self.scene.pages.get(index) {
             Some(next) => next.range.start,

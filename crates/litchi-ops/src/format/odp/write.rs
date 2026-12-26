@@ -95,6 +95,7 @@ struct Values {
     crop_key: Option<String>,
     link: Option<String>,
     page: litchi_odp::scene::PageSettings,
+    slide: Option<Box<litchi_odp::scene::SlideContent>>,
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
@@ -888,7 +889,10 @@ pub(crate) fn add_with_limits(
             }
             let count = scene.pages().len();
             let index = insertion_index(file, count, node.placement(), Kind::Slide)?;
-            let insert = [Change::InsertPage { index, page: new_page }];
+            let insert = [match values.slide {
+                Some(content)=>Change::InsertSlide{index,page:new_page,content},
+                None=>Change::InsertPage { index, page: new_page },
+            }];
             let commit = if values.page == Default::default() {
                 commit_changes(file, &insert, limits)?
             } else {

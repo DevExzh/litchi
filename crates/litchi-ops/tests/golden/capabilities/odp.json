@@ -345,13 +345,13 @@
         },
         "title": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "layout": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -363,13 +363,13 @@
         },
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "notes": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },

@@ -582,3 +582,31 @@ fn comment_updates_keep_the_other_comment_and_restore_the_source() {
         );
     }
 }
+
+#[test]
+fn new_slide_accepts_layout_content_and_notes() {
+    for file in presentations(FLAT) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("title"), "New title")
+                    .prop(Key::wire("layout"), "Layout")
+                    .prop(Key::wire("text"), "A & B")
+                    .prop(Key::wire("notes"), "Read aloud")
+                    .prop(Key::wire("background"), "123456"),
+            )
+            .unwrap();
+        let saved = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        for (key, value) in [
+            ("layout", "Layout"),
+            ("title", "New title"),
+            ("text", "New title\nA & B"),
+            ("notes", "Read aloud"),
+            ("background", "#123456"),
+        ] {
+            check(&saved, "/slide[3]", key, value);
+        }
+        check(&saved, FIRST, "title", "Title");
+    }
+}
