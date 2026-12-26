@@ -11,6 +11,8 @@ struct Inner {
     model: Tree<'static>,
     options: OpenOptions,
     text: OnceLock<Box<str>>,
+    /// The package whose header tables this one refers to.
+    tables: Option<Package>,
 }
 
 fn visible_text_fragment<'a>(inline: crate::text::Inline<'a>) -> Option<&'a str> {
@@ -228,12 +230,31 @@ impl Package {
         Tree::open(path, options).map(|model| Self::from_model(model, options))
     }
 
+    /// Parse a source without header tables that refers to those of `base`.
+    /// The result shares them. It has no source and takes no edits.
+    pub(crate) fn with_tables(input: &[u8], base: &Self) -> crate::Result<Self> {
+        let options = base.options();
+        let model = Tree::parse_transport(input, options, None, Some(base.model()))?;
+        Ok(Self::assemble(model, options, Some(base.clone())))
+    }
+
+    /// The model with the header tables.
+    fn tables_model(&self) -> &Tree<'static> {
+        let tables = self.inner.tables.as_ref();
+        tables.map_or(&self.inner.model, |base| &base.inner.model)
+    }
+
     fn from_model(model: Tree<'static>, options: OpenOptions) -> Self {
+        Self::assemble(model, options, None)
+    }
+
+    fn assemble(model: Tree<'static>, options: OpenOptions, tables: Option<Self>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 model,
                 options,
                 text: OnceLock::new(),
+                tables,
             }),
         }
     }
@@ -322,13 +343,13 @@ impl Package {
     /// Borrow the document font resources.
     #[must_use]
     pub fn fonts(&self) -> crate::font::Catalog<'_> {
-        crate::font::Catalog::new(self.inner.model.font_table())
+        crate::font::Catalog::new(self.tables_model().font_table())
     }
 
     /// Borrow the document color resources.
     #[must_use]
     pub fn colors(&self) -> crate::color::Palette<'_> {
-        crate::color::Palette::new(self.inner.model.color_table())
+        crate::color::Palette::new(self.tables_model().color_table())
     }
 
     /// Borrow body tables in source order.
@@ -501,13 +522,13 @@ impl Package {
     /// Borrow list definitions in list-table order.
     #[must_use]
     pub fn lists(&self) -> &[crate::list::List<'_>] {
-        self.inner.model.list_table().lists()
+        self.tables_model().list_table().lists()
     }
 
     /// Borrow list-instance overrides in override-table order.
     #[must_use]
     pub fn list_overrides(&self) -> &[crate::list::ListOverride] {
-        self.inner.model.list_override_table().overrides()
+        self.tables_model().list_override_table().overrides()
     }
 
     /// Borrow sections in source order.
@@ -519,7 +540,7 @@ impl Package {
     /// Borrow named styles in stylesheet order.
     #[must_use]
     pub fn styles(&self) -> &[crate::style::Style<'_>] {
-        self.inner.model.stylesheet().styles()
+        self.tables_model().stylesheet().styles()
     }
 
     /// Find the closest declaration of a property, starting at a zero-based
@@ -538,7 +559,7 @@ impl Package {
         // when a retained stylesheet is incomplete.
         for _ in 0..styles.len() {
             let style = styles.get(index)?;
-            let declared = self.inner.model.style_declarations.get(index)?;
+            let declared = self.tables_model().style_declarations.get(index)?;
             if declared.mask & property.bit() != 0 {
                 return Some(style);
             }
@@ -548,8 +569,7 @@ impl Package {
             let parent = style.based_on?;
             let next = declared.parent.get_or_init(|| {
                 let base = self
-                    .inner
-                    .model
+                    .tables_model()
                     .stylesheet()
                     .get_typed(style.style_type, parent)?;
                 let ordinal = styles.iter().position(|s| std::ptr::eq(s, base))?;

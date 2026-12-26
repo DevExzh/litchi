@@ -707,6 +707,10 @@ pub struct Children<'n, 'f> {
     not(test),
     allow(dead_code, reason = "constructed by the format adapters")
 )]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the RTF iterator is inline to spare an allocation per walked container"
+)]
 enum Inner<'n, 'f> {
     Empty(PhantomData<(&'n (), Node<'f>)>),
     Failed(Option<Error>),
