@@ -74,6 +74,7 @@ pub(in crate::batch::dump) struct Marks {
     pub(in crate::batch::dump) skip: bool,
     pub(in crate::batch::dump) lead: Option<Lead>,
     items: Vec<BatchItem<'static>>,
+    paragraphs: super::paragraphs::Paragraphs,
     /// Whether the source stores headers or footers for first and for even
     /// pages and does not show them.
     unused: [bool; 2],
@@ -241,32 +242,16 @@ pub(in crate::batch::dump) fn covers(
     Ok(false)
 }
 
-/// Set paragraph marks after creating all paragraphs. Otherwise the next
-/// insertion would take its text formatting from the preceding mark.
 pub(in crate::batch::dump) fn paragraph_end(
     out: &mut Out,
     path: &str,
-    mut props: Props<'static>,
+    props: Props<'static>,
 ) -> Props<'static> {
-    if out.format == litchi_core::FileFormat::Doc
-        && props
-            .iter()
-            .any(|(k, _)| k.as_str().starts_with("markRPr."))
-    {
-        let mut mark = Props::new();
-        props.retain(&mut |key, value| {
-            if key.starts_with("markRPr.") {
-                mark.push(Key::wire(key.to_owned()), value.clone());
-                false
-            } else {
-                true
-            }
-        });
-        if !out.doc_marks.skip {
-            set(&mut out.doc_marks.items, path.to_owned(), mark);
-        }
+    if out.format == litchi_core::FileFormat::Doc && path.starts_with("/body/p[") {
+        out.doc_marks.paragraphs.collect(path, props)
+    } else {
+        props
     }
-    props
 }
 
 /// Format the first run of a paragraph, whose text the caller has written.
@@ -653,6 +638,7 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
                 !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
             })
             .collect();
+        let layout = out.doc_marks.paragraphs.collect(&place, layout);
         set(&mut out.doc_marks.items, place.clone(), layout);
         // The number of a note is a run before its text.
         let run = if note && at == 0 { 2 } else { 1 };
@@ -759,6 +745,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
             Props::new().with(Key::wire("titlePage"), false),
         );
     }
+    let before_contents = out.items.len();
     // The last first, so that none moves a paragraph that is named later.
     for (index, instruction) in marks.contents.into_iter().rev() {
         let props = Props::new()
@@ -770,11 +757,18 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         }
     }
     let limits = SemanticLimits::default();
-    if added
-        && (out.items.len() > limits.max_operations()
-            || super::estimated_history(out, &Props::new(), &limits) > limits.max_snapshot_bytes())
-    {
-        return false;
+    if added || !marks.paragraphs.is_empty() {
+        let history = super::estimated_history(out, &Props::new(), &limits);
+        if added
+            && (out.items.len() > limits.max_operations()
+                || history.bytes > limits.max_snapshot_bytes())
+        {
+            return false;
+        }
+        let previous = out.items.len();
+        marks.paragraphs.emit(out, &limits, history);
+        // Contents insertions change the paragraph positions.
+        out.items[before_contents..].rotate_left(previous - before_contents);
     }
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {

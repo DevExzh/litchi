@@ -1,3 +1,6 @@
+#[path = "layout/budget.rs"]
+mod budget;
+
 #[path = "layout/units.rs"]
 mod units;
 
