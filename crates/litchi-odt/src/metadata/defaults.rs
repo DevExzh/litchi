@@ -108,17 +108,15 @@ impl Index {
                 .find_map(|(k, v)| p.is(k.as_bytes(), ns, name).then(|| xml::unescape(v)))
         };
         let mut properties = TextProperties::read(text, &p);
-        if p.is_bound(Ns::Svg) {
-            let mut resolved = [false; 3];
-            for &at in &self.faces {
-                let Some(face) = opening(xml, at as usize) else {
-                    continue;
-                };
-                if !p.is(xml::tag_name(face).as_bytes(), Ns::Style, "font-face") {
-                    continue;
-                }
-                properties.resolve_default_face(face, &p, &mut resolved);
+        let mut resolved = [false; 3];
+        for &at in &self.faces {
+            let Some(face) = opening(xml, at as usize) else {
+                continue;
+            };
+            if !p.is(xml::tag_name(face).as_bytes(), Ns::Style, "font-face") {
+                continue;
             }
+            properties.resolve_default_face(face, &p, &mut resolved);
         }
         Some(Defaults {
             tags: [style, paragraph, text],

@@ -176,7 +176,7 @@ fn font_face_identifiers_resolve_once_before_replay() {
         xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
         o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">
         <o:font-face-decls>
-          <s:font-face s:name="Latin" v:font-family="Calibri"/>
+          <s:font-face xmlns:g="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" s:name="Latin" g:font-family="Calibri"/>
           <s:font-face s:name="Calibri" v:font-family="&apos;Courier New&apos;"/>
         </o:font-face-decls>
         <o:styles><s:default-style s:family="paragraph"><s:text-properties s:font-name="Latin" s:font-name-complex="Calibri"/></s:default-style></o:styles>

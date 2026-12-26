@@ -380,7 +380,13 @@ impl<'a> Geometry<'a> {
         };
         self.regions[i]
             && style.is_none_or(|tag| bound(tag, ["header-style", "footer-style"][i]))
-            && properties.is_none_or(|tag| bound(tag, "header-footer-properties"))
+            && properties.is_none_or(|tag| {
+                // Word can save a signed minimum height when the body margin
+                // lies inside the header or footer distance.
+                bound(tag, "header-footer-properties")
+                    && attribute(tag, &self.prefixes, Ns::Fo, "min-height")
+                        .is_none_or(|s| litchi_odf_common::value::parse_length(&s).is_ok())
+            })
     }
 
     /// Whether the layout can carry this assignment without losing other values.

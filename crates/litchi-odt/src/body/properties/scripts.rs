@@ -117,7 +117,7 @@ impl<'a> TextProperties<'a> {
         if ![self.fields[6].as_deref(), self.raw(0), self.raw(2)].contains(&Some(id.as_ref())) {
             return;
         }
-        let Some(raw) = xml::attribute(tag, p, Ns::Svg, "font-family") else {
+        let Some(raw) = xml::font_family(tag, p) else {
             return;
         };
         let family = unquote(&raw);

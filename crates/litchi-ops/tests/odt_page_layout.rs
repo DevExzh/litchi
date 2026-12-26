@@ -510,3 +510,23 @@ fn offsets_preserve_explicit_heights_and_nested_columns() {
         bytes
     );
 }
+
+#[test]
+fn invalid_region_height_does_not_hide_unrelated_page_edits() {
+    let file = flat(
+        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="24pt"/><s:header-style><s:header-footer-properties f:min-height="unknown"/></s:header-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Head</t:p></s:header></s:master-page></o:master-styles>"#,
+    );
+    assert!(prop(&file, "marginHeader").is_none());
+    let attrs = Props::from_wire([("pageWidth", "20cm"), ("margiNHeader", "32pt")]);
+    let error = file.set("/", attrs.clone()).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("margiNHeader"));
+    let edited = file
+        .batch_with(
+            &[set_root(attrs)],
+            &Options::new().unsupported(Unsupported::Warn),
+        )
+        .unwrap();
+    assert_eq!(prop(edited.file(), "pageWidth").as_deref(), Some("20cm"));
+    assert_eq!(prop(edited.file(), "marginTop").as_deref(), Some("24pt"));
+}

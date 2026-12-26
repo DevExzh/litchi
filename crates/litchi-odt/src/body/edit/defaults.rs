@@ -169,7 +169,7 @@ fn face(
         let Some(id) = attribute(tag, p, Ns::Style, "name") else {
             continue;
         };
-        if let Some(family) = attribute(tag, p, Ns::Svg, "font-family")
+        if let Some(family) = super::xml::font_family(tag, p)
             && super::super::properties::scripts::unquote(&family) == font
         {
             return Ok(id.into_owned());

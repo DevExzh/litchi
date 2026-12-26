@@ -325,6 +325,20 @@ pub(super) fn attribute<'a>(
     attributes(tag).find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| unescape(v)))
 }
 
+/// A face may declare its SVG prefix locally instead of on the part root.
+pub(crate) fn font_family<'a>(tag: &'a str, p: &Prefixes) -> Option<Cow<'a, str>> {
+    if tag.contains("xmlns:") {
+        let local = Prefixes::of_root(tag);
+        if local.is_bound(Ns::Svg) {
+            return attribute(tag, &local, Ns::Svg, "font-family");
+        }
+    }
+    if !p.is_bound(Ns::Svg) {
+        return None;
+    }
+    attribute(tag, p, Ns::Svg, "font-family")
+}
+
 /// The raw (still escaped) attributes of one start tag, in source order.
 #[inline(never)]
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
