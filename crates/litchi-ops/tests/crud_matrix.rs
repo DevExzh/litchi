@@ -500,7 +500,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         format: "rtf",
         element: "footnote",
-        fixture: "create()",
+        fixture: "seed",
         parent: "/body/p[1]",
         props: &[("text", "Note"), ("size", "9pt")],
         start: true,
@@ -508,7 +508,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         format: "rtf",
         element: "endnote",
-        fixture: "create()",
+        fixture: "seed",
         parent: "/body/p[1]",
         props: &[("text", "Note"), ("align", "right")],
         start: true,
