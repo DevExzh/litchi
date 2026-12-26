@@ -555,3 +555,46 @@ fn attribute_whitespace_in_font_names_is_refused_before_staging() {
         }
     }
 }
+
+#[test]
+fn generic_paragraph_changes_survive_definition_edits() {
+    for explicit in [false, true] {
+        let d = add("abstractNum", &[("type", "single")]);
+        let p = add(
+            "paragraph",
+            &[
+                ("text", "Item"),
+                if explicit {
+                    ("numId", "1")
+                } else {
+                    ("listStyle", "ordered")
+                },
+            ],
+        );
+        let doc = blank()
+            .batch(
+                if explicit {
+                    vec![&d, &p, &p]
+                } else {
+                    vec![&p, &p]
+                },
+                BatchMode::Atomic,
+            )
+            .unwrap();
+        let changed = doc
+            .file()
+            .set(SECOND, Props::from_wire([("start", "12")]))
+            .unwrap();
+        for src in [doc.file(), &changed] {
+            for (key, v) in [("listStyle", "bullet"), ("numLevel", "1")] {
+                let edited = src.set("/body/p[1]", Props::from_wire([(key, v)])).unwrap();
+                assert_eq!(prop(&edited, "/body/p[1]", key).as_deref(), Some(v));
+                assert_eq!(
+                    prop(&edited, "/body/p[2]", "listStyle").as_deref(),
+                    Some("ordered")
+                );
+                assert_eq!(prop(&edited, SECOND, "start"), prop(src, SECOND, "start"));
+            }
+        }
+    }
+}

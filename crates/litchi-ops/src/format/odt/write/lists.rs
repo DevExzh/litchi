@@ -136,27 +136,34 @@ pub(super) fn request(
             );
         }
     }
-    // An imported numbered paragraph can use the same style spelling as
-    // a generated list. Its old definition must not constrain a generic edit.
-    if id.is_some()
-        && find_prop(props, "numId").is_none()
-        && leaf.is_some_and(|p| !p.has_list_wrapper())
-        && (kind.is_some() || depth.is_some())
-    {
-        id = None;
-    }
-    if let Some(id) = id {
-        let (_, is_bullet) = body.explicit_list(id, level).ok_or_else(|| {
-            unsupported(if depth.is_some() && body.explicit_list(id, 0).is_some() {
-                "numLevel"
-            } else {
-                "numId"
-            })
-        })?;
-        if kind.is_some() && bullet != is_bullet {
-            return Err(unsupported("listStyle"));
+    // A generic kind or depth edit may leave an inherited definition.
+    // A supplied id must support the requested level.
+    if let Some(index) = id {
+        let pinned = find_prop(props, "numId").is_some();
+        let target = body.explicit_list(index, level);
+        if !pinned
+            && (kind.is_some() || depth.is_some())
+            && (leaf.is_some_and(|p| !p.has_list_wrapper())
+                || target
+                    .as_ref()
+                    .is_none_or(|(_, b)| kind.is_some() && bullet != *b))
+        {
+            id = None;
+        } else {
+            let (_, is_bullet) = target.ok_or_else(|| {
+                unsupported(
+                    if depth.is_some() && body.explicit_list(index, 0).is_some() {
+                        "numLevel"
+                    } else {
+                        "numId"
+                    },
+                )
+            })?;
+            if kind.is_some() && bullet != is_bullet {
+                return Err(unsupported("listStyle"));
+            }
+            bullet = is_bullet;
         }
-        bullet = is_bullet;
     }
     if bullet && first.is_some() {
         return Err(unsupported("start"));
