@@ -6,7 +6,7 @@ use crate::pivot::fields::{Field, Subtotal};
 
 /// Empty for a new report.
 #[derive(Default)]
-pub(in crate::pivot) struct Keep {
+pub struct Keep {
     /// The stored fields by folded name.
     pub fields: HashMap<Box<str>, Kept>,
     pub measures: Vec<Measure>,
@@ -27,7 +27,7 @@ pub(in crate::pivot) struct Keep {
 }
 
 /// A field of the stored report.
-pub(in crate::pivot) struct Kept {
+pub struct Kept {
     /// Its flags, without its items.
     pub field: Field,
     /// Its members in their stored order.
@@ -35,7 +35,7 @@ pub(in crate::pivot) struct Kept {
 }
 
 /// The format of a row label.
-pub(in crate::pivot) struct Label {
+pub struct Label {
     pub style: u32,
     /// The folded name of its field.
     pub field: Box<str>,
@@ -44,7 +44,7 @@ pub(in crate::pivot) struct Label {
 }
 
 /// A stored measure.
-pub(in crate::pivot) struct Measure {
+pub struct Measure {
     /// The folded name of its field.
     pub field: Box<str>,
     pub subtotal: Subtotal,
@@ -56,7 +56,7 @@ pub(in crate::pivot) struct Measure {
 
 impl Keep {
     /// The format of a row label, given that of the source cell.
-    pub(super) fn label(&self, level: usize, field: &str, style: Option<u32>) -> Option<u32> {
+    pub fn label(&self, level: usize, field: &str, style: Option<u32>) -> Option<u32> {
         match self.labels.get(level) {
             Some(Some(label)) if *label.field == *field => Some(label.style),
             Some(Some(label)) if label.plain => style.or(Some(label.style)),

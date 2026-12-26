@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(super) struct Axis {
+pub struct Axis {
     edges: HashMap<(usize, u32), usize>,
     groups: Vec<Group>,
     heads: Vec<usize>,
@@ -25,7 +25,7 @@ struct Group {
 }
 
 impl Axis {
-    pub(super) fn new(totals: bool, subtotals: Vec<bool>) -> Self {
+    pub fn new(totals: bool, subtotals: Vec<bool>) -> Self {
         Self {
             groups: vec![Group::default()],
             totals,
@@ -34,7 +34,7 @@ impl Axis {
         }
     }
 
-    pub(super) fn include(&mut self, key: &[u32]) {
+    pub fn include(&mut self, key: &[u32]) {
         let mut parent = 0;
         for (i, &member) in key.iter().enumerate() {
             parent = *self.edges.entry((parent, member)).or_insert_with(|| {
@@ -55,11 +55,11 @@ impl Axis {
         }
     }
 
-    pub(super) fn path(&self, group: usize) -> &[u32] {
+    pub fn path(&self, group: usize) -> &[u32] {
         &self.groups[group].path
     }
 
-    pub(super) fn contributors(&self, key: &[u32], output: &mut Vec<usize>) {
+    pub fn contributors(&self, key: &[u32], output: &mut Vec<usize>) {
         output.clear();
         if self.totals || key.is_empty() {
             output.push(self.groups[0].slot);
@@ -75,7 +75,7 @@ impl Axis {
 
     // Outline groups get a heading even without a subtotal. Tabular
     // subtotals follow the last child in the group.
-    pub(super) fn order(&mut self, outline: bool) -> Vec<usize> {
+    pub fn order(&mut self, outline: bool) -> Vec<usize> {
         // Every parent uses the field's item order, even if its first
         // source record happened to encounter a different member first.
         // Member numbers are dense. Visit their chains once instead of
@@ -116,7 +116,7 @@ impl Axis {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Datum<'a> {
+pub enum Datum<'a> {
     Missing,
     Other,
     Error(&'a str),
@@ -124,7 +124,7 @@ pub(super) enum Datum<'a> {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Summary<'a> {
+pub struct Summary<'a> {
     count: u32,
     numbers: u32,
     // The error of the first group in the report, and its place.
@@ -139,7 +139,7 @@ pub(super) struct Summary<'a> {
 
 impl<'a> Summary<'a> {
     /// Add a value from the innermost group at a place of the report.
-    pub(super) fn add(&mut self, place: usize, value: Datum<'a>) {
+    pub fn add(&mut self, place: usize, value: Datum<'a>) {
         match value {
             Datum::Missing => return,
             Datum::Other => {},
@@ -169,18 +169,18 @@ impl<'a> Summary<'a> {
     }
 
     /// Take a group without numbers out of a total.
-    pub(super) fn leave_out(&mut self, count: u32) {
+    pub fn leave_out(&mut self, count: u32) {
         self.count -= count;
     }
 
     /// The values without a number, if there is none.
-    pub(super) fn wordy(&self) -> Option<u32> {
+    pub fn wordy(&self) -> Option<u32> {
         (self.numbers == 0 && self.error.is_none()).then_some(self.count)
     }
 
     /// Blanks alone have no result, but text counts as a group without
     /// numbers. An error counts in its group, but not in a total of groups.
-    pub(super) fn result(&self, function: &str, total: bool) -> Datum<'a> {
+    pub fn result(&self, function: &str, total: bool) -> Datum<'a> {
         let n = f64::from(self.numbers);
         let result = match function {
             _ if self.count == 0 => return Datum::Missing,

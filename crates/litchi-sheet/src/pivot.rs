@@ -178,3 +178,124 @@ pub struct Report {
     /// Number format IDs in data field order. An absent ID inherits formatting.
     pub number_formats: Vec<Option<u32>>,
 }
+
+pub mod cache;
+pub mod calculate;
+pub mod fields;
+pub mod keep;
+
+#[derive(Debug, Clone)]
+pub struct Location {
+    pub reference: String,
+    pub first_header_row: u32,
+    pub first_data_row: u32,
+    pub first_data_col: u32,
+    pub row_page_count: Option<u32>,
+    pub col_page_count: Option<u32>,
+}
+
+impl Default for Location {
+    fn default() -> Self {
+        Self {
+            reference: String::new(),
+            first_header_row: 1,
+            first_data_row: 1,
+            first_data_col: 1,
+            row_page_count: None,
+            col_page_count: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ItemType {
+    Data,
+    Default,
+    Sum,
+    CountA,
+    Avg,
+    Max,
+    Min,
+    Product,
+    Count,
+    StdDev,
+    StdDevP,
+    Var,
+    VarP,
+    Grand,
+    Blank,
+}
+
+impl ItemType {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Data => "data",
+            Self::Default => "default",
+            Self::Sum => "sum",
+            Self::CountA => "countA",
+            Self::Avg => "avg",
+            Self::Max => "max",
+            Self::Min => "min",
+            Self::Product => "product",
+            Self::Count => "count",
+            Self::StdDev => "stdDev",
+            Self::StdDevP => "stdDevP",
+            Self::Var => "var",
+            Self::VarP => "varP",
+            Self::Grand => "grand",
+            Self::Blank => "blank",
+        }
+    }
+
+    #[must_use]
+    pub fn parse_str(value: &str) -> Self {
+        match value {
+            "default" => Self::Default,
+            "sum" => Self::Sum,
+            "countA" => Self::CountA,
+            "avg" => Self::Avg,
+            "max" => Self::Max,
+            "min" => Self::Min,
+            "product" => Self::Product,
+            "count" => Self::Count,
+            "stdDev" => Self::StdDev,
+            "stdDevP" => Self::StdDevP,
+            "var" => Self::Var,
+            "varP" => Self::VarP,
+            "grand" => Self::Grand,
+            "blank" => Self::Blank,
+            _ => Self::Data,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AxisType {
+    AxisRow,
+    AxisCol,
+    AxisPage,
+    AxisValues,
+}
+
+impl AxisType {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AxisRow => "axisRow",
+            Self::AxisCol => "axisCol",
+            Self::AxisPage => "axisPage",
+            Self::AxisValues => "axisValues",
+        }
+    }
+
+    #[must_use]
+    pub fn parse_str(value: &str) -> Self {
+        match value {
+            "axisCol" => Self::AxisCol,
+            "axisPage" => Self::AxisPage,
+            "axisValues" => Self::AxisValues,
+            _ => Self::AxisRow,
+        }
+    }
+}

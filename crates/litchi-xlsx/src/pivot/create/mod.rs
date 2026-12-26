@@ -1,8 +1,7 @@
 //! Add a worksheet PivotTable and its saved result in the same package edit.
 
-mod calculate;
+pub(super) use litchi_sheet::pivot::{calculate, keep};
 pub(super) mod grid;
-pub(super) mod keep;
 pub(super) mod occupied;
 pub(super) mod parts;
 pub(super) mod source;
