@@ -3216,6 +3216,7 @@ EquationProps = TypedDict(
     "EquationProps",
     {
         "anchor": str,
+        "formula": str,
         "latex": str,
         "mode": Literal["display", "inline"],
         "mtef": str,
