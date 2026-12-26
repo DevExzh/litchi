@@ -152,6 +152,7 @@
     ],
     "litchi-iwa-common": [],
     "litchi-iwa-core": [
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-protos"
     ],
@@ -532,6 +533,10 @@
     {
       "dependent": "litchi-docx",
       "dependency": "soapberry-zip"
+    },
+    {
+      "dependent": "litchi-iwa-core",
+      "dependency": "litchi-iwa-protos"
     },
     {
       "dependent": "litchi-iwa-detect",

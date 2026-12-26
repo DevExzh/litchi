@@ -12,24 +12,6 @@
 #[path = "production_codec_guard.rs"]
 mod production_codec_guard;
 
-/// Element-memory allowance for a Buffa lazy-view decode.
-///
-/// Buffa charges `size_of::<&[u8]>()` for every deferred message fragment a
-/// lazy view records. Each fragment occupies at least a tag byte and a length
-/// byte of the input, so a message of at most `max_message_bytes` records at
-/// most half that many fragments.
-///
-/// The allowance therefore never refuses input the message-size limit admits,
-/// but only because fragment slots are the only charges these decodes make:
-/// the build script fails unless every element-memory charge in the lazy
-/// views decoded under this allowance is a fragment slot. Any other charge,
-/// such as a generated repeated element view, could exhaust the allowance
-/// and refuse admitted input, so it stops the build for review instead. The
-/// handwritten resource budgets stay authoritative.
-const fn lazy_view_element_memory_limit(max_message_bytes: usize) -> usize {
-    (max_message_bytes / 2).saturating_mul(size_of::<&[u8]>())
-}
-
 /// Traits and errors for working with owned native schema messages.
 pub use buffa::{DecodeError, Message};
 
@@ -55,8 +37,8 @@ fn nested_size<T: Message>(value: &T, cache: &mut buffa::SizeCache) -> u64 {
     buffa::encoding::varint_len(len) as u64 + len
 }
 
-// Owned schema messages represent known fields. Package rewrites retain
-// unknown fields in the original source bytes using the focused codecs below.
+// Owned schema messages represent known fields. The package codecs in
+// `litchi-iwa-codecs` preserve unknown fields in the original source bytes.
 mod generated {
     #![allow(
         dead_code,
@@ -72,7 +54,7 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/iwa_protos.rs"));
 }
 
-/// Private Buffa eager/lazy view projection for the archive-header adapter.
+/// Hidden Buffa eager/lazy view projection for the archive-header adapter.
 ///
 /// The projection is deliberately not an untrusted-ingress API. In Buffa
 /// 0.9.2, deferred lazy message access replays the element-memory budget that
@@ -81,14 +63,14 @@ mod generated {
 /// establish their own complete resource policy before accepting untrusted
 /// payloads through this path.
 #[doc(hidden)]
-mod buffa_archive_header_generated {
+pub mod buffa_archive_header_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa sidecar is intentionally private to this crate."
+        reason = "The archive-header projection is shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -887,9 +869,9 @@ pub mod buffa_numbers_table_cell_dependency_generated {
     ));
 }
 
-/// Private lazy-view roots for raw-preserving PackageMetadata publication.
+/// Hidden lazy-view roots for raw-preserving PackageMetadata publication.
 #[doc(hidden)]
-mod buffa_package_metadata_generated {
+pub mod buffa_package_metadata_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -901,14 +883,14 @@ mod buffa_package_metadata_generated {
     ));
 }
 
-/// Private Buffa scalar views for PackageMetadata media lifecycle records.
+/// Hidden Buffa scalar views for PackageMetadata media lifecycle records.
 ///
 /// The generated projection intentionally contains no repeated fields.  The
 /// handwritten media codec streams DataInfo and ComponentDataReference owner
 /// records directly from the caller-owned source bytes and uses these views
 /// only as schema/parity oracles.
 #[doc(hidden)]
-mod buffa_package_metadata_media_generated {
+pub mod buffa_package_metadata_media_generated {
     #![allow(
         elided_lifetimes_in_paths,
         unreachable_pub,
@@ -1295,24 +1277,6 @@ pub mod buffa_keynote_slide_background_generated {
         "/buffa-keynote-slide-background/iwa_keynote_slide_background_buffa_protos.rs"
     ));
 }
-
-/// Internal archive-header codec implemented by the private Buffa sidecar.
-///
-/// This module exchanges only owned, schema-neutral archive-header DTOs.
-/// Generated views and the full native schema remain implementation
-/// details of their respective boundaries and cannot leak through this
-/// focused format API.
-#[doc(hidden)]
-pub mod archive_codec;
-
-/// Strict raw-preserving PackageMetadata sparse-publication codec.
-#[doc(hidden)]
-pub mod package_metadata_codec;
-
-/// Strict, lazy, raw-preserving PackageMetadata DataInfo and media-owner
-/// lifecycle codec. Generated Buffa values remain private to this crate.
-#[doc(hidden)]
-pub mod package_metadata_media_codec;
 
 // Keep only schema modules with current workspace consumers at the crate root.
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain
