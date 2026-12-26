@@ -1407,6 +1407,33 @@ fn an_xls_first_page_number_keeps_binary_drawings_and_notes() {
 }
 
 #[test]
+fn logarithmic_xls_scales_keep_their_bounds() {
+    use litchi_xls::chart::{AxisChange, PlotChange, ValueAxisChange};
+    let name = "microsoft-office/excel/excel-values-formulas-chart.xls";
+    let source = litchi_xls::Package::from_bytes(&std::fs::read(fixture(name)).unwrap()).unwrap();
+    let location = source.sheet_charts(0).unwrap().remove(0).location;
+    let mut edit = source.edit_sheet_features().unwrap();
+    let scale = ValueAxisChange {
+        minimum: Some(2.0),
+        maximum: Some(500.0),
+        ..Default::default()
+    };
+    let log = PlotChange::Axis(1, AxisChange::Logarithmic(true));
+    edit.set_chart_plot(&location, log).unwrap();
+    edit.set_chart_value_axis(&location, scale).unwrap();
+    let commit = edit.commit().unwrap();
+    let result = convert(commit.patch().after(), FileFormat::Xlsx, &Options::new()).unwrap();
+    let package = open(&result.output);
+    let chart = xml(&package, "/xl/charts/chart1.xml");
+    for (tag, value) in [("logBase", "10"), ("min", "2"), ("max", "500")] {
+        assert!(
+            chart.contains(&format!("<c:{tag} val=\"{value}\"")),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
 fn xls_value_scales_reach_binary_and_xml_drawings() {
     for (name, index) in [
         ("poi/test-data/spreadsheet/50939.xls", 1),
