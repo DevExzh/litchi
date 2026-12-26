@@ -101,6 +101,7 @@ struct Values {
     z_index: Option<u32>,
     placement: Option<Box<super::placement::Request>>,
     table: Vec<(litchi_odp::scene::TableAttribute, String)>,
+    span: [Option<(u16, String)>; 2],
 }
 
 /// An opaque colour as `#rrggbb`.
@@ -375,6 +376,10 @@ pub(crate) fn plan_set(
     let mut plan = Plan::default();
     for node in nodes {
         let mut values = admit(node.file(), Some(node), node.element(), props, limits)?;
+        if values.span.iter().any(Option::is_some) {
+            plan.separate = true;
+            super::table::merge(node, &values.span, nodes.len(), &mut plan)?;
+        }
         if let Item::Object(object, Kind::Connector) = node.item() {
             connector::set(node, object, &mut values, props, &mut plan)?;
         }

@@ -6,6 +6,7 @@ pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
 pub use frame::PictureSource;
+mod merge;
 mod page;
 pub use page::PageSettings;
 mod table;
@@ -162,6 +163,13 @@ pub enum Change {
         object: ObjectRef,
         /// Changes to its endpoints or label.
         connector: Box<Connector>,
+    },
+    /// Combine a rectangular region without discarding the covered cells' content.
+    MergeCells {
+        /// Upper left cell.
+        target: StoryRef,
+        /// Column and row counts, including the anchor.
+        span: [u16; 2],
     },
     /// Change one frame's table or one cell. Widths are comma-separated ODF lengths.
     SetTableProperties {
@@ -702,6 +710,7 @@ impl<'a> Planner<'a> {
                 paragraph,
                 text,
             } => self.set_paragraph_text(story, *paragraph, text),
+            Change::MergeCells { target, span } => self.merge_cells(target, *span),
             Change::InsertRun {
                 story,
                 paragraph,

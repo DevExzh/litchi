@@ -958,3 +958,6 @@ mod scripts;
 
 #[path = "odp_character_format/runs.rs"]
 mod runs;
+
+#[path = "odp_character_format/cells.rs"]
+mod cells;

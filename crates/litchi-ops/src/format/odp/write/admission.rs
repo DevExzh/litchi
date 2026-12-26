@@ -180,12 +180,52 @@ pub(super) fn admit(
                                 "specify either kern or kerning",
                             ));
                         }
+                        if let Some(node) = target
+                            && matches!(kind, Kind::Cell | Kind::Notes)
+                        {
+                            let equal = agrees(&mut current, node, index, value)?;
+                            let text = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("text"));
+                            if equal && text.is_none() {
+                                return Ok(());
+                            }
+                            if let Some((cell, _)) =
+                                current.as_ref().and_then(super::super::node::Props::cell)
+                                && (cell.is_repeated()
+                                    || cell.is_covered()
+                                    || cell.story().paragraphs().is_empty()
+                                        && text
+                                            .and_then(|(_, v)| v.as_text())
+                                            .is_none_or(str::is_empty))
+                            {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "the cell needs an independent text paragraph",
+                                ));
+                            }
+                        }
                         super::super::text::stage(
                             &mut values.format,
                             attr,
                             entry.spec.name,
                             value.expect("style properties cannot be cleared"),
                         )?;
+                    },
+                    Setter::Span(i) => {
+                        let Some(Scalar::Int(n)) = value else {
+                            unreachable!("cell span coercion")
+                        };
+                        if !(1..=65_535 - i64::from(i == 2)).contains(&n) {
+                            return Err(Error::new(Code::InvalidValue, "invalid cell span"));
+                        }
+                        if values.span[usize::from(i % 2)]
+                            .replace((n as u16 + u16::from(i == 2), key.to_owned()))
+                            .is_some()
+                        {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "a cell span was assigned twice",
+                            ));
+                        }
                     },
                     Setter::Table(key) => super::super::table::stage(
                         &mut values.table,
