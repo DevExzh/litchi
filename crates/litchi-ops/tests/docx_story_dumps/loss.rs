@@ -81,3 +81,28 @@ fn inherited_namespaces_do_not_exhaust_the_story_budget() {
     }
     blank().batch(dump.items(), BatchMode::Atomic).unwrap();
 }
+
+/// Every cell setting keeps the whole main part twice in the history.
+#[test]
+fn stories_travel_with_long_text_while_the_history_has_room() {
+    let cell = r#"<w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc>"#;
+    let table = |rows: usize| {
+        format!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid>{}</w:tblGrid>{}</w:tbl>"#,
+            r#"<w:gridCol w:w="2000"/>"#.repeat(4),
+            format!("<w:tr>{}</w:tr>", cell.repeat(4)).repeat(rows)
+        )
+    };
+    let text = format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "Z".repeat(1024));
+    let mark = r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/></w:p>"#;
+    for (rows, paragraphs, kept) in [(10, 512, true), (30, 900, false)] {
+        let file = modify(&blank(), "word/document.xml", |s| {
+            let body = format!("{}{}{mark}", text.repeat(paragraphs), table(rows));
+            s.replace("<w:body>", &format!("<w:body>{body}"))
+        });
+        let dump = file.dump().unwrap();
+        let last = dump.items().last().unwrap();
+        assert_eq!(last.command == "import", kept, "{paragraphs} paragraphs");
+        blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    }
+}

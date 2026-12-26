@@ -5,6 +5,7 @@ use crate::format::docx::Node as WordNode;
 use std::fmt::Write as _;
 
 mod breaks;
+mod history;
 mod lists;
 pub(super) use breaks::Breaks;
 pub(super) use lists::Lists;
@@ -568,28 +569,9 @@ pub(super) fn publish(out: &mut Out) -> bool {
         return true;
     };
     let limits = crate::transaction::SemanticLimits::default();
-    let text: usize = out
-        .items
-        .iter()
-        .filter_map(|i| i.props.as_ref())
-        .flat_map(|p| p.iter())
-        .filter_map(|(_, v)| v.as_text())
-        .map(str::len)
-        .sum();
-    let count = out.items.len() + 1 + usize::from(stories.even);
-    // The paragraph append writer retains the inserted bytes of a run
-    // of additions. Other commands may each keep two main-part snapshots.
-    let shared = out
-        .items
-        .iter()
-        .filter(|i| i.command == "add" && matches!(i.kind.as_deref(), Some("paragraph" | "run")))
-        .count();
-    let size = 8192 + count * 256 + text.saturating_mul(6);
-    if count > limits.max_operations()
-        || size
-            > (limits.max_snapshot_bytes() - 2 * crate::format::docx::stories::LIMIT)
-                / (count - shared)
-                / 2
+    let even = usize::from(stories.even);
+    if out.items.len() + 1 + even > limits.max_operations()
+        || history::estimate(&out.items, even) > limits.max_snapshot_bytes()
     {
         return false;
     }
@@ -599,9 +581,6 @@ pub(super) fn publish(out: &mut Out) -> bool {
             crate::Props::new().with(Key::wire("evenAndOddHeaders"), true),
         );
     }
-    let Ok(item) = stories.item() else {
-        return false;
-    };
-    out.items.push(item);
+    out.items.push(stories.item());
     true
 }

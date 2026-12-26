@@ -33,6 +33,22 @@ impl Stories {
         losses: &mut Losses,
         enabled: bool,
     ) -> Result<Option<Box<Self>>> {
+        let stories = Self::collect(doc, number, losses, enabled)?;
+        // The dump numbers the blocks later, in the same order. Everything
+        // else is final, and what replay would refuse stays out before the
+        // ordinary commands are written.
+        if let Some(stories) = &stories {
+            super::admission::check(&stories.props, None, &super::part("document.xml")?, None)?;
+        }
+        Ok(stories)
+    }
+
+    fn collect(
+        doc: &Docx,
+        number: &mut dyn FnMut(u32) -> i64,
+        losses: &mut Losses,
+        enabled: bool,
+    ) -> Result<Option<Box<Self>>> {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
         let mut index = 1;
@@ -384,7 +400,7 @@ impl Stories {
         item
     }
 
-    pub(crate) fn item(self) -> Result<BatchItem<'static>> {
+    pub(crate) fn item(self) -> BatchItem<'static> {
         let mut item = Self::descriptor();
         let mut places = self.placed.into_iter();
         item.props = Some(
@@ -400,13 +416,7 @@ impl Stories {
                 })
                 .collect(),
         );
-        super::admission::check(
-            item.props.as_ref().ok_or_else(invalid)?,
-            None,
-            &super::part("document.xml")?,
-            None,
-        )?;
-        Ok(item)
+        item
     }
 }
 
