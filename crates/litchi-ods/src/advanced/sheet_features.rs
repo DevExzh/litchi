@@ -20,7 +20,6 @@ pub mod drawing;
 mod formula;
 mod geometry;
 pub mod layout;
-mod maps;
 pub(crate) use content::splice_sheet;
 pub mod runs;
 pub(crate) mod view;
@@ -1171,11 +1170,14 @@ fn put_format_style(
     if style.is_empty() {
         return Ok((source.to_vec(), "Default".to_owned()));
     }
-    let styles = part_xml(source, "styles.xml")?;
-    let spans = styles.as_deref().map(scan).transpose()?.unwrap_or_default();
+    let styles = part_xml(source, "styles.xml")?.ok_or_else(|| {
+        Error::Refused(litchi_core::edit::Refusal::new(litchi_core::edit::RefusalKind::UnsupportedOperation, "ods.advanced.sheet_features", "an ODS package without styles.xml takes no conditional-format style (authoring styles.xml is not supported yet)"))
+    })?;
+    let spans = scan(&styles)?;
     let office_styles = spans
         .iter()
-        .position(|span| is_element(span, OFFICE, "styles"));
+        .position(|span| is_element(span, OFFICE, "styles"))
+        .ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
     let mut properties = String::new();
     if let Some(color) = &style.background {
         properties.push_str(&format!(
@@ -1233,22 +1235,20 @@ fn put_format_style(
     }
     // Reuse an equal style this editor wrote.
     let mut highest = 0u32;
-    if let (Some(styles), Some(office_styles)) = (&styles, office_styles) {
-        for index in children(&spans, office_styles, STYLE, "style") {
-            let Some(name) = attribute(styles, &spans[index], b"style:name")? else {
-                continue;
-            };
-            if let Some(number) = name
-                .strip_prefix(LITCHI_CF_STYLE)
-                .and_then(|number| number.parse::<u32>().ok())
-            {
-                highest = highest.max(number);
-                let body = styles
-                    .get(spans[index].tag_end..spans[index].close_start)
-                    .unwrap_or("");
-                if body == properties {
-                    return Ok((source.to_vec(), name));
-                }
+    for index in children(&spans, office_styles, STYLE, "style") {
+        let Some(name) = attribute(&styles, &spans[index], b"style:name")? else {
+            continue;
+        };
+        if let Some(number) = name
+            .strip_prefix(LITCHI_CF_STYLE)
+            .and_then(|number| number.parse::<u32>().ok())
+        {
+            highest = highest.max(number);
+            let body = styles
+                .get(spans[index].tag_end..spans[index].close_start)
+                .unwrap_or("");
+            if body == properties {
+                return Ok((source.to_vec(), name));
             }
         }
     }
@@ -1256,11 +1256,6 @@ fn put_format_style(
     let markup = format!(
         "<style:style xmlns:style=\"{STYLE}\" xmlns:fo=\"{FO}\" style:name=\"{name}\" style:family=\"table-cell\" style:parent-style-name=\"Default\">{properties}</style:style>"
     );
-    if styles.is_none() {
-        return Ok((maps::styles(source, &markup)?, name));
-    }
-    let office_styles =
-        office_styles.ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
     let at = spans[office_styles].close_start;
     let bytes = splice_part(
         source,
@@ -1369,10 +1364,8 @@ pub(crate) fn add_format(
             (at..at, markup.into_bytes())
         },
     };
-    let mut edits = maps::edits(&xml, &spans, table, None, Some(&format))?;
-    edits.push(edit);
     Ok((
-        splice_part(&source, "content.xml", edits, max_output)?,
+        splice_part(&source, "content.xml", vec![edit], max_output)?,
         formats.len(),
     ))
 }
@@ -1435,7 +1428,7 @@ pub(crate) fn set_format(
     let (source, style_name) = put_format_style(source, style, max_output)?;
     let format = styled(format, &style_name);
     let (xml, spans) = content(&source)?;
-    let (table, _, formats) = format_spans(&xml, &spans, sheet)?;
+    let (_, _, formats) = format_spans(&xml, &spans, sheet)?;
     let at = *formats
         .get(index)
         .ok_or_else(|| invalid_error("ODS conditional format is missing"))?;
@@ -1445,9 +1438,12 @@ pub(crate) fn set_format(
         .filter(|name| *name != style_name)
         .collect();
     let markup = bind(format_markup(&format)?, &xml, "calcext", CALCEXT);
-    let mut edits = maps::edits(&xml, &spans, table, Some(at), Some(&format))?;
-    edits.push((span.start..span.end, markup.into_bytes()));
-    let bytes = splice_part(&source, "content.xml", edits, max_output)?;
+    let bytes = splice_part(
+        &source,
+        "content.xml",
+        vec![(span.start..span.end, markup.into_bytes())],
+        max_output,
+    )?;
     drop_unused_styles(&bytes, &previous, max_output)
 }
 
@@ -1460,7 +1456,7 @@ pub(crate) fn remove_format(
     max_output: usize,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
-    let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
+    let (_, container, formats) = format_spans(&xml, &spans, sheet)?;
     let span = &spans[*formats
         .get(index)
         .ok_or_else(|| invalid_error("ODS conditional format is missing"))?];
@@ -1469,9 +1465,7 @@ pub(crate) fn remove_format(
         _ => span.start..span.end,
     };
     let styles_used: Vec<String> = editor_styles(&xml, &spans, formats[index]);
-    let mut edits = maps::edits(&xml, &spans, table, Some(formats[index]), None)?;
-    edits.push((range, Vec::new()));
-    let bytes = splice_part(source, "content.xml", edits, max_output)?;
+    let bytes = splice_part(source, "content.xml", vec![(range, Vec::new())], max_output)?;
     drop_unused_styles(&bytes, &styles_used, max_output)
 }
 

@@ -1854,17 +1854,7 @@ fn set_cf(
             return Ok(());
         }
         edit.set_sheet_format(&name, index, &format, &style)
-            .map_err(|e| {
-                let err = native(e);
-                if err.code() == Code::UnsupportedProperty
-                    && let Some((key, _)) = props
-                        .iter()
-                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case("ref"))
-                {
-                    return err.with_property_wire(key.as_str());
-                }
-                err
-            })
+            .map_err(native)
     })
 }
 
