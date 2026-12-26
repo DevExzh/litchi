@@ -72,7 +72,16 @@ impl Object {
         }
         Some(match (self, index) {
             #[cfg(feature = "xlsb")]
-            (Self::Pivot(report), _) => return pivot::value(report, index),
+            (Self::Pivot(report), _) => {
+                if matches!(index, 15 | 16) && report.table.location_ref.is_empty() {
+                    return None;
+                }
+                // Keep the view binding when only the optional details were damaged.
+                if !(14..=16).contains(&index) && report.settings.layout.is_none() {
+                    return None;
+                }
+                return pivot::value(report, index);
+            },
             (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),
             (Self::Slicer { caption, .. }, 2) => Value::Text(Cow::Borrowed(caption.as_deref()?)),
             (Self::Slicer { columns, .. }, 3) => Value::Int((*columns).into()),

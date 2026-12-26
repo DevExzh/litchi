@@ -471,7 +471,7 @@ impl Workbook {
         for record in Records::new(data, raw_limits) {
             let record = record?;
             if let Some(report) = details.as_deref_mut() {
-                report.observe(record, raw_limits)?;
+                report.observe(record, raw_limits);
             }
             if record.kind() == kind::BEGIN_SX_LOCATION {
                 let parent = view

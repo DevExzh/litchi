@@ -65,6 +65,7 @@ struct Field {
 #[derive(Default)]
 pub(super) struct Details {
     report: Report,
+    incomplete: bool,
     fields: Vec<Field>,
     rows: Vec<u32>,
     columns: Vec<u32>,
@@ -80,13 +81,20 @@ pub(super) fn read(
 ) -> Result<Report> {
     let mut details = Details::default();
     let view = Workbook::parse_pivot_view(bytes, 0, limits, Some(&mut details))?;
-    let mut r = details.report;
+    let mut r = if details.incomplete {
+        Report::default()
+    } else {
+        details.report
+    };
     let t = &mut r.table;
     t.sheet_name = sheet.to_owned();
     t.name = view.name().to_owned();
     t.cache_id = view.cache_id();
     if let Some(rect) = view.location() {
         t.location_ref = rect.a1();
+    }
+    if details.incomplete {
+        return Ok(r);
     }
     let s = &mut r.settings;
     s.name = Some(t.name.clone());
@@ -177,7 +185,14 @@ pub(super) fn read(
 }
 
 impl Details {
-    pub(super) fn observe(&mut self, record: Record<'_>, limits: Limits) -> Result<()> {
+    // An unreadable optional field must not hide the original view binding.
+    pub(super) fn observe(&mut self, record: Record<'_>, limits: Limits) {
+        if !self.incomplete && self.decode(record, limits).is_err() {
+            self.incomplete = true;
+        }
+    }
+
+    fn decode(&mut self, record: Record<'_>, limits: Limits) -> Result<()> {
         use Function::*;
         static FUNCTIONS: &[Function] = &[
             Sum, Count, Average, Max, Min, Product, CountNums, StdDev, StdDevP, Var, VarP,
@@ -280,6 +295,7 @@ impl Details {
                     .unwrap_or(Custom);
                 c.skip(12)?;
                 let id = c.read_u32()?;
+                // Excel saves General as zero here and omits numFmtId in XML.
                 r.number_formats
                     .push((id != 0 && id != u32::MAX).then_some(id));
                 let display = if c.read_bool8()? {
@@ -299,6 +315,24 @@ impl Details {
 mod tests {
     use super::*;
     use crate::raw::Encoder;
+
+    #[test]
+    fn malformed_field_keeps_the_original_binding() {
+        let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+        let mut view = vec![0; 32];
+        view[28] = 17;
+        Encoder::new(&mut view, Limits::DEFAULT)
+            .write_wide_string("Sales")
+            .unwrap();
+        out.write_record(kind::BEGIN_SX_VIEW, &view).unwrap();
+        out.write_record(kind::BEGIN_SXVD, &[]).unwrap();
+        out.write_record(kind::END_SX_VIEW, &[]).unwrap();
+        let report = read(&out.finish(), None, "Report", Limits::DEFAULT).unwrap();
+        assert_eq!(report.table.name, "Sales");
+        assert_eq!(report.table.cache_id, 17);
+        assert!(report.table.location_ref.is_empty());
+        assert!(report.settings.layout.is_none());
+    }
 
     #[test]
     fn axis_order_captions_and_measure_formats_survive_without_a_cache() {
