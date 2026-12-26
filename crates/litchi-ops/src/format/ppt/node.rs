@@ -80,7 +80,7 @@ pub(crate) struct NotesItem {
 pub(crate) struct ParagraphItem {
     pub(crate) shape: ShapeItem,
     pub(crate) index: usize,
-    pub(super) bytes: std::ops::Range<usize>,
+    bytes: std::ops::Range<usize>,
 }
 
 /// A catalog position.  Slide positions are zero-based internally and are

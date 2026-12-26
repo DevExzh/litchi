@@ -874,7 +874,7 @@ fn append_text(text: &mut String, piece: &str) {
     }
 }
 
-/// Capture a leading blank while the atom is already being decoded. Multiple
+/// Capture outer blanks and breaks while the atom is already being decoded. Multiple
 /// text atoms have only an aggregate projection, as in the run reader.
 pub(crate) fn shape_text_from_payload(
     data: &[u8],
@@ -898,10 +898,13 @@ pub(crate) fn shape_text_from_payload(
     })?;
     if let Some(mut original) = first {
         let start = original.len() - original.trim_start().len();
-        if original[..start].contains('\r') {
+        let end = original.trim_end().len();
+        // An outer line break belongs to a paragraph, as an outer blank
+        // paragraph does. Neither is part of the display text.
+        if original[..start].contains(['\r', '\u{b}']) || original[end..].contains('\u{b}') {
             return Ok(ShapeText::Leading(original));
         }
-        original.truncate(original.trim_end().len());
+        original.truncate(end);
         original.drain(..start.min(original.len()));
         display = original;
     }
