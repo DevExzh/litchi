@@ -231,3 +231,65 @@ fn all_paragraph_roots_must_agree_even_when_the_first_two_match() {
         check(doc, "/styles/Other", "size", "16pt");
     }
 }
+
+#[test]
+fn dump_names_line_spacing_that_styles_cannot_replay() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/word/defaults/override.doc").to_vec())
+            .unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.property_wire() == Some("docDefaults.lineSpacing"))
+            .count(),
+        1
+    );
+    let blank = create(FileFormat::Doc).unwrap();
+    let simple = blank
+        .apply(set("/", &[("docDefaults.lineSpacing", "1.5x")]))
+        .unwrap();
+    let dump = simple.file().dump().unwrap();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.property_wire() == Some("docDefaults.lineSpacing"))
+    );
+    check(
+        &replay(simple.file()),
+        "/",
+        "docDefaults.lineSpacing",
+        "1.5x",
+    );
+}
+
+#[test]
+fn equal_line_heights_on_independent_roots_warn_once() {
+    let file = create(FileFormat::Doc)
+        .unwrap()
+        .batch(
+            &[
+                add(&[("name", "Standalone")]),
+                set("/", &[("docDefaults.lineSpacing", "1.5x")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    check(&file, "/", "docDefaults.lineSpacing", "1.5x");
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.property_wire() == Some("docDefaults.lineSpacing"))
+            .count(),
+        1
+    );
+    assert!(
+        create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .is_ok()
+    );
+}
