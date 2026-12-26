@@ -28,6 +28,8 @@ mod table;
 mod table_header_moves;
 #[path = "xlsb_features/table_headers.rs"]
 mod table_headers;
+#[path = "xlsb_features/theme_version.rs"]
+mod theme_version;
 #[path = "xlsb_features/titles.rs"]
 mod titles;
 #[path = "xlsb_features/validation.rs"]

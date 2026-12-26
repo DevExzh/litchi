@@ -111,6 +111,30 @@ impl Edit {
             let updated = crate::cell_values::rename_theme_fonts(styles, &before, fonts, limits)?;
             self.staged.replace_blob(&uri, updated)?;
         }
+        self.use_own_theme()
+    }
+
+    /// Clear the version of the default theme in `BrtWbProp` ([MS-XLSB]
+    /// 2.4.868). Excel shows its built-in theme of that version instead of
+    /// the theme part, and writes it back when it saves the workbook.
+    fn use_own_theme(&mut self) -> Result<()> {
+        let book = self.staged.opc().main_document_part()?;
+        let uri = book.partname().clone();
+        let mut records = Records::new(book.blob(), self.staged.raw_limits());
+        while let Some(record) = records.step() {
+            let record = record?;
+            if record.kind() != kind::WORKBOOK_PROP {
+                continue;
+            }
+            let start = records.offset() - record.payload().len() + 4;
+            let mut updated = book.blob().to_vec();
+            updated
+                .get_mut(start..start + 4)
+                .ok_or(Error::InvalidFormat("truncated workbook flags"))?
+                .fill(0);
+            self.staged.replace_blob(&uri, updated)?;
+            break;
+        }
         Ok(())
     }
 }

@@ -168,6 +168,8 @@ impl Package {
 
     /// Change the specified [Fields] slots. Replacing a system colour with
     /// a different RGB fixes the slot to that colour on every platform.
+    /// A change also removes the version of the default theme, because Excel
+    /// shows its built-in theme of that version instead of the theme part.
     ///
     /// # Errors
     /// Refuses missing or ambiguous slots, invalid typefaces and signed changes.
@@ -191,6 +193,10 @@ impl Package {
         let (expected, updated) = direct::rewrite(xml, &colors, &fonts).map_err(refused)?;
         if let Some(output) = updated {
             staged.replace_blob(&name, output)?;
+            let main = guard::owner(self.opc())?;
+            if let Some(output) = guard::own_theme(main.blob())? {
+                staged.replace_blob(main.partname(), output)?;
+            }
         }
         let commit = Commit::new(staged.commit()?);
         if commit.package().theme_owner()? != name || commit.package().theme_fields()? != expected {
@@ -208,7 +214,8 @@ impl Package {
             return Ok(self.clone());
         }
         let name = self.theme_owner()?;
-        if patch.0.single_part_name() != Some(&name) {
+        let main = self.opc().main_document_part()?.partname();
+        if !patch.0.only_changes(&[&name, main]) {
             return Err(ambiguous());
         }
         let output = patch.0.apply(self, OP)?;

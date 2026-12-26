@@ -527,7 +527,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- **Breaking:** In the Rust API, `litchi_xlsb::cell_values::Scalar` has the new variants `Error` and `Rich`, and `litchi_xls::writer::book::FormatRule` has the new variant `IconSet`. Add these cases to exhaustive matches.
+- **Breaking:** In the Rust API, `litchi_xlsb::cell_values::Scalar` has the new variants `Error` and `Rich`, `litchi_xls::writer::book::FormatRule` has the new variant `IconSet`, and `litchi_xls::sheet_features::edit::FormatRule` has the new variant `ComparedIconSet`. Add these cases to exhaustive matches.
 - `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula. Formulas of validations and conditional formats read and take `,` between arguments, too, and no longer hang on a reference in brackets with a sheet name.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
@@ -886,6 +886,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
 - Excel opens XLSX files with a pivot table whose source column holds both dates and numbers. Files that earlier versions wrote with such a column did not open.

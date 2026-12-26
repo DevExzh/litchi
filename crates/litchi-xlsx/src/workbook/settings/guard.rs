@@ -204,6 +204,50 @@ pub(super) fn extended(xml: &[u8]) -> Result<()> {
     }
 }
 
+/// The workbook part without `defaultThemeVersion` (ECMA-376 §18.2.28), which
+/// Excel omits for a theme that is not a default one; `None` without a change.
+pub(super) fn own_theme(xml: &[u8]) -> Result<Option<Vec<u8>>> {
+    const KEY: &[u8] = b"defaultThemeVersion";
+    // Attribute names cannot use character references.
+    if memchr::memmem::find(xml, KEY).is_none() {
+        return Ok(None);
+    }
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    let mut depth = 0usize;
+    loop {
+        let at = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(ambiguous)?;
+        let (binding, event) = reader.read_resolved_event().map_err(|_| ambiguous())?;
+        let main = main_namespace(bound(binding)).is_some();
+        match &event {
+            Event::Start(tag) | Event::Empty(tag)
+                if depth == 1 && main && tag.local_name().as_ref() == b"workbookPr" =>
+            {
+                let span = attribute(xml, at, tag, KEY)?;
+                if span.is_empty() {
+                    return Ok(None);
+                }
+                // Up to the closing quote, with the space before the name.
+                let name =
+                    memchr::memmem::rfind(&xml[at..span.start], KEY).ok_or_else(ambiguous)?;
+                let start = at + xml[at..at + name].trim_ascii_end().len();
+                let whole = start..span.end + 1;
+                return super::splice(xml, vec![(whole, String::new())]).map(Some);
+            },
+            // The attribute stands in a place that Excel may or may not read.
+            Event::Eof => return Err(ambiguous()),
+            _ => {},
+        }
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.checked_sub(1).ok_or_else(ambiguous)?,
+            _ => {},
+        }
+    }
+}
+
 // CT_Workbook sequence. Require one physical slot per kind. Even an insertion
 // needs the real successor's namespace and its absolute source offset.
 const ORDER: &[&[u8]] = &[
@@ -558,5 +602,35 @@ mod tests {
             );
             assert!(workbook(changed.as_bytes(), 1).is_err());
         }
+    }
+
+    #[test]
+    fn a_changed_theme_drops_only_its_version() {
+        let book = |inner: &str| {
+            format!(
+                r#"<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:c="http://schemas.openxmlformats.org/markup-compatibility/2006">{inner}<x:sheets/></x:workbook>"#
+            )
+        };
+        for (before, after) in [
+            (
+                "<x:workbookPr defaultThemeVersion='124226'/>",
+                Some("<x:workbookPr/>"),
+            ),
+            (
+                "<x:workbookPr date1904=\"1\"\n defaultThemeVersion = \"202300\" codeName=\"A\"></x:workbookPr>",
+                Some("<x:workbookPr date1904=\"1\" codeName=\"A\"></x:workbookPr>"),
+            ),
+            ("<x:workbookPr codeName='defaultThemeVersion'/>", None),
+            ("<x:workbookPr/>", None),
+        ] {
+            assert_eq!(
+                own_theme(book(before).as_bytes()).unwrap(),
+                after.map(|after| book(after).into_bytes()),
+                "{before}"
+            );
+        }
+        // Excel may or may not read this branch.
+        let hidden = "<c:AlternateContent><c:Choice><x:workbookPr defaultThemeVersion='1'/></c:Choice></c:AlternateContent>";
+        assert!(own_theme(book(hidden).as_bytes()).is_err());
     }
 }
