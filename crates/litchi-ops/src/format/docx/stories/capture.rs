@@ -31,18 +31,24 @@ impl Stories {
     pub(crate) fn read(
         doc: &Docx,
         number: &mut dyn FnMut(u32) -> i64,
-        warn: &mut dyn FnMut(&'static str),
+        losses: &mut Losses,
+        enabled: bool,
     ) -> Result<Option<Box<Self>>> {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
         let mut index = 1;
-        let mut omitted = 0;
+        let mut selected = Vec::new();
         for block in nav::load_body(doc)?.iter() {
             let section = block.kind() == BlockKind::SectionProperties;
             let xml = block.xml_bytes();
-            let mut flags = anchors(xml);
+            let unit = match block.kind() {
+                BlockKind::Paragraph => "p",
+                BlockKind::Table => "tbl",
+                BlockKind::SectionProperties => "section",
+                _ => "block",
+            };
+            let mut flags = anchors(xml, losses, unit, block.ordinal().get() + 1);
             let skip = flags & OTHER != 0;
-            omitted |= flags & OTHER;
             flags &= !OTHER;
             if section && !stories.headers && flags & HEADER == 0 {
                 flags = 0;
@@ -68,27 +74,33 @@ impl Stories {
                 };
                 stories.headers |= layout;
                 stories.positions.push_back(block.position().get());
-                if xml.len() > LIMIT - stories.bytes {
-                    return Err(invalid());
+                if enabled {
+                    selected.push((block, key, skip));
                 }
-                let standalone = block.compact_xml()?;
-                let mut xml = standalone.as_slice();
-                let stripped;
-                if skip {
-                    stripped = without_charts(xml)?;
-                    xml = &stripped;
-                }
-                stories.xml(key, xml, true, number)?;
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
             }
             index += 1;
         }
-        if omitted & CHART != 0 {
-            warn("charts");
+        if !selected.is_empty()
+            && losses.kinds[DRAWING.trailing_zeros() as usize].0 != 0
+            && over_budget(doc, &selected)
+        {
+            return Err(invalid());
         }
-        if omitted & DIAGRAM != 0 {
-            warn("SmartArt diagrams");
+        for (block, key, skip) in selected {
+            let xml = block.xml_bytes();
+            if xml.len() > LIMIT - stories.bytes {
+                return Err(invalid());
+            }
+            let standalone = block.compact_xml()?;
+            let mut xml = standalone.as_slice();
+            let stripped;
+            if skip {
+                stripped = without_charts(xml)?;
+                xml = &stripped;
+            }
+            stories.xml(key, xml, true, number)?;
         }
         if stories.props.is_empty() {
             return Ok(None);
@@ -450,7 +462,7 @@ const OTHER: u16 = CHART | DIAGRAM;
 
 /// Test the local names of start tags only. Ordinary paragraphs need
 /// neither a second XML parse nor a lookup in the relationship graph.
-fn anchors(xml: &[u8]) -> u16 {
+fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) -> u16 {
     let mut flags = 0;
     for at in memchr::memchr_iter(b'<', xml) {
         let tag = &xml[at + 1..];
@@ -463,7 +475,7 @@ fn anchors(xml: &[u8]) -> u16 {
             .position(|c| matches!(c, b'<' | b'>' | b'/') || c.is_ascii_whitespace())
             .unwrap_or(tag.len());
         let name = tag[..end].rsplit(|c| *c == b':').next().unwrap_or_default();
-        flags |= match name {
+        let flag = match name {
             b"p" | b"r" | b"t" | b"pPr" | b"rPr" => 0,
             b"sectPr" => SECTION,
             b"headerReference" | b"footerReference" => HEADER,
@@ -480,29 +492,125 @@ fn anchors(xml: &[u8]) -> u16 {
             b"relIds" => DIAGRAM,
             _ => 0,
         };
+        flags |= flag;
+        if flag != 0
+            && !matches!(
+                name,
+                b"commentRangeStart"
+                    | b"commentRangeEnd"
+                    | b"bookmarkEnd"
+                    | b"instrText"
+                    | b"ffData"
+                    | b"sectPr"
+            )
+        {
+            if name == b"shape" {
+                losses.shapes = true;
+            }
+            losses.count(if flag & OBJECT != 0 { OBJECT } else { flag }, unit, index);
+        }
     }
     flags
 }
 
-pub(crate) fn losses(blocks: &litchi_docx::Blocks, warn: &mut dyn FnMut(&'static str)) {
-    let flags = blocks
-        .iter()
-        .fold(0, |all, block| all | anchors(block.xml_bytes()));
-    for (flag, name) in [
-        (HEADER, "headers and footers"),
-        (COMMENT, "comments"),
-        (OBJECT, "embedded objects"),
-        (DRAWING, "pictures and drawings"),
-        (CONTROL, "inline content controls"),
-        (BOOKMARK, "bookmarks"),
-        (LINK, "hyperlinks"),
-        (FIELD, "fields"),
-        (CHART, "charts"),
-        (DIAGRAM, "SmartArt diagrams"),
-    ] {
-        if flags & flag != 0 {
-            warn(name);
+// Counts refer to source paths, independent of body insertions and of
+// whether an individual relationship or payload can be read.
+#[derive(Default)]
+pub(crate) struct Losses {
+    kinds: [(usize, &'static str, usize); 14],
+    shapes: bool,
+}
+const CANVAS: u16 = 8192;
+impl Losses {
+    fn count(&mut self, flag: u16, unit: &'static str, index: usize) {
+        let row = &mut self.kinds[flag.trailing_zeros() as usize];
+        if row.0 == 0 {
+            row.1 = unit;
+            row.2 = index;
         }
+        row.0 += 1;
+    }
+
+    pub(crate) fn report(
+        &mut self,
+        doc: &Docx,
+        kept: Option<&Stories>,
+        warn: &mut dyn FnMut(String),
+    ) {
+        // Word can store a drawing canvas beside a visible VML fallback.
+        // Only inspect the original markup when we saw such a shape.
+        if self.shapes
+            && let Ok(xml) = main_xml(doc)
+        {
+            let mut p = 0;
+            for at in memchr::memchr_iter(b'<', &xml) {
+                let t = &xml[at + 1..];
+                if t.starts_with(b"w:p ") || t.starts_with(b"w:p>") {
+                    p += 1;
+                }
+                if t.starts_with(b"wpc:wpc ") || t.starts_with(b"wpc:wpc>") {
+                    self.count(CANVAS, "p", p);
+                }
+            }
+        }
+        for (flag, name) in [
+            (HEADER, "headers and footers"),
+            (COMMENT, "comments"),
+            (OBJECT, "embedded objects"),
+            (DRAWING, "pictures and drawings"),
+            (CONTROL, "inline content controls"),
+            (BOOKMARK, "bookmarks"),
+            (LINK, "hyperlinks"),
+            (FIELD, "fields"),
+            (CHART, "charts"),
+            (DIAGRAM, "SmartArt diagrams"),
+            (CANVAS, "drawing canvases"),
+        ] {
+            let (n, unit, index) = self.kinds[flag.trailing_zeros() as usize];
+            if n != 0 && (kept.is_none() || flag & (OTHER | CANVAS) != 0) {
+                warn(format!(
+                    "dump skipped {n} DOCX {name} starting at /body/{unit}[{index}]"
+                ));
+            }
+        }
+        use super::super::parts;
+        use litchi_docx::document::substitute::StoryKind;
+        if let Ok(parts) = parts::source_or(doc, |p| p.story_parts(), |p| p.story_parts()) {
+            for part in parts {
+                let i = match part.kind() {
+                    StoryKind::Footnotes => 0,
+                    StoryKind::Endnotes => 1,
+                    _ => continue,
+                };
+                if kept.is_some_and(|s| s.notes[i]) {
+                    continue;
+                }
+                let path = part.name();
+                if let Ok(Some(xml)) =
+                    parts::source_or(doc, |p| p.part_xml(path), |p| p.part_xml(path))
+                {
+                    let n = memchr::memmem::find_iter(&xml, b"continuationNotice").count();
+                    if n != 0 {
+                        let kind = PARTS[i + 2].0;
+                        warn(format!(
+                            "dump skipped {n} DOCX continuation notices at /{kind}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main_xml(doc: &Docx) -> Result<std::sync::Arc<Vec<u8>>> {
+    match doc.owner() {
+        DocxOwner::Source(p) => {
+            let graph = p.document_topology()?;
+            let main = graph.main_document_part()?;
+            let name = main.partname();
+            p.part_xml(name.as_str())?.ok_or_else(invalid)
+        },
+        DocxOwner::Eager(p) => Ok(p.opc_package().main_document_part()?.blob_arc()),
     }
 }
 
@@ -518,7 +626,7 @@ fn without_charts(xml: &[u8]) -> Result<Vec<u8>> {
             Event::Start(tag) if tag.local_name().as_ref() == b"drawing" => {
                 reader.read_to_end(tag.name()).map_err(|_| invalid())?;
                 let end = reader.buffer_position() as usize;
-                if anchors(&xml[start..end]) & OTHER != 0 {
+                if anchors(&xml[start..end], &mut Losses::default(), "p", 0) & OTHER != 0 {
                     kept.extend_from_slice(&xml[copied..start]);
                     copied = end;
                 }
@@ -529,4 +637,52 @@ fn without_charts(xml: &[u8]) -> Result<Vec<u8>> {
     }
     kept.extend_from_slice(&xml[copied..]);
     Ok(kept)
+}
+
+// A large photo album can exceed the encoded budget on media alone.
+// Use the retained directory and distinct targets before constructing
+// standalone XML or preparing a package edit. Other spellings and story
+// attachments still go through the exact budget in attachments().
+fn over_budget(
+    doc: &Docx,
+    selected: &[(litchi_docx::document::IndexedBlock, String, bool)],
+) -> bool {
+    let DocxOwner::Source(package) = doc.owner() else {
+        return false;
+    };
+    let Ok(source) = package.source_backed_package() else {
+        return false;
+    };
+    let Ok(main) = source.main_document_part() else {
+        return false;
+    };
+    let mut targets = HashSet::new();
+    let mut bytes = 0;
+    for (block, _, _) in selected {
+        let xml = block.xml_bytes();
+        for at in memchr::memmem::find_iter(xml, b" r:embed=\"") {
+            let value = &xml[at + 10..];
+            let Some(end) = memchr::memchr(b'"', value) else {
+                continue;
+            };
+            let Ok(id) = std::str::from_utf8(&value[..end]) else {
+                continue;
+            };
+            let Some(rel) = main.rels().get(id) else {
+                continue;
+            };
+            if let Ok(target) = rel.target_partname()
+                && targets.insert(target.clone())
+                && let Ok(size) = source
+                    .part(&target)
+                    .and_then(|p| p.declared_uncompressed_size())
+            {
+                bytes += size.div_ceil(3) * 4;
+                if bytes > LIMIT as u64 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }

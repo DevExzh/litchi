@@ -542,31 +542,23 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
 }
 
 pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: bool) -> Result<()> {
-    if enabled {
-        let mut omitted = Vec::new();
-        match crate::format::docx::stories::Stories::read(
-            doc,
-            &mut |n| out.docx_lists.place(n),
-            &mut |name| omitted.push(name),
-        ) {
-            Ok(stories) => {
-                for name in omitted {
-                    warn(out, format!("dump skipped DOCX {name}"));
-                }
-                out.docx_stories = stories;
-                return Ok(());
-            },
-            Err(error) if error.code() == Code::IoError => return Err(error),
-            Err(_) => out.docx_lists = Lists::default(),
-        }
+    let mut losses = crate::format::docx::stories::Losses::default();
+    match crate::format::docx::stories::Stories::read(
+        doc,
+        &mut |n| out.docx_lists.place(n),
+        &mut losses,
+        enabled,
+    ) {
+        Ok(stories) => out.docx_stories = stories,
+        Err(error) if error.code() == Code::IoError => return Err(error),
+        Err(_) => out.docx_lists = Lists::default(),
     }
-    if let Some(blocks) = doc.cached_body() {
-        crate::format::docx::stories::losses(blocks, &mut |name| {
-            warn(
-                out,
-                format!("dump skipped DOCX {name} that could not be replayed"),
-            );
-        });
+    let mut omitted = Vec::new();
+    losses.report(doc, out.docx_stories.as_deref(), &mut |message| {
+        omitted.push(message)
+    });
+    for message in omitted {
+        warn(out, message);
     }
     Ok(())
 }
