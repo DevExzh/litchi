@@ -193,7 +193,7 @@ pub(super) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
         out.add(&path, ElementKind::Comment, props);
     }
     let limits = crate::transaction::SemanticLimits::default();
-    if out.items.len() >= limits.max_operations()
+    if out.items.len() > limits.max_operations()
         || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?
     {
         out.items.truncate(before);
@@ -220,13 +220,35 @@ fn comment(
         warn(out, 128, "dump skipped oversized ODT comments");
         return Ok(());
     }
-    props.push(crate::Key::wire("text"), super::super::break_lines(&text));
-    for (key, value) in [
+    // Include every escaped field in the same conservative XML event
+    // budget used by the coalesced writer. Do this before adding any item.
+    let mut charge = 0usize;
+    let fields = [
+        ("text", Some(std::borrow::Cow::Owned(text))),
         ("author", leaf.author()),
         ("date", leaf.date()),
         ("initials", leaf.initials()),
-    ] {
+    ];
+    for (_, value) in &fields {
         if let Some(value) = value {
+            charge = charge.saturating_add(litchi_odt::body::authored_size(
+                leaf.body(),
+                value,
+                &Default::default(),
+                &Default::default(),
+            ));
+        }
+    }
+    if charge > crate::format::odt::write::coalesce::MAX_RUN_AUTHORED - 1024 {
+        warn(out, 128, "dump skipped oversized ODT comments");
+        return Ok(());
+    }
+    for (key, value) in fields {
+        if let Some(value) = value {
+            if key == "text" {
+                props.push(crate::Key::wire("text"), super::super::break_lines(&value));
+                continue;
+            }
             if value.len() > MAX_TEXT
                 || key == "date" && litchi_odf_common::value::parse_date_time(&value).is_err()
                 || key == "initials" && value.is_empty()

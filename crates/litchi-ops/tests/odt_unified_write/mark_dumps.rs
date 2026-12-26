@@ -400,3 +400,35 @@ fn header_comment_names_are_reserved() {
     );
     check(&file, "/body/p[1]/comment[1]", &[("id", "2")]);
 }
+
+#[test]
+fn comment_dump_allows_exact_operation_limit() {
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let mut body = "<text:p>x</text:p>".repeat(limit / 2 - 2);
+    body.push_str("<text:p>y<office:annotation><text:p>n</text:p></office:annotation></text:p>");
+    let dump = super::regressions::document("", &body).dump().unwrap();
+    assert_eq!(dump.items().len(), limit);
+    assert_eq!(
+        dump.items().last().unwrap().kind.as_deref(),
+        Some("comment")
+    );
+}
+
+#[test]
+fn comment_dump_skips_escaped_payloads_above_the_event_budget() {
+    for repeated in ["&", "&x", "\""] {
+        let text = repeated.repeat(1_000_000 / repeated.len());
+        let file = super::regressions::document(
+            "",
+            &format!(
+                "<text:p>body<office:annotation><text:p><![CDATA[{text}]]></text:p></office:annotation></text:p>"
+            ),
+        );
+        let dump = file.dump().unwrap();
+        assert!(warned(&dump, "comment"));
+        assert_eq!(text_at_first(&dump), "body");
+    }
+    fn text_at_first(dump: &Dump) -> String {
+        text(&replay(dump), "/body/p[1]")
+    }
+}
