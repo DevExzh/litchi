@@ -385,3 +385,84 @@ fn linked_drawings_on_other_sheets_block_all_grid_edits() {
         }
     }
 }
+
+#[test]
+fn deletion_invalidates_direct_and_indirect_cached_values_even_without_calc_properties() {
+    use litchi_core::sheet::CellValue;
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    use litchi_xlsb::formula::ParsedFormula;
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let mut book = Builder::new();
+    let mut data = Worksheet::new("Sheet1");
+    data.set_cell(1, 1, 42.);
+    book.add_worksheet(data);
+    let mut other = Worksheet::new("Other");
+    // PtgRef3d to Sheet1!B2, followed in another cell by a local reference to A1.
+    for (row, tokens) in [
+        vec![0x5a, 2, 0, 1, 0, 0, 0, 1, 0],
+        vec![0x44, 0, 0, 0, 0, 0, 0],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        other.set_cell_formula_binary(
+            row as u32,
+            0,
+            CellValue::Float(42.),
+            ParsedFormula {
+                rgce: tokens,
+                rgcb: vec![],
+            },
+            false,
+            0,
+        );
+    }
+    book.add_worksheet(other);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+    let part = "/xl/workbook.bin";
+    for omit in [true, false] {
+        let file = patch_part(&bytes, part, |raw| {
+            let mut out = raw.to_vec();
+            let mut records = Records::new(raw, Limits::DEFAULT);
+            while let Some(r) = records.next() {
+                let r = r.unwrap();
+                if r.kind() == kind::CALC_PROP && omit {
+                    out.drain(r.offset()..records.offset());
+                }
+            }
+            out
+        });
+        let edited = file.remove("/Sheet1/row[2]").unwrap().to_bytes().unwrap();
+        let after = litchi_ops::open_bytes(edited.clone()).unwrap();
+        for path in ["/Other/A1", "/Other/A2"] {
+            assert_eq!(read(&after, path, "cachedValue"), None);
+            #[cfg(feature = "eval")]
+            assert_eq!(
+                after.evaluate(path, &Default::default()).unwrap().value(),
+                &litchi_ops::calc::Value::Error(litchi_ops::calc::ErrorValue::Ref)
+            );
+        }
+        let opc = litchi_opc::OpcPackage::from_bytes(&edited, Default::default()).unwrap();
+        let part = opc
+            .get_part(&litchi_opc::PackURI::new(part).unwrap())
+            .unwrap();
+        let calc = Records::new(part.blob(), Limits::DEFAULT)
+            .flatten()
+            .find(|r| r.kind() == kind::CALC_PROP)
+            .unwrap();
+        assert_ne!(calc.payload()[24] & 1, 0);
+    }
+}
+
+#[test]
+fn manual_calculation_does_not_publish_unreliable_results() {
+    let seed = new()
+        .set("/", props! {Key::wire("calc.mode")=>"manual"})
+        .unwrap()
+        .set("/Sheet1/C3", props! {Key::wire("formula")=>"B2"})
+        .unwrap();
+    let before = seed.to_bytes().unwrap();
+    let err = seed.apply(add("row", Some(0), Props::new())).unwrap_err();
+    assert!(err.message().contains("automatic calculation"), "{err}");
+    assert_eq!(seed.to_bytes().unwrap(), before);
+}

@@ -35,8 +35,11 @@ fn refused(reason: &'static str) -> Error {
 }
 
 #[cold]
-fn blocked(part:&str,reason:&str)->Error{
-    Error::GridDependency{reason:format!("{reason} in {part}").into_boxed_str(),placement:false}
+fn blocked(part: &str, reason: &str) -> Error {
+    Error::GridDependency {
+        reason: format!("{reason} in {part}").into_boxed_str(),
+        placement: false,
+    }
 }
 
 fn outside() -> Error {
@@ -215,16 +218,21 @@ impl Shift<'_> {
                     }
                     tables.push(table);
                 },
-                _ => return Err(blocked(rel.target_partname()?.as_str(),"cannot shift a linked worksheet object")),
+                _ => {
+                    return Err(blocked(
+                        rel.target_partname()?.as_str(),
+                        "cannot shift a linked worksheet object",
+                    ));
+                },
             }
         }
         let mut parts = Vec::new();
         for part in staged.opc().iter_parts() {
             let uri = part.partname();
             let content = part.content_type();
-            if litchi_spreadsheet_drawing::grid::is_drawing(content,uri.as_str()) {
-                litchi_spreadsheet_drawing::grid::drawing(staged.blob(uri)?,false)
-                    .map_err(|reason|blocked(uri.as_str(),reason))?;
+            if litchi_spreadsheet_drawing::grid::is_drawing(content, uri.as_str()) {
+                litchi_spreadsheet_drawing::grid::drawing(staged.blob(uri)?, false)
+                    .map_err(|reason| blocked(uri.as_str(), reason))?;
             }
             if content == crate::volatile_dependencies::CONTENT_TYPE {
                 return Err(refused("cannot shift volatile dependency references"));
@@ -247,12 +255,16 @@ impl Shift<'_> {
             .iter()
             .any(|k| content.contains(k))
             {
-                return Err(blocked(uri.as_str(), "cannot shift references in a chart, pivot, revision or linked object"));
+                return Err(blocked(
+                    uri.as_str(),
+                    "cannot shift references in a chart, pivot, revision or linked object",
+                ));
             }
         }
         if !parts.iter().any(|(_, ws, local)| *ws && *local) {
             return Err(refused("unrecognized worksheet part"));
         }
+        let mut calc = staged.workbook()?.calc().clone();
         let mut changed = false;
         let mut strings = 0;
         for (uri, ws, local) in parts {
@@ -275,8 +287,11 @@ impl Shift<'_> {
                     Action::Move(to) => self.reorder(&mut out, to)?,
                 }
             }
+            changed |= out != data;
+            if ws {
+                records::invalidate(&mut out, self.limits, calc.mode())?;
+            }
             if out != data {
-                changed = true;
                 if !exclusively_owned(staged.opc(), [&uri], LinkPolicy::Exclusive)? {
                     return Err(refused("cannot shift a shared workbook part"));
                 }
@@ -300,17 +315,11 @@ impl Shift<'_> {
                     )
                 })?;
             }
-            let mut r = Records::new(staged.blob(&main)?, self.limits);
-            while let Some(record) = r.next() {
-                let record = record?;
-                if record.kind() == kind::CALC_PROP {
-                    let mut bytes = staged.blob(&main)?.to_vec();
-                    let offset = r.offset() - record.len();
-                    *bytes[offset..r.offset()].get_mut(24).ok_or_else(outside)? |= 1;
-                    staged.replace_blob(&main, bytes)?;
-                    break;
-                }
-            }
+            calc.set_opt(
+                crate::calc::Opts::FULL_ON_LOAD | crate::calc::Opts::UNCALCULATED,
+                true,
+            )?;
+            edit.set_workbook_settings(None, Some(&calc))?;
             edit.remove_calculation_chain()?;
         }
         Ok(changed)

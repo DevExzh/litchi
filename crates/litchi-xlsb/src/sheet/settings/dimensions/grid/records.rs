@@ -330,6 +330,50 @@ impl Shift<'_> {
     }
 }
 
+// A whole-column aggregate and a transitive dependent can have identical
+// tokens before and after a deletion. Without a complete dependency graph,
+// mark every worksheet formula pending, preserving its expression and flags.
+pub(super) fn invalidate(
+    data: &mut Vec<u8>,
+    limits: crate::raw::Limits,
+    mode: crate::calc::Mode,
+) -> Result<()> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    let mut records = Records::new(data, limits);
+    while let Some(r) = records.next() {
+        let r = r?;
+        let p = r.payload();
+        let flags = match r.kind() {
+            kind::FMLA_STRING => 12usize.saturating_add((get(p, 8)? as usize).saturating_mul(2)),
+            kind::FMLA_NUM => 16,
+            kind::FMLA_BOOL | kind::FMLA_ERROR => 9,
+            _ => continue,
+        };
+        if mode == crate::calc::Mode::Manual {
+            return Err(refused(
+                "switch to automatic calculation before shifting formulas",
+            ));
+        }
+        let tail = p
+            .get(flags..)
+            .filter(|s| s.len() >= 2)
+            .ok_or_else(outside)?;
+        out.extend_from_slice(&data[from..r.offset()]);
+        // BrtFmlaError carries #GETTING_DATA and GrbitFmla.fAlwaysCalc.
+        Encoder::new(&mut out, limits).write_header(kind::FMLA_ERROR, 9 + tail.len())?;
+        out.extend_from_slice(&p[..8]);
+        out.extend_from_slice(&[0x2b, tail[0] | 2]);
+        out.extend_from_slice(&tail[1..]);
+        from = records.offset();
+    }
+    if from != 0 {
+        out.extend_from_slice(&data[from..]);
+        *data = out;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
