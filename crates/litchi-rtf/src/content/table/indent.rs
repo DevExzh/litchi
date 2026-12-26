@@ -20,10 +20,16 @@ impl TableRowGeometry {
         let value = match self.indent {
             Some(Indent::Typed(value)) => return Some(value),
             Some(Indent::Source(3, value)) => value,
-            Some(Indent::Source(0..=2, _)) => self
-                .left_edge_twips
-                .unwrap_or(0)
-                .saturating_add(self.half_gap_twips.unwrap_or(0) as i32),
+            Some(Indent::Source(0..=2, _)) => {
+                let mut start = 0i32;
+                if let Some(left) = self.left_edge_twips {
+                    start = left;
+                }
+                if let Some(gap) = self.half_gap_twips {
+                    start = start.saturating_add(gap as i32);
+                }
+                start
+            },
             _ => return None,
         };
         if value.unsigned_abs() > MAX_TABLE_GEOMETRY_TWIPS.cast_unsigned() {
