@@ -153,13 +153,20 @@ impl Budget {
             (s.slot, growth, cost)
         } else {
             let props = props?;
-            let growth = 128 + payload(props);
+            // A note adds a drawing shape, and its text is held more often.
+            let growth = if props.get(Key::wire("author")).is_some() {
+                1024 + 2 * payload(props)
+            } else {
+                128 + payload(props)
+            };
             let copies = if index == 0 || props.get(Key::wire("scope")).is_some() {
                 4 * (self.edits + 1)
             } else {
                 4
             };
-            (0, growth, 2 * (self.book + s.part) + 4096 + copies * growth)
+            // Splicing into a sheet can double the capacity of both images.
+            let images = 2 * self.book + 4 * s.part;
+            (0, growth, images + 4096 + copies * growth)
         };
         self.slots = self.slots.checked_sub(1)?;
         self.room = self.room.checked_sub(cost)?;
@@ -223,7 +230,13 @@ mod tests {
                 }
             }
             let mut budget = Budget::new(&items, 1);
-            for (key, value) in [("merge", "Y1:Z1,Y2:Z2"), ("printArea", "A1:C9")] {
+            for (key, value) in [
+                ("orientation", "landscape"),
+                ("freeze", "B2"),
+                ("merge", "Y1:Z1,Y2:Z2"),
+                ("margin.left", "0.5"),
+                ("printArea", "A1:C9"),
+            ] {
                 let next = item("/sheet[1]".into(), key, value);
                 assert!(budget.admit(1, next.props.as_ref(), 0).is_some());
                 items.push(next);
@@ -236,9 +249,36 @@ mod tests {
                 "{rows}/{step}/{text}: {actual} > {estimate}"
             );
             assert!(
-                estimate < 2 * actual,
+                2 * estimate < 5 * actual,
                 "{rows}/{step}/{text}: {actual} << {estimate}"
             );
+        }
+    }
+
+    #[test]
+    fn notes_are_priced_with_their_drawings() {
+        let limit = SemanticLimits::default().max_snapshot_bytes();
+        let blank = create(FileFormat::Xlsx).unwrap();
+        for text in [8, 3000] {
+            let mut items = vec![item("/sheet[1]".into(), "name", "Data")];
+            let mut budget = Budget::new(&items, 1);
+            for row in 1..=40 {
+                let mut note = BatchItem::new("add");
+                note.parent = Some("/sheet[1]".into());
+                note.kind = Some("comment".into());
+                let props = Props::new()
+                    .with(Key::wire("ref"), format!("B{row}"))
+                    .with(Key::wire("author"), "Ann")
+                    .with(Key::wire("text"), "n".repeat(text));
+                assert!(budget.admit(1, Some(&props), 0).is_some());
+                note.props = Some(props);
+                items.push(note);
+            }
+            let replay = blank.batch(&items, BatchMode::Atomic).unwrap();
+            let actual = replay.diagnostics().snapshot_bytes();
+            let estimate = limit - budget.room;
+            assert!(actual <= estimate, "{text}: {actual} > {estimate}");
+            assert!(estimate < 3 * actual, "{text}: {actual} << {estimate}");
         }
     }
 }
