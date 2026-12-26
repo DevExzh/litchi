@@ -71,6 +71,7 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
     let mut append = 0;
     let mut layout = false;
     let mut following_add = false;
+    let mut section_group = false;
     for item in &out.items[1..] {
         let parent = item.parent.as_deref().unwrap_or_default();
         if parent == "/styles"
@@ -90,6 +91,11 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
         image = image
             .saturating_add(text.map_or(0, str::len).saturating_mul(2))
             .saturating_add(192);
+        let section = parent == "/body" && item.kind.as_deref() == Some("section");
+        if section && section_group {
+            continue;
+        }
+        section_group = section;
         let path = item.path.as_deref().unwrap_or_default();
         let add = item.parent.as_deref() == Some("/body")
             && item.kind.as_deref() == Some("paragraph")

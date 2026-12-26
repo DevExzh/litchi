@@ -698,9 +698,43 @@ pub(super) fn final_layout(out: &mut Out, doc: &crate::format::doc::Doc) {
     );
 }
 
+// An appended break already creates the next empty paragraph. When the
+// document ends with those paragraphs, use the grouped body insertion so
+// replay keeps one pair of snapshots for the entire run of breaks.
+fn group_trailing_breaks(body: &mut Vec<BatchItem<'static>>, marks: &mut Marks) {
+    let count = marks.breaks;
+    if count < 2 || count >= body.len() || count > marks.items.len() {
+        return;
+    }
+    let keep = body.len() - count;
+    let paragraph = |item: &BatchItem<'_>| {
+        item.parent.as_deref() == Some("/body") && item.kind.as_deref() == Some("paragraph")
+    };
+    if !body[keep..]
+        .iter()
+        .all(|item| paragraph(item) && item.props.is_none())
+    {
+        return;
+    }
+    // A fresh DOC contains one paragraph before the first add.
+    let first = 2 + body[..keep].iter().filter(|item| paragraph(item)).count();
+    let breaks = &mut marks.items[..count];
+    for (i, item) in breaks.iter().enumerate() {
+        if item.kind.as_deref() != Some("section")
+            || item.parent.as_deref() != Some(&format!("/body/p[{}]", first + i))
+        {
+            return;
+        }
+    }
+    body.truncate(keep);
+    for item in breaks {
+        item.parent = Some("/body".into());
+    }
+}
+
 /// Add the commands to the dump, and return whether they fit in its replay.
 pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
-    let marks = std::mem::take(&mut out.doc_marks);
+    let mut marks = std::mem::take(&mut out.doc_marks);
     if marks.skip {
         warn(
             out,
@@ -709,6 +743,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         return true;
     }
     let added = !marks.items.is_empty() || !marks.contents.is_empty();
+    group_trailing_breaks(&mut out.items, &mut marks);
     out.items.extend(marks.items);
     for (unused, path, key) in [
         (marks.unused[0], "/section[1]", "titlePage"),

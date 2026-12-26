@@ -230,3 +230,26 @@ fn formatted_text_after_a_section_break_uses_the_following_paragraph_style() {
         prop(&doc, "/body/p[2]/r[1]", "size.cs")
     );
 }
+
+#[test]
+fn trailing_breaks_replay_together_inside_the_history_budget() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let blank = create(litchi_core::FileFormat::Doc).unwrap();
+    let sections = (1..=646).map(|n| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/body".into());
+        item.kind = Some("section".into());
+        item.props = Some(Props::new().with(Key::wire("pageStart"), n.to_string()));
+        item
+    });
+    let source = blank.batch(sections, BatchMode::Atomic).unwrap();
+    let dump = source.file().dump().unwrap();
+    let result = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let copy = reopen(result.file());
+    assert_eq!(
+        prop(&copy, "/section[646]", "pageStart").as_deref(),
+        Some("646")
+    );
+    assert_eq!(body_texts(&copy), body_texts(source.file()));
+    assert!(result.diagnostics().commits() <= 2);
+}
