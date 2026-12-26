@@ -21,6 +21,7 @@ pub(crate) use node::Props;
 pub use spec::Kind;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS};
 pub(crate) use spec::{alignment_name, underline_name};
+pub(crate) use stories::{is_header, slot, story_type};
 
 use std::fmt;
 use std::path::Path;
@@ -79,7 +80,10 @@ struct RtfState {
     origin: Option<Arc<Path>>,
     /// The native immutable owner, including retained open policies.
     package: Package,
-    style_names: std::sync::OnceLock<Vec<usize>>,
+    /// Shared with the documents of the headers and footers.
+    style_names: Arc<std::sync::OnceLock<Vec<usize>>>,
+    /// The documents of the headers, footers and notes that were read.
+    stories: Arc<std::sync::OnceLock<stories::Documents>>,
 }
 
 const fn assert_handle<T: Send + Sync + Clone>() {}
@@ -113,6 +117,16 @@ impl Rtf {
         self.0.origin.as_ref()
     }
 
+    /// A header or footer that shares the tables of this file.
+    fn with_view(&self, package: Package) -> Self {
+        Self(Arc::new(RtfState {
+            style_names: Arc::clone(&self.0.style_names),
+            stories: Default::default(),
+            origin: None,
+            package,
+        }))
+    }
+
     /// Adopt the immutable native endpoint produced by one checked edit.
     ///
     /// The package carries the native open options and source retention policy
@@ -121,6 +135,7 @@ impl Rtf {
     pub(crate) fn with_package(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
             style_names: Default::default(),
+            stories: Default::default(),
             origin: self.0.origin.clone(),
             package,
         }))
@@ -295,6 +310,7 @@ impl Rtf {
         let package = Package::new()?;
         Ok(Self(Arc::new(RtfState {
             style_names: Default::default(),
+            stories: Default::default(),
             package,
             origin: None,
         })))
@@ -311,6 +327,7 @@ impl Rtf {
             Package::from_owned_bytes_with_options(bytes, options.rtf_options.unwrap_or_default())?;
         Ok(Self(Arc::new(RtfState {
             style_names: Default::default(),
+            stories: Default::default(),
             package,
             origin: None,
         })))
