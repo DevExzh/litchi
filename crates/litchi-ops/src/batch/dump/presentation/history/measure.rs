@@ -10,26 +10,27 @@ fn is(item: &BatchItem<'_>, kind: &str) -> bool {
     item.kind.as_deref() == Some(kind)
 }
 
-/// Replay `items` of slide `i` on a blank deck, and the path they have there.
+/// Replay `all` items of slide `i` that `keep` selects on a blank deck, and
+/// the number of the slide there.
 fn replay(
     out: &Out,
     all: &[BatchItem<'_>],
     i: usize,
     keep: &[bool],
-) -> Option<(BatchCommit, String)> {
+) -> Option<(BatchCommit, usize)> {
     let mut deck = crate::create(out.format).ok()?;
     let mut number = 1;
     // A jump needs the slide it names.
     let jumps = |item| property(item, "link").is_some_and(|l| l.starts_with("slide["));
     if all.iter().any(jumps) {
-        let blank = std::iter::repeat_n(&all[0], i).cloned();
-        deck = deck.batch(blank, BatchMode::Atomic).ok()?.into_file();
+        let blank = vec![all[0].clone(); i];
+        deck = deck.batch(&blank, BatchMode::Atomic).ok()?.into_file();
         number += i;
     }
     let path = format!("/slide[{number}]");
     let mut table = 0;
-    let items = all.iter().zip(keep).filter(|(_, keep)| **keep);
-    let items = items.map(|(item, _)| {
+    let mut items = Vec::with_capacity(all.len());
+    for (item, _) in all.iter().zip(keep).filter(|(_, keep)| **keep) {
         let mut item = item.clone();
         table += usize::from(is(&item, "table"));
         if table_set(&item) {
@@ -41,10 +42,10 @@ fn replay(
                 }
             }
         }
-        item
-    });
-    let commit = deck.batch(items, BatchMode::Atomic).ok()?;
-    Some((commit, path))
+        items.push(item);
+    }
+    let commit = deck.batch(&items, BatchMode::Atomic).ok()?;
+    Some((commit, number))
 }
 
 /// Whether slide `i` replays with the tables that `keep` selects.
@@ -62,8 +63,8 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         .iter()
         .map(|i| !is(i, "table") && !table_set(i))
         .collect();
-    let (commit, path) = replay(out, all, i, &keep)?;
-    let node = commit.file().get(&path).ok()?;
+    let (commit, number) = replay(out, all, i, &keep)?;
+    let node = commit.file().get(&format!("/slide[{number}]")).ok()?;
     let xml = node.as_pptx()?.slide_xml()?;
     let mut boxes = Vec::new();
     for shape in super::super::children(&node) {
@@ -119,8 +120,7 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         }
     }
     // The writer also names the slide after its place.
-    let number: i64 = path[7..path.len() - 1].parse().ok()?;
-    strings += digits(256 + i as i64) - digits(255 + number);
+    strings += digits(256 + i as i64) - digits(255 + number as i64);
     let facts = commit.diagnostics();
     let boxes: Vec<_> = boxes.into_iter().map(|b| b.0.len()).collect();
     let commits = facts.commits();

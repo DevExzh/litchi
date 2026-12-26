@@ -74,6 +74,12 @@ pub(super) fn digits(value: i64) -> usize {
     value.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(value < 0)
 }
 
+/// The length that `item` gives, or what the writer uses without it.
+#[inline(never)]
+fn length(item: &BatchItem<'_>, name: &'static str, default: i64) -> i64 {
+    property(item, name).map_or(default, emu)
+}
+
 fn emu(text: &str) -> i64 {
     Length::parse_in(text, LengthContext::Emu)
         .map_or(litchi_drawingml::coordinate::MAX_EMU, |l| l.emu())
@@ -109,7 +115,7 @@ pub(super) fn grid(item: &BatchItem<'_>) -> Size {
     let mut cols = 0;
     // `values` occur in both sums.
     let mut strings = FRAME;
-    let mut xml = FRAME_XML.len() + digits(99_999);
+    let mut xml = FRAME_XML.len() + digits(99_999) + escaped(data) - data.len();
     let mut values = 0;
     for row in data.split(';') {
         rows += 1;
@@ -122,14 +128,6 @@ pub(super) fn grid(item: &BatchItem<'_>) -> Size {
                 xml += "<a:endParaRPr/>".len();
             }
             values += cell.len();
-            for b in cell.bytes() {
-                xml += match b {
-                    b'&' => 4,
-                    b'<' | b'>' => 3,
-                    b'"' | b'\'' => 5,
-                    _ => 0,
-                };
-            }
         }
     }
     let mut width = 0;
@@ -140,19 +138,18 @@ pub(super) fn grid(item: &BatchItem<'_>) -> Size {
             values += digits(w);
         }
     } else {
-        width = property(item, "width").map_or(8_229_600, emu);
+        width = length(item, "width", 8_229_600);
         values += cols * digits(width);
     }
     strings += cols * COLUMN + rows as usize * ROW;
     xml += cols * r#"<a:gridCol w=""/>"#.len() + rows as usize * r#"<a:tr h=""></a:tr>"#.len();
-    let height = property(item, "rowHeight").map(emu);
-    let total = height.map_or_else(
-        || property(item, "height").map_or(370_840 * rows, emu),
-        |h| h * rows,
-    );
+    // A height is never negative.
+    let total = match length(item, "rowHeight", -1) {
+        -1 => length(item, "height", 370_840 * rows),
+        height => height * rows,
+    };
     values += rows as usize * digits(total / rows) + digits(total) + digits(width);
-    values += digits(property(item, "x").map_or(457_200, emu))
-        + digits(property(item, "y").map_or(1_600_200, emu));
+    values += digits(length(item, "x", 457_200)) + digits(length(item, "y", 1_600_200));
     let name = property(item, "name").unwrap_or("Table 10000");
     strings += name.len();
     xml += escaped(name);
