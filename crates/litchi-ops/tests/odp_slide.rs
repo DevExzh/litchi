@@ -674,3 +674,29 @@ fn formatting_empty_notes_materializes_a_paragraph() {
         }
     }
 }
+
+#[test]
+fn impress_comments_keep_namespace_and_position_on_edit_and_append() {
+    let comment = r#"<o:annotation xmlns:o="http://openoffice.org/2009/office" svg:x="1cm" svg:y="2cm"><dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Ann</dc:creator><text:p>First</text:p></o:annotation>"#;
+    for file in presentations(&FLAT.replace("</d:page>", &format!("{comment}</d:page>"))) {
+        let path = "/slide[1]/comment[1]";
+        check(&file, path, "text", "First");
+        let edited = file
+            .set(path, props! {Key::wire("text")=>"Edited"})
+            .unwrap();
+        check(&edited, path, "author", "Ann");
+        check(&edited, path, "x", "1cm");
+        let added = edited
+            .add(
+                FIRST,
+                NewNode::wire("comment")
+                    .prop(Key::wire("text"), "Next")
+                    .prop(Key::wire("author"), "Joe"),
+            )
+            .unwrap();
+        assert_eq!(added.path.to_string(), "/slide[1]/comment[2]");
+        check(&added.file, path, "text", "Edited");
+        assert!(xml(&added.file).contains("http://openoffice.org/2009/office"));
+        assert!(!xml(&added.file).contains("<office:annotation"));
+    }
+}
