@@ -163,6 +163,24 @@ impl Arg {
     }
 }
 
+// Share the error construction across all setter types.
+#[cold]
+#[inline(never)]
+fn property_error(err: Error, name: &str) -> Error {
+    err.with_format(FileFormat::Ods)
+        .with_property_wire(name.to_owned())
+}
+
+#[cold]
+#[inline(never)]
+fn duplicate_property(name: &'static str) -> Error {
+    error(
+        Code::InvalidArgument,
+        "a property was assigned more than once",
+    )
+    .with_property_wire(name)
+}
+
 /// Admit `props` through `table` for `operation`: each property once.
 #[inline(never)]
 fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
@@ -172,11 +190,9 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
 ) -> Result<Vec<(S, &'static str, Arg)>> {
     let mut admitted: Vec<(S, &'static str, Arg)> = Vec::with_capacity(props.len());
     for (key, value) in props.iter() {
-        let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ods)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
+        let (_, entry) = table
+            .resolve(key.as_str())
+            .map_err(|err| property_error(err, key.as_str()))?;
         let name = entry.spec.name;
         let (setter, arg) = entry
             .prepare(operation, value, |setter, scalar| {
@@ -184,11 +200,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
             })
             .map_err(|error| error.with_format(FileFormat::Ods))?;
         if admitted.iter().any(|(held, _, _)| *held == setter) {
-            return Err(error(
-                Code::InvalidArgument,
-                "a property was assigned more than once",
-            )
-            .with_property_wire(name));
+            return Err(duplicate_property(name));
         }
         admitted.push((setter, name, arg));
     }
@@ -1540,7 +1552,7 @@ fn set_cf(
     let held = features::rectangles(&current.format.target_range_addresses);
     let ranges = request.ranges.as_ref().unwrap_or(&held);
     let name = sheet_name(file, sheet)?;
-    let mut format = state.format(&name, ranges)?;
+    let format = state.format(&name, ranges)?;
     // A rule the request leaves alone keeps its spelling and its base cell.
     let markup = |format: &cf::Format| {
         let mut markup = String::new();
@@ -1551,18 +1563,16 @@ fn set_cf(
         && CfState::of(current)
             .and_then(|before| markup(&before.format(&name, ranges).ok()?))
             .is_some_and(|before| markup(&format) == Some(before));
-    if kept {
-        format = current.format.clone();
-    }
+    let format = if kept { &current.format } else { &format };
     let index = feature.index as usize;
     let commit = publish(file, limits, |edit| {
         if kept && style == current.style {
             return edit.reconcile_sheet_maps(&name).map_err(native);
         }
-        edit.set_sheet_format(&name, index, &format, &style)
+        edit.set_sheet_format(&name, index, format, &style)
             .map_err(native)
     })?;
-    mark_calc_only(&commit, &format);
+    mark_calc_only(&commit, format);
     Ok(commit)
 }
 
