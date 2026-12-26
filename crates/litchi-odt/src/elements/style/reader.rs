@@ -21,7 +21,13 @@ impl StyleRegistry {
         let mut reader = quick_xml::Reader::from_str(xml_content);
 
         loop {
+            let at = reader.buffer_position() as usize;
             let event = reader.read_event();
+            // Bound the run of direct empty elements in a font catalog. A
+            // comment, nested element or CDATA can contain a false match.
+            if depth == 2 && !matches!(event, Ok(Event::Empty(_) | Event::Text(_))) {
+                pages.defaults.end_simple_faces(at);
+            }
             match &event {
                 Ok(Event::Start(e) | Event::Empty(e)) => {
                     pages.record(depth, e, xml_content);
