@@ -2,6 +2,7 @@
 use super::losses::{Kept, Loss, Losses};
 use super::{ElementKind, File, FileFormat, Layout, Out, Props, Result, ShapeEnum, bodies};
 use crate::batch::{BatchItem, BatchMode};
+use crate::format::ppt::write::fonts::{MAX, valid};
 use crate::format::ppt::{
     layout::names,
     node::{length, shown},
@@ -134,7 +135,13 @@ impl Probe {
 
     /// Adds the commands that format the text of placeholders. Returns
     /// whether they restore every format.
-    pub(super) fn formatted(&self, placed: &[Placed], commands: &mut Vec<Command>) -> Result<bool> {
+    pub(super) fn formatted(
+        &self,
+        placed: &[Placed],
+        commands: &mut Vec<Command>,
+        source: &Presentation,
+    ) -> Result<bool> {
+        let crowded = crowded(source);
         let fonts = match &self.file {
             File::Ppt(deck) => deck.reader()?.base_fonts()?,
             _ => None,
@@ -158,8 +165,8 @@ impl Probe {
                 if usual.values[i].as_ref() == Some(value) {
                     continue;
                 }
-                // A replay cannot add fonts to the deck.
                 if *key == "font"
+                    && (crowded || !valid(value))
                     && fonts.as_ref().is_none_or(|base| {
                         base.fonts.iter().filter(|font| font.name == *value).count() != 1
                     })
@@ -192,6 +199,13 @@ impl Probe {
                 .map(|m| m.record())
                 .eq(new.main().iter().map(|m| m.record())))
     }
+}
+
+/// Whether a replay may have no room for all fonts of a deck besides those
+/// of a new presentation.
+pub(super) fn crowded(source: &Presentation) -> bool {
+    let fonts = source.base_fonts().ok().flatten();
+    fonts.is_some_and(|base| base.fonts.len() + 4 > MAX)
 }
 
 /// The length of all values.

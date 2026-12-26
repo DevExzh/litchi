@@ -19,6 +19,8 @@ pub struct NewSlide<'a> {
     pub title: Option<&'a str>,
     /// Text of the first body placeholder.
     pub body: Option<&'a str>,
+    /// Whether the slide show skips the slide.
+    pub hidden: bool,
 }
 
 impl Transaction {
@@ -76,6 +78,12 @@ impl Transaction {
             };
             if slide.layout != Geometry::Blank || slide.title.is_some() || slide.body.is_some() {
                 templates.populate(&self.working, &mut payload, allocation.spid_base, &slide)?;
+            }
+            if slide.hidden {
+                // A new slide starts with its 32-byte SlideAtom.
+                let advance = super::SlideAdvance::on_click();
+                payload.record =
+                    super::elements::timed_slide(&payload.record, 32, advance, None, true)?;
             }
             // The next slide follows this one.
             (master_id, scheme) = blank::master_and_scheme(&payload.record)?;
