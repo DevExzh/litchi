@@ -26,6 +26,168 @@ pub(super) struct Slide {
     pub(super) effects: usize,
 }
 
+/// The non-table replay is the baseline. At each grid remember the slide
+/// bytes already written and how many later edits must retain that grid.
+/// The two passes never run the batch or rescan previous tables.
+#[derive(Default)]
+struct Charge {
+    bytes: usize,
+    commits: usize,
+    history: usize,
+}
+
+impl Charge {
+    fn step(&mut self, added: usize, joined: bool) {
+        if !joined {
+            self.commits += 1;
+            self.history = self.history.saturating_add(self.bytes.saturating_mul(2));
+        }
+        self.bytes = self.bytes.saturating_add(added);
+        self.history = self.history.saturating_add(added);
+    }
+}
+
+struct Grid {
+    slide: usize,
+    index: usize,
+    before: usize,
+    commits: usize,
+    bytes: usize,
+}
+
+/// Each selected table consumes one operation and an independent slide
+/// patch. Its XML then occurs in both images of every later slide patch.
+pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
+    let mut charges = Vec::with_capacity(slides.len());
+    let mut grids = Vec::new();
+    let mut history = 0usize;
+    for (i, slide) in slides.iter().enumerate() {
+        let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
+        let mut cost = Charge {
+            bytes: SLIDE,
+            ..Charge::default()
+        };
+        let mut previous_link = None;
+        let mut adding = false;
+        let mut run_end = 0;
+        let mut separate = false;
+        for index in slide.first + 1..end {
+            let item = &out.items[index];
+            if item.kind.as_deref() == Some("table") {
+                grids.push(Grid {
+                    slide: i,
+                    index,
+                    before: cost.bytes,
+                    commits: cost.commits,
+                    bytes: grid_bytes(item),
+                });
+                adding = false;
+                continue;
+            }
+            let link = property(item, "link");
+            let shape = item.kind.as_deref() == Some("shape");
+            // A click action declines the direct splice, including any
+            // plain boxes buffered before it in the same run.
+            if shape && index >= run_end {
+                run_end = index;
+                separate = false;
+                while run_end < end && out.items[run_end].kind.as_deref() == Some("shape") {
+                    separate |= property(&out.items[run_end], "link").is_some();
+                    run_end += 1;
+                }
+            }
+            let join = shape && !separate;
+            let mut bytes = growth(item);
+            if shape {
+                // A new drawing, text body, and (for links) two click actions.
+                bytes += 160;
+            }
+            if let Some(url) = link {
+                bytes += 220;
+                if previous_link != link {
+                    bytes += 192 + url.len() * 5;
+                    previous_link = link;
+                }
+            }
+            cost.step(bytes, adding && join);
+            adding = join;
+        }
+        if slide.effects != 0 {
+            cost.step(
+                slide.timing.max(slide.effects.saturating_mul(EFFECT)),
+                false,
+            );
+        }
+        history = history
+            .saturating_add(PRESENTATION + LISTED * (i + 1))
+            .saturating_add(cost.history);
+        charges.push(cost);
+    }
+    let limits = SemanticLimits::default();
+    let mut operations = out.items.len() - grids.len() + effects;
+    let mut keep = vec![true; out.items.len()];
+    let mut prior = 0;
+    let mut last_slide = None;
+    for grid in grids {
+        if last_slide != Some(grid.slide) {
+            prior = 0;
+            last_slide = Some(grid.slide);
+        }
+        let cost = &mut charges[grid.slide];
+        let size = cost.bytes.saturating_add(grid.bytes);
+        let later = cost.commits - grid.commits;
+        // The new XML is retained once by this add, then twice for
+        // each later commit. Future tables pay for their own preimages.
+        let extra = grid
+            .before
+            .saturating_add(prior)
+            .saturating_mul(2)
+            .saturating_add(grid.bytes.saturating_mul(1 + 2 * later));
+        if operations >= limits.max_operations()
+            || size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
+            || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()
+            || history.saturating_add(extra) > limits.max_snapshot_bytes()
+        {
+            keep[grid.index] = false;
+            continue;
+        }
+        prior += grid.bytes;
+        history += extra;
+        operations += 1;
+        cost.bytes = size;
+    }
+    keep
+}
+
+fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a str> {
+    item.props.as_ref()?.get(crate::Key::wire(name))?.as_text()
+}
+
+/// Bound the frame, grid columns, rows and cell bodies emitted by add_table.
+/// Empty texts also get a paragraph mark.
+fn grid_bytes(item: &BatchItem<'_>) -> usize {
+    let data = property(item, "data").unwrap_or_default();
+    let mut size = 1024 + property(item, "name").map_or(0, |name| 6 * name.len());
+    for (row, line) in data.split(';').enumerate() {
+        size += 34;
+        for cell in line.split(',') {
+            if row == 0 {
+                size += 40;
+            }
+            size += 100 + if cell.is_empty() { 15 } else { 0 };
+            for b in cell.bytes() {
+                size += match b {
+                    b'&' => 5,
+                    b'<' | b'>' => 4,
+                    b'"' | b'\'' => 6,
+                    _ => 1,
+                };
+            }
+        }
+    }
+    size
+}
+
 /// Whether the replay retains both the items and the animations.
 pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
     let mut bytes = 0usize;
@@ -41,7 +203,7 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             let growth = growth(item);
             size = size.saturating_add(growth);
             table |= item.kind.as_deref() == Some("table");
-            let add = item.kind.as_deref() == Some("shape");
+            let add = item.kind.as_deref() == Some("shape") && property(item, "link").is_none();
             // Only consecutive shape additions share a commit.
             steps = steps.saturating_add(if add && adding {
                 growth
@@ -70,18 +232,17 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
 
 /// The markup an item adds to its slide.
 fn growth(item: &BatchItem<'_>) -> usize {
+    if item.kind.as_deref() == Some("table") {
+        return grid_bytes(item);
+    }
     let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
     let mut bytes = if item.kind.is_some() { 180 } else { 0 };
     for (key, value) in props {
         let text = value.as_text().unwrap_or_default();
         bytes += 33 + text.len();
-        let data = key.as_str() == "data";
-        if data || key.as_str() == "text" {
-            // One text body, paragraph, run and properties per grid slot.
-            bytes += if data { 160 } else { 0 };
+        if key.as_str() == "text" {
             for b in text.bytes() {
                 bytes += match b {
-                    b',' | b';' if data => 160,
                     b'\n' => 45,
                     b'&' | b'<' | b'>' | b'"' => 5,
                     _ => 0,

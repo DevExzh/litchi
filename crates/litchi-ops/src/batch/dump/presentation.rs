@@ -408,12 +408,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     }
     #[cfg(feature = "pptx")]
     if tables {
-        if out.items.len() + animations.len()
-            > crate::transaction::SemanticLimits::default().max_operations()
-            || !history::fits(out, &sizes)
-        {
-            out.items
-                .retain(|item| item.kind.as_deref() != Some("table"));
+        let keep = history::select(out, &sizes, animations.len());
+        if keep.contains(&false) {
+            let mut keep = keep.into_iter();
+            out.items.retain(|_| keep.next().unwrap_or_default());
             let mut slides = sizes.iter_mut();
             for (i, item) in out.items.iter().enumerate() {
                 if item.kind.as_deref() == Some("slide")
