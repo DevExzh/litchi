@@ -799,3 +799,20 @@ fn repeated_inner_fields_and_partial_axes_survive_presentation_edits() {
         }
     }
 }
+
+#[test]
+fn unavailable_refresh_names_the_layout_or_label_property() {
+    let cache = "/xl/pivotCache/pivotCacheDefinition1.xml";
+    let file = changed(&pivot(), cache, r#"type="worksheet""#, r#"type="external""#);
+    for (key, v) in [
+        ("LayOut", "tabular"),
+        ("blankLine", "true"),
+        ("repeatItemLabels", "true"),
+    ] {
+        let error = refused(&file, &format!(r#""{key}":"{v}","bandedRows":true"#));
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::UnsupportedProperty, Some(key))
+        );
+    }
+}

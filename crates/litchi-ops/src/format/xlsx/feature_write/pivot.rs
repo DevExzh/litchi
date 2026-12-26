@@ -754,6 +754,21 @@ impl Xlsx {
         }
         let request = parse(props, false, reports.get(index)).map_err(|e| named(e, props))?;
         let options = part_edit_options(&base, maximum);
+        let settings = || {
+            base.set_pivot_settings(sheet, index, &request.settings, options)
+                .map_err(|e| {
+                    refusal(
+                        e,
+                        props,
+                        labels.or_else(|| {
+                            props
+                                .iter()
+                                .map(|(k, _)| k.as_str())
+                                .find(|k| matches!(self::index(k, false), Some(7..=13 | 32)))
+                        }),
+                    )
+                })
+        };
         let commit = match first.or(labels) {
             Some(key) => match base.change_pivot(sheet, index, &request, options) {
                 Ok(commit) => commit,
@@ -762,14 +777,11 @@ impl Xlsx {
                 Err(litchi_xlsx::Error::PivotContent(_) | litchi_xlsx::Error::Refused(_))
                     if first.is_none() =>
                 {
-                    base.set_pivot_settings(sheet, index, &request.settings, options)
-                        .map_err(authored)?
+                    settings()?
                 },
                 Err(e) => return Err(refusal(e, props, Some(key))),
             },
-            None => base
-                .set_pivot_settings(sheet, index, &request.settings, options)
-                .map_err(authored)?,
+            None => settings()?,
         };
         let changed = commit.diagnostics().changed();
         let bytes = commit.patch().retained_bytes();

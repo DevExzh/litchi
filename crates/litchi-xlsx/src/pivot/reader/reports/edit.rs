@@ -124,6 +124,13 @@ fn refresh(pkg: &OpcPackage, uri: &PackURI, id: u32) -> Result<Vec<u8>> {
     validate_xml_limits(xml, limits)?;
     let definition = super::cache_metadata(xml)?;
     let start = definition.root;
+    let unavailable = || {
+        crate::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            "layout",
+            "pivot layout requires a refreshable local worksheet range",
+        )
+    };
     if !definition.worksheet
         || !definition.enable_refresh
         || definition.linked
@@ -133,14 +140,9 @@ fn refresh(pkg: &OpcPackage, uri: &PackURI, id: u32) -> Result<Vec<u8>> {
             .iter()
             .any(|s| Some(&s.name) == definition.source_worksheet.as_ref())
     {
-        return Err(invalid(
-            "pivot layout requires a refreshable local worksheet range",
-        ));
+        return Err(unavailable());
     }
-    let range = definition
-        .source_ref
-        .as_deref()
-        .ok_or_else(|| invalid("missing pivot source range"))?;
+    let range = definition.source_ref.as_deref().ok_or_else(unavailable)?;
     super::super::validation::validate_cell_range(range, "pivot source")?;
     if definition.refresh_on_load {
         return Ok(xml.to_vec());

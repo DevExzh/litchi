@@ -211,6 +211,17 @@ fn table_and_defined_name_resolve_on_the_source_sheet() {
         let result = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
         assert_eq!(prop(&result, "/Tabelle2/pivottable[2]", "source"), name);
         assert_eq!(prop(&result, "/Tabelle2/H7", "display"), sum);
+        let error = result
+            .set(
+                "/Tabelle2/pivottable[2]",
+                props! {Key::wire("LaYout")=>"tabular"},
+            )
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::UnsupportedProperty, Some("LaYout"))
+        );
         let spaced = result
             .set(
                 "/Tabelle2/pivottable[2]",
