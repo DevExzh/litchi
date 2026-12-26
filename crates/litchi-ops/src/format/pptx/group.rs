@@ -79,6 +79,13 @@ fn references<'v>(value: &'v PropValue<'_>) -> Vec<Cow<'v, str>> {
     }
 }
 
+/// Whether a frame of a group has the key, in any letter case.
+fn is_frame_key(name: &str) -> bool {
+    Kind::Group.spec().props.iter().any(|prop| {
+        prop.name.eq_ignore_ascii_case(name) && super::frame::owns(Kind::Group, prop.name)
+    })
+}
+
 impl Pptx {
     pub(super) fn add_group(
         &self,
@@ -140,7 +147,7 @@ impl Pptx {
                 .with_property_wire(name));
             } else if super::links::is_click_key(name) {
                 click.push(key.reborrow(), value.reborrow());
-            } else if super::frame::owns(Kind::Group, name) {
+            } else if is_frame_key(name) {
                 frame.push(key.reborrow(), value.reborrow());
             } else {
                 return Err(

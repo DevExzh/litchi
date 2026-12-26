@@ -91,8 +91,15 @@ impl Placement {
         let old = codec::read(xfrm, &codec::Limits::DEFAULT)?;
         let local = rect(&old, false).ok_or_else(unplaced)?;
         let angle = i64::from(old.rotation().value()).rem_euclid(TURN);
-        // A member that lies on its side is stretched along its own axes.
-        let sideways = (TURN / 8..TURN * 3 / 8).contains(&(angle % (TURN / 2)));
+        // A member that lies on its side is stretched along its own axes. One
+        // flip turns the angle the other way round, which decides at exactly
+        // an eighth of a turn, as in PowerPoint.
+        let seen = if old.flip_horizontal() == old.flip_vertical() {
+            angle
+        } else {
+            -angle
+        };
+        let sideways = (TURN / 8..TURN * 3 / 8).contains(&seen.rem_euclid(TURN / 2));
         let (sx, sy) = if sideways {
             (self.scale.1, self.scale.0)
         } else {
@@ -141,6 +148,13 @@ fn unplaced() -> Error {
     )
 }
 
+/// Refuse a box that no transform can hold.
+fn in_range([x, y, w, h]: [i64; 4]) -> Result<()> {
+    let _ = litchi_drawingml::transform::Point::emu(x, y)?;
+    let _ = litchi_drawingml::transform::Size::emu(w, h)?;
+    Ok(())
+}
+
 /// Replace the offset and extent of a transform and change its attributes.
 /// A group's child coordinates stay as they are.
 fn boxed(
@@ -148,8 +162,7 @@ fn boxed(
     [x, y, w, h]: [i64; 4],
     attributes: &[(&[u8], Option<&[u8]>)],
 ) -> Result<Vec<u8>> {
-    let _ = litchi_drawingml::transform::Point::emu(x, y)?;
-    let _ = litchi_drawingml::transform::Size::emu(w, h)?;
+    in_range([x, y, w, h])?;
     let node = root(xfrm)?;
     let kids = children(xfrm, &node)?;
     let mut splices = Splices::new();
@@ -363,6 +376,13 @@ pub(in crate::opened) fn enclose(
         name,
         bounds: (x, y, w, h),
     } = wrapper;
+    if in_range([x, y, w, h]).is_err() {
+        return Err(Error::refused(
+            RefusalKind::UnsupportedContent,
+            "group_drawings",
+            "the box around the members leaves the coordinate range",
+        ));
+    }
     let head = format!(
         r#"<p:grpSp{}><p:nvGrpSpPr><p:cNvPr id="{id}" name="{}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr{}><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="{x}" y="{y}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm></p:grpSpPr>"#,
         declaration("p", presentation),
