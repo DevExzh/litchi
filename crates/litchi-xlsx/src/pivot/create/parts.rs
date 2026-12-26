@@ -55,7 +55,12 @@ fn part(stage: &mut Staged, prefix: &str, ty: &str, xml: String) -> Result<PackU
     Ok(uri)
 }
 
-fn link(stage: &mut Staged, from: &PackURI, to: &PackURI, ty: &str) -> Result<String> {
+pub(in crate::pivot) fn link(
+    stage: &mut Staged,
+    from: &PackURI,
+    to: &PackURI,
+    ty: &str,
+) -> Result<String> {
     let id = stage
         .opc_mut()?
         .get_part_mut(from)?
@@ -64,7 +69,11 @@ fn link(stage: &mut Staged, from: &PackURI, to: &PackURI, ty: &str) -> Result<St
     Ok(id)
 }
 
-pub(super) fn cache(stage: &mut Staged, book: &Workbook, source: Source) -> Result<(u32, PackURI)> {
+pub(in crate::pivot) fn cache(
+    stage: &mut Staged,
+    book: &Workbook,
+    source: Source,
+) -> Result<(u32, PackURI)> {
     let workbook = stage.opc().main_document_part()?;
     if catalog_edit::dialect(workbook.blob())? != catalog_edit::Dialect::Transitional {
         return Err(unsupported(

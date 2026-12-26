@@ -10,7 +10,8 @@ pub(super) struct Axis {
     groups: Vec<Group>,
     heads: Vec<usize>,
     totals: bool,
-    subtotals: bool,
+    // Whether each field but the last shows subtotals.
+    subtotals: Vec<bool>,
 }
 
 #[derive(Default)]
@@ -24,7 +25,7 @@ struct Group {
 }
 
 impl Axis {
-    pub(super) fn new(totals: bool, subtotals: bool) -> Self {
+    pub(super) fn new(totals: bool, subtotals: Vec<bool>) -> Self {
         Self {
             groups: vec![Group::default()],
             totals,
@@ -66,7 +67,7 @@ impl Axis {
         let mut parent = 0;
         for (i, &member) in key.iter().enumerate() {
             parent = self.edges[&(parent, member)];
-            if self.subtotals || i + 1 == key.len() {
+            if i + 1 == key.len() || self.subtotals[i] {
                 output.push(self.groups[parent].slot);
             }
         }
@@ -106,7 +107,7 @@ impl Axis {
             && (if id == 0 {
                 self.totals
             } else {
-                self.subtotals && !outline
+                !outline && self.subtotals[self.groups[id].path.len() - 1]
             })
         {
             order.push(id);
@@ -126,7 +127,8 @@ pub(super) enum Datum<'a> {
 pub(super) struct Summary<'a> {
     count: u32,
     numbers: u32,
-    error: Option<&'a str>,
+    // The error of the first group in the report, and its place.
+    error: Option<(usize, &'a str)>,
     sum: f64,
     min: f64,
     max: f64,
@@ -136,12 +138,15 @@ pub(super) struct Summary<'a> {
 }
 
 impl<'a> Summary<'a> {
-    pub(super) fn add(&mut self, value: Datum<'a>) {
+    /// Add a value from the innermost group at a place of the report.
+    pub(super) fn add(&mut self, place: usize, value: Datum<'a>) {
         match value {
             Datum::Missing => return,
             Datum::Other => {},
             Datum::Error(e) => {
-                self.error.get_or_insert(e);
+                if self.error.is_none_or(|(first, _)| place < first) {
+                    self.error = Some((place, e));
+                }
             },
             Datum::Number(v) => {
                 if self.numbers == 0 {
@@ -163,14 +168,25 @@ impl<'a> Summary<'a> {
         self.count += 1;
     }
 
-    pub(super) fn result(&self, function: &str) -> Datum<'a> {
+    /// Take a group without numbers out of a total.
+    pub(super) fn leave_out(&mut self, count: u32) {
+        self.count -= count;
+    }
+
+    /// The values without a number, if there is none.
+    pub(super) fn wordy(&self) -> Option<u32> {
+        (self.numbers == 0 && self.error.is_none()).then_some(self.count)
+    }
+
+    /// Blanks alone have no result, but text counts as a group without
+    /// numbers. An error counts in its group, but not in a total of groups.
+    pub(super) fn result(&self, function: &str, total: bool) -> Datum<'a> {
         let n = f64::from(self.numbers);
         let result = match function {
             _ if self.count == 0 => return Datum::Missing,
-            "count" => f64::from(self.count),
-            _ if self.error.is_some() => return Datum::Error(self.error.unwrap_or_default()),
-            _ if self.numbers == 0 => return Datum::Missing,
-            "countNums" => n,
+            "count" if !total || self.error.is_none() => f64::from(self.count),
+            "countNums" if !total || self.error.is_none() => n,
+            _ if let Some((_, error)) = self.error => return Datum::Error(error),
             "sum" => self.sum,
             "min" => self.min,
             "max" => self.max,
@@ -196,7 +212,7 @@ mod tests {
 
     #[test]
     fn grand_and_subtotals_use_observations_including_non_numeric_counts() {
-        let mut axis = Axis::new(true, true);
+        let mut axis = Axis::new(true, vec![true, false]);
         let mut ids = Vec::new();
         let records = [
             ([0, 0], Datum::Number(2.0)),
@@ -213,13 +229,16 @@ mod tests {
         for (key, value) in records {
             axis.contributors(&key, &mut ids);
             for &id in &ids {
-                summaries[id].add(value);
+                summaries[id].add(0, value);
             }
         }
 
         assert_eq!(order.last(), Some(&0));
         assert_eq!(axis.path(order[2]), &[0]);
-        assert!(matches!(summaries[2].result("average"), Datum::Number(3.0)));
+        assert!(matches!(
+            summaries[2].result("average", false),
+            Datum::Number(3.0)
+        ));
         for (function, expected) in [
             ("sum", 12.0),
             ("min", 2.0),
@@ -233,10 +252,34 @@ mod tests {
             ("varp", 8.0 / 3.0),
             ("stdDevp", (8.0_f64 / 3.0).sqrt()),
         ] {
-            let Datum::Number(value) = summaries[order.len() - 1].result(function) else {
+            let Datum::Number(value) = summaries[order.len() - 1].result(function, false) else {
                 panic!("{function}")
             };
             assert_eq!(value, expected, "{function}");
+        }
+
+        let mut errors = Summary::default();
+        errors.add(0, Datum::Error("#N/A"));
+        errors.add(0, Datum::Number(3.0));
+        assert!(matches!(errors.result("count", false), Datum::Number(2.0)));
+        assert!(matches!(
+            errors.result("countNums", false),
+            Datum::Number(1.0)
+        ));
+        assert!(matches!(errors.result("sum", false), Datum::Error("#N/A")));
+        assert!(matches!(errors.result("count", true), Datum::Error("#N/A")));
+
+        let mut text = Summary::default();
+        assert!(matches!(text.result("sum", false), Datum::Missing));
+        text.add(0, Datum::Other);
+        for function in ["sum", "min", "max", "product", "countNums"] {
+            assert!(matches!(text.result(function, false), Datum::Number(0.0)));
+        }
+        for function in ["average", "var", "stdDevp"] {
+            assert!(matches!(
+                text.result(function, false),
+                Datum::Error("#DIV/0!")
+            ));
         }
     }
 }

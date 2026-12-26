@@ -1190,8 +1190,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         assert_eq!(
             property.add(),
             match property.name() {
-                "source" | "position" | "rows" | "cols" | "filters" | "values" | "aggregate"
-                | "showDrill" => true,
+                "showDrill" => true,
                 "blankRows" | "repeatLabels" => false,
                 _ => property.set(),
             }
@@ -1200,7 +1199,14 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             property.set(),
             matches!(
                 property.name(),
-                "name"
+                "source"
+                    | "position"
+                    | "rows"
+                    | "cols"
+                    | "filters"
+                    | "values"
+                    | "aggregate"
+                    | "name"
                     | "style"
                     | "showRowHeaders"
                     | "showColHeaders"

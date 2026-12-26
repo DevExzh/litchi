@@ -106,6 +106,13 @@ impl Element {
         self.child(name).map_or(&[], |child| &child.children)
     }
 
+    /// The text of an attribute with the escapes of SpreadsheetML decoded.
+    pub(super) fn text(&self, name: &str) -> Result<Option<String>> {
+        self.attr(name)
+            .map(crate::raw::strings::decode_spreadsheet_text)
+            .transpose()
+    }
+
     /// Visit this element and everything in it.
     pub(super) fn walk(&self, visit: &mut dyn FnMut(&Self)) {
         visit(self);

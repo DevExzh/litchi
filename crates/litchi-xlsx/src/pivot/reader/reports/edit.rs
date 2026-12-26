@@ -28,62 +28,75 @@ impl crate::Package {
         options: crate::EditOptions,
     ) -> Result<Commit> {
         let mut stage = Staged::new_with_options(self, "set_pivot_settings", options)?;
-        let pkg = stage.opc();
-        let names = table_names(pkg.get_part(&stage.worksheet(sheet)?)?.rels())?;
-        let uri = names
-            .get(index)
-            .ok_or_else(|| invalid("missing pivot table"))?;
-        let part = pkg.get_part(uri)?;
-        if part.content_type() != ct::SML_PIVOT_TABLE || !exclusively_owned(pkg, [uri])? {
-            return Err(invalid("expected a worksheet-owned pivot table"));
-        }
-        let xml = part.blob();
-        let limits = pkg.read_limits();
-        validate_xml_limits(xml, limits)?;
-        let parsed = super::parse(xml, "")?;
-        let outer = [
-            parsed.row_indexes.first().copied(),
-            parsed.column_indexes.first().copied(),
-        ];
-        let table = parsed.build()?;
-        if let Some(name) = &change.name
-            && *name != table.name
-        {
-            for other in pkg.iter_parts() {
-                if other.content_type() == ct::SML_PIVOT_TABLE && other.partname() != uri {
-                    let bytes = pkg.get_part(other.partname())?.blob();
-                    validate_xml_limits(bytes, limits)?;
-                    if crate::sheet::equivalent(
-                        &crate::workbook::worksheet::parse_pivot(bytes)?.name,
-                        name,
-                    ) {
-                        return Err(invalid("pivot table name already in use"));
-                    }
-                }
-                let ty = other.content_type().to_ascii_lowercase();
-                if ["chart", "slicer", "timeline"]
-                    .iter()
-                    .any(|s| ty.contains(s))
-                {
-                    return Err(invalid(
-                        "pivot rename requires updating charts, slicers or timelines",
-                    ));
-                }
-            }
-        }
-        let (output, grid_changed) = rewrite(xml, change, outer)?;
-        validate_xml_limits(&output, limits)?;
-        // The saved worksheet and rowItems/colItems are refreshed together
-        // by the spreadsheet application. The field items must be valid now.
-        if grid_changed {
-            let cache = cache_name(part.rels()).ok_or_else(|| invalid("missing pivot cache"))?;
-            let bytes = refresh(pkg, &cache, table.cache_id)?;
-            validate_xml_limits(&bytes, limits)?;
-            stage.replace_blob(&cache, bytes)?;
-        }
-        stage.replace_blob(uri, output)?;
+        apply(&mut stage, sheet, index, change, true)?;
         Ok(Commit::new(stage.commit()?))
     }
+}
+
+/// Stage the new settings. `stale` tells that the saved cells keep the old
+/// ones, so that the application has to refresh the report.
+pub(crate) fn apply(
+    stage: &mut Staged,
+    sheet: usize,
+    index: usize,
+    change: &Settings,
+    stale: bool,
+) -> Result<()> {
+    let pkg = stage.opc();
+    let names = table_names(pkg.get_part(&stage.worksheet(sheet)?)?.rels())?;
+    let uri = names
+        .get(index)
+        .ok_or_else(|| invalid("missing pivot table"))?;
+    let part = pkg.get_part(uri)?;
+    if part.content_type() != ct::SML_PIVOT_TABLE || !exclusively_owned(pkg, [uri])? {
+        return Err(invalid("expected a worksheet-owned pivot table"));
+    }
+    let xml = part.blob();
+    let limits = pkg.read_limits();
+    validate_xml_limits(xml, limits)?;
+    let parsed = super::parse(xml, "")?;
+    let outer = [
+        parsed.row_indexes.first().copied(),
+        parsed.column_indexes.first().copied(),
+    ];
+    let table = parsed.build()?;
+    if let Some(name) = &change.name
+        && *name != table.name
+    {
+        for other in pkg.iter_parts() {
+            if other.content_type() == ct::SML_PIVOT_TABLE && other.partname() != uri {
+                let bytes = pkg.get_part(other.partname())?.blob();
+                validate_xml_limits(bytes, limits)?;
+                if crate::sheet::equivalent(
+                    &crate::workbook::worksheet::parse_pivot(bytes)?.name,
+                    name,
+                ) {
+                    return Err(invalid("pivot table name already in use"));
+                }
+            }
+            let ty = other.content_type().to_ascii_lowercase();
+            if ["chart", "slicer", "timeline"]
+                .iter()
+                .any(|s| ty.contains(s))
+            {
+                return Err(invalid(
+                    "pivot rename requires updating charts, slicers or timelines",
+                ));
+            }
+        }
+    }
+    let (output, grid_changed) = rewrite(xml, change, outer)?;
+    validate_xml_limits(&output, limits)?;
+    // The saved worksheet and rowItems/colItems are refreshed together
+    // by the spreadsheet application. The field items must be valid now.
+    if grid_changed && stale {
+        let cache = cache_name(part.rels()).ok_or_else(|| invalid("missing pivot cache"))?;
+        let bytes = refresh(pkg, &cache, table.cache_id)?;
+        validate_xml_limits(&bytes, limits)?;
+        stage.replace_blob(&cache, bytes)?;
+    }
+    stage.replace_blob(uri, output)?;
+    Ok(())
 }
 
 fn refresh(pkg: &OpcPackage, uri: &PackURI, id: u32) -> Result<Vec<u8>> {
