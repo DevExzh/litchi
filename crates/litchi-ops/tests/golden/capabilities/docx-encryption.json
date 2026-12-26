@@ -1432,6 +1432,118 @@
           "set": true,
           "get": true
         },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.asciiTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsiTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.eaTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.csTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "markRPr.rtl": {
           "type": "bool",
           "add": true,
@@ -1707,12 +1819,6 @@
           "set": false,
           "get": false
         },
-        "font.latin": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
         "font.ascii": {
           "type": "string",
           "add": true,
@@ -1724,76 +1830,6 @@
           "add": true,
           "set": false,
           "get": false
-        },
-        "font.ea": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.asciiTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.hAnsiTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.eaTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "font.csTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
-          "add": true,
-          "set": true,
-          "get": true
         },
         "font.hint": {
           "type": "enum",
@@ -1842,30 +1878,6 @@
           "set": true,
           "get": false
         },
-        "font.cs": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "size.cs": {
-          "type": "font-size",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "bold.cs": {
-          "type": "bool",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "italic.cs": {
-          "type": "bool",
-          "add": true,
-          "set": true,
-          "get": true
-        },
         "color": {
           "type": "color",
           "add": true,
@@ -1897,12 +1909,6 @@
           "add": true,
           "set": true,
           "get": false
-        },
-        "underline.color": {
-          "type": "color",
-          "add": true,
-          "set": true,
-          "get": true
         },
         "strike": {
           "type": "bool",
@@ -2042,12 +2048,6 @@
           "add": true,
           "set": true,
           "get": false
-        },
-        "rStyle": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
         }
       },
       "predicates": {
@@ -3678,10 +3678,10 @@
           "get": true
         },
         "formula": {
-          "get": false,
-          "set": true,
+          "type": "string",
           "add": true,
-          "type": "string"
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -9698,56 +9698,56 @@
           "get": true
         },
         "width": {
-          "get": true,
-          "set": true,
+          "type": "length",
           "add": true,
-          "type": "length"
+          "set": true,
+          "get": true
         },
         "height": {
-          "get": true,
-          "set": true,
+          "type": "length",
           "add": true,
-          "type": "length"
-        },
-        "src": {
-          "get": false,
           "set": true,
-          "add": true,
-          "type": "string"
+          "get": true
         },
         "contentType": {
-          "get": true,
-          "set": false,
+          "type": "string",
           "add": true,
-          "type": "string"
-        },
-        "embedExt": {
-          "get": false,
           "set": false,
-          "add": true,
-          "type": "string"
+          "get": true
         },
         "fileSize": {
-          "get": true,
-          "set": false,
+          "type": "int",
           "add": false,
-          "type": "int"
+          "set": false,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "embedExt": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         },
         "oleKind": {
-          "get": false,
-          "set": false,
-          "add": true,
           "type": "enum",
           "values": [
             "package",
             "object"
-          ]
-        },
-        "preview": {
-          "get": false,
-          "set": false,
+          ],
           "add": true,
-          "type": "string"
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
