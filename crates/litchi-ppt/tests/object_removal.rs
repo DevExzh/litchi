@@ -206,3 +206,70 @@ fn deleting_the_media_frame_removes_its_playback_timeline() {
     let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
     assert_eq!(undo.package().to_bytes().unwrap(), file);
 }
+
+#[test]
+fn stored_inverse_composes_with_slide_insertions_and_deletions() {
+    let limits = PatchLimits::new(
+        BlobLimits::new(100, 1 << 24, 1 << 26),
+        1 << 20,
+        64,
+        16,
+        4096,
+        8 << 20,
+    );
+    let source = Package::from_bytes(EMBEDDED).unwrap();
+    let mut failures = Vec::new();
+    for actions in [
+        "remove",
+        "insert",
+        "remove insert",
+        "insert remove",
+        "frame insert",
+        "frame remove",
+        "insert insert remove",
+    ] {
+        let mut edit = source.edit().unwrap();
+        for verb in actions.split_whitespace() {
+            match verb {
+                "remove" => edit.remove_slide(FIRST).unwrap(),
+                "insert" => edit
+                    .insert_slide(Position::new(usize::from(!actions.starts_with("remove"))))
+                    .unwrap(),
+                _ => edit.remove_drawing(FIRST, 2052).unwrap(),
+            }
+        }
+        let done = edit.commit().unwrap();
+        let patch = done.patch();
+        let forward = patch.to_durable(limits).unwrap();
+        for (index, undo) in [
+            forward.inverse(),
+            patch.inverse().to_durable(limits).unwrap(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let redo = undo.inverse();
+            let replay = source.apply_durable(&redo).unwrap();
+            assert!(
+                replay.package().to_bytes().unwrap() == done.package().to_bytes().unwrap(),
+                "{actions} redo {index}"
+            );
+            match replay.package().apply_durable(&undo) {
+                Ok(restored) => {
+                    let view = restored.package().presentation().unwrap();
+                    assert_eq!(view.slide_count(), 1);
+                    assert_eq!(view.ole_objects().unwrap().unwrap().objects.len(), 2);
+                    for id in [2, 3] {
+                        assert!(view.ole_storage(id).unwrap().is_some());
+                    }
+                },
+                Err(e) => failures.push((
+                    actions,
+                    index,
+                    format!("{:?}", std::error::Error::source(&e)),
+                )),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}

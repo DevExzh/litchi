@@ -478,7 +478,25 @@ mod tests {
         let mut raw = Snapshot::from_bytes(file.to_vec()).unwrap().edit().unwrap();
         raw.remove_slide(Position::new(0)).unwrap();
         let old = raw.commit().unwrap();
-        let source = Package::from_bytes(old.snapshot().bytes()).unwrap();
+        let old = old.snapshot();
+        // Earlier writers also kept an empty list after removing the last slide.
+        let mut editor = super::super::records_of(old).unwrap();
+        let doc = old.document.bytes();
+        let repaired_list = super::filter(doc, &mut |child| {
+            if super::wire::record_type(child)? != super::T::EndDocument.as_u16() {
+                return Ok(None);
+            }
+            let mut empty = super::wire::container(super::T::SlideListWithText.as_u16(), 0, &[])?;
+            empty.extend_from_slice(child);
+            Ok(Some(empty))
+        })
+        .unwrap()
+        .unwrap();
+        editor
+            .replace_persisted_record(old.document_persist_id, repaired_list)
+            .unwrap();
+        let bytes = editor.finish().unwrap();
+        let source = Package::from_bytes(&bytes).unwrap();
         assert!(
             source
                 .presentation()
@@ -494,6 +512,24 @@ mod tests {
         assert!(view.ole_objects().unwrap().is_none());
         assert!(view.ole_storage(2).unwrap().is_none());
         let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
-        assert_eq!(undo.package().to_bytes().unwrap(), old.snapshot().bytes());
+        assert_eq!(undo.package().to_bytes().unwrap(), bytes);
+        use litchi_core::patch::{BlobLimits, PatchLimits};
+        let limits = PatchLimits::new(
+            BlobLimits::new(100, 1 << 24, 1 << 26),
+            1 << 20,
+            64,
+            16,
+            4096,
+            8 << 20,
+        );
+        for patch in [
+            commit.patch().inverse().to_durable(limits).unwrap(),
+            commit.patch().to_durable(limits).unwrap().inverse(),
+        ] {
+            let undo = commit.package().apply_durable(&patch).unwrap();
+            let view = undo.package().presentation().unwrap();
+            assert_eq!(view.slide_count(), 0);
+            assert!(view.ole_storage(2).unwrap().is_some());
+        }
     }
 }
