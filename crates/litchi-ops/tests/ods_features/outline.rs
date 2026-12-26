@@ -241,3 +241,71 @@ fn repetition_and_visibility_belong_to_the_original_run() {
     );
     assert!(alias.set(path, props! {Key::wire("outline") => 1}).is_err());
 }
+
+#[test]
+fn excel_print_titles_are_local_and_follow_each_axis() {
+    let row = Key::wire("printTitleRows");
+    let col = Key::wire("printTitleCols");
+    let file = super::workbook()
+        .add("/", super::NewNode::wire("sheet"))
+        .must()
+        .file;
+    for settings in [
+        props! {row.clone()=>"1:2", col.clone()=>"A:B"},
+        props! {col.clone()=>"A:B", row.clone()=>"1:2"},
+    ] {
+        let both = file.set("/Sheet1", settings.clone()).must();
+        let xml = part(&both, "content.xml");
+        let first = xml.split_once("</table:table>").unwrap().0;
+        assert!(first.contains(r#"table:name="Print_Titles""#));
+        assert!(first.contains(r#"table:expression="of:=[Sheet1.$A:.$B]~[Sheet1.$1:.$2]""#));
+        assert_eq!(xml.matches("Print_Titles").count(), 1);
+        assert_eq!(
+            both.to_bytes().must(),
+            both.set("/Sheet1", settings).must().to_bytes().must()
+        );
+        let cols = both.set("/Sheet1", props! {row.clone()=>"none"}).must();
+        assert!(part(&cols, "content.xml").contains(r#"table:expression="of:=[Sheet1.$A:.$B]""#));
+        let none = cols.set("/Sheet1", props! {col.clone()=>"none"}).must();
+        assert!(!part(&none, "content.xml").contains("Print_Titles"));
+    }
+}
+
+#[test]
+fn titles_from_excel_survive_a_change_to_the_other_axis() {
+    let other = r#"<table:named-expression table:name="OtherName" table:expression="of:=2"/>"#;
+    let names = format!(
+        r#"<table:named-expressions>{other}<table:named-expression table:name="Print_Titles" table:expression="of:=[S.$B:.$C]~[S.$2:.$3]" table:base-cell-address="S.$A$1"/></table:named-expressions>"#
+    );
+    let file = super::structure::input(
+        "",
+        "",
+        "<table:table-row><table:table-cell/></table:table-row>",
+        &names,
+        "",
+    );
+    assert_eq!(prop(&file, "/S", "printTitleCols").as_deref(), Some("B:C"));
+    assert_eq!(prop(&file, "/S", "printTitleRows").as_deref(), Some("2:3"));
+    let changed = file
+        .set("/S", props! {Key::wire("printTitleRows")=>"1:1"})
+        .must();
+    let xml = part(&changed, "content.xml");
+    assert!(xml.contains("of:=[S.$B:.$C]~[S.$1:.$1]"));
+    assert!(xml.contains(other));
+}
+
+#[test]
+fn a_local_print_range_can_be_replaced_without_moving_other_names() {
+    let row = "<table:table-row><table:table-cell/></table:table-row>";
+    let range =
+        r#"<table:named-range table:name="Print_Titles" table:cell-range-address="S.A1:S.B2"/>"#;
+    let names = format!("<table:named-expressions>{range}</table:named-expressions>");
+    let file = super::structure::input("", "", &format!("{names}{row}"), "", &names);
+    let file = file
+        .set("/S", props! {Key::wire("printTitleCols")=>"A:B"})
+        .must();
+    let xml = part(&file, "content.xml");
+    assert!(xml.contains(&names));
+    assert_eq!(xml.matches("Print_Titles").count(), 2);
+    assert!(xml.find("</table:table-row>").unwrap() < xml.find("of:=[S.$A:.$B]").unwrap());
+}

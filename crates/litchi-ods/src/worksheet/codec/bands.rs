@@ -40,6 +40,33 @@ pub(super) fn collapsed(
 }
 
 impl WorksheetHandler {
+    pub(super) fn print_titles(
+        &mut self,
+        tag: &BytesStart<'_>,
+        resolver: &NamespaceResolver,
+        decoder: Decoder,
+    ) {
+        let attr = |name: &[u8]| {
+            optional_attribute_resolved(resolver, decoder, tag, TABLE_NAMESPACE.as_bytes(), name)
+                .ok()
+                .flatten()
+        };
+        if let Some(sheet) = &self.current_sheet
+            && attr(b"name").is_some_and(|n| n.eq_ignore_ascii_case("Print_Titles"))
+            && let Some(formula) = attr(b"expression")
+            && let Some(titles) =
+                crate::advanced::sheet_features::layout::titles::read(&sheet.name, &formula)
+            && let Some(layout) = self.columns.layout.sheets.last_mut()
+        {
+            let axes = layout.axes.get_or_insert_with(Default::default);
+            for (axis, fallback) in axes.iter_mut().zip(titles) {
+                if axis.bands.titles.is_none() {
+                    axis.bands.titles = fallback;
+                }
+            }
+        }
+    }
+
     // Only groups carry a display flag. A title has no group index.
     pub(super) fn start_band(&mut self, rows: bool, collapsed: Option<bool>) {
         let start = if rows { self.cursor.row } else { self.column };
