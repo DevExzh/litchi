@@ -221,3 +221,27 @@ fn names_are_declared_in_binding_order_and_cycles_are_diagnosed() {
     }
     assert!(replay(&file).contains("SUM(AliasRange)"));
 }
+#[test]
+fn external_indexes_do_not_survive_without_their_link_parts() {
+    let book = open_bytes_owner(
+        include_bytes!(
+            "../../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/external-refs.xlsx"
+        )
+        .to_vec(),
+        false,
+    );
+    let xml = replay(&book);
+    assert!(!xml.contains("[1]Sheet1!"));
+    assert!(xml.contains("Andy"));
+    let local = source(
+        r#"<sheetData><row r="1"><c r="A1"><f>LEN("[1]Sheet1!A2")</f></c></row></sheetData>"#,
+    );
+    assert!(replay(&local).contains("[1]Sheet1!A2"));
+    assert!(
+        book.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("external") && w.message().contains("A1"))
+    );
+}

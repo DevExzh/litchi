@@ -399,6 +399,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "xlsx")]
+    external_sheet: usize,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
@@ -475,6 +477,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "xlsx")]
+            external_sheet: 0,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
@@ -2569,6 +2573,15 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     };
     #[cfg(not(feature = "xlsb"))]
     let xlsb_runs: Option<String> = None;
+    #[cfg(feature="xlsx")]
+    let formula=formula.filter(|f|{
+        if out.format!=FileFormat::Xlsx || !crate::format::xlsx::write::dump::external(f){return true;}
+        if out.external_sheet!=sheet{
+            out.external_sheet=sheet;
+            out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump skipped external workbook formulas starting at {path}, keeping cached values where available")));
+        }
+        false
+    });
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {

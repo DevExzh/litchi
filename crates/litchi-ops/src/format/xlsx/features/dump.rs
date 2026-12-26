@@ -70,7 +70,13 @@ impl Node<'_> {
                 }
                 let mut new =
                     Validation::new(Source::Core, ValidationType::None, v.sqref().clone());
-                if apply_validation(&mut new, &props, Operation::Add).is_err() {
+                if ["formula1", "formula2"].iter().any(|&k| {
+                    props
+                        .get(Key::wire(k))
+                        .and_then(crate::PropValue::as_text)
+                        .is_some_and(super::super::write::dump::external)
+                }) || apply_validation(&mut new, &props, Operation::Add).is_err()
+                {
                     skipped = true;
                     continue;
                 }

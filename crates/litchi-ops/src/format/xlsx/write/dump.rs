@@ -182,6 +182,33 @@ fn group_text(items: &mut Vec<Item>, limits: &SemanticLimits) -> Option<Range<us
     None
 }
 
+/// Replay starts with an empty external-link catalog. Keep structured
+/// references and bracketed text literals in ordinary formulas.
+pub(crate) fn external(formula: &str) -> bool {
+    use litchi_sheet::formula::{Expr, Function, SheetScope, text};
+    if !formula.contains('[') {
+        return false;
+    }
+    let Ok(expr) = text::parse(formula) else {
+        return formula.split('"').step_by(2).any(|s| {
+            s.split('[').skip(1).any(|tail| {
+                tail.split_once(']')
+                    .is_some_and(|(id, rest)| id.parse::<u32>().is_ok() && rest.contains('!'))
+            })
+        });
+    };
+    let mut external = false;
+    expr.walk(&mut |node| {
+        let scope = match node {
+            Expr::Reference(r) => &r.scope,
+            Expr::Name(n) | Expr::Call(Function::Custom(n), _) => &n.scope,
+            _ => return,
+        };
+        external |= matches!(scope, SheetScope::External { .. });
+    });
+    external
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
