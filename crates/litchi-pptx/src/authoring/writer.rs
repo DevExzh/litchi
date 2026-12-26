@@ -4,6 +4,8 @@
 //! package with `litchi-opc`; the package is then reopened, which validates
 //! the part graph.
 
+mod media;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -657,45 +659,6 @@ impl Writer<'_> {
             format!("../embeddings/{}", file_name(&name)),
             false,
         )
-    }
-
-    fn media_rel(
-        &mut self,
-        payload: &super::model::OpaquePayload,
-        kind: MediaKind,
-        part: &mut PartDraft,
-    ) -> String {
-        let rel_type = match kind {
-            MediaKind::Audio => rt::AUDIO,
-            MediaKind::Video => rt::VIDEO,
-        };
-        if payload.bytes.is_empty() {
-            if let Some(target) = &payload.target {
-                return part.relate(rel_type, target.clone(), true);
-            }
-        }
-        let extension = payload
-            .content_type
-            .rsplit_once('/')
-            .map(|(_, value)| match value {
-                "mpeg" => "mp3",
-                "mp4" => "mp4",
-                "x-ms-wma" => "wma",
-                "x-ms-wmv" => "wmv",
-                "quicktime" => "mov",
-                "avi" => "avi",
-                "wav" => "wav",
-                value => value,
-            })
-            .unwrap_or("bin");
-        let name = format!("/ppt/media/media{}.{}", self.next_media, extension);
-        self.next_media += 1;
-        self.media_parts.push((
-            name.clone(),
-            payload.content_type.clone(),
-            payload.bytes.clone(),
-        ));
-        part.relate(rel_type, format!("../media/{}", file_name(&name)), false)
     }
 
     fn image_rel(&mut self, image: usize, part: &mut PartDraft) -> Result<Option<String>> {
