@@ -88,10 +88,13 @@ pub(super) fn format_story(
             continue;
         }
         for (run, item) in paragraph.runs().iter().enumerate() {
-            if styles.nested_override(common, item, &character) {
+            let link = item.kind() == litchi_odp::scene::RunKind::Link;
+            if (link && !item.accepts_link_edit())
+                || styles.nested_override(common, item, &character)
+            {
                 return Err(nested_error(node, item, props, limits)?);
             }
-            if overrides(&styles.resolve_run(common, item), &character) {
+            if link || overrides(&styles.resolve_run(common, item), &character) {
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: index,
@@ -269,7 +272,14 @@ pub(super) fn nested_error(
         let mut single = crate::Props::new();
         single.push(key.reborrow(), value.reborrow());
         let one = super::admit(file, Some(node), node.element(), &single, limits)?;
-        if styles.nested_override(common, run, &one.format) {
+        if run.kind() == litchi_odp::scene::RunKind::Link && !run.accepts_link_edit() {
+            let mut format = one.format;
+            format.align = None;
+            format.attributes.retain(|(key, _)| !key.paragraph());
+            if !format.is_empty() {
+                return Ok(super::protected_link(key.as_str()));
+            }
+        } else if styles.nested_override(common, run, &one.format) {
             return Ok(crate::Error::new(
                 crate::Code::UnsupportedProperty,
                 "the ODP run contains a conflicting nested text style",

@@ -317,6 +317,31 @@ fn shape_click_change(
     })
 }
 
+fn protected_link(key: &str) -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "this hyperlink contains unsupported inline content",
+    )
+    .with_format(FileFormat::Odp)
+    .with_property_wire(key)
+}
+
+fn check_link_run(node: &Node<'_>, props: &Props<'_>) -> Result<()> {
+    if let Item::RunLink(at, p, r) | Item::Run(at, p, r) = node.item()
+        && let Some(run) = node
+            .scene()
+            .story(at)
+            .and_then(|s| s.paragraphs().get(*p))
+            .and_then(|p| p.runs().get(*r))
+        && !run.accepts_link_edit()
+    {
+        return Err(protected_link(
+            props.iter().next().map_or("link", |(key, _)| key.as_str()),
+        ));
+    }
+    Ok(())
+}
+
 /// Plan hyperlink sets: a shape's click action, a link run's target and
 /// title.
 fn plan_links(file: &Odp, nodes: &[Node<'_>], props: &Props<'_>) -> Result<Vec<Change>> {
@@ -338,6 +363,7 @@ fn plan_links(file: &Odp, nodes: &[Node<'_>], props: &Props<'_>) -> Result<Vec<C
                 }
             },
             Item::RunLink(story, paragraph, run) => {
+                check_link_run(node, props)?;
                 let href = match values.link.as_deref() {
                     Some(link) if link.eq_ignore_ascii_case("none") => None,
                     Some(link) => {
@@ -1014,6 +1040,7 @@ pub(crate) fn add_with_limits(
                 return Err(missing_link());
             };
             super::parts::check_url(&link).map_err(link_refusal)?;
+            check_link_run(&parent,node.props())?;
             let commit = commit_changes(
                 file,
                 &[Change::LinkRun {
@@ -1254,21 +1281,24 @@ fn removal(scene: &Scene, node: &Node<'_>) -> Result<(Change, std::ops::Range<us
                 shape.range(),
             )
         },
-        Item::RunLink(story, paragraph, run) => (
-            Change::SetRunLink {
-                story: story.clone(),
-                paragraph: *paragraph,
-                run: *run,
-                href: None,
-                title: None,
-            },
-            scene
-                .story(story)
-                .and_then(|story| story.paragraphs().get(*paragraph))
-                .and_then(|paragraph| paragraph.runs().get(*run))
-                .ok_or_else(missing)?
-                .range(),
-        ),
+        Item::RunLink(story, paragraph, run) => {
+            check_link_run(node, &Props::new())?;
+            (
+                Change::SetRunLink {
+                    story: story.clone(),
+                    paragraph: *paragraph,
+                    run: *run,
+                    href: None,
+                    title: None,
+                },
+                scene
+                    .story(story)
+                    .and_then(|story| story.paragraphs().get(*paragraph))
+                    .and_then(|paragraph| paragraph.runs().get(*run))
+                    .ok_or_else(missing)?
+                    .range(),
+            )
+        },
         Item::LineBreak(story, paragraph, index) => {
             let paragraph_node = scene
                 .story(story)

@@ -1,6 +1,6 @@
 //! Every edit order must leave text that Impress can display and re-export.
 use super::{FIRST, prop, reopen, text_fixture};
-use litchi_ops::{File, Key, NewNode, props};
+use litchi_ops::{Code, File, Key, NewNode, props};
 
 const LINK: &str = "/slide[1]/shape[1]/p[1]/r[1]/hyperlink";
 const STYLE: &str = r#"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-size="26pt" fo:font-weight="bold"/></style:style>"#;
@@ -168,4 +168,39 @@ fn find_after_link_formatting_keeps_style_and_target() {
     let changed = f.apply(&item).unwrap();
     visible(changed.file(), "Use docs", URL);
     assert_eq!(prop(changed.file(), FIRST, "kern").as_deref(), Some("1200"));
+}
+#[test]
+fn unsafe_link_children_name_the_refused_property() {
+    for element in [
+        "<text:page-number>1</text:page-number>",
+        "<text:note/>",
+        "<office:annotation/>",
+        "<text:unknown/>",
+    ] {
+        let f = deck(&format!(
+            r#"<text:a xlink:href="{URL}">Read{element}docs</text:a>"#
+        ));
+        for (path, key, val) in [
+            (FIRST, "TeXt", "bad"),
+            (FIRST, "ItAlIc", "true"),
+            (LINK, "UrL", TARGET),
+        ] {
+            let err = f.set(path, props! {Key::wire(key)=>val}).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+        }
+    }
+}
+
+#[test]
+fn shortcut_formatting_cannot_bypass_link_admission() {
+    let protected =
+        deck(r#"<text:a xlink:href="https://example.org">Read<text:note/>docs</text:a>"#);
+    for path in ["/slide[1]/shape[1]", "/slide[1]/shape[1]/p[1]"] {
+        let err = protected
+            .set(path, props! {Key::wire("ItAlIc")=>true})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("ItAlIc"));
+    }
 }

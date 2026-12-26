@@ -143,6 +143,9 @@ pub(super) fn admit(
                     // from the current paragraph and run styles.
                     values.reads_style |= kind != Kind::Run;
                     let equal = agrees(&mut current, node, index, value)?;
+                    if !equal && kind==Kind::Run {
+                        check_inline(node,key)?;
+                    }
                     same_style &= equal;
                     same_position =
                         equal && matches!(setter, Setter::Style(TextAttribute::Position));
@@ -474,6 +477,9 @@ pub(super) fn admit(
                         {
                             return Err(Error::new(Code::UnsupportedProperty,"ODP field runs (page numbers, dates) are computed and cannot be set"));
                         }
+                        if kind==Kind::Run && let Some(node)=target && node.text_member()?.as_deref()!=Some(text){
+                            check_inline(node,key)?;
+                        }
                         values.text = Some(text.to_owned());
                     },
                     Setter::Page(setting) => {
@@ -759,4 +765,19 @@ fn clears_timer(value: &PropValue<'_>) -> bool {
             let s = s.trim();
             s.is_empty() || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("false")
         })
+}
+
+fn check_inline(node: &Node<'_>, key: &str) -> Result<()> {
+    if let super::Item::Run(at, p, r) = node.item()
+        && let Some(item) = node
+            .scene()
+            .story(at)
+            .and_then(|s| s.paragraphs().get(*p))
+            .and_then(|p| p.runs().get(*r))
+        && item.kind() == litchi_odp::scene::RunKind::Link
+        && !item.accepts_link_edit()
+    {
+        return Err(super::protected_link(key));
+    }
+    Ok(())
 }
