@@ -22,6 +22,7 @@ enum Key {
     Ref,
     Scope,
     Comment,
+    Hidden,
 }
 const fn field(name: &'static str, ty: ValueType, key: Key, clear: bool) -> Entry<Key> {
     Entry {
@@ -31,17 +32,21 @@ const fn field(name: &'static str, ty: ValueType, key: Key, clear: bool) -> Entr
         clear,
     }
 }
-const TABLE: Table<Key, 5, 0> = Table::new(
+static TABLE: Table<Key, 6, 0> = Table::new(
     [
         field("name", ValueType::Text, Key::Name, false),
         field("ref", ValueType::Text, Key::Ref, false),
         field("scope", ValueType::Text, Key::Scope, false),
         field("comment", ValueType::Text, Key::Comment, true),
         Entry::read(PropSpec::new("volatile", ValueType::Bool)),
+        crate::format::workbook::feature::entry(
+            crate::format::workbook::feature::write_only("hidden", ValueType::Bool),
+            Access::Add(Key::Hidden),
+        ),
     ],
     [],
 );
-pub(super) const PROPS: &[PropSpec] = &TABLE.readable();
+pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
 
 fn invalid(k: &'static str) -> Error {
     Error::new(Code::InvalidValue, format!("invalid defined-name {k}"))
@@ -72,7 +77,7 @@ impl Xlsx {
     ) -> Result<Commit> {
         let mut names = super::node::defined_names(self).to_vec();
         let mut name = names.get(index).cloned().unwrap_or_default();
-        let mut seen = [false; 5];
+        let mut seen = [false; 6];
         for (k, v) in props.iter() {
             let (i, entry) = TABLE.resolve(k.as_str())?;
             if std::mem::replace(&mut seen[i], true) {
@@ -101,6 +106,12 @@ impl Xlsx {
                             Scalar::Text(v) => Some((*v).to_owned()),
                             _ => None,
                         })
+                    },
+                    Key::Hidden => {
+                        let Some(Scalar::Bool(flag)) = value else {
+                            return Err(invalid("hidden"));
+                        };
+                        name.hidden = flag;
                     },
                     Key::Scope => {
                         let s = text()?;

@@ -33,11 +33,10 @@ impl Node<'_> {
         for collection in sheet.handle.validations().ok()? {
             // Add creates a core rule. Collection-wide switches and window
             // placement have no independent batch assignments.
-            if collection.source() != Source::Core || collection.disable_prompts() {
-                skipped = true;
-                continue;
-            }
-            skipped |= collection.x_window().is_some() || collection.y_window().is_some();
+            skipped |= collection.disable_prompts()
+                || collection.x_window().is_some()
+                || collection.y_window().is_some();
+
             for v in collection.validations() {
                 let ranges = rects(v.sqref());
                 // Bound intersection checks before parsing a second long list.
@@ -70,7 +69,13 @@ impl Node<'_> {
                 }
                 let mut new =
                     Validation::new(Source::Core, ValidationType::None, v.sqref().clone());
-                if apply_validation(&mut new, &props, Operation::Add).is_err() {
+                if props.iter().any(|(k, v)| {
+                    matches!(k.as_str(), "formula1" | "formula2")
+                        && v.as_text().is_some_and(|t| {
+                            t.contains('[') && t.contains('!') && !t.starts_with('"')
+                        })
+                }) || apply_validation(&mut new, &props, Operation::Add).is_err()
+                {
                     skipped = true;
                     continue;
                 }

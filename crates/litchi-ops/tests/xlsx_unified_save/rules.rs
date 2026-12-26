@@ -190,3 +190,79 @@ fn shared_ranges_keep_every_rule_and_their_priority_gaps() {
         );
     }
 }
+
+#[test]
+fn hidden_local_and_builtin_names_precede_cross_sheet_validation() {
+    use litchi_ops::{Key, NewNode};
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let source = blank
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(Key::wire("name"), "List Data"),
+        )
+        .unwrap()
+        .file;
+    let source = source
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "OptionsList")
+                .prop(Key::wire("ref"), "'List Data'!$A$1:$A$2")
+                .prop(Key::wire("scope"), "Sheet1")
+                .prop(Key::wire("hidden"), true)
+                .prop(Key::wire("comment"), "Options"),
+        )
+        .unwrap()
+        .file;
+    let source = source
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "_xlnm.Criteria")
+                .prop(Key::wire("ref"), "Sheet1!$A$1:$C$1"),
+        )
+        .unwrap()
+        .file;
+    let source = source
+        .add(
+            "/Sheet1",
+            NewNode::wire("dataValidation")
+                .prop(Key::wire("ref"), "A2:A4 C2:C4")
+                .prop(Key::wire("type"), "list")
+                .prop(Key::wire("formula1"), "='List Data'!$A$1:$A$2")
+                .prop(Key::wire("promptTitle"), "Choose")
+                .prop(Key::wire("prompt"), "Pick one")
+                .prop(Key::wire("errorTitle"), "Invalid")
+                .prop(Key::wire("error"), "Not a choice"),
+        )
+        .unwrap()
+        .file;
+    for eager in [false, true] {
+        let file = open_bytes_owner(source.to_bytes().unwrap(), eager);
+        let dump = file.dump().unwrap();
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let bytes = replay.file().to_bytes().unwrap();
+        let book = String::from_utf8(member(&bytes, "xl/workbook.xml")).unwrap();
+        assert!(
+            book.contains("OptionsList")
+                && book.contains("_xlnm.Criteria")
+                && book.contains("hidden=")
+                && book.contains("localSheetId=")
+                && book.contains("comment="),
+            "{book}"
+        );
+        let xml = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
+        for needle in [
+            "A2:A4 C2:C4",
+            "List Data",
+            "$A$1:$A$2",
+            "Choose",
+            "Pick one",
+            "Invalid",
+            "Not a choice",
+        ] {
+            assert!(xml.contains(needle), "{needle} {xml}");
+        }
+        assert_eq!(dump.items(), replay.file().dump().unwrap().items());
+    }
+}

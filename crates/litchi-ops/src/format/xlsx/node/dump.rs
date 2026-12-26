@@ -174,15 +174,21 @@ impl super::Node<'_> {
     pub(crate) fn dump_names(&self, add: &mut dyn FnMut(usize, Option<crate::Props<'static>>)) {
         use crate::{Key, Props};
         use litchi_sheet::formula::{Expr, SheetScope, text};
+        use litchi_sheet::names::BuiltinName;
         let mut seen = std::collections::HashSet::new();
         for n in super::defined_names(self.file()) {
-            if n.binding(0).builtin.is_some() {
+            // Local print names are restored through worksheet settings.
+            if n.local_sheet_id.is_some()
+                && matches!(
+                    n.binding(0).builtin,
+                    Some(BuiltinName::PrintArea | BuiltinName::PrintTitles)
+                )
+            {
                 continue;
             }
             let pos = n.local_sheet_id.map(|i| i as usize);
             let candidate = || {
                 if !super::super::names::valid_name(&n.name)
-                    || n.hidden
                     || n.function
                     || n.xlm
                     || n.vb_procedure
@@ -190,9 +196,16 @@ impl super::Node<'_> {
                     return None;
                 }
                 match &text::parse(&n.reference).ok()? {
-                    Expr::Number(_) | Expr::Bool(_) | Expr::Text(_) => {},
+                    Expr::Number(_)
+                    | Expr::Bool(_)
+                    | Expr::Text(_)
+                    | Expr::Error(_)
+                    | Expr::Array(_) => {},
                     Expr::Reference(r)
-                        if matches!(r.scope, SheetScope::Local | SheetScope::Sheet(_)) => {},
+                        if matches!(
+                            r.scope,
+                            SheetScope::Local | SheetScope::Sheet(_) | SheetScope::Span(..)
+                        ) => {},
                     _ => return None,
                 }
                 let mut props = Props::new()
@@ -204,6 +217,9 @@ impl super::Node<'_> {
                         return None;
                     }
                     props.push(Key::wire("scope"), name.clone());
+                }
+                if n.hidden {
+                    props.push(Key::wire("hidden"), true);
                 }
                 if let Some(comment) = &n.comment {
                     props.push(Key::wire("comment"), comment.clone());

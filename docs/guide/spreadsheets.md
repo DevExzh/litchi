@@ -488,6 +488,11 @@ It keeps `calc.mode`. The snapshot estimate covers some formatted text
 edits. For other edits, including formulas and fills, replay can reach
 the actual snapshot limit without an advance warning.
 
+When adding an XLSX `namedrange` under `/`, use `scope` for the sheet name
+or omit it for a workbook name. The optional `comment` is text. Set
+`hidden` to true on creation to hide the name. Dumps restore supported
+names before formulas and validations that use them.
+
 ## XLSX worksheet layout
 
 Use a separate `set` on a worksheet such as `/sheet[1]` for any combination
