@@ -222,3 +222,41 @@ fn malformed_slide_equations_name_the_input() {
         }
     }
 }
+
+#[test]
+fn text_that_mentions_math_is_not_an_equation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(dir.path(), "notes.pptx", None);
+    let file = arg(&path);
+    expect(
+        0,
+        [
+            "add",
+            file,
+            "/",
+            "--type",
+            "slide",
+            "--prop",
+            "layout=Blank",
+        ],
+    );
+    expect(
+        0,
+        [
+            "add",
+            file,
+            SLIDE,
+            "--type",
+            "shape",
+            "--prop",
+            "width=8cm",
+            "--prop",
+            "height=2cm",
+            "--prop",
+            "text=Write m:oMath and oleObj Equation.DSMT4 here",
+        ],
+    );
+    let dump = expect(0, ["dump", file]);
+    assert!(!dump.stderr.contains("equations"), "{}", dump.stderr);
+    assert!(dump.stdout.contains("m:oMath"));
+}

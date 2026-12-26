@@ -294,10 +294,32 @@ impl Xml {
     }
 }
 fn equation_markup(xml: &[u8]) -> bool {
-    memchr::memmem::find(xml, b":oMath").is_some()
-        || memchr::memmem::find(xml, b"<oMath").is_some()
-        || memchr::memmem::find(xml, b"oleObj").is_some()
-            && memchr::memmem::find(xml, b"Equation.").is_some()
+    use quick_xml::events::Event;
+    if memchr::memmem::find(xml, b"oMath").is_none()
+        && memchr::memmem::find(xml, b"oleObj").is_none()
+    {
+        return false;
+    }
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag)) => match tag.local_name().as_ref() {
+                b"oMath" | b"oMathPara" => return true,
+                b"oleObj"
+                    if tag.checked_attributes().flatten().any(|a| {
+                        a.key.as_ref() == b"progId"
+                            && std::str::from_utf8(&a.value)
+                                .is_ok_and(super::math::is_equation_prog_id)
+                    }) =>
+                {
+                    return true;
+                },
+                _ => {},
+            },
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {},
+        }
+    }
 }
 
 impl Scene {
