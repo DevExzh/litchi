@@ -673,7 +673,7 @@ impl Writer<'_, '_, '_> {
             // for marks or embedded items that bypass character formatting.
             self.loss_once(Category::TrackedChanges, location, Reason::NotRepresentable)?;
         }
-        let props = self.cascade.paragraph(&paragraph.props);
+        let mut props = self.cascade.paragraph(&paragraph.props);
         if [
             props.indent_first_line_chars,
             props.indent_left_chars,
@@ -701,7 +701,7 @@ impl Writer<'_, '_, '_> {
                 Reason::Approximated,
             )?;
         }
-        let formatting = self.paragraph_formatting(&props, &paragraph.props);
+        let formatting = self.paragraph_formatting(&mut props);
         if props.tabs.len() > MAX_TABS {
             self.loss_once(
                 Category::ParagraphFormatting,

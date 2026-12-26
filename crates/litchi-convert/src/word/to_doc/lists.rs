@@ -12,9 +12,12 @@ use crate::error::Result;
 use crate::report::{Category, Location, Reason};
 use crate::word::model::{LevelAlignment, LevelSuffix, LevelText, ListKind, ListLevel};
 
+/// The highest number at which a DOC list starts.
+const MAX_START: u32 = 32_767;
+
 fn doc_level(level: &ListLevel) -> DocListLevel {
     let format = NumberFormat::try_from(level.format.0).unwrap_or(NumberFormat::Arabic);
-    let mut doc = DocListLevel::new(level.start, format);
+    let mut doc = DocListLevel::new(level.start.min(MAX_START), format);
     doc.number_text = level
         .text
         .iter()
@@ -24,7 +27,10 @@ fn doc_level(level: &ListLevel) -> DocListLevel {
         })
         .collect();
     doc.indent_left = level.paragraph.indent_left.unwrap_or(0);
-    doc.indent_hanging = level.paragraph.indent_first_line.map_or(0, |first| -first);
+    doc.indent_hanging = level
+        .paragraph
+        .indent_first_line
+        .map_or(0, i32::saturating_neg);
     doc
 }
 
@@ -62,10 +68,18 @@ impl Writer<'_, '_, '_> {
     }
 
     pub(super) fn lists(&mut self) -> Result<()> {
-        for definition in &self.model.numbering.definitions {
+        let model = self.model;
+        for definition in &model.numbering.definitions {
             let mut structure = ListStructure::new(definition.id);
             structure.template_id = definition.template.unwrap_or(0);
             let levels = definition.levels.get(..9).unwrap_or(&definition.levels);
+            let mut levels = levels.to_vec();
+            for level in &mut levels {
+                self.limit_paragraph(&mut level.paragraph);
+                if level.start > MAX_START {
+                    self.lost.note(Category::Numbering, "list start");
+                }
+            }
             structure.levels = levels.iter().map(doc_level).collect();
             structure
                 .levels

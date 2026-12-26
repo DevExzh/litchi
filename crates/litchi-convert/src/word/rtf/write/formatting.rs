@@ -5,13 +5,33 @@ use super::super::format::PAGE_NUMBERS;
 use super::{Writer, background, packed_date};
 use crate::error::Result;
 use crate::report::Category;
+use crate::word::direction::{exchange_scripts, is_complex};
 use crate::word::highlight;
 use crate::word::model::*;
 use litchi_core::RGBColor;
 
+/// The largest distance that RTF and Word take.
+pub(super) const MAX_TWIPS: i32 = 31_680;
+
 impl Writer<'_, '_, '_> {
     pub(super) fn run_props(&mut self, p: &RunProps) -> Result<()> {
-        self.run_controls(p);
+        if is_complex(p) {
+            let mut p = p.clone();
+            // What is not set must not come from the paragraph's Latin text.
+            for on in [&mut p.bold, &mut p.bold_cs, &mut p.italic, &mut p.italic_cs] {
+                on.get_or_insert(false);
+            }
+            if p.size.is_some() {
+                p.size_cs.get_or_insert(20);
+            }
+            p.fonts.ascii = p.fonts.ascii.or(p.fonts.high_ansi.take());
+            p.fonts.high_ansi = None;
+            p.fonts.east_asia = None;
+            exchange_scripts(&mut p);
+            self.run_controls(&p);
+        } else {
+            self.run_controls(p);
+        }
         self.flush()
     }
 
@@ -26,59 +46,48 @@ impl Writer<'_, '_, '_> {
         self.flush()
     }
 
-    /// The properties that act on right-to-left and complex text. RTF gives
-    /// them before the direction of the run itself.
-    fn complex_script(&mut self, p: &RunProps) {
-        if p.right_to_left == Some(true) {
-            // The run's own controls are those of its script.
-            for (name, own, complex) in [
-                ("complex script bold", p.bold, p.bold_cs),
-                ("complex script italic", p.italic, p.italic_cs),
-            ] {
-                if complex.is_some_and(|complex| complex != own.unwrap_or(false)) {
-                    self.lost.note(Category::CharacterFormatting, name);
-                }
-            }
-            if p.size_cs.is_some_and(|size| Some(size) != p.size) {
-                self.lost
-                    .note(Category::CharacterFormatting, "complex script size");
-            }
-            self.put("\\rtlch");
-            return;
-        }
+    /// The properties of the text of the other kind, complex text beside
+    /// Latin text or the reverse, then the kind of the run itself.
+    fn other_script(&mut self, p: &RunProps) {
+        let complex = is_complex(p);
         let font = p
             .fonts
             .complex_script
             .as_ref()
             .and_then(|name| self.res.fonts.get(name).copied());
-        let forced = p.complex_script == Some(true);
-        if font.is_some()
+        let [other, own] = if p.right_to_left == Some(true) {
+            ["\\ltrch\\fcs1", "\\rtlch\\fcs0"]
+        } else if complex {
+            ["\\rtlch\\fcs0", "\\ltrch\\fcs1"]
+        } else if font.is_some()
             || p.size_cs.is_some()
             || p.bold_cs == Some(true)
             || p.italic_cs == Some(true)
             || p.language.bidi.is_some()
         {
-            self.put("\\rtlch\\fcs1");
-            if let Some(font) = font {
-                self.number("\\af", font);
+            ["\\rtlch\\fcs1", "\\ltrch\\fcs0"]
+        } else {
+            if p.right_to_left == Some(false) {
+                self.put("\\ltrch");
             }
-            if let Some(size) = p.size_cs {
-                self.number("\\afs", size.max(1));
-            }
-            for (key, on) in [("\\ab", p.bold_cs), ("\\ai", p.italic_cs)] {
-                if let Some(on) = on {
-                    self.number(key, on);
-                }
-            }
-            if let Some(language) = p.language.bidi {
-                self.number("\\alang", language);
-            }
-            self.number("\\ltrch\\fcs", u8::from(forced));
-        } else if forced {
-            self.put("\\fcs1");
-        } else if p.right_to_left == Some(false) {
-            self.put("\\ltrch");
+            return;
+        };
+        self.put(other);
+        if let Some(font) = font {
+            self.number("\\af", font);
         }
+        if let Some(size) = p.size_cs {
+            self.number("\\afs", size.max(1));
+        }
+        for (key, on) in [("\\ab", p.bold_cs), ("\\ai", p.italic_cs)] {
+            if let Some(on) = on {
+                self.number(key, on);
+            }
+        }
+        if let Some(language) = p.language.bidi {
+            self.number("\\alang", language);
+        }
+        self.put(own);
     }
 
     /// The fonts of Latin and East Asian text, the font of ASCII last.
@@ -108,7 +117,7 @@ impl Writer<'_, '_, '_> {
 
     fn run_controls(&mut self, p: &RunProps) {
         let category = Category::CharacterFormatting;
-        self.complex_script(p);
+        self.other_script(p);
         for (key, v) in [
             ("\\b", p.bold),
             ("\\i", p.italic),
@@ -196,21 +205,30 @@ impl Writer<'_, '_, '_> {
             });
         }
         if let Some(v) = p.position {
-            if v < 0 {
-                self.number("\\dn", v.unsigned_abs());
+            let (control, distance) = if v < 0 {
+                ("\\dn", -i32::from(v))
             } else {
-                self.number("\\up", v);
-            }
+                ("\\up", v.into())
+            };
+            self.put_numbers(
+                category,
+                0..=MAX_TWIPS,
+                &[(control, Some(distance), "text position")],
+            );
         }
-        if let Some(v) = p.spacing {
-            self.number("\\expndtw", v);
-        }
-        if let Some(v) = p.kerning {
-            self.number("\\kerning", v);
-        }
-        if let Some(v) = p.scale {
-            self.number("\\charscalex", v);
-        }
+        self.put_numbers(
+            category,
+            -MAX_TWIPS..=MAX_TWIPS,
+            &[
+                ("\\expndtw", p.spacing.map(i32::from), "character spacing"),
+                ("\\kerning", p.kerning.map(i32::from), "kerning"),
+            ],
+        );
+        self.put_numbers(
+            category,
+            1..=600,
+            &[("\\charscalex", p.scale.map(i32::from), "character width")],
+        );
         if let Some(v) = p.language.latin {
             self.number("\\lang", v);
         }
@@ -302,20 +320,50 @@ impl Writer<'_, '_, '_> {
             };
             self.put(align);
         }
-        self.put_numbers(&[
-            ("\\li", p.indent_left),
-            ("\\ri", p.indent_right),
-            ("\\fi", p.indent_first_line),
-            ("\\sb", p.space_before.map(i32::from)),
-            ("\\sa", p.space_after.map(i32::from)),
-            ("\\culi", p.indent_left_chars),
-            ("\\curi", p.indent_right_chars),
-            ("\\cufi", p.indent_first_line_chars),
-            ("\\lisb", p.space_before_lines.map(i32::from)),
-            ("\\lisa", p.space_after_lines.map(i32::from)),
-            ("\\sbauto", p.space_before_auto.map(i32::from)),
-            ("\\saauto", p.space_after_auto.map(i32::from)),
-        ]);
+        self.put_numbers(
+            category,
+            -MAX_TWIPS..=MAX_TWIPS,
+            &[
+                ("\\li", p.indent_left, "left indent"),
+                ("\\ri", p.indent_right, "right indent"),
+                ("\\fi", p.indent_first_line, "first line indent"),
+                ("\\culi", p.indent_left_chars, "left indent in characters"),
+                ("\\curi", p.indent_right_chars, "right indent in characters"),
+                (
+                    "\\cufi",
+                    p.indent_first_line_chars,
+                    "first line indent in characters",
+                ),
+            ],
+        );
+        self.put_numbers(
+            category,
+            0..=MAX_TWIPS,
+            &[
+                ("\\sb", p.space_before.map(i32::from), "space before"),
+                ("\\sa", p.space_after.map(i32::from), "space after"),
+                (
+                    "\\lisb",
+                    p.space_before_lines.map(i32::from),
+                    "space before in lines",
+                ),
+                (
+                    "\\lisa",
+                    p.space_after_lines.map(i32::from),
+                    "space after in lines",
+                ),
+                (
+                    "\\sbauto",
+                    p.space_before_auto.map(i32::from),
+                    "automatic space before",
+                ),
+                (
+                    "\\saauto",
+                    p.space_after_auto.map(i32::from),
+                    "automatic space after",
+                ),
+            ],
+        );
         for (key, v) in [
             ("\\keep", p.keep_lines),
             ("\\keepn", p.keep_next),
@@ -439,7 +487,15 @@ impl Writer<'_, '_, '_> {
         if let Some(lines) = p.line_numbering {
             self.number("\\linemod", lines.count_by);
             self.number("\\linex", lines.distance);
-            self.number("\\linestarts", lines.start);
+            self.put_numbers(
+                category,
+                1..=32_767,
+                &[(
+                    "\\linestarts",
+                    Some(lines.start.into()),
+                    "first line number",
+                )],
+            );
             self.put(match lines.restart {
                 LineNumberRestart::EachPage => "\\lineppage",
                 LineNumberRestart::EachSection => "\\linerestart",
@@ -447,9 +503,16 @@ impl Writer<'_, '_, '_> {
             });
         }
         if p.document_grid != DocumentGrid::None {
-            if let Some(pitch) = p.line_pitch {
-                self.number("\\sectlinegrid", pitch);
-            }
+            self.put_numbers(
+                category,
+                0..=MAX_TWIPS,
+                &[(
+                    "\\sectlinegrid",
+                    p.line_pitch
+                        .map(|pitch| i32::try_from(pitch).unwrap_or(i32::MAX)),
+                    "line grid",
+                )],
+            );
             self.put(match p.document_grid {
                 DocumentGrid::Lines => "\\sectspecifyl",
                 DocumentGrid::LinesAndCharacters => "\\sectspecifycl",

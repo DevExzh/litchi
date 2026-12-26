@@ -28,6 +28,8 @@ pub(super) struct Styles {
     pub(super) paragraphs: HashMap<u16, usize>,
     pub(super) characters: HashMap<u16, usize>,
     pub(super) lists: HashMap<i32, usize>,
+    /// The borders of the paragraph styles that have some, by model index.
+    pub(super) borders: HashMap<usize, ParagraphBorders>,
 }
 
 // A neutral language control such as lang9 inherits the matching
@@ -55,6 +57,27 @@ pub(super) fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<RGBColor> {
 }
 
 impl Styles {
+    /// Switches off the lines of `style` that a paragraph does not have: RTF
+    /// states all lines of a paragraph beside its style.
+    pub(super) fn switch_off_borders(&self, props: &mut ParaProps, style: Option<usize>) {
+        let Some(style) = style.and_then(|style| self.borders.get(&style)) else {
+            return;
+        };
+        let own = &mut props.borders;
+        for (line, of_style) in [
+            (&mut own.top, style.top),
+            (&mut own.left, style.left),
+            (&mut own.bottom, style.bottom),
+            (&mut own.right, style.right),
+            (&mut own.between, style.between),
+            (&mut own.bar, style.bar),
+        ] {
+            if of_style.is_some_and(|line| line.style != BorderStyle::None) {
+                line.get_or_insert(decoration::NO_BORDER);
+            }
+        }
+    }
+
     pub(super) fn run(&self, f: &r::Formatting, raw: &r::Tree<'_>) -> RunProps {
         let color = |index| rgb(raw, index);
         let name = |id| raw.font_table().get(id).map(|font| font.name.to_string());
@@ -77,7 +100,7 @@ impl Styles {
                 .or(f.background_color)
                 .or(f.highlight_color.filter(|_| highlight.is_none())),
         );
-        RunProps {
+        let mut props = RunProps {
             style: f
                 .character_style
                 .and_then(|v| self.characters.get(&v).copied()),
@@ -155,7 +178,12 @@ impl Styles {
                 r::EmphasisMark::UnderDot => Some(Emphasis::UnderDot),
             },
             ..Default::default()
+        };
+        if direction::is_complex(&props) {
+            direction::exchange_scripts(&mut props);
+            props.fonts.high_ansi.clone_from(&props.fonts.ascii);
         }
+        props
     }
 
     pub(super) fn paragraph(&self, p: &r::Paragraph, raw: &r::Tree<'_>) -> ParaProps {
@@ -279,6 +307,8 @@ impl Styles {
                 end: logical.end,
             },
         );
+        let style = props.style;
+        self.switch_off_borders(&mut props, style);
         props
     }
 }

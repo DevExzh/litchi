@@ -1,5 +1,7 @@
 //! Formatting a word target does not hold, collected by property.
 
+use std::ops::RangeInclusive;
+
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
 
@@ -30,6 +32,22 @@ impl Ledger {
                 self.note(category, property);
             }
         }
+    }
+
+    /// Whether `value` lies in `limits`. Notes `property` as lost if not.
+    #[inline(never)]
+    pub(super) fn holds(
+        &mut self,
+        category: Category,
+        property: &'static str,
+        value: i32,
+        limits: RangeInclusive<i32>,
+    ) -> bool {
+        let held = limits.contains(&value);
+        if !held {
+            self.note(category, property);
+        }
+        held
     }
 
     /// Reports what was noted.

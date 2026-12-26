@@ -291,8 +291,13 @@ fn cell_props(
     cell: &litchi_doc::parts::tap::CellProperties,
     span: u16,
 ) -> CellProps {
-    let border =
-        |border: Option<litchi_doc::parts::tap::BorderStyle>| border.and_then(props::table_border);
+    // A line that the cell states without having it is switched off.
+    let border = |border: Option<litchi_doc::parts::tap::BorderStyle>, direct: bool| {
+        border
+            .and_then(props::table_border)
+            .or(direct.then_some(props::NO_BORDER))
+    };
+    let direct = cell.direct_style;
     CellProps {
         width: cell_width(properties, column),
         grid_span: span,
@@ -302,10 +307,10 @@ fn cell_props(
             VerticalMergeStatus::Merged => Some(VerticalMerge::Continue),
         },
         borders: TableBorders {
-            top: border(cell.borders.top),
-            left: border(cell.borders.left),
-            bottom: border(cell.borders.bottom),
-            right: border(cell.borders.right),
+            top: border(cell.borders.top, direct.border_top),
+            left: border(cell.borders.left, direct.border_left),
+            bottom: border(cell.borders.bottom, direct.border_bottom),
+            right: border(cell.borders.right, direct.border_right),
             inside_horizontal: None,
             inside_vertical: None,
         },

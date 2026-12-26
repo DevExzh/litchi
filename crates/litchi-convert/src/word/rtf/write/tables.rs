@@ -1,6 +1,7 @@
 //! Tables of the RTF target.
 
 use super::super::decoration::{MAX_BORDER_WIDTH, Pattern, border_control, pattern};
+use super::formatting::MAX_TWIPS;
 use super::{Writer, background};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason};
@@ -35,7 +36,13 @@ impl Writer<'_, '_, '_> {
     /// Writes the distances at the left, top, bottom and right, each followed
     /// by the control `unit` of the same side for twips.
     #[inline(never)]
-    fn edges(&mut self, controls: [&str; 4], unit: &str, distances: &CellMargins) {
+    fn edges(
+        &mut self,
+        controls: [&str; 4],
+        unit: &str,
+        distances: &CellMargins,
+        name: &'static str,
+    ) {
         let values = [
             distances.left,
             distances.top,
@@ -43,8 +50,12 @@ impl Writer<'_, '_, '_> {
             distances.right,
         ];
         for (control, value) in controls.into_iter().zip(values) {
-            if let Some(value) = value {
-                self.number(control, value.max(0));
+            if let Some(value) = value.map(|value| value.max(0))
+                && self
+                    .lost
+                    .holds(Category::Tables, name, value, 0..=MAX_TWIPS)
+            {
+                self.number(control, value);
                 self.put(unit);
                 self.put(&control[control.len() - 1..]);
                 self.put("3");
@@ -70,12 +81,18 @@ impl Writer<'_, '_, '_> {
 
     fn row_properties(&mut self, table: &TableProps, row: &RowProps) {
         self.put("\\trowd");
+        // Word takes the direction of a table from its rows.
+        if table.bidi_visual {
+            self.put("\\rtlrow");
+        }
         if let Some(i) = table.style {
             self.number("\\ts", i + 1);
         }
-        if let Some(left) = table.indent {
-            self.number("\\trleft", left);
-        }
+        self.put_numbers(
+            Category::Tables,
+            -MAX_TWIPS..=MAX_TWIPS,
+            &[("\\trleft", table.indent, "table indent")],
+        );
         if let Some(v) = table.alignment {
             self.put(match v {
                 TableAlignment::Left => "\\trql",
@@ -114,6 +131,7 @@ impl Writer<'_, '_, '_> {
             ["\\trpaddl", "\\trpaddt", "\\trpaddb", "\\trpaddr"],
             "\\trpaddf",
             &table.cell_margins,
+            "cell margins",
         );
         let spacing = table.cell_spacing.filter(|spacing| *spacing > 0);
         self.edges(
@@ -125,6 +143,7 @@ impl Writer<'_, '_, '_> {
                 bottom: spacing,
                 right: spacing,
             },
+            "table cell spacing",
         );
         if row.header {
             self.put("\\trhdr");
@@ -137,7 +156,11 @@ impl Writer<'_, '_, '_> {
                 RowHeight::AtLeast(v) => i32::from(v),
                 RowHeight::Exact(v) => -i32::from(v),
             };
-            self.number("\\trrh", h);
+            self.put_numbers(
+                Category::Tables,
+                -MAX_TWIPS..=MAX_TWIPS,
+                &[("\\trrh", Some(h), "row height")],
+            );
         }
     }
 
@@ -168,6 +191,7 @@ impl Writer<'_, '_, '_> {
             ["\\clpadt", "\\clpadl", "\\clpadb", "\\clpadr"],
             "\\clpadf",
             own,
+            "cell margins",
         );
         if let Some(v) = cell.vertical_align {
             self.put(match v {

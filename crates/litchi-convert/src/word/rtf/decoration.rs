@@ -115,14 +115,17 @@ pub(super) fn text_border(source: &r::CharacterBorder, raw: &r::Tree<'_>) -> Opt
 
 /// A cell border: an explicit "no border" hides the one of the table.
 pub(super) fn cell_border(source: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
-    border(source, raw).or(Some(Border {
-        style: BorderStyle::None,
-        width: 0,
-        space: 0,
-        color: None,
-        shadow: false,
-    }))
+    border(source, raw).or(Some(NO_BORDER))
 }
+
+/// A line that is switched off.
+pub(super) const NO_BORDER: Border = Border {
+    style: BorderStyle::None,
+    width: 0,
+    space: 0,
+    color: None,
+    shadow: false,
+};
 
 /// Line patterns with the ending of their control word, as in `\bghoriz`,
 /// `\chbghoriz` and `\clbghoriz`.

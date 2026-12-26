@@ -1403,7 +1403,10 @@ fn resources(
                     starts.push((level.level, start));
                 }
             }
-            if let Some(start) = ov.start_at_override {
+            // The table repeats the last start of its levels here.
+            if ov.levels.is_empty()
+                && let Some(start) = ov.start_at_override
+            {
                 budget.reserve(&mut starts, 1)?;
                 starts.push((0, start.max(0) as u32));
             }
@@ -1429,6 +1432,14 @@ fn resources(
         }
     }
     for (i, s) in source.styles().iter().enumerate() {
+        if let Some(paragraph) = &s.paragraph {
+            let borders = styles.paragraph(paragraph, source.raw()).borders;
+            if borders != ParagraphBorders::default() {
+                budget.insert(&mut styles.borders, i, borders)?;
+            }
+        }
+    }
+    for (i, s) in source.styles().iter().enumerate() {
         let (kind, ids) = match s.style_type {
             r::StyleType::Paragraph => (StyleKind::Paragraph, &styles.paragraphs),
             r::StyleType::Character => (StyleKind::Character, &styles.characters),
@@ -1438,7 +1449,7 @@ fn resources(
                 (StyleKind::Paragraph, &styles.paragraphs)
             },
         };
-        let style = Style {
+        let mut style = Style {
             id: format!("RTF{i}"),
             name: s.name.to_string(),
             kind,
@@ -1475,6 +1486,7 @@ fn resources(
                 .unwrap_or_default(),
             table: None,
         };
+        styles.switch_off_borders(&mut style.paragraph, style.based_on);
         budget.reserve(&mut doc.styles, 1)?;
         budget.charge(retained::style_bytes(&style) - size_of::<Style>())?;
         doc.styles.push(style);

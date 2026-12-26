@@ -886,6 +886,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
+- RTF conversions write list restarts, right-to-left text and right-to-left tables in the form that Microsoft Word reads. Word no longer refuses RTF files with restarted lists.
+- Conversions to DOC and RTF no longer fail for distances that these formats do not hold. The report names what was left out.
 - Conversions between DOCX, DOC, RTF and ODT keep list indents and label formatting, table borders, cell margins and shading, highlights, strikethrough, small caps, emphasis marks, text borders, line numbering and the text formatting of DOCX table styles. A property the target cannot hold is reported by name, with the number of places that lost it.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
 - Excel opens XLSX files with a pivot table whose source column holds both dates and numbers. Files that earlier versions wrote with such a column did not open.

@@ -4,12 +4,15 @@ use crate::convert::{LimitedOutput, write_limited};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::cascade::Cascade;
+use crate::word::direction::is_complex;
 use crate::word::highlight;
 use crate::word::loss::Ledger;
 use crate::word::{inline_props, model::*};
 use litchi_core::{FileFormat, RGBColor};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
+use std::ops::RangeInclusive;
 
 macro_rules! put {
     ($w:expr,$($arg:tt)*)=>{$w.print(format_args!($($arg)*))?}
@@ -249,6 +252,8 @@ struct Writer<'a, 'r, 'o> {
     comments: HashSet<usize>,
     notes: BTreeSet<(bool, usize)>,
     story: Story,
+    /// The style of the current paragraph, and whether its text is complex.
+    paragraph: (Option<usize>, bool),
 }
 impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
     fn new(
@@ -270,6 +275,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             comments: HashSet::new(),
             notes: BTreeSet::new(),
             story: Story::Main,
+            paragraph: (None, false),
         }
     }
     fn loss(&mut self, c: Category) -> Result<()> {
@@ -299,12 +305,20 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         // Writing to a string does not fail.
         let _ = std::fmt::Write::write_fmt(&mut self.controls, format_args!("{name}{value}"));
     }
-    /// Adds the controls that have a number.
+    /// Adds the controls that have a number within the limits of RTF, and
+    /// notes the others by their name.
     #[inline(never)]
-    fn put_numbers(&mut self, controls: &[(&str, Option<i32>)]) {
-        for &(name, value) in controls {
-            if let Some(value) = value {
-                self.put_number(name, value.into());
+    fn put_numbers(
+        &mut self,
+        category: Category,
+        limits: RangeInclusive<i32>,
+        controls: &[(&str, Option<i32>, &'static str)],
+    ) {
+        for &(control, value, name) in controls {
+            if let Some(value) = value
+                && self.lost.holds(category, name, value, limits.clone())
+            {
+                self.put_number(control, value.into());
             }
         }
     }
@@ -598,8 +612,12 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             if let Some(priority) = s.priority {
                 put!(self, "\\spriority{priority}");
             }
-            self.para_props(&s.paragraph)?;
-            self.run_props(&s.run)?;
+            // The cells state the text formatting of a table style, and Word
+            // would switch its bold and the like off again.
+            if s.kind != StyleKind::Table {
+                self.para_props(&s.paragraph)?;
+                self.run_props(&s.run)?;
+            }
             self.raw(" ")?;
             self.name(&s.name)?;
             self.raw(";}")?;
@@ -694,18 +712,31 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         }
         self.raw("}{\\*\\listoverridetable")?;
         for (i, instance) in self.doc.numbering.instances.iter().enumerate() {
+            // An override names no level: it belongs to the level at its
+            // place, and there are none, one or nine.
+            let mut starts = [None; 9];
+            for (level, start) in &instance.start_overrides {
+                match starts.get_mut(usize::from(*level)) {
+                    Some(slot) => *slot = Some(start),
+                    None => self.loss(Category::Numbering)?,
+                }
+            }
+            let count = match starts.iter().rposition(Option::is_some) {
+                None => 0,
+                Some(0) => 1,
+                Some(_) => 9,
+            };
             put!(
                 self,
-                "{{\\listoverride\\listid{}\\listoverridecount{}",
+                "{{\\listoverride\\listid{}\\listoverridecount{count}",
                 instance.definition + 1,
-                instance.start_overrides.len()
             );
-            for (level, start) in &instance.start_overrides {
-                put!(
-                    self,
-                    "{{\\lfolevel\\listoverrideformat{}\\listoverridestartat\\levelstartat{start}}}",
-                    level
-                );
+            for start in &starts[..count] {
+                self.raw("{\\lfolevel")?;
+                if let Some(start) = start {
+                    put!(self, "\\listoverridestartat\\levelstartat{start}");
+                }
+                self.raw("}")?;
             }
             put!(self, "\\ls{}}}", i + 1);
         }
@@ -773,7 +804,18 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
+    /// The formatting that a run states beside its paragraph. Complex text
+    /// takes its controls from elsewhere than the paragraph, so it states all.
+    fn run<'p>(&mut self, props: &'p RunProps) -> Cow<'p, RunProps> {
+        let run = self.cascade.character(props);
+        if self.paragraph.1 || is_complex(&run) {
+            return Cow::Owned(self.cascade.run(self.paragraph.0, props));
+        }
+        run
+    }
+
     fn blocks(&mut self, blocks: &[Block], cell: bool) -> Result<()> {
+        let outer = self.paragraph;
         for (i, b) in blocks.iter().enumerate() {
             match b {
                 Block::Paragraph(p) => {
@@ -786,6 +828,7 @@ impl Writer<'_, '_, '_> {
                     let props = self.cascade.paragraph(&p.props);
                     self.para_props(&props)?;
                     let run = self.cascade.run(p.props.style, &RunProps::default());
+                    self.paragraph = (p.props.style, is_complex(&run));
                     self.run_props(&run)?;
                     self.raw(" ")?;
                     for item in &p.inlines {
@@ -814,6 +857,7 @@ impl Writer<'_, '_, '_> {
                 },
             }
         }
+        self.paragraph = outer;
         Ok(())
     }
 
@@ -899,11 +943,11 @@ impl Writer<'_, '_, '_> {
                 )
             {
                 self.loss(Category::TrackedChanges)?;
-                let mut props = self.cascade.character(p).into_owned();
+                let mut props = self.run(p).into_owned();
                 props.revision = None;
                 self.run_props(&props)?;
             } else {
-                let styled = self.cascade.character(p);
+                let styled = self.run(p);
                 self.run_props(&styled)?;
             }
         }

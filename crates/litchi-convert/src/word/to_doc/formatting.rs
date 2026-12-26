@@ -17,12 +17,63 @@ use crate::word::model::{
     RunProps, StyleKind, TabAlignment, TabLeader, TabStop, Underline, VerticalAlign,
 };
 
+/// The largest distance that DOC takes.
+const MAX_TWIPS: i32 = 31_680;
+
 impl Writer<'_, '_, '_> {
-    pub(super) fn paragraph_formatting(
-        &self,
-        props: &ParaProps,
-        direct: &ParaProps,
-    ) -> ParagraphFormatting {
+    /// Drops the values that a paragraph or list level of a DOC file does not
+    /// hold.
+    pub(super) fn limit_paragraph(&mut self, props: &mut ParaProps) {
+        let category = Category::ParagraphFormatting;
+        let lost = &mut self.lost;
+        let distance = -MAX_TWIPS..=MAX_TWIPS;
+        for (value, name) in [
+            (&mut props.indent_left, "left indent"),
+            (&mut props.indent_right, "right indent"),
+            (&mut props.indent_first_line, "first line indent"),
+        ] {
+            value.take_if(|value| !lost.holds(category, name, *value, distance.clone()));
+        }
+        for (value, name) in [
+            (&mut props.space_before, "space before"),
+            (&mut props.space_after, "space after"),
+        ] {
+            value.take_if(|value| !lost.holds(category, name, i32::from(*value), distance.clone()));
+        }
+        for (value, name) in [
+            (&mut props.space_before_lines, "space before in lines"),
+            (&mut props.space_after_lines, "space after in lines"),
+        ] {
+            value.take_if(|value| !lost.holds(category, name, i32::from(*value), -20..=MAX_TWIPS));
+        }
+        props
+            .tabs
+            .retain(|tab| lost.holds(category, "tab stop", tab.position, distance.clone()));
+        let borders = &mut props.borders;
+        for border in [
+            &mut borders.top,
+            &mut borders.left,
+            &mut borders.bottom,
+            &mut borders.right,
+            &mut borders.between,
+            &mut borders.bar,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !lost.holds(
+                category,
+                "paragraph border distance",
+                border.space.into(),
+                0..=31,
+            ) {
+                border.space = 31;
+            }
+        }
+    }
+
+    pub(super) fn paragraph_formatting(&mut self, props: &mut ParaProps) -> ParagraphFormatting {
+        self.limit_paragraph(props);
         let mut formatting = ParagraphFormatting {
             style_index: props
                 .style
@@ -116,7 +167,6 @@ impl Writer<'_, '_, '_> {
             bar: props.borders.bar.map(paragraph_border),
         };
         formatting.tab_stops_to_add = tab_stops(&props.tabs);
-        let _ = direct;
         formatting
     }
 

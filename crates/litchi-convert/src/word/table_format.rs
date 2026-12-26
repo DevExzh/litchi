@@ -54,9 +54,6 @@ pub(super) struct Edges {
 /// The table properties in effect.
 pub(super) fn effective(model: &Document, table: &TableProps) -> TableProps {
     let mut props = TableProps::default();
-    // Word's margins where nothing sets them.
-    props.cell_margins.left = Some(108);
-    props.cell_margins.right = Some(108);
     for index in style_chain(model, table.style) {
         if let Some(style) = &model.styles[index].table {
             overlay_table(&mut props, style);

@@ -293,7 +293,8 @@ const fn tab_stop(tab: &litchi_doc::parts::pap::TabStop) -> TabStop {
 
 fn paragraph_border(border: PapBorder) -> Option<Border> {
     let style = match border.style {
-        PapBorderStyle::None => return None,
+        // A line that is switched off hides that of a style.
+        PapBorderStyle::None => BorderStyle::None,
         PapBorderStyle::Single => BorderStyle::Single,
         // The code for a thin line.
         PapBorderStyle::Thick => BorderStyle::Hairline,
@@ -331,6 +332,15 @@ fn paragraph_border(border: PapBorder) -> Option<Border> {
 }
 
 /// The model value of a table or cell border.
+/// A line that is switched off.
+pub(super) const NO_BORDER: Border = Border {
+    style: BorderStyle::None,
+    width: 0,
+    space: 0,
+    color: None,
+    shadow: false,
+};
+
 pub(super) fn table_border(border: TapBorder) -> Option<Border> {
     let style = match border.border_type {
         BorderType::None => return None,
