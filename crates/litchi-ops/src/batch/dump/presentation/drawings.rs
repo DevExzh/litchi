@@ -24,7 +24,19 @@ pub(super) struct Siblings {
     pub(super) connected: bool,
 }
 
+pub(super) fn place(out: &mut Out, order: Option<i64>) {
+    if let Some(order) = order
+        && let Some(props) = out.items.last_mut().and_then(|i| i.props.as_mut())
+    {
+        props.push(Key::wire("zorder"), order);
+    }
+}
+
 impl Siblings {
+    pub(super) fn drawings(&self) -> usize {
+        self.groups + self.connectors
+    }
+
     pub(super) fn record(&mut self, node: &Node<'_>, index: usize) {
         if self.connected
             && let Some(id) = node.as_pptx().and_then(|p| p.shape()?.view().id())

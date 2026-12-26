@@ -1,14 +1,126 @@
 //! Add the rectangular grid, then replay cell formats and merge anchors.
-use super::{Command, ElementKind, Node, Out, Props, Result, children};
+use super::{
+    Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, history,
+};
 use crate::Key;
 use litchi_drawingml::text::body::RunKind;
 
-pub(super) fn write(
+#[derive(Default)]
+pub(super) struct Tables(Vec<Entry>);
+
+struct Entry {
+    path: String,
+    add: Option<usize>,
+    loss: Loss,
+}
+
+#[derive(Default)]
+struct Loss {
+    formatting: bool,
+    style: bool,
+    alt: bool,
+    frame: bool,
+}
+
+impl Tables {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn push(
+        &mut self,
+        out: &mut Out,
+        node: &Node<'_>,
+        slide: &str,
+        index: usize,
+        selected: &[bool],
+    ) -> bool {
+        let start = out.items.len();
+        let mut loss = Loss::default();
+        let emitted = selected.get(self.0.len()) != Some(&false)
+            && write(out, node, slide, index, &mut loss).unwrap_or(false);
+        if !emitted {
+            out.items.truncate(start);
+        }
+        self.0.push(Entry {
+            path: node.positional_path().to_string(),
+            add: emitted.then_some(start),
+            loss,
+        });
+        emitted
+    }
+
+    pub(super) fn select(
+        &self,
+        out: &Out,
+        slides: &[history::Slide],
+        effects: usize,
+    ) -> Option<Vec<bool>> {
+        if self.is_empty() {
+            return None;
+        }
+        let keep = history::select(out, slides, effects);
+        keep.contains(&false).then(|| {
+            self.0
+                .iter()
+                .map(|entry| entry.add.is_none_or(|i| keep[i]))
+                .collect()
+        })
+    }
+
+    pub(super) fn omit_all(&mut self) {
+        for entry in &mut self.0 {
+            entry.add = None;
+        }
+    }
+
+    pub(super) fn warn(self, out: &mut Out) {
+        let mut counts = [(0usize, None); 5];
+        for entry in &self.0 {
+            let omitted = entry.add.is_none();
+            let loss = &entry.loss;
+            for (slot, lost) in
+                counts
+                    .iter_mut()
+                    .zip([omitted, loss.formatting, loss.style, loss.alt, loss.frame])
+            {
+                if lost {
+                    slot.0 += 1;
+                    slot.1.get_or_insert(&entry.path);
+                }
+                if omitted {
+                    break;
+                }
+            }
+        }
+        for ((count, first), what) in counts.into_iter().zip([
+            "",
+            "cell formatting in ",
+            "a custom style in ",
+            "alternative text in ",
+            "frame properties in ",
+        ]) {
+            if let Some(first) = first {
+                let plural = if count == 1 { "" } else { "s" };
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("dump omitted {what}{count} table{plural}, first at {first}"),
+                    )
+                    .with_format(FileFormat::Pptx)
+                    .with_property_wire("table"),
+                );
+            }
+        }
+    }
+}
+
+fn write(
     out: &mut Out,
     node: &Node<'_>,
     slide: &str,
     index: usize,
-    loss: &mut bool,
+    flags: &mut Loss,
 ) -> Result<bool> {
     let mut add = out.props(
         node,
@@ -28,9 +140,17 @@ pub(super) fn write(
     let Some(table) = node.as_pptx() else {
         return Ok(false);
     };
-    let Some((rows, cols)) = table.replay_table(&mut add, loss) else {
+    let Some((rows, cols)) = table.replay_table(&mut add, &mut flags.style) else {
         return Ok(false);
     };
+    let loss = &mut flags.formatting;
+    if let Some(shape) = table.shape() {
+        let frame = shape.view();
+        flags.frame = frame.name().is_none_or(str::is_empty)
+            || frame.transform()?.is_some_and(|t| {
+                t.flip_horizontal() || t.flip_vertical() || t.rotation().value() != 0
+            });
+    }
     let uniform = add.get(Key::wire("rowHeight")).is_some();
     let path = format!("{slide}/table[{index}]");
     let mut data = String::new();
@@ -46,7 +166,7 @@ pub(super) fn write(
         if alt.len() <= 65536 {
             out.set(&path, Props::new().with(Key::wire("alt"), alt.into_owned()));
         } else {
-            *loss = true;
+            flags.alt = true;
         }
     }
     for (r, row) in children(node).enumerate() {

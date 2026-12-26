@@ -50,17 +50,19 @@ impl Charge {
 struct Grid {
     slide: usize,
     index: usize,
+    items: usize,
+    edits: Charge,
     before: usize,
     commits: usize,
-    bytes: usize,
 }
 
-/// Each selected table consumes one operation and an independent slide
-/// patch. Its XML then occurs in both images of every later slide patch.
+/// Charge the table and its edits together. The completed XML occurs
+/// in both images of every later slide patch.
 pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
     let mut charges = Vec::with_capacity(slides.len());
     let mut grids = Vec::new();
     let mut history = 0usize;
+    let mut operations = out.items.len() + effects;
     for (i, slide) in slides.iter().enumerate() {
         let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
         let mut cost = Charge {
@@ -68,22 +70,62 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
             ..Charge::default()
         };
         let mut previous_link = None;
-        let mut previous_cell = None;
+        let mut grid_end = 0;
         let mut adding = false;
         let mut run_end = 0;
         let mut separate = false;
         for index in slide.first + 1..end {
             let item = &out.items[index];
+            if index < grid_end {
+                continue;
+            }
             if item.kind.as_deref() == Some("table") {
+                // The grid, its description, row and text edits, and merges
+                // form one replay unit. Never keep a set without its add.
+                let mut edits = Charge::default();
+                edits.step(grid_bytes(item), false);
+                if item
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.get(crate::Key::wire("zorder")).is_some())
+                {
+                    edits.step(0, false);
+                }
+                let mut previous_cell = None;
+                grid_end = index + 1;
+                while grid_end < end {
+                    let next = &out.items[grid_end];
+                    if !next
+                        .path
+                        .as_ref()
+                        .or(next.parent.as_ref())
+                        .is_some_and(|p| p.contains("/table["))
+                    {
+                        break;
+                    }
+                    let cell = cell_edit(next);
+                    let scale = if property(next, "alt").is_some() {
+                        6
+                    } else {
+                        1
+                    };
+                    edits.step(
+                        growth(next) * scale,
+                        cell.is_some() && cell == previous_cell,
+                    );
+                    previous_cell = cell;
+                    grid_end += 1;
+                }
+                operations -= grid_end - index;
                 grids.push(Grid {
                     slide: i,
                     index,
+                    items: grid_end - index,
                     before: cost.bytes,
                     commits: cost.commits,
-                    bytes: grid_bytes(item),
+                    edits,
                 });
                 adding = false;
-                previous_cell = None;
                 continue;
             }
             let link = property(item, "link");
@@ -111,12 +153,7 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
                     previous_link = link;
                 }
             }
-            let cell = cell_edit(item);
-            cost.step(
-                bytes,
-                adding && join || cell.is_some() && cell == previous_cell,
-            );
-            previous_cell = cell;
+            cost.step(bytes, adding && join);
             adding = join;
         }
         if slide.effects != 0 {
@@ -131,7 +168,6 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
         charges.push(cost);
     }
     let limits = SemanticLimits::default();
-    let mut operations = out.items.len() - grids.len() + effects;
     let mut keep = vec![true; out.items.len()];
     let mut prior = 0;
     let mut last_slide = None;
@@ -141,16 +177,17 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
             last_slide = Some(grid.slide);
         }
         let cost = &mut charges[grid.slide];
-        let size = cost.bytes.saturating_add(grid.bytes);
+        let size = cost.bytes.saturating_add(grid.edits.bytes);
         let later = cost.commits - grid.commits;
-        // The new XML is retained once by this add, then twice for
-        // each later commit. Future tables pay for their own preimages.
+        // Each grid edit also retains the pre-existing drawings. Later
+        // edits retain the finished table in both images of the slide.
         let extra = grid
             .before
             .saturating_add(prior)
-            .saturating_mul(2)
-            .saturating_add(grid.bytes.saturating_mul(1 + 2 * later));
-        if operations >= limits.max_operations()
+            .saturating_mul(2 * grid.edits.commits)
+            .saturating_add(grid.edits.history)
+            .saturating_add(grid.edits.bytes.saturating_mul(2 * later));
+        if operations + grid.items > limits.max_operations()
             || size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
             || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()
             || history.saturating_add(extra) > limits.max_snapshot_bytes()
@@ -158,9 +195,9 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
             keep[grid.index] = false;
             continue;
         }
-        prior += grid.bytes;
+        prior += grid.edits.bytes;
         history += extra;
-        operations += 1;
+        operations += grid.items;
         cost.bytes = size;
     }
     keep

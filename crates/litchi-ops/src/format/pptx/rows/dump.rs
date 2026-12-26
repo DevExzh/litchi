@@ -65,6 +65,12 @@ impl Node<'_> {
         {
             return None;
         }
+        // The add defaults enable both switches even without tblPr.
+        for name in ["firstRow", "bandedRows"] {
+            if props.get(Key::wire(name)).is_none() {
+                props.push(Key::wire(name), false);
+            }
+        }
         let index = tree.table_index().ok()?;
         if let Some(id) = index.properties().ok()?.and_then(|p| p.style_id.as_deref()) {
             match style_id(id) {

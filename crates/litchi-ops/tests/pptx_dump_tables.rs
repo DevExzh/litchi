@@ -151,3 +151,169 @@ fn an_oversized_table_does_not_discard_its_neighbour() {
         Some("keep")
     );
 }
+fn table_warnings(file: &File) -> Vec<String> {
+    file.dump()
+        .unwrap()
+        .warnings()
+        .iter()
+        .filter(|e| e.property_wire() == Some("table"))
+        .map(|e| e.message().to_owned())
+        .collect()
+}
+
+#[test]
+fn table_warnings_distinguish_lossless_omitted_and_changed_tables() {
+    let plain = deck();
+    assert!(table_warnings(&plain).is_empty());
+    let file = plain
+        .add(SLIDE, NewNode::wire("table").prop(Key::wire("data"), "x"))
+        .unwrap()
+        .file;
+    let changed = rewrite(&file, |xml| xml.replace(">x<", ">1,234<"));
+    assert!(table_warnings(&changed).is_empty());
+    assert_eq!(
+        replay(&changed)
+            .get("/slide[1]/table[2]/tr[1]/tc[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("1,234")
+    );
+    let lost = rewrite(&file, |xml| {
+        xml.replace(">x<", &format!(">{}<", "x".repeat(5 << 20)))
+    });
+    let warnings = table_warnings(&lost);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("omitted 1 table") && warnings[0].contains("/slide[1]/table[2]"),
+        "{warnings:?}"
+    );
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    for (path, key, value) in [
+        (cell, "bold", "true"),
+        (cell, "fill", "FF0000"),
+        (cell, "border.left", "1pt solid 0000FF"),
+        (cell, "colspan", "2"),
+        ("/slide[1]/table[1]/tr[1]", "height", "1in"),
+    ] {
+        let changed = plain
+            .set(path, litchi_ops::props! {Key::wire(key)=>value})
+            .unwrap();
+        assert!(table_warnings(&changed).is_empty(), "{key}");
+        let path = if key == "bold" {
+            "/slide[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]"
+        } else {
+            path
+        };
+        let get = |file: &File| {
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(get(&replay(&changed)), get(&changed), "{key}");
+    }
+}
+
+#[test]
+fn absent_switches_stay_off_and_alt_follows_its_table() {
+    let file = deck()
+        .set(TABLE, litchi_ops::props! {Key::wire("alt")=>"A & B"})
+        .unwrap();
+    let file = rewrite(&file, |xml| {
+        xml.replace(r#"<a:tblPr firstRow="1" bandRow="1"/>"#, "")
+    });
+    let output = replay(&file);
+    let node = output.get(TABLE).unwrap();
+    for (key, value) in [
+        ("firstRow", "false"),
+        ("bandedRows", "false"),
+        ("alt", "A & B"),
+    ] {
+        assert_eq!(
+            node.view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap()
+                .to_string(),
+            value,
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn only_the_unsupported_custom_style_is_counted() {
+    let file = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("table").prop(Key::wire("data"), "a,b;c,d"),
+        )
+        .unwrap()
+        .file;
+    let changed = rewrite(&file, |xml| {
+        xml.replace(
+        r#"<a:tblPr firstRow="1" bandRow="1"/>"#,
+        r#"<a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{12345678-1234-1234-1234-123456789012}</a:tableStyleId></a:tblPr>"#
+    ).replace("<a:r>",r#"<a:r><a:rPr b="1"/>"#)
+    });
+    let warnings = table_warnings(&changed);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("custom style")
+            && warnings[0].contains("2 tables")
+            && warnings[0].contains(TABLE)
+    );
+    let output = replay(&changed);
+    for index in 1..=2 {
+        assert_eq!(
+            output
+                .get(format!("/slide[1]/table[{index}]/tr[1]/tc[1]/paragraph[1]/run[1]").as_str())
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "bold")
+                .unwrap()
+                .to_string(),
+            "true"
+        );
+    }
+}
+#[test]
+fn table_behind_a_title_stays_behind_it() {
+    let file = litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Title Only"),
+        )
+        .unwrap()
+        .file
+        .add(
+            SLIDE,
+            NewNode::wire("table")
+                .prop(Key::wire("data"), "q")
+                .prop(Key::wire("zorder"), "back"),
+        )
+        .unwrap()
+        .file;
+    let output = replay(&file);
+    let first = output
+        .get(SLIDE)
+        .unwrap()
+        .view_with(litchi_ops::node::ViewOptions::DEFAULT.depth(2))
+        .children()
+        .next()
+        .unwrap()
+        .unwrap()
+        .kind();
+    assert_eq!(first, litchi_ops::ElementKind::Table);
+}

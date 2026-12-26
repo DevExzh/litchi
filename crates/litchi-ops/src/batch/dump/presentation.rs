@@ -49,9 +49,7 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let mut charts = false;
     #[cfg(feature = "pptx")]
-    let mut tables = Vec::new();
-    #[cfg(feature = "pptx")]
-    let mut lost_table = false;
+    let mut tables = tables::Tables::default();
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
@@ -213,6 +211,7 @@ fn slides_by_layout(
         }
         out.set(&path, slide_props);
         let mut added = Vec::new();
+        let mut preceding = 0;
         #[cfg(feature = "pptx")]
         let mut layer = drawings::Siblings::default();
         #[cfg(feature = "pptx")]
@@ -233,6 +232,7 @@ fn slides_by_layout(
                         continue;
                     };
                     placeholders[slot].1 = true;
+                    preceding += 1;
                     // A placeholder is restored with one text replacement.
                     // Keep only properties supported alongside that text.
                     let mut props = shape_props(
@@ -322,7 +322,7 @@ fn slides_by_layout(
                     }
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
                 },
-                ElementKind::Shape => added.push(shape),
+                ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
                 ElementKind::Chart
                 | ElementKind::Connector
@@ -332,7 +332,7 @@ fn slides_by_layout(
                     if shape.as_pptx().is_some() =>
                 {
                     layer.connected |= shape.kind() == ElementKind::Connector;
-                    added.push(shape)
+                    added.push((shape, preceding))
                 },
                 _ => skip(&mut skipped, &shape),
             }
@@ -361,7 +361,7 @@ fn slides_by_layout(
         let mut table_count = 0;
         #[cfg(feature = "pptx")]
         let placeholders_kept = count;
-        for shape in added {
+        for (shape, _before) in added {
             #[cfg(feature = "pptx")]
             if shape.kind() != ElementKind::Table
                 && shape.as_pptx().is_some()
@@ -371,12 +371,22 @@ fn slides_by_layout(
                 continue;
             }
             #[cfg(feature = "pptx")]
+            let order = (_before < placeholders_kept).then_some(
+                (_before + count - placeholders_kept
+                    + picture_count
+                    + table_count
+                    + chart_count
+                    + layer.drawings()
+                    + 1) as i64,
+            );
+            #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Chart {
                 if let Some(props) = shape
                     .as_pptx()
                     .and_then(|chart| chart.replay_chart(&mut chart_budget))
                 {
                     out.add(&path, ElementKind::Chart, props);
+                    drawings::place(out, order);
                     chart_count += 1;
                     charts = true;
                     layer.record(&shape, chart_count);
@@ -403,6 +413,7 @@ fn slides_by_layout(
                     layer.connector(out, &shape, &path).is_ok()
                 };
                 if done {
+                    drawings::place(out, order);
                     groups.push(start..out.items.len());
                 } else {
                     out.items.truncate(start);
@@ -427,6 +438,7 @@ fn slides_by_layout(
                     pictures.frame(address, &mut props);
                     props.push(crate::Key::wire("src"), source);
                     out.add(&path, ElementKind::Picture, props);
+                    drawings::place(out, order);
                     picture_count += 1;
                     layer.record(&shape, picture_count);
                     have_pictures = true;
@@ -437,28 +449,16 @@ fn slides_by_layout(
             }
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
-                if _selected.get(tables.len()) == Some(&false) {
-                    tables.push(usize::MAX);
-                    skip(&mut skipped, &shape);
-                    continue;
-                }
-                tables.push(usize::MAX);
                 let start = out.items.len();
-                let before = out.warnings.len();
-                if tables::write(out, &shape, &path, table_count + 1, &mut lost_table)
-                    .unwrap_or(false)
-                {
-                    if let Some(index) = tables.last_mut() {
-                        *index = start;
+                if tables.push(out, &shape, &path, table_count + 1, _selected) {
+                    if let Some(order) = order
+                        && let Some(props) = &mut out.items[start].props
+                    {
+                        props.push(crate::Key::wire("zorder"), order);
                     }
                     table_count += 1;
                     layer.record(&shape, table_count);
-                } else {
-                    out.items.truncate(start);
-                    lost_table = true;
                 }
-                lost_table |= out.warnings.len() > before;
-                out.warnings.truncate(before);
                 continue;
             }
             count += 1;
@@ -567,19 +567,13 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
-    if !tables.is_empty() && _selected.is_empty() {
-        let keep = history::select(out, &sizes, animations.len());
-        if keep.contains(&false) {
-            // Recompute sibling numbers after removing a table. Groups,
-            // cell paths and connector ends may all refer to later siblings.
-            let selected: Vec<_> = tables
-                .iter()
-                .map(|&index| keep.get(index).copied().unwrap_or(true))
-                .collect();
-            out.items.truncate(start.0);
-            out.warnings.truncate(start.1);
-            return slides_by_layout(out, root, format, by_type, &selected);
-        }
+    if _selected.is_empty()
+        && let Some(selected) = tables.select(out, &sizes, animations.len())
+    {
+        // Groups and connector targets can refer to later table ordinals.
+        out.items.truncate(start.0);
+        out.warnings.truncate(start.1);
+        return slides_by_layout(out, root, format, by_type, &selected);
     }
     #[cfg(feature = "pptx")]
     if !tables.is_empty() || have_pictures || !groups.is_empty() || charts {
@@ -587,7 +581,7 @@ fn slides_by_layout(
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes)
         {
-            lost_table |= !tables.is_empty();
+            tables.omit_all();
             if charts {
                 charts = false;
                 out.warnings.push(
@@ -635,15 +629,7 @@ fn slides_by_layout(
                 }
             }
         }
-        if lost_table {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "dump omitted tables or table formatting that cannot be replayed",
-                )
-                .with_property_wire("table"),
-            );
-        }
+        tables.warn(out);
     }
     #[cfg(feature = "pptx")]
     if charts {
