@@ -13,7 +13,7 @@ use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 use std::ops::Range;
 
-/// DrawingML slot names in the order used by [Colors].
+/// DrawingML slot names in the order of the first eight entries of [Fields::colors].
 pub const SLOTS: [&str; 8] = [
     "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink",
 ];
