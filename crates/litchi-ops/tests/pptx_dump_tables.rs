@@ -245,3 +245,33 @@ fn custom_style_and_cell_losses_count_each_table_once() {
         );
     }
 }
+#[test]
+fn table_behind_a_title_stays_behind_it() {
+    let file = litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Title Only"),
+        )
+        .unwrap()
+        .file
+        .add(
+            SLIDE,
+            NewNode::wire("table")
+                .prop(Key::wire("data"), "q")
+                .prop(Key::wire("zorder"), "back"),
+        )
+        .unwrap()
+        .file;
+    let output = replay(&file);
+    let first = output
+        .get(SLIDE)
+        .unwrap()
+        .view_with(litchi_ops::node::ViewOptions::DEFAULT.depth(2))
+        .children()
+        .next()
+        .unwrap()
+        .unwrap()
+        .kind();
+    assert_eq!(first, litchi_ops::ElementKind::Table);
+}

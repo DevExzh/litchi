@@ -51,6 +51,7 @@ struct Grid {
     slide: usize,
     index: usize,
     alt: Option<usize>,
+    ordered: bool,
     before: usize,
     commits: usize,
     bytes: usize,
@@ -62,7 +63,12 @@ pub(super) fn table_set(item: &BatchItem<'_>) -> bool {
 
 /// Each selected table consumes one operation and an independent slide
 /// patch. Its XML then occurs in both images of every later slide patch.
-pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
+pub(super) fn select(
+    out: &Out,
+    slides: &[Slide],
+    effects: usize,
+    order: &[Option<usize>],
+) -> Vec<bool> {
     let mut charges = Vec::with_capacity(slides.len());
     let mut grids = Vec::new();
     let mut history = 0usize;
@@ -82,6 +88,7 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
                 grids.push(Grid {
                     slide: i,
                     index,
+                    ordered: order[index].is_some(),
                     alt: out
                         .items
                         .get(index + 1)
@@ -164,6 +171,12 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
             } else {
                 0
             });
+        // A zorder on add moves the new frame in a second native patch.
+        let extra = if grid.ordered {
+            extra.saturating_add(2 * size)
+        } else {
+            extra
+        };
         if operations + edits > limits.max_operations()
             || size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
             || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()

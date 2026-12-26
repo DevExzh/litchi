@@ -9,6 +9,7 @@ pub(super) struct Tables(Vec<Entry>);
 struct Entry {
     path: String,
     add: Option<usize>,
+    preceding: Option<usize>,
     loss: Loss,
 }
 
@@ -23,10 +24,17 @@ struct Loss {
 }
 
 impl Tables {
-    pub(super) fn push(&mut self, out: &mut Out, node: &Node<'_>, slide: &str) {
+    pub(super) fn push(
+        &mut self,
+        out: &mut Out,
+        node: &Node<'_>,
+        slide: &str,
+        preceding: Option<usize>,
+    ) {
         let mut entry = Entry {
             path: node.positional_path().to_string(),
             add: None,
+            preceding,
             loss: Loss::default(),
         };
         entry.stage(out, node, slide);
@@ -37,7 +45,13 @@ impl Tables {
         if self.0.is_empty() {
             return;
         }
-        let keep = history::select(out, slides, effects);
+        let mut order = vec![None; out.items.len()];
+        for entry in &self.0 {
+            if let Some(i) = entry.add {
+                order[i] = entry.preceding;
+            }
+        }
+        let keep = history::select(out, slides, effects, &order);
         let mut positions = slides.iter_mut();
         let (mut old, mut new, mut slide, mut table) = (0, 0, 0, 0);
         out.items.retain_mut(|item| {
@@ -54,7 +68,14 @@ impl Tables {
                     slide += 1;
                     table = 0;
                 },
-                Some("table") => table += 1,
+                Some("table") => {
+                    table += 1;
+                    if let Some(before) = order[old - 1]
+                        && let Some(props) = &mut item.props
+                    {
+                        props.push(Key::wire("zorder"), (before + table) as i64);
+                    }
+                },
                 // A skipped table or layout may have shifted both indices.
                 None if history::table_set(item) => {
                     item.path = Some(format!("/slide[{slide}]/table[{table}]").into());

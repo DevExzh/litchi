@@ -152,6 +152,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
         out.set(&path, slide_props);
         let mut added = Vec::new();
+        let mut preceding = 0;
         #[cfg(feature = "pptx")]
         let mut targets = child
             .as_pptx()
@@ -170,6 +171,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         continue;
                     };
                     placeholders[slot].1 = true;
+                    preceding += 1;
                     // A placeholder is restored with one text replacement.
                     // Keep only properties supported alongside that text.
                     let mut props = shape_props(
@@ -259,9 +261,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     }
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
                 },
-                ElementKind::Shape => added.push(shape),
+                ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
-                ElementKind::Table if shape.as_pptx().is_some() => added.push(shape),
+                ElementKind::Table if shape.as_pptx().is_some() => added.push((shape, preceding)),
                 _ => skip(&mut skipped, &shape),
             }
         }
@@ -281,10 +283,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     .count();
             }
         }
-        for shape in added {
+        #[cfg(feature = "pptx")]
+        let kept_placeholders = count;
+        for (shape, _before) in added {
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
-                tables.push(out, &shape, &path);
+                // Tables have their own ordinal axis, so inserting one
+                // below a placeholder leaves text and effect paths intact.
+                let order =
+                    (_before < kept_placeholders).then_some(_before + count - kept_placeholders);
+                tables.push(out, &shape, &path, order);
                 continue;
             }
             let mut props = shape_props(
