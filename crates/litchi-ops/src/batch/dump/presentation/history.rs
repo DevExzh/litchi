@@ -74,8 +74,7 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
         let mut adding = false;
         let mut run_end = 0;
         let mut separate = false;
-        for index in slide.first + 1..end {
-            let item = &out.items[index];
+        for (index, item) in out.items.iter().enumerate().take(end).skip(slide.first + 1) {
             if index < grid_end {
                 continue;
             }
