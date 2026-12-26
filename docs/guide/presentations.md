@@ -223,16 +223,22 @@ also sets the opacity.
   For centered gradients, use `;cx=25;cy=75` to move the center.
   For example, `gradient=radial;FFFFFF;4472C4;0;cx=25;cy=75` places it a
   quarter of the way across the shape. Radial gradients have no rotation.
+  Packaged ODP uses PowerPoint's angle units. Impress may rotate these
+  gradients differently. FODP uses explicit degrees for Impress.
+  Impress displays the gradient border and opacity. PowerPoint can discard
+  both, display ellipsoids as circles and squares as rectangles.
 - `pattern=diagCross:4472C4:FFFFFF` draws a hatch over a white background.
   Use `none` for a transparent background. Supported patterns are `horz`,
   `vert`, `cross`, `upDiag`, `dnDiag`, `diagCross`, `narHorz`, `narVert`,
-  `wdUpDiag` and `wdDnDiag`. A dump warns about custom hatches.
+  `wdUpDiag` and `wdDnDiag`. Impress displays these hatches. PowerPoint
+  can drop them when saving. A dump warns about custom hatches.
 - In a packaged ODP file, `image` accepts a PNG, JPEG or GIF path or data URI.
   Reading an image fill returns `true`. Setting `image=true` keeps that image.
   `fillRect=10000,0,10000,30000` insets the left and right edges by ten
   percent and the bottom by thirty percent. Impress accepts whole percentage
   sizes with either equal insets or one zero inset on each axis.
-  `fillRect=0,0,0,0` stretches the image across the shape.
+  `fillRect=0,0,0,0` stretches the image across the shape. PowerPoint
+  can tile the image instead of preserving insets.
 
 Named paints need an `office:styles` section. A dump includes solid
 colors, two-color gradients and hatches. It warns about omitted picture fills.
