@@ -375,7 +375,27 @@ fn set_sheet_with_limits(
         .with_property_wire(key.as_str())
         .with_format(FileFormat::Xls));
     }
-    let (assignment, staged_bytes) = admit_sheet_property(props.as_slice(), limits)?;
+    let (assignment, staged_bytes) = match admit_sheet_property(props.as_slice(), limits) {
+        Err(error) if error.code() == Code::InvalidArgument && props.len() > 1 => {
+            // A rename normally runs separately. Preserve a specific link
+            // refusal so warning mode can still apply the other settings.
+            let mut names = props.iter().filter(|(k, _)| k.eq_ignore_ascii_case("name"));
+            if let Some((key, value)) = names.next()
+                && names.next().is_none()
+                && let Err(reason) = set_sheet_with_limits(
+                    file,
+                    target,
+                    &Props::new().with(key.reborrow(), value.reborrow()),
+                    limits,
+                )
+                && reason.code() == Code::UnsupportedProperty
+            {
+                return Err(reason);
+            }
+            return Err(error);
+        },
+        result => result?,
+    };
     let positions = resolve_sheet_targets(file, &target, limits)?;
     let staged = positions
         .len()

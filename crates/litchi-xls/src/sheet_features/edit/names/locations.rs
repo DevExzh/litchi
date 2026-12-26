@@ -133,11 +133,32 @@ fn rewrite(
     sheets.sort_unstable();
     let mut links = Vec::new();
     for position in sheets {
+        let mut drawing = Vec::new();
+        let mut continuation = false;
+        let mut check = Ok(());
         stream::visit_substream(bytes, position, |r| {
-            if r.kind == stream::HLINK {
+            continuation =
+                r.kind == stream::MSO_DRAWING || (continuation && r.kind == stream::CONTINUE);
+            if continuation {
+                drawing.extend_from_slice(r.payload(bytes));
+            } else if r.kind == stream::HLINK {
                 links.push(r);
+            } else if check.is_ok() && matches!(r.kind, 0x0006 | 0x04bc | 0x0221) {
+                let start = match r.kind {
+                    0x0006 => 22,
+                    0x04bc => 10,
+                    _ => 14,
+                };
+                let p = r.payload(bytes);
+                if let Some(tokens) =
+                    p.get(start..start + usize::from(stream::u16_at(p, start - 2)))
+                {
+                    check = formula_link(tokens, replacement);
+                }
             }
         })?;
+        check?;
+        drawing_links(&drawing, limits, replacement)?;
     }
     if links.is_empty() {
         return Ok(());
@@ -199,5 +220,59 @@ fn rewrite(
     }
     result.extend_from_slice(&bytes[start..]);
     *bytes = result;
+    Ok(())
+}
+
+// HYPERLINK's literal destination is text, independent of XTI indices.
+// Inspect only candidate formulas. Preserve their encoded expression.
+fn formula_link(tokens: &[u8], replacement: &dyn Fn(&str) -> Result<Option<String>>) -> Result<()> {
+    if tokens.contains(&b'#')
+        && tokens.windows(2).any(|w| w == 359u16.to_le_bytes())
+        && let Some(text) = crate::formula::render_formula(tokens, None)
+    {
+        for tail in text.split("HYPERLINK(\"#").skip(1) {
+            if let Some((location, _)) = tail.split_once('"')
+                && replacement(location)?.is_some()
+            {
+                return Err(field_refusal(
+                    "name",
+                    "an internal hyperlink formula refers to this name",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+// Shape links are OfficeArt IHlink properties, including in nested
+// groups. Reading them does not give permission to rebuild the drawing.
+fn drawing_links(
+    mut data: &[u8],
+    limits: &crate::SourceLimits,
+    replacement: &dyn Fn(&str) -> Result<Option<String>>,
+) -> Result<()> {
+    use litchi_odraw::{
+        Record,
+        prop::{Id, Props},
+    };
+    while let Ok((record, n)) = Record::parse(data, 0, Default::default()) {
+        if matches!(record.raw_kind(), 0xf00b | 0xf121 | 0xf122)
+            && let Ok(props) = Props::parse(&record, Default::default())
+            && let Some(link) = props.get_binary(Id::Hyperlink)
+            && stream::u32_at(link, 20) & 9 == 8
+        {
+            let mut payload = vec![0; 8];
+            payload.extend_from_slice(link);
+            if let Some(location) = parse_hlink_record(&payload, limits)?.location()
+                && replacement(location)?.is_some()
+            {
+                return Err(field_refusal(
+                    "name",
+                    "an internal drawing hyperlink refers to this name",
+                ));
+            }
+        }
+        data = &data[if record.is_container() { 8 } else { n }..];
+    }
     Ok(())
 }

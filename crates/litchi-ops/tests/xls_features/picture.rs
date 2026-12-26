@@ -508,3 +508,58 @@ fn removing_a_frame_preserves_an_undercounted_shared_blip() {
     };
     assert_eq!(entry(&saved), entry(&first));
 }
+
+#[test]
+fn embedded_internal_links_prevent_a_dangling_sheet_reference() {
+    let book = workbook()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file;
+    for picture in [true, false] {
+        let node = if picture {
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("hyperlink"), "https://x")
+        } else {
+            NewNode::wire("cell").prop(Key::wire("formula"), r##"SUM("#Sheet1!B2","Go")"##)
+        };
+        let mut data = stream(&book.add("/Other", node).unwrap().file);
+        if picture {
+            // Substitute an equally long location for the picture's URL moniker.
+            let url: Vec<_> = "https://x"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            let at = data.windows(url.len()).position(|p| p == url).unwrap() - 24;
+            data[at..at + 4].copy_from_slice(&8u32.to_le_bytes());
+            data[at + 4..at + 8].copy_from_slice(&18u32.to_le_bytes());
+            let place: Vec<_> = "Sheet1!$A$1:$A$10\0"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            data[at + 8..at + 44].copy_from_slice(&place);
+        } else {
+            // Keep both literal arguments and select HYPERLINK instead of SUM.
+            let at = data
+                .windows(6)
+                .position(|p| p == b"Go\x42\x02\x04\x00")
+                .unwrap()
+                + 4;
+            data[at..at + 2].copy_from_slice(&359u16.to_le_bytes());
+        }
+        let mut ole = litchi_cfb::OleWriter::new();
+        ole.create_stream_owned(&["Workbook"], data).unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        ole.write_to(&mut bytes).unwrap();
+        let file = litchi_ops::open_bytes(bytes.into_inner()).unwrap();
+        let e = file
+            .set("/Sheet1", props! {Key::wire("NaMe")=>"Renamed"})
+            .unwrap_err();
+        assert_eq!(e.code(), litchi_ops::Code::UnsupportedProperty);
+        assert_eq!(e.property_wire(), Some("NaMe"));
+        assert!(e.message().contains("hyperlink"));
+        assert!(file.remove("/Sheet1").is_err());
+        file.set("/Other", props! {Key::wire("name")=>"Elsewhere"})
+            .unwrap();
+    }
+}
