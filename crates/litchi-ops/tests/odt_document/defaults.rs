@@ -676,3 +676,67 @@ fn settings_resolve_element_and_attribute_names_in_scope() {
         }
     }
 }
+
+#[test]
+fn layout_scopes_preserve_margins_and_warn_only_for_geometry() {
+    for (declarations, properties, region, expected) in [
+        (
+            "",
+            format!(r#"xmlns:f="{FO_NS}" f:margin-top="36pt""#),
+            r#"f:min-height="12pt""#,
+            1,
+        ),
+        (
+            r#"xmlns:q="urn:other""#,
+            r#"f:margin-top="36pt""#.into(),
+            r#"v:height="24pt""#,
+            1,
+        ),
+        (
+            STYLE_NS,
+            format!(r#"xmlns:x="{FO_NS}" x:margin-top="36pt""#),
+            r#"xmlns:q="urn:other""#,
+            0,
+        ),
+        (STYLE_NS, r#"f:margin-top="36pt""#.into(), STYLE_NS, 0),
+    ] {
+        let name = if declarations == STYLE_NS {
+            "page-layout"
+        } else {
+            "s:page-layout"
+        };
+        let parts = format!(
+            r#"<o:automatic-styles><{name} {declarations} s:name="P"><s:page-layout-properties {properties}/><s:header-style><s:header-footer-properties {region}/></s:header-style></{name}></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"/></o:master-styles>"#
+        );
+        for file in settings_files(&parts) {
+            let dump = file.dump().unwrap();
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.property_wire() == Some("pageLayout"))
+                    .count(),
+                expected,
+                "{properties}"
+            );
+            let replay = create(FileFormat::Odt)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            for doc in [&file, replay.file()] {
+                assert_eq!(property(doc, "marginTop").as_deref(), Some("1.27cm"));
+            }
+            let saved = file
+                .set("/", Props::from_wire([("marginTop", "2cm")]))
+                .unwrap();
+            assert_eq!(property(&saved, "marginTop").as_deref(), Some("2cm"));
+            assert_eq!(
+                saved
+                    .set("/", Props::from_wire([("marginTop", "2cm")]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                saved.to_bytes().unwrap()
+            );
+        }
+    }
+}
