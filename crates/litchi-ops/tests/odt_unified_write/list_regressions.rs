@@ -1,5 +1,5 @@
 use super::{File, FileFormat, open_bytes, regressions::document};
-use litchi_ops::{Code, Key, NewNode, Props};
+use litchi_ops::{BatchItem, BatchMode, Code, Key, NewNode, Props};
 use std::io::{Cursor, Read, Write};
 
 const FIRST: &str = "/numbering/abstractNum[1]/level[1]";
@@ -33,6 +33,21 @@ fn modify(file: &File, mut f: impl FnMut(&str, String) -> Option<String>) -> Fil
         }
     }
     open_bytes(w.finish().unwrap().into_inner()).unwrap()
+}
+
+fn add(kind: &'static str, props: &[(&'static str, &'static str)]) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some(
+        if kind == "abstractNum" {
+            "/numbering"
+        } else {
+            "/body"
+        }
+        .into(),
+    );
+    item.kind = Some(kind.into());
+    item.props = Some(Props::from_wire(props.iter().copied()));
+    item
 }
 
 #[test]
@@ -116,4 +131,28 @@ fn untouched_level_attributes_and_children_keep_exact_spelling() {
     let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
     assert!(xml.contains("test:q='X &amp; Y'") && xml.contains("test:foo='foo'"));
     assert!(xml.contains(r#"<test:child test:id="x">opaque</test:child>"#));
+}
+
+#[test]
+fn staged_labels_have_the_same_paths_as_sequential_edits() {
+    let defs = [
+        add(
+            "abstractNum",
+            &[("type", "single"), ("level0.bold", "true")],
+        ),
+        add(
+            "abstractNum",
+            &[("type", "single"), ("level0.italic", "true")],
+        ),
+    ];
+    let batch = blank().batch(&defs, BatchMode::Atomic).unwrap();
+    let mut seq = blank();
+    for item in defs {
+        seq = seq.apply(item).unwrap().file().clone();
+    }
+    let path = "/styles/character:LitchiLabel2_0_0";
+    for f in [&seq, batch.file()] {
+        assert_eq!(prop(f, path, "italic").as_deref(), Some("true"));
+        f.set(path, Props::from_wire([("bold", "true")])).unwrap();
+    }
 }

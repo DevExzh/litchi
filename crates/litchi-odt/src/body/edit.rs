@@ -327,6 +327,7 @@ pub(crate) struct BodyEdits {
     named_splices: Vec<Splice>,
     flat_page: Vec<Splice>,
     named_inserts: String,
+    label_names: HashSet<String>,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,

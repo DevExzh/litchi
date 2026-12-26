@@ -303,8 +303,10 @@ impl BodyEdits {
             if level.is_some_and(|l| !l.can_format_label()) {
                 return Err(invalid("cannot derive an ODT label character style"));
             }
-            let mut fresh = format!("LitchiLabel{list}_{at}_{}", self.named_inserts.len());
-            while body.style_in_family(&fresh, "text").is_some() {
+            let mut fresh = format!("LitchiLabel{list}_{at}_0");
+            while body.style_in_family(&fresh, "text").is_some()
+                || !self.label_names.insert(fresh.clone())
+            {
                 fresh.push('_');
             }
             let mut character = NamedStyleUpdate::default();
