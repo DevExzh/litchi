@@ -150,7 +150,41 @@ impl DataBarMarkup {
     }
 }
 
+/// Presence hints for worksheet rules outside the cell grid.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct RuleMarkup {
+    /// The sheet may contain data validations.
+    pub validations: bool,
+    /// The sheet may contain conditional formats other than data bars.
+    pub other_formats: bool,
+}
+
+impl RuleMarkup {
+    pub(crate) fn probe(xml: &[u8]) -> Self {
+        use memchr::memmem;
+        Self {
+            validations: memmem::find(xml, b"dataValidation").is_some(),
+            other_formats: memmem::find(xml, b"conditionalFormatting").is_some()
+                && memmem::find_iter(xml, b"cfRule").any(|at| {
+                    let Some(end) = memchr::memchr(b'>', &xml[at..]) else {
+                        return true;
+                    };
+                    let tag = &xml[at..at + end];
+                    tag.len() > 6
+                        && !tag.ends_with(b"cfRule")
+                        && memmem::find(tag, b"dataBar").is_none()
+                }),
+        }
+    }
+}
+
 impl Worksheet {
+    /// Inspect worksheet rule markup without parsing rules or loading styles.
+    pub fn rule_markup(&self) -> Result<RuleMarkup> {
+        Ok(RuleMarkup::probe(xml(self)?))
+    }
+
     /// Check for classic and extended data bars without loading styles.
     pub fn data_bar_markup(&self) -> Result<DataBarMarkup> {
         Ok(DataBarMarkup::probe(xml(self)?))

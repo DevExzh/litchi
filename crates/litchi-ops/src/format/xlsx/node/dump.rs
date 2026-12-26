@@ -1,6 +1,27 @@
 //! Report omitted workbook and worksheet content during batch export.
 
 impl super::Node<'_> {
+    /// Merges and hyperlinks have their own commands. Project only local
+    /// cell formatting, without scanning the merge list on each record.
+    pub(crate) fn dump_format(&self) -> crate::Result<super::Format<'_>> {
+        use super::{CELL_PROPS, CellProps, Format, Item, Props, Source};
+        self.file().0.owner.finish(|| {
+            let Item::Cell(cell) = self.item() else {
+                return Ok(Format::empty());
+            };
+            let props = CellProps {
+                file: self.file(),
+                state: cell.state()?,
+                format: cell.format()?,
+                merge: None,
+            };
+            Ok(Format::new(
+                CELL_PROPS,
+                Source::Xlsx(Props::Cell(props, Default::default())),
+            ))
+        })
+    }
+
     pub(crate) fn dump_omits_pivots(&self) -> bool {
         use super::{Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {
@@ -148,6 +169,53 @@ impl super::Node<'_> {
             }));
         }
         Some(totals)
+    }
+
+    pub(crate) fn dump_names(&self, add: &mut dyn FnMut(usize, Option<crate::Props<'static>>)) {
+        use crate::{Key, Props};
+        use litchi_sheet::formula::{Expr, SheetScope, text};
+        let mut seen = std::collections::HashSet::new();
+        for n in super::defined_names(self.file()) {
+            if n.binding(0).builtin.is_some() {
+                continue;
+            }
+            let pos = n.local_sheet_id.map(|i| i as usize);
+            let candidate = || {
+                if !super::super::names::valid_name(&n.name)
+                    || n.hidden
+                    || n.function
+                    || n.xlm
+                    || n.vb_procedure
+                {
+                    return None;
+                }
+                match &text::parse(&n.reference).ok()? {
+                    Expr::Number(_) | Expr::Bool(_) | Expr::Text(_) => {},
+                    Expr::Reference(r)
+                        if matches!(r.scope, SheetScope::Local | SheetScope::Sheet(_)) => {},
+                    _ => return None,
+                }
+                let mut props = Props::new()
+                    .with(Key::wire("name"), n.name.clone())
+                    .with(Key::wire("ref"), n.reference.clone());
+                if let Some(pos) = pos {
+                    let name = self.file().names().get(pos)?;
+                    if name.eq_ignore_ascii_case("workbook") {
+                        return None;
+                    }
+                    props.push(Key::wire("scope"), name.clone());
+                }
+                if let Some(comment) = &n.comment {
+                    props.push(Key::wire("comment"), comment.clone());
+                }
+                Some(props)
+            };
+            let props = seen
+                .insert((pos, n.name.to_lowercase()))
+                .then(candidate)
+                .flatten();
+            add(pos.map_or(0, |p| p + 1), props);
+        }
     }
 
     pub(crate) fn dump_titles(

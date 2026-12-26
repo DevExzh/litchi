@@ -96,3 +96,73 @@ fn column_range_checks_all_targets_and_never_spills() {
         }
     }
 }
+
+#[test]
+fn tabs_and_names_precede_references_and_locks_follow_print_areas() {
+    use litchi_ops::NewNode;
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let book = blank
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Later"))
+        .unwrap()
+        .file
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Entries")
+                .prop(Key::wire("ref"), "Later!$A$1:$A$5"),
+        )
+        .unwrap()
+        .file
+        .set("/sheet[2]/A1", props! {Key::wire("value")=>10})
+        .unwrap()
+        .set(
+            "/sheet[1]/B1",
+            props! {Key::wire("formula")=>"Later!A1+SUM(Entries)"},
+        )
+        .unwrap()
+        .add(
+            SHEET,
+            NewNode::wire("dataValidation")
+                .prop(Key::wire("ref"), "A1:A9")
+                .prop(Key::wire("type"), "list")
+                .prop(Key::wire("formula1"), "=Entries"),
+        )
+        .unwrap()
+        .file
+        .add(
+            SHEET,
+            NewNode::wire("comment")
+                .prop(Key::wire("ref"), "B1")
+                .prop(Key::wire("text"), "one\ntwo"),
+        )
+        .unwrap()
+        .file
+        .set(SHEET, props! {Key::wire("printArea")=>"A1:B9"})
+        .unwrap()
+        .set("/", props! {Key::wire("workbook.lockStructure")=>true})
+        .unwrap();
+    let dump = book.dump().unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let bytes = replay.file().to_bytes().unwrap();
+    let sheet = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
+    let book = String::from_utf8(member(&bytes, "xl/workbook.xml")).unwrap();
+    for s in ["Later!A1+SUM(Entries)", "<formula1>Entries</formula1>"] {
+        assert!(sheet.contains(s), "{sheet}");
+    }
+    for s in [
+        "Entries",
+        "Later!$A$1:$A$5",
+        "_xlnm.Print_Area",
+        "lockStructure",
+    ] {
+        assert!(book.contains(s), "{book}");
+    }
+    let file = open_bytes_owner(bytes, false);
+    let note = file.get("/sheet[1]/comment[1]").unwrap();
+    assert!(
+        note.view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "text" && p.to_string() == "one\ntwo")
+    );
+}

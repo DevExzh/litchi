@@ -25,6 +25,7 @@
 //! write verbs live in `feature_write`.
 
 mod data_bars;
+mod dump;
 
 use std::borrow::Cow;
 use std::sync::Arc;

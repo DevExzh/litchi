@@ -268,7 +268,10 @@ fn dump_restores_each_sheets_print_titles() {
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
-        assert_eq!(text(&replay.file().to_bytes().unwrap(), BOOK), text(&bytes, BOOK));
+        assert_eq!(
+            text(&replay.file().to_bytes().unwrap(), BOOK),
+            text(&bytes, BOOK)
+        );
     }
 }
 

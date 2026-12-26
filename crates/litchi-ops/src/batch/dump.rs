@@ -2119,6 +2119,23 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             let path = link.positional_path().to_string();
             if let Some((sheet, _)) = path.rsplit_once('/') {
                 let props = out.props(&link, ElementKind::Hyperlink, Command::Add, &[])?;
+                #[cfg(feature = "xlsx")]
+                if props
+                    .get(crate::Key::wire("url"))
+                    .and_then(PropValue::as_text)
+                    .is_some_and(|url| {
+                        crate::format::workbook::links::target("url", url, format).is_err()
+                    })
+                {
+                    if let Some(index) = sheet
+                        .strip_prefix("/sheet[")
+                        .and_then(|s| s.strip_suffix(']'))
+                        .and_then(|s| s.parse().ok())
+                    {
+                        extras.omit_links(index);
+                    }
+                    continue;
+                }
                 out.add(sheet, ElementKind::Hyperlink, props);
             }
         }
@@ -2162,6 +2179,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
+        extras.names(workbook);
         extras.titles(workbook);
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
@@ -2221,7 +2239,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", settings);
         bars.emit(out);
         tables.emit(out);
-        extras.finish(out);
+        extras.finish(out, sheets);
         if sorted {
             sorts::check_limit(out);
         }
@@ -2482,6 +2500,17 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         Node::Xlsx(_) => EXCLUDE_MERGES,
         _ => EXCLUDE,
     };
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = cell.as_xlsx() {
+        let props = out.props_from(
+            cell,
+            ElementKind::Cell,
+            Command::Set,
+            exclude,
+            Some(node.dump_format()?),
+        )?;
+        return Ok((kind, formula, props));
+    }
     let props = out.props(cell, ElementKind::Cell, Command::Set, exclude)?;
     Ok((kind, formula, props))
 }

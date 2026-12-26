@@ -4,7 +4,7 @@ use crate::{Key, transaction::SemanticLimits};
 
 #[derive(Default)]
 pub(super) struct Sheets {
-    items: Vec<(usize, &'static str, BatchItem<'static>, usize)>,
+    items: Vec<(usize, &'static str, BatchItem<'static>)>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
 }
 
@@ -15,7 +15,6 @@ impl Sheets {
         what: &'static str,
         mut item: BatchItem<'static>,
         props: Props<'static>,
-        count: usize,
     ) {
         if props.is_empty() {
             return;
@@ -25,24 +24,38 @@ impl Sheets {
             return;
         }
         item.props = Some(props);
-        self.items.push((index, what, item, count));
+        self.items.push((index, what, item));
     }
 
     fn set(&mut self, index: usize, what: &'static str, props: Props<'static>) {
         let mut item = BatchItem::new("set");
         item.path = Some(format!("/sheet[{index}]").into());
-        self.push(index, what, item, props, 1);
+        self.push(index, what, item, props);
+    }
+
+    pub(super) fn omit_links(&mut self, index: usize) {
+        self.skipped
+            .insert((index, "hyperlinks with unsupported schemes"));
     }
 
     pub(super) fn grid(&mut self, child: &Node<'_>, index: usize) {
         let Some(node) = child.as_xlsx() else { return };
+        let mut other = false;
+        if node
+            .dump_validations(&mut other, &mut |p| {
+                self.add(index, "data validations", ElementKind::DataValidation, p)
+            })
+            .is_none()
+        {
+            self.skipped.insert((index, "data validations"));
+        }
+        if other {
+            self.skipped.insert((index, "conditional formatting"));
+        }
         match node.dump_comments() {
             Ok(Some(notes)) => {
                 for (_, note) in notes.comments {
-                    let props = Props::new()
-                        .with(Key::wire("ref"), note.cell_ref)
-                        .with(Key::wire("author"), note.author)
-                        .with(Key::wire("text"), note.text);
+                    let props = node.dump_note(note);
                     self.add(index, "notes", ElementKind::Comment, props);
                     self.skipped
                         .insert((index, "note formatting and placement"));
@@ -53,25 +66,28 @@ impl Sheets {
             },
             _ => {},
         }
-        let Some((mut cols, merges)) = child.as_xlsx().and_then(|n| n.dump_grid()) else {
+        let Some((cols, merges)) = node.dump_grid() else {
             return;
         };
+        let mut cols = cols.peekable();
         while let Some(col) = cols.next() {
+            if col.has_style() || col.best_fit() || col.phonetic() {
+                self.skipped
+                    .insert((index, "column styles, best fit or phonetics"));
+            }
             let first = col.index();
             let mut last = first;
             let same = |next: &litchi_xlsx::Column<'_>| {
-                next.width() == col.width()
+                next.has_style() == col.has_style()
+                    && next.best_fit() == col.best_fit()
+                    && next.phonetic() == col.phonetic()
+                    && next.width() == col.width()
                     && next.hidden() == col.hidden()
                     && next.outline() == col.outline()
                     && next.collapsed() == col.collapsed()
             };
-            while let Some(next) = cols
-                .clone()
-                .next()
-                .filter(|c| c.index().get() == last.get() + 1 && same(c))
-            {
+            while let Some(next) = cols.next_if(|c| c.index().get() == last.get() + 1 && same(c)) {
                 last = next.index();
-                cols.next();
             }
             let mut props = Props::new();
             if let Some(w) = col.width() {
@@ -86,7 +102,6 @@ impl Sheets {
             if col.collapsed() {
                 props.push(Key::wire("collapsed"), true);
             }
-            let count = (last.get() - first.get() + 1) as usize;
             let (first, last) = (first.a1(), last.a1());
             let mut item = BatchItem::new("set");
             item.path = Some(
@@ -97,10 +112,16 @@ impl Sheets {
                 }
                 .into(),
             );
-            self.push(index, "column layout", item, props, count);
+            self.push(index, "column layout", item, props);
         }
         let mut refs = String::new();
-        for area in merges {
+        for (number, area) in merges.enumerate() {
+            if number >= SemanticLimits::default().max_expanded_targets()
+                || (area.rows() == 1 && area.columns() == 1)
+            {
+                self.skipped.insert((index, "merged ranges"));
+                continue;
+            }
             if !refs.is_empty() {
                 refs.push(',');
             }
@@ -157,7 +178,20 @@ impl Sheets {
         let mut item = BatchItem::new("add");
         item.kind = Some(kind.as_str().into());
         item.parent = Some(format!("/sheet[{index}]").into());
-        self.push(index, what, item, props, 1);
+        self.push(index, what, item, props);
+    }
+
+    pub(super) fn names(&mut self, node: &crate::format::xlsx::Node<'_>) {
+        node.dump_names(&mut |index, props| {
+            let Some(props) = props else {
+                self.skipped.insert((index, "named ranges"));
+                return;
+            };
+            let mut item = BatchItem::new("add");
+            item.kind = Some(ElementKind::NamedRange.as_str().into());
+            item.parent = Some("/".into());
+            self.push(index, "named ranges", item, props);
+        });
     }
 
     pub(super) fn titles(&mut self, node: &crate::format::xlsx::Node<'_>) {
@@ -222,8 +256,10 @@ impl Sheets {
         create
     }
 
-    pub(super) fn finish(mut self, out: &mut Out) {
-        if !self.items.is_empty() {
+    pub(super) fn finish(mut self, out: &mut Out, sheets: usize) {
+        let mut names = Vec::new();
+        let mut order = false;
+        if !self.items.is_empty() || sheets > 1 {
             // Replaying a standalone command retains the before/after package
             // and both copies of each changed part. Reserve those copies for
             // the existing plan, including escaped text, before spending any
@@ -233,6 +269,13 @@ impl Sheets {
             let mut edits = 0usize;
             let mut scalar = false;
             for item in &out.items {
+                order |= sheets > 1
+                    && item
+                        .props
+                        .as_ref()
+                        .and_then(|p| p.get(Key::wire("formula")))
+                        .and_then(crate::PropValue::as_text)
+                        .is_some_and(|s| s.contains('!'));
                 let cell = item.props.as_ref().is_some_and(|props| {
                     props.len() == 1
                         && props
@@ -248,26 +291,72 @@ impl Sheets {
                     }
                 }
             }
-            for (index, what, item, count) in self.items {
+            for (index, what, item) in self.items {
                 let bytes = item.props.as_ref().map_or(0, |props| {
                     props
                         .iter()
                         .map(|(_, v)| 8 * v.as_text().map_or(0, str::len))
                         .sum::<usize>()
                 });
-                let next = size.saturating_add(1024 + 192 * count + bytes);
-                if out.items.len() >= limits.max_operations()
+                let next = size.saturating_add(1024 + bytes);
+                if out.items.len() + names.len() >= limits.max_operations()
                     || next.saturating_mul(4 * (edits + 1)) > limits.max_snapshot_bytes()
                 {
                     self.skipped.insert((index, what));
                     continue;
                 }
-                out.items.push(item);
+                if item.kind.as_deref() == Some("namedrange") {
+                    names.push(item);
+                } else {
+                    out.items.push(item);
+                }
                 size = next;
                 edits += 1;
             }
         }
+        // A name added after a formula can rebind it. Keep the cell runs
+        // together, and create every referenced tab before declaring names.
+        if order || !names.is_empty() {
+            let first = out
+                .items
+                .iter()
+                .position(|item| {
+                    item.path.as_deref() == Some("/sheet[1]")
+                        && item
+                            .props
+                            .as_ref()
+                            .is_some_and(|p| p.get(Key::wire("name")).is_some())
+                })
+                .map_or(1, |i| i + 1);
+            let mut body = Vec::new();
+            for item in out.items.split_off(first) {
+                if item.kind.as_deref() == Some("sheet") {
+                    out.items.push(item);
+                } else {
+                    body.push(item);
+                }
+            }
+            out.items.extend(names);
+            out.items.extend(body);
+        }
+        // A print area or a title changes the defined-name catalog.
+        if let Some(slot) = out.items.iter().position(|i| {
+            i.path.as_deref() == Some("/")
+                && i.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("workbook.lockStructure")).is_some())
+        }) {
+            let settings = out.items.remove(slot);
+            out.items.push(settings);
+        }
         for (index, what) in self.skipped {
+            if index == 0 {
+                out.warnings.push(super::Error::new(
+                    super::Code::UnsupportedProperty,
+                    format!("dump skipped XLSX {what}"),
+                ));
+                continue;
+            }
             out.skip_sheet_format(index, &format!("XLSX {what}"));
         }
     }
