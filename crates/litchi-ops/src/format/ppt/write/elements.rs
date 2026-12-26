@@ -655,15 +655,17 @@ fn plan_hyperlinks(
             file.slide_count()?,
             limits,
         )?;
+        let mut owner = link_owner(node)?;
         let current = match node.element_item() {
             Some(Element::Hyperlink { click, .. }) => Some(click.as_ref().clone()),
-            Some(Element::Run { piece, .. }) => {
+            Some(Element::Run { piece, body, .. }) => {
                 if let Some(((start, end), click)) = super::super::elements::run_click(node)? {
-                    if start != piece.start || end != piece.end {
+                    if !piece.owns_link(body, start, end) {
                         return Err(unsupported_target(
                             "the text hyperlink spans a different run range",
                         ));
                     }
+                    owner.range = Some((start, end));
                     Some(click)
                 } else {
                     None
@@ -692,7 +694,7 @@ fn plan_hyperlinks(
                 Some(click)
             },
         };
-        owners.push(super::Plan::Element(Action::Link(link_owner(node)?, click)));
+        owners.push(super::Plan::Element(Action::Link(owner, click)));
     }
     Ok(owners)
 }
@@ -850,7 +852,7 @@ fn admit_run(
                             &mut style.font
                         };
                         if slot.replace(index).is_some() {
-                            return Err(unsupported("conflicting PowerPoint property assignments"));
+                            return Err(invalid("the script typeface conflicts with font"));
                         }
                     },
                     (RunSetter::Baseline, Some(value)) => {

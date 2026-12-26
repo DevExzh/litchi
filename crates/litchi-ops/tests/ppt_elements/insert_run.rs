@@ -90,12 +90,24 @@ fn inserting_after_a_link_leaves_the_new_run_independent() {
         }
         let src = super::eager(&file);
         let original = prop(&src, &first_link, "link").unwrap();
+        assert_eq!(
+            prop(&src, &first, "link").as_deref(),
+            Some(original.as_str())
+        );
+        let same = src
+            .set(
+                first.as_str(),
+                wire_entries(&[format!("link={original}").as_str()][..]),
+            )
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == file);
         let node = NewNode::wire("run")
             .prop(Key::wire("text"), "More🦊")
             .prop(Key::wire("font"), "Georgia")
             .at(Placement::after(first.as_str()).unwrap());
         let added = reopen(&src.add(path, node).unwrap().file);
         assert_eq!(super::paths(&added, "hyperlink").len(), 3);
+        assert_eq!(prop(&added, &first, "link"), prop(&src, &first, "link"));
         assert!(added.get(second_link.as_str()).is_err());
         assert_eq!(
             prop(&added, &first_link, "link").as_deref(),
@@ -271,4 +283,23 @@ fn insert_beside_a_break_checks_the_utf16_position_and_parent() {
             .code(),
         litchi_ops::Code::InvalidArgument
     );
+}
+
+#[test]
+fn conflicting_font_aliases_are_atomic_in_warning_mode() {
+    use litchi_ops::{
+        Code,
+        batch::{self, Options, Unsupported},
+    };
+    let source = super::eager(&fixture("ole/ppt/text_shapes.ppt"));
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (first, second) in [("font", "FoNt.LaTiN"), ("FoNt.LaTiN", "font")] {
+        let json = format!(
+            r#"[{{"command":"add","type":"run","parent":"{BODY}","props":{{"text":"Check","{first}":"Arial","{second}":"Georgia"}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let err = source.apply_with(&items[0], &options).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some(second));
+    }
 }
