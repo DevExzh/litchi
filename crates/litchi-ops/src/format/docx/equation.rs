@@ -211,6 +211,12 @@ impl Source {
             (Self::Latex(text), Value::Equation(block)) => {
                 super::props::equation_latex(block)?.as_ref() == Some(text)
             },
+            #[cfg(feature = "equation")]
+            (Self::Latex(text), Value::Object(object)) => object.latex(node).as_ref() == Some(text),
+            #[cfg(feature = "equation")]
+            (Self::Mtef(bytes), Value::Object(object)) => {
+                matches!(object.native(node), Some(Ok(stream)) if stream.as_slice() == bytes)
+            },
             _ => false,
         })
     }

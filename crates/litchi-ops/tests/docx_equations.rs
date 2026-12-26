@@ -743,3 +743,36 @@ fn reported_word_math_does_not_round_trip_through_a_writer() {
         }
     }
 }
+
+#[cfg(feature = "equation")]
+#[test]
+fn first_object_reapplication_keeps_the_embedding() {
+    for eager in [false, true] {
+        let file = fixture(eager)
+            .add(
+                "/body/p[1]",
+                NewNode::wire("equation")
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                    .prop(litchi_ops::Key::wire("latex"), r"\frac{a}{b}"),
+            )
+            .unwrap()
+            .file;
+        let file = reopen(&file, eager);
+        let bytes = file.to_bytes().unwrap();
+        for key in ["latex", "formula", "mtef"] {
+            let value = property(
+                &file,
+                "/body/p[1]/equation[1]",
+                if key == "formula" { "latex" } else { key },
+            )
+            .unwrap();
+            let same = file
+                .set(
+                    "/body/p[1]/equation[1]",
+                    props! {litchi_ops::Key::wire(key)=>value.as_str()},
+                )
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == bytes, "{key}");
+        }
+    }
+}

@@ -229,7 +229,7 @@ impl Xlsx {
             Data::Equation(_) => {},
             #[cfg(feature = "equation")]
             Data::OleEquation(object) => {
-                return self.set_equation_object(sheet, object.shape_id(), content, limits);
+                return self.set_equation_object(sheet, object, content, limits);
             },
             _ => {
                 return Err(error(
@@ -506,17 +506,25 @@ impl Xlsx {
     fn set_equation_object(
         &self,
         sheet: usize,
-        shape: u32,
+        object: &litchi_xlsx::equation_objects::EquationObject,
         content: &(EquationKey, String),
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let content = ObjectContent::of(content)?;
         let key = content.key();
         self.publish_equation_objects(limits, |edit| {
+            let unchanged = match &content {
+                ObjectContent::Latex(text) => object.default_latex() == Some(text.as_str()),
+                ObjectContent::Mtef(bytes) => object.native() == Some(bytes.as_slice()),
+                ObjectContent::Omml(_) => false,
+            };
+            if unchanged {
+                return Ok(());
+            }
             let written = edit
                 .set(
                     sheet,
-                    shape,
+                    object.shape_id(),
                     content.source(),
                     &litchi_equation::Limits::DEFAULT,
                 )
