@@ -97,14 +97,13 @@ pub(super) fn inputs<'a>(props: &'a Props<'_>, format: FileFormat) -> Result<Cow
 }
 
 pub(crate) const fn writes_latex(format: FileFormat) -> bool {
-    match format {
-        FileFormat::Docx => cfg!(feature = "markdown-equations"),
-        FileFormat::Pptx => cfg!(feature = "pptx-math"),
-        FileFormat::Doc | FileFormat::Ppt | FileFormat::Xls | FileFormat::Xlsx => {
-            cfg!(feature = "equation")
-        },
-        _ => false,
-    }
+    (cfg!(feature = "markdown-equations") && matches!(format, FileFormat::Docx))
+        || (cfg!(feature = "pptx-math") && matches!(format, FileFormat::Pptx))
+        || (cfg!(feature = "equation")
+            && matches!(
+                format,
+                FileFormat::Doc | FileFormat::Ppt | FileFormat::Xls | FileFormat::Xlsx
+            ))
 }
 
 fn unavailable(key: &str) -> Error {
