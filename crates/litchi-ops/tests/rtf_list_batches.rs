@@ -54,3 +54,29 @@ fn plain_text_resets_the_staged_counter_without_closing_the_batch() {
         );
     }
 }
+
+fn numbered() -> File {
+    let items: Vec<_> = (0..32)
+        .map(|i| add(i, r#","listStyle":"ordered""#))
+        .collect();
+    apply(&create(FileFormat::Rtf).unwrap(), &items, 1)
+}
+
+#[test]
+fn adjacent_changes_share_a_list_and_one_commit() {
+    let original = numbered();
+    let items: Vec<_> = (1..=32)
+        .map(|i| {
+            format!(r#"{{"command":"set","path":"/body/p[{i}]","props":{{"listStyle":"bullet"}}}}"#)
+        })
+        .collect();
+    let changed = apply(&original, &items, 1);
+    let doc = litchi_rtf::Package::from_bytes(&changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(doc.lists().len(), 2);
+    assert!(
+        doc.body()
+            .paragraphs()
+            .all(|p| p.format().list_override() == Some(2))
+    );
+    assert!(doc.lists()[1].levels[0].is_bullet());
+}
