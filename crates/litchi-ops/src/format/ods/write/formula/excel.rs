@@ -78,8 +78,8 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
     if let Some(token) = simple(source) {
         return Some(token);
     }
-    if extension(source) {
-        return Some(format!("of:=COM.MICROSOFT.{source}"));
+    if let Some(stored) = extensions(source, Direction::Write) {
+        return Some(stored.into_owned());
     }
     let separators = Separators::of(source);
     let (mut expr, marks) = parse(source, &separators)?;
@@ -145,27 +145,57 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
     print(&expr, excel)
 }
 
-/// The getter can borrow this spelling directly. The arguments already
-/// have OpenFormula syntax and need no reformatting on the way back.
-pub(super) fn extension(source: &str) -> bool {
-    let Some((name, args)) = source.split_once('(') else {
-        return false;
-    };
-    if !open::is_microsoft_extension(name) || !args.ends_with(')') {
-        return false;
-    }
-    let mut rest = args;
-    for piece in pieces(args) {
+/// Only change function tokens. Keep OpenFormula arguments, including quoted
+/// strings and references, intact in both directions. Mixed or ambiguous
+/// spellings stay with the original reader or the Excel parser.
+pub(super) fn extensions(source: &str, direction: Direction) -> Option<Cow<'_, str>> {
+    const PREFIX: &str = "COM.MICROSOFT.";
+    let mut out = String::new();
+    let mut start = 0;
+    let mut rest = source;
+    for piece in pieces(source) {
+        let at = source.len() - rest.len();
         rest = &rest[piece.text.len()..];
-        match piece.text.as_bytes()[0] {
-            b'[' if piece.text.starts_with("[.") || piece.text.starts_with("[$") => {},
+        let text = piece.text;
+        match text.as_bytes()[0] {
+            b'[' if text.starts_with("[.") || text.starts_with("[$") => {},
             b'"' | b'(' | b')' | b';' | b'+' | b'-' | b'*' | b'/' | b'=' | b'>' | b'<' => {},
-            b'0'..=b'9' if piece.text.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {},
-            _ if matches!(piece.text, "TRUE" | "FALSE") && rest.starts_with("()") => {},
-            _ => return false,
+            b'0'..=b'9' if text.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {},
+            _ if rest.starts_with('(') => {
+                let bare = text.strip_prefix(PREFIX);
+                if !open::is_microsoft_extension(bare.unwrap_or(text)) {
+                    if !is_valid_function(text) {
+                        return None;
+                    }
+                    continue;
+                }
+                if bare.is_some() != matches!(direction, Direction::Read) {
+                    return None;
+                }
+                if matches!(direction, Direction::Write) && out.is_empty() {
+                    out.push_str("of:=");
+                }
+                out.push_str(&source[start..at]);
+                if bare.is_some() {
+                    start = at + PREFIX.len();
+                } else {
+                    out.push_str(PREFIX);
+                    start = at;
+                }
+            },
+            _ => return None,
         }
     }
-    true
+    if out.is_empty() {
+        return (start > 0).then(|| Cow::Borrowed(&source[start..]));
+    }
+    out.push_str(&source[start..]);
+    Some(Cow::Owned(out))
+}
+
+pub(super) enum Direction {
+    Read,
+    Write,
 }
 
 /// The token of a formula that has only addresses, plain numbers, operators

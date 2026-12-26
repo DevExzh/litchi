@@ -51,24 +51,11 @@ fn same(left: &str, right: &str) -> bool {
 /// Use the Excel spelling only when writing it back yields the original token.
 /// Legacy aliases such as STDEV can also have been entered as such.
 pub(in crate::format::ods) fn cell(formula: &str) -> std::borrow::Cow<'_, str> {
-    if let Some(short) = formula.strip_prefix("of:=COM.MICROSOFT.") {
-        if excel::extension(short) {
-            return short.into();
-        }
-        if !short.contains("COM.MICROSOFT.")
-            && !short
-                .split_once('(')
-                .is_some_and(|(name, _)| litchi_sheet::formula::open::is_microsoft_extension(name))
-        {
-            return formula.into();
-        }
-    }
-    if formula.contains("COM.MICROSOFT.")
-        && let Some(short) = excel_names(&from_odff(formula))
-        && !short.contains('!')
-        && excel::token(&short, &|_| super::Owner::Nothing).as_deref() == Some(formula)
+    if let Some(body) = formula.strip_prefix("of:=")
+        && body.contains("COM.MICROSOFT.")
+        && let Some(short) = excel::extensions(body, excel::Direction::Read)
     {
-        return short.into();
+        return short;
     }
     formula.into()
 }

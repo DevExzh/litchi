@@ -404,3 +404,50 @@ fn excel_extension_names_are_shown_only_when_they_replay() {
         assert_eq!(again.to_bytes().must(), file.to_bytes().must());
     }
 }
+
+#[test]
+fn nested_excel_extensions_keep_openformula_arguments_and_replay() {
+    let text = r#"IF([.A1]>0;CONCAT("Line ";[.A1]);"")"#;
+    let file = workbook()
+        .apply(set(
+            "/S/F1".into(),
+            "formula".into(),
+            r#"IF(A1>0,CONCAT("Line ",A1),"")"#.into(),
+        ))
+        .must()
+        .into_file();
+    assert_eq!(prop(&file, "/S/F1", "formula").as_deref(), Some(text));
+    let again = file
+        .apply(set("/S/F1".into(), "formula".into(), text.into()))
+        .must()
+        .into_file();
+    assert_eq!(file.to_bytes().must(), again.to_bytes().must());
+}
+
+#[test]
+fn nested_extensions_leave_opaque_arguments_and_mixed_spellings_alone() {
+    for (stored, read) in [
+        (
+            r#"of:=COM.MICROSOFT.CONCAT("COM.MICROSOFT.IFS(";COM.MICROSOFT.CONCAT([.A1];"x"))"#,
+            r#"CONCAT("COM.MICROSOFT.IFS(";CONCAT([.A1];"x"))"#,
+        ),
+        (
+            "of:=COM.MICROSOFT.CONCAT([.A1];CONCAT([.B1]))",
+            "of:=COM.MICROSOFT.CONCAT([.A1];CONCAT([.B1]))",
+        ),
+        (
+            "of:=IF([.A1];COM.MICROSOFT.UNKNOWN([.B1]);0)",
+            "of:=IF([.A1];COM.MICROSOFT.UNKNOWN([.B1]);0)",
+        ),
+        (
+            "of:=COM.MICROSOFT.CONCAT(['file:///Book.ods'#$S.A1])",
+            "of:=COM.MICROSOFT.CONCAT(['file:///Book.ods'#$S.A1])",
+        ),
+    ] {
+        let item = |f: &str| set("/S/F1".into(), "formula".into(), f.into());
+        let file = workbook().apply(item(stored)).must().into_file();
+        assert_eq!(prop(&file, "/S/F1", "formula").as_deref(), Some(read));
+        let again = file.apply(item(read)).must().into_file();
+        assert_eq!(again.to_bytes().must(), file.to_bytes().must());
+    }
+}
