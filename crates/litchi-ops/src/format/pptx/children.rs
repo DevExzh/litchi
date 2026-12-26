@@ -55,6 +55,7 @@ pub(crate) struct Children<'f> {
     /// theme, table columns, hyperlinks, media and equations. The node view
     /// never lists them, so existing views keep their shape.
     extra: std::vec::IntoIter<Item>,
+    equations: Option<Arc<super::equations::ByShape>>,
 }
 
 enum State {
@@ -155,9 +156,10 @@ impl<'f> Children<'f> {
     /// The children of `parent` whose kinds are in `kinds`.
     pub(crate) fn of(parent: &Node<'f>, kinds: KindSet<Kind>, listing: Listing) -> Self {
         let file = parent.file();
+        let mut equations = None;
         let (state, extra) = match State::of(file, parent, kinds, listing) {
             Ok(state) if listing == Listing::Walk => {
-                match super::elements::walk_children(file, parent.item(), kinds) {
+                match super::elements::walk_children(file, parent.item(), kinds, &mut equations) {
                     Ok(extra) => (state, extra),
                     Err(error) => (State::Failed(Some(error)), Vec::new()),
                 }
@@ -170,6 +172,7 @@ impl<'f> Children<'f> {
             kinds,
             state,
             extra: extra.into_iter(),
+            equations,
         }
     }
 
@@ -257,9 +260,15 @@ impl<'f> Children<'f> {
                         *layouts = None;
                     }
                     if let Some(handles) = handles {
-                        if let Some(node) =
-                            next_tree(file, kinds, *container, handles, counters, order)
-                        {
+                        if let Some(node) = next_tree(
+                            file,
+                            kinds,
+                            *container,
+                            handles,
+                            counters,
+                            order,
+                            self.equations.as_ref(),
+                        ) {
                             return Ok(Some(node));
                         }
                     }
@@ -487,6 +496,7 @@ fn next_tree<'f>(
     handles: &mut Handles,
     counters: &mut [u32; 8],
     order: &mut u32,
+    equations: Option<&Arc<super::equations::ByShape>>,
 ) -> Option<Node<'f>> {
     for handle in handles.by_ref() {
         let Some(kind) = steps::tree_kind(&handle) else {
@@ -501,6 +511,13 @@ fn next_tree<'f>(
         if kinds.contains(kind) {
             let mut tree = TreeItem::in_container(container, kind, handle, ordinal);
             tree.order = *order;
+            if let Some(index) = equations
+                && matches!(kind, Kind::Shape | Kind::Group)
+            {
+                let _ = tree
+                    .frame
+                    .set(Ok(Some(super::node::FramePart::Equations(index.clone()))));
+            }
             return Some(Node::new(file, Item::Tree(tree)));
         }
     }

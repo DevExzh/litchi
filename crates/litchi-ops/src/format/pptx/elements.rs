@@ -15,7 +15,12 @@ use crate::path::navigate::KindSet;
 
 /// The extra children of `parent` whose kinds are in `kinds`, in document
 /// order after the main axis.
-pub(super) fn walk_children(file: &Pptx, parent: &Item, kinds: KindSet<Kind>) -> Result<Vec<Item>> {
+pub(super) fn walk_children(
+    file: &Pptx,
+    parent: &Item,
+    kinds: KindSet<Kind>,
+    equations: &mut Option<Arc<super::equations::ByShape>>,
+) -> Result<Vec<Item>> {
     let mut out = Vec::new();
     // A walk that wants every kind (`*`) lists the main axes only, as it
     // did before these elements were readable.
@@ -69,11 +74,20 @@ pub(super) fn walk_children(file: &Pptx, parent: &Item, kinds: KindSet<Kind>) ->
         if tree.kind == Kind::Shape && kinds.contains(Kind::Hyperlink) {
             out.extend(super::links::children(file, parent)?);
         }
-        if tree.kind == Kind::Shape
-            && kinds.contains(Kind::Equation)
+        if kinds.contains(Kind::Equation)
             && let Some(slide) = tree.container.slide()
+            && matches!(tree.kind, Kind::Group | Kind::Shape)
         {
-            out.extend(super::equations::items(file, slide, Some(tree))?);
+            if let Some(Ok(Some(super::node::FramePart::Equations(index)))) = tree.frame.get() {
+                if tree.kind == Kind::Group {
+                    *equations = Some(index.clone());
+                } else {
+                    index.append(slide, tree, &mut out);
+                }
+            } else if tree.kind == Kind::Shape {
+                // The query scope can be a shape reached by a direct path.
+                out.extend(super::equations::items(file, slide, Some(tree))?);
+            }
         }
     }
     if let Item::Run(_) = parent
@@ -87,11 +101,11 @@ pub(super) fn walk_children(file: &Pptx, parent: &Item, kinds: KindSet<Kind>) ->
     if let Item::Slide(slide) = parent
         && kinds.contains(Kind::Equation)
     {
-        out.extend(
-            super::equations::items(file, slide.position, None)?
-                .into_iter()
-                .filter(|item| matches!(item, Item::Equation(equation) if !equation.in_shape())),
-        );
+        *equations = Some(Arc::new(super::equations::ByShape::read(
+            file,
+            slide.position,
+            &mut out,
+        )?));
     }
     Ok(out)
 }

@@ -99,11 +99,6 @@ impl EquationItem {
         )))
     }
 
-    /// Whether it sits in the text of a shape (and is listed under it).
-    pub(super) fn in_shape(&self) -> bool {
-        matches!(&self.content, Content::Omml(equation) if equation.shape_id().is_some())
-    }
-
     /// Its text: an Office Math equation's `m:t` text, an OLE object's
     /// LaTeX.
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
@@ -265,6 +260,48 @@ impl Pptx {
                 },
             }
         })
+    }
+}
+
+/// Read the raw slide once for a query, including equations in alternate
+/// content. Keep the slide ordinal for edits and number each shape locally.
+#[derive(Default)]
+pub(super) struct ByShape(std::collections::HashMap<u32, Vec<(u32, Arc<Equation>)>>);
+
+impl ByShape {
+    pub(super) fn read(file: &Pptx, slide: u32, other: &mut Vec<Item>) -> Result<Self> {
+        let mut index = Self::default();
+        for item in items(file, slide, None)? {
+            if let Item::Equation(eq) = &item
+                && let Content::Omml(math) = &eq.content
+                && let Some(id) = math.shape_id()
+            {
+                index
+                    .0
+                    .entry(id)
+                    .or_default()
+                    .push((eq.ordinal, math.clone()));
+            } else {
+                other.push(item);
+            }
+        }
+        Ok(index)
+    }
+
+    pub(super) fn append(&self, slide: u32, tree: &TreeItem, out: &mut Vec<Item>) {
+        let Some(equations) = tree.handle.view().id().and_then(|id| self.0.get(&id)) else {
+            return;
+        };
+        for (index, (ordinal, equation)) in equations.iter().enumerate() {
+            out.push(Item::Equation(Box::new(EquationItem {
+                slide,
+                shape: Some(tree.clone()),
+                index: index as u32,
+                ordinal: *ordinal,
+                frame: Some(tree.handle.clone()),
+                content: Content::Omml(equation.clone()),
+            })));
+        }
     }
 }
 
