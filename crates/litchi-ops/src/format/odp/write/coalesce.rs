@@ -424,9 +424,43 @@ impl Run {
         })
     }
 
-    /// Stage a plan admitted by [`Self::requires_barrier`]: a set of a text
-    /// target already pending replaces the pending value.
-    pub(crate) fn stage(&mut self, plan: Plan, index: usize) {
+    // Keep equal settings in the plan until after the overlap check. A prior
+    // edit to this slide may have changed the value we compare against.
+    fn changes_input(&self, plan: &Plan) -> Result<bool> {
+        for change in &plan.changes {
+            match change {
+                Change::SetPageSettings { page, settings } => {
+                    let scene = self.base.scene()?;
+                    let Some(page) = scene.page(*page) else {
+                        return Ok(true);
+                    };
+                    let old = scene.page_settings(
+                        self.base.content_xml()?,
+                        self.base.automatic_styles()?,
+                        page,
+                    );
+                    if settings.hidden.is_some() && settings.hidden != old.hidden
+                        || settings.background.is_some() && settings.background != old.background
+                        || settings.transition.is_some() && settings.transition != old.transition
+                        || settings.advance_time.is_some()
+                            && settings.advance_time != old.advance_time
+                        || settings.advance_click.is_some()
+                            && settings.advance_click != old.advance_click
+                    {
+                        return Ok(true);
+                    }
+                },
+                Change::SetPageName { page, name }
+                    if self.base.scene()?.page(*page).and_then(|p| p.name()) == Some(name) => {},
+                _ => return Ok(true),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Stage an admitted plan and report whether the item changes its input.
+    pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+        let changed = self.changes_input(&plan)?;
         self.first_index.get_or_insert(index);
         self.staged = self.staged.saturating_add(plan.staged);
         for change in plan.changes {
@@ -459,6 +493,7 @@ impl Run {
             self.index.record(&footprint);
             self.changes.push(change);
         }
+        Ok(changed)
     }
 
     /// Publish the run as one leaf commit.
