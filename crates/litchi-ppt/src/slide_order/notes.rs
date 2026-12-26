@@ -4,6 +4,7 @@ use super::{
     Error, FormattingChange, Position, Refusal, Result, Transaction, blank,
     records::{self, Owner, Rewrite},
 };
+use crate::embedded::object::Editor;
 use crate::{RecordType as T, record_wire as wire};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -119,11 +120,17 @@ impl Transaction {
     /// A notes list entry makes its page live even after the slide goes
     /// away. `PowerPoint` rejects the dangling `NotesAtom.slideIdRef`. Leave
     /// both persisted pages intact for undo and detach just the list entry.
-    pub(super) fn without_orphaned_notes(&self) -> Result<Option<Vec<u8>>> {
+    ///
+    /// Leaves the record editor in `editor` when it had to open one, so that
+    /// the caller can go on with it.
+    pub(super) fn without_orphaned_notes(
+        &self,
+        editor: &mut Option<Editor>,
+    ) -> Result<Option<Vec<u8>>> {
         let doc = &self.working.document;
-        if doc.structure().notes_list_child_index().is_none() {
+        let Some(index) = doc.structure().notes_list_child_index() else {
             return Ok(None);
-        }
+        };
         // Resolve the projected order once, including earlier deletions.
         // A newly inserted slide can reuse the number of a deleted slide,
         // but cannot own its notes.
@@ -134,11 +141,30 @@ impl Transaction {
             projected = self.document.slides()?;
             &projected
         };
-        // A text or drawing edit leaves page ownership intact. Reuse the
-        // opened stream unless the transaction also edited the live lists.
-        let reader = match &self.opened {
-            Some(source) if !self.live_document_changed => &source.0,
-            _ => &self.working_presentation()?,
+        // Attaching or detaching a notes page changes SlideAtom.notesIdRef
+        // and the notes list together. While the list is as it was, the
+        // slides of the opened source still name the right pages.
+        let same_pages = || {
+            let source = &self.source.document;
+            self.structural.is_empty()
+                && source
+                    .structure()
+                    .notes_list_child_index()
+                    .is_some_and(|i| {
+                        source.record().children.get(i) == doc.record().children.get(index)
+                    })
+        };
+        let opened = self
+            .opened
+            .as_ref()
+            .filter(|_| !self.live_document_changed || same_pages());
+        if opened.is_none() && editor.is_none() {
+            *editor = Some(super::records_of(&self.working)?);
+        }
+        let record_of = |id| match (opened, &*editor) {
+            (Some(source), _) => source.0.record_bytes_in_snapshot(id).ok(),
+            (None, Some(editor)) => editor.source_record(id).ok(),
+            (None, None) => None,
         };
         let mut kept = std::collections::HashSet::new();
         for slide in slides {
@@ -147,7 +173,7 @@ impl Transaction {
             }
             // SlideAtom.notesIdRef is the forward link. An old NotesAtom
             // can still name a slide ID since reused by a different page.
-            let Ok(record) = reader.record_bytes_in_snapshot(slide.persist_id()) else {
+            let Some(record) = record_of(slide.persist_id()) else {
                 return Ok(None);
             };
             let Ok(Some(atom)) = blank::find_nested(record, &[T::SlideAtom.as_u16()]) else {
@@ -377,6 +403,32 @@ mod tests {
         edit.remove_slide(Position::new(8)).unwrap();
         let commit = edit.commit().unwrap();
         assert_eq!(entries(commit.package()), kept);
+    }
+
+    #[test]
+    fn a_title_edit_detaches_orphans_of_the_source_and_of_the_same_edit() {
+        // The outline repeats these titles, so the edit rewrites the document.
+        const TITLES: &[u8] =
+            include_bytes!("../../../../test-data/poi/test-data/slideshow/basic_test_ppt_file.ppt");
+        let mut raw = Snapshot::from_bytes(TITLES.to_vec())
+            .unwrap()
+            .edit()
+            .unwrap();
+        raw.remove_slide(Position::new(0)).unwrap();
+        let old = raw.commit().unwrap();
+        let damaged = Package::from_bytes(old.snapshot().bytes()).unwrap();
+        assert_eq!(entries(&damaged).len(), 2);
+        let mut edit = damaged.edit().unwrap();
+        edit.set_slide_title(Position::new(0), "abc").unwrap();
+        let repaired = edit.commit().unwrap();
+        assert_eq!(entries(repaired.package()), entries(&damaged)[1..]);
+
+        let source = Package::from_bytes(TITLES).unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.remove_notes_page(Position::new(0)).unwrap();
+        edit.set_slide_title(Position::new(1), "abc").unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(entries(commit.package()), entries(&source)[1..]);
     }
 
     #[test]

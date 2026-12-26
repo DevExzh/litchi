@@ -125,7 +125,8 @@ impl Transaction {
         {
             return Ok(());
         }
-        let notes = self.without_orphaned_notes()?;
+        let mut editor = None;
+        let notes = self.without_orphaned_notes(&mut editor)?;
         if !doc
             .record()
             .children
@@ -171,7 +172,10 @@ impl Transaction {
                 }
             }
         }
-        let editor = super::records_of(&self.working)?;
+        let editor = match editor {
+            Some(editor) => editor,
+            None => super::records_of(&self.working)?,
+        };
         let mut pages: Vec<_> = Vec::new();
         for page in self.inserted_records.values() {
             live.scan(page, depth)?;
