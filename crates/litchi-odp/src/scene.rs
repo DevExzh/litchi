@@ -40,6 +40,7 @@
 
 mod change;
 mod markup;
+pub(crate) use change::links::linked_text;
 pub mod parts;
 mod scan;
 mod styles;
@@ -801,6 +802,7 @@ pub enum RunKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub(crate) kind: RunKind,
+    pub(crate) protected: bool,
     pub(crate) range: Range<usize>,
     pub(crate) content: Range<usize>,
     /// The start tag of the run's element; empty for a plain-text run.

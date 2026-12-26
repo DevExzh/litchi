@@ -204,6 +204,10 @@ struct ParagraphBuilder {
 }
 
 struct RunBuilder {
+    protected: bool,
+    outside: bool,
+    link_depth: usize,
+    first_link: Option<super::WrappedInline>,
     kind: RunKind,
     start: usize,
     content_start: usize,
@@ -235,6 +239,10 @@ struct Child {
 impl RunBuilder {
     fn new(kind: RunKind, start: usize, content_start: usize, content_end: usize) -> Self {
         Self {
+            protected: false,
+            outside: false,
+            link_depth: 0,
+            first_link: None,
             kind,
             start,
             content_start,
@@ -1080,6 +1088,7 @@ impl Scanner<'_> {
                     if let Some(run) = &mut paragraph.run {
                         paragraph.text.push_pair(&mut run.text, text);
                         run.direct_text |= frame == Frame::Run;
+                        run.outside |= run.link_depth == 0;
                     } else {
                         paragraph.text.push_text(text);
                     }
@@ -1220,6 +1229,17 @@ impl Scanner<'_> {
                 }
             },
             Frame::InRun | Frame::Opaque => {
+                if let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut())
+                    && run.link_depth == self.frames.len() + 1
+                {
+                    if let Some(link) = &mut run.first_link
+                        && link.range.end == 0
+                    {
+                        link.range.end = end;
+                        link.content.end = content_end;
+                    }
+                    run.link_depth = 0;
+                }
                 // The first direct child of a run closes.
                 if self.parent() == Some(Frame::Run)
                     && let Some(child) = self

@@ -814,13 +814,9 @@ impl Paragraph {
                 output.push_str("\">");
             }
             if let Some(href) = run.href() {
-                output.push_str("<text:a xlink:type=\"simple\" xlink:href=\"");
-                output.push_str(&escape_xml(href));
-                output.push_str("\">");
-            }
-            output.push_str(&escape_xml(run.text()));
-            if run.href().is_some() {
-                output.push_str("</text:a>");
+                crate::scene::linked_text(&mut output, run.text(), href)?;
+            } else {
+                output.push_str(&escape_xml(run.text()));
             }
             if run.style_name().is_some() {
                 output.push_str("</text:span>");

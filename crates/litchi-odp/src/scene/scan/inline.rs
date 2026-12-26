@@ -43,17 +43,47 @@ impl Scanner<'_> {
         start: usize,
         end: usize,
     ) -> Result<Frame> {
-        if ns == Some(TEXT_NS)
-            && matches!(local, b"span" | b"a")
-            && let Some(name) = self.attribute(element, TEXT_NS, b"style-name")?
-            && let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut())
-        {
-            run.inline_styles.push(name);
+        let link = ns == Some(TEXT_NS) && local == b"a";
+        let span = ns == Some(TEXT_NS) && local == b"span";
+        let control = self.is_control(ns, local);
+        let href = if link {
+            self.attribute(element, XLINK_NS, b"href")?
+        } else {
+            None
+        };
+        let style = if span || link {
+            self.attribute(element, TEXT_NS, b"style-name")?
+        } else {
+            None
+        };
+        if let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut()) {
+            run.protected |= !(link || span || control);
+            if link {
+                if run.kind != RunKind::Span
+                    || run.link_depth != 0
+                    || href.is_none()
+                    || (run.href.is_some() && run.href != href)
+                {
+                    run.protected = true;
+                    run.outside = true;
+                } else {
+                    run.link_depth = self.frames.len() + 1;
+                    run.href = href;
+                    run.first_link.get_or_insert(WrappedInline {
+                        range: start..0,
+                        start_tag: start..end,
+                        content: end..end,
+                    });
+                }
+            }
+            if let Some(name) = style {
+                run.inline_styles.push(name);
+            }
         }
         if self.parent() == Some(Frame::Run) {
             self.note_run_child(ns, local, element, start, end)?;
         }
-        if self.is_control(ns, local) {
+        if control {
             self.push_control(element, start, end, false)?;
             return Ok(Frame::InRun);
         }
@@ -75,13 +105,8 @@ impl Scanner<'_> {
     ) -> Result<()> {
         let span = ns == Some(TEXT_NS) && local == b"span";
         let link = ns == Some(TEXT_NS) && local == b"a";
-        let href = if link {
-            self.attribute(element, XLINK_NS, b"href")?
-        } else {
-            None
-        };
         let field = !(span || link || self.is_control(ns, local) || is_opaque(ns, local));
-        let style_name = if span {
+        let style_name = if span || link {
             self.attribute(element, TEXT_NS, b"style-name")?
         } else {
             None
@@ -92,9 +117,6 @@ impl Scanner<'_> {
             .and_then(|paragraph| paragraph.run.as_mut())
         {
             if run.children == 0 {
-                if run.kind == RunKind::Span {
-                    run.href = href;
-                }
                 run.child = Some(Child {
                     field,
                     span,
@@ -222,6 +244,7 @@ impl Scanner<'_> {
                 &mut paragraph.runs,
                 Run {
                     kind: RunKind::Text,
+                    protected: false,
                     range: plain.start..plain.content_end,
                     content: plain.content_start..plain.content_end,
                     start_tag: plain.start..plain.start,
@@ -257,16 +280,15 @@ impl Scanner<'_> {
             let mut wrapped = None;
             let mut inner_span = None;
             match sole {
-                // Impress stores a formatted hyperlink inside one span.
-                Some((_, _, tag, content, range, _))
-                    if kind == RunKind::Span && run.href.is_some() =>
-                {
+                _ if kind == RunKind::Span && run.href.is_some() && !run.outside => {
                     kind = RunKind::Link;
-                    wrapped = Some(WrappedInline {
-                        range,
-                        start_tag: tag,
-                        content,
-                    });
+                    wrapped = run.first_link;
+                    // A directly styled link inside the wrapping span has the
+                    // same precedence as the span inside an older link.
+                    if let Some((false, false, tag, _, _, Some(name))) = sole {
+                        run.inline_styles.remove(0);
+                        inner_span = Some((tag, Some(name)));
+                    }
                 },
                 // A span holding one field is that field, formatted.
                 Some((true, _, tag, content, range, _))
@@ -300,6 +322,7 @@ impl Scanner<'_> {
                     &mut paragraph.runs,
                     Run {
                         kind,
+                        protected: run.protected || (kind != RunKind::Link && run.href.is_some()),
                         range: run.start..end,
                         content: run.content_start..run.content_end.max(run.content_start),
                         start_tag: run.start..tag_end,
