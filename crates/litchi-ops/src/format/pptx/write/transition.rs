@@ -15,7 +15,7 @@ use litchi_pptx::transition::{
 };
 
 use super::error;
-use crate::format::slide_transition::{DIRECTIONS, PRESETS};
+use crate::format::slide_transition::{self, PRESETS};
 use crate::{Code, Error, Result};
 
 fn invalid(message: &'static str) -> Error {
@@ -52,53 +52,21 @@ pub(in crate::format) fn parse(text: &str) -> Result<Option<Transition>> {
     if text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("false") {
         return Ok(None);
     }
-    let mut parts = text.split('-');
-    let kind = parts.next().unwrap_or_default();
-    if kind.is_empty() {
-        return Err(invalid("a transition needs a type"));
-    }
-    let mut through_black = false;
-    let mut speed = None;
-    let mut number: Option<u32> = None;
-    let mut directions: Vec<&str> = Vec::new();
-    let mut rest = parts.peekable();
-    while let Some(part) = rest.next() {
-        let lower = part.to_ascii_lowercase();
-        if kind.eq_ignore_ascii_case("fade") {
-            if matches!(lower.as_str(), "thru" | "through")
-                && rest
-                    .peek()
-                    .is_some_and(|next| next.eq_ignore_ascii_case("black"))
-            {
-                rest.next();
-                through_black = true;
-                continue;
-            }
-            if matches!(lower.as_str(), "thrublack" | "throughblack" | "thrublk") {
-                through_black = true;
-                continue;
-            }
-        }
-        if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) {
-            number = Some(
-                part.parse()
-                    .map_err(|_| invalid("the transition duration is out of range"))?,
-            );
-        } else if lower == "slow" {
-            speed = Some(Speed::Slow);
-        } else if lower == "fast" {
-            speed = Some(Speed::Fast);
-        } else if lower == "medium" || lower == "med" {
-            speed = Some(Speed::Medium);
-        } else if DIRECTIONS.contains(&lower.as_str()) {
-            directions
-                .try_reserve(1)
-                .map_err(|_| error(Code::InternalError, "allocation failed"))?;
-            directions.push(part);
-        } else {
-            return Err(invalid("unknown transition modifier"));
-        }
-    }
+    let slide_transition::Tokens {
+        kind,
+        through_black,
+        speed,
+        number,
+        directions,
+    } = slide_transition::parse(text).map_err(|message| match message {
+        "allocation failed" => error(Code::InternalError, message),
+        _ => invalid(message),
+    })?;
+    let speed = speed.map(|s| match s {
+        "slow" => Speed::Slow,
+        "fast" => Speed::Fast,
+        _ => Speed::Medium,
+    });
     let direction = match directions.as_slice() {
         [] => None,
         [one] => Some(*one),

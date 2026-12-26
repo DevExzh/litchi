@@ -168,54 +168,78 @@ fn transition(value: &str) -> Result<Option<edit::SlideTransitionVisual>> {
         }
     };
     let value = value.trim();
-    let (kind, options) = value.split_once('-').unwrap_or((value, ""));
     if value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("false") {
         return Ok(None);
     }
-    if value.ends_with('-') {
-        return Err(refusal());
-    }
-    let (kind, mut direction) = super::transition_effect(kind).map_err(|_| refusal())?;
-    let mut speed = Speed::Medium;
-    if !options.is_empty() {
-        let mut parts = options.rsplitn(2, '-');
-        let last = parts.next().unwrap_or_default();
-        let dir = match last.to_ascii_lowercase().as_str() {
-            "fast" => {
-                speed = Speed::Fast;
-                parts.next()
-            },
-            "slow" => {
-                speed = Speed::Slow;
-                parts.next()
-            },
-            "medium" | "med" => parts.next(),
-            _ => Some(options),
-        };
-        if let Some(dir) = dir {
-            direction = match dir.to_ascii_lowercase().as_str() {
-                // PPT stores the through-black fade as effect 6 without
-                // a direction. Smooth alpha fade has its own effect code.
-                "through-black" | "thru-black" | "throughblack" | "thrublack" | "thrublk"
-                    if kind == litchi_ppt::TransitionType::Fade =>
-                {
-                    Direction::None
-                },
-                "left" | "l" => Direction::FromRight,
-                "right" | "r" => Direction::FromLeft,
-                "up" | "u" => Direction::FromBottom,
-                "down" | "d" => Direction::FromTop,
-                "horizontal" | "h" => Direction::Horizontal,
-                "vertical" | "v" => Direction::Vertical,
-                "in" => Direction::In,
-                "out" => Direction::Out,
-                "horizontal-in" => Direction::HorizontalIn,
-                "horizontal-out" => Direction::HorizontalOut,
-                "vertical-in" => Direction::VerticalIn,
-                "vertical-out" => Direction::VerticalOut,
-                _ => return Err(refusal()),
-            };
+    let tokens = crate::format::slide_transition::parse(value).map_err(invalid_geometry)?;
+    let name = tokens.kind.to_ascii_lowercase();
+    let alias = match name.as_str() {
+        "uncover" => "pull",
+        "clock" => "wheel",
+        "diagonal" => "strips",
+        "venetian" => "blinds",
+        "bars" => "randomBar",
+        "checkerboard" => "checker",
+        other => other,
+    };
+    let (kind, mut direction) = super::transition_effect(alias).map_err(|_| refusal())?;
+    let speed = match tokens.speed {
+        Some("fast") => Speed::Fast,
+        Some("slow") => Speed::Slow,
+        _ => Speed::Medium,
+    };
+    if let Some(number) = tokens.number {
+        if name != "wheel" || !tokens.directions.is_empty() {
+            return Err(refusal());
         }
+        direction = match number {
+            1 => Direction::Spokes1,
+            2 => Direction::Spokes2,
+            3 => Direction::Spokes3,
+            4 => Direction::Spokes4,
+            8 => Direction::Spokes8,
+            _ => return Err(refusal()),
+        };
+    }
+    if tokens.through_black {
+        // Binary fade already passes through black.
+        direction = Direction::None;
+    }
+    if name == "split" && !tokens.directions.is_empty() {
+        let (mut vertical, mut outward) = (false, false);
+        for option in tokens.directions {
+            match option.to_ascii_lowercase().as_str() {
+                "horizontal" | "h" | "horiz" | "horz" => vertical = false,
+                "vertical" | "v" | "vert" => vertical = true,
+                "in" => outward = false,
+                "out" => outward = true,
+                _ => return Err(refusal()),
+            }
+        }
+        direction = match (vertical, outward) {
+            (false, false) => Direction::HorizontalIn,
+            (false, true) => Direction::HorizontalOut,
+            (true, false) => Direction::VerticalIn,
+            (true, true) => Direction::VerticalOut,
+        };
+    } else if let [dir] = tokens.directions.as_slice() {
+        direction = match dir.to_ascii_lowercase().as_str() {
+            "left" | "l" => Direction::FromRight,
+            "right" | "r" => Direction::FromLeft,
+            "up" | "u" => Direction::FromBottom,
+            "down" | "d" => Direction::FromTop,
+            "lu" | "leftup" | "upleft" => Direction::LeftUp,
+            "ru" | "rightup" | "upright" => Direction::RightUp,
+            "ld" | "leftdown" | "downleft" => Direction::LeftDown,
+            "rd" | "rightdown" | "downright" => Direction::RightDown,
+            "horizontal" | "h" | "horiz" | "horz" => Direction::Horizontal,
+            "vertical" | "v" | "vert" => Direction::Vertical,
+            "in" => Direction::In,
+            "out" => Direction::Out,
+            _ => return Err(refusal()),
+        };
+    } else if !tokens.directions.is_empty() {
+        return Err(refusal());
     }
     edit::SlideTransitionVisual::new(kind, direction, speed)
         .map(Some)

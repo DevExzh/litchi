@@ -165,3 +165,32 @@ fn through_black_fade_has_a_native_effect_and_keeps_its_speed() {
         }
     }
 }
+
+#[test]
+fn transition_modifiers_match_in_either_order() {
+    use litchi_ppt::TransitionDirection as D;
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    for (input, expected) in [
+        ("cover-upleft", D::LeftUp),
+        ("strips-leftup", D::LeftUp),
+        ("wipe-fast-left", D::FromRight),
+        ("wipe-left-fast", D::FromRight),
+        ("blinds-horiz", D::Horizontal),
+        ("wheel-8", D::Spokes8),
+    ] {
+        let result = source
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("transition"), input),
+            )
+            .unwrap_or_else(|e| panic!("{input} {e}"));
+        let pkg = litchi_ppt::Package::from_bytes(&result.file.to_bytes().unwrap()).unwrap();
+        let reader = pkg.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let effect = slide.transition().unwrap().unwrap();
+        assert_eq!(effect.direction, expected, "{input}");
+        if input.contains("fast") {
+            assert_eq!(effect.speed, litchi_ppt::TransitionSpeed::Fast);
+        }
+    }
+}

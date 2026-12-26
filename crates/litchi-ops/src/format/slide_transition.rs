@@ -60,6 +60,72 @@ pub(super) static PRESETS: &[&str] = &[
     "origami",
 ];
 
+/// Native adapters interpret directions and numeric modifiers per effect.
+#[cfg(any(feature = "ppt", feature = "pptx"))]
+pub(super) struct Tokens<'a> {
+    pub(super) kind: &'a str,
+    pub(super) through_black: bool,
+    pub(super) speed: Option<&'static str>,
+    pub(super) number: Option<u32>,
+    pub(super) directions: Vec<&'a str>,
+}
+
+#[cfg(any(feature = "ppt", feature = "pptx"))]
+pub(super) fn parse(text: &str) -> Result<Tokens<'_>, &'static str> {
+    let mut parts = text.split('-');
+    let kind = parts.next().unwrap_or_default();
+    if kind.is_empty() {
+        return Err("a transition needs a type");
+    }
+    let mut through_black = false;
+    let mut speed = None;
+    let mut number: Option<u32> = None;
+    let mut directions: Vec<&str> = Vec::new();
+    let mut rest = parts.peekable();
+    while let Some(part) = rest.next() {
+        let lower = part.to_ascii_lowercase();
+        if kind.eq_ignore_ascii_case("fade") {
+            if matches!(lower.as_str(), "thru" | "through")
+                && rest
+                    .peek()
+                    .is_some_and(|next| next.eq_ignore_ascii_case("black"))
+            {
+                rest.next();
+                through_black = true;
+                continue;
+            }
+            if matches!(lower.as_str(), "thrublack" | "throughblack" | "thrublk") {
+                through_black = true;
+                continue;
+            }
+        }
+        if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) {
+            number = Some(
+                part.parse()
+                    .map_err(|_| "the transition duration is out of range")?,
+            );
+        } else if lower == "slow" {
+            speed = Some("slow");
+        } else if lower == "fast" {
+            speed = Some("fast");
+        } else if lower == "medium" || lower == "med" {
+            speed = Some("medium");
+        } else if DIRECTIONS.contains(&lower.as_str()) {
+            directions.try_reserve(1).map_err(|_| "allocation failed")?;
+            directions.push(part);
+        } else {
+            return Err("unknown transition modifier");
+        }
+    }
+    Ok(Tokens {
+        kind,
+        through_black,
+        speed,
+        number,
+        directions,
+    })
+}
+
 // An ODP-only build has no PowerPoint types. Recognise the same input
 // vocabulary so enabling another format does not change warning mode.
 #[cfg(any(
