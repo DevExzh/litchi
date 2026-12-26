@@ -106,7 +106,7 @@ impl BodyEdits {
         let parts = body
             .list_parts()
             .ok_or_else(|| invalid("cannot resolve ODT list styles"))?;
-        let mut key = format!("LitchiNumber{index}");
+        let mut key = format!("{}{index}", crate::body::numbering::LIST_PREFIX);
         while parts.list_style(&key).is_some() {
             key.push('_');
         }

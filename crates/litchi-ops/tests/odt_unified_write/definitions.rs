@@ -331,3 +331,66 @@ fn atomic_definition_warnings_keep_the_other_assignments() {
         assert_eq!(prop(batch.file(), AUTO, "start").as_deref(), Some("7"));
     }
 }
+
+#[test]
+fn paragraphs_use_the_created_list_including_after_replay() {
+    use super::{FileFormat, NewNode};
+    use litchi_ops::Key;
+    let blank = litchi_ops::create(FileFormat::Odt).unwrap();
+    let added = blank
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum")
+                .prop(Key::wire("format"), "upperRoman")
+                .prop(Key::wire("start"), 3),
+        )
+        .unwrap()
+        .file;
+    let mut file = added
+        .add(
+            "/numbering",
+            NewNode::wire("abstractNum")
+                .prop(Key::wire("format"), "lowerLetter")
+                .prop(Key::wire("start"), 6),
+        )
+        .unwrap()
+        .file;
+    for (text, id) in [("one", "1"), ("two", "1"), ("new", "2")] {
+        file = file
+            .add(
+                "/body",
+                NewNode::wire("paragraph")
+                    .prop(Key::wire("text"), text)
+                    .prop(Key::wire("numId"), id),
+            )
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    for f in [&file, replay.file()] {
+        assert_eq!(prop(f, "/body/p[3]", "numId").as_deref(), Some("2"));
+        assert_eq!(
+            prop(f, "/body/p[3]", "numFmt").as_deref(),
+            Some("lowerLetter")
+        );
+        assert_eq!(prop(f, "/body/p[3]", "start"), None);
+        for p in ["/body/p[1]", "/body/p[2]"] {
+            assert_eq!(
+                prop(f, p, "numId").as_deref(),
+                Some("1"),
+                "{p} {:?} {:?}",
+                prop(f, p, "listStyle"),
+                prop(f, p, "numFmt")
+            );
+            assert_eq!(prop(f, p, "numFmt").as_deref(), Some("upperRoman"));
+            assert_eq!(
+                f.set(p, Props::from_wire([("numId", "1")]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                f.to_bytes().unwrap()
+            );
+        }
+    }
+}

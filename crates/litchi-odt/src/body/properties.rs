@@ -590,6 +590,9 @@ pub struct ParagraphPropertyUpdate {
     pub contextual_spacing: Option<bool>,
     /// List membership of a body paragraph.
     pub numbering: Option<super::Numbering>,
+    /// Explicit automatic list style for the paragraph's label.
+    #[doc(hidden)]
+    pub list_index: Option<u32>,
     pub(super) edges: Vec<(super::TableProperty, String)>,
     /// The paragraph's tab stops (`style:tab-stops`), replacing the ones
     /// its automatic style declares; an empty list declares none.
@@ -708,6 +711,7 @@ impl ParagraphPropertyUpdate {
             shading,
             contextual_spacing,
             numbering,
+            list_index,
             tab_stops
         );
         for (side, value) in &later.edges {

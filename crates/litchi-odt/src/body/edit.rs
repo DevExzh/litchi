@@ -703,7 +703,7 @@ impl BodyEdits {
                 target.kind()
             )));
         }
-        let label = self.stage_numbering(target, properties.numbering)?;
+        let label = self.stage_numbering(target, properties.numbering, properties.list_index)?;
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
         self.edit_mut(id).merge_paragraph(properties, label);
         Ok(())

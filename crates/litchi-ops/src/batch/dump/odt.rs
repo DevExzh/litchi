@@ -66,11 +66,17 @@ pub(super) fn omitted(
         return;
     };
     if p.is_numbered() {
+        let explicit = props.get(crate::Key::wire("numId")).is_some();
+        if explicit {
+            *warned |= 8;
+        }
         let kind = props
             .get(crate::Key::wire("listStyle"))
             .and_then(super::PropValue::as_text);
         let start = crate::Key::wire("start");
-        let boundary = if kind == Some("ordered") && props.get(start.clone()).is_none() {
+        // A new explicit list restarts at the level's own start value.
+        let boundary = if !explicit && kind == Some("ordered") && props.get(start.clone()).is_none()
+        {
             p.list_boundary()
         } else {
             None
@@ -273,7 +279,8 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
     let Some(file) = blank.odt_family() else {
         return Ok(());
     };
-    let (items, mut skipped) = odt.list_seeds(file.body()?, left)?;
+    let mut originals = Vec::new();
+    let (items, mut skipped) = odt.list_seeds(file.body()?, left, &mut originals)?;
     let count = items.len();
     if count != 0 {
         for props in items {
@@ -282,7 +289,31 @@ pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -
         out.items[1..].rotate_right(count);
         if !history::fits(out, blank, 0, limits.max_snapshot_bytes())? {
             out.items.drain(1..=count);
+            originals.clear();
             skipped = true;
+        }
+    }
+    // Replay starts with the built-in style. Omitted definitions must never
+    // leave dangling references in paragraph assignments.
+    if out.omitted_odt & 8 != 0 {
+        for item in &mut out.items {
+            if let Some(props) = &mut item.props {
+                props.retain(&mut |key, value| {
+                    if key != "numId" {
+                        return true;
+                    }
+                    let Some(index) = value
+                        .as_text()
+                        .and_then(|id| id.parse::<u32>().ok())
+                        .and_then(|id| originals.binary_search(&id).ok())
+                    else {
+                        skipped = true;
+                        return false;
+                    };
+                    *value = (index + 1).to_string().into();
+                    true
+                });
+            }
         }
     }
     if skipped {

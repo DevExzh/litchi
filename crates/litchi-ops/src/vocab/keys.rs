@@ -1326,7 +1326,7 @@ pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
 /// `numCount` (int, read only): numbering in doc, docx, odm, odt, oth.
 pub const NUM_COUNT: PropKey<i64> = PropKey::new("numCount");
 
-/// `numId` (int | string): paragraph, style in doc, docx, rtf.
+/// `numId` (int | string): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const NUM_ID: PropKey<i64> = PropKey::new("numId");
 
 /// `numLevel` (int | string): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -6017,6 +6017,10 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
 
+    /// `numId` (string), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
+
     /// `numLevel` (string), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -7594,7 +7598,7 @@ pub mod paragraph {
     pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
 
     /// `numId` (int | string), scoped to the `paragraph` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const NUM_ID: PropKey<i64> = PropKey::new("numId");
 
     /// `numLevel` (int | string), scoped to the `paragraph` element.
@@ -14155,6 +14159,9 @@ pub mod odm {
         /// `listStyle` in `odm`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `odm`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `odm`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -14431,6 +14438,9 @@ pub mod odt {
         /// `listStyle` in `odt`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `odt`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `odt`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
@@ -14542,6 +14552,9 @@ pub mod oth {
         /// `listStyle` in `oth`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `oth`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
         /// `numLevel` in `oth`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");

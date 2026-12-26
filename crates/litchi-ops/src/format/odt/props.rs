@@ -67,7 +67,7 @@ pub(crate) struct Groups<'a> {
     cell: Option<Option<Box<CellText>>>,
     paragraph: Option<&'a ParagraphProperties<'static>>,
     pub(super) text: Option<&'a TextProperties<'static>>,
-    numbering: Option<Option<litchi_odt::body::Numbering>>,
+    numbering: Option<Option<(litchi_odt::body::Numbering, Option<u32>, char)>>,
 }
 
 impl<'a> LeafNodeRef<'a> {
@@ -443,11 +443,11 @@ fn styled_value<'a>(
         (Kind::Heading, i) if i == super::spec::PARAGRAPH_PROPS.len() => {
             return int(leaf.node.attribute(Attribute::OutlineLevel));
         },
-        (Kind::Paragraph | Kind::Heading, 42..=45) => {
+        (Kind::Paragraph | Kind::Heading, 42..=46) => {
             return super::write::lists::value(
                 (*groups
                     .numbering
-                    .get_or_insert_with(|| leaf.node.numbering()))?,
+                    .get_or_insert_with(|| leaf.node.list_binding()))?,
                 index,
             );
         },

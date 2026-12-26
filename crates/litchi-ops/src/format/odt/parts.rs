@@ -564,7 +564,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
 }
 
 /// The DOCX `numFmt` of an ODF `style:num-format`.
-fn num_format(format: &str) -> Cow<'static, str> {
+pub(super) fn num_format(format: &str) -> Cow<'static, str> {
     Cow::Borrowed(match format {
         "1" => "decimal",
         "a" => "lowerLetter",

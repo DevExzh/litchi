@@ -742,6 +742,12 @@
           "set": false,
           "get": true
         },
+        "numId": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "font.latin": {
           "type": "string",
           "add": true,
@@ -1207,6 +1213,12 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "numId": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "font.latin": {

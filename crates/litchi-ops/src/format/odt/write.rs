@@ -398,7 +398,7 @@ fn translate(
         let supplied = key.as_str();
         let key = spec.name;
         if let Some(assignments) = &mut paragraph
-            && assignments.stage(&mut staged, node, index, value, props, supplied)?
+            && assignments.stage(&mut staged, node, index, (supplied, value), props, body)?
         {
             continue;
         }

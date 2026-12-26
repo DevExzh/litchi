@@ -21,11 +21,13 @@ pub(super) struct Lists {
     names: [Option<String>; 2],
     append: [Option<u32>; 2],
     last_id: u32,
+    explicit: Option<(u32, u32)>,
 }
 
 impl Lists {
     pub(super) fn break_sequence(&mut self) {
         self.append = [Some(0); 2];
+        self.explicit = None;
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -34,6 +36,7 @@ pub(super) struct Label {
     group: u32,
     bullet: bool,
     nested: bool,
+    index: Option<u32>,
 }
 
 impl super::NodeEdit {
@@ -47,6 +50,7 @@ impl super::NodeEdit {
         if label.is_some() {
             self.numbering = label;
             paragraph.numbering = None;
+            paragraph.list_index = None;
             if paragraph.is_empty() {
                 self.paragraph_properties = None;
             }
@@ -61,6 +65,7 @@ impl super::BodyEdits {
         &mut self,
         node: Node<'_>,
         numbering: Option<Numbering>,
+        index: Option<u32>,
     ) -> Result<Option<Box<Label>>> {
         let Some(n) = numbering else {
             return Ok(None);
@@ -68,10 +73,26 @@ impl super::BodyEdits {
         if !node.can_edit_numbering() {
             return Err(invalid("the list contains markup outside this paragraph"));
         }
-        let label = self.label(node.body(), Some(node), n)?;
+        let label = self.label(node.body(), Some(node), n, index)?;
         Ok(Some(Box::new(label)))
     }
 }
+impl Body<'_> {
+    /// Whether adding generic paragraphs would reproduce this declaration.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn implicit_list(self, name: &str) -> bool {
+        let bullet = match name.trim_end_matches('_') {
+            "litchi_Bullet" => true,
+            "litchi_Decimal" => false,
+            _ => return false,
+        };
+        StyleAllocator::default()
+            .list_name(self, bullet)
+            .is_ok_and(|v| v == name)
+    }
+}
+
 impl StyleAllocator {
     #[cold]
     fn list_name(&mut self, body: Body<'_>, bullet: bool) -> Result<&str> {
@@ -129,6 +150,7 @@ impl super::BodyEdits {
         body: Body<'_>,
         target: Option<Node<'_>>,
         numbering: Numbering,
+        index: Option<u32>,
     ) -> Result<Label> {
         let (bullet, level, start) = match numbering {
             Numbering::None => {
@@ -138,19 +160,52 @@ impl super::BodyEdits {
             Numbering::Ordered(level, start) => (false, level, start),
         };
         let kind = usize::from(bullet);
-        let mut group = match target {
-            Some(node) => node
-                .wrapper()
-                .filter(|w| w.group != 0 && w.bullet == bullet)
-                .map(|w| w.group)
-                .or_else(|| self.nearest(node.previous_block(), bullet, !node.is_numbered())),
-            None => self.styles.lists.append[kind].or_else(|| {
-                self.nearest(
-                    body.node(NodeId(body.data(NodeId::BODY).last_child)),
-                    bullet,
-                    true,
-                )
-            }),
+        let explicit = index
+            .map(|id| {
+                body.explicit_list(id, level)
+                    .filter(|(_, b)| *b == bullet)
+                    .ok_or_else(|| invalid("missing ODT list level"))
+            })
+            .transpose()?;
+        let mut group = if let Some(id) = index {
+            let prior = match target {
+                Some(n) if n.list_binding().is_some_and(|(_, i, _)| i == index) => Some(n),
+                Some(n) => n.previous_block(),
+                None => body.node(NodeId(body.data(NodeId::BODY).last_child)),
+            };
+            let last = self.styles.lists.explicit;
+            if target.is_none()
+                && let Some((old, group)) = last
+            {
+                (old == id).then_some(group)
+            } else if target.is_none() && self.styles.lists.append.iter().any(Option::is_some) {
+                None
+            } else if let Some(label) = prior
+                .and_then(|p| self.nodes.get(&p.id().0))
+                .and_then(|e| e.numbering.as_deref())
+            {
+                (label.index == index).then_some(label.group)
+            } else {
+                prior
+                    .filter(|n| n.list_binding().is_some_and(|(_, i, _)| i == index))
+                    .and_then(|n| n.wrapper())
+                    .map(|w| w.group)
+            }
+        } else {
+            match target {
+                Some(node) => node
+                    .wrapper()
+                    .filter(|w| w.group != 0 && w.bullet == bullet)
+                    .map(|w| w.group)
+                    .or_else(|| self.nearest(node.previous_block(), bullet, !node.is_numbered())),
+                None => self.styles.lists.append[kind].or_else(|| {
+                    self.nearest(
+                        body.node(NodeId(body.data(NodeId::BODY).last_child)),
+                        bullet,
+                        true,
+                    )
+                }),
+            }
         }
         .unwrap_or_default();
         let lists = &mut self.styles.lists;
@@ -172,7 +227,12 @@ impl super::BodyEdits {
             lists.last_id = group;
         }
         if target.is_none() {
-            lists.append[kind] = Some(group);
+            lists.explicit = index.map(|id| (id, group));
+            if index.is_some() {
+                lists.append = [Some(0); 2];
+            } else {
+                lists.append[kind] = Some(group);
+            }
             if bullet && level == 0 {
                 lists.append[0] = Some(0);
             }
@@ -182,13 +242,17 @@ impl super::BodyEdits {
         let first = target
             .and_then(|n| n.wrapper().filter(|w| w.group == group))
             .is_some_and(|w| w.is_first(body));
-        let name = self.styles.list_name(body, bullet)?;
+        let name = match &explicit {
+            Some((name, _)) => name.as_str(),
+            None => self.styles.list_name(body, bullet)?,
+        };
         open(&mut out, t, name, group, first, level, start);
         Ok(Label {
             open: out,
             group,
             bullet,
             nested: level > 0,
+            index,
         })
     }
 
@@ -201,9 +265,17 @@ impl super::BodyEdits {
                 .get(&n.id().0)
                 .and_then(|e| e.numbering.as_deref())
             {
+                if label.index.is_some() {
+                    break;
+                }
                 (label.group, label.bullet, label.nested)
             } else {
                 let w = n.wrapper()?;
+                if w.tag(n.body())
+                    .contains(crate::body::numbering::LIST_PREFIX)
+                {
+                    break;
+                }
                 (w.group, w.bullet, w.nested(n))
             };
             if group == 0 || kind == bullet {

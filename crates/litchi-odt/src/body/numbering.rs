@@ -6,6 +6,8 @@ use super::{
 };
 use std::ops::Range;
 
+pub(super) const LIST_PREFIX: &str = "litchi_Number";
+
 /// The list label on a paragraph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Numbering {
@@ -49,6 +51,21 @@ impl Wrapper {
 }
 
 impl Body<'_> {
+    /// Resolve a style created for an explicit list reference.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn explicit_list(&self, index: u32, depth: u8) -> Option<(String, bool)> {
+        let style = self.list_parts()?.list_styles().nth(index as usize)?;
+        let name = style.name()?;
+        if !name.starts_with(LIST_PREFIX)
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return None;
+        }
+        let kind = style.level(u16::from(depth) + 1)?.kind();
+        (kind != ListLevelKind::Image).then(|| (name.into_owned(), kind == ListLevelKind::Bullet))
+    }
+
     /// The list declarations in the style headers, without scanning body content.
     #[doc(hidden)]
     #[must_use]
@@ -106,6 +123,13 @@ impl<'a> Node<'a> {
     /// additional paragraphs of the same item do not have a separate label.
     #[must_use]
     pub fn numbering(self) -> Option<Numbering> {
+        self.list_binding().map(|(n, _, _)| n)
+    }
+
+    /// The paragraph label, explicit list style index and number token.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn list_binding(self) -> Option<(Numbering, Option<u32>, char)> {
         let (name, level, start) = if let Some(w) = self.wrapper() {
             let tag = &self.body.content[w.start as usize..w.open_end as usize];
             let attr = |key| xml::attribute(tag, self.body.prefixes(), Ns::Text, key);
@@ -154,13 +178,22 @@ impl<'a> Node<'a> {
             }
             (name?, level, item.raw_attribute(Ns::Text, "start-value"))
         };
-        let entry = self.body.list_parts()?.list_style(&name)?.level(level)?;
+        let style = self.body.list_parts()?.list_style(&name)?;
+        let id = name
+            .starts_with(LIST_PREFIX)
+            .then_some(style.index() as u32);
+        let entry = style.level(level)?;
         let depth = u8::try_from(level.checked_sub(1)?)
             .ok()
             .filter(|v| *v <= 8)?;
         match entry.kind() {
-            ListLevelKind::Bullet => Some(Numbering::Bullet(depth)),
-            ListLevelKind::Number if entry.num_format().as_deref() == Some("1") => {
+            ListLevelKind::Bullet => Some((Numbering::Bullet(depth), id, '•')),
+            ListLevelKind::Number => {
+                let token = entry.num_format()?;
+                if token != "1" && id.is_none() {
+                    return None;
+                }
+                let fmt = token.chars().next().unwrap_or_default();
                 let restart = match start {
                     Some(s) => Some(s.parse::<u16>().ok().filter(|v| *v <= 32767)?),
                     None => {
@@ -186,7 +219,7 @@ impl<'a> Node<'a> {
                         }
                     },
                 };
-                Some(Numbering::Ordered(depth, restart))
+                Some((Numbering::Ordered(depth, restart), id, fmt))
             },
             _ => None,
         }

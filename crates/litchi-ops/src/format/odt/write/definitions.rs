@@ -105,6 +105,7 @@ impl super::Node<'_> {
         &self,
         blank: litchi_odt::body::Body<'_>,
         limit: usize,
+        originals: &mut Vec<u32>,
     ) -> Result<(Vec<Props<'static>>, bool)> {
         let mut definitions = Vec::new();
         let body = self.odt.body()?;
@@ -124,6 +125,9 @@ impl super::Node<'_> {
                     .and_then(|p| p.list_styles().next())
                     .is_some_and(|default| list.same_declaration(default))
             {
+                continue;
+            }
+            if list.name().is_some_and(|n| body.implicit_list(&n)) {
                 continue;
             }
             let count = list.levels().len();
@@ -178,6 +182,7 @@ impl super::Node<'_> {
                     props.push(k.clone(), v.clone());
                 }
             }
+            originals.push(list.index() as u32);
             definitions.push(props);
         }
         Ok((definitions, skipped))
