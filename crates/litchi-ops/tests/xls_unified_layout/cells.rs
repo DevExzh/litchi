@@ -63,6 +63,20 @@ fn typed_cells_with_hyperlinks() {
         )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), saved);
+    let alias = file
+        .set(
+            "/Data/C1",
+            props! {Key::wire("screentip")=>"Tip",Key::wire("url")=>"#Data!A1"},
+        )
+        .unwrap();
+    assert_eq!(
+        property(&alias, "/Data/C1", "tooltip").as_deref(),
+        Some("Tip")
+    );
+    let cleared = alias
+        .set("/Data/C1", props! {Key::wire("link")=>"none"})
+        .unwrap();
+    assert_eq!(property(&cleared, "/Data/C1", "link"), None);
     let changed = file
         .set("/Data/C1", props! {Key::wire("display")=>"Next"})
         .unwrap();

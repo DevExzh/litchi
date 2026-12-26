@@ -33,7 +33,13 @@ impl Xls {
                 ));
             }
             match key {
-                CellKey::Link => target = Some(text),
+                CellKey::Link => {
+                    target = Some(if text.eq_ignore_ascii_case("none") {
+                        String::new()
+                    } else {
+                        text
+                    })
+                },
                 CellKey::Tooltip => tooltip = Some(text),
                 CellKey::Display => display = Some(text),
                 _ => unreachable!("only cell link fields are admitted"),
@@ -42,7 +48,11 @@ impl Xls {
         let wire = |name: &'static str| {
             props
                 .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .find(|(k, _)| {
+                    LINK_TABLE
+                        .lookup(k.as_str())
+                        .is_some_and(|(_, e)| e.spec.name == name)
+                })
                 .map_or(name, |(k, _)| k.as_str())
         };
         let remaining = limits

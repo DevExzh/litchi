@@ -143,7 +143,7 @@ const fn workbook_cell_prop(name: &str) -> PropSpec {
     panic!("XLS cell key is not a shared workbook cell property")
 }
 
-pub(in crate::format::xls) const LINK_TABLE: Table<CellKey, 3, 0> = Table::new(
+pub(in crate::format::xls) static LINK_TABLE: Table<CellKey, 3, 2> = Table::new(
     [
         Entry {
             spec: PropSpec::new("link", ValueType::Text),
@@ -164,7 +164,16 @@ pub(in crate::format::xls) const LINK_TABLE: Table<CellKey, 3, 0> = Table::new(
             clear: true,
         },
     ],
-    [],
+    [
+        Alias {
+            name: "screentip",
+            entry: 1,
+        },
+        Alias {
+            name: "url",
+            entry: 0,
+        },
+    ],
 );
 
 pub(in crate::format::xls) fn has_link(props: &crate::Props<'_>) -> bool {
