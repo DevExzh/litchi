@@ -68,15 +68,13 @@ impl<'a> Page<'a> {
         // In ODF an active header or footer starts at the page margin.
         // Both spellings address one attribute, regardless of input order.
         for (alias, side) in [(14, 3), (15, 4)] {
-            if let Some(name) = self.names[alias].take() {
-                if !geometry.has_region(PAGE_KEYS[side]) || self.names[side].is_some() {
-                    return Err(unsupported(name));
-                }
-                self.names[side] = Some(name);
-                self.requested[side] = self.requested[alias].take();
+            if let Some(name) = self.names[alias]
+                && self.names[side].is_some()
+            {
+                return Err(unsupported(name));
             }
         }
-        let mut current = PAGE_KEYS.map(|k| document::page_value(&geometry, k));
+        let mut current = document::page_values(&geometry);
         if let Some(Value::Token(orientation)) = self.requested[2]
             && current[2] != self.requested[2]
             && (self.requested[0].is_none() || self.requested[1].is_none())
@@ -118,7 +116,8 @@ impl<'a> Page<'a> {
             }
         }
         let mut changes = Vec::new();
-        for (i, requested) in self.requested.into_iter().enumerate() {
+        for (i, slot) in self.requested.iter_mut().enumerate() {
+            let requested = slot.take();
             if requested == current[i] {
                 continue;
             }

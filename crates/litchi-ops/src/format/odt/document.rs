@@ -40,10 +40,10 @@ pub(super) static PAGE_KEYS: [P; 16] = [
     P::Separator,
     P::Mirrored,
     P::Gutter,
-    P::Top,
-    P::Bottom,
+    P::Header,
+    P::Footer,
 ];
-pub(super) static PAGE_PROPS: [PropSpec; PAGE_KEYS.len()] = [
+static PAGE_FIELDS: [PropSpec; PAGE_KEYS.len()] = [
     write("pageWidth", EXTENT),
     write("pageHeight", EXTENT),
     write("orientation", ValueType::Token(&ORIENTATION)),
@@ -125,9 +125,14 @@ pub(super) struct Page {
     omitted: bool,
 }
 
+#[inline(never)]
+pub(super) fn page_values(page: &Geometry<'_>) -> [Option<Value<'static>>; PAGE_KEYS.len()] {
+    std::array::from_fn(|i| page_value(page, PAGE_KEYS[i]))
+}
+
 impl Page {
     fn read(page: Geometry<'_>) -> Self {
-        let mut values = PAGE_KEYS.map(|key| page_value(&page, key));
+        let values = page_values(&page);
         let mut omitted = page.has_other_layouts() || page.has_explicit_columns();
         for (&key, value) in PAGE_KEYS.iter().zip(&values) {
             if key == P::Separator || key == P::Gap && values[9] == Some(Value::Int(1)) {
@@ -136,11 +141,6 @@ impl Page {
             if value.is_none() && page.get(key).is_some() {
                 omitted = true;
                 break;
-            }
-        }
-        for i in 14..=15 {
-            if !page.has_region(PAGE_KEYS[i]) {
-                values[i] = None;
             }
         }
         Self { values, omitted }
@@ -172,22 +172,25 @@ impl super::Odt {
 /// Indices into the metadata projection in document property order.
 pub(super) const INDICES: [usize; 9] = [0, 1, 2, 3, 4, 6, 7, 8, 10];
 
-pub(super) use super::write::defaults::PROPS as DEFAULT_PROPS;
-pub(super) const DEFAULT_START: usize = INDICES.len() + PAGE_PROPS.len();
+use super::write::defaults::FIELDS;
+pub(super) const DEFAULT_START: usize = INDICES.len() + PAGE_FIELDS.len();
+pub(super) static PAGE_PROPS: &[PropSpec] =
+    PROPS.split_at(DEFAULT_START).0.split_at(INDICES.len()).1;
+pub(super) static DEFAULT_PROPS: &[PropSpec] = PROPS.split_at(DEFAULT_START).1;
 
 pub(super) static PROPS: &[PropSpec] = &{
-    let mut props = [METADATA_PROPS[0]; DEFAULT_START + DEFAULT_PROPS.len()];
+    let mut props = [METADATA_PROPS[0]; DEFAULT_START + FIELDS.len()];
     let mut i = 0;
     while i < INDICES.len() {
         props[i] = METADATA_PROPS[INDICES[i]];
         i += 1;
     }
     while i < DEFAULT_START {
-        props[i] = PAGE_PROPS[i - INDICES.len()];
+        props[i] = PAGE_FIELDS[i - INDICES.len()];
         i += 1;
     }
     while i < props.len() {
-        props[i] = DEFAULT_PROPS[i - DEFAULT_START];
+        props[i] = FIELDS[i - DEFAULT_START];
         i += 1;
     }
     props

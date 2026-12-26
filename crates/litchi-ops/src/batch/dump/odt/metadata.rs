@@ -38,6 +38,34 @@ pub(in crate::batch::dump) fn document_properties(
             Some("trackRevisions"),
         );
     }
+    let mut regions = [false; 2];
+    let before = out.items.len();
+    let mut omitted = odt.dump_regions(&mut |header, props| {
+        regions[usize::from(!header)] = true;
+        out.add(
+            "/",
+            if header {
+                ElementKind::Header
+            } else {
+                ElementKind::Footer
+            },
+            props,
+        );
+    })?;
+    let limits = SemanticLimits::default();
+    if out.items.len() > before
+        && (out.items.len() > limits.max_operations()
+            || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
+    {
+        out.items.truncate(before);
+        regions = [false; 2];
+        omitted = false;
+        warn(
+            out,
+            "dump skipped the headers and footers to keep the batch within the replay limits",
+            None,
+        );
+    }
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
     if writable || page {
@@ -56,18 +84,25 @@ pub(in crate::batch::dump) fn document_properties(
         )? {
             warning = Some("dump skipped ODT metadata to stay within the replay history limit");
         } else {
-            // The page margins already carry these distances. Regions are
-            // added later, so the region-specific names are not yet usable.
             let mut props = out.props(
                 root,
                 ElementKind::Document,
                 Command::Set,
-                if locked {
-                    &["marginHeader", "marginFooter", "trackRevisions"]
-                } else {
-                    &["marginHeader", "marginFooter"]
-                },
+                if locked { &["trackRevisions"] } else { &[] },
             )?;
+            // Region offsets share their ODF attributes with the page
+            // margins. Use the specific spelling once its region exists.
+            for (present, name, side) in [
+                (regions[0], "marginHeader", "marginTop"),
+                (regions[1], "marginFooter", "marginBottom"),
+            ] {
+                let skip = if present && props.get(crate::Key::wire(name)).is_some() {
+                    side
+                } else {
+                    name
+                };
+                props.retain(&mut |k, _| k != skip);
+            }
             if props.is_empty() && !locked {
                 warning = Some("dump skipped unreadable ODT document properties");
             }
@@ -81,31 +116,6 @@ pub(in crate::batch::dump) fn document_properties(
     }
     if let Some(message) = warning {
         warn(out, message, Some("metadata"));
-    }
-    let before = out.items.len();
-    let mut omitted = odt.dump_regions(&mut |header, props| {
-        out.add(
-            "/",
-            if header {
-                ElementKind::Header
-            } else {
-                ElementKind::Footer
-            },
-            props,
-        );
-    })?;
-    let limits = SemanticLimits::default();
-    if out.items.len() > before
-        && (out.items.len() > limits.max_operations()
-            || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
-    {
-        out.items.truncate(before);
-        omitted = false;
-        warn(
-            out,
-            "dump skipped the headers and footers to keep the batch within the replay limits",
-            None,
-        );
     }
     if omitted {
         warn(

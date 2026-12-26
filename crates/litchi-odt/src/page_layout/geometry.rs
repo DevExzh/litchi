@@ -36,6 +36,10 @@ pub enum Property {
     Mirrored,
     /// Binding offset within the page margin.
     Gutter,
+    /// Page offset of an active header.
+    Header,
+    /// Page offset of an active footer.
+    Footer,
 }
 
 impl Property {
@@ -44,8 +48,8 @@ impl Property {
             Self::Width => (Ns::Fo, "page-width"),
             Self::Height => (Ns::Fo, "page-height"),
             Self::Orientation => (Ns::Style, "print-orientation"),
-            Self::Top => (Ns::Fo, "margin-top"),
-            Self::Bottom => (Ns::Fo, "margin-bottom"),
+            Self::Top | Self::Header => (Ns::Fo, "margin-top"),
+            Self::Bottom | Self::Footer => (Ns::Fo, "margin-bottom"),
             Self::Left => (Ns::Fo, "margin-left"),
             Self::Right => (Ns::Fo, "margin-right"),
             Self::NumberFormat => (Ns::Style, "num-format"),
@@ -66,6 +70,7 @@ struct Layout {
     properties: u32,
     columns: u32,
     separator: u32,
+    regions: [[u32; 2]; 2],
     explicit: bool,
 }
 
@@ -78,6 +83,7 @@ pub(crate) struct Index {
     automatic: Option<usize>,
     masters: Option<usize>,
     container: usize,
+    region: Option<usize>,
     in_masters: bool,
     first: Option<usize>,
     in_first: bool,
@@ -163,6 +169,21 @@ impl Index {
             let Some(layout) = self.layouts.last_mut() else {
                 return;
             };
+            if depth == 3 {
+                self.region = match local {
+                    b"header-style" => Some(0),
+                    b"footer-style" => Some(1),
+                    _ => None,
+                };
+            }
+            if let Some(i) = self.region {
+                if depth == 3 || (depth == 4 && local == b"header-footer-properties") {
+                    let slot = &mut layout.regions[i][depth - 3];
+                    *slot = if *slot == 0 { offset } else { u32::MAX };
+                    self.container = depth;
+                }
+                return;
+            }
             let slot = match (depth, local) {
                 (3, b"page-layout-properties") => &mut layout.properties,
                 (4, b"columns") => &mut layout.columns,
@@ -203,6 +224,7 @@ impl Index {
         let mut columns = None;
         let mut separator = None;
         let mut explicit = false;
+        let mut region_styles = [[None; 2]; 2];
         if let Some(at) = self.first {
             let master = tag(at, Ns::Style, "master-page")?;
             let name = attribute(master, &p, Ns::Style, "page-layout-name")?;
@@ -228,6 +250,16 @@ impl Index {
                         return None;
                     }
                     explicit = row.explicit;
+                    for (pair, offsets) in region_styles.iter_mut().zip(row.regions) {
+                        for (value, offset) in pair.iter_mut().zip(offsets) {
+                            if offset == u32::MAX {
+                                *value = Some("");
+                            } else if offset != 0 {
+                                let at = offset as usize;
+                                *value = xml::tag_end(xml.as_bytes(), at).map(|end| &xml[at..end]);
+                            }
+                        }
+                    }
                     if row.columns != 0 {
                         columns = Some(tag(row.columns as usize, Ns::Style, "columns")?);
                     }
@@ -288,6 +320,7 @@ impl Index {
                 })
         });
         Some(Geometry {
+            region_styles,
             gutter_supported,
             regions,
             values,
@@ -327,6 +360,7 @@ pub struct Geometry<'a> {
     explicit: bool,
     additional: bool,
     regions: [bool; 2],
+    pub(crate) region_styles: [[Option<&'a str>; 2]; 2],
     gutter_supported: bool,
 }
 
@@ -337,14 +371,16 @@ impl<'a> Geometry<'a> {
         self.additional
     }
 
-    /// Whether this margin measures the distance to a header or footer.
-    #[must_use]
-    pub fn has_region(&self, key: Property) -> bool {
-        match key {
-            Property::Top => self.regions[0],
-            Property::Bottom => self.regions[1],
-            _ => false,
-        }
+    fn region_available(&self, i: usize) -> bool {
+        let [style, properties] = self.region_styles[i];
+        let bound = |tag: &str, local: &str| {
+            self.prefixes
+                .is(xml::tag_name(tag).as_bytes(), Ns::Style, local)
+                && !tag.contains("xmlns:")
+        };
+        self.regions[i]
+            && style.is_none_or(|tag| bound(tag, ["header-style", "footer-style"][i]))
+            && properties.is_none_or(|tag| bound(tag, "header-footer-properties"))
     }
 
     /// Whether the layout can carry this assignment without losing other values.
@@ -352,10 +388,20 @@ impl<'a> Geometry<'a> {
     pub fn supports(&self, key: Property) -> bool {
         if matches!(
             key,
-            Property::Top | Property::Bottom | Property::Left | Property::Right
+            Property::Top
+                | Property::Bottom
+                | Property::Left
+                | Property::Right
+                | Property::Header
+                | Property::Footer
         ) && let Some(tag) = self.properties
             && let Some(margin) = attribute(tag, &self.prefixes, Ns::Fo, "margin")
             && litchi_odf_common::value::parse_length(&margin).is_err()
+        {
+            return false;
+        }
+        if matches!(key, Property::Header | Property::Footer)
+            && !self.region_available(usize::from(key == Property::Footer))
         {
             return false;
         }
@@ -383,6 +429,20 @@ impl<'a> Geometry<'a> {
     #[must_use]
     pub fn get(&self, key: Property) -> Option<Cow<'a, str>> {
         let (ns, local) = key.attribute();
+        if matches!(key, Property::Header | Property::Footer) {
+            let i = usize::from(key == Property::Footer);
+            if !self.region_available(i) {
+                return None;
+            }
+            // Without a height Word treats this as a body margin instead.
+            attribute(
+                self.region_styles[i][1]?,
+                &self.prefixes,
+                Ns::Fo,
+                "min-height",
+            )?;
+            return self.get([Property::Top, Property::Bottom][i]);
+        }
         if key == Property::Gutter && self.gutter_supported {
             return attribute(self.properties?, &self.prefixes, ns, local);
         }

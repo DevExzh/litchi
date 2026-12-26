@@ -42,7 +42,7 @@ pub(super) fn set(
             })
     };
     let mut prepared = None;
-    let page_keys = has(&document::PAGE_PROPS);
+    let page_keys = has(document::PAGE_PROPS);
     if has(&document::DEFAULT_PROPS[..16]) || (page_keys && !file.is_flat()) {
         if let Some(flat) = file.flat() {
             if let Some(expanded) = flat.with_style_container().map_err(super::core_error)? {

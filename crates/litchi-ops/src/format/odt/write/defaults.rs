@@ -1,6 +1,6 @@
 //! Document-wide defaults. The Western face also supplies unset script
 //! slots on a font change, regardless of the order of the assignments.
-use super::super::{OdtOwner, props};
+use super::super::{OdtOwner, document::DEFAULT_PROPS as PROPS, props};
 use super::{
     Code, Coerced, Odt, PropValue, Result, ValueType, coerce, formatting, refusal, spec, wrong,
 };
@@ -29,7 +29,7 @@ static ALIGN: Tokens = Tokens::new(
 );
 
 use spec::write;
-pub(in crate::format::odt) static PROPS: [PropSpec; 17] = [
+pub(in crate::format::odt) static FIELDS: [PropSpec; 17] = [
     write("docDefaults.font", ValueType::Text),
     write("docDefaults.font.eastAsia", ValueType::Text),
     write("docDefaults.font.complexScript", ValueType::Text),
@@ -129,7 +129,7 @@ fn value(d: &Defaults<'_>, i: usize) -> Option<Value<'static>> {
     }
 }
 
-pub(in crate::format::odt) type Values = [Option<Value<'static>>; PROPS.len()];
+pub(in crate::format::odt) type Values = [Option<Value<'static>>; FIELDS.len()];
 
 impl Odt {
     pub(in crate::format::odt) fn tracking(&self) -> Result<litchi_odt::metadata::Tracking> {
@@ -208,7 +208,7 @@ fn spacing(s: &str) -> Result<LineHeight> {
 
 #[derive(Default)]
 pub(super) struct Assignments<'a> {
-    names: [Option<&'a str>; PROPS.len()],
+    names: [Option<&'a str>; FIELDS.len()],
     change: DefaultsUpdate,
     tracking: Option<bool>,
 }
@@ -231,6 +231,7 @@ impl<'a> Assignments<'a> {
         Ok(true)
     }
 
+    #[cold]
     fn assign(&mut self, i: usize, name: &'a str, v: &PropValue<'_>) -> Result<()> {
         if self.names[i].replace(name).is_some() {
             return Err(refusal(Code::InvalidArgument, "repeated document default"));
@@ -287,6 +288,8 @@ impl<'a> Assignments<'a> {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn stage(mut self, file: &Odt, edit: &mut Edit) -> Result<()> {
         if let Some(enabled) = self.tracking
             && let Some(key) = self.names[16].take()

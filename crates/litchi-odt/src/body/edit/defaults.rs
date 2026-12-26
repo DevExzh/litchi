@@ -6,6 +6,8 @@ use super::{
 use crate::metadata::{Defaults, DefaultsUpdate};
 
 impl BodyEdits {
+    #[cold]
+    #[inline(never)]
     pub(crate) fn set_defaults(
         &mut self,
         body: Body<'_>,

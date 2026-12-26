@@ -453,7 +453,9 @@ or a fixed length such as `14pt`.
 `defaultTabStop` accepts a positive interval in twips or a length such as
 `36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
 breaking and `overflowPunct` for hanging punctuation. `trackRevisions`
-controls the tracking switch. Existing changes stay in the document.
+controls the tracking switch in Writer. Existing changes stay in the
+document. Word can open an ODT with tracking switched off even when the
+file requests it.
 
 ## ODT and FODT page layout
 
@@ -468,8 +470,11 @@ With a header, `marginTop` measures the distance from the page edge to
 the header. Without a header it measures the distance to the body text.
 Use `marginHeader` when a header is active and `marginFooter` when a footer
 is active. These are the same distances as `marginTop` and `marginBottom`
-respectively. Set each distance once. `mirrorMargins` enables facing pages
-and `marginGutter` sets the binding offset within the margin in LibreOffice.
+respectively. Set each distance once. When an offset needs a region height
+for Word and none is present, the edit supplies a 24 pt minimum.
+
+In Writer, `mirrorMargins` enables facing pages and `marginGutter` sets the
+binding offset within the page margin. Word ignores these two ODT settings.
 
 LibreOffice can save individual column widths. Those layouts keep their
 column count and gap. A single column can store a gap for later use.

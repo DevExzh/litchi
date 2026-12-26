@@ -3,6 +3,8 @@ use super::{Body, BodyEdits, Ns, Result, page, rewrite_tag, xml};
 use litchi_core::Error;
 
 impl BodyEdits {
+    #[cold]
+    #[inline(never)]
     pub(crate) fn set_track_revisions(
         &mut self,
         body: Body<'_>,
