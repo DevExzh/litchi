@@ -203,19 +203,6 @@ pub(super) fn removal(xml: &str, spans: &[Span], span: &Span) -> Range<usize> {
     span.start..span.end
 }
 
-/// A title can disappear with its only row or column. Other names still
-/// follow the ordinary rules for deleting a referenced range.
-pub(super) fn remove_line(sheet: &str, mut axes: Axes, rows: bool, at: u32) -> Option<String> {
-    if axes[usize::from(rows)].take()? != (at..at.checked_add(1)?) {
-        return None;
-    }
-    Some(if axes == [None, None] {
-        String::new()
-    } else {
-        expression(sheet, axes[0].as_ref(), axes[1].as_ref()).1
-    })
-}
-
 /// Excel writes a single band as a full-grid named range.
 pub(super) fn retarget(tag: &str, sheet: &str, axes: &Axes, range: bool) -> Result<String> {
     let [cols, rows] = axes;

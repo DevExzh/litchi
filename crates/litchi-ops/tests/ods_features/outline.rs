@@ -434,3 +434,88 @@ fn excel_single_title_range_can_move_copy_and_disappear() {
         );
     }
 }
+
+#[test]
+fn inserted_title_lines_share_the_header_boundaries() {
+    let file = super::workbook()
+        .set(
+            "/Sheet1",
+            props! {
+                Key::wire("printTitleRows")=>"2:3",Key::wire("printTitleCols")=>"B:C"
+            },
+        )
+        .must();
+    let add = |kind: &'static str, index| {
+        let mut item = litchi_ops::BatchItem::new("add");
+        item.parent = Some("/Sheet1".into());
+        item.kind = Some(kind.into());
+        item.index = Some(index);
+        item
+    };
+    for (items, key, want, reference) in [
+        (
+            vec![add("row", 1)],
+            "printTitleRows",
+            "2:4",
+            "[Sheet1.$2:.$4]",
+        ),
+        (
+            vec![add("col", 1)],
+            "printTitleCols",
+            "B:D",
+            "[Sheet1.$B:.$D]",
+        ),
+        (
+            vec![add("row", 1), add("row", 2)],
+            "printTitleRows",
+            "2:5",
+            "[Sheet1.$2:.$5]",
+        ),
+    ] {
+        let tx = file.batch(items, BatchMode::Atomic).must();
+        let book = tx.file();
+        assert_eq!(prop(book, "/Sheet1", key).as_deref(), Some(want));
+        let xml = part(book, "content.xml");
+        assert!(xml.contains(reference), "{xml}");
+        assert_eq!(
+            tx.patch().inverse().apply(book).must().to_bytes().must(),
+            file.to_bytes().must()
+        );
+    }
+}
+
+#[test]
+fn a_move_into_a_header_and_an_insert_after_a_blank_keep_the_name_in_sync() {
+    let file = super::workbook()
+        .set("/Sheet1", props! {Key::wire("printTitleRows")=>"2:3"})
+        .must();
+    let moved = file
+        .move_to(
+            "/Sheet1/row[1]",
+            litchi_ops::Placement::Position(litchi_core::Position::new(1)),
+        )
+        .must();
+    assert_eq!(
+        prop(&moved, "/Sheet1", "printTitleRows").as_deref(),
+        Some("1:3")
+    );
+    assert!(part(&moved, "content.xml").contains("[Sheet1.$1:.$3]"));
+    let empty = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .set("/Sheet1", props! {Key::wire("printTitleRows")=>"2:3"})
+        .must();
+    let book = empty
+        .add(
+            "/Sheet1",
+            super::NewNode::wire("row").at(litchi_ops::Placement::Position(
+                litchi_core::Position::new(1),
+            )),
+        )
+        .must()
+        .file;
+    assert_eq!(
+        prop(&book, "/Sheet1", "printTitleRows").as_deref(),
+        Some("2:4")
+    );
+    assert!(part(&book, "content.xml").contains("[Sheet1.$2:.$4]"));
+}
