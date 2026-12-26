@@ -1,20 +1,24 @@
-//! Project a linked data bar once, from its classic rule. The extension
-//! rule has no independently replayable priority.
-use super::{CfData, CfKey, Data, Item, Kind, Node, SheetHandle, Value, cf_value, list};
+//! Conditional formats replay in priority order. Each rule of a shared
+//! range gets its own command, including its own differential style.
+use super::{
+    CF_KEYS, CF_PROPS, CfData, CfKey, DifferentialStyle, Item, Node, SheetHandle, Value, cf_value,
+    differential_formats,
+};
 use crate::{Key, PropValue, Props, Result};
 use litchi_xlsx::conditional_formatting::{
-    Association, Axis, ColorRole, NamedColor, Payload, Source, ValueKind,
+    Association, Axis, ColorRole, DifferentialRef, Kind, NamedColor, Payload, Source, ValueKind,
 };
+use std::collections::HashMap;
+
+type Rules = Vec<(i32, Props<'static>)>;
 
 impl Node<'_> {
-    /// The bars of a sheet in the order of their priorities, so that a
-    /// replay, which numbers them as it adds them, lets the same bar win.
-    pub(crate) fn dump_data_bars(&self) -> Result<(Vec<Props<'static>>, bool)> {
+    pub(crate) fn dump_rules(&self, other: bool) -> Result<(Rules, bool, bool)> {
         let Item::Sheet(sheet) = self.item() else {
-            return Ok((Vec::new(), false));
+            return Ok(Default::default());
         };
         if !sheet.handle.is_grid() {
-            return Ok((Vec::new(), false));
+            return Ok(Default::default());
         }
         use litchi_xlsx::workbook::worksheet::DataBarMarkup;
         let markup = match &sheet.handle {
@@ -22,60 +26,159 @@ impl Node<'_> {
             SheetHandle::Source { sheet } => sheet.data_bar_markup()?,
         };
         let same_color = match markup {
-            DataBarMarkup::Absent => return Ok((Vec::new(), false)),
-            DataBarMarkup::Other => return Ok((Vec::new(), true)),
+            DataBarMarkup::Absent if !other => return Ok(Default::default()),
             DataBarMarkup::Candidate { same_color } => same_color,
+            _ => Vec::new(),
         };
-        let features = list(self.file(), sheet, Kind::Cf)?;
-        let rules = || {
-            features
-                .iter()
-                .filter_map(|feature| match &feature.data {
-                    Data::Cf(cf) => Some(cf),
-                    _ => None,
-                })
-                .flat_map(|cf| cf.formatting.rules.iter().map(move |rule| (cf, rule)))
-                .filter(|(_, rule)| matches!(rule.payload, Some(Payload::DataBar(_))))
-        };
-        // The bars that can replay, and all by priority.
-        let mut bars = Vec::new();
-        let mut order = Vec::new();
-        for (cf, rule) in rules() {
-            if !matches!(rule.extension_association, Association::EnhancesCore { .. }) {
-                let addressed = rule.source == Source::Core
-                    && cf
-                        .formatting
-                        .rules
-                        .first()
-                        .is_some_and(|r| std::ptr::eq(r, rule));
-                order.push((rule.priority.unwrap_or(0) as usize, bars.len()));
-                bars.push(
-                    addressed
-                        .then(|| replay(cf))
-                        .flatten()
-                        .map(|props| (&cf.formatting.ranges, props)),
-                );
+        let mut formats = sheet.handle.conditional_formats()?;
+        let mut extensions = HashMap::new();
+        let mut skip = false;
+        let mut skip_bars = false;
+        for f in &mut formats {
+            for rule in &mut f.rules {
+                if rule.source == Source::Core {
+                    continue;
+                }
+                if let Association::EnhancesCore { priority } = rule.extension_association
+                    && let Some(Payload::DataBar(bar)) = rule.payload.take()
+                {
+                    if !rule
+                        .extension_id
+                        .as_ref()
+                        .is_some_and(|id| same_color.contains(id))
+                    {
+                        extensions.insert(priority, (f.ranges.clone(), bar));
+                    } else {
+                        skip_bars = true
+                    }
+                } else {
+                    skip = true
+                }
             }
         }
-        order.sort_unstable();
-        for (cf, rule) in rules() {
-            if let Association::EnhancesCore { priority } = rule.extension_association
-                && let Ok(at) = order.binary_search_by_key(&(priority as usize), |(n, _)| *n)
-            {
-                let bar = &mut bars[order[at].1];
-                bar.take_if(|(ranges, _)| {
-                    **ranges != cf.formatting.ranges
-                        || rule
-                            .extension_id
-                            .as_ref()
-                            .is_some_and(|id| same_color.contains(id))
-                });
+        let mut rules = Vec::new();
+        let mut dxfs = None;
+        for mut formatting in formats {
+            let group = std::mem::take(&mut formatting.rules);
+            let mut cf = CfData {
+                formatting,
+                dxf: None,
+                bar: None,
+            };
+            for rule in group {
+                if rule.source != Source::Core {
+                    continue;
+                }
+                let priority = rule.priority.unwrap_or(0);
+                let bar = rule.rule_type == Some(Kind::DataBar);
+                let linked = bar && rule.extension_id.is_some();
+                let style = match &rule.differential_format {
+                    Some(DifferentialRef::StylesIndex(n)) => {
+                        let styles = dxfs.get_or_insert_with(|| {
+                            differential_formats(self.file()).unwrap_or_default()
+                        });
+                        let Some(style) = styles.get(*n as usize) else {
+                            skip = true;
+                            continue;
+                        };
+                        skip |= style.border.is_some()
+                            || style.alignment.is_some()
+                            || style.number_format.is_some()
+                            || style.protection.is_some()
+                            || !style.extensions.is_empty();
+                        let dxf = DifferentialStyle::read(style).ok();
+                        skip |= dxf.as_ref().is_none_or(DifferentialStyle::is_empty);
+                        dxf
+                    },
+                    Some(_) => {
+                        skip = true;
+                        continue;
+                    },
+                    None => None,
+                };
+                cf.dxf = style;
+                cf.bar = extensions
+                    .remove(&priority)
+                    .filter(|(r, _)| r == &cf.formatting.ranges)
+                    .map(|(_, v)| v);
+                cf.formatting.rules.clear();
+                cf.formatting.rules.push(rule);
+                let props = if linked {
+                    replay(&cf)
+                } else {
+                    classic(&cf, &mut skip)
+                };
+                if let Some(props) = props {
+                    rules.push((priority, props));
+                } else if bar {
+                    skip_bars = true
+                } else {
+                    skip = true
+                }
             }
         }
-        let skipped = bars.iter().any(Option::is_none);
-        let props = order.iter().filter_map(|(_, at)| Some(bars[*at].take()?.1));
-        Ok((props.collect(), skipped))
+        rules.sort_by_key(|(priority, _)| *priority);
+        Ok((rules, skip_bars, skip))
     }
+}
+
+fn classic(cf: &CfData, skip: &mut bool) -> Option<Props<'static>> {
+    let rule = cf.formatting.rules.first()?;
+    if cf.formatting.pivot || rule.extension_id.is_some() {
+        return None;
+    }
+    if let Some(Payload::ColorScale(s)) = &rule.payload
+        && s.colors.iter().any(|c| c.rgb.is_none() || c.tint.is_some())
+    {
+        return None;
+    }
+    if let Some(Payload::DataBar(b)) = &rule.payload
+        && b.colors
+            .first()
+            .is_none_or(|c| c.color.rgb.is_none() || c.color.tint.is_some())
+    {
+        return None;
+    }
+    if let Some(style) = &cf.dxf
+        && (style.size.is_some_and(|n| !(1.0..=409.0).contains(&n))
+            || style
+                .name
+                .as_ref()
+                .is_some_and(|v| v.is_empty() || v.chars().count() > 31))
+    {
+        return None;
+    }
+    let mut props = Props::new();
+    for (&key, field) in CF_KEYS.iter().zip(CF_PROPS) {
+        if matches!(key, CfKey::Priority | CfKey::DxfId)
+            || (key == CfKey::Operator && rule.rule_type != Some(Kind::CellIs))
+        {
+            continue;
+        }
+        let Some(value) = cf_value(cf, key) else {
+            continue;
+        };
+        let value = match value {
+            Value::Int(i) => PropValue::Int(i),
+            Value::Bool(b) => PropValue::Bool(b),
+            _ if matches!(key, CfKey::Midpoint | CfKey::Min | CfKey::Max) => {
+                let threshold = match rule.payload.as_ref()? {
+                    Payload::ColorScale(s) => s.thresholds.get(1)?,
+                    Payload::DataBar(b) => b.thresholds.get(usize::from(key == CfKey::Max))?,
+                    _ => return None,
+                };
+                PropValue::from(format!("{}:{value}", threshold.kind.as_str()))
+            },
+            _ => PropValue::from(value.to_string()),
+        };
+        props.push(Key::wire(field.name), value);
+    }
+    let (projected, style) = super::super::feature_write::rules::classic(&props, 1)?;
+    let new = &projected.rules[0];
+    *skip |= new.payload != rule.payload
+        || new.formulas != rule.formulas
+        || cf.dxf.as_ref().is_some_and(|d| d != &style);
+    Some(props)
 }
 
 /// The properties a replay needs besides the two thresholds.

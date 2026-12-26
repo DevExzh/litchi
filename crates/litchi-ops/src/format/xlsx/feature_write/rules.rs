@@ -1,0 +1,94 @@
+//! Classic conditional-format additions on a single worksheet share the
+//! worksheet and stylesheet splice. Linked bars have their own writer.
+use super::{
+    DifferentialRef, DifferentialStyle, Formatting, Nav, NodePlacement, Operation, Props, Rule,
+    SemanticLimits, Xlsx, apply_cf, cf_request, data_bars, feature_path, parent, part_edit_options,
+    split,
+};
+use crate::batch::BatchOp;
+
+/// Only explicit classic kinds and ranges join. Leave shorthand defaults
+/// and extension settings to the ordinary add path.
+pub(in crate::format::xlsx) fn classic(
+    props: &Props<'_>,
+    priority: i32,
+) -> Option<(Formatting, DifferentialStyle)> {
+    if data_bars::requested(props) {
+        return None;
+    }
+    let mut request = cf_request(Operation::Add, props).ok()?;
+    let kind = request.kind.take()?;
+    let ranges = request.ranges.take()?;
+    let mut rule = Rule::new(kind.kind, priority).ok()?;
+    rule.percent = kind.percent;
+    rule.bottom = kind.bottom;
+    rule.above_average = !kind.below;
+    apply_cf(&mut rule, &request, &ranges, true).ok()?;
+    Some((Formatting::new(ranges, vec![rule]).ok()?, request.style))
+}
+
+pub(crate) fn rules_batch(
+    file: &Xlsx,
+    items: &[crate::BatchItem<'_>],
+    limits: &SemanticLimits,
+    at: &mut usize,
+) -> Option<super::super::BatchWrite> {
+    let budget = limits.max_snapshot_bytes();
+    let source = file.editor_for_write_with_snapshot_limit(budget).ok()?;
+    let path = crate::path::PathArg::parse(items.first()?.parent.as_deref()?).ok()?;
+    let target = parent(&crate::path::resolve::get(&Nav::new(file), &path).ok()?).ok()?;
+    if target.reference.is_some() {
+        return None;
+    }
+    let mut edit = source
+        .edit_conditional_formats_with_options(part_edit_options(&source, budget))
+        .ok()?;
+    let mut formats = edit.formats(target.sheet).ok()?;
+    let mut priority = formats
+        .iter()
+        .flat_map(|f| &f.rules)
+        .filter_map(|r| r.priority)
+        .max()
+        .unwrap_or(0);
+    let mut styles = Vec::new();
+    let mut styled = Vec::new();
+    let mut results = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        *at = i;
+        let BatchOp::Add { node, .. } = BatchOp::try_from(item).ok()? else {
+            return None;
+        };
+        if !matches!(node.placement(), None | Some(NodePlacement::End)) {
+            return None;
+        }
+        priority = priority.checked_add(1)?;
+        let (format, style) = classic(node.props(), priority)?;
+        if !style.is_empty() {
+            styles.push(style);
+            styled.push(formats.len());
+        }
+        results.push((
+            true,
+            Some(Box::new(feature_path(
+                target.sheet,
+                "cf",
+                Some(formats.len()),
+            ))),
+        ));
+        formats.push(format);
+    }
+    *at = items.len();
+    if !styles.is_empty() {
+        let start = edit.add_differentials(&styles).ok()?;
+        for (n, index) in styled.into_iter().enumerate() {
+            formats[index].rules[0].differential_format =
+                Some(DifferentialRef::StylesIndex(start + n as u32));
+        }
+    }
+    edit.set_formats(target.sheet, formats).ok()?;
+    let (after, changed, charge) = split(edit.commit().ok()?);
+    let commit = file
+        .publish_with_limit(source, after, changed, charge, budget)
+        .ok()?;
+    Some((commit, results, Vec::new()))
+}

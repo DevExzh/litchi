@@ -376,15 +376,27 @@ impl Edit {
     /// Returns an error for a workbook without a styles part, an empty or
     /// invalid style, a full table, or a signed workbook.
     pub fn add_differential(&mut self, style: &DifferentialStyle) -> Result<u32> {
-        if style.is_empty() {
+        self.add_differentials(std::slice::from_ref(style))
+    }
+
+    /// Append several differential formats in one splice and return the first index.
+    ///
+    /// # Errors
+    /// As for [`Self::add_differential`], also for an empty list.
+    pub fn add_differentials(&mut self, values: &[DifferentialStyle]) -> Result<u32> {
+        if values.is_empty() || values.iter().any(DifferentialStyle::is_empty) {
             return Err(invalid("a differential format must set some formatting"));
         }
         let (styles, count) = self.differentials()?;
         let styles = styles.ok_or_else(|| invalid("the workbook has no styles part"))?;
-        LimitKind::Differentials.check(count + 1)?;
-        let fragment = style.to_xml()?;
-        let xml = append_differential(self.staged.blob(&styles)?, &fragment, count)?;
-        if super::parse_differential_formats(&xml)?.len() != count + 1 {
+        let total = count.saturating_add(values.len());
+        LimitKind::Differentials.check(total)?;
+        let mut fragment = String::new();
+        for value in values {
+            fragment.push_str(&value.to_xml()?);
+        }
+        let xml = append_differential(self.staged.blob(&styles)?, &fragment, total)?;
+        if super::parse_differential_formats(&xml)?.len() != total {
             return Err(invalid("the added differential format did not read back"));
         }
         self.staged.replace_blob(&styles, xml)?;
@@ -613,7 +625,7 @@ fn append_differential(xml: &[u8], fragment: &str, count: usize) -> Result<Vec<u
                     out.extend_from_slice(&xml[..start]);
                     out.extend_from_slice(&prefixed(fragment, &prefix));
                     out.extend_from_slice(&xml[start..]);
-                    return set_count(out, dxfs_open.unwrap_or(0), count + 1);
+                    return set_count(out, dxfs_open.unwrap_or(0), count);
                 }
                 if depth == 0 {
                     root_close = Some(start);
@@ -628,7 +640,7 @@ fn append_differential(xml: &[u8], fragment: &str, count: usize) -> Result<Vec<u
         let mut out = Vec::new();
         out.push(b'<');
         out.extend_from_slice(&name);
-        out.extend_from_slice(format!(" count=\"{}\">", count + 1).as_bytes());
+        out.extend_from_slice(format!(" count=\"{count}\">").as_bytes());
         out.extend_from_slice(inner);
         out.extend_from_slice(b"</");
         out.extend_from_slice(&name);
@@ -714,7 +726,7 @@ mod tests {
             r#"<x:styleSheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:colors/></x:styleSheet>"#,
         ] {
             let before = parse_differential_formats(xml.as_bytes()).unwrap().len();
-            let out = append_differential(xml.as_bytes(), &style, before).unwrap();
+            let out = append_differential(xml.as_bytes(), &style, before + 1).unwrap();
             let after = parse_differential_formats(&out).unwrap();
             assert_eq!(after.len(), before + 1, "{}", String::from_utf8_lossy(&out));
             let read = DifferentialStyle::read(&after[before]).unwrap();

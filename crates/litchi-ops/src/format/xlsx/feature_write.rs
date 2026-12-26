@@ -87,6 +87,7 @@ native_feature_commit!(xlsx::page_breaks::edit::Commit);
 mod chart_anchor;
 pub(crate) mod data_bars;
 mod drawing;
+pub(super) mod rules;
 pub(crate) use drawing::{batch_drawing_keys, drawing_batch};
 mod equations;
 mod picture;

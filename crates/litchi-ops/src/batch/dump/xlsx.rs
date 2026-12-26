@@ -77,7 +77,12 @@ impl Sheets {
             .insert((index, "hyperlinks with unsupported schemes"));
     }
 
-    pub(super) fn grid(&mut self, child: &Node<'_>, index: usize) {
+    pub(super) fn grid(
+        &mut self,
+        child: &Node<'_>,
+        index: usize,
+        bars: &mut super::data_bars::Bars,
+    ) {
         let Some(node) = child.as_xlsx() else { return };
         let mut other = false;
         if node
@@ -88,9 +93,7 @@ impl Sheets {
         {
             self.skipped.insert((index, "data validations"));
         }
-        if other {
-            self.skipped.insert((index, "conditional formatting"));
-        }
+        bars.collect(node, index, other);
         match node.dump_comments() {
             Ok(Some(notes)) => {
                 for (_, note) in notes.comments {

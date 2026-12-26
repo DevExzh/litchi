@@ -157,9 +157,52 @@ fn dump_warns_once_and_keeps_replayable_bars_on_the_same_sheet() {
         }
         let dump = reopen(&mixed, eager).dump().unwrap();
         let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+        // Seven classic rules now precede the appended linked bar.
         assert_eq!(
-            prop(replay.file(), "/sheet[1]/cf[1]", "axisColor").as_deref(),
+            prop(replay.file(), "/sheet[1]/cf[1]", "type").as_deref(),
+            Some("formula")
+        );
+        assert_eq!(
+            prop(replay.file(), "/sheet[1]/cf[8]", "axisColor").as_deref(),
             Some("#123456")
         );
+    }
+}
+
+pub(super) fn check_rule_replay(file: &litchi_ops::File, count: usize) {
+    let dump = file.dump().unwrap();
+    let replay = workbook()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().query("cf").unwrap().count(), count);
+    assert_eq!(dump.items(), replay.file().dump().unwrap().items());
+    for i in 1..=count {
+        let path = format!("/Sheet1/cf[{i}]");
+        for key in [
+            "priority",
+            "type",
+            "ref",
+            "fill",
+            "operator",
+            "formula",
+            "value",
+            "value2",
+            "text",
+            "color",
+            "midpoint",
+            "iconset",
+            "period",
+            "font.bold",
+            "reverse",
+            "rank",
+            "bottom",
+            "percent",
+        ] {
+            assert_eq!(
+                prop(file, &path, key),
+                prop(replay.file(), &path, key),
+                "{path} {key}"
+            );
+        }
     }
 }

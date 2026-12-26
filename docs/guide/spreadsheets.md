@@ -581,8 +581,9 @@ When adding these settings to a classic bar, the defaults are red for
 negative values, a black automatic axis and contextual direction. In XLSX, add
 other conditional formats to a worksheet before its first bar with these
 settings; later classic additions and removals on that sheet are refused. An
-XLSX dump replays supported linked bars in priority order and warns once per
-sheet about skipped bars. An XLSB dump warns that it leaves conditional
+XLSX dump replays classic conditional formats and supported linked bars in
+priority order, including multiple rules on the same range. Warnings identify
+sheets with skipped rule settings or data bars. An XLSB dump warns that it leaves conditional
 formatting out.
 
 ## XLS, XLSX and XLSB pictures

@@ -148,3 +148,45 @@ fn block_limits_warnings_and_undo_are_per_item() {
         }
     }
 }
+
+#[test]
+fn shared_ranges_keep_every_rule_and_their_priority_gaps() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData/>
+      <conditionalFormatting sqref="A3:A6 C3:C6">
+        <cfRule type="expression" priority="7"><formula>ISODD(A3)</formula></cfRule>
+        <cfRule type="cellIs" priority="2" operator="greaterThan" stopIfTrue="1"><formula>4</formula></cfRule>
+      </conditionalFormatting>
+    </worksheet>"#
+    );
+    for eager in [false, true] {
+        let source = open_bytes_owner(package_with(false, &xml), eager);
+        let dump = source.dump().unwrap();
+        let blank = create(FileFormat::Xlsx).unwrap();
+        let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let sheet = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
+        assert_eq!(sheet.matches("A3:A6 C3:C6").count(), 2, "{sheet}");
+        assert!(
+            sheet.contains(r#"priority="7""#)
+                && sheet.contains(r#"priority="2""#)
+                && sheet.contains("stopIfTrue")
+                && sheet.contains("ISODD(A3)"),
+            "{sheet}"
+        );
+        assert_eq!(
+            open_bytes_owner(bytes, eager).dump().unwrap().items(),
+            dump.items()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            blank.to_bytes().unwrap()
+        );
+    }
+}

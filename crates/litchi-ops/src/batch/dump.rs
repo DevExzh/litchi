@@ -2081,8 +2081,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         #[cfg(feature = "xlsx")]
         {
-            extras.grid(&child, sheets);
-            bars.collect(&child, sheets);
+            extras.grid(&child, sheets, &mut bars);
             tables.collect(&child, sheets, out);
         }
         #[cfg(feature = "xls")]
