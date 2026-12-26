@@ -487,7 +487,7 @@ fn offsets_require_an_active_region_and_do_not_move_body_text() {
 #[test]
 fn offsets_preserve_explicit_heights_and_nested_columns() {
     let file = flat(
-        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="24pt"><s:columns f:column-count="2"/></s:page-layout-properties><s:footer-style><s:header-footer-properties f:min-height="30pt"/></s:footer-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Hi</t:p></s:header><s:footer><t:p>Bye</t:p></s:footer></s:master-page></o:master-styles>"#,
+        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="24pt" f:margin-bottom="28pt"><s:columns f:column-count="2"/></s:page-layout-properties><s:footer-style><s:header-footer-properties f:min-height="30pt"/></s:footer-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Hi</t:p></s:header><s:footer><t:p>Bye</t:p></s:footer></s:master-page></o:master-styles>"#,
     );
     let changes = Props::from_wire([("marginHeader", "24pt"), ("marginFooter", "28pt")]);
     let updated = file.set("/", changes.clone()).unwrap();
@@ -584,5 +584,23 @@ fn offset_edits_keep_region_and_body_boundaries() {
                 bytes
             );
         }
+    }
+}
+
+#[test]
+fn offsets_account_for_missing_page_margins() {
+    let file = flat(
+        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties/></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Header</t:p></s:header><s:footer><t:p>Footer</t:p></s:footer></s:master-page></o:master-styles>"#,
+    );
+    let saved = file
+        .set(
+            "/",
+            Props::from_wire([("marginHeader", "36pt"), ("marginFooter", "30pt")]),
+        )
+        .unwrap();
+    let bytes = saved.to_bytes().unwrap();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    for h in ["34.85pt", "40.85pt"] {
+        assert!(xml.contains(&format!(r#"f:min-height="{h}""#)), "{xml}");
     }
 }

@@ -31,12 +31,13 @@ pub(super) fn update(
         let old = properties.and_then(|tag| xml::attribute(tag, p, Ns::Fo, "min-height"));
         let height = old.as_deref().map(twips).transpose()?.unwrap_or(283.);
         let new = twips(distance)?;
+        // Writer starts a page with 2 cm margins when no side or shorthand is present.
         let previous = page
             .get(side)
             .as_deref()
             .map(twips)
             .transpose()?
-            .unwrap_or(new);
+            .unwrap_or(1134.);
         let remaining = height + previous - new;
         let adjusted = if height < 0. {
             remaining
