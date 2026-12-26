@@ -276,6 +276,16 @@ fn seed<'a>(
     if widths.is_empty() {
         widths.resize(cols, 8640 / cols as u16);
     }
+    if position.indent.is_some()
+        && litchi_rtf::edit::TableFormat::added_left_edge(
+            position.alignment,
+            position.indent,
+            widths.iter().map(|&n| i32::from(n)).sum(),
+        )
+        .is_none()
+    {
+        return Err(conflict("indent"));
+    }
     bound(
         LimitKind::StagedBytes,
         rows.saturating_mul(cols).saturating_mul(48),

@@ -75,9 +75,9 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     let mut props = Props::new();
     let alignment = first.layout().alignment;
     let indent = first.geometry().indent();
-    if let Some(align) =
-        alignment.filter(|&a| table.rows().iter().all(|r| r.layout().alignment == Some(a)))
-    {
+    let alignment =
+        alignment.filter(|&a| table.rows().iter().all(|r| r.layout().alignment == Some(a)));
+    if let Some(align) = alignment {
         use litchi_rtf::TableRowAlignment as Align;
         props.push(
             Key::wire("align"),
@@ -87,18 +87,6 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
                 Align::Right => "right",
             },
         );
-    }
-    if let Some(n) = indent.filter(|n| {
-        n.unit() == litchi_rtf::TableIndentUnit::Twips
-            && (-31680..=31680).contains(&n.value())
-            && table
-                .rows()
-                .iter()
-                .all(|r| r.geometry().indent() == Some(*n))
-    }) {
-        props.push(Key::wire("indent"), n.value().to_string());
-    } else if indent.is_some() {
-        exact = false;
     }
     let mut widths = String::new();
     let left = first.geometry().left_edge_twips().unwrap_or(0);
@@ -117,9 +105,27 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
         widths.push_str(&edge.saturating_sub(last).to_string());
         last = edge;
     }
-    if !widths.is_empty() && first.cell_count() == cols {
+    let width = if !widths.is_empty() && first.cell_count() == cols {
         props.push(Key::wire("colWidths"), widths);
+        last - left
     } else {
+        exact = false;
+        8640
+    };
+    let mut replay_left = 0;
+    if let Some(n) = indent.filter(|n| {
+        n.unit() == litchi_rtf::TableIndentUnit::Twips
+            && (-31680..=31680).contains(&n.value())
+            && table
+                .rows()
+                .iter()
+                .all(|r| r.geometry().indent() == Some(*n))
+    }) && let Some(edge) =
+        litchi_rtf::edit::TableFormat::added_left_edge(alignment, Some(n.value()), width)
+    {
+        replay_left = edge;
+        props.push(Key::wire("indent"), n.value().to_string());
+    } else if indent.is_some() {
         exact = false;
     }
     let borders = first.borders();
@@ -150,7 +156,7 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
             && *row.spacing() == Default::default()
             && row.direction().is_none()
             && geometry.height() == TableRowHeight::Automatic
-            && geometry.left_edge_twips().unwrap_or(0) == 0
+            && geometry.left_edge_twips().unwrap_or(0) == replay_left
             && geometry.indent() == indent
             && geometry.half_gap_twips() == Some(ADDED_HALF_GAP)
             && row.positioning().is_empty()

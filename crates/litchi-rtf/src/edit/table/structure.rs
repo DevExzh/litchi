@@ -61,18 +61,16 @@ fn write_row(
     borders: &[Option<Border>; 6],
     first: bool,
     last: bool,
-    position: &str,
+    (mut edge, position): (i32, &str),
 ) -> Result<(), Error> {
-    if !(1..=MAX_TABLE_CELLS_PER_ROW).contains(&widths.len()) || cells.len() > widths.len() {
+    if cells.len() > widths.len() {
         return Err(unsafe_row());
     }
-    out.extend_from_slice(br"\trowd\trgaph108\trleft0");
     out.extend_from_slice(position.as_bytes());
     let mut controls = Controls::default();
     controls.borders(&ROW_BORDERS, *borders)?;
     out.extend_from_slice(controls.insert.as_bytes());
     let [top, bottom, left, right, horizontal, vertical] = *borders;
-    let mut edge = 0;
     for (i, &width) in widths.iter().enumerate() {
         controls.insert.clear();
         controls.replace.clear();
@@ -126,13 +124,26 @@ impl TableChange<'_> {
         let Self::Append(count, widths, data, borders) = *self else {
             return Err(unsafe_row());
         };
-        if count == 0 || data.len() > count || count > 65_536 {
+        if count == 0
+            || data.len() > count
+            || count > 65_536
+            || !(1..=MAX_TABLE_CELLS_PER_ROW).contains(&widths.len())
+        {
             return Err(unsafe_row());
         }
         if indent.is_some_and(|n| !(-31680..=31680).contains(&n)) {
             return Err(unsafe_row());
         }
-        let mut position = Controls::default();
+        let left = super::TableFormat::added_left_edge(
+            alignment,
+            indent,
+            widths.iter().map(|&w| i32::from(w)).sum(),
+        )
+        .ok_or_else(unsafe_row)?;
+        let mut position = Controls {
+            insert: format!(r"\trowd\trgaph108\trleft{left}"),
+            ..Default::default()
+        };
         if alignment.is_some() || indent.is_some() {
             position.row(
                 &[],
@@ -151,7 +162,7 @@ impl TableChange<'_> {
                 borders,
                 i == 0,
                 i + 1 == count,
-                &position.insert,
+                (left, &position.insert),
             )?;
             edit.admit_replacement(out.len())?;
         }

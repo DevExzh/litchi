@@ -228,3 +228,45 @@ fn aligned_and_indented_tables_replay_each_row() {
         assert_eq!(row.geometry().indent().unwrap().value(), 180);
     }
 }
+
+#[test]
+fn table_indent_moves_the_grid_without_resizing_columns() {
+    let added = create(FileFormat::Rtf)
+        .unwrap()
+        .add("/body", sample().prop(Key::wire("indent"), "720"))
+        .unwrap()
+        .file;
+    let props = || Props::new().with(Key::wire("indent"), "-180");
+    let set = added.set(TABLE, props()).unwrap();
+    assert_eq!(
+        set.to_bytes().unwrap(),
+        set.set(TABLE, props()).unwrap().to_bytes().unwrap()
+    );
+    for (source, indent) in [(&added, 720), (&set, -180)] {
+        assert_eq!(table_warnings(source), 0);
+        let bytes = source.to_bytes().unwrap();
+        let restored = replay(&bytes);
+        for out in [bytes, restored.to_bytes().unwrap()] {
+            let doc = litchi_rtf::Package::from_bytes(&out).unwrap();
+            for row in doc.tables()[0].rows() {
+                let left = indent - 108;
+                assert_eq!(row.geometry().left_edge_twips(), Some(left));
+                assert_eq!(row.geometry().indent().unwrap().value(), indent);
+                assert_eq!(row.cells()[0].right_boundary(), Some(left + 1440));
+                assert_eq!(row.cells()[1].right_boundary(), Some(left + 4320));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_grid_outside_the_indent_limits_dumps_without_the_indent() {
+    let input = br"{\rtf1\ansi\trowd\trgaph108\trleft0\tblind30000\tblindtype1\cellx4320\pard\intbl text\cell\row}";
+    assert_eq!(table_warnings(&open_bytes(input.to_vec()).unwrap()), 1);
+    let file = replay(input);
+    assert_eq!(cells(&file), ["text"]);
+    let error = file
+        .set(TABLE, Props::new().with(Key::wire("IndeNT"), "-31680"))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+}

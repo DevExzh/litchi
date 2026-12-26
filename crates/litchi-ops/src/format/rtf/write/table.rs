@@ -293,6 +293,34 @@ pub(super) fn set(
             })
             .map_err(|e| e.with_property_wire(spec.name))?;
     }
+    if let Some(n) = patch.indent
+        && n < 0
+    {
+        for target in &targets {
+            let Target::Table(t) = *target else {
+                return Err(invalid());
+            };
+            let table = file.0.package.tables().get(t).ok_or_else(invalid)?;
+            if table.rows().iter().any(|row| {
+                let gap = i32::from(row.geometry().half_gap_twips().unwrap_or_default());
+                matches!(
+                    patch.alignment.or(row.layout().alignment),
+                    None | Some(Align::Left)
+                ) && n - gap < -31680
+            }) {
+                let key = props
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("indent"))
+                    .ok_or_else(invalid)?
+                    .0;
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "RTF row edge outside table limits",
+                )
+                .with_property_wire(key.as_str().to_owned()));
+            }
+        }
+    }
     let edit = file
         .0
         .package
