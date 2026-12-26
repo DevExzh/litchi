@@ -399,7 +399,7 @@ pub(super) fn edited(bytes: Vec<u8>, sheet: &str, max: usize) -> Result<Vec<u8>>
 
 #[derive(Clone, Copy)]
 pub(crate) enum Update<'a> {
-    Changed,
+    Changed(&'a dyn Fn(&str) -> bool),
     Sheet(&'a str),
     Reconcile(&'a str),
 }
@@ -440,7 +440,7 @@ pub(crate) fn refresh(
     let mut edits = Vec::new();
     let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
     let mut originals = BTreeMap::new();
-    let previous = if matches!(update, Update::Changed)
+    let previous = if matches!(update, Update::Changed(_))
         && (tables.len() > 1 || old.contains(":map") && !old.contains(":conditional-format "))
     {
         let prev = scan(old)?;
@@ -463,7 +463,7 @@ pub(crate) fn refresh(
         });
         let ignore = match update {
             Update::Sheet(name) | Update::Reconcile(name) => name != sheet,
-            Update::Changed => existing.is_some_and(|(prev, i)| {
+            Update::Changed(_) => existing.is_some_and(|(prev, i)| {
                 old[prev[i].start..prev[i].end] == xml[spans[table].start..spans[table].end]
             }),
         };
@@ -480,7 +480,10 @@ pub(crate) fn refresh(
                 rules.push(&parse_format(xml, &spans, i)?, &names);
             }
         }
-        if !declared && !matches!(update, Update::Sheet(_)) {
+        if !declared
+            && !matches!(update, Update::Sheet(_))
+            && !matches!(update, Update::Changed(explicit) if explicit(&sheet))
+        {
             let Some((prev, index)) = existing else {
                 styles.retain(xml, &spans, table)?;
                 continue;

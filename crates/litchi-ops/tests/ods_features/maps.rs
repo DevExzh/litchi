@@ -494,3 +494,48 @@ fn automatic_names_cannot_shadow_named_styles_or_display_names() {
     assert!(xml(&next).contains("style:name=\"LitchiMap3\""));
     assert!(xml(&next).contains("table:style-name=\"LitchiMap1\""));
 }
+
+#[test]
+fn native_edits_publish_every_sheet_and_release_deleted_maps() {
+    use litchi_ods::{
+        Builder, Cell, Row, Sheet,
+        advanced::sheet_features::FormatStyle,
+        model::conditional_format::{Condition, Format, Rule},
+    };
+    let mut book = Builder::new();
+    for name in ["A", "B"] {
+        let mut sheet = Sheet::new(name).unwrap();
+        let mut row = Row::new();
+        row.push_cell(Cell::empty()).unwrap();
+        sheet.push_row(row).unwrap();
+        book.add_sheet(sheet).unwrap();
+    }
+    let book = book.build().unwrap();
+    let style = FormatStyle {
+        background: Some("#ff0000".into()),
+        ..Default::default()
+    };
+    let mut edit = book.edit().unwrap();
+    for name in ["A", "B"] {
+        let addr = format!("{name}.A1");
+        let mut c = Condition::new(">1", "Default");
+        c.base_cell_address = Some(addr.clone());
+        let fmt = Format::new(vec![addr], vec![Rule::Condition(c)]).unwrap();
+        edit.add_sheet_format(name, &fmt, &style).unwrap();
+    }
+    let commit = edit.commit().unwrap();
+    assert_eq!(
+        book.as_bytes(),
+        commit
+            .package()
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .package()
+            .as_bytes()
+    );
+    let file = litchi_ops::open_bytes(commit.package().as_bytes().to_vec()).must();
+    assert_eq!(xml(&file).matches("<style:map ").count(), 2);
+    let single = file.remove("/B").must();
+    assert_eq!(xml(&single).matches("<style:map ").count(), 1);
+    assert!(!xml(&single).contains("B.A1"));
+}

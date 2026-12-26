@@ -35,14 +35,14 @@ impl Edit {
     }
 
     pub(super) fn project_rules(&mut self) -> CoreResult<()> {
-        // Removing a sheet does not change any remaining cell assignments.
-        // A rule replacement already projected before releasing named styles.
-        if self.steps.last().is_some_and(|s| {
-            matches!(
-                s.op.as_str(),
-                "sheet.remove" | "conditional-format.remove" | "conditional-format.set"
+        // Only a standalone replacement or removal has already published
+        // all its maps. A later edit can invalidate any staged projection.
+        if let [step] = self.steps.as_slice()
+            && matches!(
+                step.op.as_str(),
+                "conditional-format.remove" | "conditional-format.set"
             )
-        }) {
+        {
             return Ok(());
         }
         if self
@@ -57,12 +57,17 @@ impl Edit {
         {
             return Ok(());
         }
+        let explicit = |sheet: &str| {
+            self.steps
+                .iter()
+                .any(|s| s.target == sheet && s.op.starts_with("conditional-format."))
+        };
         if let Some(bytes) = maps::refresh(
             &self.package,
             &self.before.package,
             self.before.limits.package_bytes,
-            match self.steps.last() {
-                Some(step)
+            match self.steps.as_slice() {
+                [step]
                     if matches!(
                         step.op.as_str(),
                         "conditional-format.add" | "conditional-format.edit"
@@ -70,7 +75,7 @@ impl Edit {
                 {
                     maps::Update::Sheet(&step.target)
                 },
-                _ => maps::Update::Changed,
+                _ => maps::Update::Changed(&explicit),
             },
         )? {
             self.stage_spliced("conditional-format.edit", "cells", bytes)?;
