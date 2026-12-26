@@ -13,6 +13,7 @@ use std::sync::{Mutex, TryLockError};
 mod cell;
 mod chart;
 mod comments;
+mod embedded_object;
 mod equation;
 mod equation_object;
 mod fields;
@@ -32,6 +33,7 @@ mod threads;
 mod watermark;
 pub use chart::{NewChart, chart_workbook};
 pub use comments::{CommentChange, NewComment};
+pub use embedded_object::{EmbeddedObjectChange, NewEmbeddedObject, ObjectContent};
 #[cfg(feature = "equation")]
 pub use equation_object::{EquationContent, EquationSource};
 pub use graph::HyperlinkTarget;

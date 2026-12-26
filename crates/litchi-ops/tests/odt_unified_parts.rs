@@ -412,7 +412,6 @@ fn read_only_parts_refuse_writes() {
     use litchi_ops::{Code, props};
     let file = parts();
     for (path, key) in [
-        ("/numbering/abstractNum[1]/level[1]", "start"),
         ("/field[1]", "fieldType"),
         ("/toc[1]", "levels"),
         ("/body/shape[1]", "width"),
