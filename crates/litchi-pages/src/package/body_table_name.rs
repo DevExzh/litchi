@@ -14,17 +14,17 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::package::metadata::{
+    ComponentDescriptor, DataReferenceDescriptor, DataReferenceOwnerDescriptor,
+    ExternalReferenceDescriptor, ObjectUuidDescriptor, PackageMetadataVisitor,
+    RewriteError as MetadataError, RewriteOptions, inspect_package_metadata_with_visitor,
+};
 use litchi_iwa_codecs::table::model_discovery::{
     self as table_model_discovery_codec, DecodeLimit, TableModelSnapshot,
 };
 use litchi_iwa_core::RawMessage;
 use litchi_iwa_core::archive::{
     ArchiveReferenceOccurrence, ArchiveReferencePolicy, ArchiveReferenceVisitor,
-};
-use litchi_iwa_protos::package_metadata_codec::{
-    ComponentDescriptor, DataReferenceDescriptor, DataReferenceOwnerDescriptor,
-    ExternalReferenceDescriptor, ObjectUuidDescriptor, PackageMetadataVisitor,
-    RewriteError as MetadataError, RewriteOptions, inspect_package_metadata_with_visitor,
 };
 use thiserror::Error as ThisError;
 
@@ -1187,35 +1187,34 @@ fn map_metadata_error(error: MetadataError) -> Error {
     match error.resource_limit() {
         Some(limit) => {
             let (kind, observed, maximum) = match limit {
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::InputBytes {
+                litchi_iwa_codecs::package::metadata::RewriteLimit::InputBytes {
                     observed,
                     maximum,
                 } => (LimitKind::WireBytes, observed, maximum),
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::OutputBytes {
+                litchi_iwa_codecs::package::metadata::RewriteLimit::OutputBytes {
                     observed,
                     maximum,
                 } => (LimitKind::WireOutputBytes, observed, maximum),
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::Fields {
+                litchi_iwa_codecs::package::metadata::RewriteLimit::Fields {
                     observed,
                     maximum,
                 } => (LimitKind::WireFields, observed, maximum),
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::Work {
-                    observed,
-                    maximum,
-                } => (LimitKind::WireWork, observed, maximum),
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::Nesting {
+                litchi_iwa_codecs::package::metadata::RewriteLimit::Work { observed, maximum } => {
+                    (LimitKind::WireWork, observed, maximum)
+                },
+                litchi_iwa_codecs::package::metadata::RewriteLimit::Nesting {
                     observed,
                     maximum,
                 } => (LimitKind::WireNesting, observed as usize, maximum as usize),
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::Components {
+                litchi_iwa_codecs::package::metadata::RewriteLimit::Components {
                     observed,
                     maximum,
                 } => (LimitKind::PayloadItems, observed, maximum),
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::References {
+                litchi_iwa_codecs::package::metadata::RewriteLimit::References {
                     observed,
                     maximum,
                 } => (LimitKind::PayloadReferences, observed, maximum),
-                litchi_iwa_protos::package_metadata_codec::RewriteLimit::Additions {
+                litchi_iwa_codecs::package::metadata::RewriteLimit::Additions {
                     observed,
                     maximum,
                 } => (LimitKind::PayloadItems, observed, maximum),
