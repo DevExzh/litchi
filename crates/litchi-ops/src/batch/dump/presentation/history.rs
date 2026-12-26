@@ -51,6 +51,7 @@ struct Charge {
     commits: usize,
     history: usize,
     grids: Vec<Grid>,
+    /// The figures are exact, or need not be.
     measured: bool,
 }
 
@@ -229,7 +230,9 @@ fn last_drawing(items: &[BatchItem<'_>]) -> usize {
 ///
 /// Bounds that are certain settle almost every deck. Only where they pass a
 /// limit, the slide concerned is replayed once without its tables, so that a
-/// table is left out only if it does not fit.
+/// table is left out only if it does not fit. As soon as these replays show
+/// that no table fits, none follows: all of them cost at most what one replay
+/// of the deck does.
 pub(super) fn select(
     out: &Out,
     slides: &[Slide],
@@ -239,6 +242,7 @@ pub(super) fn select(
     let mut costs: Vec<_> = (0..slides.len())
         .map(|i| Charge::read(out, slides, i, order, None))
         .collect();
+    let mut replayed = 0usize;
     loop {
         let plan = admit(out, &costs, effects);
         let next = match plan.over {
@@ -260,11 +264,16 @@ pub(super) fn select(
             }
             continue;
         };
-        let exact = measure::slide(out, slides, i);
-        if let Some(exact) = &exact {
-            costs[i] = Charge::read(out, slides, i, order, Some(exact));
+        if let Some(exact) = measure::slide(out, slides, i) {
+            replayed = replayed.saturating_add(exact.history);
+            costs[i] = Charge::read(out, slides, i, order, Some(&exact));
+        } else {
+            replayed = usize::MAX;
         }
-        costs[i].measured = true;
+        let spent = replayed > SemanticLimits::default().max_snapshot_bytes();
+        for (k, cost) in costs.iter_mut().enumerate() {
+            cost.measured |= spent || k == i;
+        }
     }
 }
 
