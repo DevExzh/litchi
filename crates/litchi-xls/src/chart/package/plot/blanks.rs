@@ -10,6 +10,8 @@ use crate::chart::wire::{BEGIN, END, SHT_PROPS, record, u32_at};
 const CHART_PARENT: u8 = 5;
 const TOKEN: usize = 6;
 
+#[cold]
+#[inline(never)]
 fn unsupported() -> crate::Error {
     refusal("blank display needs one complete, editable Excel chart token chain")
 }
