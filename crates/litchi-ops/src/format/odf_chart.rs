@@ -15,7 +15,7 @@ use crate::value::{
 use crate::{Code, Error, Result};
 use litchi_odf_common::{
     XmlStreamLimits,
-    chart::{self, Element, Kind},
+    chart::{self, ChartClassKind, Element, Kind},
     namespace as ns,
 };
 
@@ -253,7 +253,21 @@ impl Model {
         let mut y = false;
         let mut axes = Vec::new();
         if let Some(plot) = root.plot_area() {
-            for axis in plot.axes() {
+            let circular = root.chart_class().is_ok_and(|class| {
+                matches!(class.kind(), ChartClassKind::Circle | ChartClassKind::Ring)
+            });
+            let last = plot.axes().count().saturating_sub(1);
+            for (index, axis) in plot.axes().enumerate() {
+                let element = axis.element();
+                // Excel needs a value axis in a pie, which no program shows.
+                if circular
+                    && index == last
+                    && chart_attr(element, "dimension") == Some("y")
+                    && element.children().is_empty()
+                    && chart_attr(element, "style-name").is_none()
+                {
+                    break;
+                }
                 axes.push(match chart_attr(axis.element(), "dimension") {
                     Some("x") => "category",
                     Some("y") if !y => {

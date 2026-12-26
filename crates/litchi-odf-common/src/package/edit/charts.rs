@@ -17,6 +17,9 @@ use quick_xml::{
 use soapberry_zip::RegeneratedEntry;
 use std::{collections::HashSet, ops::Range};
 
+/// The styles of a new chart. Excel shows no chart without this part.
+const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"/>"#;
+
 /// Append chart parts and return the package bytes and allocated object directories.
 ///
 /// # Errors
@@ -52,12 +55,20 @@ pub fn append_charts(
         crate::chart::read(xml, limits)?;
         serial += 1;
         let path = format!("Object {serial}");
-        for (suffix, media) in [("", ODF_CHART), ("content.xml", "text/xml")] {
+        for (suffix, media) in [
+            ("", ODF_CHART),
+            ("content.xml", "text/xml"),
+            ("styles.xml", "text/xml"),
+        ] {
             entries.push_str(&format!(r#"<m:file-entry xmlns:m="{MANIFESTNS}" m:full-path="{path}/{suffix}" m:media-type="{media}"/>"#));
         }
         additions.push(RegeneratedEntry::new(
             format!("{path}/content.xml"),
             xml.as_bytes(),
+        ));
+        additions.push(RegeneratedEntry::new(
+            format!("{path}/styles.xml"),
+            STYLES.as_bytes(),
         ));
         paths.push(path);
     }

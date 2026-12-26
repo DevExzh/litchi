@@ -285,6 +285,13 @@ impl AuthoredXmlFragment {
             bytes: bytes.to_vec(),
         })
     }
+
+    /// This fragment and `next` behind it, for two that go to one place.
+    #[must_use]
+    pub fn followed_by(mut self, next: Self) -> Self {
+        self.bytes.extend(next.bytes);
+        self
+    }
 }
 
 /// Whether `bytes` are balanced markup nodes: every start tag closed, no end

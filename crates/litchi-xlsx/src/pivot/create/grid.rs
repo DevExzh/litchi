@@ -3,16 +3,23 @@
 use std::collections::BTreeMap;
 
 use super::calculate::{Axis, Datum, Summary};
+use super::keep::Keep;
 use super::source::shown;
 use super::view::{View, items};
 use super::{Create, Source, bad, unsupported};
 use crate::cell::{Content, ErrorValue, Number, Value};
-use crate::pivot::{Layout, cache::Item, fields::AxisField, styles::Location};
+use crate::pivot::{
+    Layout,
+    cache::Item,
+    fields::{AxisField, Subtotal},
+    styles::Location,
+};
 use crate::raw::worksheet::edit::Action;
 use crate::{Address, Rect, Result};
 
-pub(super) struct Grid {
-    pub area: Rect,
+pub(in crate::pivot) struct Grid {
+    /// The report filters, if any, and the table below them.
+    pub areas: Vec<Rect>,
     pub cells: BTreeMap<Address, Action>,
     pub view: View,
 }
@@ -32,7 +39,8 @@ fn key(row: &[Item], fields: &[AxisField], ranks: &[Vec<u32>], out: &mut Vec<u32
 }
 
 /// The label of an axis member. A date keeps the number and the style of its
-/// source cell, so that it is displayed the same way.
+/// source cell, so that it is displayed the same way. Logical values and
+/// errors are text in Excel's labels too.
 fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32>)> {
     let field = field as usize;
     if let Some(Some((serial, style))) = source.serials[field].get(index) {
@@ -42,9 +50,7 @@ fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32
     let value = match &source.cache.cache_fields[field].shared_items[index] {
         Item::Missing => Value::text("(blank)"),
         Item::Number(n) => Value::Number(Number::new(n.to_string())?),
-        Item::Boolean(b) => Value::Bool(*b),
         Item::DateTime(d) => Value::date(d.clone())?,
-        Item::Error(e) => Value::Error(ErrorValue::parse(e)),
         item => Value::text(item.as_string()),
     };
     Ok((value, None))
@@ -73,10 +79,12 @@ struct Output {
 }
 
 impl Output {
+    #[inline(never)]
     fn put(&mut self, y: usize, x: usize, value: Value) -> Result<()> {
         self.put_styled(y, x, (value, None))
     }
 
+    #[inline(never)]
     fn put_styled(
         &mut self,
         y: usize,
@@ -103,7 +111,12 @@ impl Output {
 }
 
 impl Grid {
-    pub(super) fn build(source: &Source, request: &Create, anchor: Address) -> Result<Self> {
+    pub(in crate::pivot) fn build(
+        source: &Source,
+        request: &Create,
+        keep: &Keep,
+        anchor: Address,
+    ) -> Result<Self> {
         let s = &request.settings;
         let layout = s.layout.unwrap_or(Layout::Compact);
         if layout == Layout::Classic {
@@ -114,15 +127,20 @@ impl Grid {
         }
         let compact = layout == Layout::Compact;
         let outline = layout != Layout::Tabular;
-        let subtotals = s.subtotals.or(s.default_subtotal).unwrap_or(true);
-        let mut view = View::bind(source, request, layout, subtotals)?;
+        let mut view = View::bind(source, request, layout, keep)?;
         let nr = view.rows.len();
         let nc = view.cols.len();
         let np = view.pages.len();
         let measures = view.data.len();
         let multi = measures > 1;
-        let mut rows = Axis::new(s.row_grand_totals.unwrap_or(true), subtotals);
-        let mut cols = Axis::new(s.col_grand_totals.unwrap_or(true), subtotals);
+        let mut rows = Axis::new(
+            s.row_grand_totals.unwrap_or(true),
+            view.subtotals(&view.rows),
+        );
+        let mut cols = Axis::new(
+            s.col_grand_totals.unwrap_or(true),
+            view.subtotals(&view.cols),
+        );
         let records = &source.records.records;
         if ((nr + 1) * (nc + 1) * measures).saturating_mul(records.len()) > 16_000_000
             || (nr * nr + nc * nc).saturating_mul(records.len()) > 32_000_000
@@ -140,14 +158,18 @@ impl Grid {
         let col_ids = cols.order(false);
         let left = anchor.column().get() as usize;
         let top = anchor.row().get() as usize + np + usize::from(np > 0);
-        let dx = if nr == 0 && nc == 0 {
+        // Without row fields, only the caption of a single measure stands
+        // before the figures.
+        let dx = if nr == 0 && (multi || nc == 0) {
             0
         } else if compact {
             1
         } else {
             nr.max(1)
         };
-        let dy = 1 + nc + usize::from(multi);
+        // The heading of several measures without column fields can be hidden.
+        let headless = keep.headless && multi && nc == 0;
+        let dy = 1 + nc + usize::from(multi && !headless);
         let width = dx + col_ids.len() * measures;
         let height = dy + row_ids.len();
         if !compact && nc > width - dx {
@@ -169,9 +191,14 @@ impl Grid {
         )
         .map_err(|_| bad("position", "pivot output exceeds worksheet bounds"))?;
         let location = Rect::at(top as u32, left as u32, area.end().0, (left + width) as u32)?;
+        let mut areas = vec![location];
+        if np > 0 {
+            let (row, left) = (anchor.row().get(), left as u32);
+            areas.push(Rect::at(row, left, row + np as u32, left + 2)?);
+        }
         view.location = Location {
             reference: location.a1(),
-            first_header_row: 1,
+            first_header_row: u32::from(!headless),
             first_data_row: dy as u32,
             first_data_col: dx as u32,
             row_page_count: (np > 0).then_some(np as u32),
@@ -198,15 +225,9 @@ impl Grid {
                 let value = match item {
                     Item::Missing => Datum::Missing,
                     Item::Number(n) => Datum::Number(*n),
-                    Item::Boolean(b) => Datum::Number(f64::from(*b)),
                     Item::DateTime(_) => match source.numbers[field].get(line) {
                         Some(n) if !n.is_nan() => Datum::Number(*n),
-                        _ if matches!(
-                            data.subtotal,
-                            crate::pivot::fields::Subtotal::Count
-                                | crate::pivot::fields::Subtotal::CountNums
-                        ) =>
-                        {
+                        _ if matches!(data.subtotal, Subtotal::Count | Subtotal::CountNums) => {
                             Datum::Number(0.0)
                         },
                         _ => {
@@ -219,9 +240,42 @@ impl Grid {
                     Item::Error(e) => Datum::Error(e),
                     _ => Datum::Other,
                 };
+                let place = r.last().zip(c.last()).map_or(0, |(i, j)| i * stride + j);
                 for &i in &r {
                     for &j in &c {
-                        summaries[i * stride + j * measures + m].add(value);
+                        summaries[i * stride + j * measures + m].add(place, value);
+                    }
+                }
+            }
+        }
+        // Excel's totals show errors, unless the report counts and no more.
+        let counts = view
+            .data
+            .iter()
+            .all(|data| matches!(data.subtotal, Subtotal::Count | Subtotal::CountNums));
+        // Beside one of these functions Excel leaves rows without numbers out
+        // of the totals where a row total meets a column total.
+        let sparse = view.data.iter().any(|data| {
+            matches!(
+                data.subtotal,
+                Subtotal::Min | Subtotal::Max | Subtotal::Product
+            )
+        });
+        for (i, &row) in row_ids.iter().enumerate() {
+            if !sparse || rows.path(row).len() < nr {
+                continue;
+            }
+            rows.contributors(rows.path(row), &mut r);
+            for (j, &col) in col_ids.iter().enumerate() {
+                if cols.path(col).len() == nc {
+                    continue;
+                }
+                for at in j * measures..(j + 1) * measures {
+                    let Some(count) = summaries[i * stride + at].wordy() else {
+                        continue;
+                    };
+                    for &total in r.iter().filter(|&&total| total != i) {
+                        summaries[total * stride + at].leave_out(count);
                     }
                 }
             }
@@ -231,21 +285,26 @@ impl Grid {
             bytes: 0,
             cells: BTreeMap::new(),
         };
-        let heading = |i: u32| Value::text(columns[i as usize].name.clone());
+        let heading = |i: u32| {
+            let name = view.fields[i as usize].name.as_ref();
+            Value::text(name.unwrap_or(&columns[i as usize].name).clone())
+        };
+        let text = |kept: &Option<String>, usual| Value::text(kept.as_deref().unwrap_or(usual));
+        let [row_head, col_head, page_head, select_head] = keep.heads;
         let caption = |m: usize| Value::text(view.data[m].name.clone().unwrap_or_default());
         let total = s.grand_total_caption.as_deref().unwrap_or("Grand Total");
         for (i, f) in view.pages.iter().enumerate() {
             let y = anchor.row().get() as usize + i;
-            cells.put(y, 0, heading(f.fld))?;
-            cells.put(y, 1, Value::text("(All)"))?;
+            cells.put_styled(y, 0, (heading(f.fld), page_head))?;
+            cells.put_styled(y, 1, (text(&keep.all, "(All)"), select_head))?;
         }
         let y = top + dy - 1;
         if nr > 0 {
             if compact {
-                cells.put(y, 0, Value::text("Row Labels"))?;
+                cells.put_styled(y, 0, (text(&keep.row_caption, "Row Labels"), row_head))?;
             } else {
                 for (i, f) in view.rows.iter().enumerate() {
-                    cells.put(y, i, heading(f.x))?;
+                    cells.put_styled(y, i, (heading(f.x), row_head))?;
                 }
             }
         }
@@ -254,15 +313,21 @@ impl Grid {
                 cells.put(top, 0, caption(0))?;
             }
             if compact {
-                cells.put(top, dx, Value::text("Column Labels"))?;
+                cells.put_styled(
+                    top,
+                    dx,
+                    (text(&keep.col_caption, "Column Labels"), col_head),
+                )?;
             } else {
                 for (i, f) in view.cols.iter().enumerate() {
-                    cells.put(top, dx + i, heading(f.x))?;
+                    cells.put_styled(top, dx + i, (heading(f.x), col_head))?;
                 }
             }
         }
-        if nc == 0 && multi {
-            cells.put(top, dx, Value::text("Values"))?;
+        // The measures are a field of their own after the column fields.
+        if multi && !headless && (nc == 0 || !compact) && dx + nc < width {
+            let value = text(&keep.data_caption, "Values");
+            cells.put_styled(top, dx + nc, (value, col_head))?;
         }
         if nr == 0 && !multi {
             cells.put(y + usize::from(nc > 0), 0, caption(0))?;
@@ -313,11 +378,15 @@ impl Grid {
             previous = group;
         }
         previous = &[];
+        let names: Vec<_> = (view.rows.iter())
+            .map(|f| crate::sheet::key(&columns[f.x as usize].name))
+            .collect();
+        let plain = keep.label(0, "", None);
         for (i, &id) in row_ids.iter().enumerate() {
             let y = top + dy + i;
             let group = rows.path(id);
             if nr > 0 && id == 0 {
-                cells.put(y, 0, Value::text(total))?;
+                cells.put_styled(y, 0, (Value::text(total), plain))?;
             }
             for (d, &v) in group.iter().enumerate() {
                 let field = view.rows[d].x;
@@ -325,28 +394,27 @@ impl Grid {
                 if !outline && group.len() < nr && d + 1 == group.len() {
                     cells.put(y, d, total_label(source, field, member, "Total")?)?;
                 } else if previous.get(..=d) != Some(&group[..=d]) {
-                    cells.put_styled(
-                        y,
-                        if compact { 0 } else { d },
-                        label(source, field, member)?,
-                    )?;
+                    let (value, style) = label(source, field, member)?;
+                    let style = keep.label(d, &names[d], style);
+                    cells.put_styled(y, if compact { 0 } else { d }, (value, style))?;
                 }
             }
             previous = group;
-            for j in 0..col_ids.len() {
+            for (j, &col) in col_ids.iter().enumerate() {
+                let total = !counts && (group.len() < nr || cols.path(col).len() < nc);
                 for (m, data) in view.data.iter().enumerate() {
                     let summary = &summaries[i * stride + j * measures + m];
-                    let value = match summary.result(data.subtotal.as_str()) {
+                    let value = match summary.result(data.subtotal.as_str(), total) {
                         Datum::Number(n) => Value::Number(Number::new(n.to_string())?),
                         Datum::Error(e) => Value::Error(ErrorValue::parse(e)),
                         _ => continue,
                     };
-                    cells.put(y, dx + j * measures + m, value)?;
+                    cells.put_styled(y, dx + j * measures + m, (value, view.styles[m]))?;
                 }
             }
         }
         Ok(Self {
-            area,
+            areas,
             cells: cells.cells,
             view,
         })

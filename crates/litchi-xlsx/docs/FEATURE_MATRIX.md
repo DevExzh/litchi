@@ -65,6 +65,7 @@
 | OLE equation objects (MathType and Equation Editor 3.0) | 🟡 | ✅ | ✅ |
 | Pivot caches | 🟡 | ✅ | 🟡 |
 | PivotTable views | 🟡 | ✅ | 🟡 |
+| PivotTable source, field, value, and position changes | N/A | N/A | 🟡 |
 | PivotTable removal | N/A | N/A | 🟡 |
 | PivotTable server formats (`pivotTableServerFormats`) | 🟡 | ✅ | 🟡 |
 | PivotValues (`pivotTableData`) | 🟡 | ✅ | 🟡 |

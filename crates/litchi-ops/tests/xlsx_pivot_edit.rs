@@ -9,6 +9,43 @@ use litchi_ops::{BatchMode, Code, File, ItemResult, Key, batch, props};
 mod markup;
 #[path = "xlsx_pivot_edit/remove.rs"]
 mod remove;
+#[path = "xlsx_pivot_edit/set.rs"]
+mod set;
+#[path = "xlsx_pivot_edit/values.rs"]
+mod values;
+
+const PIVOT: &str = r#"{"command":"add","parent":"/Report","type":"pivottable","props":{"source":"Sheet1!A1:E6","rows":"Region","cols":"Year","filters":"Channel","values":"Price","position":"B2"}}"#;
+const PATH: &str = "/Report/pivottable[1]";
+
+/// Set properties of the first report.
+fn set(file: &File, props: &str) -> File {
+    run(
+        file,
+        &format!(r#"[{{"command":"set","path":"{PATH}","props":{{{props}}}}}]"#),
+    )
+}
+
+/// The cell references of a range, row by row.
+fn area(range: &str) -> Vec<Vec<String>> {
+    let (first, last) = range.split_once(':').unwrap();
+    let [first, last] = [first, last].map(|at| litchi_sheet::Cell::from_a1(at).unwrap());
+    (first.row().get()..=last.row().get())
+        .map(|row| {
+            (first.column().get()..=last.column().get())
+                .map(|column| litchi_sheet::Cell::at(row, column).unwrap().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// The displayed cells of a range, row by row.
+fn cells(file: &File, range: &str) -> Vec<Vec<String>> {
+    let text = |at: &String| prop(file, &format!("/Report/{at}"), "display").unwrap_or_default();
+    area(range)
+        .iter()
+        .map(|row| row.iter().map(text).collect())
+        .collect()
+}
 
 /// Apply commands in the notation of the command line.
 fn run(file: &File, commands: &str) -> File {

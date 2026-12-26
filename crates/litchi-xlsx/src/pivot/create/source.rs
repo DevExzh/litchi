@@ -11,7 +11,7 @@ use crate::sheet::{equivalent, key};
 use crate::{DateSystem, Rect, Result, Style, Workbook, Worksheet};
 use litchi_sheet::names::split_pivot_source_name;
 
-pub(super) struct Source {
+pub(in crate::pivot) struct Source {
     pub sheet: Worksheet,
     pub area: Rect,
     pub cache: Definition,
@@ -41,6 +41,23 @@ pub(super) fn shown(style: &Style, number: f64, date_1904: bool) -> Result<Strin
         date_1904,
     )
     .to_string())
+}
+
+/// The key under which a cache holds a member. Text that differs only in case
+/// is one member, but a number and its digits are two.
+#[inline(never)]
+pub(in crate::pivot) fn identity(item: &Item) -> Box<str> {
+    let mut label = item.as_string();
+    label.push(match item {
+        Item::Missing => 'm',
+        Item::String(_) => 's',
+        Item::Number(_) => 'n',
+        Item::Boolean(_) => 'b',
+        Item::DateTime(_) => 'd',
+        Item::Error(_) => 'e',
+        Item::Index(_) => 'x',
+    });
+    key(&label)
 }
 
 /// The date and time Excel saves in a cache for a date-formatted number.
@@ -203,7 +220,7 @@ impl Source {
     /// Excel saves dates to the second, which suits labels but not
     /// arithmetic. Fractions of a second in a measured column are kept by
     /// storing its dates as plain numbers.
-    pub(super) fn read(
+    pub(in crate::pivot) fn read(
         book: &Workbook,
         target: &Worksheet,
         text: &str,
@@ -340,8 +357,8 @@ impl Source {
                         _ => Item::Missing,
                     };
                 }
-                let mut label = item.as_string();
                 if heading {
+                    let label = item.as_string();
                     if unusable[i] {
                         return Err(unsupported("source", "a pivot heading has no saved value"));
                     }
@@ -360,25 +377,17 @@ impl Source {
                     }
                     continue;
                 }
-                let kind = match item {
-                    Item::Missing => 'm',
-                    Item::String(_) => 's',
-                    Item::Number(_) => 'n',
-                    Item::Boolean(_) => 'b',
-                    Item::DateTime(_) => 'd',
-                    Item::Error(_) => 'e',
-                    Item::Index(_) => unreachable!(),
-                };
-                if kind == 'd'
+                if matches!(item, Item::DateTime(_))
                     && let Some((number, _)) = &serial
                 {
                     numbers[i].resize(records.records.len(), f64::NAN);
                     numbers[i].push(*number);
                 }
-                label.push(kind);
-                let id = *dictionaries[i].entry(key(&label)).or_insert_with(|| {
+                let label = identity(&item);
+                let length = label.len();
+                let id = *dictionaries[i].entry(label).or_insert_with(|| {
                     let index = field.shared_items.len() as u32;
-                    bytes += label.len();
+                    bytes += length;
                     if serial.is_some() {
                         serials[i].resize_with(index as usize + 1, || None);
                         serials[i][index as usize] = serial.take();
