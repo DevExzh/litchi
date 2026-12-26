@@ -29,6 +29,7 @@ pub struct NamedStyleUpdate {
     pub letter_spacing: Option<Length>,
     /// Local character properties.
     pub text: TextPropertyUpdate,
+    pub(super) label: bool,
     /// Local paragraph properties.
     pub paragraph: ParagraphPropertyUpdate,
 }
@@ -232,6 +233,11 @@ impl BodyEdits {
             root.push((Ns::Style, "default-outline-level", Some(value)));
         }
         let mut text = update.text.attributes();
+        if update.label
+            && let Some(font) = &update.text.font
+        {
+            text.push((Ns::Style, "font-name", font.clone()));
+        }
         let mut paragraph = update.paragraph.attributes();
         if let Some(rtl) = update.right_to_left {
             paragraph.push((

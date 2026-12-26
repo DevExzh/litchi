@@ -283,3 +283,55 @@ fn automatic_lists_in_styles_follow_body_styles_and_edit_their_own_part() {
         Some("1")
     );
 }
+
+#[test]
+fn label_fonts_are_declared_in_both_parts_and_reused() {
+    let doc = blank()
+        .batch(
+            [
+                add(
+                    "abstractNum",
+                    &[
+                        ("format", "bullet"),
+                        ("text", "\u{f0fc}"),
+                        ("level0.font", "Wingdings"),
+                        ("type", "single"),
+                    ],
+                ),
+                add(
+                    "abstractNum",
+                    &[("level0.font", "Wingdings"), ("type", "single")],
+                ),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    for name in ["content.xml", "styles.xml"] {
+        let s = part(doc.file(), name);
+        assert_eq!(
+            s.matches("svg:font-family=\"Wingdings\"").count(),
+            1,
+            "{name}"
+        );
+        assert!(s.contains("style:font-charset=\"x-symbol\""));
+        assert!(s.contains("style:font-name=\"Wingdings\""));
+    }
+    let f = doc
+        .file()
+        .set(SECOND, Props::from_wire([("font", "Courier New")]))
+        .unwrap();
+    assert!(part(&f, "styles.xml").contains("style:font-name=\"Courier New\""));
+    assert_eq!(prop(&f, SECOND, "font").as_deref(), Some("Courier New"));
+}
+
+#[test]
+fn flat_label_font_has_one_shared_declaration() {
+    let f = document(
+        r#"<text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>"#,
+        "",
+    );
+    let edited = f.set(FIRST, Props::from_wire([("font", "Arial")])).unwrap();
+    let raw = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert_eq!(raw.matches("svg:font-family=\"Arial\"").count(), 1);
+    assert_eq!(prop(&edited, FIRST, "font").as_deref(), Some("Arial"));
+}

@@ -15,6 +15,7 @@ mod cell;
 mod comment;
 pub(super) mod drawing;
 pub(super) mod edges;
+mod label_fonts;
 mod layout;
 pub(super) mod levels;
 pub(super) mod link;
@@ -328,6 +329,7 @@ pub(crate) struct BodyEdits {
     flat_page: Vec<Splice>,
     named_inserts: String,
     label_names: HashSet<String>,
+    list_fonts: std::collections::BTreeSet<String>,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
@@ -1965,6 +1967,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let content = body.content();
     let mut edits = edits;
     edits.publish_regions(body)?;
+    edits.declare_list_fonts(body)?;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
     splices.append(&mut edits.flat_page);

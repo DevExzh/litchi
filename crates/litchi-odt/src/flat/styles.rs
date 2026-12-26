@@ -37,6 +37,18 @@ impl Document {
         Ok(masters.or(automatic))
     }
 
+    /// Prepare the shared font declarations of an edited flat list label.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML or an oversized document.
+    #[doc(hidden)]
+    pub fn with_label_fonts(&self) -> Result<Option<Self>> {
+        self.with_container(
+            "font-face-decls",
+            &[b"styles", b"automatic-styles", b"master-styles", b"body"],
+        )
+    }
+
     fn with_container(&self, name: &str, before: &[&[u8]]) -> Result<Option<Self>> {
         use crate::body::xml::{Ns, Prefixes};
         let xml = self.xml();

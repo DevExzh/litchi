@@ -314,10 +314,15 @@ impl BodyEdits {
                 .and_then(ListLevel::style_name)
                 .filter(|n| body.common_style_in("text", n).is_some())
                 .map(|n| n.into_owned());
+            character.label = true;
             character.text = update.character.clone();
             self.edit_named_style(body, "text", &fresh, NamedStyleEdit::Add(&character))?;
             attrs.push((Ns::Text, "style-name", Some(fresh)));
-            let changes = named::property_changes(&update.character.attributes());
+            let mut changes = named::property_changes(&update.character.attributes());
+            if let Some(font) = &update.character.font {
+                self.list_fonts.insert(font.clone());
+                changes.push((Ns::Style, "font-name", Some(font.clone())));
+            }
             let child = patch(
                 p,
                 source,

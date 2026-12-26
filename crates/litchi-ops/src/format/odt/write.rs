@@ -868,7 +868,13 @@ fn set_parts(
             "an ODT set cannot combine part targets with body elements",
         ));
     }
-    let mut edit = file.body_edit()?;
+    let prepared = if nodes.iter().any(|n| n.kind == Kind::Level) {
+        levels::prepare(file, props)?
+    } else {
+        None
+    };
+    let source = prepared.as_ref().unwrap_or(file);
+    let mut edit = source.body_edit()?;
     let mut operations = 0usize;
     let mut lists: Vec<(NodeId, TabList, TabList)> = Vec::new();
     let mut staged_bytes = 0usize;
@@ -929,7 +935,14 @@ fn set_parts(
         bound(LimitKind::Operations, operations, limits.max_operations())?;
     }
     stage_tabs(&mut edit, lists)?;
-    finish(file, edit, operations, limits)
+    let mut result = finish(source, edit, operations, limits)?;
+    if prepared.is_some() {
+        result.before = file.clone();
+        if result.patch.is_noop() {
+            result.after = file.clone();
+        }
+    }
+    Ok(result)
 }
 
 /// Add one tab stop under a paragraph or heading, in position order.
@@ -1363,9 +1376,13 @@ pub(crate) fn add_with_limits<'p, 'n>(
         )
     })?;
     if kind == Kind::AbstractNum {
-        let mut edit = file.body_edit()?;
-        let path = definitions::append(file, &mut edit, &parent, &node, 0, limits)?;
-        return Ok((finish(file, edit, 1, limits)?, path));
+        let prepared = levels::prepare(file, node.props())?;
+        let source = prepared.as_ref().unwrap_or(file);
+        let mut edit = source.body_edit()?;
+        let path = definitions::append(source, &mut edit, &parent, &node, 0, limits)?;
+        let mut result = finish(source, edit, 1, limits)?;
+        result.before = file.clone();
+        return Ok((result, path));
     }
     if matches!(kind, Kind::Header | Kind::Footer) {
         let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;

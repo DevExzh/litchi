@@ -270,3 +270,23 @@ pub(super) fn parse(
     }
     Ok(update)
 }
+
+pub(super) fn prepare(file: &Odt, props: &Props<'_>) -> Result<Option<Odt>> {
+    if let Some(flat) = file.flat()
+        && props.iter().any(|(k, _)| {
+            let key = k.as_str();
+            key.eq_ignore_ascii_case("font.latin")
+                || key
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("font"))
+        })
+    {
+        return flat
+            .with_label_fonts()
+            .map_err(super::core_error)?
+            .map(|doc| Odt::from_flat_document(doc, file.origin().cloned()))
+            .transpose();
+    }
+    Ok(None)
+}
