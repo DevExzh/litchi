@@ -852,7 +852,7 @@ fn admit_run(
                             &mut style.font
                         };
                         if slot.replace(index).is_some() {
-                            return Err(unsupported("conflicting PowerPoint property assignments"));
+                            return Err(invalid("the script typeface conflicts with font"));
                         }
                     },
                     (RunSetter::Baseline, Some(value)) => {

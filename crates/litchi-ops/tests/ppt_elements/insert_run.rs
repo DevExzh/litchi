@@ -284,3 +284,22 @@ fn insert_beside_a_break_checks_the_utf16_position_and_parent() {
         litchi_ops::Code::InvalidArgument
     );
 }
+
+#[test]
+fn conflicting_font_aliases_are_atomic_in_warning_mode() {
+    use litchi_ops::{
+        Code,
+        batch::{self, Options, Unsupported},
+    };
+    let source = super::eager(&fixture("ole/ppt/text_shapes.ppt"));
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (first, second) in [("font", "FoNt.LaTiN"), ("FoNt.LaTiN", "font")] {
+        let json = format!(
+            r#"[{{"command":"add","type":"run","parent":"{BODY}","props":{{"text":"Check","{first}":"Arial","{second}":"Georgia"}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let err = source.apply_with(&items[0], &options).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some(second));
+    }
+}
