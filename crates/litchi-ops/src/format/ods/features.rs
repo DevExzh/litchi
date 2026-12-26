@@ -1418,6 +1418,7 @@ fn threshold(kind: EntryType, value: &str) -> Option<Value<'static>> {
     }
 }
 
+#[cold]
 fn cf_value(feature: &CfFeature, key: CfKey) -> Option<Value<'_>> {
     let format = &feature.format;
     let style = &feature.style;

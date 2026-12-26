@@ -3,7 +3,8 @@
 
 use super::super::{append_automatic_styles, drawing};
 use super::{BTreeMap, OFFICE, Result, STYLE, Span, Splice, attribute, is_element, rule};
-use crate::advanced::{CellStyleNode, cell_style_open, replace_attribute_value};
+use crate::advanced::{replace_attribute_value, write_style_open};
+
 struct Binding {
     span: usize,
     touched: bool,
@@ -23,13 +24,15 @@ pub(super) struct Styles {
 }
 
 fn plain(parent: &str) -> Result<String> {
-    cell_style_open(&CellStyleNode {
-        name: String::new(),
-        parent: (!parent.is_empty()).then(|| parent.to_owned()),
-        data_style: None,
-        cell: Default::default(),
-        text: Default::default(),
-    })
+    let mut tag = String::new();
+    write_style_open(
+        &mut tag,
+        "",
+        "table-cell",
+        (!parent.is_empty()).then_some(parent),
+        None,
+    )?;
+    Ok(tag)
 }
 
 impl Styles {

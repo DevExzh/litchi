@@ -131,20 +131,23 @@ impl EntryType {
     /// # Errors
     ///
     /// Returns an error when the input is malformed or exceeds the parser's resource limits.
+    #[inline(never)]
     pub fn parse(value: &str) -> Result<Self> {
-        match value {
-            "minimum" => Ok(Self::Minimum),
-            "maximum" => Ok(Self::Maximum),
-            "percent" => Ok(Self::Percent),
-            "percentile" => Ok(Self::Percentile),
-            "formula" => Ok(Self::Formula),
-            "number" => Ok(Self::Number),
-            "auto-minimum" => Ok(Self::AutomaticMinimum),
-            "auto-maximum" => Ok(Self::AutomaticMaximum),
-            _ => Err(Error::InvalidFormat(format!(
-                "invalid calcext entry type '{value}'"
-            ))),
-        }
+        static VALUES: &[EntryType] = &[
+            EntryType::Minimum,
+            EntryType::Maximum,
+            EntryType::Percent,
+            EntryType::Percentile,
+            EntryType::Formula,
+            EntryType::Number,
+            EntryType::AutomaticMinimum,
+            EntryType::AutomaticMaximum,
+        ];
+        VALUES
+            .iter()
+            .copied()
+            .find(|item| item.as_str() == value)
+            .ok_or_else(|| Error::InvalidFormat(format!("invalid calcext entry type '{value}'")))
     }
 
     #[must_use]
@@ -301,36 +304,39 @@ impl IconSetType {
     /// # Errors
     ///
     /// Returns an error when the input is malformed or exceeds the parser's resource limits.
+    #[inline(never)]
     pub fn parse(value: &str) -> Result<Self> {
-        Ok(match value {
-            "3Arrows" => Self::ThreeArrows,
-            "3ArrowsGray" => Self::ThreeArrowsGray,
-            "3Flags" => Self::ThreeFlags,
-            "3TrafficLights1" => Self::ThreeTrafficLights1,
-            "3TrafficLights2" => Self::ThreeTrafficLights2,
-            "3Signs" => Self::ThreeSigns,
-            "3Symbols" => Self::ThreeSymbols,
-            "3Symbols2" => Self::ThreeSymbols2,
-            "3Smilies" => Self::ThreeSmilies,
-            "3ColorSmilies" => Self::ThreeColorSmilies,
-            "3Stars" => Self::ThreeStars,
-            "3Triangles" => Self::ThreeTriangles,
-            "4Arrows" => Self::FourArrows,
-            "4ArrowsGray" => Self::FourArrowsGray,
-            "4RedToBlack" => Self::FourRedToBlack,
-            "4Rating" => Self::FourRating,
-            "4TrafficLights" => Self::FourTrafficLights,
-            "5Arrows" => Self::FiveArrows,
-            "5ArrowsGray" => Self::FiveArrowsGray,
-            "5Rating" => Self::FiveRating,
-            "5Quarters" => Self::FiveQuarters,
-            "5Boxes" => Self::FiveBoxes,
-            _ => {
-                return Err(Error::InvalidFormat(format!(
-                    "invalid calcext:icon-set-type value '{value}'"
-                )));
-            },
-        })
+        static VALUES: &[IconSetType] = &[
+            IconSetType::ThreeArrows,
+            IconSetType::ThreeArrowsGray,
+            IconSetType::ThreeFlags,
+            IconSetType::ThreeTrafficLights1,
+            IconSetType::ThreeTrafficLights2,
+            IconSetType::ThreeSigns,
+            IconSetType::ThreeSymbols,
+            IconSetType::ThreeSymbols2,
+            IconSetType::ThreeSmilies,
+            IconSetType::ThreeColorSmilies,
+            IconSetType::ThreeStars,
+            IconSetType::ThreeTriangles,
+            IconSetType::FourArrows,
+            IconSetType::FourArrowsGray,
+            IconSetType::FourRedToBlack,
+            IconSetType::FourRating,
+            IconSetType::FourTrafficLights,
+            IconSetType::FiveArrows,
+            IconSetType::FiveArrowsGray,
+            IconSetType::FiveRating,
+            IconSetType::FiveQuarters,
+            IconSetType::FiveBoxes,
+        ];
+        VALUES
+            .iter()
+            .copied()
+            .find(|item| item.as_str() == value)
+            .ok_or_else(|| {
+                Error::InvalidFormat(format!("invalid calcext:icon-set-type value '{value}'"))
+            })
     }
 
     #[must_use]
@@ -425,27 +431,28 @@ impl DateType {
     /// # Errors
     ///
     /// Returns an error when the input is malformed or exceeds the parser's resource limits.
+    #[inline(never)]
     pub fn parse(value: &str) -> Result<Self> {
-        Ok(match value {
-            "today" => Self::Today,
-            "yesterday" => Self::Yesterday,
-            "tomorrow" => Self::Tomorrow,
-            "last-7-days" => Self::Last7Days,
-            "this-week" => Self::ThisWeek,
-            "last-week" => Self::LastWeek,
-            "next-week" => Self::NextWeek,
-            "this-month" => Self::ThisMonth,
-            "last-month" => Self::LastMonth,
-            "next-month" => Self::NextMonth,
-            "this-year" => Self::ThisYear,
-            "last-year" => Self::LastYear,
-            "next-year" => Self::NextYear,
-            _ => {
-                return Err(Error::InvalidFormat(format!(
-                    "invalid calcext:date value '{value}'"
-                )));
-            },
-        })
+        static VALUES: &[DateType] = &[
+            DateType::Today,
+            DateType::Yesterday,
+            DateType::Tomorrow,
+            DateType::Last7Days,
+            DateType::ThisWeek,
+            DateType::LastWeek,
+            DateType::NextWeek,
+            DateType::ThisMonth,
+            DateType::LastMonth,
+            DateType::NextMonth,
+            DateType::ThisYear,
+            DateType::LastYear,
+            DateType::NextYear,
+        ];
+        VALUES
+            .iter()
+            .copied()
+            .find(|item| item.as_str() == value)
+            .ok_or_else(|| Error::InvalidFormat(format!("invalid calcext:date value '{value}'")))
     }
 
     #[must_use]
@@ -669,6 +676,7 @@ impl DateIs {
     }
 }
 
+#[cold]
 pub(crate) fn validate_conditional_format(format: &Format) -> Result<()> {
     if format.target_range_addresses.is_empty() {
         return Err(Error::InvalidFormat(
@@ -714,6 +722,7 @@ pub fn validate_conditional_formats(formats: &[Format]) -> Result<()> {
     Ok(())
 }
 
+#[cold]
 pub(crate) fn validate_rule(rule: &Rule) -> Result<()> {
     match rule {
         Rule::Condition(condition) => validate_condition(condition),
@@ -724,6 +733,7 @@ pub(crate) fn validate_rule(rule: &Rule) -> Result<()> {
     }
 }
 
+#[cold]
 pub(crate) fn validate_condition(condition: &Condition) -> Result<()> {
     if condition.condition.is_empty() {
         return Err(Error::InvalidFormat(
@@ -791,6 +801,7 @@ pub(crate) fn validate_data_bar(data_bar: &DataBar) -> Result<()> {
 }
 
 /// Validate only the element attributes of a data bar, not its entries.
+#[cold]
 pub(crate) fn validate_data_bar_attributes(data_bar: &DataBar) -> Result<()> {
     if let Some(color) = &data_bar.positive_color {
         lexical::validate_rgb_color("calcext:positive-color", color)?;
