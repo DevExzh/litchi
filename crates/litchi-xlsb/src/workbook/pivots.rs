@@ -17,7 +17,7 @@ pub(crate) fn tables(rels: &Relationships) -> Result<Vec<PackURI>> {
     super::features::related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
 }
 
-pub(super) fn cache(rels: &Relationships) -> Option<PackURI> {
+pub(crate) fn cache(rels: &Relationships) -> Option<PackURI> {
     let mut links = rels.iter().filter(|r| {
         matches!(
             r.reltype(),

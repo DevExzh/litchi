@@ -1,5 +1,6 @@
 //! Worksheet PivotTables, their saved cells and workbook cache bindings.
 mod parts;
+mod remove;
 mod source;
 mod view;
 

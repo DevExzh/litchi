@@ -153,3 +153,38 @@ fn unsupported_grouping_is_skippable_but_invalid_fields_fail() {
         assert_eq!(e.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn remove_releases_only_the_last_cache_and_keeps_nearby_cells() {
+    let file = reports();
+    let bytes = file.to_bytes().unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.remove(FIRST)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    let left = commit.file();
+    assert_eq!(prop(left, FIRST, "values"), "Amount:avg");
+    assert_eq!(prop(left, "/Sheet1/G12", "display"), "15");
+    let after = left.remove(FIRST).unwrap().to_bytes().unwrap();
+    let pkg = litchi_opc::OpcPackage::from_bytes(&after, Default::default()).unwrap();
+    assert!(
+        !pkg.iter_parts()
+            .any(|p| p.partname().as_str().contains("/pivot"))
+    );
+    let clear = litchi_ops::open_bytes(after).unwrap();
+    assert_eq!(prop(&clear, "/Sheet1/C3", "display"), "40");
+    assert!(clear.query("pivot").unwrap().next().is_none());
+    clear.add("/Sheet1", pivot()).unwrap();
+}
