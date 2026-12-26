@@ -205,10 +205,6 @@ impl Effects {
 }
 
 impl Effects {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "use the original frame and image for all simultaneous picture changes"
-    )]
     pub(in crate::format::ods) fn change(
         mut self,
         file: &Ods,

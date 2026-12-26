@@ -66,7 +66,7 @@ pub(crate) struct Feature {
 pub(crate) enum Data {
     Chart(Arc<super::charts::Chart>, Option<u32>),
     Hyperlink(Box<Link>),
-    Drawing(Box<sf::Drawing>, sf::drawing::Format, super::drawing::Image),
+    Drawing(Arc<super::drawing::Frame>),
     Cf(Box<CfFeature>),
     Validation(Box<Validation>),
     Autofilter(AutoFilter),
@@ -152,9 +152,9 @@ impl Feature {
             } else {
                 link.text.as_str()
             }),
-            Data::Drawing(drawing, ..) => match drawing.kind {
-                DrawingKind::Shape => Cow::Borrowed(drawing.text.as_deref()?),
-                DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
+            Data::Drawing(frame) => match frame.drawing.kind {
+                DrawingKind::Shape => Cow::Borrowed(frame.drawing.text.as_deref()?),
+                DrawingKind::Picture => Cow::Borrowed(frame.drawing.description.as_deref()?),
             },
             Data::Cf(format) => Cow::Owned(address_labels(&format.format.target_range_addresses)),
             Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
@@ -170,7 +170,7 @@ impl Feature {
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
             Data::Hyperlink(link) => Cow::Owned(link.reference()),
-            Data::Drawing(drawing, ..) => Cow::Borrowed(drawing.name.as_deref()?),
+            Data::Drawing(frame) => Cow::Borrowed(frame.drawing.name.as_deref()?),
             Data::Cf(format) => Cow::Owned(format!(
                 "{} {}",
                 format.rule.as_ref().map_or("", |rule| rule.kind.name()),
@@ -192,9 +192,14 @@ impl Feature {
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
         match &self.data {
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
-            Data::Drawing(drawing, format, size) => match self.kind {
-                Kind::Picture => picture_value(drawing, format, *size, *PICTURE_KEYS.get(index)?),
-                _ => shape_value(drawing, format, *SHAPE_KEYS.get(index)?),
+            Data::Drawing(frame) => match self.kind {
+                Kind::Picture => picture_value(
+                    &frame.drawing,
+                    &frame.format,
+                    frame.image,
+                    *PICTURE_KEYS.get(index)?,
+                ),
+                _ => shape_value(&frame.drawing, &frame.format, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(format) => cf_value(format, *CF_KEYS.get(index)?),
             Data::Validation(validation) => {
@@ -400,9 +405,11 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         for (mut drawing, format) in data.drawings.drain(..).zip(formats) {
             let image = super::drawing::Image::read(file, &mut drawing, &format, &mut source);
             drawings[usize::from(drawing.kind == DrawingKind::Picture)].push(Data::Drawing(
-                Box::new(drawing),
-                format,
-                image,
+                Arc::new(super::drawing::Frame {
+                    drawing,
+                    format,
+                    image,
+                }),
             ));
         }
         Ok(SheetFeatures { data, drawings })

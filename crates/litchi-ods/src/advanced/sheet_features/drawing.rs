@@ -128,7 +128,12 @@ pub(super) fn locations<'a>(
             return None;
         }
         let kind = match span.local.as_str() {
-            "frame" if !direct(spans, index, DRAW, "image").is_empty() => DrawingKind::Picture,
+            "frame"
+                if descendants(spans, index)
+                    .any(|(_, s)| s.parent == Some(index) && is_element(s, DRAW, "image")) =>
+            {
+                DrawingKind::Picture
+            },
             "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
             _ => return None,
         };
@@ -345,7 +350,15 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
     if !positions.is_empty() {
         let styles = Styles::new(xml, &spans);
         for i in positions {
-            let mut format = styles.read(i).unwrap_or_default();
+            let tag = &xml[spans[i].start..spans[i].tag_end];
+            let mut format = if spans[i].local == "frame"
+                && !tag.contains("style-name")
+                && !descendants(&spans, i).any(|(_, child)| is_element(child, TEXT, "p"))
+            {
+                Vec::new()
+            } else {
+                styles.read(i).unwrap_or_default()
+            };
             let mut parent = spans[i].parent;
             while let Some(p) = parent.filter(|&p| spans[p].namespace.as_deref() == Some(DRAW)) {
                 if is_element(&spans[p], DRAW, "a")
@@ -356,7 +369,7 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
                 }
                 parent = spans[p].parent;
             }
-            if xml[spans[i].start..spans[i].tag_end].contains("draw:transform")
+            if tag.contains("draw:transform")
                 && let Some(value) = attribute(xml, &spans[i], b"draw:transform")?
             {
                 format.push((Attr::Transform, value));

@@ -12,6 +12,13 @@ use litchi_ods::advanced::sheet_features::drawing::{Attr as A, Format};
 pub(super) use picture::{Effects, Image};
 use std::borrow::Cow;
 
+/// Query nodes share the cached drawing, its frame metadata and style.
+pub(crate) struct Frame {
+    pub(super) drawing: litchi_ods::advanced::sheet_features::Drawing,
+    pub(super) format: Format,
+    pub(super) image: Image,
+}
+
 impl ShapeKey {
     pub(super) fn attr(self) -> Option<A> {
         Some(match self {

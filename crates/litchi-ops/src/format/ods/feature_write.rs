@@ -951,9 +951,10 @@ pub(super) fn drawing_plan(
     feature: &Feature,
     props: &Props<'_>,
 ) -> Result<Option<sf::drawing::Assignment>> {
-    let Data::Drawing(_, original, _) = &feature.data else {
+    let Data::Drawing(frame) = &feature.data else {
         return Ok(None);
     };
+    let original = &frame.format;
     let mut format = Vec::new();
     if feature.kind == Kind::Picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)
@@ -987,12 +988,13 @@ fn set_drawing(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let Data::Drawing(drawing, original, info) = &feature.data else {
+    let Data::Drawing(frame) = &feature.data else {
         return Err(error(
             Code::InternalError,
             "a drawing node holds no drawing",
         ));
     };
+    let (drawing, original, info) = (&frame.drawing, &frame.format, &frame.image);
     let picture = feature.kind == Kind::Picture;
     let mut change = DrawingChange::default();
     let mut format = Vec::new();
