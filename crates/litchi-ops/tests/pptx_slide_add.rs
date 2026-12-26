@@ -654,3 +654,47 @@ fn newly_inserted_slides_accept_formatted_drawings_and_exact_undo() {
         );
     }
 }
+
+#[test]
+fn a_formatted_box_on_an_old_slide_can_follow_an_insertion() {
+    use litchi_ops::Key;
+    let source = open_source(fixture());
+    let before = source.to_bytes().unwrap();
+    let shape = |slide| {
+        let mut add = BatchItem::new("add");
+        add.parent = Some(format!("/slide[{slide}]").into());
+        add.kind = Some("shape".into());
+        add.props = Some(
+            Props::new()
+                .with(Key::wire("text"), "formatted")
+                .with(Key::wire("bold"), true)
+                .with(Key::wire("width"), "2in")
+                .with(Key::wire("height"), "1in"),
+        );
+        add
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for (a, b) in [(1, 4), (4, 1)] {
+            let result = source
+                .batch([add_item("Blank"), shape(a), shape(b)], mode)
+                .unwrap();
+            let reopened = open_source(result.file().to_bytes().unwrap());
+            for path in ["/slide[1]/shape[2]", "/slide[4]/shape[1]"] {
+                assert_eq!(
+                    slide_property(&reopened, path, "bold").as_deref(),
+                    Some("true")
+                );
+            }
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+        }
+    }
+}
