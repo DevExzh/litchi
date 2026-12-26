@@ -569,17 +569,33 @@ fn authored_audio_media_keeps_payload_through_legacy_ppt() {
         .to_bytes()
         .expect("PPTX bytes");
     let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
-    let package = litchi_ppt::Package::from_bytes(&converted.output).expect("open PPT");
-    let media = package
+    assert_eq!(embedded_waves(&converted.output), 1);
+}
+
+#[test]
+fn wave_audio_that_powerpoint_saved_reaches_legacy_ppt() {
+    // PowerPoint declares WAV parts as `audio/x-wav`.
+    let source = fixture("powerpoint-media-objects.pptx");
+    let converted = convert_ok(&source, FileFormat::Ppt, "wave-audio");
+    assert_eq!(embedded_waves(&converted.output), 1);
+}
+
+/// Embedded WAV objects of a PPT that name a sound.
+fn embedded_waves(ppt: &[u8]) -> usize {
+    litchi_ppt::Package::from_bytes(ppt)
+        .expect("open PPT")
         .presentation()
         .expect("presentation")
         .external_media()
         .expect("media")
-        .expect("media collection");
-    assert!(media.objects.iter().any(|object| {
-        matches!(object, litchi_ppt::external_media::Object::EmbeddedWav(value)
-            if value.sound_id.is_some())
-    }));
+        .expect("media collection")
+        .objects
+        .iter()
+        .filter(|object| {
+            matches!(object, litchi_ppt::external_media::Object::EmbeddedWav(value)
+                if value.sound_id.is_some())
+        })
+        .count()
 }
 
 fn compare_slide(

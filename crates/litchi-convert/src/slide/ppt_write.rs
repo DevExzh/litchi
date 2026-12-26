@@ -1103,7 +1103,10 @@ impl Writer<'_, '_, '_> {
                     };
                     let object = match payload.media_kind {
                         Some(litchi_pptx::authoring::MediaKind::Audio)
-                            if payload.content_type == "audio/wav" && !payload.bytes.is_empty() =>
+                            if matches!(
+                                payload.content_type.as_str(),
+                                "audio/wav" | "audio/x-wav"
+                            ) && !payload.bytes.is_empty() =>
                         {
                             let sound = self
                                 .builder
