@@ -32,28 +32,10 @@ impl<'f> Nav<'f> {
     }
 
     pub(crate) fn query<'q>(
-        mut self,
+        self,
         selector: impl crate::query::IntoQuery<'q>,
     ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
-        let plan = selector.into_query()?.into_plan::<Self>()?;
-        // The final layout is already among the document's logical sections.
-        // Expose its body alias only when the query selects it through the body.
-        // Inspect nested selectors too (`body:has(section)`), but keep
-        // wildcards on their existing set of physical body children.
-        let names = |kind| {
-            plan.compounds
-                .iter()
-                .any(|c| KindSet::from_bits(c.kinds) == KindSet::of(kind))
-        };
-        if names(Kind::Section) {
-            self.body_section = matches!(&plan.scope, crate::query::ScopePlan::Path(p) if !p.steps().is_empty())
-                || (names(Kind::Body)
-                    && !plan.top.iter().any(|&id| {
-                        let chain = &plan.chains[id as usize];
-                        chain.len == 1 && KindSet::from_bits(chain.kinds).contains(Kind::Section)
-                    }));
-        }
-        crate::query::walk::Walk::new(self, plan)
+        crate::query::run(self, selector)
     }
 }
 
@@ -658,6 +640,26 @@ impl<'f> Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
+
+    fn prepare_query(&mut self, plan: &crate::query::Plan<'_>) {
+        // The final layout is already among the document's logical sections.
+        // Expose its body alias only when the query selects it through the body.
+        // Inspect nested selectors too (`body:has(section)`), but keep
+        // wildcards on their existing set of physical body children.
+        let names = |kind| {
+            plan.compounds
+                .iter()
+                .any(|c| KindSet::from_bits(c.kinds) == KindSet::of(kind))
+        };
+        if names(Kind::Section) {
+            self.body_section = matches!(&plan.scope, crate::query::ScopePlan::Path(p) if !p.steps().is_empty())
+                || (names(Kind::Body)
+                    && !plan.top.iter().any(|&id| {
+                        let chain = &plan.chains[id as usize];
+                        chain.len == 1 && KindSet::from_bits(chain.kinds).contains(Kind::Section)
+                    }));
+        }
+    }
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind
