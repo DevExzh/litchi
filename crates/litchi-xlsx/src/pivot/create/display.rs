@@ -112,7 +112,7 @@ impl<'a> Values<'a, '_> {
                 return match (value, base) {
                     (Missing, _) => Error("#NULL!"),
                     (Number(a), Number(b)) => ratio(a - b, base),
-                    (Error(e), _) | (_, Error(e)) => Error(e),
+                    (Error(e), _) => Error(e),
                     _ => Missing,
                 };
             }

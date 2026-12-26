@@ -539,3 +539,17 @@ fn empty_measure_sorts_between_negative_and_positive_sums() {
     let reversed = set(&sorted, r#""sort":"value-desc""#);
     assert_eq!(cells(&reversed, "B6:B8"), [["East"], ["North"], ["West"]]);
 }
+
+#[test]
+fn percent_difference_with_an_error_base_leaves_numeric_results_empty() {
+    let file = run(
+        &sales(),
+        r##"[{"command":"set","path":"/Sheet1/D6","props":{"type":"error","value":"#N/A"}}]"##,
+    );
+    let file = run(&file, &format!("[{PIVOT}]"));
+    let pct = set(&file, r#""showDataAs":"percentDifference""#);
+    assert_eq!(cells(&pct, "C7:E7"), [["", "#NULL!", ""]]);
+    assert_eq!(cells(&pct, "C8:E8"), [["", "-0.5", ""]]);
+    let diff = set(&file, r#""showDataAs":"difference""#);
+    assert_eq!(cells(&diff, "C7:E7"), [["#N/A", "-40", "#N/A"]]);
+}
