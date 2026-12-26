@@ -245,6 +245,28 @@ pub(crate) fn read(
     let source = package
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+    // A pivot leaves its saved values in the sheet, but loses its cache and view.
+    if matches!(target, FileFormat::Xlsx | FileFormat::Xls) {
+        let mut previous = None;
+        for view in source.pivot_views() {
+            let sheet = view.sheet_index();
+            if previous != Some(sheet) {
+                recorder.dropped(
+                    Category::Pivots,
+                    Location::Sheet { sheet },
+                    Reason::NotYetSupported,
+                )?;
+                previous = Some(sheet);
+            }
+        }
+        if previous.is_none() && !source.pivot_cache_definitions().is_empty() {
+            recorder.dropped(
+                Category::Pivots,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
+        }
+    }
     let mut indexed_operands = Vec::new();
     #[cfg(feature = "ods")]
     let mut storage = Vec::new();
