@@ -3,14 +3,13 @@
 //! A step of the replay keeps the main part before and after it, so its
 //! charge grows with the content that the items before it have created.
 use super::super::BatchItem;
-use crate::format::docx::stories::LIMIT;
 
 /// The main part of a new document.
 const BLANK: usize = 8192;
 
 /// The bytes an item adds to the main part, never too few.
 fn added(item: &BatchItem<'_>) -> usize {
-    let (mut bytes, mut rows, mut cols) = (256, 0, 0);
+    let (mut bytes, mut rows, mut cols) = (64, 0, 0);
     for (key, value) in item.props.iter().flat_map(|props| props.iter()) {
         let count = |n: &mut usize| *n = value.to_string().parse().unwrap_or(0);
         match (key.as_str(), value.as_text()) {
@@ -21,15 +20,20 @@ fn added(item: &BatchItem<'_>) -> usize {
             },
             ("rows", _) => count(&mut rows),
             ("cols", _) => count(&mut cols),
-            // A font or a border names its value once per script or side.
-            (_, text) => bytes += 128 + text.map_or(0, str::len) * 6,
+            // One border or margin can become an element for every side, and
+            // a font names its value once for every script.
+            (key, text) => {
+                let sides = key.contains("border") || key.contains("Bdr");
+                bytes += if sides { 512 } else { 160 } + text.map_or(0, str::len) * 6;
+            },
         }
     }
-    bytes + rows.saturating_mul(cols).saturating_mul(160)
+    bytes + rows.saturating_mul(cols).saturating_mul(96)
 }
 
-/// The history of these items, the setting of even pages and the import.
-pub(super) fn estimate(items: &[BatchItem<'_>], even: usize) -> usize {
+/// The history of these items, the setting of even pages and the import of
+/// `stories` bytes.
+pub(super) fn estimate(items: &[BatchItem<'_>], even: usize, stories: usize) -> usize {
     let (mut main, mut spent) = (BLANK, 0_usize);
     let mut appending = false;
     for item in items {
@@ -56,5 +60,5 @@ pub(super) fn estimate(items: &[BatchItem<'_>], even: usize) -> usize {
         spent = spent.saturating_add(step);
     }
     // The import keeps its own text beside both states of the main part.
-    spent.saturating_add((1 + even) * 2 * main + 2 * LIMIT)
+    spent.saturating_add((1 + even) * 2 * main + 2 * stories + 4096)
 }

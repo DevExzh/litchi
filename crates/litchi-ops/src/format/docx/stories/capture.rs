@@ -393,6 +393,11 @@ impl Stories {
         false
     }
 
+    /// The bytes of all keys and values, with the payloads encoded.
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub(crate) fn descriptor() -> BatchItem<'static> {
         let mut item = BatchItem::new("import");
         item.path = Some("/".into());

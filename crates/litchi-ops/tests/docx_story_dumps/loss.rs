@@ -95,7 +95,7 @@ fn stories_travel_with_long_text_while_the_history_has_room() {
     };
     let text = format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "Z".repeat(1024));
     let mark = r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/></w:p>"#;
-    for (rows, paragraphs, kept) in [(10, 512, true), (30, 900, false)] {
+    for (rows, paragraphs, kept) in [(30, 900, true), (31, 900, false)] {
         let file = modify(&blank(), "word/document.xml", |s| {
             let body = format!("{}{}{mark}", text.repeat(paragraphs), table(rows));
             s.replace("<w:body>", &format!("<w:body>{body}"))
@@ -105,4 +105,17 @@ fn stories_travel_with_long_text_while_the_history_has_room() {
         assert_eq!(last.command == "import", kept, "{paragraphs} paragraphs");
         blank().batch(dump.items(), BatchMode::Atomic).unwrap();
     }
+}
+
+#[test]
+fn commands_past_the_operation_limit_are_not_written_twice() {
+    let file = modify(&blank(), "word/document.xml", |s| {
+        let text = "<w:p><w:r><w:t>Z</w:t></w:r></w:p>".repeat(5100);
+        let mark =
+            r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/></w:p>"#;
+        s.replace("<w:body>", &format!("<w:body>{text}{mark}"))
+    });
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() > 10_000);
+    assert_eq!(dump.items().last().unwrap().command, "import");
 }

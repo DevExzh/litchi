@@ -570,8 +570,11 @@ pub(super) fn publish(out: &mut Out) -> bool {
     };
     let limits = crate::transaction::SemanticLimits::default();
     let even = usize::from(stories.even);
-    if out.items.len() + 1 + even > limits.max_operations()
-        || history::estimate(&out.items, even) > limits.max_snapshot_bytes()
+    // When the ordinary commands alone pass the operation limit, writing them
+    // again without the stories only makes their number larger.
+    if out.items.len() <= limits.max_operations()
+        && (out.items.len() + 1 + even > limits.max_operations()
+            || history::estimate(&out.items, even, stories.bytes()) > limits.max_snapshot_bytes())
     {
         return false;
     }
