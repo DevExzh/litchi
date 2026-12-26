@@ -10,7 +10,7 @@ use litchi_xlsx::data_validation::{Source, Validation, ValidationType};
 impl Node<'_> {
     pub(crate) fn dump_validations(
         &self,
-        other: &mut bool,
+        other: &mut dyn FnMut(&'static str),
         add: &mut dyn FnMut(Props<'static>),
     ) -> Option<()> {
         let Item::Sheet(sheet) = self.item() else {
@@ -24,7 +24,16 @@ impl Node<'_> {
             SheetHandle::Eager { sheet, .. } => sheet.rule_markup(),
         }
         .ok()?;
-        *other = hints.other_formats;
+        for (present, key) in [
+            (hints.other_formats, "conditional formatting"),
+            (hints.print_options, "print options"),
+            (hints.page_setup, "page setup"),
+            (hints.restrictions, "protection options"),
+        ] {
+            if present {
+                other(key);
+            }
+        }
         if !hints.validations {
             return Some(());
         }

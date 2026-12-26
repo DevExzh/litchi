@@ -298,3 +298,20 @@ fn protection_follows_content_and_warns_for_verifiers() {
         );
     }
 }
+#[test]
+fn defaults_print_and_filter_have_independent_outcomes() {
+    let book = source(
+        r#"<sheetFormatPr defaultRowHeight="26" defaultColWidth="21" zeroHeight="1"/><sheetData/><autoFilter ref="A1:A3"><filterColumn colId="0"><filters><filter val="3"/></filters></filterColumn></autoFilter><printOptions gridLines="1" headings="1" horizontalCentered="1"/><pageSetup paperSize="9" firstPageNumber="3" useFirstPageNumber="1"/>"#,
+    );
+    assert!(replay(&book).contains("val=\"3\""));
+    let dump = book.dump().unwrap();
+    for key in ["defaults", "print options", "page setup"] {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains(key))
+                .count(),
+            1
+        );
+    }
+}

@@ -2,6 +2,7 @@
 use super::{BatchItem, ElementKind, Node, Out, Props};
 use crate::{Key, transaction::SemanticLimits};
 
+mod filter;
 mod history;
 
 // Keep spans as coordinates until the retained history admits them.
@@ -89,17 +90,20 @@ impl Sheets {
 
     pub(super) fn grid(&mut self, child: &Node<'_>, index: usize) {
         let Some(node) = child.as_xlsx() else { return };
-        let mut other = false;
+        if node.dump_omits_defaults() {
+            self.skipped.insert((index, "worksheet defaults"));
+        }
+        let mut other = Vec::new();
         if node
-            .dump_validations(&mut other, &mut |p| {
+            .dump_validations(&mut |kind| other.push(kind), &mut |p| {
                 self.add(index, "data validations", ElementKind::DataValidation, p)
             })
             .is_none()
         {
             self.skipped.insert((index, "data validations"));
         }
-        if other {
-            self.skipped.insert((index, "conditional formatting"));
+        for kind in other {
+            self.skipped.insert((index, kind));
         }
         match node.dump_comments() {
             Ok(Some(notes)) => {
@@ -196,6 +200,14 @@ impl Sheets {
         // topLeftCell follows scrolling. Only the splits count frozen
         // rows and columns, even when the origin is absent or far away.
         self.freeze = None;
+        if let Some(filter) = view.xlsx_filter().filter(|f| !f.columns().is_empty()) {
+            let mut skipped = false;
+            let props = filter::criteria(filter, &mut skipped);
+            self.add(index, "filter criteria", ElementKind::AutoFilter, props);
+            if skipped {
+                self.skipped.insert((index, "filter criteria"));
+            }
+        }
         if view.xlsx_verifier() {
             self.skipped.insert((index, "protection password verifier"));
         }

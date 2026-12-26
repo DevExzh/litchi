@@ -62,6 +62,29 @@ impl super::Node<'_> {
         }
     }
 
+    pub(crate) fn dump_omits_defaults(&self) -> bool {
+        use super::{GridInner, Item};
+        let Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        let Some(grid) = sheet.grid.get() else {
+            return false;
+        };
+        let d = match &*grid.0 {
+            GridInner::Source { grid, .. } => grid.defaults(),
+            GridInner::Eager(sheet) => sheet.defaults().ok().flatten(),
+            GridInner::Prefix { .. } => None,
+        };
+        d.is_some_and(|d| {
+            d.hidden()
+                || d.width().is_some()
+                || d.height().get() != 15.0
+                || d.base_width() != 8
+                || d.thick_top()
+                || d.thick_bottom()
+        })
+    }
+
     pub(crate) fn dump_layout(&self) -> crate::Result<crate::Props<'static>> {
         use super::{Item, SheetHandle};
         use crate::{Key, Props};
@@ -84,6 +107,16 @@ impl super::Node<'_> {
         }
         if layout.headings == Some(false) {
             props.push(Key::wire("headings"), false);
+        }
+        for (name, value) in [
+            ("protection.formatCells", layout.format_cells),
+            ("protection.insertRows", layout.insert_rows),
+            ("protection.sort", layout.sort),
+            ("protection.autoFilter", layout.auto_filter),
+        ] {
+            if let Some(v) = value {
+                props.push(Key::wire(name), v);
+            }
         }
         for (entry, margin) in super::super::spec::print::LAYOUT[2..]
             .iter()

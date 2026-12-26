@@ -26,3 +26,10 @@ pub use model::{
 pub use package::{parse_auto_filter, replace_auto_filter};
 pub(crate) use patch::Patch;
 pub use snapshot::Snapshot;
+
+impl DynamicType {
+    /// The SpreadsheetML token for this filter.
+    pub fn as_str(self) -> &'static str {
+        codec::dynamic(self)
+    }
+}
