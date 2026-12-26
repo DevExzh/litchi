@@ -47,9 +47,11 @@ static TOTALS: Tokens = Tokens::new(
     ],
 );
 
-const fn add(name: &'static str, ty: ValueType, get: bool) -> PropSpec {
+/// A key that a report does not give back.
+const fn write(name: &'static str, ty: ValueType, set: bool) -> PropSpec {
     let mut spec = PropSpec::new(name, ty);
-    spec.access.get = get;
+    spec.access.get = false;
+    spec.access.set = set;
     spec.access.add = true;
     spec
 }
@@ -84,11 +86,11 @@ pub(crate) static PROPS: &[PropSpec] = &[
     PropSpec::new("cacheId", Int),
     PropSpec::new("ref", Text),
     PropSpec::new("location", Text),
-    add("source", Text, true),
-    add("rows", Text, true),
-    add("cols", Text, true),
-    add("filters", Text, true),
-    add("values", Text, true),
+    set("source", Text),
+    set("rows", Text),
+    set("cols", Text),
+    set("filters", Text),
+    set("values", Text),
     PropSpec::new("fieldCount", Int),
     PropSpec::new("dataFieldCount", Int),
     PropSpec::new("refreshOnLoad", Bool),
@@ -108,9 +110,9 @@ pub(crate) static PROPS: &[PropSpec] = &[
         spec.access.get = false;
         spec
     },
-    add("position", Text, false),
-    add("aggregate", Text, false),
-    add("showDrill", Bool, false),
+    write("position", Text, true),
+    write("aggregate", Text, true),
+    write("showDrill", Bool, false),
 ];
 
 fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
@@ -259,10 +261,9 @@ static ALIASES: &[(&str, usize)] = &[
 ];
 
 fn index(key: &str, add: bool) -> Option<usize> {
-    if add
-        && let Some((_, i)) = ALIASES
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+    if let Some((_, i)) = ALIASES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
     {
         return Some(*i);
     }
@@ -343,10 +344,36 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
     Ok((name, subtotal))
 }
 
-fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
+/// Whether a key needs the report to be written again.
+const fn rebuilds(i: usize) -> bool {
+    matches!(i, 17..=21 | 33 | 34)
+}
+
+/// The fields and measures of a report as a request.
+fn current(report: &Report) -> Create {
+    let names = |fields: &[PivotFieldRole]| fields.iter().map(|f| f.field_name.clone()).collect();
     let mut request = Create::default();
+    let table = &report.table;
+    request.rows = names(&table.row_fields);
+    request.cols = names(&table.column_fields);
+    request.filters = names(&table.filter_fields);
+    for field in &table.data_fields {
+        let subtotal = function(aggregate(field.function), "values").unwrap_or(Subtotal::Sum);
+        request.values.push((field.field_name.clone(), subtotal));
+    }
+    request
+}
+
+/// Read the properties of a new report, or those that change `present`.
+fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Create> {
+    let mut request = present.map(current).unwrap_or_default();
+    // What `get` reports stays as it is, whatever the headings hold.
+    let kept = |i, new: &str| {
+        let old = present.and_then(|report| value(report, i));
+        matches!(old, Some(Value::Text(old)) if old == new)
+    };
     let change = &mut request.settings;
-    let mut values = String::new();
+    let mut values = None;
     let mut defaults = vec![Subtotal::Sum];
     let mut seen = [false; PROPS.len()];
     for (key, prop) in props.iter() {
@@ -389,7 +416,10 @@ fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
                     change.row_grand_totals = Some(matches!(v, "both" | "rows"));
                     change.col_grand_totals = Some(matches!(v, "both" | "cols"));
                 },
-                (17, Some(Text(v))) => request.source = v.to_owned(),
+                (17..=21, Some(Text(v))) if kept(i, v) => {},
+                (17, Some(Text(v))) if add || !v.trim().is_empty() => {
+                    request.source = v.to_owned();
+                },
                 (18..=20, Some(Text(v))) => {
                     let axis = match i {
                         18 => &mut request.rows,
@@ -398,9 +428,9 @@ fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
                     };
                     // Blanks matter only where two headings differ in them.
                     let names = v.split(',').filter(|name| !name.trim().is_empty());
-                    axis.extend(names.map(str::to_owned));
+                    *axis = names.map(str::to_owned).collect();
                 },
-                (21, Some(Text(v))) => values = v.to_owned(),
+                (21, Some(Text(v))) => values = Some(v.to_owned()),
                 (33, Some(Text(v))) => {
                     request.position = Some(
                         litchi_sheet::Cell::from_a1(v.trim())
@@ -442,19 +472,72 @@ fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
         if !seen[21] {
             return Err(super::missing("values", "a pivot needs a value field"));
         }
-        // The aggregates line up with the values. The last one also covers
-        // the values after it, so that a single one is the default of all.
+    }
+    // The aggregates line up with the values. The last one also covers the
+    // values after it, so that a single one is the default of all.
+    let default = |i: usize| defaults[i.min(defaults.len() - 1)];
+    if let Some(values) = values {
+        request.values.clear();
         for (i, tuple) in values.split(',').enumerate() {
             if tuple.trim().is_empty() {
                 continue;
             }
             let (name, subtotal) = measure(tuple)?;
-            let default = defaults[i.min(defaults.len() - 1)];
-            let subtotal = subtotal.unwrap_or(default);
+            let subtotal = subtotal.unwrap_or_else(|| default(i));
             request.values.push((name.to_owned(), subtotal));
+        }
+    } else if seen[34] && !seen[21] {
+        for (i, (_, subtotal)) in request.values.iter_mut().enumerate() {
+            *subtotal = default(i);
         }
     }
     Ok(request)
+}
+
+/// The key in the call that names a property.
+fn spelled<'p>(name: &str, props: &'p Props<'_>) -> Option<&'p str> {
+    let i = index(name, true)?;
+    let mut keys = props.iter().map(|(key, _)| key.as_str());
+    keys.find(|key| index(key, true) == Some(i))
+}
+
+fn named(e: crate::Error, props: &Props<'_>) -> crate::Error {
+    match e.property_wire().and_then(|name| spelled(name, props)) {
+        Some(key) => e.with_property_wire(key),
+        None => e,
+    }
+}
+
+/// Name the property that an error is about as the caller spelled it. What
+/// concerns the whole report belongs to the key `first` of a change.
+fn refusal(e: litchi_xlsx::Error, props: &Props<'_>, first: Option<&str>) -> crate::Error {
+    use litchi_core::edit::RefusalKind::InvalidValue;
+    // A new source can lack a field that the caller did not name.
+    let blamed = |key| {
+        spelled(key, props)
+            .or_else(|| spelled("source", props))
+            .unwrap_or(key)
+    };
+    let (name, nonsense, text) = match &e {
+        litchi_xlsx::Error::Refused(e) => (
+            blamed(e.operation()),
+            e.kind() == InvalidValue,
+            e.reason().to_owned(),
+        ),
+        litchi_xlsx::Error::PivotField { key, .. } => (blamed(key), true, e.to_string()),
+        litchi_xlsx::Error::PivotOccupied(_) => ("position", true, e.to_string()),
+        litchi_xlsx::Error::PivotContent(_) => ("", false, e.to_string()),
+        _ => return authored(e),
+    };
+    let key = spelled(name, props);
+    // A change can meet wrong values that its caller did not give.
+    let code = if nonsense && (key.is_some() || first.is_none()) {
+        Code::InvalidValue
+    } else {
+        Code::UnsupportedProperty
+    };
+    let known = || index(name, true).map_or("source", |_| name);
+    error(code, text).with_property_wire(key.or(first).unwrap_or_else(known))
 }
 
 impl Xlsx {
@@ -466,40 +549,10 @@ impl Xlsx {
     ) -> Result<(Commit, super::Path<'static>)> {
         let maximum = limits.max_snapshot_bytes();
         let base = self.editor_for_write_with_snapshot_limit(maximum)?;
-        let (commit, i) = parse(props, true)
-            .and_then(|request| {
-                base.add_pivot(sheet, &request, part_edit_options(&base, maximum))
-                    .map_err(|e| {
-                        if let litchi_xlsx::Error::Refused(refusal) = &e {
-                            let code =
-                                if refusal.kind() == litchi_core::edit::RefusalKind::InvalidValue {
-                                    Code::InvalidValue
-                                } else {
-                                    Code::UnsupportedProperty
-                                };
-                            let key = refusal.operation();
-                            return error(code, refusal.reason()).with_property_wire(
-                                if index(key, true).is_some() {
-                                    key
-                                } else {
-                                    "source"
-                                },
-                            );
-                        }
-                        authored(e)
-                    })
-            })
-            .map_err(|e| {
-                if let Some(name) = e.property_wire()
-                    && let Some(i) = index(name, true)
-                    && let Some((key, _)) = props
-                        .iter()
-                        .find(|(k, _)| index(k.as_str(), true) == Some(i))
-                {
-                    return e.with_property_wire(key.as_str());
-                }
-                e
-            })?;
+        let request = parse(props, true, None).map_err(|e| named(e, props))?;
+        let (commit, i) = base
+            .add_pivot(sheet, &request, part_edit_options(&base, maximum))
+            .map_err(|e| refusal(e, props, None))?;
         let bytes = commit.patch().retained_bytes();
         let commit = self.publish_with_limit(base, commit.into_package(), true, bytes, maximum)?;
         Ok((commit, super::feature_path(sheet, "pivottable", Some(i))))
@@ -526,12 +579,26 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let change = parse(props, false)?.settings;
         let maximum = limits.max_snapshot_bytes();
         let base = self.editor_for_write_with_snapshot_limit(maximum)?;
-        let commit = base
-            .set_pivot_settings(sheet, index, &change, part_edit_options(&base, maximum))
-            .map_err(authored)?;
+        let mut keys = props.iter().map(|(key, _)| key.as_str());
+        let first = keys.find(|key| self::index(key, false).is_some_and(rebuilds));
+        let mut reports = Vec::new();
+        if first.is_some()
+            && let Some(sheet) = base.workbook_ref().sheet(sheet).map_err(authored)?
+        {
+            reports = sheet.pivot_reports().map_err(authored)?;
+        }
+        let request = parse(props, false, reports.get(index)).map_err(|e| named(e, props))?;
+        let options = part_edit_options(&base, maximum);
+        let commit = match first {
+            Some(first) => base
+                .change_pivot(sheet, index, &request, options)
+                .map_err(|e| refusal(e, props, Some(first)))?,
+            None => base
+                .set_pivot_settings(sheet, index, &request.settings, options)
+                .map_err(authored)?,
+        };
         let changed = commit.diagnostics().changed();
         let bytes = commit.patch().retained_bytes();
         self.publish_with_limit(base, commit.into_package(), changed, bytes, maximum)
