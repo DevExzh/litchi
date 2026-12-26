@@ -21,6 +21,7 @@ pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
+mod paragraph;
 pub(super) mod picture;
 use text::native_edit_error;
 mod table;
@@ -739,8 +740,10 @@ pub(crate) fn add_with_limits(
     {
         return add_shape(file, &parent, &node, limits);
     }
-    if Kind::from_name(&node.kind_name().to_ascii_lowercase()) == Some(Kind::Run) {
-        return elements::add_run(file, &parent, &node, limits);
+    match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
+        Some(Kind::Run) => return elements::add_run(file, &parent, &node, limits),
+        Some(Kind::Paragraph) => return paragraph::add(file, &parent, &node, limits),
+        _ => {},
     }
     if node.kind_name().eq_ignore_ascii_case("notes") {
         if parent.element() != Kind::Slide
@@ -1828,10 +1831,7 @@ fn build_paragraph_plans(
     if props.is_empty() {
         return Ok(Vec::new());
     }
-    let mut text = admit_text_prop(props, &PARAGRAPH_WRITE_TABLE, limits)?;
-    if text.contains('\n') {
-        text = text.replace("\r\n", "\r").replace('\n', "\r");
-    }
+    let text = paragraph::text(props, limits)?;
     let mut by_shape = std::collections::BTreeMap::new();
     for (i, node) in nodes.iter().enumerate() {
         if selection.is_some_and(|(masks, text)| masks[i] & text == 0) {

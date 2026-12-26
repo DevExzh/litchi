@@ -95,7 +95,8 @@ impl Drawing {
                     ));
                 }
             }
-            let (props, style, language) = elements::body_values(file, &[], props, limits, fonts)?;
+            let (props, style, language) =
+                elements::body_values(file, &[], Operation::Set, props, limits, fonts)?;
             (admit_shape_props(&props, element, limits)?, style, language)
         };
         bound(

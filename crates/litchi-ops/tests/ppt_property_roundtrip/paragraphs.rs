@@ -112,3 +112,80 @@ fn paragraph_query_groups_the_text_across_different_format_masks() {
         same(&out, &path, &args);
     }
 }
+
+#[test]
+fn insertions_keep_repeated_text_and_neighboring_styles_at_native_boundaries() {
+    use litchi_ops::{Key, NewNode, Placement};
+    let original = set(&open(SHAPES), RECT, &["text=Alpha\rLast"]);
+    let original = set(&original, FIRST, &["align=right", "size=28pt"]);
+    let add = |file: &litchi_ops::File, at: Placement<'_>, value: &str| {
+        let result = file
+            .add(
+                RECT,
+                NewNode::wire("paragraph")
+                    .prop(Key::wire("text"), value)
+                    .prop(Key::wire("align"), "center")
+                    .prop(Key::wire("bold"), true)
+                    .prop(Key::wire("size"), "16pt")
+                    .at(at),
+            )
+            .unwrap();
+        (
+            litchi_ops::open_bytes(result.file.to_bytes().unwrap()).unwrap(),
+            result.path.to_string(),
+        )
+    };
+    let (before, path) = add(&original, Placement::Start, "Alpha");
+    assert_eq!(path, FIRST);
+    assert_eq!(props(&before, SECOND), props(&original, FIRST));
+    assert_eq!(props(&before, FIRST)["align"], "center");
+    let (middle, path) = add(
+        &before,
+        Placement::after(SECOND).unwrap(),
+        "First 📊\nSecond",
+    );
+    assert_eq!(path, format!("{RECT}/paragraph[3]"));
+    let (end, path) = add(&middle, Placement::End, "Omega");
+    assert_eq!(path, format!("{RECT}/paragraph[6]"));
+    for (n, part) in ["Alpha", "Alpha", "First 📊", "Second", "Last", "Omega"]
+        .iter()
+        .enumerate()
+    {
+        let path = format!("{RECT}/paragraph[{}]", n + 1);
+        assert_eq!(text(&end, &path), *part);
+        let style = props(&end, &path);
+        if n == 1 || n == 4 {
+            assert_eq!(style, props(&original, if n == 1 { FIRST } else { SECOND }));
+        } else {
+            assert_eq!(style["align"], "center");
+            assert_eq!(style["size"], "16pt");
+            assert_eq!(style["bold"], "true");
+        }
+    }
+}
+
+#[test]
+fn inserted_paragraph_uses_its_own_ruler_level() {
+    use litchi_ops::{Key, NewNode};
+    let source = open(SHAPES);
+    let item = NewNode::wire("p")
+        .prop(Key::wire("marginLeft"), "18pt")
+        .prop(Key::wire("indent"), "-6pt")
+        .prop(Key::wire("level"), 2)
+        .prop(Key::wire("text"), "Next")
+        .prop(Key::wire("lineSpacing"), "120%")
+        .prop(Key::wire("list"), "dash");
+    let added = source.add(RECT, item).unwrap();
+    assert_eq!(added.path.to_string(), SECOND);
+    let format = props(&added.file, SECOND);
+    for (key, value) in [
+        ("level", "2"),
+        ("marginLeft", "18pt"),
+        ("indent", "-6pt"),
+        ("lineSpacing", "120%"),
+        ("list", "dash"),
+    ] {
+        assert_eq!(format[key], value);
+    }
+    assert_eq!(props(&added.file, FIRST), props(&source, FIRST));
+}

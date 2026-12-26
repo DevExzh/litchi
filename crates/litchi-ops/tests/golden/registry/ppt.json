@@ -3422,7 +3422,7 @@
         "p"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3446,7 +3446,7 @@
       "properties": {
         "list": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3468,7 +3468,7 @@
             "l": "left",
             "r": "right"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3479,7 +3479,7 @@
             "minEmu": -52017612,
             "maxEmu": 52017612
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3490,14 +3490,14 @@
             "minEmu": 0,
             "maxEmu": 52017612
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tabs": {
           "type": "list",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3507,13 +3507,13 @@
             "min": 0,
             "max": 4
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3524,19 +3524,19 @@
             "minEmu": 12700,
             "maxEmu": 50800000
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3549,14 +3549,14 @@
           "valueAliases": {
             "sng": "single"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "drawing",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3566,50 +3566,50 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineSpacing": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lang": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "text": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }

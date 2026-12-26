@@ -2,6 +2,23 @@
 use super::{Edit, NewSlide, Position, Result};
 
 impl Edit {
+    /// Insert text before a zero-based paragraph, appending past the last
+    /// paragraph or filling an empty body. Separate paragraphs with CR.
+    /// The returned UTF-16 range includes the new final paragraph mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses empty text, a trailing paragraph mark, missing shapes and
+    /// insertions whose fields or text annotations cannot be moved safely.
+    pub fn insert_paragraphs(
+        &mut self,
+        target: super::Target,
+        index: Position,
+        text: &str,
+    ) -> Result<std::ops::Range<usize>> {
+        self.stage(1, |edit| edit.insert_paragraphs(target, index, text))
+    }
+
     /// Apply linear gradients to distinct top-level shapes on one slide.
     ///
     /// # Errors

@@ -2074,8 +2074,15 @@ pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     PARAGRAPH_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(text_body_write_entries(PARAGRAPH_PROPS), []);
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] =
-    &body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
+pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut props = body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
+    let mut i = 0;
+    while i < props.len() {
+        props[i].access.add = props[i].access.set;
+        i += 1;
+    }
+    props
+};
 
 // A border is a separate line shape. Keep its setters out of the
 // per-cell property projection, which only reads the rectangle.

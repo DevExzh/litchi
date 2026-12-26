@@ -25,7 +25,7 @@
     {"tier": "P0", "keys": ["*:comment.*", "*:modernComment.*", "*:hyperlink.*", "pptx:notes.text"], "basis": "priority P0: comments/notes and hyperlinks"},
     {"tier": "P0", "keys": ["*:picture.src", "*:picture.width", "*:picture.height", "*:picture.alt", "*:picture.x", "*:picture.y"], "basis": "priority P0: pictures (insertion, size, position, alternative text)"},
     {"tier": "P0", "keys": ["xlsx:sheet.hidden", "xlsx:cell.type"], "basis": "priority P0: worksheet lifecycle and cell types"},
-    {"tier": "P0", "keys": ["docx:cell.text", "pptx:placeholder.text", "pptx:paragraph.text", "pptx:run.text", "pptx:slide.layout", "pptx:slide.title", "pptx:slide.text"], "basis": "priority P0: basic CRUD of text content"},
+    {"tier": "P0", "keys": ["docx:cell.text", "pptx:placeholder.text", "pptx:run.text", "pptx:slide.layout", "pptx:slide.title", "pptx:slide.text"], "basis": "priority P0: basic CRUD of text content"},
     {"tier": "P1", "keys": ["corpus:G2"], "basis": "copying an element is not in the priority tiers (cross-document copy/assembly is P2)"},
     {"tier": "P2", "keys": ["corpus:G4", "corpus:*|*|*|*|revision.*"], "basis": "priority P2: tracked-changes workflows"},
     {"tier": "P1", "keys": ["corpus:G5"], "basis": "path-grammar breadth: OfficeCLI spellings of positions Litchi addresses positionally"},

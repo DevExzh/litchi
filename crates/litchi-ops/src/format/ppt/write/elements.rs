@@ -1048,6 +1048,7 @@ pub(super) type FormatSpan = (
 pub(super) fn body_values<'a>(
     file: &Ppt,
     nodes: &[Node<'_>],
+    operation: Operation,
     props: &'a Props<'_>,
     limits: &SemanticLimits,
     fonts: &mut NewFonts,
@@ -1110,7 +1111,7 @@ pub(super) fn body_values<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut values = admit_run(Operation::Set, file, &character, limits, fonts)?;
+    let mut values = admit_run(operation, file, &character, limits, fonts)?;
     values.style.paragraph = pf;
     Ok((rest, values.style, values.language))
 }
@@ -1135,7 +1136,8 @@ pub(super) fn body_formats<'a>(
     {
         return Ok(None);
     }
-    let (rest, format, language) = body_values(nodes[0].file(), nodes, props, limits, fonts)?;
+    let (rest, format, language) =
+        body_values(nodes[0].file(), nodes, Operation::Set, props, limits, fonts)?;
     bound(
         LimitKind::StagedBytes,
         nodes.len().saturating_mul(size_of::<FormatSpan>()),

@@ -7,6 +7,7 @@
 //! byte and carries the change through exact, inverse and durable patches.
 
 mod language;
+mod paragraph;
 mod ruler;
 
 use std::io::Cursor;
@@ -807,6 +808,25 @@ impl Transaction {
             }));
         }
         let (persist_id, id, _, _) = self.shape_runs(target)?;
+        self.splice_text(target, persist_id, id, range.clone(), text)?;
+        if range.is_empty() || *style != Default::default() {
+            let end = range
+                .start
+                .checked_add(text.encode_utf16().count())
+                .ok_or_else(missing_record)?;
+            self.style_range(target, None, range.start..end, style, range.is_empty())?;
+        }
+        Ok(())
+    }
+
+    fn splice_text(
+        &mut self,
+        target: crate::text_edit::Target,
+        persist_id: u32,
+        id: u32,
+        range: std::ops::Range<usize>,
+        text: &str,
+    ) -> Result<()> {
         let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
         self.stage_records(Some(target.slide()), true, |view| {
             let (slide, document) = crate::text_edit::runs::rewrite(
@@ -820,13 +840,6 @@ impl Transaction {
             )?;
             Ok(Replacement { slide, document })
         })?;
-        if range.is_empty() || *style != Default::default() {
-            let end = range
-                .start
-                .checked_add(text.encode_utf16().count())
-                .ok_or_else(missing_record)?;
-            self.style_range(target, None, range.start..end, style, range.is_empty())?;
-        }
         Ok(())
     }
 
