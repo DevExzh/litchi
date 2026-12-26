@@ -6,6 +6,7 @@ use crate::{Key, transaction::SemanticLimits};
 pub(super) struct Sheets {
     items: Vec<(usize, &'static str, BatchItem<'static>)>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
+    warnings: Vec<super::Error>,
 }
 
 impl Sheets {
@@ -159,9 +160,16 @@ impl Sheets {
             (breaks.vertical(), ElementKind::ColBreak, "col"),
         ] {
             let Some(items) = items else { continue };
-            for b in items.breaks() {
-                if b.id() == 0 || b.is_pivot() {
-                    self.skipped.insert((index, "page breaks"));
+            // The editor keys a break by position, including partial breaks.
+            let mut seen = std::collections::HashSet::new();
+            let mut warned = false;
+            for (i, b) in items.breaks().iter().enumerate() {
+                if b.id() == 0 || b.is_pivot() || !seen.insert(b.id()) {
+                    if !warned {
+                        self.warnings.push(super::Error::new(super::Code::UnsupportedProperty,
+                            format!("dump skipped unsupported or repeated page breaks starting at /sheet[{index}]/{}[{}]",kind.as_str(),i+1)));
+                        warned = true;
+                    }
                     continue;
                 }
                 let props = Props::new()
@@ -257,6 +265,7 @@ impl Sheets {
     }
 
     pub(super) fn finish(mut self, out: &mut Out, sheets: usize) {
+        out.warnings.append(&mut self.warnings);
         let mut names = Vec::new();
         let mut anchors = std::collections::HashMap::new();
         let mut order = false;

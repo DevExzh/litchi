@@ -79,3 +79,23 @@ fn consecutive_bands_are_split_by_expansion_and_keep_their_cells() {
         );
     }
 }
+#[test]
+fn disjoint_breaks_at_the_same_position_warn_once_per_axis() {
+    let breaks = r#"<brk id="8" min="0" max="2" man="1"/><brk id="8" min="4" max="9" man="1"/><brk id="12" min="1" max="3" man="1"/>"#;
+    let file = source(&format!(
+        "<sheetData/><rowBreaks count=\"3\" manualBreakCount=\"3\">{breaks}</rowBreaks><colBreaks count=\"3\" manualBreakCount=\"3\">{breaks}</colBreaks>"
+    ));
+    let sheet = replay(&file);
+    assert_eq!(sheet.matches("<brk ").count(), 4);
+    let dump = file.dump().unwrap();
+    for kind in ["rowbreak", "colbreak"] {
+        let path = format!("/sheet[1]/{kind}[2]");
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains(&path))
+                .count(),
+            1
+        );
+    }
+}
