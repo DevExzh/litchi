@@ -442,6 +442,8 @@ default. Changing `docDefaults.font` supplies the Western, East Asian and
 complex script families. Set `docDefaults.font.eastAsia` or
 `docDefaults.font.complexScript` in the same edit to choose a different
 family for that script. ODT has one Western family for ASCII and high ANSI.
+Dump and replay keep each script’s font, size, weight and italic settings
+separate. A Western font alone stays Western on replay.
 
 The other keys are `docDefaults.fontSize`, `docDefaults.color`,
 `docDefaults.bold`, `docDefaults.italic`, `docDefaults.rtl`,
@@ -470,9 +472,13 @@ is active. These are the same distances as `marginTop` and `marginBottom`
 respectively. Set each distance once. Changing an offset adjusts the
 region’s minimum height to keep the body margin in place. If no height
 is specified, the calculation uses Writer’s 0.5 cm default for the region
-and 2 cm for an unspecified page margin. Word needs an explicit height
-to recognize the offset. Content that no longer fits can push the body
-farther from the edge.
+and 2 cm for an unspecified page margin. Content that no longer fits
+can push the body farther from the edge.
+
+Without an explicit region height, Word treats the page margin as the
+distance to the body and uses its own header or footer offset. Setting
+the offset adds the height that Word needs. This keeps Writer’s body
+margin, which can move the body in Word on the first edit.
 
 In Writer, `mirrorMargins` enables facing pages and `marginGutter` sets the
 binding offset within the page margin. Word ignores these two ODT settings.
