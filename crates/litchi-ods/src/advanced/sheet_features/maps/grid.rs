@@ -90,10 +90,11 @@ pub(super) fn project(
             .transpose()?
             .flatten();
         if parent.is_none() {
-            for &(lo, hi, _) in &defaults {
-                if active
-                    .iter()
-                    .any(|&(left, right, _)| lo <= right && left < hi)
+            for &(lo, hi, ref name) in &defaults {
+                if styles.mapped(name)
+                    || active
+                        .iter()
+                        .any(|&(left, right, _)| lo <= right && left < hi)
                 {
                     boundaries.extend([lo.min(last), hi.min(last)]);
                 }
@@ -125,6 +126,7 @@ pub(super) fn project(
                 .transpose()?
                 .flatten()
                 .unwrap_or_default();
+            styles.check(&current, default, &maps);
             let name = styles.select(&current, default, &maps)?;
             let mut tag = s
                 .map_or("<table:table-cell/>", |s| &xml[s.start..s.tag_end])

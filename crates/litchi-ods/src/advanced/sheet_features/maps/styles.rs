@@ -7,6 +7,7 @@ use crate::advanced::{replace_attribute_value, write_style_open};
 
 struct Binding {
     span: usize,
+    maps: String,
     touched: bool,
     used: bool,
 }
@@ -80,6 +81,7 @@ impl Styles {
                 styles.mapped.insert(name.clone(), styles.bindings.len());
                 styles.bindings.push(Binding {
                     span: index,
+                    maps: maps.clone(),
                     touched: false,
                     used: false,
                 });
@@ -96,6 +98,17 @@ impl Styles {
 
     pub(super) fn mapped(&self, name: &str) -> bool {
         self.mapped.contains_key(name)
+    }
+
+    // Compare the actual assignment, not the style chosen by interning.
+    // Defaults participate only where the cell has no direct style.
+    pub(super) fn check(&mut self, current: &str, default: &str, maps: &str) {
+        let name = if current.is_empty() { default } else { current };
+        let actual = self
+            .mapped
+            .get(name)
+            .map_or("", |&i| self.bindings[i].maps.as_str());
+        self.inconsistent |= actual != maps;
     }
 
     // Calc can hoist a mapped cell style into the default of the entire
@@ -129,12 +142,6 @@ impl Styles {
             return Ok(String::new());
         }
         base.push_str(maps);
-        if !maps.is_empty()
-            && self.mapped(name)
-            && self.names.get(&base).map(String::as_str) != Some(name)
-        {
-            self.inconsistent = true;
-        }
         let selected = if let Some(name) = self.names.get(&base) {
             name.clone()
         } else {

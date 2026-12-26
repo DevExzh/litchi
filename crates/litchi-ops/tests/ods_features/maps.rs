@@ -443,3 +443,26 @@ fn empty_catalog_preserves_standalone_maps_during_edits() {
         );
     }
 }
+
+#[test]
+fn equal_set_compares_effective_maps_including_empty_runs() {
+    let styles = mapped("a", MAP) + &mapped("b", MAP);
+    let rows = r#"<table:table-row table:number-rows-repeated="3"><table:table-cell table:style-name="a"/><table:table-cell table:number-columns-repeated="2"/></table:table-row>"#;
+    let equal = |f: &File| f.set("/S/cf[1]", props! {Key::wire("value")=>"1"}).must();
+    let file = input(&styles, "", rows, EXT, "");
+    assert_eq!(equal(&file).to_bytes().must(), file.to_bytes().must());
+    for modified in [
+        rows.replace(" table:style-name=\"a\"", ""),
+        rows.replace(
+            "table:number-columns",
+            "table:style-name=\"a\" table:number-columns",
+        ),
+        String::new(),
+    ] {
+        let broken = input(&styles, "", &modified, EXT, "");
+        let fixed = equal(&broken);
+        let content = xml(&fixed);
+        assert_eq!(content.matches("table:style-name=").count(), 1, "{content}");
+        assert_eq!(equal(&fixed).to_bytes().must(), fixed.to_bytes().must());
+    }
+}

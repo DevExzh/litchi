@@ -21,8 +21,7 @@ impl Edit {
     /// Returns an error if the sheet or its automatic styles cannot be read.
     pub fn reconcile_sheet_maps(&mut self, sheet: &str) -> super::FamilyResult<()> {
         let xml = self.package.content_xml();
-        if xml.contains(":map")
-            && xml.contains(":conditional-format")
+        if xml.contains(":conditional-format")
             && let Some(bytes) = maps::refresh(
                 &self.package,
                 &self.before.package,
