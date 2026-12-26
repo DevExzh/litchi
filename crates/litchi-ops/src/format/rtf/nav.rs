@@ -211,9 +211,8 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 })))
             },
             (Kind::Paragraph, Kind::Run) => {
-                let (Some(paragraph), Some(paragraph_position)) =
-                    (parent.body_paragraph(), parent.paragraph_position())
-                else {
+                let paragraph = parent.body_paragraph().map(|p| (doc, p));
+                let Some((doc, paragraph)) = paragraph.or_else(|| parent.story_paragraph()) else {
                     return Ok(Lookup::NotApplicable);
                 };
                 let position = match select {
@@ -223,16 +222,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     _ => return Ok(Lookup::NotApplicable),
                 };
                 Ok(found(position.and_then(|position| {
-                    paragraph
-                        .runs()
-                        .nth(position)
-                        .map(|run| Node::run(doc, paragraph_position, Position::new(position), run))
+                    paragraph.runs().nth(position).map(|run| {
+                        let (steps, item) = (&parent.steps, Item::Run(run));
+                        Node::under(doc, steps, Kind::Run, item, Position::new(position))
+                    })
                 })))
             },
             (Kind::Paragraph, kind @ (Kind::Hyperlink | Kind::Picture)) => {
-                let Some(paragraph) = parent.body_paragraph() else {
+                let paragraph = parent.body_paragraph().map(|p| (doc, p));
+                let Some((doc, paragraph)) = paragraph.or_else(|| parent.story_paragraph()) else {
                     return Ok(Lookup::NotApplicable);
                 };
+                let package = &doc.0.package;
                 let range = stories::anchor_range(paragraph);
                 let indices: Vec<usize> = if kind == Kind::Hyperlink {
                     stories::hyperlinks(doc, range).collect()
@@ -252,7 +253,8 @@ impl<'f> Navigate<'f> for Nav<'f> {
                             value: package.pictures().get(native)?,
                         }
                     };
-                    Some(parent.child(kind, item, Position::new(ordinal)))
+                    let steps = &parent.steps;
+                    Some(Node::under(doc, steps, kind, item, Position::new(ordinal)))
                 })))
             },
             (Kind::Body, Kind::Table) => {
