@@ -4853,17 +4853,17 @@
           "set": true,
           "get": false
         },
-        "shapes": {
-          "add": true,
-          "get": false,
-          "set": false,
-          "type": "list"
-        },
         "ungroup": {
+          "type": "bool",
           "add": false,
-          "get": false,
           "set": true,
-          "type": "bool"
+          "get": false
+        },
+        "shapes": {
+          "type": "list",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -6559,6 +6559,12 @@
           "set": false,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "x": {
           "type": "length",
           "add": true,
@@ -6571,29 +6577,23 @@
           "set": true,
           "get": true
         },
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "size": {
           "type": "font-size",
           "add": true,
           "set": false,
           "get": false
-        },
-        "height": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "length"
-        },
-        "id": {
-          "add": false,
-          "get": true,
-          "set": false,
-          "type": "int"
-        },
-        "width": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "length"
         }
       },
       "predicates": {
@@ -8108,39 +8108,39 @@
     },
     {
       "subject": "operation",
+      "verb": "move",
       "element": "slide",
+      "context": "positional-owner",
       "code": "unsupported_capability",
       "followUp": "PPTX positional-owner slide ordering",
-      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions",
-      "context": "positional-owner",
-      "verb": "move"
+      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions"
     },
     {
       "subject": "operation",
+      "verb": "swap",
       "element": "slide",
+      "context": "positional-owner",
       "code": "unsupported_capability",
       "followUp": "PPTX positional-owner slide ordering",
-      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions",
-      "context": "positional-owner",
-      "verb": "swap"
+      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions"
     },
     {
       "subject": "operation",
+      "verb": "remove",
       "element": "slide",
+      "context": "dependency-topology",
       "code": "unsupported_capability",
       "followUp": "PPTX dependency-aware slide removal",
-      "reason": "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused",
-      "context": "dependency-topology",
-      "verb": "remove"
+      "reason": "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused"
     },
     {
       "subject": "operation",
+      "verb": "remove",
       "element": "slide",
+      "context": "canonical-target",
       "code": "unsupported_capability",
       "followUp": "PPTX equivalent relationship-target spellings",
-      "reason": "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling",
-      "context": "canonical-target",
-      "verb": "remove"
+      "reason": "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling"
     },
     {
       "subject": "operation",
