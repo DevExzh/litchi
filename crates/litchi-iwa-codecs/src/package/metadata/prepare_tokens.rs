@@ -253,7 +253,7 @@ pub fn rewrite_package_metadata_additions_and_save_tokens(
 /// the only other scalar replacements are root field 8 and selected
 /// current-component field 12.  A removal that would cross a versioned or
 /// ambiguous owner is rejected by the same strict ownership scanner used by
-/// [`remove_package_metadata`].
+/// [`remove_package_metadata`](super::remove_package_metadata).
 pub fn prepare_package_metadata_removals_and_save_tokens<'source, 'batch>(
     source: &'source [u8],
     batch: RemovalSaveTokenBatch<'batch>,
