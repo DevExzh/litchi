@@ -56,6 +56,35 @@ fn property(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|property| property.to_string())
 }
 
+#[test]
+fn inline_math_warns_once_without_counting_display_equations() {
+    let file = fixture(false);
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("inline math"))
+            .count(),
+        1
+    );
+    let display = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("equation").prop(litchi_ops::Key::wire("omml"), INLINE),
+        )
+        .unwrap()
+        .file;
+    assert!(
+        !display
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("inline math"))
+    );
+}
+
 /// Every member of a saved package.
 fn members(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("open DOCX ZIP");

@@ -117,6 +117,13 @@ pub(super) fn finish(
             "dump writes characters of symbol fonts without their font".into(),
         );
     }
+    // Display blocks already receive their own skipped-element warning.
+    if has_element(body, &[b"oMath"], &[b"oMathPara", b"del", b"moveFrom"]) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump skipped inline math in the DOCX body",
+        ));
+    }
     if has_element(body, &[b"blip", b"imagedata"], &[]) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
