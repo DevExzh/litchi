@@ -47,10 +47,7 @@ fn a_named_style_stays_on_the_edited_paragraph() {
     let input = br"{\rtf1\ansi{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice();
     let file = open_bytes(input).unwrap();
     let changed = file
-        .set(
-            "/body/p[1]/r[1]",
-            props! {Key::wire("bold")=>true},
-        )
+        .set("/body/p[1]/r[1]", props! {Key::wire("bold")=>true})
         .unwrap();
     assert_eq!(property(&changed, "/body/p[1]/r[1]", "bold"), "true");
     assert_eq!(property(&changed, "/body/p[1]", "style"), "Styled");
