@@ -404,3 +404,23 @@ fn block_target_warnings_preserve_the_qualified_key_and_valid_neighbours() {
         }
     }
 }
+
+#[test]
+fn omitted_drawings_warn_once_for_each_kind() {
+    let bytes = include_bytes!(
+        "../../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsx"
+    );
+    let file = open_bytes_owner(bytes.to_vec(), false);
+    let dump = file.dump().unwrap();
+    for what in ["pictures", "shapes"] {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains(what))
+                .count(),
+            1,
+            "{:?}",
+            dump.warnings()
+        );
+    }
+}

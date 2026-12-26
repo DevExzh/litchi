@@ -44,18 +44,20 @@ impl Drawings {
         index: usize,
         images: bool,
     ) -> (bool, bool) {
-        let mut omitted = false;
+        let (mut image, mut shape) = (false, false);
         let (mut pictures, mut drawings) = node
             .dump_objects(&mut self.media, &mut self.bytes, &mut |kind, props| {
                 if self.items.len() < SemanticLimits::default().max_operations() {
                     self.items.push((index, kind, props));
+                } else if kind == ElementKind::Picture {
+                    image = true;
                 } else {
-                    omitted = true
+                    shape = true;
                 }
             })
             .unwrap_or((images, !images));
-        pictures |= images && omitted;
-        drawings |= !images && omitted;
+        pictures |= image;
+        drawings |= shape;
         (pictures, drawings)
     }
 }
