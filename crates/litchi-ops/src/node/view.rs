@@ -478,6 +478,14 @@ impl<'a> Format<'a> {
     }
 
     #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_pane(&self) -> Option<litchi_sheet::view::Pane> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => settings.pane,
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
     pub(crate) fn xlsx_breaks(&self) -> Option<&litchi_xlsx::page_breaks::PageBreaks> {
         match &self.source {
             Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => {

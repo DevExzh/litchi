@@ -245,3 +245,22 @@ fn external_indexes_do_not_survive_without_their_link_parts() {
             .any(|w| w.message().contains("external") && w.message().contains("A1"))
     );
 }
+#[test]
+fn scrolled_panes_freeze_the_split_counts() {
+    for (split, top, expected) in [
+        (r#"ySplit="1""#, "A15", "A2"),
+        (r#"xSplit="1" ySplit="2""#, "E11", "B3"),
+    ] {
+        let book = source(&format!(
+            r#"<sheetViews><sheetView workbookViewId="0"><pane {split} state="frozen" topLeftCell="{top}"/></sheetView></sheetViews><sheetData/>"#
+        ));
+        assert!(replay(&book).contains(&format!("topLeftCell=\"{expected}\"")));
+        assert!(
+            book.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.message().contains("scroll"))
+        );
+    }
+}

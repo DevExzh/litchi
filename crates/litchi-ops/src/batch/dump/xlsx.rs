@@ -49,6 +49,7 @@ impl Band {
 
 #[derive(Default)]
 pub(super) struct Sheets {
+    freeze: Option<litchi_sheet::Cell>,
     items: Vec<(usize, &'static str, BatchItem<'static>)>,
     columns: Vec<Band>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
@@ -191,6 +192,24 @@ impl Sheets {
         view: &crate::node::Format<'_>,
     ) {
         let Some(node) = child.as_xlsx() else { return };
+        // topLeftCell follows scrolling. Only the splits count frozen
+        // rows and columns, even when the origin is absent or far away.
+        self.freeze = None;
+        if let Some(pane) = view.xlsx_pane() {
+            let x = pane.horizontal.unwrap_or_default().get();
+            let y = pane.vertical.unwrap_or_default().get();
+            if !matches!(pane.state, litchi_sheet::view::State::Split)
+                && x.fract() == 0.0
+                && y.fract() == 0.0
+                && (x > 0.0 || y > 0.0)
+            {
+                self.freeze = litchi_sheet::Cell::at(y as u32, x as u32).ok();
+            }
+            if self.freeze != Some(pane.top_left) {
+                self.skipped
+                    .insert((index, "pane split or scroll position"));
+            }
+        }
         match node.dump_layout() {
             Ok(props) => self.set(index, "view or margins", props),
             Err(_) => {
@@ -287,6 +306,11 @@ impl Sheets {
                     self.skipped.insert((index, "header or footer"));
                 },
                 "orientation" | "header" | "footer" => print.push(k, v),
+                "freeze" => {
+                    if let Some(at) = self.freeze.take() {
+                        settings.push(k, at.a1());
+                    }
+                },
                 "protect" => {
                     self.skipped.insert((index, "protection"));
                 },

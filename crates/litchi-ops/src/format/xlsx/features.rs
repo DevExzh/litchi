@@ -314,6 +314,7 @@ pub(crate) struct SheetSettings {
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
     fit_enabled: bool,
+    pub(crate) pane: Option<litchi_sheet::view::Pane>,
     pub(crate) breaks: xlsx::page_breaks::PageBreaks,
     protection: xlsx::sheet_protection::ProtectionDetails,
 }
@@ -382,7 +383,9 @@ impl SheetHandle {
         request: Option<&str>,
     ) -> Result<SheetSettings> {
         let mut protection = xlsx::sheet_protection::ProtectionDetails::default();
-        let (sheet, fit_enabled) = self.sheet_settings(file, pos, request, &mut protection)?;
+        let mut pane = None;
+        let (sheet, fit_enabled) =
+            self.sheet_settings(file, pos, request, &mut protection, &mut pane)?;
         let mut paper = None;
         let mut fit = None;
         let mut breaks = Default::default();
@@ -427,6 +430,7 @@ impl SheetHandle {
             paper,
             fit,
             fit_enabled,
+            pane,
             breaks,
             protection,
         })
@@ -438,6 +442,7 @@ impl SheetHandle {
         pos: usize,
         request: Option<&str>,
         protection: &mut xlsx::sheet_protection::ProtectionDetails,
+        pane: &mut Option<litchi_sheet::view::Pane>,
     ) -> Result<(crate::format::workbook::settings::Settings, bool)> {
         use crate::format::workbook::settings::{Settings, wants};
         let mut out = Settings::default();
@@ -451,6 +456,7 @@ impl SheetHandle {
                 Self::Source { sheet } => sheet.views()?,
             };
             if let Some(view) = views.as_ref().and_then(|v| v.entries().first()) {
+                *pane = view.view().pane;
                 out.view(view.view());
             }
         }
