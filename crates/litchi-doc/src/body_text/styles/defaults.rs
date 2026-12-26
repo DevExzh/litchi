@@ -57,7 +57,12 @@ static PROPERTIES: &[(&str, &[u16])] = &[
 type Operands<'a> = [[Option<&'a [u8]>; 3]; PROPERTIES.len()];
 fn operands(style: &StyleDefinition) -> Option<Operands<'_>> {
     let mut values = [[None; 3]; PROPERTIES.len()];
-    for group in [style.character_properties()?, style.paragraph_sprms()?] {
+    // Older records can end after the paragraph group. An absent
+    // group contributes no settings to the other property family.
+    for group in [style.character_properties(), style.paragraph_sprms()]
+        .into_iter()
+        .flatten()
+    {
         for s in Grpprl::parse(group).ok()?.iter() {
             for (value, (_, ops)) in values.iter_mut().zip(PROPERTIES) {
                 if let Some(i) = ops.iter().position(|&op| op == s.opcode) {

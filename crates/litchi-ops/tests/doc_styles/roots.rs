@@ -293,3 +293,38 @@ fn equal_line_heights_on_independent_roots_warn_once() {
             .is_ok()
     );
 }
+
+#[test]
+fn an_omitted_character_group_does_not_hide_paragraph_defaults() {
+    let mut bytes = create(FileFormat::Doc)
+        .unwrap()
+        .batch(
+            &[
+                set(NORMAL, &[("spaceAfter", "5pt")]),
+                add(&[("name", "Short"), ("spaceAfter", "5pt")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .file()
+        .to_bytes()
+        .unwrap();
+    // Drop the empty final character UPX from the last LPStd and adjust
+    // its two length fields, UPX count and the FIB stylesheet length.
+    let at = bytes
+        .windows(10)
+        .rposition(|w| w == [34, 0, 0xfe, 0x0f, 0xf1, 0xff, 0xf2, 0, 34, 0])
+        .unwrap();
+    bytes[at] = 32;
+    bytes[at + 6] = 0xf1;
+    bytes[at + 8] = 32;
+    let length = bytes.windows(2).position(|w| w == [0xec, 0xa5]).unwrap() + 166;
+    let n = u32::from_le_bytes(bytes[length..length + 4].try_into().unwrap());
+    bytes[length..length + 4].copy_from_slice(&(n - 2).to_le_bytes());
+    let file = open_bytes(bytes).unwrap();
+    check(&file, "/", "docDefaults.spaceAfter", "5pt");
+    let after = file
+        .apply(set("/", &[("docDefaults.spaceAfter", "6pt")]))
+        .unwrap();
+    check(after.file(), "/styles/Short", "spaceAfter", "6pt");
+}
