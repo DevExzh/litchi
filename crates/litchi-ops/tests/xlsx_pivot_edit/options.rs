@@ -278,3 +278,23 @@ fn outer_column_labels_repeat_over_measures_and_inner_fields() {
         assert_eq!(cells(&two, "C3:E3"), [["East", "East", "East Total"]]);
     }
 }
+
+#[test]
+fn numeric_bounds_on_mixed_labels_are_refused() {
+    let file = add(r#""sort":"asc""#)
+        .set("/Sheet1/A5", props! {Key::wire("value")=>10})
+        .unwrap();
+    for predicate in ["notEquals:10", "between:East:10"] {
+        let e = file
+            .set(
+                PATH,
+                props! {Key::wire("LABELfilter")=>format!("Region:{predicate}")},
+            )
+            .err()
+            .unwrap();
+        assert_eq!(
+            (e.code(), e.property_wire()),
+            (Code::UnsupportedProperty, Some("LABELfilter"))
+        );
+    }
+}

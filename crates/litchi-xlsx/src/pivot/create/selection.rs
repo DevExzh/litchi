@@ -192,6 +192,23 @@ impl Selection {
         if let Some(label) = &label {
             let column = &source.cache.cache_fields[label.field as usize];
             let (a, b) = (key(label.first), key(label.second));
+            if [label.first, label.second]
+                .iter()
+                .any(|v| v.trim().parse::<f64>().is_ok())
+                && column
+                    .shared_items
+                    .iter()
+                    .any(|v| matches!(v, Item::Number(_)))
+                && column
+                    .shared_items
+                    .iter()
+                    .any(|v| !matches!(v, Item::Number(_) | Item::Missing))
+            {
+                return Err(unsupported(
+                    "labelFilter",
+                    "numeric bounds on mixed pivot labels are ambiguous",
+                ));
+            }
             let mut keep = Vec::new();
             for item in &column.shared_items {
                 let text;
