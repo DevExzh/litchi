@@ -1108,7 +1108,17 @@ impl<'a> ListLevel<'a> {
     pub fn font(self) -> Option<Cow<'a, str>> {
         let text = self.data().text.as_ref();
         self.tag_attribute(text, Ns::Style, "font-name")
-            .or_else(|| self.tag_attribute(text, Ns::Fo, "font-family"))
+            .or_else(|| {
+                self.tag_attribute(text, Ns::Fo, "font-family")
+                    .map(|value| {
+                        let plain = super::properties::scripts::unquote(&value);
+                        if plain.len() == value.len() {
+                            value
+                        } else {
+                            Cow::Owned(plain.to_owned())
+                        }
+                    })
+            })
             .or_else(|| self.tag_attribute(self.data().properties.as_ref(), Ns::Style, "font-name"))
     }
 
@@ -1951,6 +1961,7 @@ pub fn formula_text(mathml: &str) -> Option<String> {
     }
 }
 
+mod level_tags;
 mod regions;
 
 impl Region<'_> {

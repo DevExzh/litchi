@@ -1,6 +1,21 @@
 use super::{Edit, FamilyResult};
 
 impl Edit {
+    /// Change a list level at the zero-based style and level positions.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing levels and invalid label settings.
+    #[doc(hidden)]
+    pub fn set_list_level(
+        &mut self,
+        list: usize,
+        level: usize,
+        update: &crate::body::ListLevelUpdate,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.set_level(body, list, level, update))
+    }
+
     /// Edit one paragraph or text style in the common styles collection.
     /// References use the internal name in the same ODF family.
     ///

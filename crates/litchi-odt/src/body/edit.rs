@@ -16,6 +16,7 @@ mod comment;
 pub(super) mod drawing;
 pub(super) mod edges;
 mod layout;
+pub(super) mod levels;
 pub(super) mod link;
 mod list_ids;
 pub(super) mod named;

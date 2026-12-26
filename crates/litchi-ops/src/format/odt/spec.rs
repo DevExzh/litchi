@@ -521,8 +521,11 @@ pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
 );
 
 /// A level's label alignment (`fo:text-align` of the level properties).
-pub(crate) static LEVEL_JUSTIFICATION: Tokens =
-    Tokens::new("level justification", &["left", "center", "right"], &[]);
+pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
+    "level justification",
+    &["left", "center", "right"],
+    &[("end", 2), ("start", 0)],
+);
 
 /// What follows a level's label (`text:label-followed-by`).
 pub(crate) static LEVEL_SUFFIX: Tokens =
@@ -617,20 +620,20 @@ pub(crate) const NUM_PROPS: &[PropSpec] = &[
 
 /// A list level, in the DOCX level order; `indent` and `hanging` are
 /// integer twips.
-pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
+pub(crate) static LEVEL_PROPS: &[PropSpec] = &[
     raw("ilvl", ValueType::Int),
-    read("start", ValueType::Int),
-    read("format", ValueType::Text),
-    read("lvlText", ValueType::Text),
-    read("justification", ValueType::Token(&LEVEL_JUSTIFICATION)),
-    read("suff", ValueType::Token(&LEVEL_SUFFIX)),
-    read("indent", ValueType::Int),
-    read("hanging", ValueType::Int),
-    read("font", ValueType::Text),
-    read("size", SIZE),
-    read("color", COLOR),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
+    write("start", ValueType::Int),
+    write("format", ValueType::Text),
+    write("lvlText", ValueType::Text),
+    write("justification", ValueType::Token(&LEVEL_JUSTIFICATION)),
+    write("suff", ValueType::Token(&LEVEL_SUFFIX)),
+    write("indent", ValueType::Int),
+    write("hanging", ValueType::Int),
+    write("font", ValueType::Text),
+    write("size", SIZE),
+    write("color", COLOR),
+    write("bold", ValueType::Bool),
+    write("italic", ValueType::Bool),
 ];
 
 static RUBY_POSITION: Tokens = Tokens::new("ruby position", &["above", "below"], &[]);
@@ -1312,6 +1315,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "h",
     "header",
     "hyperlink",
+    "level",
     "listItem",
     "metadata",
     "p",

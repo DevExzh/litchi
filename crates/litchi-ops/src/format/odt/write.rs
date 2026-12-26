@@ -51,6 +51,7 @@ pub(super) mod edges;
 pub(crate) use edges::missing_border;
 pub(crate) mod find;
 mod formatting;
+mod levels;
 pub(crate) mod link;
 pub(super) mod lists;
 mod metadata;
@@ -76,7 +77,7 @@ pub(crate) struct Commit {
 
 #[cold]
 #[inline(never)]
-fn refusal(code: Code, message: &'static str) -> Error {
+pub(super) fn refusal(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Odt)
 }
 
@@ -878,6 +879,10 @@ fn set_parts(
                 })?;
                 regions::stage(&mut edit, node.element_kind(), Some(region), props)?;
                 operations += 1;
+            },
+            (Kind::Level, Some(Part::Level(list, at))) => {
+                levels::stage(file, &mut edit, list, at, props)?;
+                operations += props.iter().len();
             },
             (Kind::Ruby, Some(Part::Ruby(index))) => {
                 let update = ruby_update(props)?;

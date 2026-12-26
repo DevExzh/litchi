@@ -157,7 +157,7 @@ impl<'a> TextProperties<'a> {
     }
 }
 /// Strip one matching pair of family delimiters, preserving embedded quotes.
-pub(super) fn unquote(name: &str) -> &str {
+pub(in crate::body) fn unquote(name: &str) -> &str {
     for quote in ['\'', '"'] {
         if let Some(inner) = name.strip_prefix(quote).and_then(|s| s.strip_suffix(quote)) {
             return inner;

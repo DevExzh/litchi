@@ -3979,7 +3979,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3993,19 +3993,19 @@
         "start": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "format": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lvlText": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "justification": {
@@ -4016,7 +4016,7 @@
             "right"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "suff": {
@@ -4027,49 +4027,49 @@
             "nothing"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hanging": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "font": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },

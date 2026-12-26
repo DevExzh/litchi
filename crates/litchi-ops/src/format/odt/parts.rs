@@ -148,6 +148,16 @@ pub(super) fn list_count(odt: &Odt) -> Result<usize> {
     Ok(view.list_styles().len())
 }
 
+pub(super) fn list_level(odt: &Odt, list: u32, at: u32) -> Result<ListLevel<'_>> {
+    let (_, view, _) = view(odt)?;
+    view.list_styles()
+        .nth(list as usize)
+        .and_then(|s| s.levels().nth(at as usize))
+        .ok_or_else(|| {
+            super::write::refusal(crate::Code::PathNotFound, "the numbering level is gone")
+        })
+}
+
 /// The number of levels list style `list` declares.
 pub(super) fn level_count(odt: &Odt, list: u32) -> Result<usize> {
     let (_, view, _) = view(odt)?;
@@ -479,8 +489,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             let style = view.list_styles().nth(list as usize)?;
             let entry = style.levels().nth(level as usize)?;
             if (8..=12).contains(&index)
-                && let Some(name) = entry.style_name()
-                && let Some(label) = body.common_style_in("text", &name)
+                && let Some(label) = entry.character_style()
                 && let Some(value) = super::props::character(
                     label.resolved_properties().1,
                     [6, 4, 5, 0, 1][index - 8],
@@ -576,7 +585,7 @@ fn num_format(format: &str) -> Cow<'static, str> {
     })
 }
 
-fn level_value<'a>(level: ListLevel<'a>, index: usize) -> Option<Value<'a>> {
+pub(super) fn level_value<'a>(level: ListLevel<'a>, index: usize) -> Option<Value<'a>> {
     let number = level.kind() == ListLevelKind::Number;
     match index {
         0 => Some(int(usize::from(level.level().saturating_sub(1)))),
