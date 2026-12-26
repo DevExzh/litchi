@@ -1,7 +1,6 @@
 //! Splice one page layout into styles.xml and the matching flat projection.
 
 mod columns;
-mod height;
 
 use super::{
     Body, BodyEdits, Ns, Result, Splice, end_tag, invalid, open_form, push_attribute, xml,
@@ -99,12 +98,10 @@ impl BodyEdits {
         };
         // Expand shorthand before changing a side. Keep all three other
         // effective margins even when the source also carries side values.
-        if changes.iter().any(|(k, _)| {
-            matches!(
-                k,
-                P::Top | P::Bottom | P::Left | P::Right | P::Header | P::Footer
-            )
-        }) && let Some(tag) = page.properties
+        if changes
+            .iter()
+            .any(|(k, _)| matches!(k, P::Top | P::Bottom | P::Left | P::Right))
+            && let Some(tag) = page.properties
             && xml::attributes(tag).any(|(k, _)| prefixes.is(k.as_bytes(), Ns::Fo, "margin"))
         {
             let margin = page
@@ -145,7 +142,6 @@ impl BodyEdits {
             props = super::normalize_tag(&props);
         }
         let mut edits = Vec::new();
-        let regions = height::update(&page, changes, body.styles, &mut edits)?;
         let columns = columns::update(&page, changes, body.styles, &mut edits)?;
         let layout_tag = |tag: &str| {
             if let Some(usage) = usage {
@@ -166,8 +162,7 @@ impl BodyEdits {
             }
             replace(body.styles, &mut edits, tag, props, columns);
         } else {
-            let mut props = expand(props, columns);
-            props.push_str(&regions);
+            let props = expand(props, columns);
             if let Some(tag) = page.layout {
                 replace(body.styles, &mut edits, tag, layout_tag(tag), Some(props));
             } else {

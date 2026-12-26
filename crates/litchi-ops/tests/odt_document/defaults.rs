@@ -287,6 +287,10 @@ fn line_spacing_percentages_replay_at_the_reported_precision() {
 }
 
 fn packaged_styles(catalog: &str, defaults: &str) -> File {
+    packaged_styles_with_root("", catalog, defaults)
+}
+
+fn packaged_styles_with_root(root: &str, catalog: &str, defaults: &str) -> File {
     use soapberry_zip::office::{StreamingArchiveLimits, StreamingArchiveWriter};
     let package = litchi_odt::Package::new().unwrap();
     let doc = package.document().unwrap();
@@ -296,7 +300,7 @@ fn packaged_styles(catalog: &str, defaults: &str) -> File {
             .unwrap();
     }
     let styles = format!(
-        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3">{catalog}<office:styles><style:default-style style:family="paragraph"><style:text-properties {defaults}/></style:default-style></office:styles></office:document-styles>"#
+        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" {root} office:version="1.3">{catalog}<office:styles><style:default-style style:family="paragraph"><style:text-properties {defaults}/></style:default-style></office:styles></office:document-styles>"#
     );
     zip.write_stored("styles.xml", styles.as_bytes()).unwrap();
     open_bytes(zip.finish_to_bytes().unwrap()).unwrap()
@@ -454,5 +458,128 @@ fn unrepresentable_default_face_warns_even_without_other_properties() {
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
         assert!(property(replay.file(), "docDefaults.font").is_none());
+    }
+}
+
+#[test]
+fn dump_warns_once_about_unrepresented_language_and_relative_sizes() {
+    for attrs in [
+        r#"fo:language="fr" fo:country="FR" style:language-asian="ja" style:country-asian="JP" style:language-complex="ar" style:country-complex="EG""#,
+        r#"style:rfc-language-tag="fr-CA""#,
+        r#"style:script-asian="Hant""#,
+        r#"style:country-complex="EG""#,
+        r#"style:font-size-rel="2pt""#,
+        r#"style:font-size-rel-asian="2pt""#,
+        r#"style:font-size-rel-complex="1pt" fo:font-style="italic""#,
+        "",
+    ] {
+        let file = packaged_styles("", attrs);
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.property_wire() == Some("docDefaults"))
+                .count(),
+            usize::from(!attrs.is_empty()),
+            "{attrs}"
+        );
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        if attrs.contains("italic") {
+            assert_eq!(
+                property(replay.file(), "docDefaults.italic").as_deref(),
+                Some("true")
+            );
+        }
+    }
+}
+
+#[test]
+fn face_suffixes_cannot_displace_existing_or_staged_families() {
+    for (lower, upper) in [
+        ("4294967295", "4294967296"),
+        ("18446744073709551615", "18446744073709551616"),
+    ] {
+        let occupied = format!("SimSun-{upper}");
+        let file = packaged_styles(
+            &format!(
+                r#"<office:font-face-decls xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><style:font-face style:name="SimSun-{lower}" svg:font-family="Verdana"/><style:font-face style:name="{occupied}" svg:font-family="Courier"/></office:font-face-decls>"#
+            ),
+            &format!(r#"style:font-name="{occupied}""#),
+        );
+        let east = "docDefaults.font.eastAsia";
+        let complex = "docDefaults.font.complexScript";
+        for mut pair in [
+            [(east, "SimSun"), (complex, &occupied[..])],
+            [(complex, "SimSun"), (east, &occupied[..])],
+        ] {
+            for _ in 0..2 {
+                pair.reverse();
+                let saved = file.set("/", Props::from_wire(pair)).unwrap();
+                assert_eq!(
+                    property(&saved, "docDefaults.font").as_deref(),
+                    Some("Courier")
+                );
+                for (k, v) in pair {
+                    assert_eq!(property(&saved, k).as_deref(), Some(v));
+                }
+                assert_eq!(
+                    styles_xml(&saved)
+                        .matches(&format!(r#"style:name="{occupied}""#))
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn face_lookup_uses_all_root_svg_aliases_and_the_nearest_override() {
+    let aliases = r#"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:drawsvg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#;
+    let catalog = r#"<office:font-face-decls><style:font-face style:name="Asian" drawsvg:font-family="SimSun"/><style:font-face xmlns:drawsvg="urn:other" style:name="CT" drawsvg:font-family="Wrong" svg:font-family="Tahoma"/></office:font-face-decls>"#;
+    let defaults = r#"style:font-name-asian="Asian" style:font-name-complex="CT""#;
+    let attrs = [
+        ("docDefaults.font.eastAsia", "SimSun"),
+        ("docDefaults.font.complexScript", "Tahoma"),
+    ];
+    let packaged = packaged_styles_with_root(aliases, catalog, defaults);
+    let styles = styles_xml(&packaged);
+    let flat = styles
+        .replace("office:document-styles", "office:document")
+        .replace(
+            "office:version=",
+            r#"office:mimetype="application/vnd.oasis.opendocument.text" office:version="#,
+        )
+        .replace(
+            "</office:document>",
+            "<office:body><office:text/></office:body></office:document>",
+        );
+    for file in [packaged, open_bytes(flat.into_bytes()).unwrap()] {
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for (key, value) in attrs {
+            assert_eq!(property(&file, key).as_deref(), Some(value));
+            assert_eq!(property(replay.file(), key).as_deref(), Some(value));
+        }
+        assert_eq!(
+            file.set("/", Props::from_wire(attrs))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+    let saved = packaged_styles_with_root(aliases, catalog, "")
+        .set("/", Props::from_wire(attrs))
+        .unwrap();
+    assert!(styles_xml(&saved).contains(catalog));
+    for (k, v) in attrs {
+        assert_eq!(property(&saved, k).as_deref(), Some(v));
     }
 }

@@ -325,43 +325,97 @@ pub(crate) fn attribute<'a>(
     attributes(tag).find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| unescape(v)))
 }
 
-/// Resolve a face name against its own declarations before those of the
-/// catalog and the part. Rebinding a prefix hides its outer meaning.
-pub(crate) fn face_binding(name: &str, tag: &str, catalog: &str, p: &Prefixes, ns: Ns) -> bool {
-    let Some((prefix, _)) = name.split_once(':') else {
-        return false;
-    };
-    for scope in [tag, catalog] {
-        if scope.contains("xmlns:")
-            && let Some((_, uri)) =
-                attributes(scope).find(|(k, _)| k.strip_prefix("xmlns:") == Some(prefix))
-        {
-            return unescape(uri) == ns.uri();
+/// Prefixes for the font catalog are independent of those inside office:styles.
+/// Keep every style and SVG alias. An inner binding can hide an outer one.
+#[derive(Default)]
+pub(crate) struct FaceBindings<'a>(std::collections::HashMap<&'a str, Option<Ns>>);
+
+impl<'a> FaceBindings<'a> {
+    pub(crate) fn new(root: &'a str, catalog: &'a str) -> Self {
+        let mut names = Self::default();
+        names.overlay(root, None);
+        names.overlay(catalog, None);
+        names
+    }
+
+    fn overlay(&mut self, tag: &'a str, outer: Option<&Self>) {
+        for (key, value) in attributes(tag) {
+            let Some(prefix) = key.strip_prefix("xmlns:") else {
+                continue;
+            };
+            let value = unescape(value);
+            let ns = [Ns::Style, Ns::Svg].into_iter().find(|n| n.uri() == value);
+            if ns.is_some()
+                || self.0.contains_key(prefix)
+                || outer.is_some_and(|n| n.0.contains_key(prefix))
+            {
+                self.0.insert(prefix, ns);
+            }
         }
     }
-    p.is_bound(ns) && p.prefix(ns) == prefix
-}
 
-pub(crate) fn face_name<'a>(tag: &'a str, catalog: &str, p: &Prefixes) -> Option<Cow<'a, str>> {
-    if !face_binding(tag_name(tag), tag, catalog, p, Ns::Style) {
-        return None;
+    pub(crate) fn binds(&self, prefix: &str, ns: Ns) -> bool {
+        self.0.get(prefix) == Some(&Some(ns))
     }
-    attributes(tag).find_map(|(k, v)| {
-        (k.ends_with(":name") && face_binding(k, tag, catalog, p, Ns::Style)).then(|| unescape(v))
-    })
+
+    pub(crate) fn face<'t>(&'t self, tag: &'t str) -> Face<'t> {
+        let mut local = FaceBindings::default();
+        if tag.contains("xmlns:") {
+            local.overlay(tag, Some(self));
+        }
+        Face {
+            tag,
+            local,
+            catalog: self,
+        }
+    }
 }
 
-pub(crate) fn font_family<'a>(tag: &'a str, catalog: &str, p: &Prefixes) -> Option<Cow<'a, str>> {
-    attributes(tag).find_map(|(k, v)| {
-        (k.ends_with(":font-family") && face_binding(k, tag, catalog, p, Ns::Svg))
-            .then(|| unescape(v))
-    })
+pub(crate) struct Face<'a> {
+    tag: &'a str,
+    local: FaceBindings<'a>,
+    catalog: &'a FaceBindings<'a>,
 }
+
+impl<'a> Face<'a> {
+    fn face_binding(&self, name: &str, ns: Ns) -> bool {
+        let Some((prefix, _)) = name.split_once(':') else {
+            return false;
+        };
+        self.local
+            .0
+            .get(prefix)
+            .or_else(|| self.catalog.0.get(prefix))
+            == Some(&Some(ns))
+    }
+
+    pub(crate) fn face_name(&self) -> Option<Cow<'a, str>> {
+        if !self.face_binding(tag_name(self.tag), Ns::Style) {
+            return None;
+        }
+        attributes(self.tag).find_map(|(k, v)| {
+            (k.ends_with(":name") && self.face_binding(k, Ns::Style)).then(|| unescape(v))
+        })
+    }
+
+    pub(crate) fn font_family(&self) -> Option<Cow<'a, str>> {
+        attributes(self.tag).find_map(|(k, v)| {
+            (k.ends_with(":font-family") && self.face_binding(k, Ns::Svg)).then(|| unescape(v))
+        })
+    }
+}
+
+#[cfg(test)]
+std::thread_local!(pub(crate) static CATALOG_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
 /// The raw (still escaped) attributes of one start tag, in source order.
 #[inline(never)]
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
     let name = tag_name(tag);
+    #[cfg(test)]
+    if tag_name_local(name.as_bytes()) == b"font-face-decls" {
+        CATALOG_READS.set(CATALOG_READS.get() + 1);
+    }
     // The name is a part of `tag`, so its position needs no search.
     let offset = name.as_ptr() as usize - tag.as_ptr() as usize + name.len();
     Attributes {

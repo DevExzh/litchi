@@ -117,17 +117,22 @@ impl<'a> TextProperties<'a> {
     pub(crate) fn resolve_default_face(
         &mut self,
         tag: &str,
-        catalog: &str,
-        p: &xml::Prefixes,
+        bindings: &xml::FaceBindings<'_>,
         resolved: &mut [bool; 3],
     ) {
-        let Some(id) = xml::face_name(tag, catalog, p) else {
-            return;
-        };
-        if ![self.fields[6].as_deref(), self.raw(0), self.raw(2)].contains(&Some(id.as_ref())) {
+        let names = [self.fields[6].as_deref(), self.raw(0), self.raw(2)];
+        // Decode only possible matches. An entity can hide the spelling.
+        if !tag.as_bytes().contains(&b'&') && !names.iter().flatten().any(|n| tag.contains(*n)) {
             return;
         }
-        let Some(raw) = xml::font_family(tag, catalog, p) else {
+        let face = bindings.face(tag);
+        let Some(id) = face.face_name() else {
+            return;
+        };
+        if !names.contains(&Some(id.as_ref())) {
+            return;
+        }
+        let Some(raw) = face.font_family() else {
             return;
         };
         let family = unquote(&raw);
@@ -161,6 +166,14 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub fn script_fonts(&self) -> [Option<&str>; 2] {
         [0, 2].map(|i| self.raw(i).or_else(|| self.raw(i + 1).map(unquote)))
+    }
+
+    /// Language components and relative sizes have no document property in a dump.
+    #[doc(hidden)]
+    pub fn has_unmapped_script_defaults(&self) -> bool {
+        self.extra
+            .iter()
+            .any(|(slot, _)| matches!(slot, 11..=13 | 16..=27))
     }
 
     /// Explicit Western, Asian and complex-script values for default style replay.

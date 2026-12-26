@@ -25,7 +25,7 @@ static NUMBERS: Tokens = Tokens::new(
     &[],
 );
 const EXTENT: ValueType = ValueType::Length(LengthSpec::EXTENT);
-pub(super) static PAGE_KEYS: [P; 16] = [
+pub(super) static PAGE_KEYS: [P; 14] = [
     P::Width,
     P::Height,
     P::Orientation,
@@ -40,8 +40,6 @@ pub(super) static PAGE_KEYS: [P; 16] = [
     P::Separator,
     P::Mirrored,
     P::Gutter,
-    P::Header,
-    P::Footer,
 ];
 static PAGE_FIELDS: [PropSpec; PAGE_KEYS.len()] = [
     write("pageWidth", EXTENT),
@@ -58,8 +56,6 @@ static PAGE_FIELDS: [PropSpec; PAGE_KEYS.len()] = [
     write("columns.separator", ValueType::Bool),
     write("mirrorMargins", ValueType::Bool),
     write("marginGutter", EXTENT),
-    write("marginHeader", EXTENT),
-    write("marginFooter", EXTENT),
 ];
 
 static NUMBER_CODES: &[&str] = &["1", "I", "i", "A", "a"];
@@ -147,7 +143,8 @@ pub(super) fn page_values(page: &Geometry<'_>) -> [Option<Value<'static>>; PAGE_
 impl Page {
     fn read(page: Geometry<'_>) -> Self {
         let values = page_values(&page);
-        let mut omitted = page.has_other_layouts() || page.has_explicit_columns();
+        let mut omitted =
+            page.has_other_layouts() || page.has_explicit_columns() || page.has_region_geometry();
         for (&key, value) in PAGE_KEYS.iter().zip(&values) {
             if key == P::Separator || key == P::Gap && values[9] == Some(Value::Int(1)) {
                 continue;

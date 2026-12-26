@@ -26,14 +26,12 @@ pub(in crate::batch::dump) fn document_properties(
     if skipped {
         warn(
             out,
-            "dump skipped additional ODT page layouts, explicit column widths or unsupported page values",
+            "dump skipped additional ODT page layouts, explicit column widths, header or footer geometry, or unsupported page values",
             Some("pageLayout"),
         );
     }
-    let mut regions = [false; 2];
     let before = out.items.len();
     let mut omitted = odt.dump_regions(&mut |header, props| {
-        regions[usize::from(!header)] = true;
         out.add(
             "/",
             if header {
@@ -50,7 +48,6 @@ pub(in crate::batch::dump) fn document_properties(
             || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
     {
         out.items.truncate(before);
-        regions = [false; 2];
         omitted = false;
         warn(
             out,
@@ -77,23 +74,10 @@ pub(in crate::batch::dump) fn document_properties(
             warning = Some("dump skipped ODT metadata to stay within the replay history limit");
         } else {
             let mut props = out.props(root, ElementKind::Document, Command::Set, &[])?;
-            // Region offsets share their ODF attributes with the page
-            // margins. Use the specific spelling once its region exists.
-            for (present, name, side) in [
-                (regions[0], "marginHeader", "marginTop"),
-                (regions[1], "marginFooter", "marginBottom"),
-            ] {
-                let skip = if present && props.get(crate::Key::wire(name)).is_some() {
-                    side
-                } else {
-                    name
-                };
-                props.retain(&mut |k, _| k != skip);
-            }
             if odt.dump_default_scripts(&mut props)? {
                 warn(
                     out,
-                    "dump skipped unsupported ODT font, size, weight or posture declarations",
+                    "dump skipped unsupported ODT defaults for script languages, relative sizes or font formatting",
                     Some("docDefaults"),
                 );
             } else if props.is_empty() {

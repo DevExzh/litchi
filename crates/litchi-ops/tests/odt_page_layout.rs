@@ -13,6 +13,7 @@ fn flat(styles: &str) -> File {
     xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
     xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
     xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+    xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
     xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
     {styles}
     <o:body><o:text><t:p>  keep <t:s/> this  </t:p></o:text></o:body>
@@ -405,13 +406,11 @@ fn one_column_retains_the_gap_silently_and_allows_resetting_the_rule() {
 }
 
 #[test]
-fn facing_pages_and_region_offsets_share_one_layout() {
+fn facing_pages_and_gutter_share_one_layout() {
     let file = flat(
         r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin="2cm"/></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Header</t:p></s:header><s:footer><t:p>Footer</t:p></s:footer></s:master-page></o:master-styles>"#,
     );
     let cases = [
-        ("marginHeader", "1cm", "2cm"),
-        ("marginFooter", "1.3cm", "2cm"),
         ("marginGutter", "0.4cm", "0.3cm"),
         ("mirrorMargins", "true", "false"),
     ];
@@ -450,185 +449,51 @@ fn facing_pages_and_region_offsets_share_one_layout() {
             .unwrap(),
         before
     );
-    for attrs in [
-        [("marginTop", "1cm"), ("MarginHeader", "2cm")],
-        [("MarginHeader", "2cm"), ("marginTop", "1cm")],
-    ] {
-        let err = saved.set("/", Props::from_wire(attrs)).unwrap_err();
-        assert_eq!(err.property_wire(), Some("MarginHeader"));
-    }
 }
 
 #[test]
-fn offsets_require_an_active_region_and_do_not_move_body_text() {
-    let file = create(FileFormat::Odt).unwrap();
-    for key in ["marginHeader", "marginFooter"] {
-        let item = set_root(Props::from_wire([
-            (key, "1cm"),
-            ("marginGutter", "0.5cm"),
-            ("mirrorMargins", "true"),
-        ]));
-        let changed = file
-            .batch_with(&[item], &Options::new().unsupported(Unsupported::Warn))
-            .unwrap();
-        assert_eq!(prop(changed.file(), "marginTop"), None);
-        assert_eq!(prop(changed.file(), "marginBottom"), None);
-        assert_eq!(
-            prop(changed.file(), "marginGutter").as_deref(),
-            Some("0.5cm")
-        );
-        assert_eq!(
-            prop(changed.file(), "mirrorMargins").as_deref(),
-            Some("true")
-        );
-    }
-}
-
-#[test]
-fn offsets_preserve_explicit_heights_and_nested_columns() {
-    let file = flat(
-        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="24pt" f:margin-bottom="28pt"><s:columns f:column-count="2"/></s:page-layout-properties><s:footer-style><s:header-footer-properties f:min-height="30pt"/></s:footer-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Hi</t:p></s:header><s:footer><t:p>Bye</t:p></s:footer></s:master-page></o:master-styles>"#,
-    );
-    let changes = Props::from_wire([("marginHeader", "24pt"), ("marginFooter", "28pt")]);
-    let updated = file.set("/", changes.clone()).unwrap();
-    let bytes = updated.to_bytes().unwrap();
-    let xml = std::str::from_utf8(&bytes).unwrap();
-    assert!(xml.contains(r#"<s:columns f:column-count="2"/>"#));
-    assert!(xml.contains(
-        r#"<s:header-style><s:header-footer-properties f:min-height="14.15pt"/></s:header-style>"#
-    ));
-    assert!(xml.contains(
-        r#"<s:footer-style><s:header-footer-properties f:min-height="30pt"/></s:footer-style>"#
-    ));
-    assert_eq!(
-        open_bytes(bytes.clone())
-            .unwrap()
-            .set("/", changes)
-            .unwrap()
-            .to_bytes()
-            .unwrap(),
-        bytes
-    );
-}
-
-#[test]
-fn invalid_region_height_does_not_hide_unrelated_page_edits() {
-    let file = flat(
-        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="24pt"/><s:header-style><s:header-footer-properties f:min-height="unknown"/></s:header-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Head</t:p></s:header></s:master-page></o:master-styles>"#,
-    );
-    assert!(prop(&file, "marginHeader").is_none());
-    let attrs = Props::from_wire([("pageWidth", "20cm"), ("margiNHeader", "32pt")]);
-    let error = file.set("/", attrs.clone()).unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property_wire(), Some("margiNHeader"));
-    let edited = file
-        .batch_with(
-            &[set_root(attrs)],
-            &Options::new().unsupported(Unsupported::Warn),
-        )
-        .unwrap();
-    assert_eq!(prop(edited.file(), "pageWidth").as_deref(), Some("20cm"));
-    assert_eq!(prop(edited.file(), "marginTop").as_deref(), Some("24pt"));
-}
-
-#[test]
-fn offset_edits_keep_region_and_body_boundaries() {
-    for (styles, expected) in [
-        ("", ["26.15pt", "20.15pt"]),
-        (
-            r#"<s:header-style><s:header-footer-properties f:min-height="0.5in"/></s:header-style><s:footer-style><s:header-footer-properties f:min-height="42pt"/></s:footer-style>"#,
-            ["48pt", "48pt"],
-        ),
+fn region_geometry_is_not_exposed_as_an_editable_distance() {
+    for height in [
+        r#"f:min-height="42pt""#,
+        r#"svg:height="36pt""#,
+        r#"f:min-height="14pt""#,
+        "",
     ] {
         let file = flat(&format!(
-            r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="36pt" f:margin-bottom="30pt"/>{styles}</s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Header</t:p></s:header><s:footer><t:p>Footer</t:p></s:footer></s:master-page></o:master-styles>"#
+            r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="36pt" f:margin-bottom="30pt"/><s:header-style><s:header-footer-properties {height}/></s:header-style><s:footer-style><s:header-footer-properties {height}/></s:footer-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>A</t:p><t:p>B</t:p></s:header><s:footer><t:p>C</t:p></s:footer></s:master-page></o:master-styles>"#
         ));
-        let same = file
-            .set(
-                "/",
-                Props::from_wire([("marginHeader", "36pt"), ("marginFooter", "30pt")]),
-            )
-            .unwrap();
-        let same_bytes = same.to_bytes().unwrap();
-        if styles.is_empty() {
-            assert_eq!(
-                std::str::from_utf8(&same_bytes)
-                    .unwrap()
-                    .matches(r#"f:min-height="14.15pt""#)
-                    .count(),
-                2
-            );
-        } else {
-            assert_eq!(same_bytes, file.to_bytes().unwrap());
-        }
-        let mut changes = [("marginHeader", "24pt"), ("marginFooter", "24pt")];
-        for _ in 0..2 {
-            changes.reverse();
-            let saved = file.set("/", Props::from_wire(changes)).unwrap();
-            let bytes = saved.to_bytes().unwrap();
-            let xml = std::str::from_utf8(&bytes).unwrap();
-            for (kind, h) in ["header", "footer"].iter().zip(expected) {
-                assert!(
-                    xml.contains(&format!(
-                        r#"<s:{kind}-style><s:header-footer-properties f:min-height="{h}""#
-                    )),
-                    "{xml}"
-                );
+        for key in ["marginHeader", "marginFooter"] {
+            for value in ["24pt", "18pt", "95pt"] {
+                let err = file.set("/", Props::from_wire([(key, value)])).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert_eq!(err.property_wire(), Some(key));
             }
+            assert!(prop(&file, key).is_none());
+        }
+        let dump = file.dump().unwrap();
+        if !height.is_empty() {
             assert_eq!(
-                saved
-                    .set("/", Props::from_wire(changes))
-                    .unwrap()
-                    .to_bytes()
-                    .unwrap(),
-                bytes
+                dump.warnings()
+                    .iter()
+                    .filter(|e| e.property_wire() == Some("pageLayout"))
+                    .count(),
+                1
             );
         }
-    }
-}
-
-#[test]
-fn offsets_account_for_missing_page_margins() {
-    let file = flat(
-        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties/></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Header</t:p></s:header><s:footer><t:p>Footer</t:p></s:footer></s:master-page></o:master-styles>"#,
-    );
-    let saved = file
-        .set(
-            "/",
-            Props::from_wire([("marginHeader", "36pt"), ("marginFooter", "30pt")]),
-        )
-        .unwrap();
-    let bytes = saved.to_bytes().unwrap();
-    let xml = std::str::from_utf8(&bytes).unwrap();
-    for h in ["34.85pt", "40.85pt"] {
-        assert!(xml.contains(&format!(r#"f:min-height="{h}""#)), "{xml}");
-    }
-}
-
-#[test]
-fn invalid_stored_offset_names_only_the_unavailable_region() {
-    for (key, side, region) in [
-        ("marginHEADER", "top", "header"),
-        ("marginFOOTER", "bottom", "footer"),
-    ] {
-        for value in ["bad", "5%", "10000000000pt"] {
-            let file = flat(&format!(
-                r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-{side}="{value}"/></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:{region}><t:p>Text</t:p></s:{region}></s:master-page></o:master-styles>"#
-            ));
-            let mut pair = [(key, "24pt"), ("pageWidth", "20cm")];
-            for _ in 0..2 {
-                pair.reverse();
-                let props = Props::from_wire(pair);
-                let error = file.set("/", props.clone()).unwrap_err();
-                assert_eq!(error.code(), Code::UnsupportedProperty);
-                assert_eq!(error.property_wire(), Some(key));
-                let result = file
-                    .batch_with(
-                        &[set_root(props)],
-                        &Options::new().unsupported(Unsupported::Warn),
-                    )
-                    .unwrap();
-                assert_eq!(prop(result.file(), "pageWidth").as_deref(), Some("20cm"));
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for key in ["marginTop", "marginBottom"] {
+            assert_eq!(prop(replay.file(), key), prop(&file, key));
+        }
+        for item in dump.items() {
+            if let Some(props) = &item.props {
+                assert!(
+                    !props
+                        .iter()
+                        .any(|(key, _)| matches!(key.as_str(), "marginHeader" | "marginFooter"))
+                );
             }
         }
     }

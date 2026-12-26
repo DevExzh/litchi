@@ -348,18 +348,6 @@
           "set": true,
           "get": true
         },
-        "marginHeader": {
-          "type": "length",
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "marginFooter": {
-          "type": "length",
-          "add": false,
-          "set": true,
-          "get": true
-        },
         "docDefaults.font": {
           "type": "string",
           "add": false,
