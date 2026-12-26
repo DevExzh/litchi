@@ -316,7 +316,7 @@ impl Selection {
             for (summary, included) in scores.into_iter().zip(present) {
                 values.push(match summary.result(data.subtotal.as_str(), false) {
                     Datum::Number(n) => n,
-                    Datum::Missing if included && top.is_some() => 0.0,
+                    Datum::Missing if included => 0.0,
                     Datum::Missing => f64::NEG_INFINITY,
                     _ => return Err(unsupported(key, "cannot rank pivot errors")),
                 });

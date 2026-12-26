@@ -523,3 +523,19 @@ fn mixed_date_subtotals_use_the_pivot_fields_number_format() {
         }
     }
 }
+
+#[test]
+fn empty_measure_sorts_between_negative_and_positive_sums() {
+    let file = run(
+        &sales(),
+        r#"[
+        {"command":"set","path":"/Sheet1/D2","props":{"value":-40}},
+        {"command":"set","path":"/Sheet1/D5","props":{"value":null}}
+    ]"#,
+    );
+    let file = run(&file, &format!("[{PIVOT}]"));
+    let sorted = set(&file, r#""sort":"value-asc""#);
+    assert_eq!(cells(&sorted, "B6:B8"), [["West"], ["North"], ["East"]]);
+    let reversed = set(&sorted, r#""sort":"value-desc""#);
+    assert_eq!(cells(&reversed, "B6:B8"), [["East"], ["North"], ["West"]]);
+}
