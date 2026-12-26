@@ -1080,7 +1080,7 @@
           "type": "length"
         },
         "link": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
@@ -1219,7 +1219,7 @@
           ]
         },
         "tooltip": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"

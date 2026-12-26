@@ -531,12 +531,12 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<litchi_ppt::hyperlink
 }
 
 /// The admitted `link` and `tooltip` of a hyperlink add or set.
-struct LinkAssignment {
-    link: Option<Option<litchi_ppt::hyperlink::Target>>,
-    tooltip: Option<Option<String>>,
+pub(super) struct LinkAssignment {
+    pub(super) link: Option<Option<litchi_ppt::hyperlink::Target>>,
+    pub(super) tooltip: Option<Option<String>>,
 }
 
-fn admit_link(
+pub(super) fn admit_link(
     props: &Props<'_>,
     operation: Operation,
     slides: usize,
@@ -584,7 +584,11 @@ fn admit_link(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     Ok(out)
 }

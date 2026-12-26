@@ -1905,11 +1905,8 @@ pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &{
     let mut i = 0;
     while i < props.len() {
         let name = props[i].name;
-        props[i].access.add = props[i].access.set
-            && !same_name(name, "link")
-            && !same_name(name, "tooltip")
-            && !same_name(name, "indent")
-            && !same_name(name, "marginLeft");
+        props[i].access.add =
+            props[i].access.set && !same_name(name, "indent") && !same_name(name, "marginLeft");
         i += 1;
     }
     props
