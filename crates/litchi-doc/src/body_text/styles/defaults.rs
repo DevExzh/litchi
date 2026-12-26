@@ -17,29 +17,10 @@ fn roots(sheet: &StyleSheet) -> impl Iterator<Item = &StyleDefinition> {
 }
 
 impl StyleSheet {
-    /// The paragraph style carrying the document defaults in a Word export.
-    /// Word puts the font slots in STSHI. When Normal has its own face, a
-    /// parentless paragraph style still using STSHI supplies the defaults.
+    /// Normal is the fixed default paragraph style. Other parentless
+    /// styles never replace it, even if they inherit a stylesheet font.
     #[must_use]
-    pub fn default_paragraph_style(&self) -> u16 {
-        let has_face = |s: &StyleDefinition| {
-            s.character_properties()
-                .and_then(|g| Grpprl::parse(g).ok())
-                .is_some_and(|g| {
-                    g.iter().any(|r| {
-                        matches!(
-                            r.opcode,
-                            op::SPRM_C_RG_FTC0
-                                | op::SPRM_C_RG_FTC1
-                                | op::SPRM_C_RG_FTC2
-                                | op::SPRM_C_FTC_BI
-                        )
-                    })
-                })
-        };
-        if self.get(0).is_some_and(has_face) {
-            return roots(self).find(|s| !has_face(s)).map_or(0, |s| s.index);
-        }
+    pub const fn default_paragraph_style(&self) -> u16 {
         0
     }
 }

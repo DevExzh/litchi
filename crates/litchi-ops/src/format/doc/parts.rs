@@ -363,9 +363,13 @@ fn style_id(doc: &Doc, istd: u16) -> Option<Value<'_>> {
         .map(|id| Value::Text(Cow::Borrowed(id)))
 }
 
-/// Word stores the defaults on a paragraph root and the four STSHI faces.
+/// Font defaults come from STSHI, independently of the faces in Normal.
 pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
     let sheet = doc.parsed().stylesheet()?;
+    if i < 4 {
+        return font(doc, sheet.default_fonts()[i])
+            .filter(|v| !matches!(v, Value::Text(s) if s.trim().is_empty()));
+    }
     let (index, view) = doc.0.defaults.get_or_init(|| {
         let index = sheet.default_paragraph_style();
         (
@@ -378,9 +382,7 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
     let style = sheet.get(*index)?;
     let view = view.as_deref()?;
     let key = match i {
-        0..=7 => [
-            S_ASCII, S_FONT_EA, S_ANSI, S_FONT_CS, S_SIZE, S_COLOR, S_BOLD, S_ITALIC,
-        ][i],
+        4..=7 => [S_SIZE, S_COLOR, S_BOLD, S_ITALIC][i - 4],
         8 => {
             let flag = litchi_doc::parts::pap::ParagraphFlag::RightToLeft;
             return view
@@ -398,10 +400,7 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
         13..=16 => S_WIDOW + [10, 11, 6, 8][i - 13],
         _ => return None,
     };
-    let meaningful = |v: &Value<'_>| !matches!(v,Value::Text(s) if s.trim().is_empty());
     style_value(doc, *index, view, key)
-        .filter(meaningful)
-        .or_else(|| font(doc, *sheet.default_fonts().get(i)?).filter(meaningful))
 }
 
 /// The value at `index` of the style table for style `istd`.
