@@ -173,7 +173,9 @@ fn complete(
         ));
     }
 
-    if f_proc {
+    // Excel omits the entire description block for a VBA procedure without
+    // a description. If present, all four strings must still be complete.
+    if f_proc && (!f_ob || cursor.remaining() != 0) {
         for index in 0..4 {
             let value = tolerance.read_nullable_wide_string(&mut cursor, kind::NAME, ordinal)?;
             if matches!(index, 0 | 3) && value.is_some() {
