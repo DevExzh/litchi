@@ -652,19 +652,19 @@
         },
         "advanceClick": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "advanceTime": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "background": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -730,7 +730,7 @@
         },
         "transition": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },

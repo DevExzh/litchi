@@ -840,7 +840,7 @@ pub(crate) fn add_with_limits(
         },
     );
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-    let slide = add_slide::Slide::parse(node.props())?;
+    let slide = add_slide::Slide::parse(node.props(), limits)?;
     let count = file.slide_count()?;
     let position = match node.placement() {
         None | Some(Placement::End) => count,

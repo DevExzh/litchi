@@ -4,6 +4,7 @@ use super::{
     SlideSetter, invalid_geometry,
 };
 use litchi_ppt::package::edit;
+use litchi_ppt::slide_order::{BackgroundEdit, DrawingChange, SlideSettings};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
 
 #[derive(Default)]
@@ -14,11 +15,16 @@ pub(super) struct Slide {
     layout: Option<Layout>,
     duplicate: Option<Position>,
     hidden: bool,
+    advance: Option<edit::SlideAdvance>,
+    visual: Option<edit::SlideTransitionVisual>,
+    background: Option<Box<BackgroundEdit>>,
 }
 
 impl Slide {
-    pub(super) fn parse(props: &Props<'_>) -> Result<Self> {
+    pub(super) fn parse(props: &Props<'_>, limits: &super::SemanticLimits) -> Result<Self> {
         let mut slide = Self::default();
+        let mut click = None;
+        let mut delay = None;
         let mut seen = 0u128;
         for (key, value) in props.iter() {
             let annotate = |e: Error| {
@@ -45,6 +51,35 @@ impl Slide {
                             slide.duplicate = Some(Position::new((n - 1) as usize));
                         },
                         (SlideSetter::Hidden, Some(Scalar::Bool(hidden))) => slide.hidden = hidden,
+                        (SlideSetter::AdvanceClick, Some(Scalar::Bool(v))) => click = Some(v),
+                        (SlideSetter::AdvanceTime, Some(Scalar::Int(v))) => delay = Some(v as u32),
+                        (SlideSetter::AdvanceTime, None) => {},
+                        (SlideSetter::Transition, Some(Scalar::Text(v))) => {
+                            slide.visual = transition(v)?;
+                        },
+                        (SlideSetter::Background, value) => {
+                            let mut background = BackgroundEdit::default();
+                            super::background::assign(
+                                &mut background,
+                                "background",
+                                value,
+                                limits.max_staged_bytes(),
+                            )?;
+                            if matches!(
+                                background.paint,
+                                Some(
+                                    DrawingChange::Image { .. }
+                                        | DrawingChange::KeepImage
+                                        | DrawingChange::Pattern(..)
+                                )
+                            ) {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "set a picture or pattern background after adding the slide",
+                                ));
+                            }
+                            slide.background = Some(Box::new(background));
+                        },
                         (SlideSetter::Name, Some(Scalar::Text(s))) => {
                             slide.name = Some(s.to_owned())
                         },
@@ -76,6 +111,12 @@ impl Slide {
                 })
                 .map_err(annotate)?;
         }
+        if click.is_some() || delay.is_some() {
+            slide.advance = Some(
+                edit::SlideAdvance::new(click.unwrap_or(true), delay.is_some(), delay.unwrap_or(0))
+                    .map_err(|_| invalid_geometry("invalid slide advance delay"))?,
+            );
+        }
         Ok(slide)
     }
 
@@ -86,25 +127,92 @@ impl Slide {
     ) -> std::result::Result<(), edit::Error> {
         match self.duplicate {
             Some(source) => edit.duplicate_slide(source, position),
-            None => edit.insert_slides(position, std::iter::once(self.native())),
+            None => edit.insert_slides_with_settings(position, std::iter::once(self.native())),
         }
     }
 
-    fn native(&self) -> edit::NewSlide<'_> {
-        edit::NewSlide {
-            layout: self
-                .layout
-                .unwrap_or(if self.title.is_some() || self.body.is_some() {
-                    Layout::TitleBody
-                } else {
-                    Layout::Blank
-                }),
-            name: self.name.as_deref().filter(|name| !name.is_empty()),
-            title: self.title.as_deref(),
-            body: self.body.as_deref(),
-            hidden: self.hidden,
+    fn native(&self) -> (edit::NewSlide<'_>, SlideSettings<'_>) {
+        (
+            edit::NewSlide {
+                layout: self
+                    .layout
+                    .unwrap_or(if self.title.is_some() || self.body.is_some() {
+                        Layout::TitleBody
+                    } else {
+                        Layout::Blank
+                    }),
+                name: self.name.as_deref().filter(|name| !name.is_empty()),
+                title: self.title.as_deref(),
+                body: self.body.as_deref(),
+                hidden: self.hidden,
+            },
+            SlideSettings {
+                advance: self.advance,
+                transition: self.visual,
+                background: self.background.as_deref(),
+            },
+        )
+    }
+}
+
+fn transition(value: &str) -> Result<Option<edit::SlideTransitionVisual>> {
+    use litchi_ppt::{TransitionDirection as Direction, TransitionSpeed as Speed};
+    let refusal = || {
+        if crate::format::slide_transition::recognised(value) {
+            Error::new(
+                Code::UnsupportedProperty,
+                "this transition has no exact binary representation",
+            )
+        } else {
+            invalid_geometry("invalid transition type or modifier")
+        }
+    };
+    let value = value.trim();
+    let (kind, options) = value.split_once('-').unwrap_or((value, ""));
+    if value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("false") {
+        return Ok(None);
+    }
+    if value.ends_with('-') {
+        return Err(refusal());
+    }
+    let (kind, mut direction) = super::transition_effect(kind).map_err(|_| refusal())?;
+    let mut speed = Speed::Medium;
+    if !options.is_empty() {
+        let mut parts = options.rsplitn(2, '-');
+        let last = parts.next().unwrap_or_default();
+        let dir = match last.to_ascii_lowercase().as_str() {
+            "fast" => {
+                speed = Speed::Fast;
+                parts.next()
+            },
+            "slow" => {
+                speed = Speed::Slow;
+                parts.next()
+            },
+            "medium" | "med" => parts.next(),
+            _ => Some(options),
+        };
+        if let Some(dir) = dir {
+            direction = match dir.to_ascii_lowercase().as_str() {
+                "left" | "l" => Direction::FromRight,
+                "right" | "r" => Direction::FromLeft,
+                "up" | "u" => Direction::FromBottom,
+                "down" | "d" => Direction::FromTop,
+                "horizontal" | "h" => Direction::Horizontal,
+                "vertical" | "v" => Direction::Vertical,
+                "in" => Direction::In,
+                "out" => Direction::Out,
+                "horizontal-in" => Direction::HorizontalIn,
+                "horizontal-out" => Direction::HorizontalOut,
+                "vertical-in" => Direction::VerticalIn,
+                "vertical-out" => Direction::VerticalOut,
+                _ => return Err(refusal()),
+            };
         }
     }
+    edit::SlideTransitionVisual::new(kind, direction, speed)
+        .map(Some)
+        .map_err(|_| refusal())
 }
 
 /// The slides and the bytes of text that share one binary revision. The
@@ -141,7 +249,7 @@ pub(crate) fn append(
     let mut slides = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
         slides.push(match &item.props {
-            Some(props) => Slide::parse(props).map_err(|_| Refused::Item(i))?,
+            Some(props) => Slide::parse(props, limits).map_err(|_| Refused::Item(i))?,
             None => Slide::default(),
         });
     }
@@ -149,7 +257,7 @@ pub(crate) fn append(
     let mut accepted = false;
     let native = super::stage_structural(file, slides.len(), limits, |edit| {
         let slides = slides.iter().inspect(|_| taken += 1).map(Slide::native);
-        edit.insert_slides(Position::new(start), slides)?;
+        edit.insert_slides_with_settings(Position::new(start), slides)?;
         accepted = true;
         Ok(())
     });

@@ -170,7 +170,21 @@ impl Edit {
     pub fn insert_slides<'a>(
         &mut self,
         position: Position,
-        mut slides: impl ExactSizeIterator<Item = NewSlide<'a>>,
+        slides: impl ExactSizeIterator<Item = NewSlide<'a>>,
+    ) -> Result<()> {
+        self.insert_slides_with_settings(position, slides.map(|slide| (slide, Default::default())))
+    }
+
+    /// Insert consecutive slides with timing and background settings in one revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::insert_slides`] or a refusal for a background
+    /// requiring an existing picture or a picture store.
+    pub fn insert_slides_with_settings<'a>(
+        &mut self,
+        position: Position,
+        mut slides: impl ExactSizeIterator<Item = (NewSlide<'a>, crate::slide_order::SlideSettings<'a>)>,
     ) -> Result<()> {
         self.stage(slides.len(), |inner| {
             inner.insert_slides(position, &mut slides)

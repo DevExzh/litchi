@@ -89,3 +89,56 @@ fn a_group_of_slides_hides_only_the_named_ones() {
     let expected: Vec<_> = (0..40).map(|index| index % 3 == 0).collect();
     assert_eq!(hidden, expected);
 }
+
+#[test]
+fn slide_timing_and_fill_are_written_together_without_affecting_neighbors() {
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let mut fields = [
+        ("hidden", "true"),
+        ("transition", "wipe"),
+        ("advanceTime", "2500"),
+        ("advanceClick", "false"),
+        ("background", "#123456"),
+    ];
+    for _ in 0..2 {
+        fields.reverse();
+        let mut plain = BatchItem::new("add");
+        plain.parent = Some("/".into());
+        plain.kind = Some("slide".into());
+        let mut custom = plain.clone();
+        custom.props = Some(Props::from_wire(fields));
+        let commit = source
+            .batch([&plain, &custom, &plain], BatchMode::Atomic)
+            .unwrap();
+        let file = eager(&commit.file().to_bytes().unwrap());
+        let path = "/slide[2]";
+        let view = file.get(path).unwrap();
+        for (key, value) in fields {
+            let read = view
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert_eq!(read.value().to_string(), value, "{key}");
+        }
+        assert_eq!(states(&file), [None, Some("true".into()), None]);
+        assert!(
+            file.set(path, Props::from_wire(fields))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        assert!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&file)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == source.to_bytes().unwrap()
+        );
+    }
+}

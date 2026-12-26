@@ -698,7 +698,7 @@ mod photo_album;
 mod scheme;
 mod stacking;
 mod table;
-pub use insert::NewSlide;
+pub use insert::{NewSlide, SlideSettings};
 pub use layout::SlideLayout;
 pub use table::TableChange;
 mod link_cache;

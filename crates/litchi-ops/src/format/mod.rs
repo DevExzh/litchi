@@ -112,7 +112,7 @@ pub mod rtf;
     feature = "xlsb"
 ))]
 pub(crate) mod signature;
-#[cfg(any(feature = "odp", feature = "pptx"))]
+#[cfg(any(feature = "odp", feature = "pptx", feature = "ppt"))]
 mod slide_transition;
 #[cfg(any(feature = "doc", feature = "docx"))]
 pub(crate) mod word;

@@ -1970,7 +1970,11 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
             || same_name(SLIDE_PROPS[index].name, "background.mode")
         {
             entries[index].clear = same_name(SLIDE_PROPS[index].name, "background");
-            entries[index].access = WriteAccess::Set(SlideSetter::Background);
+            entries[index].access = if entries[index].clear {
+                WriteAccess::SetAndAdd(SlideSetter::Background)
+            } else {
+                WriteAccess::Set(SlideSetter::Background)
+            };
         } else if same_name(SLIDE_PROPS[index].name, "layout") {
             entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Layout);
         } else if same_name(SLIDE_PROPS[index].name, "layoutType") {
@@ -1982,9 +1986,9 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
                 max: u32::MAX as i64,
             };
         } else if same_name(SLIDE_PROPS[index].name, "advanceClick") {
-            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceClick);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::AdvanceClick);
         } else if same_name(SLIDE_PROPS[index].name, "advanceTime") {
-            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceTime);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::AdvanceTime);
             entries[index].clear = true;
             entries[index].constraint = crate::registry::Constraint::Int {
                 min: 0,
@@ -1995,7 +1999,7 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         } else if same_name(SLIDE_PROPS[index].name, "notes") {
             entries[index].access = WriteAccess::Set(SlideSetter::Notes);
         } else if same_name(SLIDE_PROPS[index].name, "transition") {
-            entries[index].access = WriteAccess::Set(SlideSetter::Transition);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Transition);
         }
         index += 1;
     }

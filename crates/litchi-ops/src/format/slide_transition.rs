@@ -1,4 +1,4 @@
-//! Transition tokens shared with the OpenDocument warning policy.
+//! Transition tokens shared by presentation adapters.
 
 /// The direction words OfficeCLI accepts after the type token.
 pub(super) static DIRECTIONS: &[&str] = &[
@@ -62,7 +62,10 @@ pub(super) static PRESETS: &[&str] = &[
 
 // An ODP-only build has no PowerPoint types. Recognise the same input
 // vocabulary so enabling another format does not change warning mode.
-#[cfg(all(feature = "odp", any(test, not(feature = "pptx"))))]
+#[cfg(any(
+    feature = "ppt",
+    all(feature = "odp", any(test, not(feature = "pptx")))
+))]
 pub(super) fn recognised(text: &str) -> bool {
     let lower = text.trim().to_ascii_lowercase();
     let mut parts = lower.split('-');

@@ -23,6 +23,17 @@ pub struct NewSlide<'a> {
     pub hidden: bool,
 }
 
+/// Optional timing and local background of a newly inserted slide.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SlideSettings<'a> {
+    /// Click and automatic advance. The default is click only.
+    pub advance: Option<super::SlideAdvance>,
+    /// Native transition effect and speed.
+    pub transition: Option<super::SlideTransitionVisual>,
+    /// Local solid, pattern or gradient fill.
+    pub background: Option<&'a super::BackgroundEdit>,
+}
+
 impl Transaction {
     /// Insert slides one after the other from `position`. The slide that is
     /// refused is the last one taken from the iterator, unless all of them
@@ -30,7 +41,7 @@ impl Transaction {
     pub(crate) fn insert_slides(
         &mut self,
         position: Position,
-        slides: &mut dyn Iterator<Item = NewSlide<'_>>,
+        slides: &mut dyn Iterator<Item = (NewSlide<'_>, SlideSettings<'_>)>,
     ) -> Result<()> {
         self.require_change_allowed()?;
         let count = self.slide_count();
@@ -64,7 +75,7 @@ impl Transaction {
         let mut shapes = blank::Allocator::new(&self.working, &self.inserted_records)?;
         let mut templates = layout::outline::Templates::default();
         let mut payloads = Vec::new();
-        for slide in slides {
+        for (slide, settings) in slides {
             let allocation = shapes.next()?;
             let mut record = blank::slide_record(master_id, scheme.clone(), allocation)?;
             if let Some(name) = slide.name {
@@ -79,11 +90,21 @@ impl Transaction {
             if slide.layout != Geometry::Blank || slide.title.is_some() || slide.body.is_some() {
                 templates.populate(&self.working, &mut payload, allocation.spid_base, &slide)?;
             }
-            if slide.hidden {
+            if let Some(background) = settings.background {
+                payload.record = background.on_new_slide(&payload.record, self.working.limits)?;
+            }
+            if slide.hidden || settings.advance.is_some() || settings.transition.is_some() {
                 // A new slide starts with its 32-byte SlideAtom.
-                let advance = super::SlideAdvance::on_click();
-                payload.record =
-                    super::elements::timed_slide(&payload.record, 32, advance, None, true)?;
+                let advance = settings
+                    .advance
+                    .unwrap_or_else(super::SlideAdvance::on_click);
+                payload.record = super::elements::timed_slide(
+                    &payload.record,
+                    32,
+                    advance,
+                    settings.transition,
+                    slide.hidden,
+                )?;
             }
             // The next slide follows this one.
             (master_id, scheme) = blank::master_and_scheme(&payload.record)?;

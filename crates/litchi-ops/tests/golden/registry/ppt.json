@@ -584,7 +584,7 @@
         "background": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -602,7 +602,7 @@
         },
         "transition": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -613,13 +613,13 @@
             "max": 86399000
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "advanceClick": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
