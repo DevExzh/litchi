@@ -844,6 +844,19 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     writable("textDirection", ValueType::Token(&TEXT_DIRECTION), Setter::ParagraphTextDirection, Constraint::None, true),
     writable("textAlignment", ValueType::Token(&TEXT_ALIGNMENT), Setter::ParagraphTextAlignment, Constraint::None, true),
     writable("textboxTightWrap", ValueType::Token(&TEXTBOX_TIGHT_WRAP), Setter::ParagraphTextboxTightWrap, Constraint::None, true),
+    // Formats all runs, and reads what all runs have in common.
+    writable("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty, true),
+    writable("font.ea", ValueType::Text, Setter::RunFontEastAsia, Constraint::NotEmpty, true),
+    writable("font.cs", ValueType::Text, Setter::RunFontComplexScript, Constraint::NotEmpty, true),
+    writable("font.asciiTheme", ValueType::Token(&THEME_FONT), Setter::RunFontAsciiTheme, Constraint::None, true),
+    writable("font.hAnsiTheme", ValueType::Token(&THEME_FONT), Setter::RunFontHAnsiTheme, Constraint::None, true),
+    writable("font.eaTheme", ValueType::Token(&THEME_FONT), Setter::RunFontEastAsiaTheme, Constraint::None, true),
+    writable("font.csTheme", ValueType::Token(&THEME_FONT), Setter::RunFontComplexScriptTheme, Constraint::None, true),
+    writable("size.cs", ValueType::Length(LengthSpec::FONT_SIZE), Setter::RunSizeComplexScript, Constraint::None, true),
+    writable("bold.cs", ValueType::Bool, Setter::RunBoldComplexScript, Constraint::None, true),
+    writable("italic.cs", ValueType::Bool, Setter::RunItalicComplexScript, Constraint::None, true),
+    writable("underline.color", ValueType::Color(ColorContext::Word), Setter::RunUnderlineColor, Constraint::None, true),
+    writable("rStyle", ValueType::Text, Setter::RunStyle, Constraint::NotEmpty, true),
     writable("markRPr.rtl", ValueType::Bool, Setter::ParagraphMarkRtl, Constraint::None, true),
     writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: character::MAX_KERN }, true),
     mark!("bold"),
@@ -877,14 +890,8 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     write_set_add("font", ValueType::Text, Setter::Character(C::Font), Constraint::NotEmpty),
     add_only_run("rtl", ValueType::Bool, Setter::Character(C::Rtl), Constraint::None),
     add_only_run("vertAlign", ValueType::Token(&character::ALIGN), Setter::Character(C::Vertical), Constraint::None),
-    add_only_run("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty),
     add_only_run("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty),
     add_only_run("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty),
-    add_only_run("font.ea", ValueType::Text, Setter::RunFontEastAsia, Constraint::NotEmpty),
-    add_only_run("font.asciiTheme", ValueType::Token(&THEME_FONT), Setter::RunFontAsciiTheme, Constraint::None),
-    add_only_run("font.hAnsiTheme", ValueType::Token(&THEME_FONT), Setter::RunFontHAnsiTheme, Constraint::None),
-    add_only_run("font.eaTheme", ValueType::Token(&THEME_FONT), Setter::RunFontEastAsiaTheme, Constraint::None),
-    add_only_run("font.csTheme", ValueType::Token(&THEME_FONT), Setter::RunFontComplexScriptTheme, Constraint::None),
     add_only_run("font.hint", ValueType::Token(&FONT_HINT), Setter::RunFontHint, Constraint::None),
     add_only_run("lang.latin", ValueType::Text, Setter::RunLanguageLatin, Constraint::NotEmpty),
     add_only_run("lang.ea", ValueType::Text, Setter::RunLanguageEastAsia, Constraint::NotEmpty),
@@ -892,13 +899,8 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     write_set_add("size", ValueType::Length(LengthSpec::FONT_SIZE), Setter::RunSize, Constraint::None),
     write_set_add("bold", ValueType::Bool, Setter::RunBold, Constraint::None),
     write_set_add("italic", ValueType::Bool, Setter::RunItalic, Constraint::None),
-    add_only_run("font.cs", ValueType::Text, Setter::RunFontComplexScript, Constraint::NotEmpty),
-    add_only_run("size.cs", ValueType::Length(LengthSpec::FONT_SIZE), Setter::RunSizeComplexScript, Constraint::None),
-    add_only_run("bold.cs", ValueType::Bool, Setter::RunBoldComplexScript, Constraint::None),
-    add_only_run("italic.cs", ValueType::Bool, Setter::RunItalicComplexScript, Constraint::None),
     write_set_add("color", ValueType::Color(ColorContext::Word), Setter::RunColor, Constraint::None),
     write_set_add("underline", ValueType::Token(&UNDERLINE), Setter::RunUnderline, Constraint::None),
-    add_only_run("underline.color", ValueType::Color(ColorContext::Word), Setter::RunUnderlineColor, Constraint::None),
     write_set_add("strike", ValueType::Bool, Setter::RunStrike, Constraint::None),
     write_set_add("highlight", ValueType::Token(&HIGHLIGHT), Setter::RunHighlight, Constraint::None),
     add_only_run("caps", ValueType::Bool, Setter::RunCaps, Constraint::None),
@@ -919,7 +921,6 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     write_set_add("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty),
     write_set_add("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
-    add_only_run("rStyle", ValueType::Text, Setter::RunStyle, Constraint::NotEmpty),
     ]);
 
 pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &PARAGRAPH_REGISTRY.readable();
@@ -1354,11 +1355,12 @@ pub(crate) static EQUATION_MODE: Tokens = Tokens::new("equation mode", &["displa
 // replaces an object's equation in its own kind.
 crate::registry::registry! {
     pub(crate) EQUATION_PROPS, EQUATION_REGISTRY: Setter {
-    read_add(
+    writable(
         "mode",
         ValueType::Token(&EQUATION_MODE),
         Setter::EquationMode,
         Constraint::None,
+        false,
     ),
     writable(
         "latex",
@@ -1388,6 +1390,11 @@ crate::registry::registry! {
         Constraint::NotEmpty,
     ),
     crate::registry::Entry::read(PropSpec::new("error", ValueType::Text)),
+    // Another name for `latex`, which `get` reports.
+    crate::registry::Entry {
+        clear: false,
+        ..write_set_add("formula", ValueType::Text, Setter::EquationLatex, Constraint::NotEmpty)
+    },
     }
 }
 
@@ -1911,7 +1918,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Paragraph],
                 &[],
                 &["/body/p[N]/ole[M]"],
-                super::objects::OLE_PROPS,
+                super::ole::PROPS,
             ),
             element(
                 K::Toc,

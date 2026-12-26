@@ -691,11 +691,9 @@ fn a_real_producer_stream_ending_in_the_partial_mini_sector_reads() {
         OleFile::open(Cursor::new(original.as_slice()), OleFileLimits::default()).unwrap();
     let report = unmodified.tolerance_report();
     assert_eq!(report.total(), 11);
-    assert!(
-        report.iter().all(|tolerated| {
-            tolerated.defect == DirectoryDefect::StorageAllocationFields.into()
-        })
-    );
+    assert!(report.iter().all(|tolerated| {
+        tolerated.defect == crate::leniency::DirectoryDefect::StorageAllocationFields.into()
+    }));
     let mut normalized = original.clone();
     let mut storages = 0;
     for entry in raw_directory_entries(&original, SECTOR_SIZE_V3) {
