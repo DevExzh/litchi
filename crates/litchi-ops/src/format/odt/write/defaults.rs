@@ -178,9 +178,14 @@ impl Odt {
             .defaults
             .get_or_init(|| {
                 let d = defaults?;
-                let visible = std::array::from_fn(|i| value(&d, i));
+                let mut visible = [const { None }; FIELDS.len()];
+                super::super::document::project(&mut visible, &mut |i| value(&d, i));
                 let mut scripts = Vec::new();
-                let mut omitted = false;
+                let [asian, complex] = d.text.script_fonts();
+                let mut omitted = [d.text.font(), asian, complex]
+                    .into_iter()
+                    .zip(&visible)
+                    .any(|(raw, shown)| raw.is_some() && shown.is_none());
                 for (group, key) in SCRIPT_KEYS.into_iter().enumerate() {
                     let mut slots = d.text.default_slots(group);
                     if slots == [""; 3] {
@@ -216,7 +221,7 @@ impl Odt {
                         },
                     ));
                 }
-                (!scripts.is_empty() || visible.iter().any(Option::is_some)).then(|| {
+                (omitted || !scripts.is_empty() || visible.iter().any(Option::is_some)).then(|| {
                     Box::new(Values {
                         visible,
                         scripts,

@@ -434,3 +434,25 @@ fn unsupported_script_values_warn_without_blocking_replay() {
     assert!(xml.contains(r#"fo:font-weight="bold""#));
     assert!(!xml.contains("font-weight-asian"));
 }
+
+#[test]
+fn unrepresentable_default_face_warns_even_without_other_properties() {
+    for key in [
+        "fo:font-family",
+        "style:font-family-asian",
+        "style:font-family-complex",
+    ] {
+        let file = packaged_styles("", &format!(r#"{key}="{}""#, "x".repeat(257)));
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|e| e.property_wire() == Some("docDefaults"))
+        );
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert!(property(replay.file(), "docDefaults.font").is_none());
+    }
+}

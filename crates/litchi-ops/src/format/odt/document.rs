@@ -125,9 +125,23 @@ pub(super) struct Page {
     omitted: bool,
 }
 
+// Keep one loop for the two document property tables. Specializing
+// array::from_fn for each reader unrolls every Value construction.
+#[inline(never)]
+pub(super) fn project(
+    slots: &mut [Option<Value<'static>>],
+    read: &mut dyn FnMut(usize) -> Option<Value<'static>>,
+) {
+    for (i, slot) in slots.iter_mut().enumerate() {
+        *slot = read(i);
+    }
+}
+
 #[inline(never)]
 pub(super) fn page_values(page: &Geometry<'_>) -> [Option<Value<'static>>; PAGE_KEYS.len()] {
-    std::array::from_fn(|i| page_value(page, PAGE_KEYS[i]))
+    let mut values = [const { None }; PAGE_KEYS.len()];
+    project(&mut values, &mut |i| page_value(page, PAGE_KEYS[i]));
+    values
 }
 
 impl Page {
