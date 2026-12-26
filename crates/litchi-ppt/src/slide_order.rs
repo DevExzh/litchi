@@ -3121,7 +3121,7 @@ impl Transaction {
     ///
     /// Returns an error if publication, preservation checks, full reopen, or
     /// semantic readback fails.
-    pub(crate) fn commit(self) -> Result<Commit> {
+    pub(crate) fn commit(mut self) -> Result<Commit> {
         if self.source.has_signature && self.source.bytes() != self.working.bytes() {
             return Err(Error::Refused(Refusal::Signed));
         }
@@ -3133,7 +3133,7 @@ impl Transaction {
             self.document.commit()?
         } else {
             let mut rebased = self.working.document.edit();
-            replay_structural_changes(&mut rebased, &self.structural)?;
+            replay_structural_changes(&mut rebased, &mut self.structural)?;
             rebased.commit()?
         };
         let source = self.source;
@@ -3272,7 +3272,7 @@ impl Transaction {
     /// Returns the same typed error as [`Self::commit`].
     #[cfg(feature = "performance-diagnostics")]
     pub(crate) fn commit_profiled(
-        self,
+        mut self,
         mut observer: impl FnMut(DiagnosticEvent),
     ) -> Result<Commit> {
         if self.source.has_signature && self.source.bytes() != self.working.bytes() {
@@ -3289,7 +3289,7 @@ impl Transaction {
         } else {
             observe_phase(&mut observer, DiagnosticPhase::DocumentCommit, || {
                 let mut rebased = self.working.document.edit();
-                replay_structural_changes(&mut rebased, &self.structural)?;
+                replay_structural_changes(&mut rebased, &mut self.structural)?;
                 Ok(rebased.commit()?)
             })?
         };
@@ -8104,9 +8104,9 @@ fn inverse_structural(structural_change: &StructuralChange) -> StructuralChange 
 
 fn replay_structural_changes(
     document: &mut document_structure::Transaction,
-    changes: &[StructuralChange],
+    changes: &mut [StructuralChange],
 ) -> Result<()> {
-    let mut changes = changes.iter().peekable();
+    let mut changes = changes.iter_mut().peekable();
     while let Some(structural_change) = changes.next() {
         match structural_change {
             // Additions to many slides set the flag of each of them.
@@ -8137,12 +8137,16 @@ fn replay_structural_changes(
             },
             StructuralChange::Remove(remove_change) => {
                 let removed = document.remove_slide(remove_change.position.get())?;
-                if removed != remove_change.payload.group {
+                // The first record names the slide. The outline text after it
+                // can differ: a title edited before its slide was removed is
+                // in the live document only. Undo has to restore that text.
+                if removed.first() != remove_change.payload.group.first() {
                     return Err(PackageError::Corrupted(
                         "PPT structural rebase selected a different slide-list group".into(),
                     )
                     .into());
                 }
+                remove_change.payload.group = removed;
             },
             StructuralChange::Insert(insert_change) => {
                 document.insert_slide_group(
