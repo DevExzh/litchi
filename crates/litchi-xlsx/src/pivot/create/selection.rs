@@ -47,6 +47,8 @@ pub struct Selection {
     pub order: Option<Order>,
     /// Rank outer row labels by the first measure, including ties.
     pub top_n: Option<u32>,
+    /// Remove a stored top filter.
+    pub clear_top: bool,
     /// A row field, comparison and one or two operands separated by colons.
     pub label_filter: Option<String>,
 }
@@ -184,10 +186,20 @@ impl Selection {
             let (a, b) = (key(label.first), key(label.second));
             let mut keep = Vec::new();
             for item in &column.shared_items {
+                let text;
                 let name = match item {
                     Item::String(s) => s.as_str(),
                     Item::Missing => "(blank)",
-                    _ => return Err(unsupported("labelFilter", "expected text row labels")),
+                    Item::DateTime(_) => {
+                        return Err(unsupported(
+                            "labelFilter",
+                            "date filters require a calendar",
+                        ));
+                    },
+                    _ => {
+                        text = item.as_string();
+                        &text
+                    },
                 };
                 keep.push(label.matches(&key(name), &a, &b));
             }

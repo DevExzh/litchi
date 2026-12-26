@@ -516,6 +516,7 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
                             .1
                     });
                 },
+                (37, Some(Text(""))) if !add => request.selection.clear_top = true,
                 (37, Some(Text(v))) => {
                     request.selection.top_n = Some(
                         v.trim()

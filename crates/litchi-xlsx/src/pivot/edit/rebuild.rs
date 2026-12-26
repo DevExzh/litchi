@@ -69,7 +69,7 @@ impl Package {
         if let Some(order) = request.selection.order {
             selection.order = (order != crate::pivot::Order::Manual).then_some(order);
         }
-        if request.selection.top_n.is_some() {
+        if request.selection.top_n.is_some() || request.selection.clear_top {
             selection.top_n = request.selection.top_n;
         }
         if let Some(filter) = &request.selection.label_filter {

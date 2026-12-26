@@ -38,7 +38,8 @@ fn sort_and_filter_use_visible_records_for_both_axes() {
                 ["Grand Total", "25", "40", "65"],
             ]
         );
-        let cleared = set(&changed, r#""labelFilter":"","topN":"3","sort":"asc""#);
+        let cleared = set(&changed, r#""labelFilter":"","topN":"","sort":"asc""#);
+        assert_eq!(prop(&cleared, PATH, "topN"), None);
         assert_eq!(
             cells(&cleared, "B6:E9"),
             [
