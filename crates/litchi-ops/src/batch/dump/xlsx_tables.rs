@@ -1,6 +1,10 @@
 //! Add worksheet tables after the cell runs and other required replay items.
 
 use super::{Code, ElementKind, Error, Node, Out, Props};
+use super::{
+    budget::{Cost, Xml},
+    xlsx::history::Plan,
+};
 use crate::{Key, transaction::SemanticLimits};
 use litchi_xlsx::{Rect, Table};
 
@@ -8,8 +12,7 @@ use litchi_xlsx::{Rect, Table};
 pub(super) struct Tables {
     items: Vec<(usize, Props<'static>, usize)>,
     names: std::collections::HashSet<String>,
-    table_bytes: usize,
-    history: usize,
+    truncated: bool,
 }
 
 impl Tables {
@@ -25,16 +28,8 @@ impl Tables {
             Ok(parts) => {
                 for part in parts {
                     let table = part.table();
-                    // Each new part, relationship and header stays in both endpoints
-                    // of every following table edit. Bound the plan before comparing
-                    // more ranges, even for a sheet with thousands of declarations.
-                    self.table_bytes = self.table_bytes.saturating_add(6 * 1024);
-                    for col in &table.columns {
-                        self.table_bytes =
-                            self.table_bytes.saturating_add(1024 + 24 * col.name.len());
-                    }
-                    self.history = self.history.saturating_add(self.table_bytes);
-                    if self.history > SemanticLimits::default().max_snapshot_bytes() {
+                    if self.items.len() >= SemanticLimits::default().max_operations() {
+                        self.truncated = true;
                         break;
                     }
                     if let Some((area, props, complete)) = properties(node, table)
@@ -42,7 +37,13 @@ impl Tables {
                         && self.names.insert(table.name.to_uppercase())
                     {
                         areas.push(area);
-                        self.items.push((index, props, self.table_bytes));
+                        let bytes = 3072
+                            + table
+                                .columns
+                                .iter()
+                                .map(|c| 256 + 12 * c.name.len())
+                                .sum::<usize>();
+                        self.items.push((index, props, bytes));
                         skipped |= !complete
                             || table.sort_state.is_some()
                             || table.columns.iter().any(|c| {
@@ -64,30 +65,23 @@ impl Tables {
         }
     }
 
-    pub(super) fn emit(self, out: &mut Out) {
-        let mut truncated = self.history > SemanticLimits::default().max_snapshot_bytes();
-        if self.items.is_empty() && !truncated {
-            return;
-        }
-        // Include the workbook's fixed parts, cell markup and escaped strings.
-        // The worksheet can occur four times (two owners and two patch images).
-        let mut charge = 320usize * 1024;
-        for item in &out.items {
-            charge = charge.saturating_add(1024);
-            if let Some(props) = &item.props {
-                for (_, value) in props.iter() {
-                    charge = charge.saturating_add(24 * value.as_text().map_or(0, str::len));
-                }
-            }
-        }
-        let mut remaining = SemanticLimits::default().max_snapshot_bytes();
-        for (index, props, table_bytes) in self.items {
-            let charge = charge.saturating_add(table_bytes);
-            if out.items.len() >= SemanticLimits::default().max_operations() || charge > remaining {
+    pub(super) fn len(&self) -> usize {
+        self.items.len() + usize::from(self.truncated)
+    }
+
+    pub(super) fn emit(self, out: &mut Out, plan: &mut Plan) {
+        let mut truncated = self.truncated;
+        for (index, props, bytes) in self.items {
+            let cost = Cost {
+                commands: 1,
+                patch: bytes,
+                xml: Xml::new(256, 4, 6),
+                ..Cost::default()
+            };
+            if !plan.group(index, cost, 1) {
                 truncated = true;
                 break;
             }
-            remaining -= charge;
             out.add(&format!("/sheet[{index}]"), ElementKind::Table, props);
         }
         if truncated {

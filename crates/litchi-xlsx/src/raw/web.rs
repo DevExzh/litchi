@@ -30,6 +30,14 @@ const STRICT_SML: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 pub(crate) const MAX_XML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 128;
 
+/// Publication limits for an authored worksheet, including the byte
+/// ceiling enforced while checking the worksheet's extension bindings.
+#[must_use]
+pub fn worksheet_limits() -> xml_minifier::audit::Limits {
+    use xml_minifier::audit::{Limits, Resource};
+    Limits::default().narrow(Resource::Bytes, MAX_XML_BYTES)
+}
+
 /// Read the checked worksheet binding collection embedded in `extLst`.
 pub fn read(worksheet_xml: &[u8], limits: &SourceLimits) -> Result<Bindings> {
     crate::raw::check_source_bytes(worksheet_xml.len(), limits)?;

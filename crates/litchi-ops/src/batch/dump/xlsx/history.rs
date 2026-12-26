@@ -1,6 +1,7 @@
 //! Estimate replay in command order. Each edit keeps its two workbook
 //! endpoints and the patch images of the parts that changed.
-use super::{BatchItem, Key, Props, SemanticLimits};
+use super::super::budget::{Budget, Cost, Xml};
+use super::{BatchItem, Key, Props};
 use litchi_xlsx::workbook::{Change, Patch};
 
 /// A tab's insertion point for layout, before rows and cell values.
@@ -10,23 +11,32 @@ struct Sheet {
     before: usize,
     edits: usize,
     part: usize,
+    xml: Xml,
     widths: usize,
 }
 
-pub(super) struct Budget {
-    room: usize,
-    slots: usize,
+pub(in crate::batch::dump) struct Plan {
+    budget: Budget,
     book: usize,
     edits: usize,
     widths: usize,
     sheets: Vec<Sheet>,
 }
 
-fn payload(props: &Props<'_>) -> usize {
+pub(super) fn part_limit() -> Xml {
+    let limits = litchi_xlsx::raw::web::worksheet_limits();
+    Xml::new(
+        limits.max_bytes(),
+        limits.max_attributes(),
+        limits.max_events(),
+    )
+}
+
+pub(in crate::batch::dump) fn payload(props: &Props<'_>) -> usize {
     props
         .iter()
         .filter_map(|(_, v)| v.as_text())
-        .map(|s| s.len() * 8)
+        .map(Patch::inline_string_xml_len)
         .sum()
 }
 
@@ -45,17 +55,22 @@ pub(super) fn rows(path: &str) -> usize {
     }
 }
 
-impl Budget {
-    pub(super) fn new(items: &[BatchItem<'_>], count: usize) -> Self {
-        let limits = SemanticLimits::default();
+impl Plan {
+    pub(super) fn new(items: &[BatchItem<'_>], count: usize, grid: &[Xml]) -> Self {
         let mut b = Self {
-            room: limits.max_snapshot_bytes(),
-            slots: limits.max_operations().saturating_sub(items.len()),
+            budget: Budget::new(part_limit()),
             book: 8192,
             edits: 0,
             widths: 0,
             sheets: vec![Sheet::default(); count + 1],
         };
+        b.budget.reserve(Cost {
+            commands: items.len(),
+            ..Cost::default()
+        });
+        for (i, s) in b.sheets.iter_mut().enumerate() {
+            s.xml = grid.get(i).copied().unwrap_or(Xml::new(224, 2, 8));
+        }
         let mut tab = 1;
         let mut run = 0;
         for (i, item) in items.iter().enumerate() {
@@ -81,7 +96,7 @@ impl Budget {
                 expanded.max(1)
             };
             let size = if sheet {
-                713 + Patch::sheet_entry_overhead() + payload(p)
+                1024 + Patch::sheet_entry_overhead() + payload(p)
             } else if row {
                 (40 + 24 * p.len()) * n
             } else if cell || block {
@@ -101,10 +116,21 @@ impl Budget {
             let s = &mut b.sheets[tab];
             if run != kind || kind == 0 {
                 b.edits += 1;
-                b.room = b.room.saturating_sub(2 * b.book + 2 * s.part + 2048);
+                b.budget.reserve(Cost {
+                    history: 2 * b.book,
+                    patch: 2 * s.part + 2048,
+                    ..Cost::default()
+                });
             }
             run = kind;
-            b.room = b.room.saturating_sub(2 * size + n * size_of::<Change>());
+            b.budget.reserve(Cost {
+                history: size,
+                patch: size + n * size_of::<Change>(),
+                ..Cost::default()
+            });
+            if grid.is_empty() && !sheet {
+                s.xml = s.xml + Xml::new(size, (2 + 2 * p.len()) * n, 10 * n);
+            }
             b.book += size;
             if sheet || (path == "/sheet[1]" && p.get(Key::wire("name")).is_some()) {
                 s.slot = i + 1;
@@ -145,8 +171,29 @@ impl Budget {
             };
             (0, growth, 2 * (self.book + s.part) + 4096 + copies * growth)
         };
-        self.slots = self.slots.checked_sub(1)?;
-        self.room = self.room.checked_sub(cost)?;
+        let fields = props.map_or(3, Props::len);
+        let merges = props
+            .and_then(|p| p.get(Key::wire("merge")))
+            .and_then(crate::PropValue::as_text)
+            .map_or(0, |s| s.split(',').count());
+        let xml = Xml::new(
+            growth + 32 * (fields + merges),
+            4 * fields + merges,
+            8 * fields + 2 * merges,
+        );
+        if !self.budget.take(
+            &mut s.xml,
+            Cost {
+                commands: 1,
+                history: cost,
+                targets: columns.max(merges),
+                staged: growth,
+                xml,
+                ..Cost::default()
+            },
+        ) {
+            return None;
+        }
         self.book += growth;
         s.part += growth;
         if slot != 0 {
@@ -154,5 +201,32 @@ impl Budget {
             s.widths += growth;
         }
         Some(slot)
+    }
+
+    pub(in crate::batch::dump) fn slots(&self) -> usize {
+        self.budget.slots
+    }
+
+    // A run keeps two document endpoints plus the old and new images of
+    // the affected parts. Linked extensions use one more shared edit.
+    pub(in crate::batch::dump) fn group(
+        &mut self,
+        index: usize,
+        mut cost: Cost,
+        edits: usize,
+    ) -> bool {
+        let Some(s) = self.sheets.get_mut(index) else {
+            return false;
+        };
+        let growth = cost.xml.bytes + cost.patch;
+        cost.history = 2 * edits * (self.book + growth);
+        cost.patch = 2 * edits * (s.part + growth + 2048);
+        if !self.budget.take(&mut s.xml, cost) {
+            return false;
+        }
+        self.book += growth;
+        s.part += cost.xml.bytes;
+        self.edits += edits;
+        true
     }
 }

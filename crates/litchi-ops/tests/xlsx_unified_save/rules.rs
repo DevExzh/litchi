@@ -525,3 +525,56 @@ fn grouped_rule_priorities_do_not_take_a_snapshot_per_gap() {
     assert!(sheet.contains(r#"priority="12""#));
     assert_eq!(sheet.matches(&text).count(), 174);
 }
+
+#[test]
+fn rule_groups_leave_room_for_formula_dependencies() {
+    let names = r#"<definedNames><definedName name="Test_1">1</definedName></definedNames>"#;
+    let mut xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><f>Test_1*2</f></c></row></sheetData>"#
+    );
+    for i in 1..=500 {
+        xml.push_str(&format!(r#"<conditionalFormatting sqref="A{i}"><cfRule type="expression" priority="{i}"><formula>A{i}&gt;0</formula></cfRule></conditionalFormatting>"#));
+    }
+    xml.push_str("</worksheet>");
+    let source = open_bytes_owner(package_with_parts(false, &xml, names, ""), false);
+    let dump = source.dump().unwrap();
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let result = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let bytes = result.file().to_bytes().unwrap();
+    let book = String::from_utf8(member(&bytes, "xl/workbook.xml")).unwrap();
+    let sheet = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
+    assert!(book.contains("Test_1"), "{book}");
+    assert_eq!(sheet.matches("<cfRule ").count(), 500);
+}
+
+#[test]
+fn expanded_text_fits_the_published_worksheet_across_blocks() {
+    for (rows, columns, size) in [(19_231, "ABCD", 3), (16_000, "A", 960)] {
+        let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+        let text = "x".repeat(size);
+        for i in 1..=rows {
+            xml.push_str(&format!(r#"<row r="{i}">"#));
+            for col in columns.chars() {
+                xml.push_str(&format!(r#"<c r="{col}{i}" t="str"><v>{text}</v></c>"#));
+            }
+            xml.push_str("</row>");
+        }
+        xml.push_str("</sheetData></worksheet>");
+        let file = open_bytes_owner(package_with(false, &xml), false);
+        let dump = file.dump().unwrap();
+        let cells = dump
+            .items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("cells"))
+            .map(|i| i.props.as_ref().unwrap().len())
+            .sum::<usize>();
+        assert!((9_999..rows * columns.len()).contains(&cells), "{cells}");
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("worksheet XML"))
+                .count(),
+            1
+        );
+    }
+}

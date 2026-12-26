@@ -29,6 +29,8 @@ mod presentation;
 #[cfg(feature = "rtf")]
 mod rtf;
 use presentation::presentation;
+#[cfg(feature = "xlsx")]
+mod budget;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
 #[cfg(feature = "xlsx")]
@@ -2284,10 +2286,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
-        xlsx::compact(out);
-        bars.emit(out);
-        tables.emit(out);
-        extras.finish(out, sheets);
+        extras.finish(out, sheets, tables, bars);
         if sorted {
             sorts::check_limit(out);
         }

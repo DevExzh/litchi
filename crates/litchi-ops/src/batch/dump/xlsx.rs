@@ -4,8 +4,7 @@ use crate::{Key, transaction::SemanticLimits};
 
 mod blocks;
 mod filter;
-mod history;
-pub(super) use blocks::compact;
+pub(super) mod history;
 
 pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text: &str) {
     let ty = match kind {
@@ -140,6 +139,7 @@ pub(super) struct Sheets {
     freeze: Option<litchi_sheet::Cell>,
     protect: Vec<usize>,
     items: Vec<Pending>,
+    catalog: Vec<Pending>,
     columns: Vec<Band>,
     skipped: Skipped,
     warnings: Vec<super::Error>,
@@ -171,11 +171,18 @@ impl Sheets {
         if props.is_empty() {
             return;
         }
-        if self.items.len() >= SemanticLimits::default().max_operations() {
+        let pending = if kind == Some(ElementKind::NamedRange)
+            || (kind.is_none() && print_name(&props).is_some())
+        {
+            &mut self.catalog
+        } else {
+            &mut self.items
+        };
+        if pending.len() >= SemanticLimits::default().max_operations() {
             self.skipped.insert((index, what));
             return;
         }
-        self.items.push(Pending {
+        pending.push(Pending {
             index,
             what,
             kind,
@@ -384,7 +391,7 @@ impl Sheets {
     #[cold]
     pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
         let mut managed = std::collections::HashSet::new();
-        for item in &self.items {
+        for item in &self.catalog {
             if let Some(area) = print_name(&item.props) {
                 managed.insert((item.index, area));
             }
@@ -467,7 +474,22 @@ impl Sheets {
     }
 
     #[inline(never)]
-    pub(super) fn finish(mut self, out: &mut Out, sheets: usize) {
+    pub(super) fn finish(
+        mut self,
+        out: &mut Out,
+        sheets: usize,
+        tables: super::xlsx_tables::Tables,
+        bars: super::data_bars::Bars,
+    ) {
+        let required = tables.len() + self.catalog.len();
+        let optional = bars.len();
+        let limit = SemanticLimits::default().max_operations();
+        // Recover the default rename and pack the existing cell run if
+        // doing so makes room for dependencies or a complete rule group.
+        if out.items.len() + required + optional > limit {
+            crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
+        }
+        let grid = blocks::compact(out, sheets, required + optional);
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
             self.add(
                 index,
@@ -512,7 +534,9 @@ impl Sheets {
                 self.skipped.insert((0, "content at the batch item limit"));
             }
         }
-        if !self.items.is_empty()
+        if required != 0
+            || bars.present()
+            || !self.items.is_empty()
             || !self.columns.is_empty()
             || !self.protect.is_empty()
             || sheets > 1
@@ -529,7 +553,27 @@ impl Sheets {
                                     && s.split('"').step_by(2).any(|part| part.contains('!'))
                             })
                 });
-            let mut budget = history::Budget::new(&out.items, sheets);
+            let mut budget = history::Plan::new(&out.items, sheets, &grid);
+            tables.emit(out, &mut budget);
+            let mut names_full = false;
+            for Pending {
+                index,
+                what,
+                kind,
+                props,
+            } in self.catalog
+            {
+                let name = kind == Some(ElementKind::NamedRange);
+                if (name && names_full) || budget.admit(index, Some(&props), 0).is_none() {
+                    names_full = true;
+                    self.skipped.insert((index, what));
+                } else if name {
+                    out.add("/", ElementKind::NamedRange, props);
+                    names += 1;
+                } else {
+                    out.set(&format!("/sheet[{index}]"), props);
+                }
+            }
             self.columns.retain_mut(|band| {
                 let count = (band.last.get() - band.first.get() + 1) as usize;
                 if let Some(slot) = budget.admit(band.sheet, None, count).filter(|&i| i != 0) {
@@ -552,7 +596,6 @@ impl Sheets {
                 out.items[slot + offset] = band.command();
                 end = slot;
             }
-            let mut names_full = false;
             for Pending {
                 index,
                 what,
@@ -560,9 +603,7 @@ impl Sheets {
                 props,
             } in self.items
             {
-                let name = kind == Some(ElementKind::NamedRange);
-                if (name && names_full) || budget.admit(index, Some(&props), 0).is_none() {
-                    names_full |= name || print_name(&props).is_some();
+                if budget.admit(index, Some(&props), 0).is_none() {
                     // A populated anchor already has a command. Preserve its
                     // merge even when a separate list would exceed the budget.
                     if let Some(list) = props
@@ -576,16 +617,13 @@ impl Sheets {
                     continue;
                 }
                 match kind {
-                    Some(ElementKind::NamedRange) => {
-                        out.add("/", ElementKind::NamedRange, props);
-                        names += 1;
-                    },
                     Some(kind) => out.add(&format!("/sheet[{index}]"), kind, props),
                     None => out.set(&format!("/sheet[{index}]"), props),
                 }
             }
             // Worksheet protection must follow every edit of its grid, but
             // precede the final workbook lock.
+            let start = out.items.len();
             for index in self.protect {
                 let props = Props::new().with(Key::wire("protect"), true);
                 if budget.admit(index, Some(&props), 0).is_some() {
@@ -594,6 +632,9 @@ impl Sheets {
                     self.skipped.insert((index, "protection"));
                 }
             }
+            let locks = out.items.len() - start;
+            bars.emit(out, &mut budget);
+            out.items[start..].rotate_left(locks);
         }
         // A name added after a formula can rebind it. Keep the cell runs
         // together, and create every referenced tab before declaring names.
@@ -781,7 +822,7 @@ fn merge_fallback_keeps_stored_anchors_and_names_the_first_empty_one() {
         "merged ranges",
         Props::new().with(Key::wire("merge"), "B1:C1,D2:E2,B3:C3"),
     );
-    layout.finish(&mut out, 1);
+    layout.finish(&mut out, 1, Default::default(), Default::default());
     for i in out.items.iter().rev().take(2) {
         assert!(i.props.as_ref().unwrap().get(Key::wire("merge")).is_some());
     }
