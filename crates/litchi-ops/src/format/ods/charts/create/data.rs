@@ -439,7 +439,16 @@ pub(super) fn frame(
         "004586", "ff420e", "ffd320", "579d1c", "7e0021", "83caff", "314004", "aecf00",
     ];
     let colored = !circular && kind != Kind::Stock;
-    for (i, (cells, data)) in series_cells.iter().zip(spec.series()).enumerate() {
+    // Excel paints ordinary area series back to front. Keep the cell
+    // ranges, labels and colors together, and leave the cache in column order.
+    let pairs = count.min(series_cells.len());
+    for position in 0..pairs {
+        let i = if kind == Kind::Area && variant.grouping == Grouping::Standard {
+            pairs - 1 - position
+        } else {
+            position
+        };
+        let (cells, data) = (&series_cells[i], &spec.series()[i]);
         let line = kind == Kind::Combo && i > 0;
         let class = if line {
             "chart:line"

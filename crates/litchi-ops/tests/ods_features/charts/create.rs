@@ -310,3 +310,25 @@ fn chart_families_keep_calc_domains_and_series_roles() {
         }
     }
 }
+
+#[test]
+fn unstacked_area_series_are_painted_back_to_front() {
+    for (kind, first) in [("area", "C1"), ("areaStacked", "B1")] {
+        let chart = NewNode::wire("chart")
+            .prop(Key::wire("dataRange"), "Sheet1!A1:C4")
+            .prop(Key::wire("chartType"), kind);
+        let file = chart_book().add("/Sheet1", chart).must().file;
+        let xml = part(&file, "Object 1/content.xml");
+        let series = xml
+            .split("<chart:series ")
+            .nth(1)
+            .unwrap()
+            .split('>')
+            .next()
+            .unwrap();
+        assert!(
+            series.contains(&format!(r#"chart:label-cell-address="Sheet1.{first}""#)),
+            "{kind}: {series}"
+        );
+    }
+}
