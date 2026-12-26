@@ -54,7 +54,7 @@ impl Edit {
     /// Returns an error for an invalid index or a dependency that cannot be shifted.
     pub fn edit_logical_column(&mut self, sheet: &str, action: ColumnEdit) -> FamilyResult<()> {
         let bytes = shift::column(
-            &self.candidate,
+            &self.rule_source(sheet)?,
             sheet,
             action,
             self.before.limits.package_bytes,

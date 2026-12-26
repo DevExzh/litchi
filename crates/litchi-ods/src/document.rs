@@ -1890,7 +1890,7 @@ impl Edit {
             return Ok(());
         }
         let bytes = crate::advanced::edit_logical_rows(
-            &self.candidate,
+            &self.rule_source(sheet)?,
             sheet,
             edits,
             self.before.limits.package_bytes,

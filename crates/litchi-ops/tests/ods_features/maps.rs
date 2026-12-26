@@ -74,3 +74,107 @@ fn map_only_styles_are_editable_rules_on_the_runs_using_them() {
         }
     }
 }
+
+fn position(i: usize) -> litchi_ops::Placement<'static> {
+    litchi_ops::Placement::Position(litchi_core::Position::new(i))
+}
+
+#[test]
+fn overlaps_duplicates_and_insertions_keep_priority_and_ordinary_styles() {
+    let rows = r#"<table:table-row table:number-rows-repeated="6"><table:table-cell table:number-columns-repeated="5"/></table:table-row>"#;
+    let file = input("", "", rows, "", "");
+    let yellow = || comparison("B1:B6 D1:D6", "greaterThan", "31", "#FFFF00");
+    let red = || comparison("B2:B5", "lessThan", "40", "#FF0000");
+    let file = file
+        .set("/S/D2", props! {Key::wire("font.bold")=>true})
+        .must()
+        .add("/S", yellow())
+        .must()
+        .file
+        .add("/S", red())
+        .must()
+        .file;
+    let content = xml(&file);
+    let pair = content
+        .split("<style:style ")
+        .find(|s| s.matches("<style:map ").count() == 2)
+        .unwrap();
+    assert!(pair.find("&gt;31").unwrap() < pair.find("&lt;40").unwrap());
+    assert_eq!(content.matches("<style:map ").count(), 4);
+    assert_eq!(prop(&file, "/S/D2", "font.bold").as_deref(), Some("true"));
+    let dup = file.add("/S", yellow()).must().file;
+    let file = dup.remove("/S/cf[3]").must();
+    assert_eq!(file.query("cf").must().count(), 2);
+    assert_eq!(xml(&file).matches("<style:map ").count(), 4);
+    let file = file
+        .add("/S", NewNode::wire("row").at(position(2)))
+        .must()
+        .file;
+    assert_eq!(prop(&file, "/S/cf[2]", "ref").as_deref(), Some("B2:B6"));
+    let file = file
+        .set("/S/cf[2]", props! {Key::wire("value")=>"43"})
+        .must();
+    let file = file
+        .set("/S/B1:B7", props! {Key::wire("font.italic")=>true})
+        .must();
+    let file = file
+        .set(
+            "/S/B3",
+            props! {Key::wire("FoNt.BoLd")=>true,Key::wire("value")=>999},
+        )
+        .must();
+    assert_eq!(prop(&file, "/S/B3", "font.bold").as_deref(), Some("true"));
+    assert_eq!(prop(&file, "/S/B3", "font.italic").as_deref(), Some("true"));
+    let file = file.remove("/S/row[2]").must();
+    assert_eq!(prop(&file, "/S/cf[2]", "ref").as_deref(), Some("B2:B5"));
+    let removed = file.remove("/S/cf[2]").must().remove("/S/cf[1]").must();
+    assert!(!xml(&removed).contains("style:map"));
+    assert_eq!(
+        prop(&removed, "/S/B2", "font.bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(prop(&removed, "/S/D2", "font.bold"), None);
+}
+
+#[test]
+fn whole_column_rules_use_one_tail_run() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            comparison("B1:B1048576", "greaterThan", "1", "#FFFF00"),
+        )
+        .must()
+        .file;
+    let content = xml(&file);
+    assert!(content.contains(r#"table:number-rows-repeated="1048573""#));
+    assert_eq!(content.matches("<style:map ").count(), 1);
+    assert!(content.len() < 5000);
+    assert_eq!(file.query("cell").must().count(), 3);
+}
+
+#[test]
+fn relative_formulas_shift_with_the_anchor_and_the_first_column_can_go() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("cf")
+                .prop(Key::wire("type"), "formula")
+                .prop(Key::wire("ref"), "B1:D3")
+                .prop(Key::wire("formula"), "LOG10 (C1)>1")
+                .prop(Key::wire("fill"), "#FFFF00"),
+        )
+        .must()
+        .file;
+    let file = file
+        .add("/Sheet1", NewNode::wire("col").at(position(2)))
+        .must()
+        .file;
+    let file = file.remove("/Sheet1/col[B]").must();
+    let content = xml(&file);
+    assert!(content.contains("LOG10 ([.D1])"), "{content}");
+    assert_eq!(content.matches("LOG10 ([.D1])").count(), 2);
+    assert_eq!(
+        prop(&file, "/Sheet1/cf[1]", "ref").as_deref(),
+        Some("B1:D3")
+    );
+}

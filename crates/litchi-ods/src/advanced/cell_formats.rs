@@ -108,12 +108,20 @@ struct Style {
 }
 
 impl Style {
-    // Refuse to flatten extensions, maps or any other unmodeled markup.
+    // When deriving a new base, leave the projection to the sheet rules.
+    // Never let a mapped style match an unrelated cell in the reuse search.
     // Calc normally binds the style and fo prefixes at the root and
     // serializes a style with no properties as an empty element.
-    fn reproducible(&self, xml: &str) -> litchi_core::Result<bool> {
+    fn reproducible(&self, xml: &str, base: bool) -> litchi_core::Result<bool> {
         let Some(source) = xml.get(self.range.clone()) else {
             return Ok(false);
+        };
+        let stripped;
+        let source = if base && let Some(ordinary) = super::sheet_features::maps::ordinary(source) {
+            stripped = ordinary;
+            &stripped
+        } else {
+            source
         };
         let mut authored = markup(&self.node, &self.padding, &self.attrs)?;
         if self.node.text.font_family.is_some() && !source.contains(" style:font-name=") {
@@ -637,6 +645,34 @@ impl CellFormats {
         }
     }
 
+    /// Test whether direct cell styles differ only in their conditional maps.
+    /// The same ordinary formatting can be changed as a single range.
+    pub fn same_base(&self, xml: &str, a: Option<&str>, b: Option<&str>) -> bool {
+        let ordinary = |name: Option<&str>| {
+            let Some(name) = name else {
+                return Some(String::new());
+            };
+            let Some(&i) = self.automatic.get(name) else {
+                return Some(name.to_owned());
+            };
+            let style = &self.styles[i];
+            let source = xml.get(style.range.clone())?;
+            let base = super::sheet_features::maps::ordinary(source);
+            let source = base.as_deref().unwrap_or(source);
+            if style.node.cell == CellProperties::default()
+                && style.node.text == TextProperties::default()
+                && style.node.data_style.is_none()
+                && style.padding.is_empty()
+                && style.attrs.is_empty()
+                && style.reproducible(xml, true).ok()?
+            {
+                return Some(style.node.parent.clone().unwrap_or_default());
+            }
+            super::replace_attribute_value(source, "style:name", "").ok()
+        };
+        ordinary(a).is_some_and(|x| ordinary(b).as_ref() == Some(&x))
+    }
+
     /// Resolve a style once for a sequence of property reads.
     pub fn resolve(&self, name: &str) -> Option<CellFormatRef<'_>> {
         let i = self.automatic.get(name).or_else(|| self.common.get(name))?;
@@ -710,7 +746,7 @@ impl CellFormats {
         if let Some(name) = base {
             if let Some(&i) = self.automatic.get(name) {
                 let base = &self.styles[i];
-                if !base.reproducible(xml)? {
+                if !base.reproducible(xml, true)? {
                     return super::refuse_style_replacement("unmodeled automatic cell style");
                 }
                 node = base.node.clone();
@@ -773,7 +809,7 @@ impl CellFormats {
                 && held.node.data_style == node.data_style
                 && held.padding == padding
                 && held.attrs == attrs
-                && held.reproducible(xml)?
+                && held.reproducible(xml, false)?
             {
                 return Ok((held.node.name.clone(), None));
             }

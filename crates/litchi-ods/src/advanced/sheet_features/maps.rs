@@ -333,3 +333,37 @@ pub(crate) fn refresh(
     }
     splice_sheet(&package.shared_bytes_owner(), edits, max).map(Some)
 }
+
+/// Remove just the modelled map children from an automatic style when
+/// deriving ordinary formatting. Keep the normal coverage check on the rest.
+pub(in crate::advanced) fn ordinary(source: &str) -> Option<String> {
+    if !source.contains(":map") {
+        return None;
+    }
+    let mut reader = quick_xml::Reader::from_str(source);
+    let mut out = String::new();
+    let mut cursor = 0;
+    loop {
+        let at = usize::try_from(reader.buffer_position()).ok()?;
+        match reader.read_event().ok()? {
+            quick_xml::events::Event::Empty(tag) if tag.name().as_ref() == b"style:map" => {
+                let test = tag.try_get_attribute("style:condition").ok()??;
+                condition(
+                    &test
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Explicit1_0,
+                            reader.decoder(),
+                        )
+                        .ok()?,
+                )?;
+                tag.try_get_attribute("style:apply-style-name").ok()??;
+                out.push_str(&source[cursor..at]);
+                cursor = usize::try_from(reader.buffer_position()).ok()?;
+            },
+            quick_xml::events::Event::Eof => break,
+            _ => {},
+        }
+    }
+    out.push_str(&source[cursor..]);
+    Some(out)
+}
