@@ -7132,8 +7132,8 @@ pub mod namedrange {
     /// Declared by xls, xlsb, xlsx.
     pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 
-    /// `hidden` (bool, read only), scoped to the `namedrange` element.
-    /// Declared by xlsb.
+    /// `hidden` (bool), scoped to the `namedrange` element.
+    /// Declared by xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `namedrange` element.
