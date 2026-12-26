@@ -30,6 +30,21 @@ fn payload(props: &Props<'_>) -> usize {
         .sum()
 }
 
+/// Rows expanded by a row or row-band command, zero for other targets.
+pub(super) fn rows(path: &str) -> usize {
+    let step = path.rsplit('/').next().unwrap_or_default();
+    if step.starts_with("row[") {
+        return 1;
+    }
+    let Some((a, z)) = step.split_once(':') else {
+        return 0;
+    };
+    match (a.parse::<u32>(), z.parse::<u32>()) {
+        (Ok(a), Ok(z)) if z >= a && a > 0 => (z - a + 1) as usize,
+        _ => 0,
+    }
+}
+
 impl Budget {
     pub(super) fn new(items: &[BatchItem<'_>], count: usize) -> Self {
         let limits = SemanticLimits::default();
@@ -48,29 +63,29 @@ impl Budget {
                 continue;
             };
             let path = item.path.as_deref().unwrap_or_default();
-            let step = path.rsplit('/').next().unwrap_or_default();
             let sheet = item.kind.as_deref() == Some("sheet");
             if sheet {
                 tab += 1;
             }
-            let row =
-                step.starts_with("row[") || step.as_bytes().first().is_some_and(u8::is_ascii_digit);
+            let expanded = rows(path);
+            let row = expanded != 0;
             let cell = p.len() == 1 && matches!(p.as_slice()[0].0.as_str(), "value" | "formula");
-            let n = if row {
-                step.split_once(':')
-                    .and_then(|(a, z)| {
-                        Some(z.parse::<usize>().ok()? + 1 - a.parse::<usize>().ok()?)
+            let block = item.kind.as_deref() == Some("cells");
+            let n = if block {
+                p.iter()
+                    .filter(|(key, _)| {
+                        key.as_str().ends_with(".value") || key.as_str().ends_with(".formula")
                     })
-                    .unwrap_or(1)
+                    .count()
             } else {
-                1
+                expanded.max(1)
             };
             let size = if sheet {
                 713 + Patch::sheet_entry_overhead() + payload(p)
             } else if row {
                 (40 + 24 * p.len()) * n
-            } else if cell {
-                96 + payload(p)
+            } else if cell || block {
+                96 * n + payload(p)
             } else {
                 1024 + payload(p)
             };

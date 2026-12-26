@@ -50,7 +50,7 @@ fn pack(out: &mut Out) {
     let mut remaining = 0;
     for item in std::mem::take(&mut out.items) {
         let Some((sheet, at)) = cell(item.path.as_deref()) else {
-            if !item.path.as_deref().is_some_and(|p| p.contains("/row[")) {
+            if super::history::rows(item.path.as_deref().unwrap_or_default()) == 0 {
                 out.items.append(&mut blocks);
             }
             out.items.push(item);
@@ -120,7 +120,8 @@ fn fit_styles(out: &mut Out) {
                 room = room.saturating_sub(1 + usize::from(row != last) + 2 * usize::from(text));
                 last = row;
             } else {
-                room = room.saturating_sub(2 * props.len())
+                let rows = super::history::rows(item.path.as_deref().unwrap_or_default());
+                room = room.saturating_sub(2 * props.len() * rows.max(1));
             }
         }
         let mut skipped = false;

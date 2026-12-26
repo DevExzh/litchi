@@ -40,13 +40,28 @@ fn external_workbooks_need_their_cache_but_local_references_stay_formulas() {
 fn cells_replay_past_the_default_command_limit() {
     let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
     for i in 1..=10001 {
-        xml.push_str(&format!(r#"<row r="{i}"><c r="A{i}"><v>{i}</v></c></row>"#));
+        let level = 1 + (i - 1) / 100 % 2;
+        xml.push_str(&format!(
+            r#"<row r="{i}" outlineLevel="{level}"><c r="A{i}"><v>{i}</v></c></row>"#
+        ));
     }
     xml.push_str("</sheetData></worksheet>");
     let file = open_bytes_owner(package_with(false, &xml), false);
     let dump = file.dump().unwrap();
     let items = serde_json::to_vec(&dump).unwrap();
     let commands = batch::from_bytes(&items, &Default::default()).unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|c| c.kind.as_deref() == Some("cells"))
+            .count(),
+        1
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.path.as_deref() == Some("/sheet[1]/1:100"))
+    );
     let blank = create(FileFormat::Xlsx).unwrap();
     let replay = blank.batch(&commands, BatchMode::Atomic).unwrap();
     let sheet = String::from_utf8(member(
