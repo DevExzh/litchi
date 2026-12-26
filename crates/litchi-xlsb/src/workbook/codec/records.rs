@@ -394,7 +394,7 @@ impl Workbook {
         }
     }
 
-    pub(in crate::workbook) fn parse_pivot_cache_ids(
+    pub(crate) fn parse_pivot_cache_ids(
         data: &[u8],
         raw_limits: crate::raw::Limits,
     ) -> Result<Vec<(u32, String)>> {

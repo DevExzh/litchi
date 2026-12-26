@@ -4,10 +4,13 @@ use super::remove::{deselect, drop_cache, links, recalculate, vacated};
 use super::{Element, Existing};
 use crate::error::{Result, invalid};
 use crate::part_edit::Staged;
-use crate::pivot::create::{grid::Grid, occupied, parts, source::Source};
+use crate::pivot::create::{
+    grid::{self, Grid},
+    occupied, parts, source, view,
+};
 use crate::pivot::reader::reports::{apply, eager, table_names};
 use crate::pivot::{Create, PivotFieldRole, Report};
-use crate::raw::worksheet::edit::{Action, rewrite};
+use crate::raw::worksheet::edit::rewrite;
 use crate::sheet::equivalent;
 use crate::sheet::settings::{Commit, attrs};
 use crate::{EditOptions, Package};
@@ -104,31 +107,19 @@ impl Package {
         new.values.clone_from(&request.values);
         (new.settings.subtotals, new.settings.default_subtotal) = (outer, all);
 
-        let mut source = Source::read(book, &target, new.source.trim(), &new.values)?;
+        let mut source = source::read(book, &target, new.source.trim(), &new.values)?;
         let old: Vec<_> = pivot.areas().collect();
         occupied::ensure_apart(&target, &source, &old)?;
         let anchor = request.position.unwrap_or(pivot.start());
         let grid = Grid::build(&source, new, &stored.keep, anchor)?;
         occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index))?;
         let mut cells = vacated(&target, &old)?;
-        for (at, mut action) in grid.cells {
-            // A cell of the old report must not pass its format on.
-            if cells.contains_key(&at) {
-                action.merge(Action::reset_style());
-            }
-            cells.insert(at, action);
-        }
+        grid::apply(&mut cells, grid.cells)?;
         let xml = rewrite(stage.blob(&owner)?, target.name(), cells)?;
         stage.replace_blob(&owner, xml)?;
         deselect(&mut stage, &owner, &pivot.uri)?;
 
-        let cache = &mut source.cache;
-        cache.refresh_on_load = stored.refresh_on_load;
-        [
-            cache.created_version,
-            cache.refreshed_version,
-            cache.min_refreshable_version,
-        ] = stored.versions;
+        source.set_refresh(stored.refresh_on_load, stored.versions);
         let (id, uri) = parts::cache(&mut stage, book, source)?;
         if uri != stored.cache {
             for rel in links(stage.opc().get_part(&pivot.uri)?.rels(), &stored.cache) {
@@ -141,7 +132,7 @@ impl Package {
             parts::link(&mut stage, &pivot.uri, &uri, rt::PIVOT_CACHE_DEFINITION)?;
             drop_cache(&mut stage, &stored.cache)?;
         }
-        let body = grid.view.xml(&pivot.name, id, new)?;
+        let body = view::xml(&grid.view, &pivot.name, id, new)?;
         let xml = joined(stage.blob(&pivot.uri)?, &pivot.definition, &body, id)?;
         crate::source_limits::validate_xml_limits(&xml, stage.opc().read_limits())?;
         stage.replace_blob(&pivot.uri, xml)?;
