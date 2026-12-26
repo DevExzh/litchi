@@ -4170,10 +4170,22 @@ impl Patch {
     > {
         use litchi_core::patch::{BlobBundle, ReversibleOperation};
 
+        // Always encode from the publication direction. Otherwise the
+        // inverse of a deletion looks like an ordinary transfer and loses
+        // the original slide IDs before the document can be restored.
+        if !self.formatting_first {
+            return self
+                .inverse()
+                .to_durable(limits)
+                .map(|patch| patch.inverse());
+        }
+        let last_document = self.formatting.iter().rposition(|change| {
+            matches!(change, FormattingChange::Element(edit) if edit.rewrites.iter().any(|r| r.owner == records::Owner::Document))
+        });
         let mut forward_blobs = BlobBundle::new(limits.blobs());
         let mut reverse_blobs = BlobBundle::new(limits.blobs());
         let mut formatting_operations = Vec::new();
-        for change in &self.formatting {
+        for (index, change) in self.formatting.iter().enumerate() {
             let pair = match change {
                 FormattingChange::NotesText(notes_change) => ReversibleOperation::new(
                     durable_notes_text_operation(
@@ -4291,20 +4303,19 @@ impl Patch {
                     records::durable_operation(limits, element_change, &mut forward_blobs)?,
                     records::durable_operation(
                         limits,
-                        &element_change.inverse(),
+                        &element_change.durable_inverse(
+                            (!self.structural.is_empty() && index + 1 == self.formatting.len())
+                                .then_some(self),
+                        )?,
                         &mut reverse_blobs,
                     )?,
                 ),
             };
             formatting_operations.push(pair);
         }
-        // The inverse document rewrite checks the exact pre-removal slide
-        // list. Keep its identifiers when undoing a release of objects.
-        let restore = self.formatting.iter().any(|change| {
-            matches!(change, FormattingChange::Element(edit) if edit.rewrites.iter().any(|r|
-                r.owner == records::Owner::Document && r.before.len() > r.after.len()
-                && self.before.document.record().children.iter().any(|c| c.record_type == crate::RecordType::ExObjList)))
-        });
+        // A later structural step checks the exact slide order, just as a
+        // document rewrite checks the original slide-list record.
+        let restore = last_document.is_some() || self.structural.len() > 1;
         let mut structural_operations = Vec::new();
         for structural_change in &self.structural {
             let (forward, inverse) = match structural_change {
@@ -4401,13 +4412,8 @@ impl Patch {
                 .len()
                 .saturating_add(structural_operations.len()),
         );
-        if self.formatting_first {
-            operations.extend(formatting_operations);
-            operations.extend(structural_operations);
-        } else {
-            operations.extend(structural_operations);
-            operations.extend(formatting_operations);
-        }
+        operations.extend(formatting_operations);
+        operations.extend(structural_operations);
         litchi_core::patch::Patch::<litchi_core::patch::Reversible>::new(
             limits,
             "litchi-ppt",
@@ -5471,7 +5477,7 @@ fn apply_durable_structural(
         .ok_or_else(|| invalid_durable_patch("missing slide-order precondition"))?;
     if expected_order != transaction.order_fingerprint()? {
         return Err(PackageError::InvalidFormat(
-            "PPT durable slide-order semantic precondition does not match".into(),
+            "PPT durable slide-order semantic precondition does not match. Recreate the patch from the original presentation".into(),
         )
         .into());
     }
@@ -8083,13 +8089,13 @@ fn inverse_structural(structural_change: &StructuralChange) -> StructuralChange 
             position: list_change.position,
             before_order: list_change.after_order,
             after_order: list_change.before_order,
-            payload: normalized_payload(&list_change.payload),
+            payload: list_change.payload.clone(),
         }),
         StructuralChange::Insert(list_change) => StructuralChange::Remove(ListChange {
             position: list_change.position,
             before_order: list_change.after_order,
             after_order: list_change.before_order,
-            payload: normalized_payload(&list_change.payload),
+            payload: list_change.payload.clone(),
         }),
         StructuralChange::Document(change, order) => {
             StructuralChange::Document(change.inverse(), *order)
@@ -10678,9 +10684,9 @@ mod tests {
             inverse.structural_after,
             StructuralArtifact::Intermediate(intermediate_digest.clone())
         );
-        // Removal payloads are normalized by inversion, so compare the
-        // artifact bindings rather than the whole double inverse.
+        // Inversion keeps the original slide groups and artifact bindings.
         let double = inverse.inverse();
+        assert_eq!(double.structural, patch.structural);
         assert_eq!(double.structural_before, patch.structural_before);
         assert_eq!(double.structural_after, patch.structural_after);
         let inverse_durable = inverse.to_durable(transfer_patch_limits()).unwrap();
