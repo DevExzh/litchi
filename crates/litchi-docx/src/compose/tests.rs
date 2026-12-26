@@ -329,12 +329,20 @@ fn tabs_and_line_ends_in_run_text_become_tab_and_break_elements() {
 
 /// The package of `document` with another payload for one part.
 fn with_part(document: &Document, part: &str, payload: String) -> crate::Package {
+    with_parts(document, &[(part, payload)])
+}
+
+fn with_parts(document: &Document, parts: &[(&str, String)]) -> crate::Package {
     let bytes = write(document).unwrap().package.to_bytes().unwrap();
     let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
-    let uri = litchi_opc::PackURI::new(part).unwrap();
-    package
-        .replace_part_payloads(vec![(uri, payload.into_bytes())])
-        .unwrap();
+    let payloads = parts
+        .iter()
+        .map(|(part, payload)| {
+            let uri = litchi_opc::PackURI::new(*part).unwrap();
+            (uri, payload.clone().into_bytes())
+        })
+        .collect();
+    package.replace_part_payloads(payloads).unwrap();
     let mut output = Vec::new();
     package.write_to(&mut output).unwrap();
     crate::Package::from_bytes(&output).unwrap()
@@ -401,4 +409,66 @@ fn many_linked_lists_and_conditional_table_styles_read_in_linear_time() {
     let (result, notices) = read(&package).unwrap();
     assert_eq!(result.body.len(), 10_000);
     assert!(notices.is_empty(), "{notices:?}");
+}
+
+#[test]
+fn a_style_brings_its_list() {
+    let styles = format!(
+        r#"<w:styles {NAMESPACE}><w:style w:type="paragraph" w:styleId="L"><w:name w:val="L"/><w:pPr><w:numPr><w:numId w:val="4"/></w:numPr></w:pPr></w:style></w:styles>"#
+    );
+    let numbering = format!(
+        r#"<w:numbering {NAMESPACE}><w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:start w:val="7"/><w:pStyle w:val="L"/></w:lvl></w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="3"/></w:num></w:numbering>"#
+    );
+    let package = with_parts(
+        &sample(),
+        &[
+            ("/word/numbering.xml", numbering),
+            ("/word/styles.xml", styles),
+        ],
+    );
+    let (result, _) = read(&package).unwrap();
+    assert_eq!(
+        result.styles[0].paragraph.numbering,
+        Some(NumberingRef {
+            instance: Some(0),
+            level: 0,
+        })
+    );
+    assert_eq!(result.numbering.definitions[0].levels[0].style, Some(0));
+}
+
+#[test]
+fn formatting_without_a_place_in_the_model_is_named() {
+    const W14: &str = r#"xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml""#;
+    let body = r#"<w:permStart w:id="1"/><w:p><w:pPr><w:framePr/><w:snapToGrid w:val="0"/><w:textAlignment w:val="top"/></w:pPr><w:r><w:rPr><w14:shadow w14:blurRad="1"/><w14:glow w14:rad="1"/></w:rPr><w:fldChar w:fldCharType="begin"><w:ffData/></w:fldChar></w:r><w:r><w:rPr><w14:glow w14:rad="1"/></w:rPr></w:r></w:p><w:tbl><w:tblPr><w:tblpPr/></w:tblPr><w:tr><w:trPr><w:gridAfter w:val="1"/></w:trPr><w:tc><w:tcPr><w:hideMark/></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:sectPr><w:footnotePr><w:numStart w:val="3"/></w:footnotePr><w:pgBorders><w:top w:val="single"/></w:pgBorders></w:sectPr>"#;
+    let package = with_part(
+        &sample(),
+        "/word/document.xml",
+        format!("<w:document {NAMESPACE} {W14}><w:body>{body}</w:body></w:document>"),
+    );
+    let (_, notices) = read(&package).unwrap();
+    let mut lost: Vec<_> = notices
+        .iter()
+        .filter_map(|notice| match notice.cause {
+            Cause::Property { name, count } => Some((name, count)),
+            _ => None,
+        })
+        .collect();
+    lost.sort_unstable();
+    assert_eq!(
+        lost,
+        [
+            ("editing permissions", 1),
+            ("form field settings", 1),
+            ("ignored cell mark", 1),
+            ("numbering of notes", 1),
+            ("page borders", 1),
+            ("skipped table columns", 1),
+            ("table position", 1),
+            ("text effects", 3),
+            ("text frame", 1),
+            ("text off the grid", 1),
+            ("vertical text alignment", 1),
+        ]
+    );
 }

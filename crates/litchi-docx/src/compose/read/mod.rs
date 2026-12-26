@@ -9,6 +9,7 @@ mod dom;
 mod props;
 mod table_look;
 mod theme;
+mod unread;
 
 use std::collections::HashMap;
 
@@ -132,6 +133,7 @@ fn read_document(
             styles: HashMap::new(),
             lists: HashMap::new(),
             theme: theme::ThemeFonts::default(),
+            unread: unread::Unread::default(),
         },
         images: HashMap::new(),
         image_mode,
@@ -153,11 +155,16 @@ fn read_document(
     if let Some(theme) = bytes("theme") {
         reader.ids.theme = theme::ThemeFonts::read(theme, bytes("settings"));
     }
-    if let Some(styles) = parts.get("styles") {
+    let styles = parts.get("styles").and_then(|part| reader.part_tree(part));
+    let styles = styles.as_ref().map(|tree| tree.root());
+    if let Some(styles) = styles {
         reader.read_styles(styles);
     }
     if let Some(numbering) = parts.get("numbering") {
         reader.read_numbering(numbering);
+        if let Some(styles) = styles {
+            reader.number_styles(styles);
+        }
     }
     if let Some(settings) = parts.get("settings") {
         reader.read_settings(settings);
@@ -172,6 +179,7 @@ fn read_document(
         reader.read_comments(comments)?;
     }
     reader.read_body(&main)?;
+    std::mem::take(&mut reader.ids.unread).report(reader.recorder)?;
     if reader.conditional_tables > 0 {
         let cause = Cause::Property {
             name: "table style row and column formatting",
@@ -326,11 +334,7 @@ impl<'p> Reader<'p, '_> {
         }
     }
 
-    fn read_styles(&mut self, part: &str) {
-        let Some(tree) = self.part_tree(part) else {
-            return;
-        };
-        let root = tree.root();
+    fn read_styles(&mut self, root: Node<'_>) {
         if let Some(defaults) = root.child("docDefaults") {
             let run = defaults
                 .child("rPrDefault")
@@ -582,6 +586,24 @@ impl<'p> Reader<'p, '_> {
         }
     }
 
+    /// Sets the lists of the styles. Lists refer to styles too, so that these
+    /// are read first.
+    fn number_styles(&mut self, root: Node<'_>) {
+        let mut seen = vec![false; self.model.styles.len()];
+        for style in root.children_named("style") {
+            let index = style.attr("styleId").and_then(|id| self.ids.styles.get(id));
+            // The first of several styles with one identifier counts.
+            let Some(&index) = index.filter(|index| !std::mem::replace(&mut seen[**index], true))
+            else {
+                continue;
+            };
+            self.model.styles[index].paragraph.numbering = style
+                .child("pPr")
+                .and_then(|node| node.child("numPr"))
+                .and_then(|node| props::numbering_ref(node, &self.ids));
+        }
+    }
+
     fn read_settings(&mut self, part: &str) {
         let Some(tree) = self.part_tree(part) else {
             return;
@@ -743,6 +765,7 @@ impl<'p> Reader<'p, '_> {
                         self.body_blocks(choice, context, blocks, sections)?;
                     }
                 },
+                "permStart" => self.ids.unread.element(Aspect::ContentControls, node),
                 _ => {},
             }
         }
@@ -818,7 +841,7 @@ impl<'p> Reader<'p, '_> {
         }
         Ok(Section {
             end,
-            props: props::section(node, index, self.recorder)?,
+            props: props::section(node, index, &self.ids, self.recorder)?,
             headers,
             footers,
         })
@@ -863,12 +886,12 @@ impl<'p> Reader<'p, '_> {
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
                 cells.push(Cell {
-                    props: props::cell(cell.child("tcPr")),
+                    props: props::cell(cell.child("tcPr"), &self.ids),
                     blocks: self.blocks(cell, context)?,
                 });
             }
             rows.push(Row {
-                props: props::row(row.child("trPr")),
+                props: props::row(row.child("trPr"), &self.ids),
                 cells,
             });
         }
@@ -988,6 +1011,7 @@ impl<'p> Reader<'p, '_> {
                         self.inlines(choice, context, location, inlines)?;
                     }
                 },
+                "permStart" => self.ids.unread.element(Aspect::ContentControls, node),
                 "bookmarkStart" => {
                     if let (Some(id), Some(name)) = (
                         node.attr("id").and_then(|id| id.parse().ok()),
@@ -1121,7 +1145,10 @@ impl<'p> Reader<'p, '_> {
                     props,
                 }),
                 "fldChar" => match child.attr("fldCharType") {
-                    Some("begin") => inlines.push(Inline::FieldBegin(props)),
+                    Some("begin") => {
+                        self.ids.unread.all(Aspect::ContentControls, child);
+                        inlines.push(Inline::FieldBegin(props));
+                    },
                     Some("separate") => inlines.push(Inline::FieldSeparator(props)),
                     Some("end") => inlines.push(Inline::FieldEnd(props)),
                     _ => {},
