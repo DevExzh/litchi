@@ -382,26 +382,10 @@ fn nested_range_ends_and_formatting_close_before_inline_additions() {
                 }
             }
             let field = r"{\field{\*\fldinst PAGE}{\fldrslt 1}}";
-            let input =
-                format!(r"{{\rtf1\ansi\sectd\pard {start}Finish{ends}{field} Tail{comments}\par}}");
-            let file = open(input.as_bytes());
-            for (kind, props, marker) in [
-                ("footnote", r#""text":"New""#, r"\chftn"),
-                ("comment", r#""text":"New""#, r"\chatn"),
-                ("pagebreak", r#""type":"column""#, r"\column"),
-            ] {
-                let json = format!(
-                    r#"[{{"command":"add","parent":"/body/p[1]/r[1]","type":"{kind}","props":{{{props}}}}}]"#
-                );
-                let edited = run(&file, &json);
-                let raw = source(&edited);
-                let (_, after) = raw.split_once("Finish").unwrap();
-                let (between, _) = after.split_once(field).unwrap();
-                assert!(
-                    between.starts_with(&ends) && between.contains(marker),
-                    "{kind} {input} -> {raw}"
-                );
-            }
+            let input = format!(
+                r"{{\rtf1\ansi\sectd\pard {start}Finish{ends}{field}{{\*\bkmkstart Next}} Tail{{\*\bkmkend Next}}{comments}\par}}"
+            );
+            check_ranges(&input, false, false);
         }
     }
 }
@@ -442,5 +426,157 @@ fn nested_end_marks_stop_at_the_next_range_or_refuse_an_opaque_boundary() {
         };
         assert_eq!(refusal.property_wire(), Some(key));
         assert_eq!(source(&file), input);
+    }
+}
+
+/// Text alone cannot reveal an inserted footnote inside a bookmark. Count
+/// the zero-width objects between each pair of markers as part of its range.
+fn ranges(file: &File) -> Vec<(String, String, usize)> {
+    use litchi_rtf::BodyStoryEvent as Event;
+    let doc = litchi_rtf::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let mut marks = vec![0; doc.raw().bookmarks().bookmarks().len()];
+    let mut comments = vec![0; doc.annotations().len()];
+    let mut objects = 0;
+    let mut ranges = Vec::new();
+    for event in doc.raw().body_story_events() {
+        match *event {
+            Event::BookmarkStart(n) => marks[n] = objects,
+            Event::BookmarkEnd(n) => {
+                let mark = &doc.raw().bookmarks().bookmarks()[n];
+                ranges.push((
+                    mark.name.to_string(),
+                    mark.content.to_string(),
+                    objects - marks[n],
+                ));
+            },
+            Event::AnnotationStart(n) => comments[n] = objects,
+            Event::AnnotationEnd(n) if doc.annotations()[n].has_reference => {
+                let a = &doc.annotations()[n];
+                ranges.push((
+                    a.text.to_string(),
+                    doc.text()[a.position..a.range_end].to_owned(),
+                    objects - comments[n],
+                ));
+            },
+            Event::AnnotationEnd(_)
+            | Event::Note(_)
+            | Event::PageBreak(_)
+            | Event::ColumnBreak(_) => objects += 1,
+            _ => {},
+        }
+    }
+    ranges
+}
+
+fn check_ranges(input: &str, blocked: bool, index: bool) {
+    let file = open(input.as_bytes());
+    let original = ranges(&file);
+    assert!(!original.is_empty());
+    let (target, key) = if index {
+        (r#""parent":"/body/p[1]","index":1"#, "index")
+    } else {
+        (r#""parent":"/body/p[1]/r[1]""#, "parent")
+    };
+    for (kind, props) in [
+        ("footnote", r#""text":"New""#),
+        ("comment", r#""text":"New""#),
+        ("pagebreak", r#""type":"column""#),
+    ] {
+        let json = format!(r#"[{{"command":"add",{target},"type":"{kind}","props":{{{props}}}}}]"#);
+        if blocked {
+            let err = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+            assert_eq!(err.property_wire(), Some(key), "{kind} {input}");
+            assert_eq!(source(&file), input);
+        } else {
+            let edited = run(&file, &json);
+            assert_eq!(ranges(&edited), original, "{kind} {input}");
+        }
+    }
+}
+
+fn between_ends(middle: &str, blocked: bool) {
+    for (start, end, comment) in [
+        (r"{\*\bkmkstart M}", r"{\*\bkmkend M}", ""),
+        (
+            r"{\*\atrfstart 7}",
+            r"{\*\atrfend 7}",
+            r"{\*\atnid AM}\chatn{\*\annotation{\*\atnref 7}Old}",
+        ),
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard {start}{{\*\bkmkstart Inner}}{{\b Finish{{\*\bkmkend Inner}}{middle}}}{end}{{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}} Tail{comment}\par}}"
+        );
+        for index in [false, true] {
+            check_ranges(&input, blocked, index);
+        }
+    }
+}
+
+#[test]
+fn formatting_between_range_ends_keeps_each_range() {
+    // Examples for every spelling in the character-formatting section,
+    // plus font, language, character style and script selectors.
+    for control in "b i ul ulnone uldb uld uldash uldashd uldashdd ulw ulth ulwave ulhair ulthd
+        ulthdash ulthdashd ulthdashdd ulthldash ulldash ulhwave ululdbwave ulc0 strike
+        striked super sub nosupersub up6 dn6 scaps caps v outl shad embo impr expnd1
+        expndtw1 charscalex100 kerning1 highlight0 chbrdr chshdng0 chcfpat0 chcbpat0
+        chbghoriz chbgvert chbgfdiag chbgbdiag chbgcross chbgdcross chbgdkhoriz
+        chbgdkvert chbgdkfdiag chbgdkbdiag chbgdkcross chbgdkdcross plain loch hich
+        dbch fcs0 cgrid1 animtext0 fittext123 accnone accdot acccomma accunderdot
+        acccircle f0 fs20 cs0 cf0 cb0 lang1033 langfe1033 langnp1033 langfenp1033 ltrch
+        rtlch noproof af0 afs20 alang1033 ab ai adn6 aup6 ascaps ashad astrike aul auld
+        auldb aulnone aulw aexpnd1 acf0 acaps aoutl uc1 insrsid1 charrsid1"
+        .split_ascii_whitespace()
+    {
+        between_ends(&format!(r"\{control}"), false);
+    }
+}
+
+#[test]
+fn undecided_controls_only_block_anchors_with_a_later_range_end() {
+    for unknown in [
+        r"\unknown55",
+        r"{\*\unrecognized Reserved}",
+        r"{\*\unrecognized\bin3 abc}",
+    ] {
+        let mut wrapped = unknown.to_owned();
+        for _ in 0..=4 {
+            between_ends(&wrapped, true);
+            let src = format!(
+                r"{{\rtf1\ansi\pard {{\*\bkmkstart A}}{{\b Finish{{\*\bkmkend A}}{wrapped}}} Next\par}}"
+            );
+            check_ranges(&src, false, false);
+            wrapped = format!(r"{{\i {wrapped}}}");
+        }
+    }
+}
+
+#[test]
+fn no_range_end_keeps_the_original_place_before_formatting() {
+    let input = br"{\rtf1\ansi\pard {\b Anchor\b0}{\field{\*\fldinst PAGE}{\fldrslt 1}} Tail\par}";
+    let file = run(
+        &open(input),
+        r#"[{"command":"add","parent":"/body/p[1]/r[1]","type":"pagebreak"}]"#,
+    );
+    assert!(source(&file).contains(r"Anchor{\page}\b0}"));
+}
+
+#[test]
+fn ambiguity_after_the_last_range_does_not_move_the_anchor() {
+    for uncertain in [r"\unknown55", r"{\*\unrecognized Reserved}"] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard {{\*\bkmkstart M}}Anchor{{\i {{\*\bkmkend M}}{uncertain}}} Next\par}}"
+        );
+        let file = open(input.as_bytes());
+        let next = run(
+            &file,
+            r#"[{"command":"add","parent":"/body/p[1]/r[1]","type":"pagebreak"}]"#,
+        );
+        assert_eq!(ranges(&file), ranges(&next));
+        let text = source(&next);
+        assert!(
+            text.find(r"\page").unwrap() < text.find(uncertain).unwrap(),
+            "{text}"
+        );
     }
 }

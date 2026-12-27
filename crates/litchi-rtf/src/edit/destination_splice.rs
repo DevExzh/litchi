@@ -342,7 +342,7 @@ fn is_text_control(name: &[u8]) -> bool {
 }
 
 /// Character-formatting controls whose effect ends with their group.
-pub(super) fn is_character_format_control(name: &[u8]) -> bool {
+fn is_character_format_control(name: &[u8]) -> bool {
     matches!(
         name,
         b"b" | b"i"

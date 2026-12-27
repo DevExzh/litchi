@@ -39,6 +39,7 @@ mod paragraph_layout;
 mod picture_payload;
 mod producer_paragraphs;
 mod resources;
+mod run_boundary;
 mod run_fields;
 mod run_format;
 mod scripts;
@@ -8129,6 +8130,7 @@ fn ordinary_paragraph_source_map_inner(
 #[derive(Debug, Clone)]
 struct OrdinaryRunSource {
     detached_result: bool,
+    ambiguous_anchor: bool,
     paragraph: usize,
     run: usize,
     bold: bool,
@@ -8800,12 +8802,20 @@ fn scan_run_sources(
                         "ordinary run source text range is empty",
                     ));
                 }
+                // An unconsumed token suffix belongs to the next visible run.
+                let anchor = if inline_anchor && text_offset == 0 {
+                    run_boundary::after(&tokens, &spans, token_index + 1, end - body_span.start)
+                        .map(|at| at + body_span.start)
+                } else {
+                    Some(end)
+                };
                 result.push(OrdinaryRunSource {
                     detached_result: detached.take(),
+                    ambiguous_anchor: anchor.is_none(),
                     paragraph,
                     run,
                     bold: selected_run.format().raw().bold,
-                    source: start..end,
+                    source: start..anchor.unwrap_or(end),
                 });
                 run = run.saturating_add(1);
                 run_offset = 0;
