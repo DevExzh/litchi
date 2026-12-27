@@ -546,6 +546,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
 - The release CLI is smaller because document formats share sorting code for short lists of properties and cell types.
 - In DOC files, `/body/*` and `body > *` include the final section, as in DOCX, so formatting or replacing text through them is refused. Select the paragraphs with `/body > p` instead.
