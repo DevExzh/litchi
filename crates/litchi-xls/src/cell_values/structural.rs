@@ -3,6 +3,8 @@ use super::{
     StructuralChange, StyleIndex, Value,
 };
 use crate::SourceLimits;
+use crate::consolidation::DCON_REF_RECORD_TYPE as DCON_REF;
+use crate::pivot_table::SXVIEW_TYPE as SX_VIEW;
 use crate::writer::row_blocks::{RowBlockLayoutPlan, RowBlockLayoutRow};
 use litchi_biff::Records;
 use litchi_core::binary;
@@ -80,7 +82,7 @@ struct RowData {
 pub(super) fn apply(
     mut workbook: Vec<u8>,
     source: &super::Snapshot,
-    changes: &[StructuralChange],
+    changes: &mut [StructuralChange],
     fixed_changes: &[super::Change],
     resources: &[super::ResourceChange],
     layout: &[&super::layout::LayoutChange],
@@ -100,14 +102,15 @@ pub(super) fn apply(
     for resource in inserted_resources {
         apply_resource(&mut workbook, resource)?;
     }
-    for change in changes {
+    for change in changes.iter_mut() {
         if let StructuralChange::RenameSheet {
             sheet,
             before,
             after,
+            links,
         } = change
         {
-            rename_sheet(&mut workbook, source, *sheet, before, after)?;
+            rename_sheet(&mut workbook, source, *sheet, before, after, links)?;
         }
     }
 
@@ -240,6 +243,7 @@ pub(super) fn update_shared_strings(
     )
 }
 
+mod pivots;
 mod runs;
 pub(crate) use runs::write_run_strings;
 
@@ -1911,6 +1915,7 @@ fn rename_sheet(
     sheet: usize,
     before: &str,
     after: &str,
+    links: &mut super::LinkSpellings,
 ) -> Result<()> {
     validate_sheet_name(after)?;
     let workbook_index = source
@@ -1949,7 +1954,14 @@ fn rename_sheet(
             .map_err(|_error| Error::InvalidData("worksheet name length exceeds u8".into()))?,
     );
     replacement.extend_from_slice(&encoded);
-    replace_range_and_adjust_bounds(workbook, bound.record.start, bound.record.end, &replacement)
+    replace_range_and_adjust_bounds(workbook, bound.record.start, bound.record.end, &replacement)?;
+    crate::sheet_features::edit::sheet_links(
+        workbook,
+        &source.raw_record_limits()?,
+        before,
+        Some(after),
+        links,
+    )
 }
 
 fn rewrite_worksheet(
@@ -2104,13 +2116,15 @@ fn target_3d(sheets: &ExternSheets, extern_sheet: u16, tab: usize) -> Result<Tar
 /// Shifts the 3-D references of `tokens` that name the shifted worksheet.
 /// `name_formula` marks a `NameParsedFormula`, whose relative references are
 /// offsets (`RgceLocRel`), which a shift cannot move: they are refused.
+/// Returns whether the formula can reach the worksheet, through a reference or
+/// through another name or `INDIRECT`.
 fn patch_3d_references(
     tokens: &mut [u8],
     sheets: &ExternSheets,
     tab: usize,
     shift: AxisShift,
     name_formula: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let references = crate::formula::formula_reference_spans(tokens).ok_or_else(|| {
         Error::refused(
             RefusalKind::UnsupportedOperation,
@@ -2125,6 +2139,7 @@ fn patch_3d_references(
             "row/column movement cannot close a defined name with a sheet-less reference",
         ));
     }
+    let mut touched = references.indirect;
     for reference in references.three_d {
         if matches!(
             target_3d(sheets, reference.extern_sheet, tab)?,
@@ -2132,6 +2147,7 @@ fn patch_3d_references(
         ) {
             continue;
         }
+        touched = true;
         let Some(span) = reference.reference else {
             continue;
         };
@@ -2159,7 +2175,7 @@ fn patch_3d_references(
         }
         patch_reference_span(tokens, span, shift)?;
     }
-    Ok(())
+    Ok(touched)
 }
 
 /// Shifts the workbook-wide dependencies of one worksheet's row or column
@@ -2212,6 +2228,15 @@ fn patch_workbook_dependencies(
         ));
     }
     let mut current_book_is_self = false;
+    // Pivot caches lie in the globals. The same records on a worksheet are the
+    // sources of its consolidation.
+    let first_sheet = bounds
+        .iter()
+        .map(|b| b.position as usize)
+        .min()
+        .unwrap_or(0);
+    let globals = records.partition_point(|r| r.start < first_sheet);
+    let names = pivots::source_names(workbook, &records[..globals], &target_name)?;
     for (position, record) in records.iter().enumerate() {
         let continued = records
             .get(position + 1)
@@ -2253,10 +2278,27 @@ fn patch_workbook_dependencies(
                 if name_length == 0 || formula_length == 0 {
                     continue;
                 }
-                let tokens = payload
-                    .get_mut(start..start + formula_length)
+                let (name, tokens) = payload
+                    .get_mut(..start + formula_length)
+                    .and_then(|payload| payload.split_at_mut_checked(start))
                     .ok_or_else(|| Error::InvalidData("Lbl formula is truncated".into()))?;
-                patch_3d_references(tokens, &sheets, tab, shift, true)?;
+                let source = pivots::source_name(&names, name);
+                // A pivot source is only checked here and moves by its own rule.
+                let general = if source.is_some() {
+                    AxisShift::Rows {
+                        start: 0,
+                        count: 0,
+                        insert: true,
+                    }
+                } else {
+                    shift
+                };
+                let touched = patch_3d_references(tokens, &sheets, tab, general, true)?;
+                if let Some(source) = source
+                    && touched
+                {
+                    pivots::move_name(&source, tokens, shift)?;
+                }
             },
             BRAI => {
                 let payload = workbook
@@ -2307,6 +2349,19 @@ fn patch_workbook_dependencies(
                     limits,
                     target.contains(&record.start),
                     &target_name,
+                )?;
+            },
+            DCON_REF if position >= globals => {},
+            kind @ (SX_VIEW | DCON_REF | pivots::TABLE_11 | pivots::TABLE_12) => {
+                let on_tab = target.contains(&record.start);
+                let payload = &mut workbook[payload_start..record.end];
+                pivots::shift_record(
+                    kind,
+                    payload,
+                    &target_name,
+                    on_tab,
+                    !names.is_empty(),
+                    shift,
                 )?;
             },
             // Shared, array, conditional-format and validation formulas of

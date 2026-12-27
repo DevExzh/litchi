@@ -39,8 +39,7 @@ impl super::Run {
         if let [first] = self.items.as_slice()
             && first.plan.format.is_some()
             && matches!(&self.edit, NativeEdit::Source(edit) if edit.uses_topology_patch())
-        {
-            replay_prefix(
+            && let Err(error) = replay_prefix(
                 &self.base,
                 &self.source,
                 &self.items,
@@ -48,7 +47,9 @@ impl super::Run {
                 true,
                 false,
             )
-            .map_err(|error| error.with_item(first.index))?;
+            && !super::super::capacity::slide_limit(&error)
+        {
+            return Err(error.with_item(first.index));
         }
         Ok(())
     }

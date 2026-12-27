@@ -93,6 +93,7 @@ impl<'f> SheetHandle<'f> {
         self.cells::<FORMULA_TEXT, _>(
             |cell| CellData {
                 formula: cell.is_formula(),
+                array: false,
                 formula_text: FORMULA_TEXT.then(|| cell.display_formula_arc()).flatten(),
                 xf: cell.xf_index(),
                 sst: cell.shared_string_index().unwrap_or(u32::MAX),
@@ -105,9 +106,10 @@ impl<'f> SheetHandle<'f> {
                 }
                 for ((row, column), cell) in cells {
                     if cell.formula && cell.formula_text.is_none() {
-                        cell.formula_text = eager
-                            .get_cell(*row, *column)
-                            .and_then(litchi_xls::Cell::display_formula_arc);
+                        if let Some(stored) = eager.get_cell(*row, *column) {
+                            cell.formula_text = stored.display_formula_arc();
+                            cell.array = stored.is_array_formula();
+                        }
                     }
                 }
             },
@@ -377,6 +379,7 @@ pub(crate) struct ColumnLayout {
 pub(super) struct CellData {
     pub(super) value: CellValue,
     pub(super) formula: bool,
+    pub(super) array: bool,
     /// Rendered formula text without its leading `=`, when the cell is a formula
     /// whose tokens render.
     pub(super) formula_text: Option<Arc<str>>,
@@ -391,6 +394,7 @@ impl CellData {
         Self {
             value: cell.value().clone(),
             formula: cell.is_formula(),
+            array: cell.is_array_formula(),
             formula_text: formula_text.then(|| cell.display_formula_arc()).flatten(),
             xf: cell.xf_index(),
             sst: cell.shared_string_index().unwrap_or(u32::MAX),
@@ -406,6 +410,7 @@ impl CellData {
         worksheet: usize,
         cell: &litchi_xls::SourceBackedCell,
     ) -> Result<Self> {
+        let mut array = false;
         let formula_text = match cell.display_formula_arc() {
             Some(text) => Some(text),
             None if cell.is_formula() => package
@@ -413,13 +418,17 @@ impl CellData {
                 .xls_worksheet(worksheet)
                 .map_err(|error| worksheet_error(error.to_string()))?
                 .get_cell(cell.row(), cell.column())
-                .and_then(litchi_xls::Cell::display_formula_arc),
+                .and_then(|stored| {
+                    array = stored.is_array_formula();
+                    stored.display_formula_arc()
+                }),
             None => None,
         };
         Ok(Self {
             value: cell.value().clone(),
             formula: cell.is_formula(),
             formula_text,
+            array,
             xf: cell.xf_index(),
             sst: cell.shared_string_index().unwrap_or(u32::MAX),
         })

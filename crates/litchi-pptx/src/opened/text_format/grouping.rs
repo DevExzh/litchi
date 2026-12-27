@@ -211,13 +211,25 @@ enum Place {
     /// It leaves this group.
     Out(Placement),
     /// It takes this position and size.
-    At([i64; 4]),
+    At(u32, [i64; 4]),
+}
+
+fn drawing_id(xml: &[u8], node: &Node) -> Result<Option<u32>> {
+    for properties in children(xml, node)? {
+        if properties.local(xml).starts_with(b"nv")
+            && let Some(id) = child(xml, &children(xml, &properties)?, b"cNvPr")
+        {
+            return Ok(super::element_attribute(&xml[id.span.clone()], b"id")?
+                .and_then(|value| value.trim().parse().ok()));
+        }
+    }
+    Ok(None)
 }
 
 /// A drawing with another position and size, in every branch of its
 /// alternate content.
-pub(in crate::opened) fn reframed(element: &[u8], to: [i64; 4]) -> Result<Vec<u8>> {
-    placed(element, &Place::At(to), &Fill::Inherited)
+pub(in crate::opened) fn reframed(element: &[u8], id: u32, to: [i64; 4]) -> Result<Vec<u8>> {
+    placed(element, &Place::At(id, to), &Fill::Inherited)
 }
 
 /// A drawing in its new place, with a fill of its own for that of the group.
@@ -226,11 +238,22 @@ fn placed(element: &[u8], place: &Place, fill: &Fill) -> Result<Vec<u8>> {
     let kids = children(element, &node)?;
     let mut splices = Splices::new();
     let holder = match node.local(element) {
-        // Every branch shows the same drawing.
         b"AlternateContent" => {
             for branch in &kids {
-                for kid in children(element, branch)? {
-                    splices.replace(kid.span.clone(), placed(&element[kid.span], place, fill)?);
+                let drawings = children(element, branch)?;
+                for kid in &drawings {
+                    // A group transform applies to every member. An absolute
+                    // placement applies only to the drawing being moved.
+                    if let Place::At(id, _) = place
+                        && drawings.len() > 1
+                        && drawing_id(element, kid)? != Some(*id)
+                    {
+                        continue;
+                    }
+                    splices.replace(
+                        kid.span.clone(),
+                        placed(&element[kid.span.clone()], place, fill)?,
+                    );
                 }
             }
             return splices.apply(element);
@@ -273,7 +296,7 @@ fn placed(element: &[u8], place: &Place, fill: &Fill) -> Result<Vec<u8>> {
         let xfrm = &element[span.clone()];
         let xfrm = match place {
             Place::Out(group) => group.apply(xfrm)?,
-            Place::At(to) => boxed(xfrm, *to, &[])?,
+            Place::At(_, to) => boxed(xfrm, *to, &[])?,
             Place::Same => return Ok(element.to_vec()),
         };
         splices.replace(span, xfrm);

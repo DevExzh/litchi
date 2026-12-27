@@ -20,6 +20,10 @@ path = "src/main.rs"
 test = false
 doc  = false
 
+[features]
+# Also write OLE objects and equations in the workbook and binary formats.
+equation = ["litchi-ops/equation"]
+
 [dependencies]
 # Argument parsing: clap 4 is already in the workspace's lock graph as the
 # facade's dev-dependency, so it adds no new crate to the supply chain.
@@ -29,7 +33,7 @@ clap        = { version = "4.6.10", default-features = false, features = ["deriv
 flate2      = { workspace = true }
 litchi-core = { workspace = true }
 litchi-imgconv = { workspace = true }
-litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt", "pptx", "rtf", "xls", "xlsb", "xlsx", "odt", "ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula", "odf-encryption", "odf-sign", "pages", "keynote", "numbers", "eval", "images", "markdown", "markdown-equations"] }
+litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt", "pptx", "rtf", "xls", "xlsb", "xlsx", "odt", "ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula", "odf-encryption", "odf-sign", "pages", "keynote", "numbers", "eval", "images", "markdown", "markdown-equations", "pptx-math"] }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 soapberry-zip = { workspace = true }

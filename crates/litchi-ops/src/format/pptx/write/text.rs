@@ -445,7 +445,7 @@ impl TextValues {
         self.text.as_deref()
     }
 
-    pub(super) fn charge(&self) -> usize {
+    pub(in crate::format::pptx) fn charge(&self) -> usize {
         let text = |value: &Option<Option<String>>| {
             value
                 .as_ref()
@@ -1723,7 +1723,7 @@ impl Pptx {
     /// one native edit. Notes pages are edited on the eager package: a
     /// source-backed presentation with notes edits is materialized first,
     /// as a notes text write is.
-    pub(super) fn commit_story_text_edits(
+    pub(super) fn write_stories(
         &self,
         groups: &[(usize, Vec<TextAssignment<'_>>)],
         notes: &[(usize, Vec<TextAssignment<'_>>)],
