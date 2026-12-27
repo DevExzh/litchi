@@ -225,3 +225,34 @@ fn a_damaged_sound_does_not_hide_its_neighbours() {
         );
     }
 }
+
+#[test]
+fn g711_requires_eight_bits_per_channel_and_consistent_rates() {
+    for codec in [6, 7] {
+        let mut stereo = with_format(codec, &[0, 0]);
+        stereo[22] = 2;
+        stereo[34] = 8;
+        for (at, wrong) in [(32, 1), (34, 16), (28, 1)] {
+            let mut data = stereo.clone();
+            data[at] = wrong;
+            let mut frame = audio(2, &data, None);
+            frame.name = Some("Chime".into());
+            for (src, to, name) in [
+                (binary_wave(&data), FileFormat::Pptx, "media.wav"),
+                (authored(vec![frame]), FileFormat::Ppt, "Chime"),
+            ] {
+                let result = convert_ok(&src, to, "invalid G.711 header");
+                assert_eq!(result.report.converted(Category::Media), 0);
+                assert!(
+                    result
+                        .report
+                        .findings_in(Category::Media)
+                        .any(|f| f.severity == Severity::Dropped && f.to_string().contains(name))
+                );
+                let strict = convert(&src, to, &Options::new().on_loss(OnLoss::Fail));
+                assert!(matches!(strict, Err(Error::LossRefused { finding })
+                    if finding.category == Category::Media && finding.to_string().contains(name)));
+            }
+        }
+    }
+}

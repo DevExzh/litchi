@@ -83,16 +83,18 @@ pub(super) fn inspect(bytes: &[u8]) -> Option<Wave> {
                         return None;
                     }
                 }
-                let linear = matches!(code, 1 | 3);
-                if linear
-                    && ((code == 3 && !matches!(bits, 32 | 64))
+                // A-law and mu-law each store one byte per channel per frame.
+                let g711 = matches!(code, 6 | 7);
+                let known = matches!(code, 1 | 3) || g711;
+                if known
+                    && ((g711 && bits != 8)
+                        || (code == 3 && !matches!(bits, 32 | 64))
                         || channels.checked_mul(bits.div_ceil(8))? != block
                         || rate.checked_mul(u32::from(block))? != byte_rate)
                 {
                     return None;
                 }
-                // G.711 also stores one complete channel frame per block.
-                format = Some((byte_rate, block, linear || matches!(code, 6 | 7)));
+                format = Some((byte_rate, block, known));
             },
             b"data" => {
                 let (byte_rate, block, known) = format?;
