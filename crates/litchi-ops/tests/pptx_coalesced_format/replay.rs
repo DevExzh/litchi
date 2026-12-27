@@ -111,11 +111,34 @@ fn table_ordinals_and_shape_positions_are_independent() {
     table.kind = Some("table".into());
     table.props = Some(Props::new().with(Key::wire("data"), "1,2;3"));
     let mut items = vec![table; 4];
-    items[1].props = Some(Props::new().with(Key::wire("name"), "Sales & costs"));
+    items[1].props = Some(Props::new().with(Key::wire("name"), "Sales & <\"costs\">"));
     for eager in [false, true] {
         let file = open(&bytes, eager);
         assert_eq!(check(&file, &items), 1);
         let batch = file.batch(&items, BatchMode::Atomic).unwrap();
         assert_eq!(check(batch.file(), &boxes(3)), 1);
     }
+}
+
+#[test]
+fn paired_text_targets_are_local_to_each_slide() {
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    let deck = builder.presentation().unwrap();
+    let mut items = boxes(3);
+    for _ in 0..2 {
+        deck.add_slide()
+            .unwrap()
+            .add_text_box("Existing", 0, 0, 914400, 914400);
+    }
+    for mut item in boxes(2) {
+        if let Some(path) = &mut item.path {
+            *path = path.replace("slide[1]", "slide[2]").into();
+            item.props = Some(Props::new().with(Key::wire("text"), "second slide"));
+        } else {
+            item.parent = Some("/slide[2]".into());
+        }
+        items.push(item);
+    }
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    assert_eq!(check(&open(&bytes, false), &items), 1);
 }
