@@ -618,7 +618,7 @@ impl Pptx {
                 "mutation selector matched no element",
             ));
         }
-        targets.sort_unstable_by_key(|target| (target.slide, target.position));
+        litchi_core::private::sort_by_key(&mut targets, |t| (t.slide, t.position));
         let body_edits = body_edits(&targets, text, &values.format)?;
         let source = if self.signature() == crate::format::signature::Signature::Signed {
             self.editable_owner_for_write()?

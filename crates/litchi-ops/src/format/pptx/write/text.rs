@@ -1624,7 +1624,7 @@ impl Pptx {
                 "mutation selector matched no element",
             ));
         }
-        targets.sort_by_key(|(notes, slide, _)| (*notes, *slide));
+        litchi_core::private::sort_by_key(&mut targets, |(notes, slide, _)| (*notes, *slide));
         values.include_paragraph_mark = include_paragraph_mark;
         let properties = values.properties();
         let mut groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
