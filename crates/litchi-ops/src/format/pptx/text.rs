@@ -279,8 +279,14 @@ impl<'a> Facts<'a> {
         }
     }
 
-    pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
-        let paragraph = |key| paragraph_properties_value(&self.paragraphs.first()?.properties, key);
+    pub(crate) fn value(&self, key: ShapeKey, dumping: bool) -> Option<Value<'a>> {
+        let paragraph = |key| {
+            if dumping && self.paragraphs.len() > 1 {
+                uniform_paragraph(self.paragraphs, key)
+            } else {
+                paragraph_properties_value(&self.paragraphs.first()?.properties, key)
+            }
+        };
         let character = |key| {
             let props = self
                 .first

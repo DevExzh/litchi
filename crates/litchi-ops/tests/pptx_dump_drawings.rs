@@ -797,3 +797,23 @@ fn omitted_accessibility_titles_have_their_own_count() {
     );
     assert!(replay(&file).get(GROUP).is_ok());
 }
+
+#[test]
+fn grouped_paragraph_alignment_is_not_broadcast_to_the_next_paragraph() {
+    let file = edit_xml(&group(pair()), |xml| {
+        xml.replace("<a:p><a:r><a:t>First</a:t></a:r></a:p>", r#"<a:p><a:pPr algn="ctr"/><a:r><a:t>First</a:t></a:r></a:p><a:p><a:r><a:t>plain</a:t></a:r></a:p>"#)
+    });
+    let path = "/slide[1]/group[1]/shape[1]";
+    let output = replay(&file);
+    assert_eq!(
+        prop(&output, &format!("{path}/paragraph[2]"), "align"),
+        None
+    );
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.message().contains("paragraph formatting") && e.message().contains(path))
+    );
+}

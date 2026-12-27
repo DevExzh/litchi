@@ -2248,7 +2248,7 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::Indent
             | ShapeKey::MarginLeft
             | ShapeKey::MarginRight
-            | ShapeKey::Direction => self.text()?.value(key),
+            | ShapeKey::Direction => self.text()?.value(key, self.dumping),
         }
     }
 

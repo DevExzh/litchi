@@ -17,7 +17,7 @@ mod tables;
 #[derive(Default)]
 struct Omissions {
     paint: bool,
-    paragraphs: bool,
+    paragraphs: Option<(String, usize)>,
     #[cfg(feature = "pptx")]
     losses: Vec<drawings::Loss>,
     #[cfg(feature = "pptx")]
@@ -156,7 +156,6 @@ fn slides_by_layout(
             );
         }
         omitted.paint = false;
-        omitted.paragraphs = false;
         let mut props = shape_props(
             out,
             &mut omitted,
@@ -595,12 +594,12 @@ fn slides_by_layout(
                 .with_format(FileFormat::Pptx),
             );
         }
-        if omitted.paragraphs {
+        if let Some((first, count)) = omitted.paragraphs.take() {
             out.warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
                     format!(
-                        "dump cannot preserve individual paragraph formatting on {}",
+                        "dump cannot preserve individual paragraph formatting on {} ({count} affected), first at {first}",
                         child.positional_path()
                     ),
                 )
@@ -854,18 +853,21 @@ fn shape_props(
             .any(|paint| paint.partial);
     }
     #[cfg(feature = "pptx")]
-    if !_omitted.paragraphs
-        && let Some(paragraphs) = node
-            .as_pptx()
-            .and_then(|shape| shape.cached_shape_paragraphs())
+    if let Some(paragraphs) = node
+        .as_pptx()
+        .and_then(|shape| shape.cached_shape_paragraphs())
+        && loses_paragraph_formatting(paragraphs, &props)
     {
-        _omitted.paragraphs = loses_paragraph_formatting(paragraphs, &props);
+        _omitted
+            .paragraphs
+            .get_or_insert_with(|| (node.positional_path().to_string(), 0))
+            .1 += 1;
     }
     Ok(props)
 }
 
-// Replay broadcasts the first paragraph's shape properties to the whole
-// body. A placeholder text replacement carries fewer of those properties.
+// Shape properties apply to the whole body. Placeholder text replacements
+// carry fewer of those properties.
 #[cfg(feature = "pptx")]
 fn loses_paragraph_formatting(
     paragraphs: &[litchi_drawingml::text::body::Paragraph],
