@@ -154,6 +154,10 @@ In XLSX, `remove book.xlsx /Sheet1/B2:C4` erases the stored values,
 formulas and cell formatting. Use `--shift left` or `--shift up` to close
 the gap within those rows or columns. Cell shifts leave formulas, hyperlinks, conditional formatting and validation ranges unchanged.
 
+To set a whole band in XLSX, use `set book.xlsx /Sheet1/B:D --prop width=15`
+or `set book.xlsx /Sheet1/2:5 --prop height=24pt`. Both ranges include their
+endpoints, even on an empty sheet.
+
 Use `add book.xlsx /Sheet1 --type row --index 1 --prop height=24pt` to
 insert a row before row 2. The index starts at zero. Omit it to append,
 or use `--type column --prop name=B --prop width=15` to insert a column
