@@ -6,6 +6,7 @@
 //! them.
 
 mod codec;
+pub(crate) use codec::MAX_EXTERNAL_MEDIA_OBJECTS;
 mod edit;
 mod model;
 mod package;

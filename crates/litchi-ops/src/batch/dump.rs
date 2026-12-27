@@ -7,9 +7,11 @@
 //! `add`) already made, and `remove` for the ones the source does not have.
 //! Each command carries the node's readable properties that the registry
 //! marks as writable by that command, so a dump never names a property the
-//! replay would refuse. Content the commands cannot rebuild (pictures,
-//! charts, SmartArt, comments, fields, resources such as styles and
-//! masters) is skipped and reported in [`Dump::warnings`].
+//! replay would refuse. A DOCX dump may end with a batch-only `import`
+//! of type `wordStories` for the document's related parts and the blocks
+//! containing pictures, fields, comments and other anchors. Keep this item
+//! with its preceding commands and replay it once on a new document.
+//! [`Dump::warnings`] lists content the batch cannot rebuild.
 
 #[cfg(feature = "doc")]
 mod doc;
@@ -39,7 +41,7 @@ mod omissions;
 mod pivots;
 #[cfg(feature = "xlsx")]
 mod sorts;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "doc", feature = "odt", feature = "xlsx"))]
 mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -195,15 +197,22 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
-        self.dump_with(true, true)
+        let dump = self.dump_with(true, Some(usize::MAX))?;
+        #[cfg(feature = "doc")]
+        if self.format() == Some(FileFormat::Doc) {
+            return doc::limits::settle(dump, &|sections| self.dump_with(true, Some(sections)));
+        }
+        Ok(dump)
     }
 
     // A DOC dump over the batch item limit is repeated without styles, so
     // that the references to them go too, and one over the replay limits
-    // without fields, notes, headers and footers.
-    fn dump_with(&self, doc_styles: bool, doc_marks: bool) -> Result<Dump> {
+    // with fewer `doc_sections`. The last resort is `None`, without fields,
+    // notes, headers and footers. `None` also leaves out the headers, notes
+    // and other parts of a DOCX.
+    fn dump_with(&self, doc_styles: bool, doc_sections: Option<usize>) -> Result<Dump> {
         #[cfg(not(feature = "doc"))]
-        let _ = (doc_styles, doc_marks);
+        let _ = (doc_styles, doc_sections);
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -222,7 +231,8 @@ impl File {
         #[cfg(feature = "doc")]
         {
             out.doc_styles = doc_styles && format == FileFormat::Doc;
-            out.doc_marks.skip = !doc_marks;
+            out.doc_marks.skip = doc_sections.is_none();
+            out.doc_marks.sections = doc_sections.unwrap_or(0);
         }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
@@ -248,6 +258,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
+                    docx::prepare(&mut out, docx, doc_sections.is_some())?;
                     document(&mut out, &root, format)
                 };
                 owner.ensure_current()?;
@@ -257,13 +268,19 @@ impl File {
                 }
             },
             (Plan::Document, _) => {
+                #[cfg(feature = "docx")]
+                if let File::Signed(signed) = self
+                    && let File::Docx(docx) = signed.file()
+                {
+                    docx::prepare(&mut out, docx, doc_sections.is_some())?;
+                }
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()
                         > crate::transaction::SemanticLimits::default().max_operations()
                 {
-                    return self.dump_with(false, doc_marks);
+                    return self.dump_with(false, doc_sections);
                 }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
@@ -291,14 +308,16 @@ impl File {
             // The text of headers and notes can name fonts that do not replay
             // beside those of the body.
             match doc_fonts(&mut out, doc) {
-                Err(error) if doc_marks && error.code() == Code::UnsupportedCapability => {
-                    return self.dump_with(doc_styles, false);
+                Err(error)
+                    if doc_sections.is_some() && error.code() == Code::UnsupportedCapability =>
+                {
+                    return self.dump_with(doc_styles, None);
                 },
                 result => result?,
             }
             doc::settings(&mut out, doc);
             if !doc::marks::finish(&mut out) {
-                return self.dump_with(doc_styles, false);
+                return self.dump_with(doc_styles, None);
             }
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
@@ -310,6 +329,10 @@ impl File {
                     .with_property_wire(key),
                 );
             }
+        }
+        #[cfg(feature = "docx")]
+        if !docx::publish(&mut out) {
+            return self.dump_with(doc_styles, None);
         }
         Ok(Dump {
             items: out.items,
@@ -415,6 +438,11 @@ struct Out {
     docx_breaks: docx::Breaks,
     #[cfg(feature = "docx")]
     docx_lists: docx::Lists,
+    #[cfg(feature = "docx")]
+    docx_stories: Option<Box<crate::format::docx::stories::Stories>>,
+    /// Whether footnotes and endnotes travel or are in a warning already.
+    #[cfg(feature = "docx")]
+    docx_notes: [bool; 2],
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -497,6 +525,10 @@ impl Out {
             docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "docx")]
             docx_lists: docx::Lists::default(),
+            #[cfg(feature = "docx")]
+            docx_stories: None,
+            #[cfg(feature = "docx")]
+            docx_notes: [false; 2],
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -932,7 +964,8 @@ impl Out {
         props: Props<'static>,
         styles: &[String],
     ) -> Props<'static> {
-        let reference = |key: &str| matches!(key, "style" | "styleId" | "rStyle");
+        let reference =
+            |key: &str| matches!(key, "style" | "styleId" | "rStyle" | "markRPr.rStyle");
         if !props.iter().any(|(key, value)| {
             reference(key.as_str())
                 && value
@@ -1160,6 +1193,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {
+            #[cfg(feature = "docx")]
+            if out.docx_notes[usize::from(child.kind() == ElementKind::Endnotes)] {
+                continue;
+            }
             out.skip(&child);
         }
         #[cfg(feature = "doc")]
@@ -1181,7 +1218,6 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     if format == FileFormat::Odt {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
-        odt::definitions(out, root, &blank)?;
     }
     Ok(())
 }
@@ -1355,6 +1391,15 @@ fn doc_layout(key: &str) -> bool {
             | "suppressOverlap"
             | "direction"
             | "lineRule"
+            | "lineSpacing"
+            | "spaceBeforeLines"
+            | "spaceAfterLines"
+            | "firstLineChars"
+            | "hangingChars"
+            | "leftChars"
+            | "rightChars"
+            | "textAlignment"
+            | "textboxTightWrap"
             | "shading.pattern"
             | "shading.fill"
             | "shading.color"
@@ -1376,37 +1421,18 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut tables = 0_usize;
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
-    #[cfg(feature = "docx")]
-    let mut fields = (out.format == FileFormat::Docx).then(|| memchr::memmem::Finder::new(b"fld"));
-    #[cfg(feature = "docx")]
-    let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
         #[cfg(feature = "docx")]
-        if let Some(finder) = &fields
+        if let Some(stories) = &mut out.docx_stories
             && let Some(native) = child.as_docx()
             && let Some(block) = native.block()?
-            && finder.find_iter(block.xml_bytes()).any(|i| {
-                let bytes = block.xml_bytes();
-                i > 0
-                    && matches!(bytes[i - 1], b'<' | b':')
-                    && (bytes[i..].starts_with(b"fldSimple") || bytes[i..].starts_with(b"fldChar"))
-            })
+            && stories.take(block.position().get(), paragraphs + tables)
         {
-            fields = None;
-            out.warnings.push(Error::new(Code::UnsupportedElement,
-                "dump keeps the displayed text of DOCX fields where possible and omits their instructions"));
+            continue;
         }
         match child.kind() {
             ElementKind::Paragraph => {
-                #[cfg(feature = "docx")]
-                if !warned_controls && child.as_docx().is_some_and(|p| p.has_inline_controls()) {
-                    out.warnings.push(Error::new(
-                        Code::UnsupportedElement,
-                        "dump does not preserve inline content controls",
-                    ));
-                    warned_controls = true;
-                }
                 let paragraph_path = format!("{path}/p[{}]", paragraphs + 1);
                 #[cfg(feature = "doc")]
                 if let Node::Doc(node) = &child
@@ -1429,8 +1455,9 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             #[cfg(feature = "rtf")]
             ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
             ElementKind::Table => {
-                tables += 1;
-                table(out, &child, path, tables, doc)?;
+                let before = out.items.len();
+                table(out, &child, path, tables + 1, doc)?;
+                tables += usize::from(out.format != FileFormat::Docx || out.items.len() != before);
             },
             #[cfg(feature = "odt")]
             ElementKind::List if out.format == FileFormat::Odt => {
@@ -1466,9 +1493,19 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "docx")]
+    if let Some(stories) = &mut out.docx_stories {
+        stories.take(usize::MAX, paragraphs + tables);
+    }
     #[cfg(feature = "rtf")]
     if !out.rtf_tables.pending.is_empty() {
         rtf::order(out, first_item);
+    }
+    #[cfg(feature = "doc")]
+    if out.format == FileFormat::Doc {
+        // Identify the blank tail before deferred layout commands move
+        // behind it. Each appended section creates one of those paragraphs.
+        doc::marks::group_trailing_breaks(out);
     }
     if out.format == FileFormat::Doc
         && out.items[first_item..].iter().any(|item| {
@@ -1743,6 +1780,8 @@ fn paragraph(
     // if the paragraph will acquire a different style on replay.
     let settings = |out: &mut Out, props| {
         let props = out.known_styles(node, props, &doc.styles);
+        #[cfg(feature = "doc")]
+        let props = doc::marks::paragraph_end(out, path, props);
         if out.format != FileFormat::Doc || props.get(crate::Key::wire("styleId")).is_some() {
             return props;
         }
@@ -1865,6 +1904,13 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     && odt::plain_link(out, &child, path, &add, &text)
                 {
                     runs += 1;
+                    continue;
+                }
+                #[cfg(feature = "docx")]
+                if kind == ElementKind::Run
+                    && out.format == FileFormat::Docx
+                    && docx::split_run(out, path, &text, &add, &rest, &mut runs)
+                {
                     continue;
                 }
                 if !text.is_empty() {

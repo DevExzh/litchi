@@ -4202,6 +4202,9 @@
       "properties": {
         "latex": {
           "type": "string",
+          "aliases": [
+            "formula"
+          ],
           "constraint": {
             "notEmpty": true
           },

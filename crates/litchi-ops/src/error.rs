@@ -1900,7 +1900,10 @@ impl Classify for litchi_docx::metadata::Error {
 }
 
 /// The class of an equation that does not convert or render.
-#[cfg(all(feature = "equation", any(feature = "pptx", feature = "xlsx")))]
+#[cfg(any(
+    all(feature = "pptx-math", feature = "pptx"),
+    all(feature = "equation", feature = "xlsx")
+))]
 fn classify_equation(error: &litchi_equation::Error) -> Class {
     match error {
         litchi_equation::Error::Malformed { .. } | litchi_equation::Error::Unsupported(_) => {
@@ -1969,7 +1972,7 @@ impl Classify for litchi_pptx::Error {
             | Self::CapacityOverflow { .. }
             | Self::Internal { .. } => Class::of(Code::InternalError),
             // The caller's equation does not convert or render.
-            #[cfg(feature = "equation")]
+            #[cfg(feature = "pptx-math")]
             Self::Equation(error) => classify_equation(error),
             _ => Class::of(Code::CorruptFile),
         }
@@ -2170,7 +2173,7 @@ impl Classify for litchi_xlsb::package::PackageError {
                 litchi_ooxml_common::package_encryption::PolicyError::NoRetainedMode => Class::of(Code::UnsupportedCapability),
             },
             Self::PasswordProtected => Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
-            Self::UnsupportedFeature(_) => Class::of(Code::UnsupportedCapability),
+            Self::UnsupportedFeature(_) | Self::UnsupportedFunction(_) => Class::of(Code::UnsupportedCapability),
             Self::WorksheetNotFound(_) => Class::of(Code::NotFound),
             Self::Allocation { .. } | Self::CapacityOverflow { .. } => {
                 Class::of(Code::InternalError)

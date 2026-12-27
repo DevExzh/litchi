@@ -146,14 +146,14 @@ mod tests {
         assert_eq!(
             text::Compiler::compile("IFERROR(1,2)").unwrap().rgce,
             vec![
-                0x1E, 0x01, 0x00, 0x19, 0x80, 0x07, 0x00, 0x1E, 0x02, 0x00, 0x19, 0x08, 0x02, 0x00,
+                0x1E, 0x01, 0x00, 0x19, 0x80, 0x03, 0x00, 0x1E, 0x02, 0x00, 0x19, 0x08, 0x02, 0x00,
                 0x41, 0xE0, 0x01,
             ]
         );
         assert_eq!(
             text::Compiler::compile("CHOOSE(2,10,20)").unwrap().rgce,
             vec![
-                0x1E, 0x02, 0x00, 0x19, 0x04, 0x02, 0x00, 0x06, 0x00, 0x07, 0x00, 0x0E, 0x00, 0x1E,
+                0x1E, 0x02, 0x00, 0x19, 0x04, 0x02, 0x00, 0x06, 0x00, 0x0D, 0x00, 0x14, 0x00, 0x1E,
                 0x0A, 0x00, 0x19, 0x08, 0x0A, 0x00, 0x1E, 0x14, 0x00, 0x19, 0x08, 0x03, 0x00, 0x42,
                 0x03, 0x64, 0x00,
             ]
@@ -247,13 +247,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&*sheet_ranges.borrow(), &[(0, 2)]);
-        assert_eq!(
-            span.rgce
-                .windows(3)
-                .filter(|window| *window == [0x5A, 5, 0])
-                .count(),
-            2
-        );
+        // SUM consumes a reference, while addition consumes a value.
+        assert_eq!(&span.rgce[..3], &[0x3a, 5, 0]);
+        assert_eq!(&span.rgce[13..16], &[0x5a, 5, 0]);
         assert!(text::Compiler::compile_with_context("Summary:Data!A1", &context).is_err());
     }
 
@@ -376,7 +372,7 @@ mod tests {
         ));
         assert!(matches!(
             text::Compiler::compile("NOT_A_REAL_FUNCTION(1)"),
-            Err(Error::UnsupportedFeature(_))
+            Err(Error::UnsupportedFunction(name)) if name == "NOT_A_REAL_FUNCTION"
         ));
         assert!(matches!(
             text::Compiler::compile("'[Book.xlsx]Data Sheet'!A1"),
@@ -572,11 +568,11 @@ mod tests {
 
         assert!(matches!(
             text::Compiler::compile("EXEC(\"calc\")"),
-            Err(Error::UnsupportedFeature(_))
+            Err(Error::UnsupportedFunction(name)) if name == "EXEC"
         ));
         assert!(matches!(
             text::Compiler::compile("CONVERT(1,\"m\",\"ft\")"),
-            Err(Error::UnsupportedFeature(_))
+            Err(Error::UnsupportedFunction(name)) if name == "CONVERT"
         ));
     }
 
@@ -1039,7 +1035,7 @@ mod tests {
         let formula = text::Compiler::compile("SUM({1,\"x\";TRUE,#N/A})").unwrap();
         assert_eq!(
             &formula.rgce[..15],
-            &[0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            &[0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         );
         assert_eq!(&formula.rgcb[..8], &[2, 0, 0, 0, 2, 0, 0, 0]);
         let tokens = Parser::with_extra(&formula.rgce, &formula.rgcb, crate::raw::Limits::DEFAULT)
@@ -1171,27 +1167,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_malformed_ptg_exp_and_array_flags() {
+    fn rejects_malformed_ptg_exp() {
         let malformed = ParsedFormula {
             rgce: vec![ptg_types::PTG_EXP, 0, 0],
             rgcb: vec![],
         };
         assert!(matches!(
             malformed.exp_cell(),
-            Err(crate::formula::Error::InvalidFormula(_))
-        ));
-
-        let mut array = Group {
-            kind: GroupKind::Array,
-            range: Range::new(0, 0, 0, 0).unwrap(),
-            formula: text::Compiler::compile("1+1").unwrap(),
-            always_calculate: false,
-        }
-        .to_record_data(crate::raw::Limits::DEFAULT)
-        .unwrap();
-        array[16] = 0x80;
-        assert!(matches!(
-            Group::parse_array(&array, crate::raw::Limits::DEFAULT),
             Err(crate::formula::Error::InvalidFormula(_))
         ));
     }

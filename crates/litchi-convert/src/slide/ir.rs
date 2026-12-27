@@ -81,7 +81,7 @@ fn read(
                 pptx_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            pptx::read(&package, target, recorder).map(Into::into)
+            pptx::read(&package, target, recorder)
         },
         _ => Err(Error::not_implemented(source, target)),
     }
@@ -107,7 +107,7 @@ fn write(
             })
         },
         FileFormat::Ppt => {
-            let package = ppt_write::write(&deck.deck, &mut recorder)?;
+            let package = ppt_write::write(deck, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,
