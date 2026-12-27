@@ -49,8 +49,8 @@ pub enum FormulaResult {
 /// What an edit changes besides the addresses in its parts.
 #[derive(Default)]
 pub(super) struct Effects {
-    /// Shared strings that lost a cell.
-    pub(super) strings: i64,
+    /// Whether a shared string lost a cell.
+    pub(super) strings: bool,
     /// Tab whose stream is read.
     pub(super) sheet: usize,
     pub(super) names: Vec<Name>,

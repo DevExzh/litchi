@@ -537,6 +537,8 @@ mod lines;
 mod rebuild;
 #[path = "xlsb_pivot_write/saved.rs"]
 mod saved;
+#[path = "xlsb_pivot_write/strings.rs"]
+mod strings;
 
 #[test]
 fn options_without_a_binary_form_are_named_and_skippable() {

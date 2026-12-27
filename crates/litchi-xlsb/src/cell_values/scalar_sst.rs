@@ -46,7 +46,7 @@ pub(super) fn reconcile_with_limits(
         worksheet_uris,
         &mut package,
         worksheet_limits,
-        reference_delta,
+        Some(reference_delta),
     )?;
 
     let candidate = Workbook::reparse_candidate_with_policy(
@@ -74,11 +74,16 @@ pub(crate) fn sheet_uris(workbook: &Workbook) -> Result<Vec<PackURI>> {
     Ok(worksheet_uris)
 }
 
+/// Count the references again and drop the strings that the new total leaves
+/// no room for.
+///
+/// With a `reference_delta`, the stored total must match the references from
+/// before the edit. Without one a wrong total is replaced.
 pub(crate) fn reconcile_parts(
     worksheet_uris: Vec<PackURI>,
     package: &mut OpcPackage,
     worksheet_limits: Limits,
-    reference_delta: i64,
+    reference_delta: Option<i64>,
 ) -> Result<()> {
     validate_worksheet_uris(package, &worksheet_uris)?;
     let shared_strings_uri = shared_strings_uri(package)?;
@@ -101,7 +106,9 @@ pub(crate) fn reconcile_parts(
             resource: "shared-string occurrence count",
         })
     })?;
-    if i128::from(table.total) + i128::from(reference_delta) != i128::from(actual) {
+    if reference_delta
+        .is_some_and(|delta| i128::from(table.total) + i128::from(delta) != i128::from(actual))
+    {
         return Err(Error::InvalidFormat(
             "shared-string source count does not match worksheet references",
         ));

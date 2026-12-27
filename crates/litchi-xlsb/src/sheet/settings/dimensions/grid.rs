@@ -460,17 +460,9 @@ impl Shift<'_> {
             }
         }
         if changed {
-            if effects.strings != 0 {
-                let worksheets =
-                    crate::cell_values::scalar_sst::sheet_uris(staged.workbook()?.as_ref())?;
-                staged.update(|opc| {
-                    crate::cell_values::scalar_sst::reconcile_parts(
-                        worksheets,
-                        opc,
-                        crate::cell_values::Limits::DEFAULT,
-                        -effects.strings,
-                    )
-                })?;
+            if effects.strings {
+                let book = staged.workbook()?;
+                staged.recount_strings(&book)?;
             }
             if effects.any() {
                 self.spread(edit, &sheets, &tables, &main, &mut effects)?;

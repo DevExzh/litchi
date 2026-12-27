@@ -308,7 +308,7 @@ impl Shift<'_> {
                     k if is_cell_kind(k) => {
                         if deleted_row || !self.rows && self.removed(get(p, 0)?) {
                             content_changed = true;
-                            effects.strings += i64::from(k == kind::CELL_ISST);
+                            effects.strings |= k == kind::CELL_ISST;
                             continue;
                         }
                     },

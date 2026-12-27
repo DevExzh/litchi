@@ -1,7 +1,7 @@
 //! Row and column edits before and after changes to reports in one batch.
 use super::*;
 
-const MODES: [BatchMode; 2] = [BatchMode::Atomic, BatchMode::BestEffort];
+pub(super) const MODES: [BatchMode; 2] = [BatchMode::Atomic, BatchMode::BestEffort];
 const ADD_ROW: &str = r#"{"command":"add","parent":"/Sheet1","type":"row","index":0}"#;
 const REMOVE_ROW: &str = r#"{"command":"remove","path":"/Sheet1/row[3]"}"#;
 const MOVE_ROW: &str = r#"{"command":"move","path":"/Sheet1/row[3]","index":3}"#;
@@ -26,7 +26,7 @@ fn commit(file: &File, commands: &[&str], mode: BatchMode) -> litchi_ops::BatchC
 
 /// Run a batch whose commands all succeed. It gives the file that single
 /// commands give, and its undo gives the first file back.
-fn run(file: &File, commands: &[&str], mode: BatchMode) -> File {
+pub(super) fn run(file: &File, commands: &[&str], mode: BatchMode) -> File {
     let commit = commit(file, commands, mode);
     for result in commit.value() {
         assert!(

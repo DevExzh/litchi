@@ -3,6 +3,7 @@
 use super::{
     Arc, BlobPart, Error, OpcPackage, PackURI, Package, PartPatch, Result, Workbook, invalid,
 };
+use crate::cell_values::scalar_sst;
 use litchi_opc::Part;
 
 /// How a changed commit publishes its staged graph.
@@ -84,6 +85,14 @@ impl Staged {
     ) -> Result<T> {
         self.staged
             .update(self.source.opc_package(), None, operation)
+    }
+
+    /// Count the shared strings again after cells with text were dropped.
+    #[inline(never)]
+    pub(crate) fn recount_strings(&mut self, book: &Workbook) -> Result<()> {
+        let worksheets = scalar_sst::sheet_uris(book)?;
+        let limits = crate::cell_values::Limits::DEFAULT;
+        self.update(|opc| scalar_sst::reconcile_parts(worksheets, opc, limits, None))
     }
 
     /// Discard every staged change.
