@@ -6,6 +6,9 @@ use super::{
 use crate::{RecordType as T, document_structure, record_wire as wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod batch;
+pub use batch::SlideRemovals;
+
 /// Publish show membership with the slide order, including during patch replay.
 /// A named show can exist without its optional list of slide IDs.
 pub(super) fn publication(
@@ -263,7 +266,12 @@ impl Transaction {
         for (index, slide) in self.document.slides()?.iter().enumerate() {
             order.insert(slide.slide_id(), index + 1);
         }
-        let original: HashSet<_> = doc.slides().iter().map(|s| s.slide_id()).collect();
+        let original: HashMap<_, _> = doc
+            .slides()
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.slide_id(), Position::new(i)))
+            .collect();
         let mut excluded = HashSet::new();
         if let Ok(tags) = doc
             .record()
@@ -296,8 +304,8 @@ impl Transaction {
             if target.is_some_and(|key| order.contains_key(&key)) {
                 continue;
             }
-            if let Some(target) = target.filter(|key| original.contains(key)) {
-                plan.links.insert(id, Change::Removed(target));
+            if let Some(&at) = target.and_then(|key| original.get(&key)) {
+                plan.links.insert(id, Change::Removed(at));
                 continue;
             }
             if target != Some(1) {
@@ -314,7 +322,7 @@ impl Transaction {
             let target = old.slide_id();
             match order.get(&target) {
                 None => {
-                    plan.links.insert(id, Change::Removed(target));
+                    plan.links.insert(id, Change::Removed(original[&target]));
                 },
                 Some(&new) if Some(new) != number => {
                     plan.links.insert(id, Change::Moved(target, new));
@@ -327,7 +335,7 @@ impl Transaction {
 }
 
 enum Change {
-    Removed(u32),
+    Removed(Position),
     Moved(u32, usize),
 }
 
@@ -380,16 +388,14 @@ impl Navigation {
                 },
             }
         }
-        if let Some((id, target, owner)) = blocked
-            && let Some(at) = doc.slides().iter().position(|s| s.slide_id() == target)
-        {
+        if let Some((id, destination, owner)) = blocked {
             let source = doc
                 .slides()
                 .iter()
                 .position(|s| s.persist_id() == owner)
                 .map(Position::new);
             return Err(Error::Refused(Refusal::SlideLink {
-                destination: Position::new(at),
+                destination,
                 source,
                 id,
             }));

@@ -732,7 +732,7 @@ mod fonts;
 mod grids;
 mod insert;
 mod layout;
-mod navigation;
+pub(crate) mod navigation;
 mod notes;
 mod objects;
 mod order;

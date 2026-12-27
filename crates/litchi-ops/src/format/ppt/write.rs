@@ -634,6 +634,7 @@ pub(crate) fn remove_with_limits(
     file: &Ppt,
     target: TargetArg<'_>,
     limits: &SemanticLimits,
+    removals: Option<(&mut litchi_ppt::package::edit::SlideRemovals, usize)>,
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
     let nodes = resolve_remove_nodes(file, &target, limits)?;
@@ -709,8 +710,8 @@ pub(crate) fn remove_with_limits(
     let mut positions = slide_targets(nodes, limits)?;
     admit_structural_targets(positions.len(), limits)?;
     positions.sort_unstable_by(|left, right| right.cmp(left));
-    let native = stage_structural(file, positions.len(), limits, move |edit| {
-        for position in positions {
+    let native = commit_structural(file, positions.len(), limits, removals, &mut |edit| {
+        for &position in &positions {
             edit.remove_slide(Position::new(position))?;
         }
         Ok(())
@@ -2371,10 +2372,16 @@ where
     ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
 {
     let mut stage = Some(stage);
-    commit_structural(file, operations, limits, &mut |edit| match stage.take() {
-        Some(stage) => stage(edit),
-        None => Ok(()),
-    })
+    commit_structural(
+        file,
+        operations,
+        limits,
+        None,
+        &mut |edit| match stage.take() {
+            Some(stage) => stage(edit),
+            None => Ok(()),
+        },
+    )
 }
 
 /// The part of [`stage_structural`] that all edits share, compiled once.
@@ -2382,6 +2389,7 @@ fn commit_structural(
     file: &Ppt,
     operations: usize,
     limits: &SemanticLimits,
+    removals: Option<(&mut litchi_ppt::package::edit::SlideRemovals, usize)>,
     stage: &mut dyn FnMut(
         &mut litchi_ppt::package::edit::Edit,
     ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
@@ -2407,7 +2415,11 @@ fn commit_structural(
         file.editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
     let mut edit = package.edit().map_err(native_edit_error)?;
     stage(&mut edit).map_err(native_edit_error)?;
-    edit.commit().map_err(native_edit_error)
+    match removals {
+        Some((checks, item)) => checks.stage(edit, item),
+        None => edit.commit(),
+    }
+    .map_err(native_edit_error)
 }
 
 fn stage_plans(

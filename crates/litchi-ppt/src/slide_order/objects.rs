@@ -124,8 +124,52 @@ impl Uses {
     }
 }
 
+/// Visit only the final live pages of a batch. In particular, an earlier
+/// persisted copy of a removed page cannot keep a hyperlink alive.
+pub(super) fn surviving_actions(
+    view: &crate::Presentation,
+    navigation: super::navigation::Navigation,
+) -> Result<super::navigation::Navigation> {
+    let mut live = Uses {
+        navigation,
+        ..Uses::default()
+    };
+    let doc = view.live_document_ref()?;
+    let depth = view.source_limits().max_depth().min(64);
+    for list in &doc.children {
+        if list.record_type != T::SlideListWithText {
+            continue;
+        }
+        for r in &list.children {
+            if r.record_type == T::SlidePersistAtom {
+                live.owner = read_payload_u32(&r.data, 0)?;
+                live.scan(view.record_bytes_in_snapshot(live.owner)?, depth)?;
+            } else {
+                live.outline(r)?;
+            }
+        }
+    }
+    if let Some(info) = doc.extract_document_info() {
+        for id in [
+            info.notes_master_persist_id_ref,
+            info.handout_master_persist_id_ref,
+        ] {
+            if id != 0
+                && let Ok(page) = view.record_bytes_in_snapshot(id)
+            {
+                live.owner = id;
+                live.scan(page, depth)?;
+            }
+        }
+    }
+    Ok(live.navigation)
+}
+
 impl Transaction {
-    pub(crate) fn release_objects(&mut self) -> Result<()> {
+    pub(crate) fn release_objects(
+        &mut self,
+        removals: Option<(&mut super::navigation::SlideRemovals, usize)>,
+    ) -> Result<()> {
         let doc = &self.working.document;
         if self.working.has_signature
             || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
@@ -134,7 +178,10 @@ impl Transaction {
         }
         let mut editor = None;
         let mut cleanup = self.without_orphaned_notes(&mut editor)?;
-        let navigation = self.navigation()?;
+        let mut navigation = self.navigation()?;
+        if let Some((checks, item)) = removals {
+            checks.defer(&mut navigation, item);
+        }
         if !doc
             .record()
             .children

@@ -1,0 +1,74 @@
+//! Cross-item slide link checks for the unified atomic batch owner.
+use super::{Change, Navigation, Position, Refusal};
+use crate::package::edit::{Commit, Edit, Error, Result};
+use std::collections::HashMap;
+
+/// Deferred slide destinations in a batch. Only the final presentation
+/// determines which sources survive. Best-effort edits commit separately.
+#[derive(Debug, Default)]
+#[must_use]
+pub struct SlideRemovals {
+    links: HashMap<u32, (usize, Position)>,
+}
+
+impl SlideRemovals {
+    /// Generate a provisional step for the batch. The caller must check
+    /// the final presentation before exposing any step.
+    pub fn stage(&mut self, edit: Edit, item: usize) -> Result<Commit> {
+        edit.commit_with(Some((self, item)), crate::slide_order::Transaction::commit)
+    }
+
+    pub(in crate::slide_order) fn defer(&mut self, navigation: &mut Navigation, item: usize) {
+        navigation.links.retain(|&id, change| match change {
+            Change::Removed(position) => {
+                self.links.entry(id).or_insert((item, *position));
+                false
+            },
+            Change::Moved(..) => true,
+        });
+    }
+
+    /// Whether any deleted slide was a possible link target.
+    pub fn is_empty(&self) -> bool {
+        self.links.is_empty()
+    }
+
+    /// Validate the final set of live actions, attributing a refusal to the
+    /// first deletion whose destination is still needed.
+    pub fn check(self, view: &crate::Presentation) -> std::result::Result<(), (usize, Error)> {
+        let Some(first) = self.links.values().map(|v| v.0).min() else {
+            return Ok(());
+        };
+        let mut navigation = Navigation::default();
+        for (&id, &(_, position)) in &self.links {
+            navigation.links.insert(id, Change::Removed(position));
+        }
+        let live = super::super::objects::surviving_actions(view, navigation)
+            .map_err(|e| (first, e.into()))?;
+        let blocked = self
+            .links
+            .into_iter()
+            .filter_map(|(id, (item, pos))| {
+                let owner = live.owners.get(&id)?;
+                live.links
+                    .contains_key(&id)
+                    .then_some((item, id, pos, *owner))
+            })
+            .min_by_key(|&(item, id, ..)| (item, id));
+        if let Some((item, id, destination, owner)) = blocked {
+            let source = view
+                .slide_directory()
+                .entries()
+                .iter()
+                .position(|s| s.persist_id() == owner)
+                .map(Position::new);
+            let reason = Refusal::SlideLink {
+                destination,
+                source,
+                id,
+            };
+            return Err((item, crate::slide_order::Error::Refused(reason).into()));
+        }
+        Ok(())
+    }
+}

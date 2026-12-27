@@ -401,6 +401,8 @@ impl File {
         let mut results = Vec::new();
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let results = &mut results;
+            #[cfg(feature = "ppt")]
+            let mut slide_removals = litchi_ppt::package::edit::SlideRemovals::default();
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
             #[cfg(not(feature = "xlsx"))]
@@ -591,6 +593,19 @@ impl File {
                 // pending native run; an item the run declines falls through
                 // to its own isolated dispatch.
                 let joined = match verb {
+                    #[cfg(feature = "ppt")]
+                    Verb::Remove if coalesce && matches!(self, File::Ppt(_)) => {
+                        edit.flush_pending()?;
+                        let BatchOp::Remove { target } =
+                            admit(verb, &item, self.format()).map_err(|e| e.with_item(index))?
+                        else {
+                            unreachable!()
+                        };
+                        Some(
+                            edit.remove_ppt(target, &mut slide_removals, index)
+                                .map_err(|e| e.with_item(index))?,
+                        )
+                    },
                     #[cfg(feature = "docx")]
                     Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
                         let command = match admit(verb, &item, self.format()) {
@@ -738,6 +753,8 @@ impl File {
             }
             // A coalesced run reports some items' changes at its commit.
             edit.flush_pending()?;
+            #[cfg(feature = "ppt")]
+            edit.check_ppt_removals(slide_removals)?;
             for (index, changed) in edit.take_reported() {
                 if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
                     applied.changed = changed;

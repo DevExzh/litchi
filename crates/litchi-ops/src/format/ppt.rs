@@ -957,8 +957,17 @@ impl Ppt {
         target: crate::target::TargetArg<'p>,
         limits: &crate::transaction::SemanticLimits,
     ) -> Result<WriteCommit> {
+        self.remove_in_batch(target, limits, None)
+    }
+
+    pub(crate) fn remove_in_batch(
+        &self,
+        target: crate::TargetArg<'_>,
+        limits: &crate::transaction::SemanticLimits,
+        removals: Option<(&mut litchi_ppt::package::edit::SlideRemovals, usize)>,
+    ) -> Result<WriteCommit> {
         self.check_source_for_write()?;
-        let result = write::remove_with_limits(self, target, limits);
+        let result = write::remove_with_limits(self, target, limits, removals);
         self.check_source_for_write()?;
         self.enforce_signed_noop(result)
     }

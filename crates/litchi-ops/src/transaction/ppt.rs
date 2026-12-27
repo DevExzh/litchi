@@ -46,3 +46,44 @@ impl Edit {
         self.limits == SemanticLimits::default() && matches!(self.current, File::Ppt(_))
     }
 }
+
+impl Edit {
+    /// Resolve each selector on its own input while delaying the shared
+    /// destination check until all items have run.
+    pub(crate) fn remove_ppt(
+        &mut self,
+        target: crate::TargetArg<'_>,
+        removals: &mut litchi_ppt::package::edit::SlideRemovals,
+        index: usize,
+    ) -> Result<bool> {
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        let (_, changed) = self.isolated(|edit| {
+            edit.execute(|file| {
+                let File::Ppt(base) = file else {
+                    unreachable!()
+                };
+                let commit = base.remove_in_batch(target, &limits, Some((removals, index)))?;
+                wrap_ppt(base, commit, ())
+            })
+        })?;
+        Ok(changed)
+    }
+
+    pub(crate) fn check_ppt_removals(
+        &self,
+        removals: litchi_ppt::package::edit::SlideRemovals,
+    ) -> Result<()> {
+        if !removals.is_empty()
+            && let File::Ppt(file) = &self.current
+        {
+            removals
+                .check(file.reader()?)
+                .map_err(|(index, e)| crate::Error::from(e).with_item(index))?;
+        }
+        Ok(())
+    }
+}
