@@ -61,50 +61,89 @@ pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
 }
 
 pub(super) fn numeric_text(text: &str, date1904: bool) -> Option<f64> {
-    text.trim()
-        .parse::<f64>()
-        .ok()
-        .or_else(|| formatted_number(text))
-        .filter(|n| n.is_finite())
-        .or_else(|| super::date_time::serial_from_text(text, date1904))
+    let text = text.trim_start();
+    // Equality tests in COUNTIF may visit a whole column of ordinary text.
+    match text.as_bytes().first()? {
+        b'0'..=b'9' | b'.' | b'+' | b'-' | b'(' | b'$' | b'%' => {},
+        _ if text.starts_with('€') => {},
+        _ => return None,
+    }
+    let text = text.trim_end();
+    if let Ok(n) = text.parse::<f64>() {
+        return n.is_finite().then_some(n);
+    }
+    if text.contains(['/', ':', '-'])
+        && let Some(serial) = super::date_time::serial_from_text(text, date1904)
+    {
+        return Some(serial);
+    }
+    formatted_number(text).filter(|n| n.is_finite())
 }
 
-/// Numeric text in the default US English format: an optional sign, an
-/// optional leading dollar sign, thousands separators in groups of three
-/// and an optional trailing percent sign, as in `-$1,234.5` or `50%`.
-fn formatted_number(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let (text, divisor) = match text.strip_suffix('%') {
-        Some(rest) => (rest.trim_end(), 100.0),
-        None => (text, 1.0),
-    };
-    let (negative, text) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let text = text.strip_prefix('$').unwrap_or(text);
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
-    let mut groups = whole.split(',');
-    let first = groups.next()?;
-    let grouped = whole.contains(',');
-    let digits = |group: &str| group.bytes().all(|b| b.is_ascii_digit());
-    if first.is_empty() && fraction.is_empty()
-        || !digits(first)
-        || grouped && (first.is_empty() || first.len() > 3)
-        || !groups.all(|group| group.len() == 3 && digits(group))
-        || !digits(fraction)
-        || whole.is_empty() && fraction.is_empty()
+fn formatted_number(mut text: &str) -> Option<f64> {
+    // A single sign (including accounting parentheses) can go on either
+    // side of the currency symbol. Percent and currency are exclusive.
+    let mut negative = false;
+    let mut signed = false;
+    let mut currency = false;
+    let mut percent = false;
+    loop {
+        match text.as_bytes().first()? {
+            b'+' | b'-' if !signed => {
+                signed = true;
+                negative = text.starts_with('-');
+                text = &text[1..];
+            },
+            b'(' if !signed => {
+                signed = true;
+                negative = true;
+                text = text[1..].strip_suffix(')')?.trim();
+            },
+            b'%' if !percent && !currency => {
+                percent = true;
+                text = text[1..].trim_start();
+            },
+            _ if !currency && !percent && text.starts_with(['$', '€']) => {
+                currency = true;
+                text = text.strip_prefix(['$', '€'])?.trim_start();
+            },
+            _ => break,
+        }
+    }
+    if !currency
+        && !percent
+        && let Some(rest) = text.strip_suffix('%')
     {
+        text = rest.trim_end();
+        percent = true;
+    }
+    if !matches!(text.as_bytes().first()?, b'0'..=b'9' | b'.') {
         return None;
     }
-    let mut plain = String::with_capacity(text.len());
-    plain.extend(whole.chars().filter(|c| *c != ','));
-    if !fraction.is_empty() {
-        plain.push('.');
-        plain.push_str(fraction);
-    }
-    let value = plain.parse::<f64>().ok()? / divisor;
-    Some(if negative { -value } else { value })
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let n = if let Some((whole, fraction)) = text.split_once(' ') {
+        let (num, den) = fraction.split_once('/')?;
+        if !digits(whole) || !digits(num) || !digits(den) {
+            return None;
+        }
+        whole.parse::<f64>().ok()? + num.parse::<f64>().ok()? / den.parse::<f64>().ok()?
+    } else if text.contains(',') {
+        let end = text.find(['.', 'e', 'E']).unwrap_or(text.len());
+        let mut groups = text[..end].split(',');
+        let first = groups.next()?;
+        if first.len() > 3
+            || !digits(first)
+            || !groups.all(|s| s.len() == 3 && digits(s))
+            || text[end..].contains(',')
+        {
+            return None;
+        }
+        text.replace(',', "").parse::<f64>().ok()?
+    } else {
+        text.parse::<f64>().ok()?
+    };
+    let n = if negative { -n } else { n };
+    Some(if percent { n / 100.0 } else { n })
 }
 
 /// Compare at 15 significant decimal digits. A fixed tolerance would

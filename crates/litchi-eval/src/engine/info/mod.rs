@@ -492,18 +492,9 @@ pub(crate) fn eval_value(
     match v {
         CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_) => Ok(v),
         CellValue::Error(_) => Ok(v),
-        CellValue::String(s) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                return Ok(CellValue::Error("#VALUE!".to_string()));
-            }
-            // For now, simple float parsing
-            if let Ok(f) = trimmed.parse::<f64>() {
-                Ok(CellValue::Float(f))
-            } else {
-                Ok(CellValue::Error("#VALUE!".to_string()))
-            }
-        },
+        CellValue::String(s) => Ok(super::bin_op::numeric_text(&s, ctx.is_1904_date_system())
+            .map(CellValue::Float)
+            .unwrap_or_else(|| CellValue::Error("#VALUE!".into()))),
         CellValue::Empty => Ok(CellValue::Int(0)),
         CellValue::Bool(_) | CellValue::Formula { .. } => {
             Ok(CellValue::Error("#VALUE!".to_string()))

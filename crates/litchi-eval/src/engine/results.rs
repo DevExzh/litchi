@@ -379,3 +379,50 @@ fn text_delimiter_offsets_refer_to_the_original_utf8() {
         ],
     );
 }
+
+#[test]
+fn excel_numeric_text_is_shared_across_scalar_and_range_functions() {
+    for (input, number) in [
+        ("(5)", -5.),
+        ("1 1/2", 1.5),
+        ("-1 1/2", -1.5),
+        ("(1 1/2)", -1.5),
+        ("1,234.5E2", 123450.),
+        ("5e2%", 5.),
+        ("%5", 0.05),
+        ("$-5", -5.),
+        ("($1,234.5)", -1234.5),
+        ("$(5)", -5.),
+        ("$ 5", 5.),
+        ("50%", 0.5),
+        ("1/2/2024", 45293.),
+        ("12:30", 12.5 / 24.),
+    ] {
+        let book = TestEngine::new();
+        book.set_cell("Data", 1, 1, text(input));
+        book.set_cell("Data", 2, 1, Float(number));
+        check(
+            &book,
+            &[
+                ("VALUE(A1)", Float(number)),
+                ("A1+0", Float(number)),
+                ("COUNTIF(A1:A2,A1)", Int(2)),
+            ],
+        );
+    }
+    check(
+        &mixed(),
+        &[
+            (r#"COUNTIF(B1:B10,">1 1/2")"#, Int(9)),
+            (r#"LCM("1 1/2",4)"#, Int(4)),
+            (r#"COUNT("(5)","1 1/2")"#, Int(2)),
+            (r#"FVSCHEDULE(2,"1 1/2")"#, Float(5.0)),
+            (r#"SERIESSUM(2,0,1,"(5)")"#, Float(-5.0)),
+            (r#"TEXT("(5)","0.0")"#, text("-5.0")),
+            (r#"VALUE("(-5)")"#, error("#VALUE!")),
+            (r#"VALUE("1 1/0")"#, error("#VALUE!")),
+            (r#"VALUE("$5%")"#, error("#VALUE!")),
+            (r#"VALUE("1,23,4")"#, error("#VALUE!")),
+        ],
+    );
+}
