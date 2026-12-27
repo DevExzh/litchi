@@ -565,7 +565,7 @@ impl Out {
         ));
     }
 
-    #[cfg(any(feature = "xls", feature = "ods"))]
+    #[cfg(any(feature = "xls", feature = "ods", feature = "xlsx"))]
     fn skip_sheet_format(&mut self, index: usize, what: &str) {
         self.warnings.push(Error::new(
             Code::UnsupportedProperty,
