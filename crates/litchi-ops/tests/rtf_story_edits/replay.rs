@@ -291,3 +291,29 @@ fn rejected_objects_do_not_consume_the_body_replay_history() {
         }
     }
 }
+
+#[test]
+fn a_short_paragraph_cannot_bypass_its_own_staging_limit_in_a_group() {
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_staged_bytes(16)
+        .unwrap()
+        .build()
+        .unwrap();
+    let blank = create(FileFormat::Rtf).unwrap();
+    let items = commands(
+        r#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"A"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"B"}}
+    ]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new()
+            .mode(mode)
+            .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+        for n in [2, 3] {
+            let error = blank.batch_with(&items[..n], &options).unwrap_err();
+            assert_eq!((error.code(), error.item()), (Code::LimitExceeded, Some(1)));
+        }
+    }
+}

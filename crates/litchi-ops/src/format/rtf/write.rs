@@ -49,6 +49,7 @@ mod update;
 
 // Staging charges describe semantic work. Keep the existing charges when
 // more optional fields fit on the same operation. Table bytes are charged once.
+const PARAGRAPH_TEXT_BYTES: usize = 1 + size_of::<usize>() + size_of::<String>();
 const RUN_PATCH_BYTES: usize = 16;
 const RUN_UPDATE_BYTES: usize = RUN_PATCH_BYTES + 2 * size_of::<Position>();
 const RUN_TEXT_BYTES: usize = RUN_UPDATE_BYTES + size_of::<String>();
@@ -275,9 +276,7 @@ pub(crate) fn add_command(
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let staged_bytes = text
         .len()
-        .checked_add(1)
-        .and_then(|bytes| bytes.checked_add(size_of::<usize>()))
-        .and_then(|bytes| bytes.checked_add(size_of::<String>()))
+        .checked_add(PARAGRAPH_TEXT_BYTES)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,

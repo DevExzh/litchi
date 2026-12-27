@@ -288,6 +288,14 @@ impl Appends {
             let Some(text) = plain(parent, node) else {
                 return Ok(None);
             };
+            // A shared string must not bypass the individual paragraph charge.
+            if self.replay {
+                super::bound(
+                    LimitKind::StagedBytes,
+                    text.len().saturating_add(super::PARAGRAPH_TEXT_BYTES),
+                    limits.max_staged_bytes(),
+                )?;
+            }
             // Close the pending body before copying a command that
             // would exceed the staging allowance, including its separator.
             if !body.is_empty() {
