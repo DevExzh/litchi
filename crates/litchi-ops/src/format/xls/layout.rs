@@ -22,6 +22,7 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
 pub(super) mod columns;
+mod insertion;
 
 const BIFF8_ROWS: usize = 65_536;
 const BIFF8_COLUMNS: usize = 256;
@@ -98,7 +99,7 @@ fn resolve_axis(file: &Xls, path: &PathArg<'_>, axis: Axis) -> Result<(usize, us
     Ok((node.sheet_position(), number as usize - 1))
 }
 
-/// Insert one empty row or column; later rows or columns shift by one.
+/// Insert one row or column; later rows or columns shift by one.
 pub(crate) fn add_axis(
     file: &Xls,
     parent: &PathArg<'_>,
@@ -112,12 +113,7 @@ pub(crate) fn add_axis(
         ));
     };
     file.admit_edit_for_write()?;
-    if !node.props().is_empty() {
-        return Err(refusal(
-            Code::UnsupportedCapability,
-            "XLS row and column insertion takes no properties; set them after inserting",
-        ));
-    }
+    let line = insertion::parse(node, axis)?;
     let parent = crate::path::resolve::get(&Nav::new(file), parent)?;
     if parent.element() != Kind::Sheet {
         return Err(refusal(
@@ -127,11 +123,9 @@ pub(crate) fn add_axis(
     }
     let sheet = parent.sheet_position();
     let index = match node.placement() {
-        None | Some(Placement::End) => {
-            return Err(refusal(
-                Code::MissingArgument,
-                "XLS row and column insertion requires an explicit position",
-            ));
+        None | Some(Placement::End) => match line.column {
+            Some(col) => col,
+            None => insertion::tail(parent.item(), axis)?,
         },
         Some(Placement::Start) => 0,
         Some(Placement::Position(position)) => position.get(),
@@ -153,29 +147,60 @@ pub(crate) fn add_axis(
             ));
         },
     };
+    if line.column.is_some_and(|col| col != index) {
+        return Err(refusal(
+            Code::InvalidArgument,
+            "column name conflicts with insertion index",
+        )
+        .with_property_wire("name"));
+    }
     if index >= axis.size() {
         return Err(refusal(
             Code::OutOfRange,
             "the XLS row or column insertion position is outside the BIFF8 grid",
         ));
     }
-    admit(limits)?;
-    file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 1)?;
-    let mut edit = file
-        .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
-        .edit()
-        .map_err(native_edit_error)?;
-    let selector = Selector::Position(Position::new(sheet));
-    match axis {
-        Axis::Row => edit.insert_rows(selector, index as u16, 1),
-        Axis::Column => edit.insert_columns(selector, index as u8, 1),
+    let staged = if node.props().is_empty() {
+        1
+    } else {
+        16 + line.cells * 16
+    };
+    super::structure::admit(line.cells.max(1), staged, limits)?;
+    file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+    let mut commit = file.insert_span(axis, sheet, index, 1, limits)?;
+    let moved = !commit.before.same_snapshot(&commit.after);
+    if !node.props().is_empty() || !moved || matches!(node.placement(), None | Some(Placement::End))
+    {
+        commit = insertion::apply(&[line], commit, axis, sheet, index, limits)?;
     }
-    .map_err(native_edit_error)?;
-    let native = edit.commit().map_err(native_edit_error)?;
-    Ok((
-        finish_commit(file, native, 1, limits)?,
-        axis_path(sheet, axis, index),
-    ))
+    Ok((commit, axis_path(sheet, axis, index)))
+}
+
+impl Xls {
+    fn insert_span(
+        &self,
+        axis: Axis,
+        sheet: usize,
+        index: usize,
+        count: usize,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let mut edit = self
+            .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
+            .edit()
+            .map_err(native_edit_error)?;
+        match axis {
+            Axis::Row => edit.insert_rows(sheet, index as u16, count as u16),
+            Axis::Column => edit.insert_columns(sheet, index as u8, count as u8),
+        }
+        .map_err(native_edit_error)?;
+        finish_commit(
+            self,
+            edit.commit().map_err(native_edit_error)?,
+            count,
+            limits,
+        )
+    }
 }
 
 fn same_sheet(parent: usize, anchor: usize) -> Result<()> {
@@ -365,10 +390,10 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                 match (setter, value) {
                     (LayoutSetter::Size, Some(Scalar::Length(length))) => {
                         let twips = (length.points() * 20.0).round();
-                        if !(1.0..=8_180.0).contains(&twips) {
+                        if !(2.0..=8_180.0).contains(&twips) {
                             return Err(refusal(
                                 Code::InvalidValue,
-                                "an XLS row height must be greater than zero and at most 409 points",
+                                "an XLS row height must be between 0.1 and 409 points",
                             ));
                         }
                         assignments.size = Some(twips as u16);
@@ -376,7 +401,9 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                     (LayoutSetter::Size, Some(Scalar::Number(width))) => {
                         assignments.size = Some((width * 256.0).round() as u16);
                     },
-                    (LayoutSetter::Size, Some(Scalar::Int(width))) if (0..=255).contains(&width) => {
+                    (LayoutSetter::Size, Some(Scalar::Int(width)))
+                        if (0..=255).contains(&width) =>
+                    {
                         assignments.size = Some((width * 256) as u16);
                     },
                     (LayoutSetter::Hidden, Some(Scalar::Bool(hidden))) => {
@@ -395,6 +422,21 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                 Ok(())
             })
             .map_err(with_key)?;
+    }
+    if axis == Axis::Row
+        && assignments.hidden == Some(false)
+        && assignments
+            .size
+            .is_some_and(|n| n < litchi_xls::cell_values::MIN_VISIBLE_ROW_TWIPS)
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("height"))
+    {
+        return Err(refusal(
+            Code::UnsupportedProperty,
+            "Excel hides rows shorter than 0.7 points",
+        )
+        .with_property_wire(key.as_str()));
     }
     if assignments.autofit == Some(true) && assignments.size.is_some() {
         return Err(refusal(
@@ -604,19 +646,19 @@ pub(super) fn number_format(file: &Xls, xf: u16) -> Option<crate::node::Value<'s
 impl super::Node<'_> {
     /// Send each item with a flag for layout outside populated rows. These
     /// items can be omitted when the complete batch would exceed its budget.
-    /// Report omitted empty heights, column layout and pivot views separately.
+    /// Report omitted empty heights, column layout, array ranges and pivot views.
     pub(crate) fn dump_layout(
         &self,
         index: usize,
         set: &mut dyn FnMut(&str, crate::Props<'static>, bool),
-    ) -> Result<(bool, bool, bool)> {
+    ) -> Result<[bool; 4]> {
         use crate::value::{Length, LengthStyle};
         use crate::{Key, Props};
         let super::node::Item::Sheet(sheet) = self.item() else {
-            return Ok((false, false, false));
+            return Ok([false; 4]);
         };
         if !sheet.handle.is_grid() {
-            return Ok((false, false, false));
+            return Ok([false; 4]);
         }
         let flags = |hidden: bool, level: u8, collapsed: bool| {
             let mut props = Props::new();
@@ -633,6 +675,14 @@ impl super::Node<'_> {
         };
         self.file().finish(|| {
             let worksheet = sheet.handle.eager_worksheet()?;
+            let omissions = |heights, columns| {
+                [
+                    heights,
+                    columns,
+                    worksheet.array_formulas().len() != 0,
+                    worksheet.source_pivot_table_count() != 0,
+                ]
+            };
             let default_height = worksheet.layout().default_row_height_twips();
             // If the heights alone cannot fit, avoid rendering thousands
             // of paths and lengths only to discard them at the end.
@@ -643,7 +693,7 @@ impl super::Node<'_> {
                     .filter(|row| {
                         row.first_cell_column() == row.last_cell_column_exclusive()
                             && row.height_twips() != default_height
-                            && (1..=8180).contains(&row.height_twips())
+                            && (2..=8180).contains(&row.height_twips())
                             && row.outline_level() == 0
                             && !row.is_collapsed()
                             && !row.is_hidden()
@@ -660,7 +710,7 @@ impl super::Node<'_> {
                 if !populated && skip_heights && props.is_empty() {
                     continue;
                 }
-                if (populated || height != default_height) && (1..=8180).contains(&height) {
+                if (populated || height != default_height) && (2..=8180).contains(&height) {
                     let length = Length::from_twips(i32::from(height)).display(LengthStyle::Points);
                     props.push(Key::wire("height"), length.to_string());
                 }
@@ -696,11 +746,7 @@ impl super::Node<'_> {
                 }
             }
             if !has_column_edits {
-                return Ok((
-                    skip_heights,
-                    omitted,
-                    worksheet.source_pivot_table_count() != 0,
-                ));
+                return Ok(omissions(skip_heights, omitted));
             }
             for column in 0..=u8::MAX {
                 let Some(layout) = worksheet.column_layout(column) else {
@@ -726,11 +772,7 @@ impl super::Node<'_> {
                 let step = crate::node::PathStep::column("col", u32::from(column));
                 set(&format!("/sheet[{index}]/{step}"), props, true);
             }
-            Ok((
-                skip_heights,
-                omitted,
-                worksheet.source_pivot_table_count() != 0,
-            ))
+            Ok(omissions(skip_heights, omitted))
         })
     }
 }

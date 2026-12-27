@@ -198,6 +198,30 @@ enum Source {
     Mtef(Vec<u8>),
 }
 
+impl Source {
+    // Test the representation the caller actually read. Parsing and writing
+    // it again can change empty tags, run properties or matrix layout.
+    fn matches(&self, node: &Node<'_>) -> Result<bool> {
+        Ok(match (self, &node.value) {
+            (Self::Omml(text), Value::Math(math)) => math.omml() == text,
+            (Self::Omml(text), Value::Equation(block)) => {
+                display_omml(block)?.as_ref() == Some(text)
+            },
+            (Self::Latex(text), Value::Math(math)) => latex(math.omml()).as_ref() == Some(text),
+            (Self::Latex(text), Value::Equation(block)) => {
+                super::props::equation_latex(block)?.as_ref() == Some(text)
+            },
+            #[cfg(feature = "equation")]
+            (Self::Latex(text), Value::Object(object)) => object.latex(node).as_ref() == Some(text),
+            #[cfg(feature = "equation")]
+            (Self::Mtef(bytes), Value::Object(object)) => {
+                matches!(object.native(node), Some(Ok(stream)) if stream.as_slice() == bytes)
+            },
+            _ => false,
+        })
+    }
+}
+
 /// An admitted `add` or `set`: the requested mode, the content and, for a
 /// new equation object, its ProgID.
 struct Request {
@@ -224,7 +248,7 @@ enum Mode {
 /// `omml` and `mtef`, the `mode`, which `set` also takes alone, and, for
 /// `add`, the `progId`.
 fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
-    let props = crate::format::equation::inputs(props, cfg!(feature = "markdown-equations"))?;
+    let props = crate::format::equation::inputs(props, FileFormat::Docx)?;
     let mut mode = None;
     let mut source = None;
     let mut prog_id = None;
@@ -939,8 +963,17 @@ impl Docx {
         }
         let request = request(props, Operation::Set)?;
         let mut targets = Vec::with_capacity(nodes.len());
+        let mut mode_only = Vec::new();
         for node in nodes {
-            targets.push(Target::of(self, node)?);
+            if let Some(source) = &request.source
+                && source.matches(node)?
+            {
+                if request.mode.is_some() {
+                    mode_only.push(Target::of(self, node)?);
+                }
+            } else {
+                targets.push(Target::of(self, node)?);
+            }
         }
         let source = request.source.as_ref();
         let inline = source
@@ -959,6 +992,7 @@ impl Docx {
             .transpose()?;
         let objects = targets
             .iter()
+            .chain(&mode_only)
             .any(|target| matches!(target.which, Which::Object(_)));
         if objects && request.mode == Some(Mode::Display) {
             return Err(error(
@@ -969,10 +1003,17 @@ impl Docx {
         }
         #[cfg(not(feature = "equation"))]
         if objects && source.is_some() {
-            return Err(object::unavailable());
+            let key = props
+                .iter()
+                .find(|(key, _)| !key.eq_ignore_ascii_case("mode"))
+                .map_or("latex", |(key, _)| key.as_str());
+            return Err(crate::format::equation::unavailable(key));
         }
         self.owner().check_source()?;
-        let stories = targets.iter().any(|target| target.story.is_some());
+        let stories = targets
+            .iter()
+            .chain(&mode_only)
+            .any(|target| target.story.is_some());
         let mut edit = self.equation_edit(editor, stories || objects)?;
         for target in targets.iter().filter(|_| source.is_some()) {
             if let Which::Object(index) = target.which {
@@ -1024,6 +1065,7 @@ impl Docx {
             })?;
         }
         if let Some(mode) = request.mode {
+            targets.extend(mode_only);
             // From the end, so that no change moves another place.
             last_first(&mut targets);
             for target in &targets {

@@ -4,7 +4,7 @@ use super::{read, signed_opc};
 use crate::File;
 
 #[test]
-fn a_signed_docx_dump_reports_the_pictures_it_skips() {
+fn a_signed_docx_dump_carries_the_same_pictures() {
     let plain =
         read("Open-XML-SDK/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestFiles/svg.docx");
     let signed = crate::open_bytes(signed_opc(&plain)).unwrap();
@@ -18,6 +18,15 @@ fn a_signed_docx_dump_reports_the_pictures_it_skips() {
             .collect::<Vec<_>>()
     };
     let expected = messages(&crate::open_bytes(plain).unwrap());
-    assert!(expected.iter().any(|m| m.contains("skipped pictures")));
+    assert!(!expected.iter().any(|m| m.contains("skipped pictures")));
+    let dump = signed.dump().unwrap();
+    let pictures = dump.items().last().unwrap().props.as_ref().unwrap();
+    assert_eq!(
+        pictures
+            .iter()
+            .filter(|(key, _)| key.as_str().starts_with("media/"))
+            .count(),
+        2
+    );
     assert_eq!(messages(&signed), expected);
 }

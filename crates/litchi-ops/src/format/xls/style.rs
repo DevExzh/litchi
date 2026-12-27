@@ -263,6 +263,9 @@ pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static
         CellKey::Type
         | CellKey::Runs
         | CellKey::Formula
+        | CellKey::Evaluated
+        | CellKey::ArrayFormula
+        | CellKey::ArrayRef
         | CellKey::CachedValue
         | CellKey::Empty
         | CellKey::Link

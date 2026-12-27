@@ -26,6 +26,12 @@ use quick_xml::reader::NsReader;
 
 /// The markup-compatibility namespace (ECMA-376 Part 3).
 pub const MCE: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+/// End of a compatibility block created for a standalone equation. A
+/// picture fallback or empty text alone cannot distinguish a generated
+/// frame from a user's drawing. If another producer drops the comment,
+/// removing the last equation conservatively leaves the drawing in place.
+pub const EQUATION_FRAME_END: &str = "<!--litchi:equation-frame--></mc:AlternateContent>";
 /// The Office 2010 drawing namespace that holds `a14:m`.
 pub const A14: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
 /// The Office Math namespace.

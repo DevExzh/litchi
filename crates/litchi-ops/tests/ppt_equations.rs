@@ -68,7 +68,8 @@ fn writes_need_the_equation_feature() {
         let error = file
             .set(EQUATION, props! { litchi_ops::Key::wire("latex") => "x" })
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
         let error = file.remove(EQUATION).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
@@ -77,7 +78,8 @@ fn writes_need_the_equation_feature() {
                 NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
     }
 }
 

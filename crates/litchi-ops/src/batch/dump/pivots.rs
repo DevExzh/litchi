@@ -3,7 +3,7 @@
 use super::{Code, ElementKind, Error, Node, Out};
 use crate::BatchMode;
 use litchi_core::FileFormat;
-use litchi_xlsx::Address;
+use litchi_xlsx::{Address, Rect};
 
 #[derive(Default)]
 pub(super) struct Pivots {
@@ -24,15 +24,17 @@ impl Pivots {
         }
     }
 
-    pub(super) fn emit(self, out: &mut Out, file: &crate::File) {
+    /// Returns the sheets and areas of the pivots that the commands recreate
+    /// together with their merged labels.
+    pub(super) fn emit(self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
         if self.sheets.is_empty() {
-            return;
+            return Vec::new();
         }
-        self.replay(out, file);
+        self.replay(out, file)
     }
 
     #[cold]
-    fn replay(self, out: &mut Out, file: &crate::File) {
+    fn replay(self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
         // A report add owns a workbook history entry. Limit the number of
         // entries and their input, including all escaped worksheet text.
         let bounded = self.sheets.len() <= 8
@@ -50,7 +52,7 @@ impl Pivots {
             for index in self.sheets {
                 skipped(out, index);
             }
-            return;
+            return Vec::new();
         }
         let mut plans = Vec::new();
         for index in self.sheets {
@@ -103,12 +105,13 @@ impl Pivots {
                     })
                     .is_some()
             {
-                return;
+                return plans.into_iter().map(|plan| (plan.0, plan.1)).collect();
             }
             out.items = original;
         }
         for (index, _, _, _, _) in plans {
             skipped(out, index);
         }
+        Vec::new()
     }
 }

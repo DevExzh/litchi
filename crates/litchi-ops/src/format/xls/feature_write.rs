@@ -174,6 +174,16 @@ impl Xls {
         })
     }
 
+    /// Commit one leaf edit and publish it. Every feature write ends here.
+    #[inline(never)]
+    fn commit_features(
+        &self,
+        edit: sf::edit::Edit,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        self.publish_features(edit.commit().map_err(native)?, limits)
+    }
+
     pub(super) fn feature_edit(&self, maximum: usize) -> Result<sf::edit::Edit> {
         self.preflight_snapshot_bytes(
             maximum,
@@ -190,11 +200,13 @@ macro_rules! publish {
     ($file:expr, $limits:expr, |$edit:ident| $body:expr) => {{
         let mut $edit = $file.feature_edit($limits.max_snapshot_bytes())?;
         let value = { $body };
-        let commit = $edit.commit().map_err(native)?;
-        ($file.publish_features(commit, $limits)?, value)
+        ($file.commit_features($edit, $limits)?, value)
     }};
 }
 
+mod cell_link;
+pub(super) use cell_link::visible_label;
+mod dropdown;
 pub(super) mod filter;
 #[path = "name_write.rs"]
 mod name_write;
@@ -834,46 +846,6 @@ fn hyperlink(
 }
 
 impl Xls {
-    pub(super) fn set_cell_link(
-        &self,
-        sheet: usize,
-        at: litchi_xls::cell_values::Reference,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        use super::spec::{CellKey, LINK_TABLE};
-        let mut target = None;
-        let mut tooltip = None;
-        let mut staged = 0usize;
-        for (key, _, arg) in admit(&LINK_TABLE, Operation::Set, props)? {
-            let text = arg.text().unwrap_or_default();
-            staged = staged
-                .saturating_add(text.len())
-                .saturating_add(size_of::<String>());
-            if staged > limits.max_staged_bytes() {
-                return Err(super::write::staged_limit(
-                    staged,
-                    limits.max_staged_bytes(),
-                ));
-            }
-            match key {
-                CellKey::Link => target = Some(text),
-                CellKey::Tooltip => tooltip = Some(text),
-                _ => {
-                    return Err(error(
-                        Code::InvalidArgument,
-                        "set hyperlink properties separately",
-                    ));
-                },
-            }
-        }
-        let (commit, ()) = publish!(self, limits, |edit| {
-            edit.set_cell_link(sheet, at, target.as_deref(), tooltip.as_deref())
-                .map_err(native)?;
-        });
-        Ok(commit)
-    }
-
     fn add_hyperlink(
         &self,
         parent: &Parent,
@@ -2764,8 +2736,15 @@ impl DvState {
         }
     }
 
-    fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
-        for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
+    fn apply(
+        &mut self,
+        file: &Xls,
+        sheet: usize,
+        props: &Props<'_>,
+        operation: Operation,
+    ) -> Result<()> {
+        let admitted = dropdown::admit_fields(file, sheet, props, operation)?;
+        for (key, name, arg) in admitted {
             let text = || arg.text().unwrap_or_default();
             match key {
                 ValidationKey::Choices => {
@@ -2833,6 +2812,7 @@ impl DvState {
                         })?;
                 },
                 ValidationKey::InCellDropdown => self.dropdown = arg.flag(),
+                ValidationKey::ShowDropDown => self.dropdown = !arg.flag(),
             }
         }
         for (formula, key) in [(&self.formula1, "formula1"), (&self.formula2, "formula2")] {
@@ -2967,7 +2947,7 @@ impl Xls {
             error_title: None,
             error: None,
         };
-        state.apply(props, Operation::Add)?;
+        state.apply(self, parent.sheet, props, Operation::Add)?;
         let existing = self.features_of(parent.sheet, Kind::DataValidation)?;
         if existing.iter().any(|feature| match &feature.data {
             Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
@@ -3003,7 +2983,16 @@ impl Xls {
             ));
         };
         let mut state = DvState::of(current);
-        state.apply(props, Operation::Set)?;
+        state.apply(self, sheet, props, Operation::Set)?;
+        if state.dropdown != current.suppress_dropdown
+            && props.iter().all(|(k, _)| {
+                k.eq_ignore_ascii_case("showDropDown") || k.eq_ignore_ascii_case("inCellDropdown")
+            })
+        {
+            let edit = self.feature_edit(limits.max_snapshot_bytes())?;
+            let commit = self.publish_features(edit.commit().map_err(native)?, limits)?;
+            return Ok(commit);
+        }
         if let Some(items) = state.choices {
             let (commit, ()) = publish!(self, limits, |edit| edit
                 .set_validation_choices(sheet, &current.ranges, &items)
@@ -3289,7 +3278,10 @@ fn equation_input(
     operation: Operation,
     limits: &SemanticLimits,
 ) -> Result<(Option<EquationContent>, Option<String>)> {
-    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
+    if !cfg!(feature = "equation") {
+        return Err(crate::format::equation::disabled(props));
+    }
+    let props = crate::format::equation::inputs(props, FileFormat::Xls)?;
     let mut content = None;
     let mut anchor = None;
     for (key, name_key, arg) in admit(&features::EQUATION_TABLE, operation, &props)? {
