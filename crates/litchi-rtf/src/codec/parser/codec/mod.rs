@@ -1181,10 +1181,7 @@ fn resolve_row_geometry(
         repaired,
     )?);
     if state.table_indent_value.is_some() || state.table_indent_unit.is_some() {
-        geometry.read_indent(
-            state.table_indent_unit.unwrap_or(3),
-            state.table_indent_value.unwrap_or(0),
-        );
+        geometry.read_indent(state.table_indent_unit, state.table_indent_value);
     }
     geometry.validate()?;
     Ok(geometry)

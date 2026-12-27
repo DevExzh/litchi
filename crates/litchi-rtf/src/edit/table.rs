@@ -347,7 +347,7 @@ impl Controls {
         }
         if let Some(n) = patch.indent
             && !match number(words, "tblindtype") {
-                Some(0..=2) => current == Some(n),
+                None | Some(0..=2) => current == Some(n),
                 _ => number(words, "tblind") == Some(n),
             }
         {
@@ -403,8 +403,8 @@ impl Controls {
     }
 }
 
-// Word places the text of a left-aligned table one half-gap inside
-// the row edge. Move all cell boundaries with that edge.
+// The text starts one left padding inside the edge of a left-aligned row.
+// Move all cell boundaries with that edge.
 fn left_edge(alignment: Option<Align>, indent: Option<i32>, gap: u16) -> Option<i32> {
     indent
         .filter(|_| matches!(alignment, None | Some(Align::Left)))
@@ -412,6 +412,18 @@ fn left_edge(alignment: Option<Align>, indent: Option<i32>, gap: u16) -> Option<
 }
 
 impl TableFormat {
+    /// Grid origin required by this indent, including any simultaneous
+    /// change to the left padding or alignment.
+    #[must_use]
+    pub fn row_left_edge(&self, row: &Row<'_>) -> Option<i32> {
+        let padding = self.padding[2].unwrap_or_else(|| row.geometry().effective_left_padding());
+        left_edge(
+            self.alignment.or(row.layout().alignment),
+            self.indent,
+            padding,
+        )
+    }
+
     /// Left edge of a new row whose columns span `width` twips, if both
     /// edges fit the RTF table geometry limits.
     #[must_use]
@@ -464,12 +476,7 @@ impl Rewrite<'_> {
             row_edit.row(words, patch, row.geometry().indent().map(|i| i.value()))?;
         }
         let original = number(words, "trleft").unwrap_or(0);
-        let left = left_edge(
-            patch.alignment.or(row.layout().alignment),
-            patch.indent,
-            row.geometry().half_gap_twips().unwrap_or_default(),
-        )
-        .unwrap_or(original);
+        let left = patch.row_left_edge(row).unwrap_or(original);
         if left != original {
             row_edit.set(&["trleft"], &format!(r"\trleft{left}"));
         }

@@ -256,3 +256,21 @@ fn canonical_output_retains_word_indent_units_and_unknown_codes() {
         assert!(write(&doc).contains(&controls));
     }
 }
+
+#[test]
+fn missing_indent_unit_stays_missing_on_canonical_output() {
+    let input = r"{\rtf1\ansi\trowd\trgaph108\trleft200\tblind-180\cellx3080\pard\intbl abc\cell\row\pard end}";
+    let doc = Tree::parse(input, litchi_rtf::read::OpenOptions::default()).unwrap();
+    let saved = write(&doc);
+    assert!(saved.contains(r"\tblind-180"));
+    assert!(!saved.contains(r"\tblindtype"));
+    let reopened = Tree::parse(&saved, litchi_rtf::read::OpenOptions::default()).unwrap();
+    assert_eq!(
+        reopened.tables()[0].rows()[0]
+            .geometry()
+            .indent()
+            .unwrap()
+            .value(),
+        308
+    );
+}

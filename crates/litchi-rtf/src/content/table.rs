@@ -256,6 +256,7 @@ pub struct TableRowGeometry {
     trailing_invisible_width: Option<TablePreferredWidth>,
     auto_fit: bool,
     indent: Option<indent::Indent>,
+    indent_padding: Option<u16>,
 }
 impl TableRowGeometry {
     #[must_use]
@@ -1180,7 +1181,7 @@ impl<'a> Row<'a> {
     }
     #[must_use]
     pub fn geometry(&self) -> TableRowGeometry {
-        self.geometry
+        self.geometry.with_row_padding(&self.padding)
     }
     pub fn set_geometry(&mut self, value: TableRowGeometry) {
         self.geometry = value;

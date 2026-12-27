@@ -845,8 +845,12 @@ impl<W: Write + ?Sized> Writer<W> {
             self.write_control_word("trautofit", Some(1))?;
         }
         if let Some((unit, value)) = geometry.wire_indent() {
-            self.write_control_word("tblind", Some(value))?;
-            self.write_control_word("tblindtype", Some(unit))?;
+            if value.is_some() {
+                self.write_control_word("tblind", value)?;
+            }
+            if unit.is_some() {
+                self.write_control_word("tblindtype", unit)?;
+            }
         }
         Ok(())
     }

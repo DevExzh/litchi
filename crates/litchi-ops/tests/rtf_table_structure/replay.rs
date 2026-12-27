@@ -336,3 +336,79 @@ fn cell_line_breaks_warn_once_while_paragraph_breaks_replay_exactly() {
         assert_eq!(cells(&replay(source.as_bytes())), ["A\nB\nC"]);
     }
 }
+
+#[test]
+fn indent_without_a_twip_unit_uses_row_padding_or_the_gap() {
+    for (options, expected) in [
+        (
+            r"\tblindtype1\trpaddl360\trpaddfl3\trpaddr360\trpaddfr3",
+            560,
+        ),
+        ("", 308),
+        (
+            r"\tblindtype0\trpaddl360\trpaddfl3\trpaddr150\trpaddfr3",
+            560,
+        ),
+        (r"\tblindtype2\trpaddl0\trpaddfl3", 200),
+        (r"\trpaddl360", 308),
+        (r"\tblindtype1\trpaddr240\trpaddfr3", 200),
+        (r"\tblindtype1\trpaddl360\trpaddfl3\clpadl420\clpadfl3", 560),
+    ] {
+        let source = format!(
+            r"{{\rtf1\ansi\trowd\trgaph108\trleft200\tblind-180{options}\cellx3080\pard\intbl abc\cell\row\pard end}}"
+        );
+        let file = open_bytes(source.as_bytes()).unwrap();
+        let set = |n| Props::new().with(Key::wire("indent"), n);
+        for f in [&file, &replay(source.as_bytes())] {
+            let p = f.get(TABLE).unwrap();
+            let value = p
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "indent")
+                .unwrap()
+                .to_string();
+            assert_eq!(value, expected.to_string(), "{options}");
+        }
+        assert_eq!(
+            file.set(TABLE, set(expected)).unwrap().to_bytes().unwrap(),
+            source.as_bytes()
+        );
+        let edited = file.set(TABLE, set(400)).unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        let row = &doc.tables()[0].rows()[0];
+        let left = 400 - (expected - 200);
+        assert_eq!(row.geometry().left_edge_twips(), Some(left));
+        assert_eq!(row.cells()[0].right_boundary(), Some(left + 2880));
+        assert_eq!(row.geometry().indent().unwrap().value(), 400);
+        assert_eq!(
+            edited.set(TABLE, set(400)).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn padding_and_indent_use_the_new_padding_in_either_order() {
+    let source = br"{\rtf1\ansi\trowd\trgaph108\trleft200\tblind-180\cellx3080\pard\intbl abc\cell\row\pard end}";
+    for props in [
+        Props::new()
+            .with(Key::wire("indent"), 308)
+            .with(Key::wire("padding"), 360),
+        Props::new()
+            .with(Key::wire("padding"), 360)
+            .with(Key::wire("indent"), 308),
+    ] {
+        let file = open_bytes(source.as_slice())
+            .unwrap()
+            .set(TABLE, props)
+            .unwrap();
+        let bytes = file.to_bytes().unwrap();
+        let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        let row = &doc.tables()[0].rows()[0];
+        assert_eq!(row.geometry().indent().unwrap().value(), 308);
+        assert_eq!(row.geometry().left_edge_twips(), Some(-52));
+        assert_eq!(row.cells()[0].right_boundary(), Some(2828));
+    }
+}

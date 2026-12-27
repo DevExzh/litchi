@@ -299,7 +299,7 @@ pub(super) fn set(
             })
             .map_err(|e| e.with_property_wire(key.as_str()))?;
     }
-    if let Some(n) = patch.indent {
+    if patch.indent.is_some() {
         let key = props
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("indent"))
@@ -318,17 +318,11 @@ pub(super) fn set(
                         "cannot change an unrecognized RTF table indent unit",
                     ));
                 }
-                if matches!(
-                    patch.alignment.or(row.layout().alignment),
-                    None | Some(Align::Left)
-                ) {
-                    let left = n - i32::from(geometry.half_gap_twips().unwrap_or_default());
-                    if left < -31680 {
-                        return Err(super::appearance::unsupported(
-                            key.as_str(),
-                            "RTF row edge outside table limits",
-                        ));
-                    }
+                if patch.row_left_edge(row).is_some_and(|left| left < -31680) {
+                    return Err(super::appearance::unsupported(
+                        key.as_str(),
+                        "RTF row edge outside table limits",
+                    ));
                 }
             }
         }
