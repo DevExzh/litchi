@@ -625,7 +625,9 @@ pub(crate) fn build_chart_sp_container(
             shape_id,
             ShapeFlags::HAVE_ANCHOR
                 | ShapeFlags::HAVE_SPT
-                | if frame.preview.is_some() {
+                | if frame.media && frame.preview.is_some() {
+                    ShapeFlags::HAVE_MASTER
+                } else if frame.preview.is_some() {
                     ShapeFlags::OLE_SHAPE
                 } else {
                     ShapeFlags::empty()

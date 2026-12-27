@@ -1153,6 +1153,13 @@ impl Writer<'_, '_, '_> {
                             object,
                         )
                         .map_err(write_error)?;
+                    if let Some(image) = fallback
+                        && let Some(id) = self.picture(image.0, location)?
+                    {
+                        self.builder
+                            .set_last_media_preview(slide, id)
+                            .map_err(write_error)?;
+                    }
                     self.recorder.converted(Category::Media, 1);
                     return Ok(());
                 }

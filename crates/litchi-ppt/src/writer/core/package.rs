@@ -722,6 +722,7 @@ impl Builder {
                         plan.ex_obj_id,
                     )?;
                     frame.media = true;
+                    frame.preview = object.preview;
                     object_frames.push(frame);
                 }
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {

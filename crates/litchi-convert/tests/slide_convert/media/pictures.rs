@@ -40,3 +40,22 @@ fn invalid_anchor_does_not_register_an_unused_sound() {
         assert!(pres.embedded_sounds().unwrap().is_none());
     }
 }
+
+#[test]
+fn media_click_and_reference_survive_an_office_rectangle() {
+    let mut ppt = convert_ok(
+        &authored(vec![audio(2, WAV, None)]),
+        FileFormat::Ppt,
+        "frame",
+    )
+    .output;
+    // PowerPoint can change the picture-frame Sp record to a rectangle on save.
+    let at = ppt
+        .windows(8)
+        .position(|w| w == [0xb2, 4, 10, 0xf0, 8, 0, 0, 0])
+        .unwrap();
+    ppt[at..at + 2].copy_from_slice(&0x12_u16.to_le_bytes());
+    let back = convert_ok(&ppt, FileFormat::Pptx, "resaved");
+    assert_eq!(wave_parts(&back.output), [WAV]);
+    assert!(slide_xml(&back.output, 1).contains("ppaction://media"));
+}

@@ -1362,9 +1362,20 @@ impl Reader<'_, '_, '_> {
                 })
             })
             .map(|kind| Placeholder { kind, index: 0 });
-        let click = self.click(shape);
+        let actions = shape.interactions().unwrap_or_default();
+        let click = self.click(&actions);
 
-        let kind = shape.kind();
+        // On save PowerPoint can replace a picture without a poster by a
+        // rectangle, retaining its play action and external-object reference.
+        let kind = if actions
+            .iter()
+            .any(|a| a.action == litchi_ppt::InteractionAction::Media)
+            && shape.external_object_id().ok().flatten().is_some()
+        {
+            Kind::Picture
+        } else {
+            shape.kind()
+        };
         let mut converted = match kind {
             Kind::Group | Kind::Table => {
                 let bounds = shape.group_bounds().copied();
@@ -1692,8 +1703,7 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    fn click(&mut self, shape: &odraw::Shape<'_>) -> Option<Link> {
-        let interactions = shape.interactions().ok()?;
+    fn click(&mut self, interactions: &[litchi_ppt::Interaction]) -> Option<Link> {
         let interaction = interactions
             .iter()
             .find(|interaction| interaction.trigger == litchi_ppt::InteractionTrigger::Click)?;

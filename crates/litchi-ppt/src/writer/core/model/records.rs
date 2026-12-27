@@ -12,6 +12,28 @@ use crate::writer::persist::PersistPtrBuilder;
 use crate::writer::records::{RecordBuilder, record_type};
 
 impl Builder {
+    /// Set the poster of the last media frame on the slide.
+    ///
+    /// # Errors
+    ///
+    /// The frame and its picture must already be registered.
+    pub fn set_last_media_preview(
+        &mut self,
+        slide: usize,
+        picture: crate::writer::PictureId,
+    ) -> Result<(), WriteError> {
+        if u32::from(picture) as usize > self.blip_store.len() {
+            return Err(WriteError::InvalidData("unknown media poster".into()));
+        }
+        let frame = self
+            .slides
+            .get_mut(slide)
+            .and_then(|s| s.media_objects.last_mut())
+            .ok_or_else(|| WriteError::InvalidData("missing media frame".into()))?;
+        frame.preview = Some(picture);
+        Ok(())
+    }
+
     pub(in crate::writer::core) fn plan_media_objects(
         slides: &[super::WritableSlide],
         hyperlink_seed: u32,

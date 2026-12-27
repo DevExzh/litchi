@@ -245,3 +245,11 @@ fn rewrite_slide(input: &[u8], edit: impl FnOnce(String) -> String) -> Vec<u8> {
 
 #[path = "media/pictures.rs"]
 mod pictures;
+
+#[test]
+fn wav_frames_keep_their_poster() {
+    let src = fixture("powerpoint-media-objects.pptx");
+    let ppt = convert_ok(&src, FileFormat::Ppt, "poster");
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "poster");
+    assert!(slide_xml(&back.output, 3).contains("<a:blip r:embed="));
+}

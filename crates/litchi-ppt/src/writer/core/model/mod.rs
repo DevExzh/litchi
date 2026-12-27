@@ -396,6 +396,7 @@ pub(super) struct PositionedMedia {
     pub(super) width: i32,
     pub(super) height: i32,
     pub(super) object: ExternalMediaObject,
+    pub(super) preview: Option<PictureId>,
 }
 
 fn group_shape_count(group: &WritableGroup) -> u32 {
