@@ -387,8 +387,9 @@ impl Projection {
         }
     }
 
-    // Only overflow requires a look at the old assignments. Comparing by
-    // both meaning and location excludes unused styles and other sheets.
+    // Inspect coverage only on overflow. A replacement or deletion must
+    // account for the old occurrence too, even though it can no longer
+    // displace a rule at its former position.
     #[cold]
     fn lost(
         &mut self,
@@ -396,35 +397,40 @@ impl Projection {
         rules: &Rules,
         cutoff: usize,
         names: &BTreeMap<String, String>,
+        styles: &mut styles::Styles,
+        update: &Update<'_>,
     ) -> Result<()> {
         use super::column_letters;
-        let mut previous: BTreeMap<String, Vec<Rect>> = BTreeMap::new();
-        for format in imported(grid.xml, grid.spans, grid.table, grid.sheet)? {
-            for rule in format.conditions() {
-                if let Some(map) = render(rule, names) {
-                    previous.entry(map).or_default().extend(
-                        format
-                            .target_range_addresses
-                            .iter()
-                            .filter_map(|s| parse_address(s).map(|(_, r)| r)),
-                    );
+        let covered = if let Update::Sheet(_, changed, Some(old)) = update {
+            let mut prior = Rules::default();
+            let mut removed = 0..0;
+            for (pos, &i) in old.formats.iter().enumerate() {
+                let start = prior.ranges.len();
+                prior.push(&parse_format(old.xml, old.spans, i)?, names);
+                if pos == changed.start {
+                    removed = start..prior.ranges.len();
                 }
             }
-        }
-        for &((top, left, bottom, right), i) in &rules.ranges {
-            if i < cutoff {
+            let mut covered = grid::coverage(grid, &prior, styles)?;
+            // All unchanged ranges keep their relative position. Newly
+            // requested ranges get the ordinary skipped-rule warning.
+            let added = rules
+                .ranges
+                .iter()
+                .filter(|&&(_, i)| changed.contains(&rules.owners[i]))
+                .count();
+            covered.splice(removed, std::iter::repeat_n(false, added));
+            covered
+        } else {
+            grid::coverage(grid, rules, styles)?
+        };
+        for (&((top, left, bottom, right), i), mapped) in rules.ranges.iter().zip(covered) {
+            if i < cutoff || !mapped {
                 continue;
             }
             let Some(&index) = rules.owners.get(i) else {
                 continue;
             };
-            if !lookup(&previous, &rules.maps[i]).is_some_and(|areas| {
-                areas
-                    .iter()
-                    .any(|&(a, b, c, d)| a <= bottom && c >= top && b <= right && d >= left)
-            }) {
-                continue;
-            }
             if !self.displaced.is_empty() {
                 self.displaced.push_str(", ");
             }
@@ -442,6 +448,13 @@ impl Projection {
     }
 }
 
+// Borrow the original sheet scan for the rare overflow check.
+pub(crate) struct Original<'a> {
+    pub(super) xml: &'a str,
+    pub(super) spans: &'a [Span],
+    pub(super) formats: &'a [usize],
+}
+
 // Clear the map before checking whether its named style can go. This also
 // makes deleting the last map-only rule observable, even though promoting
 // it and dropping its extension leave identical sheet markup.
@@ -450,6 +463,7 @@ pub(super) fn edited(
     sheet: &str,
     max: usize,
     affected: Range<usize>,
+    original: Original<'_>,
     notice: &mut Projection,
 ) -> Result<Vec<u8>> {
     let package = Archive::from_bytes(bytes)?;
@@ -457,7 +471,7 @@ pub(super) fn edited(
         &package,
         &package,
         max,
-        Update::Sheet(sheet, affected),
+        Update::Sheet(sheet, affected, Some(original)),
         notice,
     )?
     .unwrap_or_else(|| package.into_bytes()))
@@ -465,7 +479,7 @@ pub(super) fn edited(
 
 pub(crate) enum Update<'a> {
     Changed(&'a dyn Fn(&str) -> Option<Range<usize>>),
-    Sheet(&'a str, Range<usize>),
+    Sheet(&'a str, Range<usize>, Option<Original<'a>>),
     Reconcile(&'a str),
 }
 
@@ -552,7 +566,7 @@ pub(crate) fn refresh(
     let mut styles = styles::Styles::read(xml, &spans, &names)?;
     let mut edits = Vec::new();
     let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
-    if let Update::Sheet(sheet, _) = &update {
+    if let Update::Sheet(sheet, ..) = &update {
         styles.prepare_sheet(xml, &spans, &tables, sheet, &names)?;
     }
     let mut requests = Vec::new();
@@ -579,7 +593,7 @@ pub(crate) fn refresh(
             Some((prev, index))
         });
         let ignore = match update {
-            Update::Sheet(name, _) | Update::Reconcile(name) => name != sheet,
+            Update::Sheet(name, ..) | Update::Reconcile(name) => name != sheet,
             Update::Changed(_) => existing.is_some_and(|(prev, i)| {
                 old[prev[i].start..prev[i].end] == xml[spans[table].start..spans[table].end]
             }),
@@ -596,7 +610,7 @@ pub(crate) fn refresh(
         // precedes a supported comparison. Track the last map needed by
         // this request before the grid applies its sheet-wide cutoff.
         let affected = match &update {
-            Update::Sheet(_, range) => Some(range.clone()),
+            Update::Sheet(_, range, _) => Some(range.clone()),
             Update::Reconcile(_) => None,
             Update::Changed(explicit) => explicit(&sheet),
         };
@@ -657,7 +671,7 @@ pub(crate) fn refresh(
         )?;
         notice.skipped |= needed > cutoff;
         if cutoff < rules.maps.len() && xml.contains(":map") {
-            notice.lost(&grid, &rules, cutoff, &names)?;
+            notice.lost(&grid, &rules, cutoff, &names, &mut styles, &update)?;
         }
         if affected.is_some() || matches!(update, Update::Reconcile(_)) {
             requests.push(Request {

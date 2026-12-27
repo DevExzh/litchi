@@ -194,9 +194,12 @@ impl Styles {
     // Compare the actual assignment, not the style chosen by interning.
     // Defaults participate only where the cell has no direct style.
     pub(super) fn check(&mut self, current: &str, default: &str, maps: &str) {
+        self.inconsistent |= self.actual(current, default) != maps;
+    }
+
+    pub(super) fn actual(&self, current: &str, default: &str) -> &str {
         let name = if current.is_empty() { default } else { current };
-        let actual = lookup(&self.mapped, name).map_or("", |&i| self.bindings[i].maps.as_str());
-        self.inconsistent |= actual != maps;
+        lookup(&self.mapped, name).map_or("", |&i| self.bindings[i].maps.as_str())
     }
 
     // Calc can hoist a mapped cell style into the default of the entire

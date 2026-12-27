@@ -1599,7 +1599,18 @@ pub(crate) fn set_format(
     let bytes = if notice.skipped {
         bytes
     } else {
-        maps::edited(bytes, sheet, max_output, index..index + 1, notice)?
+        maps::edited(
+            bytes,
+            sheet,
+            max_output,
+            index..index + 1,
+            maps::Original {
+                xml: &xml,
+                spans: &spans,
+                formats: &formats,
+            },
+            notice,
+        )?
     };
     drop_unused_styles(&bytes, &previous, max_output)
 }
@@ -1628,7 +1639,18 @@ pub(crate) fn remove_format(
     let bytes = if notice.skipped {
         bytes
     } else {
-        maps::edited(bytes, sheet, max_output, 0..0, notice)?
+        maps::edited(
+            bytes,
+            sheet,
+            max_output,
+            index..index,
+            maps::Original {
+                xml: &xml,
+                spans: &spans,
+                formats: &formats,
+            },
+            notice,
+        )?
     };
     drop_unused_styles(&bytes, &styles_used, max_output)
 }

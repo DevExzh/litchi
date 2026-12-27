@@ -122,10 +122,10 @@ fn cuts(runs: &[RowRun], boundaries: &mut Vec<u32>) {
 }
 
 #[inline(never)]
-fn covering(rules: &Rules, active: &[(u32, u32, usize)], col: u32) -> String {
+fn covering(rules: &Rules, active: &[(u32, u32, usize, usize)], col: u32) -> String {
     let mut maps = String::new();
     let mut prev = None;
-    for &(lo, hi, i) in active {
+    for &(lo, hi, i, _) in active {
         if lo <= col && col <= hi && prev != Some(i) {
             maps.push_str(&rules.maps[i]);
             prev = Some(i);
@@ -160,10 +160,12 @@ pub(super) fn project(
     for &((a, b, c, d), _) in &rules.ranges {
         upper = upper.saturating_add(u64::from(c - a + 1) * u64::from(d - b + 1));
     }
-    let mode = if reconcile {
-        Mode::Reconcile
-    } else {
-        Mode::Write
+    let mode = || {
+        if reconcile {
+            Mode::Reconcile
+        } else {
+            Mode::Write
+        }
     };
     if cutoff > 0 && (upper >= limit || xml.contains("-spanned=") || xml.contains("-repeated=")) {
         let mut costs = vec![0; rules.maps.len() + 1];
@@ -172,7 +174,7 @@ pub(super) fn project(
             rules,
             styles,
             &mut Vec::new(),
-            mode,
+            mode(),
             &mut costs,
             cutoff,
         )?;
@@ -185,15 +187,32 @@ pub(super) fn project(
             }
         }
     }
-    walk(grid, rules, styles, edits, mode, &mut [], cutoff)?;
+    walk(grid, rules, styles, edits, mode(), &mut [], cutoff)?;
     Ok(cutoff)
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
+enum Mode<'a> {
     Write,
     Reconcile,
     Check,
+    Coverage(&'a mut [bool]),
+}
+
+// Consume occurrences in the order of the old catalog on each physical
+// run. One map cannot belong both to a surviving comparison and to an
+// identical, overlapping comparison which Calc alone displays.
+pub(super) fn coverage(grid: &Grid<'_>, rules: &Rules, styles: &mut Styles) -> Result<Vec<bool>> {
+    let mut covered = vec![false; rules.ranges.len()];
+    walk(
+        grid,
+        rules,
+        styles,
+        &mut Vec::new(),
+        Mode::Coverage(&mut covered),
+        &mut [],
+        rules.maps.len(),
+    )?;
+    Ok(covered)
 }
 
 pub(super) fn check(
@@ -219,16 +238,17 @@ fn walk(
     rules: &Rules,
     styles: &mut Styles,
     edits: &mut Vec<Splice>,
-    mode: Mode,
+    mut mode: Mode<'_>,
     costs: &mut [u64],
     cutoff: usize,
 ) -> Result<()> {
     let measure = !costs.is_empty();
+    let inspect = matches!(mode, Mode::Check | Mode::Coverage(_));
     let Grid {
         xml, spans, table, ..
     } = *grid;
     let mut rows = row_runs(xml, spans, table)?;
-    while mode == Mode::Write
+    while matches!(mode, Mode::Write)
         && let Some(last) = rows.last()
         && padding(grid, last, styles, true)?
     {
@@ -256,7 +276,7 @@ fn walk(
     for c in column_runs(xml, spans, table)? {
         let span = &spans[c.span];
         if let Some(name) = attribute(xml, span, DEFAULT)? {
-            if !measure && mode != Mode::Check && styles.mapped(&name) {
+            if !measure && !inspect && styles.mapped(&name) {
                 let mut tag = styles.default_tag(&xml[span.start..span.tag_end], &name)?;
                 tag.push_str(&xml[span.tag_end..span.end]);
                 edits.push((span.start..span.end, compact(tag)?));
@@ -276,7 +296,7 @@ fn walk(
             None => Vec::new(),
         };
         let mut trimmed = None;
-        while mode == Mode::Write
+        while matches!(mode, Mode::Write)
             && let Some(last) = cells.last()
             && padding(grid, last, styles, false)?
         {
@@ -293,8 +313,8 @@ fn walk(
             && at == first
         {
             let ((top, left, _, right), rule) = rules.ranges[idx];
-            let interval = (left, right, rule);
-            let k = active.partition_point(|&(l, r, i)| (i, l, r) < (rule, left, right));
+            let interval = (left, right, rule, idx);
+            let k = active.partition_point(|&(_, _, _, i)| i < idx);
             if top == first {
                 active.insert(k, interval);
             } else {
@@ -302,7 +322,7 @@ fn walk(
             }
             event += 1;
         }
-        for &(left, right, _) in &active {
+        for &(left, right, ..) in &active {
             boundaries.extend([left, right + 1]);
         }
         cuts(&cells, &mut boundaries);
@@ -316,7 +336,7 @@ fn walk(
                 if styles.mapped(name)
                     || active
                         .iter()
-                        .any(|&(left, right, _)| lo <= right && left < hi)
+                        .any(|&(left, right, ..)| lo <= right && left < hi)
                 {
                     boundaries.extend([lo.min(last), hi.min(last)]);
                 }
@@ -379,8 +399,8 @@ fn walk(
                 } else {
                     active
                         .iter()
-                        .find(|&&(a, b, _)| a <= col && col <= b)
-                        .map(|&(_, _, i)| i + 1)
+                        .find(|&&(a, b, ..)| a <= col && col <= b)
+                        .map(|&(_, _, i, _)| i + 1)
                         .or_else(|| parent.as_ref().map(|_| 0))
                 };
                 if let Some(i) = slot {
@@ -391,10 +411,30 @@ fn walk(
                 }
                 continue;
             }
-            let maps = covering(rules, &active, col);
-            styles.check(&current, default, &maps);
-            if mode == Mode::Check {
-                if styles.inconsistent || (cell.is_none() && !maps.is_empty()) {
+            let mut maps = String::new();
+            if let Mode::Coverage(covered) = &mut mode {
+                let mut remaining = styles.actual(&current, default);
+                let mut prev = None;
+                for &(lo, hi, i, area) in &active {
+                    if remaining.is_empty() {
+                        break;
+                    }
+                    if lo <= col && col <= hi && prev != Some(i) {
+                        if let Some((_, rest)) = remaining.split_once(rules.maps[i].as_str()) {
+                            covered[area] = true;
+                            remaining = rest;
+                        }
+                        prev = Some(i);
+                    }
+                }
+            } else {
+                maps = covering(rules, &active, col);
+                styles.check(&current, default, &maps);
+            }
+            if inspect {
+                if matches!(mode, Mode::Check)
+                    && (styles.inconsistent || (cell.is_none() && !maps.is_empty()))
+                {
                     return super::super::invalid(format!(
                         "ODS conditional maps at {}.{}{} do not match the requested rules",
                         grid.sheet,
@@ -442,7 +482,7 @@ fn walk(
                 body.push_str(&tag);
             }
         }
-        if measure || mode == Mode::Check {
+        if measure || inspect {
             if run.is_some_and(|r| end == r.first.saturating_add(r.repeat)) {
                 idx += 1;
             }

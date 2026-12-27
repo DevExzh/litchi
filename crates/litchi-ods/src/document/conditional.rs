@@ -130,14 +130,16 @@ impl Edit {
             &self.before.package,
             self.before.limits.package_bytes,
             match self.steps.as_slice() {
-                [step] if step.op == "sheet.remove" => maps::Update::Sheet(&step.target, 0..0),
+                [step] if step.op == "sheet.remove" => {
+                    maps::Update::Sheet(&step.target, 0..0, None)
+                },
                 [step]
                     if matches!(
                         step.op.as_str(),
                         "conditional-format.add" | "conditional-format.edit"
                     ) =>
                 {
-                    maps::Update::Sheet(&step.target, explicit(&step.target).unwrap_or(0..0))
+                    maps::Update::Sheet(&step.target, explicit(&step.target).unwrap_or(0..0), None)
                 },
                 _ => maps::Update::Changed(&explicit),
             },
