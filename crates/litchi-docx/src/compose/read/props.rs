@@ -500,17 +500,21 @@ pub(super) fn cell(node: Option<Node<'_>>, ids: &Ids) -> CellProps {
         }),
         borders: table_borders(node.child("tcBorders")),
         shading: shading(node.child("shd")),
-        vertical_align: node.child_val("vAlign").and_then(|value| match value {
-            "center" => Some(CellVerticalAlign::Center),
-            "bottom" => Some(CellVerticalAlign::Bottom),
-            "top" => Some(CellVerticalAlign::Top),
-            _ => None,
-        }),
+        vertical_align: vertical_align(node),
         margins: margins(node.child("tcMar")),
         no_wrap: toggle(node, "noWrap").unwrap_or(false),
         fit_text: toggle(node, "tcFitText").unwrap_or(false),
         text_direction: node.child_val("textDirection").and_then(text_direction),
     }
+}
+
+pub(super) fn vertical_align(node: Node<'_>) -> Option<CellVerticalAlign> {
+    node.child_val("vAlign").and_then(|value| match value {
+        "center" => Some(CellVerticalAlign::Center),
+        "bottom" => Some(CellVerticalAlign::Bottom),
+        "top" => Some(CellVerticalAlign::Top),
+        _ => None,
+    })
 }
 
 fn text_direction(value: &str) -> Option<CellTextDirection> {

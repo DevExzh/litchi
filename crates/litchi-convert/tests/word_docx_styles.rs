@@ -472,48 +472,56 @@ fn only_visible_default_table_style_losses_are_reported() {
         color: Some(litchi_core::RGBColor::new(255, 0, 0)),
         shadow: false,
     });
-    for (change, lost) in [
-        (
-            r#"<w:tcPr><w:shd w:val="clear" w:fill="0000FF"/></w:tcPr>"#,
-            false,
-        ),
-        (
-            r#"<w:tcPr><w:shd w:val="clear" w:fill="FFF2CC"/></w:tcPr>"#,
-            false,
-        ),
-        (
-            r#"<w:tcPr><w:tcBorders><w:bottom w:val="nil"/></w:tcBorders></w:tcPr>"#,
-            false,
-        ),
-        (
-            r#"<w:tcPr><w:tcBorders><w:top w:val="nil"/></w:tcBorders></w:tcPr>"#,
-            true,
-        ),
-        (r#"<w:tblStylePr w:type="firstRow"/>"#, false),
-        (
-            r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="AA0000"/></w:tcPr></w:tblStylePr>"#,
-            false,
-        ),
-    ] {
-        let input = docx(
-            &doc,
-            "/word/styles.xml",
-            "</w:style>",
-            &format!("{change}</w:style>"),
-        );
-        for target in TARGETS {
-            let result = convert(&input, target, &Options::new()).unwrap();
-            let found = result.report.findings().iter().any(|f| {
-                matches!(
-                    f.reason,
-                    Reason::FormattingProperty {
-                        name: "table style cell and row formatting"
-                            | "table style row and column formatting",
-                        ..
-                    }
-                )
-            });
-            assert_eq!(found, lost, "{target:?} {change}");
+    for named in [false, true] {
+        let Block::Table(t) = &mut doc.body[0] else {
+            unreachable!()
+        };
+        t.props.style = named.then_some(0);
+        for (change, lost) in [
+            (r#"<w:tcPr><w:vAlign w:val="bottom"/></w:tcPr>"#, true),
+            (r#"<w:tcPr><w:vAlign w:val="top"/></w:tcPr>"#, false),
+            (
+                r#"<w:tcPr><w:shd w:val="clear" w:fill="0000FF"/></w:tcPr>"#,
+                false,
+            ),
+            (
+                r#"<w:tcPr><w:shd w:val="clear" w:fill="FFF2CC"/></w:tcPr>"#,
+                false,
+            ),
+            (
+                r#"<w:tcPr><w:tcBorders><w:bottom w:val="nil"/></w:tcBorders></w:tcPr>"#,
+                false,
+            ),
+            (
+                r#"<w:tcPr><w:tcBorders><w:top w:val="nil"/></w:tcBorders></w:tcPr>"#,
+                true,
+            ),
+            (r#"<w:tblStylePr w:type="firstRow"/>"#, false),
+            (
+                r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="AA0000"/></w:tcPr></w:tblStylePr>"#,
+                false,
+            ),
+        ] {
+            let input = docx(
+                &doc,
+                "/word/styles.xml",
+                "</w:style>",
+                &format!("{change}</w:style>"),
+            );
+            for target in TARGETS {
+                let result = convert(&input, target, &Options::new()).unwrap();
+                let found = result.report.findings().iter().any(|f| {
+                    matches!(
+                        f.reason,
+                        Reason::FormattingProperty {
+                            name: "table style cell and row formatting"
+                                | "table style row and column formatting",
+                            ..
+                        }
+                    )
+                });
+                assert_eq!(found, lost, "{target:?} {change}");
+            }
         }
     }
 }

@@ -4,7 +4,8 @@ use super::dom::Node;
 use super::props::{self, enabled};
 use super::{Aspect, Reader};
 use crate::compose::model::{
-    BorderStyle, Cell, Row, RowProps, Shading, Style, TableAlignment, TableBorders, TableProps,
+    BorderStyle, Cell, CellVerticalAlign, Row, RowProps, Shading, Style, TableAlignment,
+    TableBorders, TableProps,
 };
 
 fn visible(b: TableBorders) -> TableBorders {
@@ -35,21 +36,23 @@ fn changes_lines(
 /// defaults. Only report an effect we can establish on an actual cell.
 #[derive(Default)]
 pub(super) struct Defaults {
-    whole: LinesAndFill,
-    first: LinesAndFill,
+    whole: CellStyle,
+    first: CellStyle,
 }
 
 #[derive(Default)]
-struct LinesAndFill {
+struct CellStyle {
     borders: TableBorders,
     fill: Option<Shading>,
+    align: Option<CellVerticalAlign>,
 }
 
-impl LinesAndFill {
+impl CellStyle {
     fn read(node: Option<Node<'_>>) -> Self {
         Self {
             borders: props::table_borders(node.and_then(|n| n.child("tcBorders"))),
             fill: props::shading(node.and_then(|n| n.child("shd"))),
+            align: node.and_then(props::vertical_align),
         }
     }
 }
@@ -68,8 +71,8 @@ impl Defaults {
             .and_then(|part| part.child("tcPr"));
         (whole.is_some() || first.is_some()).then(|| {
             Box::new(Self {
-                whole: LinesAndFill::read(whole),
-                first: LinesAndFill::read(first),
+                whole: CellStyle::read(whole),
+                first: CellStyle::read(first),
             })
         })
     }
@@ -118,6 +121,13 @@ impl Defaults {
                         losses.1 = true;
                     } else {
                         losses.0 = true;
+                    }
+                }
+                if direct.vertical_align.is_none() {
+                    if first && let Some(align) = self.first.align {
+                        losses.1 |= align != CellVerticalAlign::Top;
+                    } else if let Some(align) = self.whole.align {
+                        losses.0 |= align != CellVerticalAlign::Top;
                     }
                 }
                 if direct.shading.is_none() {

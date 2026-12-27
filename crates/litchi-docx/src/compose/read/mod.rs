@@ -890,7 +890,9 @@ impl<'p> Reader<'p, '_> {
 
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
-        let style = props.style;
+        let style = props
+            .style
+            .filter(|&index| Some(index) != self.default_table_style);
         if !self.conditional_styles.is_empty()
             && self.conditional(style, table_look::shown(node.child("tblPr")))
         {
@@ -936,7 +938,7 @@ impl<'p> Reader<'p, '_> {
                 cells,
             });
         }
-        if props.style.is_none()
+        if style.is_none()
             && let Some(defaults) = &self.default_cells
         {
             let shown = table_look::shown(node.child("tblPr"));
