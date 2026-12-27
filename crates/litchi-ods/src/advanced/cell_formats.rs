@@ -308,13 +308,20 @@ impl CellFormats {
                 return None;
             }
         }
-        if styles.styles.iter().any(|s| {
-            s.node
-                .data_style
-                .as_deref()
-                .is_some_and(|s| s.starts_with("LitchiNumber"))
-        }) {
-            return None;
+        // The point lookup stops at the selected cell style. Excel can
+        // declare its text data style separately in styles.xml.
+        if styles.styles.iter().any(|s| s.node.data_style.is_some()) {
+            let prelude = &xml[..xml.floor_char_boundary(128 * 1024)];
+            if styles.styles.iter().any(|s| {
+                s.node
+                    .data_style
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("LitchiNumber"))
+            }) || common.is_some_and(|s| s.contains("text-style"))
+                || prelude.contains("text-style")
+            {
+                return None;
+            }
         }
         styles.link_parents();
         Some(styles)
@@ -812,4 +819,19 @@ fn point_lookup_finds_common_styles_without_masking_escaped_automatic_names() {
         |name: &str| CellFormats::selected(&content(name), Some(&common), limits, "Default");
     assert!(lookup("ce1").is_some_and(|v| v.common.contains_key("Default")));
     assert!(lookup("Def&#97;ult").is_some_and(|v| v.automatic.contains_key("Default")));
+}
+
+#[test]
+fn automatic_cell_style_can_use_a_common_text_data_style() {
+    let limits = XmlStreamLimits::owner_default_value();
+    let common = format!(
+        r#"<o:document-styles xmlns:o="{OFFICE}" xmlns:s="{STYLE}" xmlns:n="{}"><o:styles><n:text-style s:name="N30"><n:text-content/></n:text-style></o:styles></o:document-styles>"#,
+        super::NUMBER
+    );
+    let content = format!(
+        r#"<o:document-content xmlns:o="{OFFICE}" xmlns:s="{STYLE}"><o:automatic-styles><s:style s:family="table-cell" s:name="ce3" s:data-style-name="N30"/></o:automatic-styles><o:body/></o:document-content>"#
+    );
+    let styles = CellFormats::selected(&content, Some(&common), limits, "ce3")
+        .unwrap_or_else(|| CellFormats::read(&content, Some(&common), limits).unwrap());
+    assert_eq!(styles.number_format("ce3"), Some("@"));
 }
