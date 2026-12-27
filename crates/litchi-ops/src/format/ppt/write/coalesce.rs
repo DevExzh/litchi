@@ -617,25 +617,9 @@ pub(crate) fn shape_plan(
 
     let has_geometry = values.has_geometry();
     let geometry = values.geometry;
-    // Geometry-only and empty payloads follow the one-shot writer's admission
-    // path without decoding a text body. A requested text value reads the
-    // native body once. Unsigned plans borrow the body for comparison, while
-    // signed plans retain the same read as their cancellation proof.
-    // Display text can omit empty paragraphs and trailing whitespace.
-    // Effects refer to the original text atom, including those positions.
-    let timed = values.text.is_some() && cached.effects.targets(shape.id());
-    let body = if timed {
-        file.reader()?
-            .shared_shape_text_runs(slide, shape.id())
-            .map_err(|e| super::text_edit_error(e.into()))?
-    } else {
-        None
-    };
-    let current_text = if let Some(body) = &body {
-        Some(Cow::Borrowed(body.text()))
-    } else if timed {
-        return Ok(None);
-    } else if values.text.is_some() {
+    // Compare with the same projection as get before consulting the
+    // native ranges. A display value can omit blank paragraphs and tabs.
+    let displayed = if values.text.is_some() {
         Some(match shape {
             ShapeEnum::TextBox(textbox) => Cow::Borrowed(textbox.text()),
             ShapeEnum::AutoShape(autoshape) => Cow::Borrowed(autoshape.text()),
@@ -644,23 +628,39 @@ pub(crate) fn shape_plan(
     } else {
         None
     };
-    let text_changed = values
-        .text
-        .as_deref()
-        .is_some_and(|text| current_text.as_deref() != Some(text));
-    // Refuse the text before the command joins a run. Warning mode can then
-    // leave out this property alone.
+    let timed = values.text.is_some() && cached.effects.targets(shape.id());
+    let body = if timed {
+        let Some(body) = file
+            .reader()?
+            .shared_shape_text_runs(slide, shape.id())
+            .map_err(|e| super::text_edit_error(e.into()))?
+        else {
+            return Ok(None);
+        };
+        Some(body)
+    } else {
+        None
+    };
+    let native = body.as_ref().map(|body| body.text());
+    let text_changed =
+        values.text.as_deref() != displayed.as_deref() && values.text.as_deref() != native;
     if text_changed
-        && timed
-        && let Some((before, after)) = current_text.as_deref().zip(values.text.as_deref())
+        && let Some((before, after)) = native.zip(values.text.as_deref())
         && !cached.effects.survive(shape.id(), before, after)
     {
         return Err(super::text::authored_key(super::text::lost_effect(), props));
     }
     let original_text = (file.signature() == crate::format::signature::Signature::Signed)
-        .then(|| current_text.map(|text| text.into_owned()))
+        .then(|| native.or(displayed.as_deref()).map(str::to_owned))
         .flatten();
-    let text = values.text;
+    // An unchanged item can join a run containing other changes. Drop
+    // its text assignment there too. A signed run can cancel an earlier
+    // assignment to this shape and needs its exact original text.
+    let text = if text_changed {
+        values.text
+    } else {
+        original_text.clone()
+    };
     let anchor = if has_geometry {
         let source = Arc::clone(&cached.source);
         let path = Arc::from(vec![position].into_boxed_slice());

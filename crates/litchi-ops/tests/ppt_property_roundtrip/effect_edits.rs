@@ -258,3 +258,49 @@ fn a_repeated_animated_text_includes_its_outer_whitespace() {
         assert!(again.file().to_bytes().unwrap() == first.file().to_bytes().unwrap());
     }
 }
+
+#[test]
+fn assigning_the_display_text_preserves_hidden_paragraphs_even_in_a_compound_edit() {
+    let placeholders = open("poi/test-data/slideshow/45543.ppt");
+    for (source, path) in [
+        (placeholders.clone(), "/slide[1]/shape[2]"),
+        (placeholders, "/slide[11]/shape[2]"),
+        (set(&open(TEXT), BODY, &["text=Filled  "]), BODY),
+        (set(&open(TEXT), BODY, &["text=\rFirst\rLast\t"]), BODY),
+    ] {
+        let shown = text(&source, path);
+        let name = props(&source, path)["name"].clone();
+        let change = |fields: &[(&str, &str)]| {
+            let mut request = BatchItem::new("set");
+            request.path = Some(path.into());
+            request.props = Some(Props::from_wire(fields.iter().copied()));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let expected = if fields.iter().any(|(k, _)| *k == "x") {
+                    set(&source, path, &["x=2cm"])
+                } else {
+                    source.clone()
+                };
+                let result = source.batch([&request], mode).unwrap();
+                assert!(
+                    result.file().to_bytes().unwrap() == expected.to_bytes().unwrap(),
+                    "{path} {fields:?}"
+                );
+                assert!(
+                    result
+                        .patch()
+                        .inverse()
+                        .apply(result.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == source.to_bytes().unwrap()
+                );
+            }
+        };
+        change(&[("text", &shown)]);
+        for other in [("name", name.as_str()), ("x", "2cm")] {
+            change(&[("TeXt", &shown), other]);
+            change(&[other, ("TeXt", &shown)]);
+        }
+    }
+}
