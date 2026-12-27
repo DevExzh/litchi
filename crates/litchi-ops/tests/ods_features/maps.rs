@@ -886,3 +886,6 @@ fn merge_spans_consume_the_projection_budget() {
     assert_eq!(result.query("cf").must().count(), 1);
     assert!(!xml(&result).contains("<style:map "));
 }
+
+#[path = "maps/projection.rs"]
+mod projection;

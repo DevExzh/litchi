@@ -8,6 +8,7 @@ use crate::advanced::{replace_attribute_value, write_style_open};
 struct Binding {
     span: usize,
     maps: String,
+    plain_parent: Option<String>,
     touched: bool,
     used: bool,
 }
@@ -36,6 +37,23 @@ fn plain(parent: &str) -> Result<String> {
         None,
     )?;
     Ok(tag)
+}
+
+// Declarations only give the attributes and map expressions their namespace.
+// Any other property, child, or unknown content keeps the style material.
+fn plain_parent(base: &str) -> Result<Option<String>> {
+    let base = base.trim_end();
+    let (_, attributes, _) = super::super::tag_parts(base)?;
+    let mut parent = String::new();
+    for (name, value) in attributes {
+        match name.as_str() {
+            "style:name" | "style:family" | "xmlns" => {},
+            "style:parent-style-name" => parent = value,
+            key if key.starts_with("xmlns:") => {},
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(parent))
 }
 
 impl Styles {
@@ -80,6 +98,7 @@ impl Styles {
                 base.truncate(base.len() - 2);
                 base.push('>');
             }
+            let opening = base.len();
             let mut end = s.tag_end;
             let mut maps = String::new();
             for i in drawing::direct(spans, index, STYLE, "map") {
@@ -99,6 +118,11 @@ impl Styles {
                 styles.bindings.push(Binding {
                     span: index,
                     maps: maps.clone(),
+                    plain_parent: if base[opening..].trim().is_empty() {
+                        plain_parent(&base[..opening])?
+                    } else {
+                        None
+                    },
                     touched: false,
                     used: false,
                 });
@@ -121,14 +145,17 @@ impl Styles {
         Ok(styles)
     }
 
-    pub(super) fn plain_map(&mut self, name: &str) -> Result<bool> {
+    pub(super) fn plain_map(&mut self, name: &str, default: &str) -> bool {
         if let Some(&i) = lookup(&self.mapped, name)
-            && lookup(&self.bases, name) == Some(&plain("")?)
+            && self.bindings[i]
+                .plain_parent
+                .as_deref()
+                .is_some_and(|parent| parent.is_empty() || parent == default)
         {
             self.bindings[i].touched = true;
-            return Ok(true);
+            return true;
         }
-        Ok(false)
+        false
     }
 
     pub(super) fn mapped(&self, name: &str) -> bool {
@@ -162,6 +189,9 @@ impl Styles {
         if maps.is_empty() && !self.mapped(current) {
             return Ok(current.to_owned());
         }
+        if maps.is_empty() && self.plain_map(current, default) {
+            return Ok(String::new());
+        }
         if let Some(&i) = lookup(&self.mapped, current) {
             self.bindings[i].touched = true;
         }
@@ -170,9 +200,6 @@ impl Styles {
             Some(b) => b.clone(),
             None => plain(name)?,
         };
-        if maps.is_empty() && (base == plain("")? || base == plain(default)?) {
-            return Ok(String::new());
-        }
         base.push_str(maps);
         let selected = if let Some(name) = lookup(&self.names, &base) {
             name.clone()
