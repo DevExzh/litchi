@@ -245,11 +245,16 @@ fn publish(
             match attempt(edit, &items[..count], results) {
                 Ok(n) if n > 0 => {
                     items = &items[n..];
-                    width = if n == count {
-                        count.saturating_mul(2)
+                    if n == count {
+                        width = count.saturating_mul(2);
                     } else {
-                        1
-                    };
+                        // A structural edit may fill the source slide cache.
+                        // Resolve the boundary item alone, then resume with
+                        // half the remaining group on the new revision.
+                        single(format, edit, &items[0], options, results)?;
+                        items = &items[1..];
+                        width = if n == 1 { 1 } else { (count - n - 1) / 2 };
+                    }
                     good = 0;
                     continue;
                 },
