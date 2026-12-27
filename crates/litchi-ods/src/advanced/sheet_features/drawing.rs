@@ -2,6 +2,14 @@
 
 pub(crate) mod anchor;
 pub(super) mod fields;
+pub(crate) use fields::standard_prefixes;
+
+/// Reason for declining edits that require conventional drawing prefixes.
+pub const UNUSUAL_PREFIXES: &str = "cannot edit ODS drawing anchors or picture properties because the file uses unusual namespace prefixes";
+
+pub(crate) fn unsupported_prefixes() -> litchi_core::Error {
+    litchi_core::Error::Unsupported(UNUSUAL_PREFIXES.into())
+}
 mod references;
 
 /// Width of an unstyled column and height of an unstyled row when
@@ -415,6 +423,7 @@ struct Editor<'a> {
     markup: String,
     edits: Vec<Splice>,
     limit: usize,
+    standard: bool,
 }
 
 type Property = (String, Option<String>);
@@ -476,49 +485,21 @@ impl Editor<'_> {
                 break candidate;
             }
         };
-        let mut xml = if let (Some(i), Some(source)) = (source_index, source.as_ref())
-            && self
-                .styles
-                .tags
-                .check(source.start_tag.start, source.end)
-                .is_err()
-        {
-            let Styles { xml, spans, .. } = self.styles;
-            let qualified = fields::name(xml, spans, i, "style:name")?
-                .ok_or_else(|| invalid_error("missing drawing style name"))?;
-            let prefix = qualified
-                .split_once(':')
-                .ok_or_else(|| invalid_error("missing drawing style namespace"))?
-                .0;
-            let properties =
-                fields::properties(xml, spans, i, source.property_tag.as_ref(), attrs)?;
-            let paragraph =
-                fields::properties(xml, spans, i, source.paragraph_tag.as_ref(), paragraph)?;
-            litchi_odf_common::drawing::style::copy_style(
-                Some(self.styles.source(i, family == "graphic")),
-                family,
-                parent,
-                &name,
-                (&properties, &paragraph),
-                prefix,
-            )?
-        } else {
-            copy_with_tags(
-                &self.styles.tags,
-                source,
-                family,
-                parent,
-                &name,
-                (attrs, paragraph),
-                "style",
-            )?
-        };
+        let mut xml = copy_with_tags(
+            &self.styles.tags,
+            source,
+            family,
+            parent,
+            &name,
+            (attrs, paragraph),
+            "style",
+        )?;
         for (prefix, uri) in [("draw", DRAW), ("style", STYLE), ("fo", FO)] {
             if !xml
                 .split_once('>')
                 .is_some_and(|(tag, _)| tag.contains(&format!("xmlns:{prefix}=")))
             {
-                xml = if source_index.is_none() {
+                xml = if self.standard && source_index.is_none() {
                     super::bind_local(xml, prefix, uri)
                 } else {
                     bind(xml, self.styles.xml, prefix, uri)
@@ -537,19 +518,17 @@ impl Editor<'_> {
             return Ok(());
         }
         let span = &self.styles.spans[i];
-        let mut tag = self.styles.xml[span.start..span.tag_end].to_owned();
-        for (key, value) in changes {
-            self.references
-                .release(self.styles.xml, self.styles.spans, i, key);
-            fields::change(
-                self.styles.xml,
-                self.styles.spans,
-                i,
-                &mut tag,
-                key,
-                value.as_deref(),
-            )?;
+        for (key, _) in changes {
+            if !self.standard
+                && attribute(self.styles.xml, span, key.as_bytes())?.is_none()
+                && fields::read(self.styles.xml, self.styles.spans, i, key)?.is_some()
+            {
+                return Err(unsupported_prefixes());
+            }
+            self.references.release(self.styles.xml, span, key);
         }
+        let raw = &self.styles.xml[span.start..span.tag_end];
+        let tag = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
         self.edits
             .push((span.start..span.tag_end, tag.into_bytes()));
         Ok(())
@@ -592,12 +571,12 @@ impl Editor<'_> {
         }
         let [graphic, paragraph, text] = groups;
         if !graphic.is_empty() {
-            let base = fields::read(xml, spans, i, "draw:style-name")?;
+            let base = attribute(xml, &spans[i], b"draw:style-name")?;
             let name = self.derive(base.as_deref(), "graphic", &graphic, &[])?;
             changes.push(("draw:style-name".into(), Some(name)));
         }
         if !text.is_empty() || !paragraph.is_empty() {
-            let base = fields::read(xml, spans, i, "draw:text-style-name")?;
+            let base = attribute(xml, &spans[i], b"draw:text-style-name")?;
             let mut derived = HashMap::new();
             let name = self.derive(base.as_deref(), "paragraph", &text, &paragraph)?;
             changes.push(("draw:text-style-name".into(), Some(name.clone())));
@@ -612,7 +591,7 @@ impl Editor<'_> {
                 } else {
                     continue;
                 };
-                let old = fields::read(xml, spans, j, "text:style-name")?;
+                let old = attribute(xml, s, b"text:style-name")?;
                 if family == "text" && old.is_none() {
                     continue;
                 }
@@ -651,10 +630,24 @@ pub struct Assignment {
     pub format: Format,
 }
 
+// The page drawing editor addresses only direct children of a shapes
+// container or a table cell. Nested frames are new drawing targets.
+pub(super) fn check_owner(spans: &[Span], i: usize, standard: bool) -> Result<()> {
+    if !standard
+        && spans[i]
+            .parent
+            .is_some_and(|p| spans[p].namespace.as_deref() == Some(DRAW))
+    {
+        return Err(unsupported_prefixes());
+    }
+    Ok(())
+}
+
 pub(crate) fn apply(
     source: &[u8],
     sheet: &str,
     assignments: &[Assignment],
+    standard: bool,
     limit: usize,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
@@ -663,6 +656,7 @@ pub(crate) fn apply(
         .into_iter()
         .collect();
     let mut editor = Editor {
+        standard,
         styles: Styles::new(&xml, &spans),
         used,
         references: References::count(&xml, &spans),
@@ -677,6 +671,7 @@ pub(crate) fn apply(
             let &i = positions
                 .get(a.index)
                 .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
+            check_owner(&spans, i, standard)?;
             editor.apply(i, &a.format)?;
         }
     }
@@ -755,10 +750,10 @@ pub(super) fn insert(xml: &str, parent: &Span, at: usize, body: String) -> Resul
 pub(super) fn release_styles(xml: &str, spans: &[Span], i: usize, edits: &mut Vec<Splice>) {
     let mut references = References::count(xml, spans);
     for key in ["draw:style-name", "draw:text-style-name"] {
-        references.release(xml, spans, i, key);
+        references.release(xml, &spans[i], key);
     }
-    for (index, _) in descendants(spans, i) {
-        references.release(xml, spans, index, "text:style-name");
+    for (_, s) in descendants(spans, i) {
+        references.release(xml, s, "text:style-name");
     }
     references.prune(xml, spans, edits, true);
 }
@@ -788,15 +783,19 @@ pub(super) fn replace(
         ));
     };
     let span = &spans[*i];
-    let href = crate::advanced::attribute_field(xml, spans, *i, super::XLINK, "href", true)?
-        .ok_or_else(|| litchi_core::Error::Unsupported("the picture has no package link".into()))?;
+    let href = "xlink:href";
     let old = attribute(xml, span, href.as_bytes())?;
+    if old.is_none() {
+        return Err(litchi_core::Error::Unsupported(
+            "the picture has no package link".into(),
+        ));
+    }
     if old.as_deref() == Some(path) {
         return splice_sheet(source, edits, limit);
     }
     let new = crate::advanced::replace_attribute_value(
         &xml[span.start..span.tag_end],
-        &href,
+        href,
         &litchi_core::xml::escape_xml(path),
     )?;
     edits.push((span.start..span.tag_end, new.into_bytes()));

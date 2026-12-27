@@ -1,11 +1,7 @@
-//! Read by expanded name, but keep the producer's spelling when splicing.
-use super::super::{
-    DRAW, FO, STYLE, SVG, Span, TABLE, TEXT, XLINK, invalid_error, set_attr, tag_parts,
-};
-use crate::advanced::{
-    attribute_field, replace_attribute_value, resolved_attribute, root_namespace_bindings,
-};
-use litchi_core::{Result, xml::escape_xml};
+//! Resolve names for picture reads and classify content for drawing edits.
+use super::super::{DRAW, FO, STYLE, SVG, Span, TABLE, TEXT, XLINK, invalid_error, tag_parts};
+use crate::advanced::{resolved_attribute, root_namespace_bindings};
+use litchi_core::Result;
 
 static NAMESPACES: &[(&str, &str)] = &[
     ("draw", DRAW),
@@ -15,6 +11,7 @@ static NAMESPACES: &[(&str, &str)] = &[
     ("style", STYLE),
     ("fo", FO),
     ("text", TEXT),
+    ("office", super::OFFICE),
 ];
 
 fn parts(key: &str) -> Result<(&'static str, &str)> {
@@ -54,16 +51,6 @@ pub(in crate::advanced::sheet_features) fn read(
     resolved_attribute(xml, spans, i, uri, local)
 }
 
-pub(in crate::advanced::sheet_features) fn name(
-    xml: &str,
-    spans: &[Span],
-    i: usize,
-    key: &str,
-) -> Result<Option<String>> {
-    let (uri, local) = parts(key)?;
-    attribute_field(xml, spans, i, uri, local, true)
-}
-
 // Sibling frames share their ancestors' bindings. Resolve non-standard
 // names with the full namespace reader, and check declarations on each
 // frame separately so one frame's aliases cannot affect its neighbours.
@@ -79,6 +66,72 @@ fn conventional(prefix: &str, value: &str) -> bool {
     NAMESPACES
         .iter()
         .all(|(p, uri)| (*p == prefix) == (*uri == value))
+}
+
+// Only namespace declarations can change the meaning of a writer
+// prefix. Producers (including our own writer) can repeat the same
+// binding on a local fragment without changing it.
+pub(crate) fn standard_prefixes(xml: &str) -> bool {
+    let mut rest = xml;
+    let (mut root, mut sheet) = (0u16, 0u16);
+    while let Some(at) = rest.find("xmlns") {
+        let Some(start) = rest[..at].rfind('<') else {
+            rest = &rest[at + 5..];
+            continue;
+        };
+        let mut reader = quick_xml::Reader::from_str(&rest[start..]);
+        use quick_xml::events::Event;
+        let Ok(Event::Start(tag) | Event::Empty(tag)) = reader.read_event() else {
+            rest = &rest[at + 5..];
+            continue;
+        };
+        if tag.local_name().as_ref() == b"table" {
+            sheet = root;
+        }
+        // An inherited binding on a row or cell would be left behind
+        // when its drawing moves to another cell.
+        let local = matches!(
+            tag.local_name().as_ref(),
+            b"table-row"
+                | b"table-cell"
+                | b"covered-table-cell"
+                | b"table-row-group"
+                | b"table-rows"
+                | b"table-header-rows"
+        );
+        for attr in tag.attributes().with_checks(false).flatten() {
+            let raw = attr.key.as_ref();
+            let prefix = if raw == b"xmlns" {
+                ""
+            } else if let Some(p) = raw.strip_prefix(b"xmlns:") {
+                std::str::from_utf8(p).unwrap_or_default()
+            } else {
+                continue;
+            };
+            let Ok(uri) = attr
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
+            else {
+                return false;
+            };
+            if !conventional(prefix, &uri) {
+                return false;
+            }
+            if let Some(index) = NAMESPACES.iter().position(|(p, _)| *p == prefix) {
+                let bit = 1 << index;
+                match tag.local_name().as_ref() {
+                    b"document-content" | b"document" => root |= bit,
+                    b"table" => sheet |= bit,
+                    _ if local && sheet & bit == 0 => return false,
+                    _ => {},
+                }
+            }
+        }
+        let Ok(end) = usize::try_from(reader.buffer_position()) else {
+            return false;
+        };
+        rest = &rest[(start + end).max(at + 5)..];
+    }
+    true
 }
 
 impl Scope {
@@ -132,65 +185,6 @@ impl Scope {
     }
 }
 
-// Resolve a new attribute against the actual destination, not just the root.
-fn binding(
-    xml: &str,
-    spans: &[Span],
-    i: usize,
-    key: &str,
-) -> Result<(String, Option<&'static str>)> {
-    let (uri, local) = parts(key)?;
-    let mut owner = Some(i);
-    let mut bound = Vec::new();
-    while let Some(at) = owner {
-        let s = &spans[at];
-        if xml[s.start..s.tag_end].contains("xmlns:") {
-            for (prefix, value) in root_namespace_bindings(xml, spans, at)? {
-                if prefix.is_empty() || bound.contains(&prefix) {
-                    continue;
-                }
-                if value == uri {
-                    return Ok((format!("{prefix}:{local}"), None));
-                }
-                bound.push(prefix);
-            }
-        }
-        owner = s.parent;
-    }
-    let mut prefix = key.split(':').next().unwrap_or_default().to_owned();
-    while bound.contains(&prefix) {
-        prefix.push('_');
-    }
-    Ok((format!("{prefix}:{local}"), Some(uri)))
-}
-
-pub(in crate::advanced::sheet_features) fn change(
-    xml: &str,
-    spans: &[Span],
-    i: usize,
-    tag: &mut String,
-    key: &str,
-    value: Option<&str>,
-) -> Result<()> {
-    if let Some(actual) = name(xml, spans, i, key)? {
-        *tag = match value {
-            Some(value) => replace_attribute_value(tag, &actual, &escape_xml(value))?,
-            None => set_attr(tag, &actual, None)?,
-        };
-    } else if let Some(value) = value {
-        let (key, declare) = binding(xml, spans, i, key)?;
-        if let Some(uri) = declare {
-            *tag = set_attr(
-                tag,
-                &format!("xmlns:{}", key.split(':').next().unwrap_or_default()),
-                Some(uri),
-            )?;
-        }
-        *tag = set_attr(tag, &key, Some(value))?;
-    }
-    Ok(())
-}
-
 #[inline(never)]
 pub(in crate::advanced::sheet_features) fn graphics(
     xml: &str,
@@ -227,40 +221,6 @@ pub(in crate::advanced::sheet_features) fn graphics(
         }
     }
     styles
-}
-
-// A copied style retains its element names and declarations. Match updates
-// to the names on its property tag, including bindings local to that tag.
-pub(super) fn properties(
-    xml: &str,
-    spans: &[Span],
-    style: usize,
-    tag: Option<&std::ops::Range<usize>>,
-    keys: &[super::Property],
-) -> Result<Vec<super::Property>> {
-    let owner = tag.map_or(style, |tag| spans.partition_point(|s| s.start < tag.start));
-    let mut out = keys.to_vec();
-    let mut declarations: Vec<super::Property> = Vec::new();
-    for (key, value) in &mut out {
-        *key = match name(xml, spans, owner, key)? {
-            Some(k) => k,
-            None => {
-                let (qualified, declare) = binding(xml, spans, owner, key)?;
-                if value.is_some()
-                    && let Some(uri) = declare
-                    && let Some((prefix, _)) = qualified.split_once(':')
-                {
-                    let name = format!("xmlns:{prefix}");
-                    if !declarations.iter().any(|(k, _)| *k == name) {
-                        declarations.push((name, Some(uri.to_owned())));
-                    }
-                }
-                qualified
-            },
-        };
-    }
-    out.extend(declarations);
-    Ok(out)
 }
 
 #[cfg(test)]

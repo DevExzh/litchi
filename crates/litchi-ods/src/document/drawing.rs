@@ -13,10 +13,22 @@ impl Edit {
         sheet: &str,
         changes: &[Assignment],
     ) -> FamilyResult<()> {
+        if changes.iter().flat_map(|a| &a.format).any(|(key, _)| {
+            matches!(
+                key,
+                drawing::Attr::Transform
+                    | drawing::Attr::Clip
+                    | drawing::Attr::Brightness
+                    | drawing::Attr::Contrast
+            )
+        }) {
+            self.require_drawing_prefixes()?;
+        }
         let bytes = drawing::apply(
             &self.candidate,
             sheet,
             changes,
+            self.package.standard_drawing_prefixes(),
             self.before.limits.package_bytes,
         )?;
         self.stage_spliced_family("drawing.format", sheet, bytes)
@@ -24,6 +36,12 @@ impl Edit {
 }
 
 impl super::Package {
+    /// Whether content uses standard prefixes for drawing edits.
+    #[must_use]
+    pub fn standard_drawing_prefixes(&self) -> bool {
+        self.package.standard_drawing_prefixes()
+    }
+
     /// Size in bytes of an embedded picture without reading its payload.
     ///
     /// # Errors
@@ -104,6 +122,13 @@ impl super::Package {
 }
 
 impl Edit {
+    fn require_drawing_prefixes(&self) -> FamilyResult<()> {
+        if !self.package.standard_drawing_prefixes() {
+            return Err(drawing::unsupported_prefixes().into());
+        }
+        Ok(())
+    }
+
     /// Insert a drawing on the sheet or in a specified logical cell.
     ///
     /// # Errors
@@ -115,6 +140,10 @@ impl Edit {
         resource: Option<(Resource, Collision)>,
         placement: &drawing::Placement,
     ) -> FamilyResult<usize> {
+        let standard = self.package.standard_drawing_prefixes();
+        if placement.cell.is_some() {
+            self.require_drawing_prefixes()?;
+        }
         let mut candidate = self.clone();
         match (&spec.image, resource) {
             (Some(path), Some((resource, collision))) if *path == resource.path => {
@@ -128,6 +157,7 @@ impl Edit {
             sheet,
             spec,
             placement,
+            standard,
             candidate.before.limits.package_bytes,
         )?;
         candidate.stage_spliced("drawing.add", &spec.name, bytes)?;
@@ -148,6 +178,7 @@ impl Edit {
         change: &crate::advanced::sheet_features::DrawingChange,
         update: &drawing::Update,
     ) -> FamilyResult<()> {
+        self.require_drawing_prefixes()?;
         let mut candidate = self.clone();
         if let Some(resource) = &update.resource {
             candidate.put_resource(resource.clone(), Collision::ReuseEquivalent)?;
@@ -155,10 +186,10 @@ impl Edit {
         let bytes = crate::advanced::sheet_features::set_drawing(
             &candidate.candidate,
             sheet,
-            crate::advanced::sheet_features::DrawingKind::Picture,
-            index,
+            (crate::advanced::sheet_features::DrawingKind::Picture, index),
             change,
             update,
+            true,
             self.before.limits.package_bytes,
         )?;
         candidate.stage_structure("drawing.set", sheet, bytes)?;
@@ -179,6 +210,7 @@ impl Edit {
         index: usize,
         cell: (u32, u32),
     ) -> FamilyResult<()> {
+        self.require_drawing_prefixes()?;
         let bytes = drawing::anchor::relocate(
             &self.candidate,
             sheet,

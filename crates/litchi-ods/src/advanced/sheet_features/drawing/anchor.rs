@@ -46,8 +46,6 @@ pub(in crate::advanced::sheet_features) fn within(
     } else {
         "table:number-columns-repeated"
     };
-    let repeat = super::fields::name(xml, spans, run.span, repeat)?
-        .ok_or_else(|| super::invalid_error("missing repeat count"))?;
     let tag = &xml[span.start..span.tag_end];
     let body = &xml[span.tag_end..span.end];
     let mut plain = String::new();
@@ -115,7 +113,7 @@ pub(in crate::advanced::sheet_features) fn within(
     };
     add(n, 1, &raw, &rest);
     add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
-    let markup = run_markup(xml, span, run.first, run.repeat, &repeat, &parts)?;
+    let markup = run_markup(xml, span, run.first, run.repeat, repeat, &parts)?;
     Ok((span.start..span.end, runs::split_markup(markup)?))
 }
 
@@ -205,29 +203,7 @@ pub(crate) fn relocate(
             "cannot detach a grouped picture".into(),
         ));
     }
-    // A binding on a source cell or row disappears on relocation. Carry
-    // these declarations with the frame, respecting nearer declarations.
-    let mut inherited = std::collections::BTreeMap::new();
-    let mut parent = span.parent;
-    while let Some(i) = parent.filter(|&i| i != table) {
-        let owner = &spans[i];
-        if xml[owner.start..owner.tag_end].contains("xmlns") {
-            for (prefix, uri) in crate::advanced::root_namespace_bindings(&xml, &spans, i)? {
-                inherited.entry(prefix).or_insert(uri);
-            }
-        }
-        parent = owner.parent;
-    }
-    let raw = &xml[span.start..span.end];
-    let markup = if inherited.is_empty() {
-        raw.to_owned()
-    } else {
-        let declared = crate::advanced::root_namespace_bindings(&xml, &spans, at)?
-            .into_iter()
-            .map(|(p, _)| p)
-            .collect();
-        crate::advanced::bind_fragment_namespaces(raw, &inherited, &declared)?
-    };
+    let markup = xml[span.start..span.end].to_owned();
     let insertion = insert(&xml, &spans, table, cell, markup.clone())?;
     if insertion.0.contains(&span.start) {
         // Both changes occupy a single repeated cell or row. Split its

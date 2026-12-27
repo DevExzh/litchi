@@ -2584,13 +2584,16 @@ impl Edit {
         index: usize,
         change: &crate::advanced::sheet_features::DrawingChange,
     ) -> FamilyResult<()> {
+        if change.end_cell.is_some() && !self.package.standard_drawing_prefixes() {
+            return Err(crate::advanced::sheet_features::drawing::unsupported_prefixes().into());
+        }
         let bytes = crate::advanced::sheet_features::set_drawing(
             &self.candidate,
             sheet,
-            kind,
-            index,
+            (kind, index),
             change,
             &Default::default(),
+            self.package.standard_drawing_prefixes(),
             self.before.limits.package_bytes,
         )?;
         self.stage_spliced_family("drawing.set", sheet, bytes)
@@ -2613,8 +2616,22 @@ impl Edit {
             sheet,
             kind,
             index,
+            self.package.standard_drawing_prefixes(),
             self.before.limits.package_bytes,
         )?;
+        if !self.package.standard_drawing_prefixes() {
+            let mut candidate = self.clone();
+            candidate.stage_spliced("drawing.remove", sheet, bytes)?;
+            if let Some(path) = images.first()
+                && !path.contains("://")
+                && candidate.package.package().has_file(path)?
+                && refuse_referenced_removal(&candidate.package, path).is_ok()
+            {
+                candidate.remove_resource(path)?;
+            }
+            *self = candidate;
+            return Ok(());
+        }
         let bytes = litchi_odf_common::package::edit::prune_pictures(bytes, &images)?;
         self.stage_structure("drawing.remove", sheet, bytes)
     }

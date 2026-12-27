@@ -12,6 +12,18 @@ use litchi_ods::{
     advanced::sheet_features::{DrawingChange, DrawingSpec},
     document::{Collision, Resource},
 };
+#[cold]
+pub(super) fn unusual(name: &'static str) -> crate::Error {
+    error(Code::UnsupportedProperty, sf::drawing::UNUSUAL_PREFIXES).with_property_wire(name)
+}
+
+// Preserve the page drawing operations the original writer accepted.
+fn page_property(key: PictureKey, adding: bool) -> bool {
+    use PictureKey::*;
+    matches!(key, Name | Alt | Opacity | Shadow | X | Y | Width | Height)
+        || adding && matches!(key, Src | Title)
+}
+
 #[inline(never)]
 fn resource(file: &Ods, src: &str) -> Result<Resource> {
     use crate::format::odf_picture;
@@ -19,6 +31,9 @@ fn resource(file: &Ods, src: &str) -> Result<Resource> {
     let limit = package.limits().max_resource_bytes();
     let load = || {
         if let Some(path) = src.strip_prefix("cid:") {
+            if !package.standard_drawing_prefixes() {
+                return Err(unusual("src"));
+            }
             if !path.starts_with("Pictures/") {
                 return Err(invalid("src", "invalid embedded picture path"));
             }
@@ -37,6 +52,15 @@ fn resource(file: &Ods, src: &str) -> Result<Resource> {
             return Ok(image);
         }
         let (bytes, format, _) = odf_picture::payload(src, limit, FileFormat::Ods)?;
+        if !package.standard_drawing_prefixes() {
+            // Keep the original FNV-1a member name for page pictures.
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for byte in &bytes {
+                hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+            let path = format!("Pictures/litchi-{hash:016x}.{}", format.extension());
+            return Resource::new(path, format.media_type(), bytes).map_err(native);
+        }
         package.picture_resource(bytes, format).map_err(native)
     };
     load().map_err(|e| e.with_property_wire("src"))
@@ -67,12 +91,16 @@ pub(super) fn add_drawing(
         image: None,
     };
     let mut effects = drawing::Effects::default();
+    let standard = file.materialized()?.standard_drawing_prefixes();
     let mut position = placement::Position::default();
     let mut placement = sf::drawing::Placement::default();
     let mut src = None;
     let mut textbox = false;
     if picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
+            if !standard && !page_property(key, true) {
+                return Err(unusual(name));
+            }
             if let Some(attr) = key.attr() {
                 drawing::stage(&mut format, original, attr, name, &arg)?;
                 continue;
@@ -93,6 +121,9 @@ pub(super) fn add_drawing(
         }
     } else {
         for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Add, props)? {
+            if !standard && matches!(key, ShapeKey::Anchor | ShapeKey::Rotation) {
+                return Err(unusual(name));
+            }
             let text = || arg.text().unwrap_or_default();
             if let Some(attr) = key.attr() {
                 drawing::stage(&mut format, original, attr, name, &arg)?;
@@ -147,7 +178,10 @@ pub(super) fn add_drawing(
         spec.name = format!("{prefix} {}", existing.len() + 1);
     }
     let position_key = position.anchor_key();
-    if picture || position.anchor.is_some() {
+    if picture && !standard {
+        position.require_lengths()?;
+        spec.frame = position.frame.resolve(defaults);
+    } else if picture || position.anchor.is_some() {
         if !picture {
             position.frame = frame;
         }
@@ -200,12 +234,16 @@ pub(super) fn add_drawing(
 
 /// Only drawing style changes are independent across distinct positions.
 pub(in crate::format::ods) fn drawing_plan(
+    file: &Ods,
     feature: &Feature,
     props: &Props<'_>,
 ) -> Result<Option<sf::drawing::Assignment>> {
     let Data::Drawing(frame) = &feature.data else {
         return Ok(None);
     };
+    if !file.materialized()?.standard_drawing_prefixes() {
+        return Ok(None);
+    }
     let original = &frame.format;
     let mut format = Vec::new();
     if feature.kind == Kind::Picture {
@@ -254,6 +292,7 @@ pub(super) fn set_drawing(
     let picture = feature.kind == Kind::Picture;
     let mut change = DrawingChange::default();
     let mut format = Vec::new();
+    let mut style_key = "";
     let mut set_name = |value: Option<String>| -> Result<()> {
         change.name = Some(
             value
@@ -262,13 +301,18 @@ pub(super) fn set_drawing(
         );
         Ok(())
     };
+    let standard = file.materialized()?.standard_drawing_prefixes();
     let mut position = placement::Position::default();
     let mut effects = drawing::Effects::default();
     let mut update = sf::drawing::Update::default();
     let mut description = None;
     if picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
+            if !standard && !page_property(key, false) {
+                return Err(unusual(name));
+            }
             if let Some(attr) = key.attr() {
+                style_key = name;
                 drawing::stage(&mut format, original, attr, name, &arg)?;
                 continue;
             }
@@ -315,7 +359,11 @@ pub(super) fn set_drawing(
         }
     } else {
         for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
+            if !standard && matches!(key, ShapeKey::Anchor | ShapeKey::Rotation) {
+                return Err(unusual(name));
+            }
             if let Some(attr) = key.attr() {
+                style_key = name;
                 drawing::stage(&mut format, original, attr, name, &arg)?;
                 continue;
             }
@@ -349,16 +397,24 @@ pub(super) fn set_drawing(
         change.name = None;
     }
     change.description = description.filter(|d| *d != drawing.description);
-    let destination = position.change(file, sheet, drawing, &mut change)?;
-    effects.change(
-        file,
-        drawing,
-        original,
-        info,
-        &mut format,
-        &mut change,
-        update.resource.as_ref(),
-    )?;
+    let frame_key = position
+        .frame
+        .0
+        .iter()
+        .position(Option::is_some)
+        .map(|axis| ["x", "y", "width", "height"][axis]);
+    let destination = position.change(file, sheet, standard, drawing, &mut change)?;
+    if standard {
+        effects.change(
+            file,
+            drawing,
+            original,
+            info,
+            &mut format,
+            &mut change,
+            update.resource.as_ref(),
+        )?;
+    }
     let name = sheet_name(file, sheet)?;
     let kind = drawing_kind(feature.kind);
     let index = feature.index as usize;
@@ -377,7 +433,12 @@ pub(super) fn set_drawing(
                 })?;
         } else if change != DrawingChange::default() {
             edit.set_sheet_drawing(&name, kind, index, &change)
-                .map_err(native)?;
+                .map_err(|err| {
+                    placement::refusal(
+                        err,
+                        frame_key.unwrap_or(if change.name.is_some() { "name" } else { "alt" }),
+                    )
+                })?;
         }
         if !format.is_empty() {
             edit.format_sheet_drawings(
@@ -388,7 +449,7 @@ pub(super) fn set_drawing(
                     format,
                 }],
             )
-            .map_err(native)?;
+            .map_err(|e| placement::refusal(e, style_key))?;
         }
         if let Some(cell) = destination {
             let key = if drawing.cell.is_some_and(|old| old.1 != cell.1) {

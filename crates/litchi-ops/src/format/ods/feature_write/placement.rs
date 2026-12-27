@@ -26,6 +26,12 @@ pub(super) struct Position {
 }
 
 impl Position {
+    pub(super) fn require_lengths(&self) -> Result<()> {
+        if let Some(i) = self.cells.iter().position(Option::is_some) {
+            return Err(super::drawings::unusual(["x", "y", "width", "height"][i]));
+        }
+        Ok(())
+    }
     pub(super) fn set(&mut self, axis: usize, name: &'static str, arg: &Arg) -> Result<()> {
         if let Some(n) = arg.text().and_then(|s| s.trim().parse::<u32>().ok()) {
             self.cells[axis] = Some(n);
@@ -184,11 +190,15 @@ impl Position {
         mut self,
         file: &Ods,
         sheet: u32,
+        standard: bool,
         drawing: &litchi_ods::advanced::sheet_features::Drawing,
         change: &mut litchi_ods::advanced::sheet_features::DrawingChange,
     ) -> Result<Option<(u32, u32)>> {
         if self.frame.is_empty() && self.cells.iter().all(Option::is_none) {
             return Ok(None);
+        }
+        if !standard {
+            self.require_lengths()?;
         }
         let mut destination = None;
         let current = [0, 1, 2, 3].map(|i| drawing.frame[i].unwrap_or(if i < 2 { 0. } else { 1. }));
@@ -212,7 +222,7 @@ impl Position {
             if (y, x) != (row, col) {
                 destination = Some((y, x));
             }
-            if let Some((end_row, end_col)) = drawing.end_cell {
+            if standard && let Some((end_row, end_col)) = drawing.end_cell {
                 if !self.frame.is_empty() {
                     change.end_cell = Some(None);
                 } else {

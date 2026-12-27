@@ -119,6 +119,12 @@ pub(in crate::advanced) struct Grid<'a> {
 impl Grid<'_> {
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
+        if !matches!(change, Change::Drop)
+            && self.spans.iter().any(sf::drawing::grid_object)
+            && !self.package.standard_drawing_prefixes()
+        {
+            return Err(sf::drawing::unsupported_prefixes());
+        }
         if change.rows().is_none()
             && !matches!(change, Change::Drop)
             && self
@@ -310,33 +316,6 @@ impl Grid<'_> {
                 }
             }
             for (key, value) in attrs {
-                // The selected sheet can use a different table prefix from its drawing.
-                if let Some((
-                    prefix,
-                    local @ ("name"
-                    | "number-rows-repeated"
-                    | "number-columns-repeated"
-                    | "style-name"),
-                )) = key.split_once(':')
-                    && prefix != "table"
-                    && prefix != "xmlns"
-                    && s.namespace.as_deref() == Some(TABLE)
-                    && crate::advanced::attribute_field(xml, spans, index, TABLE, local, true)?
-                        .as_ref()
-                        == Some(&key)
-                {
-                    if local == "name"
-                        && s.start == sheet.start
-                        && let Change::Rename(name) = change
-                    {
-                        tag = Some(database::replace(
-                            tag.as_deref().unwrap_or(original),
-                            &key,
-                            name,
-                        )?);
-                    }
-                    continue;
-                }
                 if !(key == "table:name" && s.start == sheet.start) && movable(&key, s) {
                     continue;
                 }
@@ -454,7 +433,7 @@ pub(in crate::advanced) fn shift(
                 },
                 _ => write_rows_bounded(rows, max)?,
             };
-            (*at, Some(sf::bind(markup, xml, "table", TABLE)))
+            (*at, Some(markup))
         },
         [LogicalRowOperation::Remove { at, count: 1 }] => (*at, None),
         _ => return invalid("grouped sheets require a single row insertion or removal"),
