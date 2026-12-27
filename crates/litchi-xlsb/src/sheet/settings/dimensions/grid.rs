@@ -405,10 +405,10 @@ impl Shift<'_> {
                 if !exclusively_owned(staged.opc(), [&uri], LinkPolicy::Exclusive)? {
                     return Err(refused("cannot shift a shared workbook part"));
                 }
+                if (ws || matches!(stream, Stream::Table)) && !edit.copied.contains(&uri) {
+                    edit.copied.push(uri.clone());
+                }
                 if ws {
-                    if !edit.copied.contains(&uri) {
-                        edit.copied.push(uri.clone());
-                    }
                     staged.replace_worksheet(&uri, out)?;
                 } else {
                     staged.replace_blob(&uri, out)?;

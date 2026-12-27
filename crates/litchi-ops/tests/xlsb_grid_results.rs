@@ -293,3 +293,27 @@ fn a_worksheet_with_a_bad_cell_is_not_published() {
         assert_eq!(error.code(), Code::CorruptFile, "{error}");
     }
 }
+
+#[test]
+fn damage_in_another_worksheet_stops_the_edit() {
+    let seed = book(&[("A1", "1", Some(1.0))]);
+    // A selection of the second sheet without any range.
+    let damaged = patch(&seed, "/xl/worksheets/sheet2.bin", |data| {
+        let mut out = Vec::new();
+        let mut writer = Encoder::new(&mut out, Limits::DEFAULT);
+        for record in Records::new(data, Limits::DEFAULT) {
+            let record = record.unwrap();
+            if record.kind() != kind::SEL {
+                writer
+                    .write_record(record.kind(), record.payload())
+                    .unwrap();
+            }
+            if record.kind() == kind::BEGIN_WS_VIEW {
+                writer.write_record(kind::SEL, &[0; 20]).unwrap();
+            }
+        }
+        out
+    });
+    let error = damaged.add("/Sheet1", row(0)).unwrap_err();
+    assert_eq!(error.code(), Code::CorruptFile, "{error}");
+}

@@ -64,7 +64,7 @@ pub struct Edit {
     options: EditOptions,
     /// Formulas that need a new result, in tab, row and column order.
     outdated: Vec<ResultCell>,
-    /// Worksheets whose cells were copied without reading their values.
+    /// Worksheets and tables whose records were copied without reading them fully.
     copied: Vec<litchi_opc::PackURI>,
 }
 
@@ -480,10 +480,10 @@ impl Edit {
             .staged
             .commit_with_snapshot_limit(self.options.max_snapshot_bytes_value())?;
         if !self.copied.is_empty() {
-            let book = package.projection()?;
-            for uri in &self.copied {
-                crate::cell_values::workbook::validate_worksheet(&book, uri)?;
-            }
+            crate::cell_values::workbook::validate_rewritten(
+                package.projection()?.as_ref(),
+                &self.copied,
+            )?;
         }
         Ok(Commit::new((package, patch)))
     }
