@@ -17,6 +17,7 @@ use litchi_sheet::pivot::{
 
 // The final member is a BIFF12 wide string. Do not discard a trailing
 // extension when regenerating a record with a different string length.
+#[inline(never)]
 fn ends_in_text(data: &[u8], at: usize) -> bool {
     litchi_core::binary::read_u32_le_at(data, at)
         .is_ok_and(|n| data.len() == (n as usize).saturating_mul(2).saturating_add(at + 4))
@@ -94,6 +95,7 @@ fn cache(stage: &Staged, old: &Existing, def: &PivotCacheDefinition) -> Result<(
     Ok(())
 }
 
+#[inline(never)]
 fn member(value: &PivotCacheItemValue) -> Result<Box<str>> {
     use PivotCacheItemValue as V;
     let item = match value {

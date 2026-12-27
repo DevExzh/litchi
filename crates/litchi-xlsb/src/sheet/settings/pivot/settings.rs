@@ -2,10 +2,25 @@
 use super::{Error, Result, Staged, Workbook, remove::Existing, unsupported};
 use crate::{
     package::walker::RecordWalker,
-    raw::{Cursor, Encoder, kind::*},
+    raw::{Cursor, Encoder, Kind, Limits, kind::*},
 };
 use litchi_core::edit::RefusalKind;
 use litchi_sheet::pivot::{Layout, Settings};
+
+// Keep the BIFF12 encoder and its error conversion shared by the
+// different view, field, item and style records.
+#[inline(never)]
+fn append(out: &mut Vec<u8>, kind: Kind, payload: &[u8], limits: Limits) -> Result<()> {
+    Ok(Encoder::new(out, limits).write_record(kind, payload)?)
+}
+#[inline(never)]
+fn wide(out: &mut Vec<u8>, value: &str, limits: Limits) -> Result<()> {
+    Ok(Encoder::new(out, limits).write_wide_string(value)?)
+}
+#[inline(never)]
+fn copy(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(bytes);
+}
 
 fn bit(byte: &mut u8, mask: u8, value: Option<bool>) {
     if let Some(on) = value {
@@ -13,6 +28,8 @@ fn bit(byte: &mut u8, mask: u8, value: Option<bool>) {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn refused(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, key, reason)
 }
@@ -76,6 +93,7 @@ pub(super) fn omit_equal(change: &mut Settings, report: &litchi_sheet::pivot::Re
     }
 }
 
+#[inline(never)]
 pub(super) fn style_only(s: &Settings) -> bool {
     s.name.is_none()
         && s.layout.is_none()
@@ -184,7 +202,7 @@ impl Existing {
                     if b.len() < 8 {
                         return Err(refused("repeatLabels", "truncated pivot field extension"));
                     }
-                    payload.extend_from_slice(b);
+                    copy(&mut payload, b);
                     payload[4..8].copy_from_slice(&u32::from(on).to_le_bytes());
                     if b != payload {
                         refresh = Some("repeatLabels");
@@ -192,10 +210,14 @@ impl Existing {
                 },
                 END_SXVD => {
                     if repeat.take() == Some(true) {
-                        let mut ext = Encoder::new(&mut out, limits);
-                        ext.write_record(FRT_BEGIN, &[2, 14, 0, 0])?;
-                        ext.write_record(SXVD14, &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])?;
-                        ext.write_record(FRT_END, &[])?;
+                        append(&mut out, FRT_BEGIN, &[2, 14, 0, 0], limits)?;
+                        append(
+                            &mut out,
+                            SXVD14,
+                            &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+                            limits,
+                        )?;
+                        append(&mut out, FRT_END, &[], limits)?;
                         refresh = Some("repeatLabels");
                     }
                     if subtotal.take().is_some() {
@@ -203,7 +225,10 @@ impl Existing {
                     }
                 },
                 BEGIN_SXVIS if subtotal.is_some() => {
-                    items = Some((out.len(), 0u32, None));
+                    if b.len() != 4 {
+                        return Err(refused("subtotals", "unexpected pivot item count"));
+                    }
+                    items = Some((out.len() + records.offset() - r.offset(), 0u32, None));
                 },
                 BEGIN_SXVI if items.is_some() => {
                     if let Some((_, count, default)) = &mut items {
@@ -217,16 +242,17 @@ impl Existing {
                     if let (Some((at, count, default)), Some(on)) = (items.take(), subtotal.take())
                     {
                         if default.is_some() != on {
-                            let mut encoded = Encoder::new(Vec::new(), limits);
-                            encoded.write_record(BEGIN_SXVIS, &count.to_le_bytes())?;
-                            let header = encoded.finish();
-                            if !out[at..].starts_with(&header) {
+                            if out[at - 4..at] != count.to_le_bytes() {
                                 return Err(refused("subtotals", "unexpected pivot item count"));
                             }
-                            let mut item = Encoder::new(Vec::new(), limits);
-                            item.write_record(BEGIN_SXVI, &[1, 0, 0, 255, 255, 255, 255])?;
-                            item.write_record(END_SXVI, &[])?;
-                            let item = item.finish();
+                            let mut item = Vec::new();
+                            append(
+                                &mut item,
+                                BEGIN_SXVI,
+                                &[1, 0, 0, 255, 255, 255, 255],
+                                limits,
+                            )?;
+                            append(&mut item, END_SXVI, &[], limits)?;
                             let n = if let Some(start) = default {
                                 if out[start..] != item {
                                     return Err(refused("subtotals", "custom default pivot item"));
@@ -234,18 +260,17 @@ impl Existing {
                                 out.truncate(start);
                                 count - 1
                             } else {
-                                out.extend_from_slice(&item);
+                                copy(&mut out, &item);
                                 count + 1
                             };
-                            let end = at + header.len();
-                            out[end - 4..end].copy_from_slice(&n.to_le_bytes());
+                            out[at - 4..at].copy_from_slice(&n.to_le_bytes());
                             refresh = Some("subtotals");
                         }
                     }
                 },
                 BEGIN_SX_VIEW if !style_only => {
                     let mut c = Cursor::new(b, "BrtBeginSXView", limits);
-                    payload.extend_from_slice(c.read_bytes(32)?);
+                    copy(&mut payload, c.read_bytes(32)?);
                     bit(&mut payload[5], 32, change.row_grand_totals);
                     bit(&mut payload[5], 64, change.col_grand_totals);
                     if let Some(layout) = change.layout {
@@ -267,50 +292,39 @@ impl Existing {
                         });
                     }
                     let old_name = c.read_wide_string()?;
-                    Encoder::new(&mut payload, limits)
-                        .write_wide_string(name.unwrap_or(&old_name))?;
+                    wide(&mut payload, name.unwrap_or(&old_name), limits)?;
                     let at = c.position();
                     if b[6] & 8 != 0 {
                         c.read_wide_string()?;
                     }
-                    payload.extend_from_slice(&b[at..c.position()]);
-                    if let Some(caption) = &change.grand_total_caption
-                        && caption
-                            != self
-                                .report
-                                .settings
-                                .grand_total_caption
-                                .as_deref()
-                                .unwrap_or("Grand Total")
-                    {
+                    copy(&mut payload, &b[at..c.position()]);
+                    if let Some(caption) = &change.grand_total_caption {
                         if b[6] & 16 != 0 {
                             c.read_wide_string()?;
                         }
                         payload[6] |= 16;
-                        Encoder::new(&mut payload, limits).write_wide_string(caption)?;
+                        wide(&mut payload, caption, limits)?;
                         refresh = Some("grandTotalCaption");
                     }
-                    payload.extend_from_slice(&b[c.position()..]);
+                    copy(&mut payload, &b[c.position()..]);
                 },
                 TABLE_STYLE_CLIENT => {
                     if styled || b.len() < 2 {
                         return Err(refused("style", "ambiguous pivot style"));
                     }
                     styled = true;
-                    payload.extend_from_slice(&b[..2]);
+                    copy(&mut payload, &b[..2]);
                     for (i, flag) in style_flags.into_iter().enumerate() {
                         bit(&mut payload[0], 2 << i, flag);
                     }
-                    if let Some(text) = &style.name
-                        && self.report.settings.style.name.as_ref() != Some(text)
-                    {
+                    if let Some(text) = &style.name {
                         let mut c = Cursor::new(b, "BrtTableStyleClient", limits);
                         c.skip(2)?;
                         c.read_nullable_wide_string()?;
-                        Encoder::new(&mut payload, limits).write_wide_string(text)?;
-                        payload.extend_from_slice(&b[c.position()..]);
+                        wide(&mut payload, text, limits)?;
+                        copy(&mut payload, &b[c.position()..]);
                     } else {
-                        payload.extend_from_slice(&b[2..]);
+                        copy(&mut payload, &b[2..]);
                     }
                 },
                 BEGIN_SXVD if !style_only => {
@@ -320,7 +334,7 @@ impl Existing {
                         return Err(unsupported("incomplete pivot field"));
                     }
                     if b[0] & 3 != 0 {
-                        payload.extend_from_slice(b);
+                        copy(&mut payload, b);
                         let outer = if b[0] & 1 != 0 {
                             table.row_fields.first()
                         } else {
@@ -368,9 +382,9 @@ impl Existing {
                 _ => {},
             }
             if payload.is_empty() || payload == b {
-                out.extend_from_slice(&bytes[r.offset()..records.offset()]);
+                copy(&mut out, &bytes[r.offset()..records.offset()]);
             } else {
-                Encoder::new(&mut out, limits).write_record(r.kind(), &payload)?;
+                append(&mut out, r.kind(), &payload, limits)?;
             }
         }
         if change.repeat_labels == Some(true) && !found_repeat {

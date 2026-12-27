@@ -105,6 +105,7 @@ impl<E, T> ExactSizeIterator for Reports<'_, E, T> {}
 
 /// The workbook, the sheet and the rest of a reference such as
 /// `'[Book.xlsx]My sheet'!Name`. The quotes may also start after the workbook.
+#[inline(never)]
 pub fn split_source(text: &str) -> (Option<&str>, Option<String>, &str) {
     let Some((owner, rest)) = text.rsplit_once('!') else {
         return (None, None, text);
@@ -123,6 +124,7 @@ pub fn split_source(text: &str) -> (Option<&str>, Option<String>, &str) {
 }
 
 /// The second argument in the text after an opening parenthesis.
+#[inline(never)]
 pub fn second_argument(text: &str) -> Option<&str> {
     let mut quote = None;
     let mut depth = 0u32;

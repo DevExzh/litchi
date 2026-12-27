@@ -10,6 +10,7 @@ use litchi_sheet::{
 };
 type Writer = Encoder<Vec<u8>>;
 
+#[inline(never)]
 fn add(out: &mut Writer, k: Kind, payload: &[u8]) -> Result<()> {
     out.write_record(k, payload)
 }

@@ -32,6 +32,8 @@ impl From<pivot::Error> for Error {
         }
     }
 }
+#[cold]
+#[inline(never)]
 fn unsupported(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, "source", reason)
 }
@@ -128,6 +130,7 @@ impl Package {
     }
 }
 
+#[inline(never)]
 fn target(book: &Workbook, sheet: usize) -> Result<(crate::sheet::Grid, usize)> {
     let target = book
         .grid(sheet)?
@@ -207,6 +210,7 @@ fn ensure_apart(
     Ok(())
 }
 
+#[inline(never)]
 fn within(areas: &[Rect], m: &crate::merged_cells::MergedCell) -> bool {
     areas.iter().any(|area| {
         let [a, b, c, d] = bounds(*area);
