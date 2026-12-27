@@ -19,6 +19,7 @@ mod ppt_read;
 mod ppt_write;
 mod pptx;
 mod presets;
+mod wave;
 
 use litchi_core::FileFormat;
 
