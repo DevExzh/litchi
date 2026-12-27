@@ -436,8 +436,10 @@ fn decoded(event: &Event<'_>) -> Result<Option<String>> {
 
 #[cfg(feature = "equation")]
 impl Block {
-    pub(crate) const fn shared(&self) -> bool {
-        self.children[0] != 1 || self.children[1] > 1
+    pub(crate) fn shared(&self, id: u32) -> bool {
+        self.children[0] != 1
+            || self.children[1] > 1
+            || self.children[1] == 1 && self.shape(false, id).is_none()
     }
 
     pub(crate) fn shape(&self, choice: bool, id: u32) -> Option<&TextBox> {

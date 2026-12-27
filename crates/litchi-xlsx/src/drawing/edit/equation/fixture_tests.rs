@@ -740,3 +740,27 @@ fn editing_an_equation_preserves_shared_anchors_and_background_pictures() -> Res
     }
     Ok(())
 }
+
+#[test]
+fn a_fallback_picture_with_a_different_id_is_not_the_equation_preview() -> Result<()> {
+    let path = "/xl/drawings/drawing1.xml";
+    let pkg = hand_made();
+    let mut opc = pkg.opc().clone();
+    let xml = text(&pkg, path).replacen("id=\"2\"", "id=\"9\"", 1);
+    opc.get_part_mut(&part_name(path))
+        .unwrap()
+        .set_blob(xml.into_bytes());
+    let pkg = pkg.derive(opc)?;
+    for remove in [false, true] {
+        let mut edit = pkg.edit_drawings()?;
+        if remove {
+            edit.remove_equation(0, 0)?;
+        } else {
+            edit.set_equation(0, 0, EquationSource::Latex("yz"))?;
+        }
+        let edited = edit.commit()?.into_package();
+        assert_eq!(images(&edited, path), images(&pkg, path));
+        assert!(text(&edited, path).contains(r#"r:embed="rIdPicture""#));
+    }
+    Ok(())
+}

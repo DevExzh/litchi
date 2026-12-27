@@ -653,7 +653,7 @@ fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<usize>, Str
         .ok_or_else(|| invalid("the equation block disappeared"))?;
     let native = block.native(id)?;
     let fallback = block.shape(false, id);
-    let (content, target) = if block.shared()
+    let (content, target) = if block.shared(id)
         || fallback.is_some_and(|f| f.fill.is_some() && !f.preview_of(native))
     {
         // Edit just the corresponding text body. A different drawing, its
@@ -1204,7 +1204,7 @@ impl Edit {
             );
             let png = fallback_picture(&picture, frame, native.insets, place)?;
             picture_edit = Some((png, embed));
-        } else if block.shared() {
+        } else if block.shared(shape_id) {
             clear_preview(&mut splice, &xml, native, preview)?;
         }
         splice.replace(site.content.clone(), prepared.omml);
@@ -1263,8 +1263,8 @@ impl Edit {
         let mut splice = Splice::default();
         let native = block.native(shape_id)?;
         let fallback = block.shape(false, shape_id);
-        let unwrap =
-            !block.shared() && fallback.is_none_or(|f| f.fill.is_none() || f.preview_of(native));
+        let unwrap = !block.shared(shape_id)
+            && fallback.is_none_or(|f| f.fill.is_none() || f.preview_of(native));
         if unwrap
             && equation_only(native)
             && native.fill.is_none()
@@ -1284,7 +1284,7 @@ impl Edit {
             self.publish_equation_edit(&drawing, &xml, next, sites.len() - 1, &limits)?;
             return Ok(shape_id);
         }
-        if block.shared() {
+        if block.shared(shape_id) {
             clear_preview(
                 &mut splice,
                 &xml,
