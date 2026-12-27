@@ -455,3 +455,28 @@ fn replay_body_with_more_plain_pairs_than_operation_slots() {
             .any(|w| w.message().contains("operation limit"))
     );
 }
+
+#[test]
+fn replay_body_splits_oversize_and_entity_dense_runs() {
+    for text in [
+        format!("a{}", "字".repeat(350_000)),
+        "&amp;".repeat(600_000),
+        format!("<t:span>{}</t:span>", "x".repeat((1 << 20) + 1)),
+    ] {
+        let file = with_body(METADATA, &format!("<t:p>{text}</t:p>"));
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("run"))
+                .count()
+                > 1
+        );
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert!(replay.file().text().unwrap() == file.text().unwrap());
+        assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
+    }
+}
