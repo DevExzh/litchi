@@ -1193,6 +1193,9 @@ impl<'f> Project<'f> for Node<'f> {
                     .saturating_add(super::stories::hyperlinks(self.doc, anchors.clone()).count())
                     .saturating_add(super::stories::pictures(self.doc, anchors).count())
             },
+            // Counting the runs here would parse a separate document for
+            // the entire story even when the caller only reads its text.
+            (Kind::Paragraph, None) => return Ok(None),
             (Kind::Header | Kind::Footer, _) => match self.item {
                 Item::Story { value, .. } => value.paragraphs.len(),
                 _ => 0,

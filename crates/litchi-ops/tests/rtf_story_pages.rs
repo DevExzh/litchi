@@ -218,3 +218,13 @@ fn a_header_that_would_land_in_another_section_is_refused_with_the_reason() {
     let source = std::error::Error::source(&error).unwrap().to_string();
     assert!(source.contains("no settings of its own"), "{source}");
 }
+
+#[test]
+fn shallow_story_paragraphs_leave_run_counts_lazy() {
+    let file =
+        open_bytes(br"{\rtf1\ansi{\footer\pard some {\b formatted} words\par}Body}".as_slice())
+            .unwrap();
+    let p = file.get("/footer[1]/p[1]").unwrap();
+    assert_eq!(p.view().child_count().unwrap(), None);
+    assert_eq!(p.children().count(), 3);
+}
