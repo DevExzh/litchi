@@ -335,3 +335,43 @@ pub(crate) fn shift_cells(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_segments_retain_their_styles_and_last_column() {
+        let styles = [15, 16, 17, 18];
+        let items = styles.map(|style| (style, 6));
+        let rows = || {
+            let mut rows = BTreeMap::new();
+            for (row, record) in [
+                (0, encode_blank_segment(0, 252, &styles).unwrap()),
+                (1, encode_rk_segment(1, 252, &items).unwrap()),
+            ] {
+                rows.insert(
+                    row,
+                    RowData {
+                        row_record: Vec::new(),
+                        cell_records: vec![record],
+                        stored_extents: None,
+                    },
+                );
+            }
+            rows
+        };
+        let area = Area::new(0, 253, 1, 253);
+        assert!(move_rows(&mut rows(), Some(Band::new(area, CellShift::Right))).is_err());
+        let mut rows = rows();
+        move_rows(&mut rows, Some(Band::new(area, CellShift::Left))).unwrap();
+        assert_eq!(
+            rows[&0].cell_records[1],
+            encode_blank_segment(0, 253, &styles[2..]).unwrap()
+        );
+        assert_eq!(
+            rows[&1].cell_records[1],
+            encode_rk_segment(1, 253, &items[2..]).unwrap()
+        );
+    }
+}

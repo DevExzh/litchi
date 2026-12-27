@@ -5,7 +5,7 @@ use crate::sheet_features::{cond_fmt_header, record, ref8};
 
 const DVAL: u16 = 0x01b2;
 
-fn read(p: &[u8]) -> Result<Area> {
+pub(super) fn read(p: &[u8]) -> Result<Area> {
     Ok(Area::new(
         binary::read_u16_le_at(p, 0)?,
         binary::read_u16_le_at(p, 4)?,

@@ -22,9 +22,12 @@ impl Band {
             binary::read_u16_le_at(bytes, d)?,
         );
         if relative && (x | y) & 0xc000 != 0 {
-            // Rule offsets follow their base cell. A mixed absolute axis
-            // cannot be moved without checking every relative origin.
-            if x & y & 0xc000 == 0xc000 && !external {
+            // Offsets on the moving axis follow the base of each rule
+            // range, including a new base after a deletion. The other
+            // axis does not move. A mixed reference on an absolute
+            // moving axis may name a different band for each origin.
+            let axis = if self.vertical { 0x8000 } else { 0x4000 };
+            if !external && x & y & axis != 0 {
                 return Ok(());
             }
             return Err(refused(
@@ -213,13 +216,63 @@ impl Band {
                 changed |= self.touches(Area::new(row, col, row, last));
             }
             match k {
-                SX_VIEW | DCON_REF => {
+                SX_VIEW if local => {
                     return Err(refused(
-                        "shift cannot preserve a pivot table or its data source",
+                        "shift cannot preserve a pivot table on this worksheet",
                     ));
                 },
-                pivots::TABLE_11 | pivots::TABLE_12 | TABLE if local => {
-                    return Err(refused("shift cannot preserve an XLS table"));
+                crate::consolidation::DCON_NAME_RECORD_TYPE
+                | crate::consolidation::DCON_BIN_RECORD_TYPE => {
+                    return Err(refused("shift cannot preserve a named pivot table source"));
+                },
+                DCON_REF => {
+                    use crate::consolidation::{ConsolidationSource, parse_source};
+                    if let ConsolidationSource::CellRange { file, range } = parse_source(k, p)?
+                        && file
+                            .encoded_path()
+                            .strip_prefix('\u{2}')
+                            .is_some_and(|s| crate::sheet_name::equivalent(s, &name))
+                        && self.touches(Area::new(
+                            range.first_row(),
+                            range.first_column().into(),
+                            range.last_row(),
+                            range.last_column().into(),
+                        ))
+                    {
+                        return Err(refused("shift cannot preserve a pivot table data source"));
+                    }
+                },
+                pivots::TABLE_11 | pivots::TABLE_12 if local => {
+                    if self.touches(features::read(
+                        p.get(4..).ok_or_else(|| refused("invalid XLS table"))?,
+                    )?) {
+                        return Err(refused("shift cannot preserve an XLS table"));
+                    }
+                },
+                TABLE if local => {
+                    if p.len() != 16 {
+                        return Err(refused("invalid XLS data table"));
+                    }
+                    let flags = binary::read_u16_le_at(p, 6)?;
+                    let area = Area::new(
+                        binary::read_u16_le_at(p, 0)?.saturating_sub(1),
+                        p[4].saturating_sub(1).into(),
+                        binary::read_u16_le_at(p, 2)?,
+                        p[5].into(),
+                    );
+                    if self.touches(area) {
+                        return Err(refused("shift would move or split a data table"));
+                    }
+                    for (at, used) in [(8, flags & 0x10 == 0), (12, flags & 0x28 == 0x08)] {
+                        if !used {
+                            continue;
+                        }
+                        let row = binary::read_u16_le_at(p, at)?;
+                        let col = binary::read_u16_le_at(p, at + 2)?;
+                        if col <= 255 && self.touches(Area::cell(row, col)) {
+                            return Err(refused("shift would move a data table input"));
+                        }
+                    }
                 },
                 0x009e | 0x009d if local => {
                     return Err(refused("shift cannot preserve an AutoFilter"));
