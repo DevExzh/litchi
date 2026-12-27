@@ -189,3 +189,48 @@ fn a_duplicate_shares_links_but_not_custom_show_membership() {
     );
     assert_eq!(view.custom_shows().unwrap()[0].slide_indices, [1]);
 }
+
+// PowerPoint stores the same location twice in the document and twice
+// in the property cache. Keep the cache in sync unless testing a stale one.
+fn with_location(id: &str, first_only: bool) -> Vec<u8> {
+    let mut bytes = NAV.to_vec();
+    let needle = b"2\x006\x000\x00,\x005\x00,\x00D\x00";
+    let mut found = 0;
+    while let Some(at) = bytes.windows(needle.len()).position(|b| b == needle) {
+        for (unit, byte) in bytes[at..at + 6].chunks_exact_mut(2).zip(id.bytes()) {
+            unit[0] = byte;
+        }
+        found += 1;
+        if first_only {
+            break;
+        }
+    }
+    assert_eq!(found, if first_only { 1 } else { 4 });
+    bytes
+}
+
+#[test]
+fn dangling_and_unknown_subaddresses_do_not_follow_ordinals() {
+    use litchi_ppt::{Interaction, InteractionAction, InteractionLinkTarget, InteractionTrigger};
+    let mut action = Interaction::new(
+        InteractionTrigger::Click,
+        InteractionAction::Hyperlink,
+        InteractionLinkTarget::SlideNumber,
+    );
+    action.hyperlink_id = 31;
+    for id in ["262", "foo", "000"] {
+        let source = Package::from_bytes(&with_location(id, false)).unwrap();
+        let view = source.presentation().unwrap();
+        assert!(view.resolve_click(&action).unwrap().is_none(), "{id}");
+        let mut edit = source.edit().unwrap();
+        edit.insert_slide(Position::new(6)).unwrap();
+        edit.move_slide(Position::new(4), Position::new(0)).unwrap();
+        let moved = edit.commit().unwrap().into_package();
+        let result = moved.presentation().unwrap();
+        assert_eq!(view.hyperlinks().unwrap(), result.hyperlinks().unwrap());
+        assert!(result.resolve_click(&action).unwrap().is_none());
+        let mut edit = moved.edit().unwrap();
+        edit.remove_slide(Position::new(0)).unwrap();
+        edit.commit().unwrap();
+    }
+}

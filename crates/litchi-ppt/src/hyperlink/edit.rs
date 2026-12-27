@@ -163,15 +163,21 @@ impl Click {
 fn slide_of(definition: &Hyperlink, slide_ids: &[u32]) -> Option<Position> {
     let location = definition.location.as_deref()?;
     let mut fields = location.split(',');
-    let id = fields.next()?.trim().parse::<u32>().ok();
-    let number = fields
-        .next()
-        .and_then(|field| field.trim().parse::<usize>().ok());
-    if let Some(position) = id.and_then(|id| slide_ids.iter().position(|slide| *slide == id)) {
-        return Some(Position::new(position));
+    let id = fields.next()?.trim().parse::<u32>().ok()?;
+    // Only the legacy ordinal encoding uses 1 in place of a slide ID.
+    // A real ID is authoritative even if its slide has been deleted.
+    if id != 1 {
+        return slide_ids
+            .iter()
+            .position(|slide| *slide == id)
+            .map(Position::new);
     }
-    number
-        .and_then(|number| number.checked_sub(1))
+    fields
+        .next()?
+        .trim()
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
         .filter(|position| *position < slide_ids.len())
         .map(Position::new)
 }

@@ -225,6 +225,9 @@ impl Transaction {
                 gone.insert(id);
                 continue;
             }
+            if target != Some(1) {
+                continue;
+            }
             // Some writers put 1 in place of the slide ID. Bind the
             // original ordinal before another slide can occupy its slot.
             let Some(old) = number
