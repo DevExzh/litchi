@@ -445,7 +445,7 @@ impl TextValues {
         self.text.as_deref()
     }
 
-    pub(super) fn charge(&self) -> usize {
+    pub(in crate::format::pptx) fn charge(&self) -> usize {
         let text = |value: &Option<Option<String>>| {
             value
                 .as_ref()

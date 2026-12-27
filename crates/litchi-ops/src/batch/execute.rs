@@ -16,6 +16,8 @@ mod pptx;
 mod rtf;
 mod text;
 mod warnings;
+#[cfg(feature = "xls")]
+mod xls;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -405,19 +407,23 @@ impl File {
             let mut items = source.peekable();
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
+            #[cfg(feature = "pptx")]
+            let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
             let mut lists = None;
             loop {
-                #[cfg(feature = "xlsb")]
-                let next = if matches!(self, File::Xlsb(_)) {
-                    groups.next(&mut items, edit, options, results)?
-                } else {
-                    items.next()
+                #[cfg(any(feature = "xlsb", feature = "pptx"))]
+                let next = match self {
+                    #[cfg(feature = "xlsb")]
+                    File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
+                    #[cfg(feature = "pptx")]
+                    File::Pptx(_) if coalesce => appends.next(&mut items, edit, limits, results)?,
+                    _ => items.next(),
                 };
-                #[cfg(not(feature = "xlsb"))]
+                #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
                 let next = items.next();
                 let Some((index, item)) = next else { break };
-                #[cfg(any(feature = "docx", feature = "xlsx"))]
+                #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
                 let mut item = item;
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
@@ -441,10 +447,21 @@ impl File {
                 {
                     continue;
                 }
+                #[cfg(feature = "xls")]
+                if verb == Verb::Add
+                    && matches!(self, File::Xls(_))
+                    && xls::group(&mut items, &mut item, edit, options, results)?
+                {
+                    continue;
+                }
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)
-                        || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                        || mode == BatchMode::BestEffort
+                        || item
+                            .path
+                            .as_deref()
+                            .is_some_and(|p| p.ends_with(']') || p.contains(':')))
                     && items.try_group(&mut item, edit, options, results)?
                 {
                     continue;
@@ -545,6 +562,7 @@ impl File {
                 #[cfg(feature = "pptx")]
                 if coalesce
                     && matches!(self, File::Pptx(_))
+                    && !appends.buffered()
                     && pptx::candidate(&item, verb)
                     && items
                         .peek()

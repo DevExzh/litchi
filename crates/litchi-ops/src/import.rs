@@ -966,7 +966,7 @@ fn canonical_number(field: &str) -> bool {
 
 /// Parse an ISO 8601 date or date-time: days from 1970-01-01, seconds of
 /// the day, and whether a time was present.
-fn date(field: &str) -> Option<(i64, f64, bool)> {
+pub(crate) fn date(field: &str) -> Option<(i64, f64, bool)> {
     let bytes = field.as_bytes();
     if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
