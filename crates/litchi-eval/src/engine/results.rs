@@ -560,3 +560,24 @@ fn scalar_series_values_coerce_text_and_preserve_errors() {
         ],
     );
 }
+
+#[test]
+fn means_and_ztest_propagate_errors_and_coerce_direct_arguments() {
+    let book = mixed();
+    book.set_cell("Data", 1, 3, error("#N/A"));
+    check(
+        &book,
+        &[
+            ("HARMEAN(FALSE)", error("#NUM!")),
+            (r#"HARMEAN("(5)")"#, error("#NUM!")),
+            ("HARMEAN(TRUE,4)", Float(1.6)),
+            ("GEOMEAN(TRUE,4)", Float(2.0)),
+            ("HARMEAN(C1:C2,4)", error("#N/A")),
+            ("GEOMEAN(C1:C2,4)", error("#N/A")),
+            (r#"ZTEST(C1:C2,"x")"#, error("#VALUE!")),
+            (r#"ZTEST(B1,"x")"#, error("#VALUE!")),
+            (r#"ZTEST(B1:B3,"5")"#, Float(0.9999998982722693)),
+            ("ZTEST(B1:B3,TRUE)", Float(0.041632258331775196)),
+        ],
+    );
+}

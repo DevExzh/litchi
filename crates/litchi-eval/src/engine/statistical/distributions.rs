@@ -1468,6 +1468,12 @@ pub(crate) fn eval_z_test(
         ));
     }
 
+    let mut params = [0.0; 2];
+    if let Some(error) =
+        crate::engine::fill_numeric_inputs(ctx, current_sheet, &args[1..], &mut params, true)?
+    {
+        return Ok(error);
+    }
     let mut values = Vec::new();
     if let Some(error) =
         super::super::aggregate::sum::for_each_number(ctx, current_sheet, &args[..1], |n| {
@@ -1483,17 +1489,6 @@ pub(crate) fn eval_z_test(
         return Ok(CellValue::Error("#DIV/0!".into()));
     }
 
-    let mut params = [0.0; 2];
-    for (expr, param) in args[1..].iter().zip(&mut params) {
-        let value = evaluate_expression(ctx, current_sheet, expr)?;
-        if matches!(value, CellValue::Error(_)) {
-            return Ok(value);
-        }
-        let Some(n) = to_number(&value) else {
-            return Ok(CellValue::Error("#VALUE!".into()));
-        };
-        *param = n;
-    }
     let [x, sigma] = params;
     let n = values.len() as f64;
     let mean = values.iter().sum::<f64>() / n;
