@@ -500,6 +500,23 @@ impl File {
                 if index == 0 && verb == Verb::Meta && matches!(self, File::Docx(_)) {
                     lists = Some(docx::Lists::default());
                 } else if let Some(lists) = &mut lists {
+                    if item.command == "import"
+                        && item.kind.as_deref() == Some("wordStories")
+                        && let File::Docx(doc) = self
+                    {
+                        edit.flush_pending()?;
+                        edit.wire_item = Some(index);
+                        let result = docx::stories(doc, edit, &item, lists)
+                            .map_err(|error| error.with_item(index));
+                        results.push(match result {
+                            Ok(applied) => ItemResult::Applied(applied),
+                            Err(error) if mode == BatchMode::Atomic || fatal(&error) => {
+                                return Err(error);
+                            },
+                            Err(error) => ItemResult::Failed(error),
+                        });
+                        continue;
+                    }
                     if docx::candidate(&item) {
                         let mut group = vec![item];
                         while let Some((_, next)) = items.next_if(|(n, next)| {
@@ -510,6 +527,7 @@ impl File {
                         lists.apply(edit, &group, options, results)?;
                         continue;
                     }
+                    lists.observe(&item);
                     lists.rename(&mut item);
                 }
                 #[cfg(feature = "rtf")]
@@ -760,7 +778,7 @@ impl File {
 /// The verb of a batch item: its `command` string, classified once per item
 /// (ASCII case-insensitively, without trimming).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Verb {
+pub(super) enum Verb {
     Meta,
     Set,
     Add,
@@ -940,7 +958,7 @@ fn dispatch(
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
 /// the first requirement an item breaks is the one reported.
-fn admit<'a>(
+pub(super) fn admit<'a>(
     verb: Verb,
     item: &'a BatchItem<'_>,
     format: Option<FileFormat>,

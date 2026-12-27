@@ -231,7 +231,16 @@ pub(super) const RULES: &[Rules] = &[
     },
     Rules {
         kinds: &[Kind::Equation],
-        rules: &[Rule::Exclusive(&["latex", "omml", "mtef"])],
+        // Replacing the content can resize an auto-fitting frame.
+        rules: &[
+            Rule::Exclusive(&["latex", "omml", "mtef"]),
+            Rule::Retain("latex", "width"),
+            Rule::Retain("latex", "height"),
+            Rule::Retain("omml", "width"),
+            Rule::Retain("omml", "height"),
+            Rule::Retain("mtef", "width"),
+            Rule::Retain("mtef", "height"),
+        ],
     },
     Rules {
         kinds: &[

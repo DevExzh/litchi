@@ -56,6 +56,35 @@ fn property(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|property| property.to_string())
 }
 
+#[test]
+fn inline_math_warns_once_without_counting_display_equations() {
+    let file = fixture(false);
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("inline math"))
+            .count(),
+        1
+    );
+    let display = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("equation").prop(litchi_ops::Key::wire("omml"), INLINE),
+        )
+        .unwrap()
+        .file;
+    assert!(
+        !display
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("inline math"))
+    );
+}
+
 /// Every member of a saved package.
 fn members(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("open DOCX ZIP");
@@ -224,7 +253,8 @@ fn latex_needs_the_equation_feature() {
             props! { litchi_ops::Key::wire("latex") => "x" },
         )
         .expect_err("no converter");
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("latex"));
 }
 
 #[test]
@@ -403,7 +433,14 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
                 .prop(litchi_ops::Key::wire("latex"), "x"),
         )
         .expect_err("two contents");
-    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(
+        error.code(),
+        if cfg!(feature = "markdown-equations") {
+            Code::InvalidArgument
+        } else {
+            Code::UnsupportedProperty
+        }
+    );
     let error = file
         .add(
             "/body/p[1]",
@@ -680,4 +717,113 @@ fn malformed_formula_names_the_wire_key_after_rollback() {
     let error = fixture(false).apply(item).unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("FoRmUlA"));
+}
+
+#[cfg(feature = "markdown-equations")]
+#[test]
+fn reported_word_math_does_not_round_trip_through_a_writer() {
+    for eager in [false, true] {
+        let mut file = fixture(eager);
+        for formula in [r"\hat{x}", r"\begin{pmatrix}a&b\\c&d\end{pmatrix}"] {
+            file = file
+                .add(
+                    "/body",
+                    NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), formula),
+                )
+                .unwrap()
+                .file;
+        }
+        let file = reopen(&file, eager);
+        let before = file.to_bytes().unwrap();
+        for path in paths(&file, "equation") {
+            for key in ["omml", "latex"] {
+                let Some(source) = property(&file, &path, key) else {
+                    continue;
+                };
+                let result = file
+                    .set(
+                        &path,
+                        props! {litchi_ops::Key::wire(key) => source.as_str()},
+                    )
+                    .unwrap();
+                assert!(result.to_bytes().unwrap() == before, "{key} {path}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn first_object_reapplication_keeps_the_embedding() {
+    for eager in [false, true] {
+        let file = fixture(eager)
+            .add(
+                "/body/p[1]",
+                NewNode::wire("equation")
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                    .prop(litchi_ops::Key::wire("latex"), r"\frac{a}{b}"),
+            )
+            .unwrap()
+            .file;
+        let file = reopen(&file, eager);
+        let bytes = file.to_bytes().unwrap();
+        for key in ["latex", "formula", "mtef"] {
+            let value = property(
+                &file,
+                "/body/p[1]/equation[1]",
+                if key == "formula" { "latex" } else { key },
+            )
+            .unwrap();
+            let same = file
+                .set(
+                    "/body/p[1]/equation[1]",
+                    props! {litchi_ops::Key::wire(key)=>value.as_str()},
+                )
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == bytes, "{key}");
+        }
+    }
+}
+
+#[test]
+fn inline_math_dump_keeps_the_surrounding_text_within_the_batch_budget() {
+    let paragraph = format!("<w:p><w:r><w:t>item </w:t></w:r>{INLINE}</w:p>");
+    let file = open(false, package(&paragraph.repeat(5200)));
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() <= 10_000);
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|item| item
+                .props
+                .as_ref()
+                .and_then(|p| p.get(litchi_ops::Key::wire("text")))
+                .and_then(|v| v.as_text())
+                == Some("item "))
+            .count(),
+        5200
+    );
+}
+
+#[test]
+fn inline_math_dump_splits_text_larger_than_one_xml_token() {
+    let value = "漢".repeat(1_750_000);
+    let file = open(
+        false,
+        package(&format!("<w:p><w:r><w:t>{value}</w:t></w:r>{INLINE}</w:p>")),
+    );
+    let dump = file.dump().unwrap();
+    let chunks: Vec<_> = dump
+        .items()
+        .iter()
+        .filter_map(|item| {
+            item.props
+                .as_ref()?
+                .get(litchi_ops::Key::wire("text"))?
+                .as_text()
+        })
+        .collect();
+    assert!(chunks.iter().all(|s| s.len() < 4 * 1024 * 1024));
+    assert_eq!(chunks.concat().len(), value.len());
+    assert!(chunks.concat() == value);
 }

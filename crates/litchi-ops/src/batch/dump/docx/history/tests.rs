@@ -1,0 +1,202 @@
+use super::*;
+use serde_json::{Value, json};
+
+fn parse(items: &[Value]) -> Vec<BatchItem<'static>> {
+    let bytes = serde_json::to_vec(items).unwrap().leak();
+    crate::batch::from_bytes(bytes, &crate::batch::SourceLimits::default()).unwrap()
+}
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+
+    fn text(&mut self, large: bool) -> String {
+        const PIECES: [&str; 10] = [
+            "word ", "a=b;", "& ", "<", "\u{e9}", "\u{2011}", "\u{ad}", "\t", "\n", "\u{4e2d}",
+        ];
+        let size = match self.below(if large { 6 } else { 3 }) {
+            0 => 0,
+            1 => self.below(12),
+            2 => self.below(400),
+            // Around the size that leaves an append run.
+            _ => 32 * 1024 - 40 + self.below(80),
+        };
+        let mixed = self.below(3) == 0;
+        let mut text = String::new();
+        while text.len() < size {
+            text += if mixed { PIECES[self.below(10)] } else { "x" };
+        }
+        text
+    }
+
+    fn props(&mut self, run: bool, large: bool) -> Value {
+        let mut props = serde_json::Map::new();
+        if self.below(4) != 0 {
+            props.insert("text".into(), self.text(large).into());
+        }
+        let choices: &[(&str, Value)] = if run {
+            &[
+                ("bold", json!(true)),
+                ("size", json!("13.5pt")),
+                ("color", json!("#C00000")),
+                ("font.latin", json!("A&B \"Sans\"")),
+                ("font.cs", json!("Hiragino Mincho ProN W3")),
+                ("underline", json!("single")),
+                ("lang.latin", json!("en-US")),
+                ("shading", json!("#E6E6E6")),
+                ("textOutline", json!("2pt;accent1+lumMod75+alpha60;round")),
+                ("w14glow", json!("accent2+satMod175;5;40")),
+            ]
+        } else {
+            &[
+                ("align", json!("justify")),
+                ("indent", json!("28.8pt")),
+                ("border.top", json!("single;4;5B9BD5;10")),
+                ("border.left", json!("single;4;5B9BD5;10")),
+                ("spaceAfter", json!("3.75pt")),
+                ("lineSpacing", json!("1.15x")),
+                ("tabs", json!("720:left,1440:right,9070:center")),
+                ("markRPr.bold", json!(true)),
+                ("markRPr.font.latin", json!("Times New Roman")),
+                ("shd", json!("clear;auto;C0C0C0")),
+            ]
+        };
+        for (key, value) in choices {
+            if self.below(5) == 0 {
+                props.insert((*key).into(), value.clone());
+            }
+        }
+        Value::Object(props)
+    }
+
+    fn items(&mut self, count: usize, large: bool) -> Vec<BatchItem<'static>> {
+        let mut items = vec![json!({"command": "meta", "dumpVersion": 2})];
+        let (mut paragraphs, mut tables) = (0, 0);
+        while items.len() < count {
+            let kind = self.below(12);
+            if kind < 6 || paragraphs == 0 {
+                paragraphs += 1;
+                let props = self.props(false, large);
+                items.push(
+                    json!({"command": "add", "parent": "/body", "type": "paragraph", "props": props}),
+                );
+            } else if kind < 10 {
+                let props = self.props(true, large);
+                let parent = format!("/body/p[{paragraphs}]");
+                items.push(
+                    json!({"command": "add", "parent": parent, "type": "run", "props": props}),
+                );
+            } else if kind == 10 {
+                tables += 1;
+                let (rows, cols) = (1 + self.below(4), 1 + self.below(4));
+                let cell = format!("/body/tbl[{tables}]/tr[{rows}]/tc[{cols}]");
+                items.push(json!({"command": "add", "parent": "/body", "type": "table",
+                    "props": {"rows": rows, "cols": cols, "align": "center"}}));
+                items.push(json!({"command": "set", "path": cell, "props": {"width": "821dxa"}}));
+                for _ in 0..self.below(4) {
+                    let props = self.props(true, large);
+                    items.push(json!({"command": "add", "parent": format!("{cell}/p[1]"),
+                        "type": "run", "props": props}));
+                }
+            } else {
+                let path = format!("/body/p[{paragraphs}]");
+                items.push(json!({"command": "set", "path": path, "props": {"align": "right"}}));
+            }
+        }
+        parse(&items)
+    }
+}
+
+fn spent(items: &[BatchItem<'_>], mode: BatchMode) -> usize {
+    let blank = crate::create(FileFormat::Docx).unwrap();
+    let commit = blank
+        .batch(items, mode)
+        .unwrap_or_else(|error| panic!("{error}: {:?}", error.item().map(|item| &items[item])));
+    for result in commit.value() {
+        assert!(!matches!(result, ItemResult::Failed(_)), "{result:?}");
+    }
+    commit.diagnostics().snapshot_bytes()
+}
+
+/// No bound may lie on the wrong side of what the replay retains.
+fn check(items: &[BatchItem<'_>], what: &str) -> [usize; 6] {
+    let (together, alone) = (
+        spent(items, BatchMode::Atomic),
+        spent(items, BatchMode::BestEffort),
+    );
+    let steps: Vec<_> = items.iter().map(Step::read).collect();
+    let (_, each) = separate(&steps);
+    let (upper, least) = (atomic(&steps), least_separate(&steps));
+    let ceiling = ceiling(items, items.len(), 0) - import(0, 0, 0);
+    assert!(together <= upper, "{what}: atomic {together} > {upper}");
+    assert!(together <= alone, "{what}: {together} > {alone}");
+    assert!(alone <= each, "{what}: separate {alone} > {each}");
+    assert!(each <= ceiling, "{what}: ceiling {each} > {ceiling}");
+    assert!(least <= alone, "{what}: least {least} > {alone}");
+    [together, upper, least, alone, each, ceiling]
+}
+
+#[test]
+fn the_history_bounds_hold_for_random_documents() {
+    let rounds = std::env::var("LITCHI_HISTORY_ROUNDS").map_or(12, |n| n.parse().unwrap());
+    for seed in 1..=rounds {
+        let mut random = Random(u64::wrapping_mul(seed, 0x9e37_79b9_7f4a_7c15));
+        let count = 2 + random.below(if rounds > 12 { 60 } else { 24 });
+        let large = seed % 3 == 0;
+        let items = random.items(count, large);
+        let found = check(&items, &format!("seed {seed}"));
+        if rounds > 12 {
+            println!("{seed} {count} {found:?}");
+        }
+    }
+}
+
+#[test]
+fn a_value_past_the_append_size_ends_a_run_of_additions() {
+    let build = |size: usize| {
+        let text = "x".repeat(size);
+        let mut items = vec![json!({"command": "meta", "dumpVersion": 2})];
+        for _ in 0..20 {
+            items.push(
+                json!({"command": "add", "parent": "/body", "type": "paragraph",
+                "props": {"text": text, "align": "right"}}),
+            );
+            items.push(
+                json!({"command": "add", "parent": "/body", "type": "paragraph",
+                "props": {"text": "between", "align": "right"}}),
+            );
+        }
+        parse(&items)
+    };
+    let [joined, ..] = check(&build(32 * 1024), "joined");
+    let [split, ..] = check(&build(32 * 1024 + 1), "split");
+    assert!(split > joined * 5, "{joined} {split}");
+}
+
+#[test]
+fn a_new_document_is_not_larger_than_assumed() {
+    let paragraph = json!({"command": "add", "parent": "/body", "type": "paragraph"});
+    let items = parse(&[json!({"command": "meta", "dumpVersion": 2}), paragraph]);
+    let [spent, ..] = check(&items, "one paragraph");
+    assert!((spent - EMPTY.len()) / 2 <= BLANK, "{spent}");
+}
+
+#[test]
+fn runs_behind_their_paragraph_share_one_step() {
+    let mut items = vec![json!({"command": "meta", "dumpVersion": 2})];
+    for at in 1..=50 {
+        items.push(json!({"command": "add", "parent": "/body", "type": "paragraph"}));
+        for bold in [true, false] {
+            items.push(json!({"command": "add", "parent": format!("/body/p[{at}]"),
+                "type": "run", "props": {"text": "x".repeat(200), "bold": bold}}));
+        }
+    }
+    let [together, upper, ..] = check(&parse(&items), "runs");
+    assert!(upper < together * 3 / 2, "{together} {upper}");
+}
