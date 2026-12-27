@@ -174,3 +174,18 @@ fn layout_and_widths_are_idempotent_and_follow_staged_changes() {
         );
     }
 }
+
+#[test]
+fn replay_inserts_tables_around_the_original_paragraphs() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let mut a = table(Props::from_wire([("data", "First,1")]));
+    let b = table(Props::from_wire([("data", "Second,2")]));
+    a.index = Some(0);
+    let original = blank.batch(&[a, b], BatchMode::Atomic).unwrap().into_file();
+    let dump = original.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = blank.batch(dump.items(), mode).unwrap().into_file();
+        assert_eq!(file.text().unwrap(), original.text().unwrap());
+        assert_eq!(file.dump().unwrap().items(), dump.items());
+    }
+}

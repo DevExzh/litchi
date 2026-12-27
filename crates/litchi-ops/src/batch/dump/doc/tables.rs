@@ -30,7 +30,7 @@ impl Tables {
     }
 
     fn properties(
-        &self,
+        &mut self,
         table: &litchi_doc::Table,
         widths: String,
     ) -> Option<(Props<'static>, usize)> {
@@ -42,6 +42,15 @@ impl Tables {
             || count > limits.max_expanded_targets()
             || self.bytes + count * 512 > limits.max_staged_bytes()
         {
+            return None;
+        }
+        let span =
+            i32::from(*first.cell_boundaries.last()?) - i32::from(*first.cell_boundaries.first()?);
+        let indent = first
+            .preferred_indent
+            .filter(|w| w.width_type == WidthType::Twips)
+            .map_or(0, |w| i32::from(w.value));
+        if span > 31680 || span + indent > 31680 {
             return None;
         }
         let mut props = Props::new();
@@ -59,6 +68,12 @@ impl Tables {
             {
                 return None;
             }
+            self.omitted |= p.is_header_row
+                || !p.allow_row_break
+                || p.row_height.is_some()
+                || p.table_style_index.is_some()
+                || p.right_to_left
+                || p.table_look.is_some();
             if r != 0 {
                 data.push(';');
             }
@@ -77,6 +92,15 @@ impl Tables {
                 }
                 data.push_str(value);
                 let p = cell.properties()?;
+                self.omitted |= p.fit_text
+                    || p.no_wrap
+                    || p.hide_mark
+                    || p.shading.is_some()
+                    || p.borders != Default::default()
+                    || p.text_direction != Default::default()
+                    || p.vertical_alignment != Default::default()
+                    || p.merge_status != Default::default()
+                    || p.vertical_merge_status != Default::default();
                 if [
                     p.padding_top,
                     p.padding_left,
@@ -86,6 +110,7 @@ impl Tables {
                 .iter()
                 .any(|&s| s != padding)
                 {
+                    self.omitted = true;
                     padding = None;
                 }
             }
@@ -135,14 +160,18 @@ impl Tables {
             ("border.horizontal", first.border_horizontal),
             ("border.vertical", first.border_vertical),
         ] {
-            if let Some(value) = side.and_then(crate::format::doc::replay_border) {
-                props.push(Key::wire(key), value);
+            if let Some(side) = side {
+                if let Some(value) = crate::format::doc::replay_border(side) {
+                    props.push(Key::wire(key), value);
+                } else {
+                    self.omitted = true;
+                }
             }
         }
         Some((props, bytes))
     }
 
-    pub(super) fn finish(self, out: &mut Out) {
+    pub(super) fn finish(mut self, out: &mut Out) {
         if self.pending.is_empty() && !self.omitted {
             return;
         }
@@ -152,8 +181,9 @@ impl Tables {
         out.items.extend(self.pending.into_iter().rev());
         if start < out.items.len() && !super::limits::certainly_fits(&out.items) {
             out.items.truncate(start);
+            self.omitted = true;
         }
-        {
+        if self.omitted {
             warn(
                 out,
                 "DOC table replay keeps plain rectangular data and uniform layout only. Other formatting and tables outside replay limits are omitted",
