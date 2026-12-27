@@ -1438,10 +1438,10 @@ impl Reader<'_, '_, '_> {
                             .flatten()
                             .and_then(|id| self.media_payload(id));
                         if payload.is_none() {
-                            self.recorder.degraded(
+                            self.recorder.dropped(
                                 Category::Media,
                                 location,
-                                Reason::ReplacedByPicture,
+                                Reason::UnreadableSource,
                             )?;
                         }
                         Shape::new(
@@ -1692,6 +1692,7 @@ impl Reader<'_, '_, '_> {
                 let sound_id = value.sound_id?;
                 let sounds = self.presentation.embedded_sounds().ok().flatten()?;
                 let sound = sounds.get(sound_id)?;
+                super::wave::duration(sound.data)?;
                 Some(OpaquePayload {
                     content_type: "audio/wav".into(),
                     bytes: sound.data.to_vec(),

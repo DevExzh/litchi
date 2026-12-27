@@ -253,3 +253,6 @@ fn wav_frames_keep_their_poster() {
     let back = convert_ok(&ppt.output, FileFormat::Pptx, "poster");
     assert!(slide_xml(&back.output, 3).contains("<a:blip r:embed="));
 }
+
+#[path = "media/validation.rs"]
+mod validation;

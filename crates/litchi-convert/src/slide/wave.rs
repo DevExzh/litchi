@@ -22,7 +22,7 @@ pub(super) fn duration(bytes: &[u8]) -> Option<u32> {
                 if format.is_some() || chunk.len() < 16 {
                     return None;
                 }
-                let code = u16::from_le_bytes([chunk[0], chunk[1]]);
+                let mut code = u16::from_le_bytes([chunk[0], chunk[1]]);
                 let channels = u16::from_le_bytes([chunk[2], chunk[3]]);
                 let rate = word(&chunk[4..])?;
                 let byte_rate = word(&chunk[8..])?;
@@ -30,19 +30,41 @@ pub(super) fn duration(bytes: &[u8]) -> Option<u32> {
                 if code == 0 || channels == 0 || rate == 0 || byte_rate == 0 || block == 0 {
                     return None;
                 }
-                if matches!(code, 1 | 3) {
+                if chunk.len() != 16 {
+                    let extra = u16::from_le_bytes(chunk.get(16..18)?.try_into().ok()?);
+                    if chunk.len() != 18 + usize::from(extra) {
+                        return None;
+                    }
+                }
+                if code == 0xfffe {
+                    // WAVEFORMATEXTENSIBLE has a 22-byte extension ending in
+                    // the subformat GUID. Its first word holds the codec.
+                    if chunk.len() < 40 {
+                        return None;
+                    }
+                    code = u16::from_le_bytes([chunk[24], chunk[25]]);
+                    if code == 0 {
+                        return None;
+                    }
+                }
+                let linear = matches!(code, 1 | 3);
+                if linear {
                     let bits = u16::from_le_bytes([chunk[14], chunk[15]]);
-                    if channels.checked_mul(bits.div_ceil(8))? != block
+                    if (code == 3 && !matches!(bits, 32 | 64))
+                        || channels.checked_mul(bits.div_ceil(8))? != block
                         || rate.checked_mul(u32::from(block))? != byte_rate
                     {
                         return None;
                     }
                 }
-                format = Some((byte_rate, block));
+                format = Some((byte_rate, block, linear));
             },
             b"data" => {
-                let (byte_rate, block) = format?;
-                if samples.is_some() || len < usize::from(block) {
+                let (byte_rate, block, linear) = format?;
+                if samples.is_some()
+                    || len == 0
+                    || (linear && !len.is_multiple_of(usize::from(block)))
+                {
                     return None;
                 }
                 samples = Some(u32::try_from(len as u64 * 1000 / u64::from(byte_rate)).ok()?);
