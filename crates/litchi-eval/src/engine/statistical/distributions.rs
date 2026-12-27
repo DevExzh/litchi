@@ -1666,6 +1666,9 @@ pub(crate) fn eval_t_test(
     }
 
     for sample in [&array1.values, &array2.values] {
+        if matches!(sample.as_slice(), [CellValue::Empty]) {
+            return Ok(CellValue::Error("#VALUE!".into()));
+        }
         if let Some(error) = sample.iter().find(|v| matches!(v, CellValue::Error(_))) {
             return Ok(error.clone());
         }

@@ -430,3 +430,15 @@ fn excel_numeric_text_is_shared_across_scalar_and_range_functions() {
         ],
     );
 }
+
+#[test]
+fn ttest_distinguishes_a_single_blank_and_a_blank_area() {
+    check(
+        &mixed(),
+        &[
+            ("TTEST(A4,B1:B3,2,2)", error("#VALUE!")),
+            ("TTEST(A4:A4,B1:B3,2,1)", error("#VALUE!")),
+            ("TTEST(C1:C3,B1:B3,2,3)", error("#DIV/0!")),
+        ],
+    );
+}
