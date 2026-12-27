@@ -189,6 +189,18 @@ impl Mark<'_> {
                 break;
             }
             let outer = &tree.elements[parent];
+            if outer.is(b"group")
+                && namespace(tree, parent, &outer.prefix) == Some(VML.as_bytes())
+                && xml[outer.tag_end..tree.elements[at].start]
+                    .iter()
+                    .all(u8::is_ascii_whitespace)
+                && xml[tree.elements[at].end..outer.close]
+                    .iter()
+                    .all(u8::is_ascii_whitespace)
+            {
+                at = parent;
+                continue;
+            }
             if !matches!(
                 outer.local.as_ref(),
                 b"pict" | b"r" | b"p" | b"sdtContent" | b"sdt"

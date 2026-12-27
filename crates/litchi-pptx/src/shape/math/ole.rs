@@ -496,7 +496,7 @@ pub(crate) enum Embedding {
     /// The part's bytes, shared with the package.
     Bytes(Arc<Vec<u8>>),
     /// Read from the source package on first use.
-    Deferred(Arc<dyn Fn() -> Result<Vec<u8>> + Send + Sync>),
+    Deferred(Arc<crate::presentation::source::related::DeferredEmbedding>),
 }
 
 /// An equation's `Equation Native` stream, read on first use.
@@ -529,7 +529,7 @@ impl Content {
                 let bytes = match &self.embedding {
                     Embedding::Unavailable(reason) => return Err(Unreadable::new(reason.clone())),
                     Embedding::Bytes(bytes) => litchi_equation::equation_object_native(bytes),
-                    Embedding::Deferred(load) => match load() {
+                    Embedding::Deferred(source) => match source.load() {
                         Ok(bytes) => litchi_equation::equation_object_native(&bytes),
                         Err(error) => return Err(Unreadable::new(error.to_string())),
                     },
@@ -677,8 +677,8 @@ pub(crate) enum Resolved {
 /// content of an embedding part.
 pub(crate) fn list(
     xml: &[u8],
-    resolve: impl Fn(&str) -> Result<Resolved>,
-    content: impl Fn(std::result::Result<&str, &'static str>) -> Content,
+    resolve: &dyn Fn(&str) -> Result<Resolved>,
+    content: &dyn Fn(std::result::Result<&str, &'static str>) -> Content,
 ) -> Result<Vec<OleEquation>> {
     let mut out = Vec::new();
     for site in scan(xml)? {

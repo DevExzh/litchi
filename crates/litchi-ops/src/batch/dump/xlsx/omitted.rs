@@ -1,0 +1,214 @@
+//! What a dump leaves out, by sheet and kind.
+use super::super::{Code, Error, Out};
+use super::{BatchItem, Key};
+
+/// One kind of content left out of a sheet, or of the workbook as sheet 0.
+struct Omission {
+    sheet: usize,
+    what: &'static str,
+    /// How many items are known to be left out, and the first of them.
+    count: usize,
+    first: String,
+    /// The rank of the first, if it came from the trial.
+    rank: u32,
+    /// Whether there are others that the reader did not count.
+    more: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Omissions(Vec<Omission>);
+
+impl Omissions {
+    /// The whole kind, or a setting that a sheet has once.
+    pub(super) fn note(&mut self, sheet: usize, what: &'static str) {
+        self.count(sheet, what, 0, &String::new);
+    }
+
+    /// Add `count` items, or zero for an unknown number.
+    pub(super) fn count(
+        &mut self,
+        sheet: usize,
+        what: &'static str,
+        count: usize,
+        first: &dyn Fn() -> String,
+    ) {
+        self.count_ranked(u32::MAX, sheet, what, count, first);
+    }
+
+    /// Each try of a replay leaves out what stands before the items left out
+    /// so far, so the lowest rank names the first.
+    #[inline(never)]
+    pub(super) fn count_ranked(
+        &mut self,
+        rank: u32,
+        sheet: usize,
+        what: &'static str,
+        count: usize,
+        first: &dyn Fn() -> String,
+    ) {
+        let mut known = self.0.iter_mut().rev();
+        match known.find(|o| o.sheet == sheet && o.what == what) {
+            Some(omission) => {
+                if rank < omission.rank || (omission.count == 0 && count != 0) {
+                    omission.first = first();
+                    omission.rank = rank;
+                }
+                omission.count += count;
+                omission.more |= count == 0;
+            },
+            None => self.0.push(Omission {
+                sheet,
+                what,
+                count,
+                first: first(),
+                rank,
+                more: count == 0,
+            }),
+        }
+    }
+
+    pub(super) fn emit(mut self, out: &mut Out) {
+        self.0.sort_by_key(|omission| omission.sheet);
+        out.warnings.extend(self.0.iter().map(Omission::warning));
+    }
+}
+
+impl Omission {
+    fn warning(&self) -> Error {
+        let Self {
+            sheet,
+            what,
+            count,
+            first,
+            more,
+            ..
+        } = self;
+        let mut text = format!("dump skipped XLSX {what}");
+        if *sheet != 0 {
+            text += &format!(" on /sheet[{sheet}]");
+        }
+        if *count != 0 {
+            text += &if *more {
+                format!(" (at least {count}, such as {first})")
+            } else {
+                format!(" ({count}, first at {first})")
+            };
+        }
+        Error::new(Code::UnsupportedProperty, text)
+    }
+}
+
+/// The path of what a command sets or adds.
+pub(super) fn place(item: &BatchItem<'_>) -> String {
+    if let Some(path) = &item.path {
+        return path.to_string();
+    }
+    let parent = item.parent.as_deref().unwrap_or_default();
+    let props = item.props.iter().flat_map(|props| props.iter());
+    let mut found =
+        props.filter(|(key, _)| matches!(key.as_str(), "ref" | "range" | "name" | "row" | "col"));
+    let kind = item.kind.as_deref().unwrap_or_default();
+    match found.next() {
+        Some((key, value)) if matches!(key.as_str(), "ref" | "range") => {
+            format!("{parent}/{value}")
+        },
+        Some((_, value)) => format!("{}/{kind}[{value}]", parent.trim_end_matches('/')),
+        None => parent.to_owned(),
+    }
+}
+
+/// Both merge anchors and cell assignments are in sheet and row order.
+/// Walk them together without allocating an index of discarded ranges.
+/// A merge without a cell is omitted.
+#[cold]
+pub(super) fn fallback(
+    items: &mut [BatchItem<'static>],
+    index: usize,
+    list: &str,
+    skipped: &mut Omissions,
+) {
+    let mut items = items.iter_mut().filter_map(|item| {
+        let (sheet, cell) = item
+            .path
+            .as_deref()?
+            .strip_prefix("/sheet[")?
+            .split_once("]/")?;
+        let at = litchi_sheet::Cell::from_a1(cell).ok()?;
+        (sheet.parse() == Ok(index)).then_some((at, item))
+    });
+    let mut next = items.next();
+    for area in list.split(',') {
+        let Some(at) = area
+            .split_once(':')
+            .and_then(|(a, _)| litchi_sheet::Cell::from_a1(a).ok())
+        else {
+            continue;
+        };
+        while next.as_ref().is_some_and(|(cell, _)| *cell < at) {
+            next = items.next();
+        }
+        if let Some((cell, item)) = &mut next
+            && *cell == at
+            && let Some(props) = &mut item.props
+        {
+            props.push(Key::wire("merge"), area.to_owned());
+        } else {
+            skipped.count(index, "merged ranges", 1, &|| {
+                format!("/sheet[{index}]/{area}")
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn merge_fallback_keeps_stored_anchors_and_names_the_first_empty_one() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.set(
+        "/sheet[1]/B1",
+        crate::Props::new().with(Key::wire("value"), 1),
+    );
+    out.set(
+        "/sheet[2]/D2",
+        crate::Props::new().with(Key::wire("value"), 1),
+    );
+    out.set(
+        "/sheet[1]/B3",
+        crate::Props::new().with(Key::wire("value"), 2),
+    );
+    let mut skipped = Omissions::default();
+    let list = "B1:C1,D2:E2,B3:C3,D4:E4";
+    fallback(&mut out.items, 1, list, &mut skipped);
+    let merged = |i: usize| out.items[i].props.as_ref().unwrap().len() == 2;
+    assert!(merged(0) && !merged(1) && merged(2));
+    skipped.emit(&mut out);
+    assert_eq!(out.warnings.len(), 1);
+    assert_eq!(
+        out.warnings[0].message(),
+        "dump skipped XLSX merged ranges on /sheet[1] (2, first at /sheet[1]/D2:E2)"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn warnings_give_a_place_beside_uncounted_items_and_the_first_of_later_tries() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    let mut skipped = Omissions::default();
+    skipped.note(1, "data validations");
+    skipped.count_ranked(9, 1, "data validations", 1, &|| "/sheet[1]/A9".into());
+    skipped.count(1, "notes", 1, &|| "/sheet[1]/A99".into());
+    for row in [50, 51, 30, 31] {
+        skipped.count_ranked(row, 1, "notes", 1, &|| format!("/sheet[1]/A{row}"));
+    }
+    skipped.note(1, "panes");
+    skipped.emit(&mut out);
+    let texts: Vec<_> = out.warnings.iter().map(|w| w.message()).collect();
+    assert_eq!(
+        texts,
+        [
+            "dump skipped XLSX data validations on /sheet[1] (at least 1, such as /sheet[1]/A9)",
+            "dump skipped XLSX notes on /sheet[1] (5, first at /sheet[1]/A30)",
+            "dump skipped XLSX panes on /sheet[1]",
+        ]
+    );
+}

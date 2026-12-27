@@ -2,12 +2,24 @@
 //! follows every existing name and all optional records owned by the last one.
 
 use super::{Edit, Error, Globals, RefusalKind, Result, refused, stream};
+use crate::NameScope;
 use crate::defined_names::{
     NAME_CMT_RECORD_TYPE, NAME_FN_GRP12_RECORD_TYPE, NAME_PUBLISH_RECORD_TYPE,
 };
 use crate::formula_expr::{self, EncodeContext, NameToken, Root};
 use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod locations;
+pub(crate) use locations::sheet_links;
+
+fn field_refusal(key: &'static str, message: &'static str) -> Error {
+    Error::Refused(litchi_core::edit::Refusal::new(
+        RefusalKind::UnsupportedOperation,
+        key,
+        message,
+    ))
+}
 
 fn invalid(message: &'static str) -> Error {
     refused(RefusalKind::InvalidValue, message)
@@ -77,6 +89,11 @@ fn name_end(payload: &[u8], count: usize, start: usize) -> Result<usize> {
         return Err(invalid("malformed defined name text"));
     }
     Ok(end)
+}
+
+/// The text of an `Lbl` record, if it can be read.
+pub(crate) fn defined_name(payload: &[u8]) -> Option<String> {
+    user_name(payload).ok()
 }
 
 fn user_name(payload: &[u8]) -> Result<String> {
@@ -247,6 +264,37 @@ pub(super) fn append_position(globals: &Globals) -> Result<usize> {
     Ok(end)
 }
 
+// NameCmt stores both lengths before the two independently compressed strings.
+fn comment_record(payload: &[u8], text: &str) -> Result<Vec<u8>> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    if text.encode_utf16().count() > 255 || text.contains('\0') {
+        return Err(invalid("invalid defined-name comment"));
+    }
+    let mut data = vec![0; 14];
+    data[..2].copy_from_slice(&NAME_CMT_RECORD_TYPE.to_le_bytes());
+    data[12] = payload[3];
+    crate::writer::biff::write_unicode_string_biff8(&mut data, text)?;
+    let end = name_end(payload, usize::from(payload[3]), 14)?;
+    data.splice(16..16, payload[14..end].iter().copied());
+    Ok(stream::record(NAME_CMT_RECORD_TYPE, &data)?)
+}
+
+fn check_protection(globals: &Globals, stream: &[u8]) -> Result<()> {
+    if globals.first(0x0012).is_some_and(|index| {
+        globals.records[index]
+            .payload(stream)
+            .starts_with(&1u16.to_le_bytes())
+    }) {
+        return Err(refused(
+            RefusalKind::Protected,
+            "the workbook structure is protected",
+        ));
+    }
+    Ok(())
+}
+
 impl Edit {
     /// Append a user-defined name. The scope is a zero-based workbook tab or
     /// `None` for the workbook. A definition can be a sheet-qualified range or
@@ -262,7 +310,7 @@ impl Edit {
         formula: &str,
         scope: Option<usize>,
     ) -> Result<()> {
-        self.change_name(None, Some(name), Some(formula), scope)
+        self.add_commented_name(name, formula, scope, None)
     }
 
     /// Rename or redefine an existing user name at its one-based `Lbl`
@@ -278,7 +326,99 @@ impl Edit {
         name: Option<&str>,
         formula: Option<&str>,
     ) -> Result<()> {
-        self.change_name(Some(record_index), name, formula, None)
+        self.update_defined_name(record_index, name, formula, None, None)
+    }
+
+    /// Append a user-defined name and its optional comment.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::add_defined_name`]. Comments hold at most 255 UTF-16 units.
+    pub fn add_commented_name(
+        &mut self,
+        name: &str,
+        formula: &str,
+        scope: Option<usize>,
+        comment: Option<&str>,
+    ) -> Result<()> {
+        self.change_name(
+            None,
+            Some(name),
+            Some(formula),
+            scope.map(NameScope::Worksheet),
+            comment,
+        )
+    }
+
+    /// Edit the definition, scope and comment of a user name. An empty comment clears it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::set_defined_name`]. The new scope must exist and the name must be unique there.
+    pub fn update_defined_name(
+        &mut self,
+        record_index: u32,
+        name: Option<&str>,
+        formula: Option<&str>,
+        scope: Option<NameScope>,
+        comment: Option<&str>,
+    ) -> Result<()> {
+        self.change_name(Some(record_index), name, formula, scope, comment)
+    }
+
+    /// Remove a user name and its companion records by one-based Lbl index.
+    ///
+    /// # Errors
+    ///
+    /// Refuses protected or built-in names and removals that may invalidate formula indices.
+    pub fn remove_defined_name(&mut self, record_index: u32) -> Result<()> {
+        self.ensure_ready()?;
+        let globals = Globals::parse(&self.stream)?;
+        check_protection(&globals, &self.stream)?;
+        let (i, r) = globals
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.kind == stream::LBL)
+            .nth(record_index.wrapping_sub(1) as usize)
+            .ok_or_else(|| refused(RefusalKind::NotFound, "the defined-name index is absent"))?;
+        let payload = r.payload(&self.stream);
+        if payload.len() < 15 || payload[0] & 0x2e != 0 {
+            return Err(refused(
+                RefusalKind::UnsupportedTarget,
+                "only user-defined names can be removed",
+            ));
+        }
+        if self
+            .base
+            .package_entry_exists(&[crate::REVISION_LOG_STREAM_NAME])?
+            || crate::cell_values::references_name_from(&self.stream, record_index) != Some(false)
+        {
+            return Err(refused(
+                RefusalKind::UnsupportedOperation,
+                "removing this name could break a formula referencing it or a later name",
+            ));
+        }
+        let end = globals.records[i + 1..]
+            .iter()
+            .take_while(|r| companion(r.kind))
+            .last()
+            .unwrap_or(r)
+            .end;
+        let mut candidate = self.stream.clone();
+        locations::update(
+            &mut candidate,
+            &globals,
+            &self.base.raw_record_limits()?,
+            Some(&user_name(payload)?),
+            stream::u16_at(payload, 8),
+            None,
+            stream::u16_at(payload, 8),
+        )?;
+        stream::splice(&mut candidate, r.start, end, &[])?;
+        self.step()?;
+        self.stream = candidate;
+        Ok(())
     }
 
     fn change_name(
@@ -286,20 +426,12 @@ impl Edit {
         record_index: Option<u32>,
         name: Option<&str>,
         formula: Option<&str>,
-        scope: Option<usize>,
+        scope: Option<NameScope>,
+        comment: Option<&str>,
     ) -> Result<()> {
         self.ensure_ready()?;
         let globals = Globals::parse(&self.stream)?;
-        if globals.first(0x0012).is_some_and(|index| {
-            globals.records[index]
-                .payload(&self.stream)
-                .starts_with(&1u16.to_le_bytes())
-        }) {
-            return Err(refused(
-                RefusalKind::Protected,
-                "the workbook structure is protected",
-            ));
-        }
+        check_protection(&globals, &self.stream)?;
         let labels: Vec<_> = globals
             .records
             .iter()
@@ -320,7 +452,8 @@ impl Edit {
         if selected.is_none() && labels.len() >= 65_535 {
             return Err(invalid("the workbook has too many defined names"));
         }
-        if scope.is_some_and(|index| index >= globals.bounds.len() || index >= 65_535) {
+        if matches!(scope,Some(NameScope::Worksheet(index)) if index>=globals.bounds.len() || index>=65_535)
+        {
             return Err(invalid("the defined-name scope is outside the workbook"));
         }
         let mut payload =
@@ -334,17 +467,27 @@ impl Edit {
                 "built-in and macro names retain their original definition",
             ));
         }
-        if selected.is_none() {
-            payload[8..10].copy_from_slice(&(scope.map_or(0, |i| i as u16 + 1)).to_le_bytes());
+        let old_scope = stream::u16_at(&payload, 8);
+        if let Some(scope) = scope {
+            let tab = match scope {
+                NameScope::Workbook => 0,
+                NameScope::Worksheet(i) => i as u16 + 1,
+            };
+            payload[8..10].copy_from_slice(&tab.to_le_bytes());
         }
         let itab = stream::u16_at(&payload, 8);
         let old_name = selected.map(|_| user_name(&payload)).transpose()?;
         let name = name.filter(|name| Some(*name) != old_name.as_deref());
-        if selected.is_some() && name.is_none() && formula.is_none() {
+        if selected.is_some()
+            && name.is_none()
+            && formula.is_none()
+            && old_scope == itab
+            && comment.is_none()
+        {
             return Ok(());
         }
         let encoded = name.map(name_bytes).transpose()?;
-        if let Some(name) = name {
+        if let Some(name) = name.or_else(|| old_name.as_deref().filter(|_| old_scope != itab)) {
             // Existing binary references keep selecting their ordinal. Only a
             // collision in the user-name directory can make a new label ambiguous.
             use litchi_sheet::names::{NameBinding, NameScope};
@@ -382,8 +525,8 @@ impl Edit {
                         .is_some_and(|r| r.kind == stream::CONTINUE)
                 })
             {
-                return Err(refused(
-                    RefusalKind::UnsupportedOperation,
+                return Err(field_refusal(
+                    "ref",
                     "the defined-name formula has ancillary or continued data",
                 ));
             }
@@ -402,6 +545,17 @@ impl Edit {
             payload.splice(14..old_name_end, text.iter().copied());
         }
         let globals = Globals::parse(&candidate)?;
+        if name.is_some() || old_scope != itab {
+            locations::update(
+                &mut candidate,
+                &globals,
+                &self.base.raw_record_limits()?,
+                old_name.as_deref(),
+                old_scope,
+                name.or(old_name.as_deref()),
+                itab,
+            )?;
+        }
         let slots: Vec<_> = globals
             .records
             .iter()
@@ -409,9 +563,27 @@ impl Edit {
             .filter(|(_, r)| r.kind == stream::LBL)
             .map(|(i, _)| i)
             .collect();
-        let bytes = stream::record(stream::LBL, &payload)?;
+        let mut bytes = stream::record(stream::LBL, &payload)?;
+        if let Some(text) = comment {
+            bytes.extend(comment_record(&payload, text)?);
+        }
         if let Some(slot) = record_index {
             let i = slots[(slot - 1) as usize];
+            let mut end = globals.records[i].end;
+            if comment.is_some()
+                && let Some(r) = globals.records.get(i + 1)
+            {
+                match r.kind {
+                    NAME_CMT_RECORD_TYPE => end = r.end,
+                    stream::CONTINUE => {
+                        return Err(field_refusal(
+                            "comment",
+                            "cannot change the comment on a continued name",
+                        ));
+                    },
+                    _ => {},
+                }
+            }
             if let Some((count, name)) = encoded {
                 for record in globals.records[i + 1..]
                     .iter()
@@ -421,7 +593,7 @@ impl Edit {
                     .rev()
                 {
                     let (length_at, start) = match record.kind {
-                        NAME_CMT_RECORD_TYPE => (12, 16),
+                        NAME_CMT_RECORD_TYPE if comment.is_none() => (12, 16),
                         NAME_PUBLISH_RECORD_TYPE => (14, 16),
                         NAME_FN_GRP12_RECORD_TYPE => (16, 18),
                         _ => continue,
@@ -445,7 +617,7 @@ impl Edit {
                 }
             }
             let record = globals.records[i];
-            stream::splice(&mut candidate, record.start, record.end, &bytes)?;
+            stream::splice(&mut candidate, record.start, end, &bytes)?;
         } else {
             let at = append_position(&globals)?;
             stream::splice(&mut candidate, at, at, &bytes)?;

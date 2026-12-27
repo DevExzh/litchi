@@ -23,8 +23,10 @@
 mod format;
 mod layout;
 mod patch_size;
+mod rename;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
 pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
+pub(crate) use rename::LinkSpellings;
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
@@ -33,6 +35,7 @@ mod tabs;
 
 pub use format::FormatChange;
 pub(crate) use format::{apply as apply_format, check_xf_capacity};
+pub use layout::MIN_VISIBLE_ROW_TWIPS;
 
 use crate::records::{BoundSheetRecord, Encoding, SheetType};
 use crate::workbook::{KeptCells, ValidationWorkbook};
@@ -1332,6 +1335,7 @@ impl Snapshot {
             tab_change: None,
             layout_changes: Vec::new(),
             max_layout_row: None,
+            empty_layout_rows: None,
             source_strings: OnceLock::new(),
         }
     }
@@ -1523,17 +1527,20 @@ enum StructuralChange {
         start: u16,
         count: u16,
         insert: bool,
+        edges: Option<Box<structural::History>>,
     },
     Columns {
         sheet: usize,
         start: u8,
         count: u8,
         insert: bool,
+        edges: Option<Box<structural::History>>,
     },
     RenameSheet {
         sheet: usize,
         before: String,
         after: String,
+        links: Box<LinkSpellings>,
     },
 }
 
@@ -1954,6 +1961,7 @@ pub(crate) struct Edit {
     /// Row and column layout transitions, one per row or column.
     layout_changes: Vec<layout::LayoutChange>,
     max_layout_row: Option<(usize, u16)>,
+    empty_layout_rows: Option<(usize, u16, u16, layout::RowState)>,
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
 }
@@ -4102,7 +4110,7 @@ impl Edit {
         start: u16,
         count: u16,
     ) -> Result<()> {
-        self.stage_rows(selector, start, count, true)
+        self.stage_rows(selector, start, count, true, None)
     }
 
     /// Deletes row coordinates and their cells, moving later rows upward.
@@ -4117,7 +4125,7 @@ impl Edit {
         start: u16,
         count: u16,
     ) -> Result<()> {
-        self.stage_rows(selector, start, count, false)
+        self.stage_rows(selector, start, count, false, None)
     }
 
     /// Inserts empty column coordinates and moves every retained cell right.
@@ -4131,7 +4139,7 @@ impl Edit {
         start: u8,
         count: u8,
     ) -> Result<()> {
-        self.stage_columns(selector, start, count, true)
+        self.stage_columns(selector, start, count, true, None)
     }
 
     /// Deletes column coordinates and their cells, moving later cells left.
@@ -4146,7 +4154,7 @@ impl Edit {
         start: u8,
         count: u8,
     ) -> Result<()> {
-        self.stage_columns(selector, start, count, false)
+        self.stage_columns(selector, start, count, false, None)
     }
 
     /// Renames one worksheet tab while preserving its `BoundSheet` identity.
@@ -4180,6 +4188,7 @@ impl Edit {
             sheet,
             before,
             after: name.to_string(),
+            links: Box::default(),
         })
     }
 
@@ -4384,7 +4393,16 @@ impl Edit {
         kind: tabs::TabChangeKind,
         template: Option<&tabs::Template>,
     ) -> Result<()> {
-        let workbook = tabs::rewrite(&self.source.inner.workbook_stream, &kind, template)?;
+        let mut workbook = tabs::rewrite(&self.source.inner.workbook_stream, &kind, template)?;
+        if let tabs::TabChangeKind::Remove { name, .. } = &kind {
+            crate::sheet_features::edit::sheet_links(
+                &mut workbook,
+                &self.source.raw_record_limits()?,
+                name,
+                None,
+                &mut LinkSpellings::default(),
+            )?;
+        }
         let source_names = catalog.iter().map(|tab| tab.name.clone()).collect();
         let target_names = tabs::catalog(&workbook)?
             .into_iter()
@@ -4411,6 +4429,7 @@ impl Edit {
         start: u16,
         count: u16,
         insert: bool,
+        restore: Option<&PatchOperation>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4425,7 +4444,7 @@ impl Edit {
             ));
         }
         let sheet = self.require_sheet(selector, "row operation")?;
-        structural::certify_shift(
+        let edges = structural::certify_shift(
             &self.source,
             sheet,
             structural::AxisShift::Rows {
@@ -4433,9 +4452,11 @@ impl Edit {
                 count,
                 insert,
             },
+            restore,
         )?;
         self.stage_structural(StructuralChange::Rows {
             sheet,
+            edges,
             start,
             count,
             insert,
@@ -4448,6 +4469,7 @@ impl Edit {
         start: u8,
         count: u8,
         insert: bool,
+        restore: Option<&PatchOperation>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4462,7 +4484,7 @@ impl Edit {
             ));
         }
         let sheet = self.require_sheet(selector, "column operation")?;
-        structural::certify_shift(
+        let edges = structural::certify_shift(
             &self.source,
             sheet,
             structural::AxisShift::Columns {
@@ -4470,9 +4492,11 @@ impl Edit {
                 count,
                 insert,
             },
+            restore,
         )?;
         self.stage_structural(StructuralChange::Columns {
             sheet,
+            edges,
             start,
             count,
             insert,
@@ -4724,7 +4748,7 @@ impl Edit {
     ///
     /// Returns an error if stream patching, CFB reconstruction, complete XLS
     /// reopen, or typed semantic readback fails.
-    pub(crate) fn commit(self) -> Result<Commit> {
+    pub(crate) fn commit(mut self) -> Result<Commit> {
         if let Some(change) = self.tab_change {
             return commit_tab_change(self.source, *change);
         }
@@ -4751,13 +4775,21 @@ impl Edit {
             .iter()
             .filter(|change| !change.is_noop())
             .collect();
-        let semantic = SemanticPatch::from_transaction(
-            &self.source,
-            &self.changes,
-            &self.structural_changes,
-            &self.resource_changes,
-            &layout,
-        )?;
+        // A rename collects original link spellings as it rewrites the stream.
+        let patch_for = |changes: &[StructuralChange]| {
+            SemanticPatch::from_transaction(
+                &self.source,
+                &self.changes,
+                changes,
+                &self.resource_changes,
+                &layout,
+            )
+        };
+        let semantic = if self.structural_index.renames.is_empty() {
+            Some(patch_for(&self.structural_changes)?)
+        } else {
+            None
+        };
         if changed_cells == 0
             && self.structural_changes.is_empty()
             && self.resource_changes.is_empty()
@@ -4766,7 +4798,7 @@ impl Edit {
             let patch = Patch::new(
                 Arc::clone(&self.source.inner.bytes),
                 Arc::clone(&self.source.inner.bytes),
-                semantic,
+                semantic.ok_or(Error::Internal("missing identity patch"))?,
             );
             return Ok(Commit {
                 snapshot: self.source,
@@ -4834,7 +4866,7 @@ impl Edit {
             workbook_bytes = structural::apply(
                 workbook_bytes,
                 &self.source,
-                &self.structural_changes,
+                &mut self.structural_changes,
                 &self.changes,
                 &self.resource_changes,
                 &layout,
@@ -4842,6 +4874,10 @@ impl Edit {
             )?;
         }
 
+        let semantic = match semantic {
+            Some(patch) => patch,
+            None => patch_for(&self.structural_changes)?,
+        };
         // A coalesced edit may briefly intern a text that is restored by a
         // later command. The final Workbook equality proves that no resource
         // survived publication; do not validate the transient resource ledger
@@ -6438,6 +6474,7 @@ fn append_structural_semantic(
             start,
             count,
             insert,
+            ..
         } => {
             let end = start.saturating_add(*count);
             if !insert && snapshot.inner.sheets[*sheet].any_rows(*start, end.saturating_sub(1)) {
@@ -6468,6 +6505,7 @@ fn append_structural_semantic(
             start,
             count,
             insert,
+            ..
         } => {
             let end = start.saturating_add(*count);
             if !insert && snapshot.inner.sheets[*sheet].any_columns(*start, end.saturating_sub(1)) {
@@ -6493,7 +6531,12 @@ fn append_structural_semantic(
                 sheet_data.name.clone(),
             )
         },
-        StructuralChange::RenameSheet { before, after, .. } => {
+        StructuralChange::RenameSheet {
+            before,
+            after,
+            links,
+            ..
+        } => {
             preconditions.clear();
             preconditions.insert(
                 "sheet_name".to_string(),
@@ -6501,9 +6544,9 @@ fn append_structural_semantic(
             );
             (
                 "sheet.rename",
-                serde_json::Value::String(after.clone()),
+                rename::value(after, &links.restore),
                 "sheet.rename",
-                serde_json::Value::String(before.clone()),
+                rename::value(before, &links.source),
                 after.clone(),
             )
         },
@@ -6538,13 +6581,26 @@ fn append_structural_semantic(
             target_group = Some(records.as_slice());
         }
     }
-    let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
-        .map_err(patch_error)?;
     let mut inverse_preconditions = BTreeMap::new();
     inverse_preconditions.insert(
         "sheet_name".to_string(),
         serde_json::Value::String(inverse_name),
     );
+    if let StructuralChange::Rows {
+        insert,
+        edges: Some(history),
+        ..
+    }
+    | StructuralChange::Columns {
+        insert,
+        edges: Some(history),
+        ..
+    } = change
+    {
+        history.write(*insert, &mut preconditions, &mut inverse_preconditions);
+    }
+    let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
+        .map_err(patch_error)?;
     if let StructuralChange::Cell { after, .. } = change {
         inverse_preconditions.insert("state".to_string(), optional_cell_state(after.as_ref()));
         if let Some(records) = target_group {
@@ -7126,11 +7182,13 @@ fn apply_semantic_operation(
             let (sheet, start) = parse_axis_target(&operation.target, "rows")?;
             verify_semantic_sheet(source, sheet_names, sheet, operation)?;
             let count = parse_count(&operation.value, "row")?;
-            if operation.op == "rows.insert" {
-                transaction.insert_rows(Selector::Position(Position::new(sheet)), start, count)
-            } else {
-                transaction.delete_rows(Selector::Position(Position::new(sheet)), start, count)
-            }
+            transaction.stage_rows(
+                Selector::Position(Position::new(sheet)),
+                start,
+                count,
+                operation.op == "rows.insert",
+                Some(operation),
+            )
         },
         "columns.insert" | "columns.delete" => {
             let (sheet, start) = parse_axis_target(&operation.target, "columns")?;
@@ -7139,11 +7197,13 @@ fn apply_semantic_operation(
                 .map_err(|_error| Error::InvalidData("column patch start exceeds u8".into()))?;
             let count = u8::try_from(parse_count(&operation.value, "column")?)
                 .map_err(|_error| Error::InvalidData("column patch count exceeds u8".into()))?;
-            if operation.op == "columns.insert" {
-                transaction.insert_columns(Selector::Position(Position::new(sheet)), start, count)
-            } else {
-                transaction.delete_columns(Selector::Position(Position::new(sheet)), start, count)
-            }
+            transaction.stage_columns(
+                Selector::Position(Position::new(sheet)),
+                start,
+                count,
+                operation.op == "columns.insert",
+                Some(operation),
+            )
         },
         "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" => {
             apply_tab_semantic(source, transaction, operation)
@@ -7154,11 +7214,7 @@ fn apply_semantic_operation(
         "sheet.rename" => {
             let sheet = parse_sheet_target(&operation.target, "name")?;
             let sheet_index = verify_semantic_sheet(source, sheet_names, sheet, operation)?;
-            let name = operation
-                .value
-                .as_str()
-                .ok_or_else(|| Error::InvalidData("sheet rename value is not text".into()))?;
-            transaction.rename_sheet(Selector::Position(Position::new(sheet)), name)?;
+            let name = rename::stage(transaction, sheet, &operation.value)?;
             sheet_names[sheet_index] = name.to_string();
             Ok(())
         },
@@ -9868,49 +9924,60 @@ fn structural_changes_equal(left: &StructuralChange, right: &StructuralChange) -
         (
             StructuralChange::Rows {
                 sheet: left_sheet,
+                edges: left_edges,
                 start: left_start,
                 count: left_count,
                 insert: left_insert,
             },
             StructuralChange::Rows {
                 sheet: right_sheet,
+                edges: right_edges,
                 start: right_start,
                 count: right_count,
                 insert: right_insert,
             },
         ) => {
-            (left_sheet, left_start, left_count, left_insert)
-                == (right_sheet, right_start, right_count, right_insert)
+            left_edges == right_edges
+                && (left_sheet, left_start, left_count, left_insert)
+                    == (right_sheet, right_start, right_count, right_insert)
         },
         (
             StructuralChange::Columns {
                 sheet: left_sheet,
+                edges: left_edges,
                 start: left_start,
                 count: left_count,
                 insert: left_insert,
             },
             StructuralChange::Columns {
                 sheet: right_sheet,
+                edges: right_edges,
                 start: right_start,
                 count: right_count,
                 insert: right_insert,
             },
         ) => {
-            (left_sheet, left_start, left_count, left_insert)
-                == (right_sheet, right_start, right_count, right_insert)
+            left_edges == right_edges
+                && (left_sheet, left_start, left_count, left_insert)
+                    == (right_sheet, right_start, right_count, right_insert)
         },
         (
             StructuralChange::RenameSheet {
                 sheet: left_sheet,
                 before: left_before,
                 after: left_after,
+                links: left_links,
             },
             StructuralChange::RenameSheet {
                 sheet: right_sheet,
                 before: right_before,
                 after: right_after,
+                links: right_links,
             },
-        ) => (left_sheet, left_before, left_after) == (right_sheet, right_before, right_after),
+        ) => {
+            (left_sheet, left_before, left_after, left_links)
+                == (right_sheet, right_before, right_after, right_links)
+        },
         _ => false,
     }
 }
@@ -10588,6 +10655,7 @@ fn verify_structural_readback(
                 start,
                 count,
                 insert,
+                ..
             } => verify_shifted_cells(
                 snapshot,
                 source,
@@ -10603,6 +10671,7 @@ fn verify_structural_readback(
                 start,
                 count,
                 insert,
+                ..
             } => verify_shifted_cells(
                 snapshot,
                 source,

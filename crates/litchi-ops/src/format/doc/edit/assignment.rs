@@ -11,6 +11,42 @@ use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
 impl Assignment {
+    pub(super) fn format_initial_text(
+        &self,
+        edit: &mut super::BodyEdit,
+        slot: super::Slot,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        if !self.formats.is_empty() {
+            // The text can follow the break of the section before it.
+            let end = edit
+                .body_paragraph_range(slot)
+                .map(|range| range.len())
+                .map_err(|_| invalid("DOC text is too long", "text"))?;
+            let span = slot.span(0, end);
+            for format in &self.formats {
+                format
+                    .stage(edit, span, false)
+                    .map_err(|e| format.named_error(e, props))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_text_styles(
+        &mut self,
+        doc: &super::Doc,
+        props: &Props<'_>,
+    ) -> Result<Option<u16>> {
+        self.resolve_styles(doc).map_err(|error| {
+            if error.property_wire() == Some("rStyle") && error.code() == Code::NotFound {
+                run::refused(props, "rStyle", error.message())
+            } else {
+                error
+            }
+        })
+    }
+
     pub(super) fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
         let mut assignment = Self::default();
         // Remember the original spelling for diagnostics. Each format
@@ -182,10 +218,11 @@ impl Assignment {
         }
         if assignment.formats.iter().any(Format::is_effect) {
             // Turn off an incompatible effect before enabling another.
-            assignment
-                .formats
-                .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
+            litchi_core::private::sort_by_key(&mut assignment.formats, |format| {
+                !matches!(format, Format::Effect(_, false))
+            });
         }
+        decoration::spacing(&mut assignment.layout, props)?;
         Ok(assignment)
     }
 
@@ -228,7 +265,7 @@ impl Format {
         }
     }
 
-    fn same_property(&self, other: &Self) -> bool {
+    pub(super) fn same_property(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Effect(a, _), Self::Effect(b, _)) => a == b,
             (Self::Character(a), Self::Character(b)) => a.property() == b.property(),

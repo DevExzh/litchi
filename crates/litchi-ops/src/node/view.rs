@@ -478,6 +478,39 @@ impl<'a> Format<'a> {
     }
 
     #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_filter(&self) -> Option<&litchi_xlsx::auto_filter::Definition> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => {
+                settings.filter.as_ref()
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_verifier(&self) -> bool {
+        matches!(&self.source,Source::Xlsx(crate::format::xlsx::Props::Sheet{settings,..}) if settings.protection.password_hash.is_some() || settings.protection.hash.is_some())
+    }
+
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_pane(&self) -> Option<litchi_sheet::view::Pane> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => settings.pane,
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_breaks(&self) -> Option<&litchi_xlsx::page_breaks::PageBreaks> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => {
+                Some(&settings.breaks)
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
     pub(crate) fn active_xlsx_fit(&self) -> bool {
         matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.active_fit().is_some())
     }
@@ -522,10 +555,13 @@ impl<'a> Format<'a> {
 
     fn get_cached(&mut self, index: usize, cache: &mut PropertyCache<'a>) -> Option<Value<'a>> {
         if index < self.props.len() {
-            self.source.get(index, cache)
-        } else {
-            None
+            return self.source.get(index, cache);
         }
+        #[cfg(feature = "doc")]
+        if let Source::Doc(source) = &mut self.source {
+            return source.additional_value(index);
+        }
+        None
     }
 
     fn next_visible(&mut self, cache: &mut PropertyCache<'a>) -> Option<Prop<'a>> {
@@ -545,6 +581,11 @@ impl<'a> Format<'a> {
             if let Some(value) = self.source.get(index, cache) {
                 return Some(Prop { spec, value });
             }
+        }
+        #[cfg(feature = "doc")]
+        if let Source::Doc(source) = &mut self.source {
+            let (spec, value) = source.next_additional(&mut self.next)?;
+            return Some(Prop { spec, value });
         }
         None
     }
@@ -588,6 +629,10 @@ impl<'a> Iterator for Format<'a> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
+        #[cfg(feature = "doc")]
+        if let Source::Doc(crate::format::doc::NodeProps::Paragraph { .. }) = self.source {
+            return (0, None);
+        }
         (0, Some(self.props.len().saturating_sub(self.next)))
     }
 }
@@ -929,4 +974,35 @@ impl fmt::Debug for Prop<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Prop").finish_non_exhaustive()
     }
+}
+
+#[cfg(all(test, feature = "doc"))]
+#[test]
+fn doc_paragraph_getters_defer_mark_lookup_until_requested() {
+    use crate::format::doc::NodeProps;
+    let file = crate::create(FileFormat::Doc)
+        .unwrap()
+        .set(
+            "/body/p[1]",
+            crate::Props::from_wire([
+                ("text", "Alpha"),
+                ("leftChars", "100"),
+                ("markRPr.size", "28pt"),
+            ]),
+        )
+        .unwrap();
+    let node = file.get("/body/p[1]").unwrap();
+    let mut format = node.view().format().unwrap();
+    assert!(format.get(1).is_some());
+    assert!(format.get(71).is_some());
+    assert!(format.any(|p| p.key() == "leftChars"));
+    assert!(matches!(
+        format.source,
+        Source::Doc(NodeProps::Paragraph { mark: None, .. })
+    ));
+    assert!(format.any(|p| p.key() == "markRPr.size"));
+    assert!(matches!(
+        format.source,
+        Source::Doc(NodeProps::Paragraph { mark: Some(_), .. })
+    ));
 }

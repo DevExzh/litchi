@@ -273,6 +273,10 @@ fn patch<const N: usize>(
     Ok(added)
 }
 
+pub(super) fn read(xml: &[u8]) -> Result<SheetLayout> {
+    resolve(xml)?.values(xml)
+}
+
 pub(super) fn edited(xml: &[u8], change: SheetLayout) -> Result<Option<Vec<u8>>> {
     let layout = resolve(xml)?;
     let before = layout.values(xml)?;

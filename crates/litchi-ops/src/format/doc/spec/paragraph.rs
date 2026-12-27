@@ -1,5 +1,22 @@
 use super::*;
 
+static TEXT_ALIGNMENT: Tokens = Tokens::new(
+    "text alignment",
+    &["top", "center", "baseline", "bottom", "auto"],
+    &[],
+);
+static TEXTBOX_TIGHT_WRAP: Tokens = Tokens::new(
+    "textbox tight wrap",
+    &[
+        "none",
+        "allLines",
+        "firstAndLastLine",
+        "firstLineOnly",
+        "lastLineOnly",
+    ],
+    &[],
+);
+
 /// Paragraph properties, in [`super::super::node::NodeProps`] index order. The run
 /// formatting keys are write-only here: a paragraph-level assignment formats
 /// every character of the paragraph.
@@ -40,7 +57,7 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("listStyle", ValueType::Token(&LIST_STYLE), READ_SET_ADD),
     prop("start", ValueType::Int, READ_SET_ADD),
     prop("numLevel", ValueType::Int, READ_SET_ADD),
-    read("lineSpacing", ValueType::Text),
+    prop("lineSpacing", ValueType::Text, READ_SET_ADD),
     prop("lineRule", ValueType::Text, READ_SET_ADD),
     prop("border.top", ValueType::Text, READ_SET_ADD),
     prop("border.left", ValueType::Text, READ_SET_ADD),
@@ -100,6 +117,45 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("snapToGrid", ValueType::Bool, READ_SET_ADD),
     prop("adjustRightInd", ValueType::Bool, READ_SET_ADD),
     prop("numId", ValueType::Int, READ_SET_ADD),
+    prop("spaceBeforeLines", ValueType::Int, READ_SET_ADD),
+    prop("spaceAfterLines", ValueType::Int, READ_SET_ADD),
+    prop("firstLineChars", ValueType::Int, READ_SET_ADD),
+    prop("hangingChars", ValueType::Int, READ_SET_ADD),
+    prop("leftChars", ValueType::Int, READ_SET_ADD),
+    prop("rightChars", ValueType::Int, READ_SET_ADD),
+    prop(
+        "textAlignment",
+        ValueType::Token(&TEXT_ALIGNMENT),
+        READ_SET_ADD,
+    ),
+    prop(
+        "textboxTightWrap",
+        ValueType::Token(&TEXTBOX_TIGHT_WRAP),
+        READ_SET_ADD,
+    ),
+    prop("markRPr.bold", RUN_PROPS[3].ty, READ_SET_ADD),
+    prop("markRPr.italic", RUN_PROPS[4].ty, READ_SET_ADD),
+    prop("markRPr.strike", RUN_PROPS[7].ty, READ_SET_ADD),
+    prop("markRPr.size", RUN_PROPS[2].ty, READ_SET_ADD),
+    prop("markRPr.color", RUN_PROPS[5].ty, READ_SET_ADD),
+    prop("markRPr.underline", RUN_PROPS[6].ty, READ_SET_ADD),
+    prop("markRPr.highlight", RUN_PROPS[13].ty, READ_SET_ADD),
+    prop("markRPr.rtl", RUN_PROPS[23].ty, READ_SET_ADD),
+    prop("markRPr.kern", RUN_PROPS[28].ty, READ_SET_ADD),
+    prop("markRPr.bold.cs", RUN_PROPS[24].ty, READ_SET_ADD),
+    prop("markRPr.italic.cs", RUN_PROPS[25].ty, READ_SET_ADD),
+    prop("markRPr.size.cs", RUN_PROPS[27].ty, READ_SET_ADD),
+    prop("markRPr.charSpacing", RUN_PROPS[21].ty, READ_SET_ADD),
+    prop("markRPr.font.ascii", RUN_PROPS[36].ty, READ_SET_ADD),
+    prop("markRPr.font.hAnsi", RUN_PROPS[37].ty, READ_SET_ADD),
+    prop("markRPr.font.ea", RUN_PROPS[31].ty, READ_SET_ADD),
+    prop("markRPr.font.cs", RUN_PROPS[32].ty, READ_SET_ADD),
+    prop("markRPr.lang.latin", RUN_PROPS[41].ty, READ_SET_ADD),
+    prop("markRPr.lang.ea", RUN_PROPS[42].ty, READ_SET_ADD),
+    prop("markRPr.lang.cs", RUN_PROPS[43].ty, READ_SET_ADD),
+    prop("markRPr.rStyle", RUN_PROPS[12].ty, READ_SET_ADD),
+    prop("markRPr.font.hint", RUN_PROPS[38].ty, READ_SET_ADD),
+    prop("markRPr.font.latin", RUN_PROPS[30].ty, READ_SET_ADD),
     prop("ilvl", ValueType::Int, SET_ADD_ONLY),
     prop("listLevel", ValueType::Int, SET_ADD_ONLY),
     prop("level", ValueType::Int, SET_ADD_ONLY),
@@ -144,6 +200,7 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("lang.cs", ValueType::Text, ADD_ONLY),
     prop("position", ValueType::Length(SIGNED_POINTS), ADD_ONLY),
     prop("noproof", ValueType::Bool, ADD_ONLY),
+    prop("rStyle", ValueType::Text, SET_ADD_ONLY),
 ];
 
 /// Same order as the Boolean options following outlineLvl in PARAGRAPH_PROPS.

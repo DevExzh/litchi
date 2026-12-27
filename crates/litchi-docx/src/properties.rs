@@ -190,14 +190,26 @@ fn collect<'e, const N: usize>(
     names: [&[u8]; N],
 ) -> Result<[Option<Cow<'e, str>>; N]> {
     let mut values: [Option<Cow<'e, str>>; N] = [const { None }; N];
+    collect_into(context, element, &names, &mut values)?;
+    Ok(values)
+}
+
+// List levels and formatted story runs select different attribute sets.
+// Compile their checked scan once, independently of the output length.
+#[inline(never)]
+fn collect_into<'e>(
+    context: &Context<'_>,
+    element: &'e BytesStart<'_>,
+    names: &[&[u8]],
+    values: &mut [Option<Cow<'e, str>>],
+) -> Result<()> {
     context.attributes(element, |local, value| {
         if let Some(slot) = names.iter().position(|name| *name == local)
             && values[slot].is_none()
         {
             values[slot] = Some(value);
         }
-    })?;
-    Ok(values)
+    })
 }
 
 /// An optional attribute: `Some(None)` when absent, `Some(Some(value))` when

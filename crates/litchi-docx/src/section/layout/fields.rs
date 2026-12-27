@@ -241,7 +241,7 @@ fn patch(
         if edits.is_empty() && direct == 0 {
             return Ok(xml.to_vec());
         }
-        edits.sort_by_key(|edit| (edit.0, edit.1));
+        litchi_core::private::sort_by_key(&mut edits, |edit| (edit.0, edit.1));
         for (a, b, bytes) in edits.into_iter().rev() {
             output = replace_range(&output, a, b, &bytes)?;
         }
@@ -267,6 +267,19 @@ fn patch(
         let end = super::opening_tag_end(&output)?;
         let at = end - if output[end - 2] == b'/' { 2 } else { 1 };
         replace_range(&output, at, at, candidate.as_bytes())
+    }
+}
+
+impl super::Snapshot {
+    /// The source extent of the paragraph section break at a zero-based
+    /// logical section index. Final sections and unproven ranges have none.
+    #[must_use]
+    pub fn section_break_range(&self, index: usize) -> Option<std::ops::Range<usize>> {
+        let crate::section::Ownership::Paragraph(_) = self.section(index)?.ownership() else {
+            return None;
+        };
+        let (start, end) = self.inventory.source_span(index)?.range();
+        Some(start..end)
     }
 }
 

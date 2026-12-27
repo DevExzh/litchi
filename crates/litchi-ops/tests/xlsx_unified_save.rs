@@ -848,3 +848,12 @@ mod theme;
 
 #[path = "xlsx_unified_save/layout.rs"]
 mod layout;
+
+#[path = "xlsx_unified_save/sheets.rs"]
+mod sheets;
+
+#[path = "xlsx_unified_save/replay.rs"]
+mod replay;
+
+#[path = "xlsx_unified_save/limits.rs"]
+mod limits;

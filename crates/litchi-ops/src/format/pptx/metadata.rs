@@ -167,6 +167,7 @@ impl Pptx {
             metadata_package: OnceLock::new(),
             promotion: OnceLock::new(),
             revision: None,
+            resumed: self.0.resumed,
             unsigned_promotion: OnceLock::new(),
             cells: std::sync::Mutex::new(None),
             notes: std::sync::Mutex::new(None),

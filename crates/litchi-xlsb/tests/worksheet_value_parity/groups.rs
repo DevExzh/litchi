@@ -127,11 +127,9 @@ fn definitions_require_the_immediately_preceding_anchor_and_cover_each_member() 
             Err(PackageError::InvalidCellReference(_))
         ));
         if typ == kind::ARR_FMLA {
-            let bad_flags = change(&group, typ, |d| d[16] = 2);
-            assert!(matches!(
-                test(&[&anchor, &bad_flags]),
-                Err(PackageError::InvalidFormula(_))
-            ));
+            // Excel sets the unused bits beside the calculation bit.
+            let unused_flags = change(&group, typ, |d| d[16] = 2);
+            test(&[&anchor, &unused_flags]).unwrap();
         }
     }
 }

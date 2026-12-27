@@ -499,8 +499,11 @@ fn heading_omissions_name_comments_and_breaks() {
 }
 
 #[test]
-fn comment_dump_counts_chunks_at_both_ends_of_a_range() {
-    let long = "x".repeat(600_000);
+fn comment_dump_counts_long_runs_at_both_ends_of_a_range() {
+    let long = format!(
+        "<text:span>{}</text:span><text:span>more</text:span>",
+        "x".repeat(600_000)
+    );
     let note = r#"<office:annotation office:name="a"><text:p>c</text:p></office:annotation>"#;
     let end = r#"<office:annotation-end office:name="a"/>"#;
     let file = super::regressions::document(
@@ -531,16 +534,20 @@ fn comment_dump_counts_a_link_replayed_as_plain_text() {
 }
 
 #[test]
-fn plain_text_fallback_drops_comments_on_discarded_paragraphs() {
-    let mut body = "<text:p>a<text:span>b</text:span></text:p>".repeat(6000);
-    body.push_str(
-        "<text:p>last<office:annotation><text:p>note</text:p></office:annotation></text:p>",
+fn escaped_comment_that_fits_real_replay_is_retained() {
+    let message = "&".repeat(375_000);
+    let file = super::regressions::document(
+        "",
+        &format!(
+            "<text:p>body<office:annotation><text:p><![CDATA[{message}]]></text:p></office:annotation></text:p>"
+        ),
     );
-    let file = super::regressions::document("", &body);
     let dump = file.dump().unwrap();
-    let copy = replay(&dump);
-    assert!(warned(&dump, "comment"));
-    assert_eq!(copy.query("comment").unwrap().count(), 0);
-    let mode = litchi_ops::view::Mode::Text;
-    assert!(copy.view(mode).unwrap() == file.view(mode).unwrap());
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(copy.file().query("comment").unwrap().count(), 1);
+        assert!(text(copy.file(), "/body/p[1]/comment[1]") == message);
+    }
+    assert!(!warned(&dump, "comment"));
 }

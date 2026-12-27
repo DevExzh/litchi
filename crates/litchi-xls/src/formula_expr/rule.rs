@@ -1,7 +1,8 @@
 //! What Excel accepts in the formula of a conditional format or validation.
 
 use super::{EncodeContext, EncodeError, Encoded, Kind, encode_limited};
-use litchi_sheet::formula::{BinaryOp, Expr, Target};
+use litchi_core::FileFormat;
+use litchi_sheet::formula::{Expr, Target, rule};
 
 /// Encode the formula of a worksheet rule. Excel does not open a workbook
 /// with a union or an intersection in a rule, with the value of a range
@@ -17,14 +18,7 @@ pub(crate) fn encode(
     kind: Kind,
     context: &mut dyn EncodeContext,
 ) -> Result<Encoded, EncodeError> {
-    let mut allowed = true;
-    expr.walk(&mut |node| {
-        allowed &= !matches!(
-            node,
-            Expr::Binary(BinaryOp::Union | BinaryOp::Intersect, ..)
-        );
-    });
-    if !allowed {
+    if rule::refusal(FileFormat::Xls, expr).is_some() {
         return Err(EncodeError::Reference);
     }
     let area = matches!(expr, Expr::Reference(reference)

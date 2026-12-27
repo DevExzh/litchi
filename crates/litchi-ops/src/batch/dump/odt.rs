@@ -9,32 +9,12 @@ use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
-    let limit = crate::transaction::SemanticLimits::default().max_operations();
-    if out.format == FileFormat::Odt && out.items.len() > limit {
-        // Fold consecutive plain paragraph/run pairs only when needed.
-        // Each paragraph keeps its ordinal so later paths stay valid.
-        out.items.dedup_by(|run, paragraph| {
-            if paragraph.parent.as_deref() == Some("/body")
-                && paragraph.kind.as_deref() == Some("paragraph")
-                && paragraph.props.is_none()
-                && run.kind.as_deref() == Some("run")
-                && run
-                    .props
-                    .as_ref()
-                    .is_some_and(|p| p.len() == 1 && p.get(crate::Key::wire("text")).is_some())
-            {
-                paragraph.props = run.props.take();
-                true
-            } else {
-                false
-            }
-        });
-        out.odt_literal_pairs = 0;
-    }
-    if out.items.len() > limit {
+    if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
         marks::remove(out);
     }
-    if out.format == FileFormat::Odt && out.items.len() > limit {
+    if out.format == FileFormat::Odt
+        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+    {
         let count = out.items.len();
         out.items.retain(|item| !layout_only(item));
         if count != out.items.len() {
@@ -256,24 +236,21 @@ pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
 }
 
 fn body_inline(item: &BatchItem<'_>) -> bool {
-    // Comments are emitted after all runs, including those in tables.
-    item.kind.as_deref() == Some("comment")
-        || item
-            .parent
-            .as_deref()
-            .or(item.path.as_deref())
-            .is_some_and(|path| path.starts_with("/body/p["))
+    item.parent
+        .as_deref()
+        .or(item.path.as_deref())
+        .is_some_and(|path| path.starts_with("/body/p["))
 }
 
 /// One literal space between words needs no expansion. Encoded references,
 /// line breaks, tabs and collapsible space runs need the full ODF codec.
-fn literal(text: &str, may_have_spaces: bool) -> bool {
+fn literal(text: &str) -> bool {
     let bytes = text.as_bytes();
     !text.starts_with(' ')
         && memchr::memchr3(b'\t', b'\n', 11, bytes).is_none()
         && memchr::memchr3(b'&', b'<', b'>', bytes).is_none()
         && memchr::memchr3(b'"', b'\'', b'\r', bytes).is_none()
-        && (!may_have_spaces || memchr::memmem::find(bytes, b"  ").is_none())
+        && memchr::memmem::find(bytes, b"  ").is_none()
 }
 
 /// A literal list item without a paragraph style has only its label
@@ -291,8 +268,7 @@ pub(super) fn plain_item(out: &mut Out, node: &Node<'_>) -> bool {
         c.kind() == Kind::Text
             && c.range() == p.content_range()
             && c.next_sibling().is_none()
-            && c.xml().len() <= marks::MAX_TEXT
-            && literal(c.xml(), true)
+            && literal(c.xml())
     }) else {
         return false;
     };
@@ -350,24 +326,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
-    if raw.len() > marks::MAX_TEXT {
-        // Use the ordinary inline path, which can split a long value.
-        return Ok(false);
-    }
-    let spaces = memchr::memchr(b' ', raw.as_bytes()).is_some();
-    if literal(raw, spaces) {
-        // The metadata history check can reuse this proof for documents
-        // made entirely of unformatted paragraph and literal run pairs.
-        if !spaces
-            && out.items.len() == 2 * out.odt_literal_pairs + 2
-            && out.items.last().is_some_and(|item| {
-                item.kind.as_deref() == Some("paragraph")
-                    && item.props.is_none()
-                    && item.parent.as_deref() == Some("/body")
-            })
-        {
-            out.odt_literal_pairs += 1;
-        }
+    if literal(raw) {
         props.push(crate::Key::wire("text"), raw.to_owned());
     } else {
         let text = super::text(paragraph)?;
@@ -377,37 +336,6 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     }
     out.add(path, ElementKind::Run, props);
     Ok(true)
-}
-
-/// Leave room for XML events as well as the run byte limit. In particular,
-/// each escaped ampersand becomes a separate event in the authored fragment.
-pub(super) const RUN_CHUNK: usize = marks::MAX_TEXT / 2;
-
-#[inline(never)]
-pub(super) fn split_run(
-    out: &mut Out,
-    path: &str,
-    mut text: &str,
-    add: &Props<'static>,
-    rest: &Props<'static>,
-    runs: &mut usize,
-    run_end: usize,
-) {
-    while !text.is_empty() {
-        let (part, tail) = text.split_at(text.floor_char_boundary(RUN_CHUNK));
-        let props = add
-            .clone()
-            .with(crate::Key::wire("text"), super::break_lines(part));
-        out.add(path, ElementKind::Run, props);
-        *runs += 1;
-        if !rest.is_empty() {
-            out.set(&format!("{path}/r[{runs}]"), rest.clone());
-        }
-        if !tail.is_empty() {
-            out.marks.extra_runs.push(run_end);
-        }
-        text = tail;
-    }
 }
 
 /// A missing or unrepresentable target cannot be replayed as an ODT

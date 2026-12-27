@@ -758,3 +758,52 @@ fn unreadable_settings_warn_once_per_group() {
         }
     }
 }
+
+#[path = "settings_names.rs"]
+mod settings_names;
+
+#[test]
+fn optional_settings_never_displace_numbering_or_body_content() {
+    let styles = r#"<o:styles xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <t:list-style s:name="N"><t:list-level-style-number t:level="1" s:num-format="1" s:num-suffix="."/></t:list-style>
+        <s:default-style s:family="paragraph"><s:text-properties f:font-size="14pt"/></s:default-style>
+    </o:styles>"#;
+    let numbering = format!(
+        "{}</o:styles>",
+        styles.split("<s:default-style").next().unwrap()
+    );
+    for (empty, room) in [(9995, true), (9998, false)] {
+        let body = format!(
+            r#"{}<t:list t:style-name="N"><t:list-item><t:p>Last</t:p></t:list-item></t:list>"#,
+            "<t:p/>".repeat(empty)
+        );
+        let source = super::with_styles("", styles, &body);
+        let dump = source.dump().unwrap();
+        let control = super::with_styles("", &numbering, &body).dump().unwrap();
+        assert_eq!(
+            dump.items().len(),
+            control.items().len() + usize::from(room)
+        );
+        assert_eq!(&dump.items()[..control.items().len()], control.items());
+        if room {
+            assert_eq!(dump.items()[1].kind.as_deref(), Some("abstractNum"));
+        } else {
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.property_wire() == Some("docDefaults"))
+            );
+        }
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let text = replay.file().text().unwrap();
+        assert_eq!(text.lines().count(), empty + 1);
+        assert!(text.ends_with("Last"));
+        assert_eq!(
+            property(replay.file(), "docDefaults.fontSize").as_deref(),
+            room.then_some("14pt")
+        );
+    }
+}
