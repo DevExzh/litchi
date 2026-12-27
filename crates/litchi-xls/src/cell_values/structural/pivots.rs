@@ -104,7 +104,7 @@ pub(super) fn source_names(
 }
 
 /// Check the definition of a pivot source after its references have moved.
-/// `touched` says whether it refers to the changed sheet.
+/// `touched` says whether it can reach the changed sheet.
 #[inline(never)]
 pub(super) fn check_name(
     names: &BTreeSet<String>,
@@ -131,13 +131,7 @@ pub(super) fn check_name(
         before == after
             || end(before, at + 2) != max && end(after, at + 2) != max && (at == 3 || first == last)
     } else {
-        // A formula can also reach the sheet through another name or
-        // `INDIRECT` (function 148).
         !touched
-            && !before
-                .iter()
-                .any(|b| matches!(b, 0x23 | 0x43 | 0x63 | 0x39 | 0x59 | 0x79))
-            && !before.windows(2).any(|w| w == [148, 0])
     };
     if kept {
         return Ok(());

@@ -231,3 +231,72 @@ fn damaged_report_cells_do_not_wrap() {
         assert_refused(insert(&file, axis, 0), "PivotTable3");
     }
 }
+
+#[test]
+fn coordinates_and_constants_are_not_mistaken_for_names() {
+    let mut definitions: Vec<String> = [
+        "OFFSET(Sheet1!$C$1,0,0,35,57)",
+        "OFFSET(Sheet1!$C$1,0,0,148,2)",
+        "OFFSET(Sheet1!$C$1,0,0,4,LEN(\"#9CYcy\"))",
+        "OFFSET(Sheet1!$C$1,0,0,4,35.57)",
+    ]
+    .map(String::from)
+    .into();
+    for row in [35, 36, 37, 58, 68, 90, 100, 122, 149] {
+        definitions.push(format!("OFFSET(Sheet1!$C${row},0,0,4,2)"));
+    }
+    for column in ["AJ", "BF", "BP", "CL", "CV", "DR", "ES"] {
+        definitions.push(format!("OFFSET(Sheet1!${column}$1,0,0,4,2)"));
+    }
+    for definition in definitions {
+        let file = named(&definition)
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(Key::wire("name"), "Elsewhere"),
+            )
+            .unwrap()
+            .file
+            .add(
+                "/sheet[3]",
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), "B2")
+                    .prop(Key::wire("value"), "x"),
+            )
+            .unwrap()
+            .file;
+        for (axis, moved) in [("row", "/sheet[3]/B3"), ("column", "/sheet[3]/C2")] {
+            let after = insert_on(&file, 3, axis, 0).unwrap();
+            let node = after.get(moved).unwrap();
+            assert_eq!(
+                node.view().text().unwrap().as_deref(),
+                Some("x"),
+                "{definition}"
+            );
+            assert_refused(insert_on(&file, 2, axis, 0), "SourceTable");
+        }
+    }
+}
+
+#[test]
+fn a_name_inside_a_named_source_blocks_every_sheet() {
+    let file = named("OFFSET(Sheet1!$C$1,0,0,4,2)");
+    let bytes = file.to_bytes().unwrap();
+    // The first operand is the reference to C1. Put a name in its place, with
+    // two parentheses to keep the length, or a name of another workbook.
+    let prefix = b"SourceTable\x19\x01\x00\x00";
+    let start = bytes
+        .windows(prefix.len())
+        .position(|b| b == prefix)
+        .unwrap()
+        + prefix.len();
+    let operand = &bytes[start..start + 7];
+    assert_eq!(operand[0], 0x3a);
+    for name in [
+        [0x23, 1, 0, 0, 0, 0x15, 0x15],
+        [0x39, operand[1], operand[2], 1, 0, 0, 0],
+    ] {
+        let file = patched(&file, operand, &name);
+        assert_refused(insert_on(&file, 1, "row", 0), "SourceTable");
+        assert_refused(insert_on(&file, 2, "column", 5), "SourceTable");
+    }
+}

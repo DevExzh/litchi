@@ -2116,7 +2116,8 @@ fn target_3d(sheets: &ExternSheets, extern_sheet: u16, tab: usize) -> Result<Tar
 /// Shifts the 3-D references of `tokens` that name the shifted worksheet.
 /// `name_formula` marks a `NameParsedFormula`, whose relative references are
 /// offsets (`RgceLocRel`), which a shift cannot move: they are refused.
-/// Returns whether any reference names the worksheet.
+/// Returns whether the formula can reach the worksheet, through a reference or
+/// through another name or `INDIRECT`.
 fn patch_3d_references(
     tokens: &mut [u8],
     sheets: &ExternSheets,
@@ -2138,7 +2139,7 @@ fn patch_3d_references(
             "row/column movement cannot close a defined name with a sheet-less reference",
         ));
     }
-    let mut touched = false;
+    let mut touched = references.indirect;
     for reference in references.three_d {
         if matches!(
             target_3d(sheets, reference.extern_sheet, tab)?,
