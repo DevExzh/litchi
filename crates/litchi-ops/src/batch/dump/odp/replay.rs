@@ -12,25 +12,38 @@ pub(super) enum Layer {
     Groups,
 }
 
-// Best effort can retain a package on both sides of every item, including
-// all the text and other resources added on earlier slides. Use a coarse
-// weight solely to trigger and guide trial replay, never as a cutoff.
+// Both modes share consecutive compatible additions. The first add
+// can expand the page, then the remaining run keeps one more pair of
+// snapshots. Include the accumulated payload again at each new edit.
+// This weight only triggers trials and guides settle's search.
 fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let mut bytes = 4096usize;
     let mut retained = 0usize;
+    let mut previous = None;
     for item in items {
-        let Some(props) = item.props.as_ref() else {
-            continue;
+        let run = match item.kind.as_deref() {
+            Some(kind @ ("shape" | "connector" | "group")) => Some((kind, item.parent.as_deref())),
+            _ => None,
         };
-        let payload = props
-            .iter()
-            .filter_map(|(_, v)| v.as_text())
-            .map(str::len)
-            .sum::<usize>();
-        bytes = bytes.saturating_add(payload.saturating_mul(2) + 512 + 32 * props.len());
-        retained = retained.saturating_add(bytes.saturating_mul(2));
+        if previous.is_some() && previous != run {
+            retained = retained.saturating_add(bytes.saturating_mul(2));
+        }
+        let mut charge = 512;
+        if let Some(props) = &item.props {
+            charge += 32 * props.len();
+            for (_, value) in props.iter() {
+                if let Some(text) = value.as_text() {
+                    charge = charge.saturating_add(text.len().saturating_mul(2));
+                }
+            }
+        }
+        bytes = bytes.saturating_add(charge);
+        if run.is_none() || previous != run {
+            retained = retained.saturating_add(bytes.saturating_mul(2));
+        }
+        previous = run;
     }
-    retained
+    retained.saturating_add(bytes.saturating_mul(2))
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
@@ -39,14 +52,17 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let warnings = out.warnings.len();
     project(out, root, Layer::Groups, &mut optional)?;
     let limits = SemanticLimits::default();
-    let near = out.items.len() > limits.max_operations()
+    let near = out.items.len() >= limits.max_operations()
         || history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4
         || out
             .items
             .iter()
             .flat_map(|item| item.props.iter())
             .flat_map(|p| p.iter())
-            .any(|(_, value)| value.as_text().is_some_and(|s| s.len() >= 1024 * 1024));
+            .filter_map(|(_, v)| v.as_text())
+            .map(str::len)
+            .sum::<usize>()
+            >= 1_000_000;
     if !near {
         return Ok(());
     }
@@ -87,8 +103,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         if layer == Layer::Base {
             // A very long deck can exceed even the original projection.
             // Use actual replay to retain the longest valid prefix.
+            let mut truncated = out.items.len() > limits.max_operations();
             out.items.truncate(limits.max_operations());
-            if !trial::accepts(out.format, &out.items, false) {
+            if !trial::accepts(out.format, &out.items, true)
+                && !trial::accepts(out.format, &out.items, false)
+            {
                 let (mut keep, mut end) = (header, out.items.len());
                 while keep + 1 < end {
                     let mid = keep.midpoint(end);
@@ -99,6 +118,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     }
                 }
                 out.items.truncate(keep);
+                truncated = true;
+            }
+            if truncated {
                 warn(
                     out,
                     "remaining drawings and slides beyond replay limits",

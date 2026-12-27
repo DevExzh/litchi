@@ -124,10 +124,16 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
     }
     let xml = file.content_xml()?;
     let mut names = std::collections::HashSet::new();
+    // Keep one overflow item so that replay can drop optional layers before
+    // the fixed operation limit cuts off any later required content.
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
     let mut paint_flags = None;
     for (index, page) in scene.pages().iter().enumerate() {
+        if out.items.len() > limit {
+            return file.check_source();
+        }
         let path = format!("/slide[{}]", index + 1);
         let mut lost = [false; 7];
         let mut styled_text = false;
@@ -180,6 +186,9 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             .filter(|o| is_connector(o))
             .map(|o| (o, None));
         for (object, group) in boxes.chain(lines) {
+            if out.items.len() > limit {
+                return file.check_source();
+            }
             // The scene already indexes these references. Reading the style
             // definitions here would make plain text dumps pay for formatting.
             styled_text = styled_text
@@ -406,6 +415,9 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
         }
         // Close groups from the end so earlier member positions stay valid.
         for (group, first, last) in groups.into_iter().rev() {
+            if out.items.len() > limit {
+                return file.check_source();
+            }
             if last - first + 1 != group.children().len() {
                 omitted = true;
                 continue;

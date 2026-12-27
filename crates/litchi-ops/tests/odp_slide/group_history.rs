@@ -81,3 +81,18 @@ fn best_effort_replay_shares_snapshots_and_recovers_at_the_bad_item() {
         blank.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn required_drawings_at_the_operation_limit_get_an_explicit_omission_warning() {
+    let max = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let body = r#"<d:frame svg:width="2cm" svg:height="1cm"/>"#.repeat(max);
+    let source = FLAT.replace("<p:notes>", &format!("{body}<p:notes>"));
+    let deck = litchi_ops::open_bytes(source.into_bytes()).unwrap();
+    let dump = deck.dump().unwrap();
+    assert_eq!(dump.items().len(), max);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("remaining drawings"))
+    );
+}
