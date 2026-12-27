@@ -1441,17 +1441,26 @@ impl Reader<'_, '_, '_> {
                     },
                     (odraw::FrameKind::Object, image) => self.object(shape, image, location)?,
                     (odraw::FrameKind::Media, image) => {
-                        let payload = shape
-                            .external_object_id()
-                            .ok()
-                            .flatten()
-                            .and_then(|id| self.media_payload(id));
+                        let id = shape.external_object_id().ok().flatten();
+                        let payload = id.and_then(|id| self.media_payload(id));
                         if payload.is_none() {
-                            self.recorder.dropped(
-                                Category::Media,
-                                location,
-                                Reason::UnreadableSource,
-                            )?;
+                            let sound = id
+                                .and_then(|id| self.objects_by_id.as_ref()?.get(id))
+                                .and_then(|o| match o {
+                                    litchi_ppt::external_media::Object::EmbeddedWav(wave) => {
+                                        wave.sound_id
+                                    },
+                                    _ => None,
+                                });
+                            if let Some(id) = sound {
+                                self.unsupported_sound(id, location)?;
+                            } else {
+                                self.recorder.unmapped(
+                                    Category::Media,
+                                    location,
+                                    name.as_deref().unwrap_or("media"),
+                                )?;
+                            }
                         }
                         Shape::new(
                             shape.id(),
@@ -2030,7 +2039,7 @@ impl Reader<'_, '_, '_> {
                     .unmapped(Category::CharacterFormatting, location, field)?;
             }
         }
-        let interactions = text_links(self, shape);
+        let interactions = text_links(self, shape, location)?;
         let mut fields = HashMap::new();
         match litchi_ppt::text_metachar::metachars_from_records(&records) {
             Ok(marks) => {
@@ -2573,12 +2582,18 @@ impl Reader<'_, '_, '_> {
 fn text_links(
     reader: &mut Reader<'_, '_, '_>,
     shape: &odraw::Shape<'_>,
-) -> Vec<(usize, usize, Link)> {
+    location: Location,
+) -> Result<Vec<(usize, usize, Link)>> {
     let Ok(interactions) = shape.text_interactions() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    for text in &interactions {
+        if text.interaction.sound_id != 0 {
+            reader.unsupported_sound(text.interaction.sound_id, location)?;
+        }
+    }
     let Some(hyperlinks) = reader.hyperlinks.as_ref() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut links = Vec::new();
     for interaction in interactions {
@@ -2611,7 +2626,7 @@ fn text_links(
         links.push((start, end, link));
         reader.recorder.converted(Category::Hyperlinks, 1);
     }
-    links
+    Ok(links)
 }
 
 fn text_run(text: String, props: RunProps) -> Run {

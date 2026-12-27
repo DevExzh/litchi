@@ -5,6 +5,21 @@ use litchi_ppt::{Interaction, InteractionTrigger, Slide};
 use litchi_pptx::authoring::{SoundCue, SoundTrigger};
 
 impl Reader<'_, '_, '_> {
+    pub(super) fn sound_name(&mut self, id: u32) -> String {
+        if self.sounds.is_none() {
+            self.sounds = self.presentation.embedded_sounds().ok().flatten();
+        }
+        self.sounds
+            .as_ref()
+            .and_then(|collection| collection.get(id))
+            .map_or_else(|| format!("Sound {id}"), |sound| sound.name.clone())
+    }
+
+    pub(super) fn unsupported_sound(&mut self, id: u32, location: Location) -> Result<()> {
+        let name = self.sound_name(id);
+        self.recorder.unmapped(Category::Media, location, &name)
+    }
+
     fn cue(
         &mut self,
         slide: usize,
@@ -13,13 +28,12 @@ impl Reader<'_, '_, '_> {
         trigger: SoundTrigger,
         location: Location,
     ) -> Result<()> {
+        if trigger == SoundTrigger::Unsupported {
+            return self.unsupported_sound(id, location);
+        }
         let target = self.wave_part(id);
-        let name = self
-            .sounds
-            .as_ref()
-            .and_then(|c| c.get(id))
-            .map_or_else(|| format!("Sound {id}"), |s| s.name.clone());
-        if target.is_none() || trigger == SoundTrigger::Unsupported {
+        let name = self.sound_name(id);
+        if target.is_none() {
             return self.recorder.unmapped(Category::Media, location, &name);
         }
         self.media

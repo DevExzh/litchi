@@ -48,3 +48,34 @@ fn unsupported_animation_sound_has_its_own_finding() {
             .any(|loss| loss.to_string().contains("Chime"))
     );
 }
+
+#[test]
+fn unsupported_text_click_sound_reports_its_name() {
+    use litchi_ppt::{
+        Interaction, InteractionAction, InteractionLinkTarget, InteractionTrigger, TextInteraction,
+        TextRange,
+    };
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 100, 40, "Alert").unwrap();
+    let sound = writer.add_embedded_sound("Bell", WAV.to_vec()).unwrap();
+    let action = Interaction::new(
+        InteractionTrigger::Click,
+        InteractionAction::NoAction,
+        InteractionLinkTarget::Nil,
+    )
+    .with_sound_reference(sound);
+    writer
+        .set_last_shape_text_interaction(
+            slide,
+            TextInteraction::new(TextRange::new(0, 5).unwrap(), action).unwrap(),
+        )
+        .unwrap();
+    let ppt = writer.build().unwrap().to_bytes().unwrap();
+    let back = convert_ok(&ppt, FileFormat::Pptx, "text action");
+    assert!(
+        back.report
+            .findings_in(Category::Media)
+            .any(|f| f.to_string().contains("Bell"))
+    );
+}

@@ -40,7 +40,7 @@ fn malformed_binary_wave_is_not_republished() {
         result
             .report
             .findings_in(Category::Media)
-            .any(|f| f.severity == Severity::Dropped)
+            .any(|f| f.severity == Severity::Dropped && f.to_string().contains("media.wav"))
     );
     assert!(matches!(
         convert(
