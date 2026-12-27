@@ -4303,60 +4303,75 @@ fn operation_direction(operation: &PatchOperation) -> Option<&str> {
 }
 
 fn known_operation(operation: &str) -> bool {
-    matches!(
-        operation,
-        "worksheet.edit"
-            | "definition.edit"
-            | "annotation.edit"
-            | "rdf.edit"
-            | "metadata.edit"
-            | "protection.edit"
-            | "data-pilot.edit"
-            | "tracked-change.edit"
-            | "chart.edit"
-            | "resource.put"
-            | "resource.remove"
-            | "cell.rich-text"
-            | "cell.formula"
-            | "cell.style"
-            | "row.insert"
-            | "row.remove"
-            | "row.logical-batch"
-            | "column.insert"
-            | "column.remove"
-            | "sheet.layout"
-            | "sheet.view"
-            | "sheet.insert"
-            | "sheet.remove"
-            | "sheet.move"
-            | "sheet.copy"
-            | "sheet.transfer"
-            | "style.put"
-            | "style-graph.put"
-            | "style-graph.replace"
-            | "style-graph.remove"
-            | "conditional-format.edit"
-            | "sparkline.edit"
-            | "drawing.put"
-            | "drawing.remove"
-            | "drawing-frame.put"
-            | "drawing-group.put"
-            | "drawing-geometry.put"
-            | "drawing-polygon.put"
-            | "chart-object.put"
-            | "form.edit"
-            | "form.bindings"
-            | "form.rich"
-            // The package routes of the former part families.
-            | "content-validation.edit"
-            | "content-validation.patch"
-            | "database-range.edit"
-            | "scenario.edit"
-            | "table-template.edit"
-            | "dde.edit"
-            | "sheet-metadata.edit"
-            | "settings.set"
-    )
+    static OPERATIONS: &[&str] = &[
+        "annotation.edit",
+        "cell.formula",
+        "cell.rich-text",
+        "cell.style",
+        "chart-object.put",
+        "chart.edit",
+        "column.insert",
+        "column.logical",
+        "column.remove",
+        "conditional-format.add",
+        "conditional-format.edit",
+        "conditional-format.remove",
+        "conditional-format.set",
+        "content-validation.add",
+        "content-validation.edit",
+        "content-validation.patch",
+        "content-validation.remove",
+        "content-validation.set",
+        "data-pilot.edit",
+        "data-style.patch",
+        "database-range.auto-filter",
+        "database-range.edit",
+        "dde.edit",
+        "definition.edit",
+        "drawing-frame.put",
+        "drawing-geometry.put",
+        "drawing-group.put",
+        "drawing-polygon.put",
+        "drawing.add",
+        "drawing.format",
+        "drawing.put",
+        "drawing.remove",
+        "drawing.set",
+        "extended-style-graph.put",
+        "extended-style-graph.replace",
+        "form.bindings",
+        "form.edit",
+        "form.rich",
+        "metadata.edit",
+        "page-break.set",
+        "protection.edit",
+        "rdf.edit",
+        "resource.put",
+        "resource.remove",
+        "row.insert",
+        "row.logical-batch",
+        "row.remove",
+        "scenario.edit",
+        "settings.set",
+        "sheet-metadata.edit",
+        "sheet.copy",
+        "sheet.insert",
+        "sheet.layout",
+        "sheet.move",
+        "sheet.remove",
+        "sheet.rename",
+        "sheet.transfer",
+        "sheet.view",
+        "sparkline.edit",
+        "style-graph.put",
+        "style-graph.remove",
+        "style-graph.replace",
+        "style.put",
+        "table-template.edit",
+        "tracked-change.edit",
+        "worksheet.edit",
+    ];
+    OPERATIONS.contains(&operation)
 }
 
 fn patch_effects(steps: &[Step]) -> Vec<String> {
