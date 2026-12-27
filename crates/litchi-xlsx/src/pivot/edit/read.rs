@@ -24,21 +24,39 @@ use litchi_opc::constants::content_type as ct;
 static KNOWN: &[(&str, &str)] = &[
     (
         "pivotTableDefinition",
-        "* dataOnRows=0 dataPosition= gridDropZones=0 mergeItem=0 showDrill=1 showHeaders=1 \
+        "* dataOnRows=0 dataPosition= gridDropZones=0 mergeItem showDrill=1 showHeaders=1 \
          showError=0 showMissing=1 missingCaption= showEmptyRow=0 showEmptyCol=0 \
          subtotalHiddenItems=0 showMultipleLabel=1 pageWrap=0 pageOverThenDown=0 \
          asteriskTotals=0 visualTotals=1 <location <pivotFields <rowFields <rowItems \
-         <colFields <colItems <pageFields <dataFields <pivotTableStyleInfo <extLst",
+         <colFields <colItems <pageFields <dataFields <pivotTableStyleInfo <filters <extLst",
     ),
     ("location", "* colPageCount=1"),
     ("pivotFields", "count <pivotField"),
     (
         "pivotField",
         "name axis dataField compact outline subtotalTop showAll defaultSubtotal numFmtId \
-         includeNewItemsInFilter sortType=manual showDropDowns=1 dragToRow=1 dragToCol=1 \
-         dragToPage=1 dragToData=1 dragOff=1 topAutoShow=1 itemPageCount=10 measureFilter=0 \
-         multipleItemSelectionAllowed=0 insertBlankRow=0 insertPageBreak=0 hideNewItems=0 <items",
+         includeNewItemsInFilter sortType showDropDowns=1 dragToRow=1 dragToCol=1 \
+         dragToPage=1 dragToData=1 dragOff=1 topAutoShow=1 itemPageCount=10 measureFilter \
+         multipleItemSelectionAllowed=0 insertBlankRow insertPageBreak=0 hideNewItems=0 <items <autoSortScope <extLst",
     ),
+    ("autoSortScope", "<pivotArea"),
+    (
+        "pivotArea",
+        "dataOnly=0 outline=0 fieldPosition=0 <references",
+    ),
+    ("references", "count=1 <reference"),
+    ("reference", "field=4294967294 count=1 selected=0 <x"),
+    ("x", "v=0"),
+    ("filters", "count <filter"),
+    (
+        "filter",
+        "fld type id stringValue1 stringValue2 iMeasureFld=0 <autoFilter",
+    ),
+    ("autoFilter", "ref=A1 <filterColumn"),
+    ("filterColumn", "colId=0 <top10 <customFilters"),
+    ("top10", "val filterVal top=1 percent=0"),
+    ("customFilters", "and <customFilter"),
+    ("customFilter", "val operator"),
     ("items", "count <item"),
     ("item", "x t m s h=0 sd=1"),
     ("pageFields", "count <pageField"),
@@ -46,7 +64,7 @@ static KNOWN: &[(&str, &str)] = &[
     ("dataFields", "count <dataField"),
     (
         "dataField",
-        "name fld subtotal showDataAs=normal baseField baseItem numFmtId",
+        "name fld subtotal showDataAs baseField baseItem numFmtId",
     ),
     ("extLst", "<ext"),
     (
@@ -61,6 +79,33 @@ static KNOWN: &[(&str, &str)] = &[
         "name numFmtId databaseField uniqueList sqlType hierarchy=0 level=0 <sharedItems",
     ),
 ];
+
+// A fresh report does not inherit workbook-specific captions and formats.
+// Use the same element and item checks as a structural edit.
+pub(in crate::pivot) fn replayable(xml: &[u8]) -> bool {
+    let Ok(root) = Element::parse(xml) else {
+        return false;
+    };
+    lost(&root).is_none()
+        && !root.flag("fieldPrintTitles", false)
+        && root.attr("indent").is_none_or(|n| n == "0")
+        && ![
+            "rowHeaderCaption",
+            "colHeaderCaption",
+            "missingCaption",
+            "errorCaption",
+        ]
+        .iter()
+        .any(|name| root.attr(name).is_some())
+        && root
+            .list("pivotFields")
+            .iter()
+            .all(|f| f.attr("name").is_none() && !f.flag("showAll", true))
+        && root
+            .list("dataFields")
+            .iter()
+            .all(|f| f.attr("numFmtId").is_none())
+}
 
 /// The first thing in an element that a rewritten report would lose.
 fn lost(element: &Element) -> Option<String> {
@@ -84,6 +129,31 @@ fn lost(element: &Element) -> Option<String> {
         if !fine {
             return Some(format!("{name}=\"{value}\" in {}", element.name));
         }
+    }
+    // Excel saves a literal equality as a list. Only accept the singleton
+    // that represents the same caption, with no additional criteria.
+    if &*element.name == "filter"
+        && element.attr("type") == Some("captionEqual")
+        && let [auto] = element.children.as_slice()
+        && let [column] = auto.children.as_slice()
+        && let [list] = column.children.as_slice()
+        && let [item] = list.children.as_slice()
+        && &*auto.name == "autoFilter"
+        && auto.attrs.len() == 1
+        && auto.attr("ref") == Some("A1")
+        && &*column.name == "filterColumn"
+        && column.attrs.len() == 1
+        && column.number("colId") == Some(0)
+        && &*list.name == "filters"
+        && list.attrs.is_empty()
+        && &*item.name == "filter"
+        && item.attrs.len() == 1
+        && item.children.is_empty()
+        && item
+            .attr("val")
+            .is_some_and(|v| Some(v) == element.attr("stringValue1"))
+    {
+        return None;
     }
     element.children.iter().find_map(|child| {
         let listed = |rule: &str| rule.strip_prefix('<') == Some(&*child.name);
@@ -266,7 +336,77 @@ impl Existing {
             return Err(unavailable("a cache with other fields"));
         }
 
+        if let Some(filters) = root.child("filters") {
+            let n = usize::from(report.selection.top_n.is_some())
+                + usize::from(report.selection.saved.is_some());
+            if n == 0
+                || n != filters.children.len()
+                || (n > 1 && !root.flag("multipleFieldFilters", true))
+                || root
+                    .children
+                    .iter()
+                    .filter(|child| &*child.name == "filters")
+                    .count()
+                    != 1
+                || root
+                    .child("extLst")
+                    .is_some_and(|ext| ext.span.start < filters.span.end)
+            {
+                return Err(unavailable("filters"));
+            }
+        }
+        let by_value = report.selection.order.is_some_and(|order| order.by_value());
+        let first = table.row_fields.first().map(|row| &row.field_name);
+        for (name, field) in table.field_names.iter().zip(fields) {
+            if field.flag("measureFilter", false)
+                && (Some(name) != first || report.selection.top_n.is_none())
+            {
+                return Err(unavailable("measureFilter"));
+            }
+            if field.child("autoSortScope").is_some() && (!by_value || Some(name) != first) {
+                return Err(unavailable("autoSortScope"));
+            }
+            if let Some(sort) = field.attr("sortType")
+                && sort != "manual"
+                && (!matches!(sort, "ascending" | "descending")
+                    || !matches!(field.attr("axis"), Some("axisRow" | "axisCol")))
+            {
+                return Err(unavailable("sortType"));
+            }
+        }
+        if !report.uniform_sort() {
+            return Err(unavailable("mixed sortType settings"));
+        }
+        if report.settings.repeat_labels.is_none() {
+            return Err(unavailable("field-specific repeated labels"));
+        }
         let layout = layout_of(root, report.settings.layout);
+        for (i, field) in fields.iter().enumerate() {
+            if field.flag("insertBlankRow", false) && Some(&table.field_names[i]) != first {
+                return Err(unavailable("inner blank rows"));
+            }
+            if let Some(list) = field.child("extLst") {
+                let [ext] = list.children.as_slice() else {
+                    return Err(unavailable("field extensions"));
+                };
+                if ext.attr("uri") != Some("{2946ED86-A175-432a-8AC1-64E0C546D7DE}")
+                    || ext.children.len() != 1
+                    || &*ext.children[0].name != "pivotField"
+                    || !ext.children[0].attrs.iter().chain(&ext.attrs).any(|(name, value)| {
+                        name.starts_with("xmlns:")
+                            && &**value
+                                == "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+                    })
+                    || ext.children[0]
+                        .attrs
+                        .iter()
+                        .any(|(key, _)| !key.starts_with("xmlns") && &**key != "fillDownLabels")
+                    || !ext.children[0].children.is_empty()
+                {
+                    return Err(unavailable("field extensions"));
+                }
+            }
+        }
         let names: Vec<_> = table.field_names.iter().map(|name| key(name)).collect();
         let mut kept = HashMap::new();
         for ((element, column), name) in fields.iter().zip(columns).zip(&names) {
@@ -291,6 +431,15 @@ impl Existing {
         for (column, data) in (dx..).zip(root.list("dataFields")) {
             let name = data.number("fld").and_then(|x| names.get(x as usize));
             let subtotal = data.attr("subtotal").unwrap_or("sum");
+            let display = crate::pivot::Display::parse(data.attr("showDataAs").unwrap_or("normal"));
+            if display.is_none()
+                || display.is_some_and(|mode| mode.relative())
+                    && (data.number("baseField")
+                        != root.list("rowFields").first().and_then(|f| f.number("x"))
+                        || data.number("baseItem") != Some(0))
+            {
+                return Err(unavailable("showDataAs with another base field or item"));
+            }
             let number_format = data.number("numFmtId").filter(|id| *id > 0);
             measures.push(Measure {
                 field: name

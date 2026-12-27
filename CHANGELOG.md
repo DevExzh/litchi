@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
+- Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
 - ODT and FODT users can set and replay script-specific default fonts, text and paragraph formatting, tab stops, hyphenation, line breaking, mirrored margins and gutters.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
 - XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.

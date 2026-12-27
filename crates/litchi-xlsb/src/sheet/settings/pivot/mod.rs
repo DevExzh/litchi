@@ -13,7 +13,7 @@ use litchi_core::edit::RefusalKind;
 use litchi_ooxml_common::excel_key;
 use litchi_sheet::{
     Cell, Rect,
-    pivot::{self, Create, Grid, Source},
+    pivot::{self, Create, Display, Grid, Source},
 };
 
 impl From<pivot::Error> for Error {
@@ -31,6 +31,32 @@ impl From<pivot::Error> for Error {
 }
 fn unsupported(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, "source", reason)
+}
+
+/// The writer has no records for the options that follow a standard report.
+fn encodable(request: &Create) -> Result<()> {
+    let (s, by) = (&request.settings, &request.selection);
+    for (key, set) in [
+        ("blankRows", s.blank_rows.is_some()),
+        ("repeatLabels", s.repeat_labels.is_some()),
+        ("mergeLabels", s.merge_labels.is_some()),
+        ("sort", by.order.is_some()),
+        ("topN", by.top_n.is_some()),
+        ("labelFilter", by.label_filter.is_some()),
+        (
+            "showDataAs",
+            request.displays.iter().any(|d| *d != Display::Normal),
+        ),
+    ] {
+        if set {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedProperty,
+                key,
+                "this pivot option cannot be written to an XLSB workbook",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn bounds(area: Rect) -> [u32; 4] {
@@ -55,6 +81,7 @@ impl Package {
         options: EditOptions,
     ) -> Result<(Commit, usize)> {
         request.validate()?;
+        encodable(request)?;
         let mut stage = Staged::of_package(self)?;
         let uri = stage.worksheet(sheet)?;
         let book = stage.workbook()?;
