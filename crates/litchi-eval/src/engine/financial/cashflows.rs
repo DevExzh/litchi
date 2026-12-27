@@ -896,12 +896,16 @@ pub(crate) fn eval_fvschedule(
         ));
     }
 
-    let principal = match number_arg(ctx, current_sheet, &args[0])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-
-    let mut result = principal;
+    let mut result = 0.0;
+    if let Some(error) = crate::engine::fill_numeric_inputs(
+        ctx,
+        current_sheet,
+        &args[..1],
+        std::slice::from_mut(&mut result),
+        false,
+    )? {
+        return Ok(error);
+    }
     let error =
         crate::engine::aggregate::sum::series_numbers(ctx, current_sheet, &args[1], |rate| {
             result *= 1.0 + rate

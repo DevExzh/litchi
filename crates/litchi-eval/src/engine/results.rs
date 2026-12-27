@@ -544,3 +544,19 @@ fn mround_accepts_zero_and_small_multiples() {
         Float(2e-14)
     );
 }
+
+#[test]
+fn scalar_series_values_coerce_text_and_preserve_errors() {
+    check(
+        &mixed(),
+        &[
+            (r#"FVSCHEDULE("5",B1:B3)"#, Float(120.)),
+            ("FVSCHEDULE(A4,B1:B3)", Float(0.)),
+            ("FVSCHEDULE(NA(),B1:B3)", error("#N/A")),
+            (r#"SERIESSUM("5",1,1,B1:B3)"#, Float(430.)),
+            ("SERIESSUM(2,A4,1,B1:B3)", Float(17.)),
+            ("SERIESSUM(2,1,NA(),B1:B3)", error("#N/A")),
+            ("SERIESSUM(TRUE,1,1,B1:B3)", error("#VALUE!")),
+        ],
+    );
+}
