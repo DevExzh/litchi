@@ -38,6 +38,7 @@ fn changes_lines(
 pub(super) struct Defaults {
     whole: CellStyle,
     first: CellStyle,
+    compared: u16,
 }
 
 #[derive(Default)]
@@ -62,17 +63,54 @@ fn fill_visible(value: Option<Shading>) -> Option<Shading> {
     value.filter(|s| s.pattern != ShadingPattern::NIL && (s.pattern.0 != 0 || s.fill.is_some()))
 }
 
+/// Only these properties participate in the comparison on actual cells.
+/// A mixed part still needs the ordinary finding for its other properties.
+fn compared_cells(cells: Node<'_>) -> bool {
+    cells.elements().all(|item| match item.name() {
+        "shd" => {
+            item.attr("val")
+                .and_then(crate::compose::vocab::parse_shading)
+                .is_some()
+                && item.attr("themeFill").is_none()
+                && item.attr("themeColor").is_none()
+        },
+        "vAlign" => props::vertical_align(cells).is_some(),
+        "tcBorders" => item.elements().all(|line| {
+            matches!(
+                line.name(),
+                "top" | "bottom" | "left" | "right" | "start" | "end"
+            ) && props::border(Some(line)).is_some()
+                && line.attr("themeColor").is_none()
+        }),
+        _ => false,
+    })
+}
+
 impl Defaults {
     pub(super) fn read(style: Node<'_>) -> Option<Box<Self>> {
         let whole = style.child("tcPr");
-        let first = style
+        let mut parts = style
             .children_named("tblStylePr")
-            .find(|part| part.attr("type") == Some("firstRow"))
-            .and_then(|part| part.child("tcPr"));
+            .filter(|part| part.attr("type") == Some("firstRow"));
+        let part = parts.next();
+        let first = part.and_then(|part| part.child("tcPr"));
         (whole.is_some() || first.is_some()).then(|| {
+            let mut compared = 0;
+            if whole.is_some_and(compared_cells) && style.child("trPr").is_none() {
+                compared |= CELLS;
+            }
+            if parts.next().is_none()
+                && part.is_some_and(|part| {
+                    part.elements()
+                        .all(|n| n.name() == "tcPr" && compared_cells(n))
+                })
+            {
+                compared |= FIRST_ROW;
+            }
             Box::new(Self {
                 whole: CellStyle::read(whole),
                 first: CellStyle::read(first),
+                compared,
             })
         })
     }
@@ -144,6 +182,44 @@ impl Defaults {
 }
 
 impl Reader<'_, '_> {
+    pub(super) fn check_table_style(&mut self, node: Node<'_>, table: &TableProps, rows: &[Row]) {
+        let mut style = table.style.or(self.default_table_style);
+        if style.is_none() || self.conditional_styles.is_empty() && self.default_cells.is_none() {
+            return;
+        }
+        let shown = shown(node.child("tblPr"));
+        let mut parts = 0;
+        let mut compared = 0;
+        if style == self.default_table_style
+            && let Some(defaults) = &self.default_cells
+            && rows.iter().any(|row| !row.cells.is_empty())
+        {
+            let (whole, first) = defaults.losses(table, rows, shown, &self.model.styles, style);
+            if whole {
+                parts |= CELLS;
+            }
+            if first {
+                parts |= FIRST_ROW;
+            }
+            compared = defaults.compared;
+        }
+        for _ in 0..64 {
+            let Some(index) = style else { break };
+            parts |= self.conditional_styles.get(index).copied().unwrap_or(0) & !compared;
+            // The comparison only sees the default style's own cell properties.
+            compared = 0;
+            style = self.model.styles.get(index).and_then(|s| s.based_on);
+        }
+        if parts & shown != 0 {
+            self.conditional_tables = self.conditional_tables.saturating_add(1);
+        }
+        if parts & CELLS != 0 {
+            self.ids
+                .unread
+                .note(Aspect::Tables, "table style cell and row formatting");
+        }
+    }
+
     /// Word often repeats table properties on every row. Count only overrides.
     pub(super) fn row_properties(
         &self,
@@ -206,23 +282,11 @@ const NO_COLUMN_BANDS: u16 = 0x400;
 const BANDS: u16 = NO_ROW_BANDS | NO_COLUMN_BANDS;
 const WHOLE: u16 = 1;
 /// The cells or rows of the whole table, whatever its look.
-pub(super) const CELLS: u16 = 2;
-/// A cell line set to nil can suppress a visible table border.
-pub(super) const CLEAR_BORDER: u16 = 4;
+const CELLS: u16 = 2;
 
 /// The parts of a table that `style` formats apart.
 pub(super) fn parts(style: Node<'_>) -> u16 {
-    let whole = if formats_cells(style) {
-        CELLS
-    } else if style
-        .child("tcPr")
-        .and_then(|p| p.child("tcBorders"))
-        .is_some_and(|lines| lines.elements().any(|line| line.attr("val") == Some("nil")))
-    {
-        CLEAR_BORDER
-    } else {
-        0
-    };
+    let whole = if formats_cells(style) { CELLS } else { 0 };
     style
         .children_named("tblStylePr")
         .filter(|part| {
@@ -256,15 +320,7 @@ fn formats_cells(style: Node<'_>) -> bool {
     let cells = style.child("tcPr").is_some_and(|cells| {
         cells.elements().any(|element| match element.name() {
             "tcW" => false,
-            "tcBorders" => element.elements().any(|line| {
-                !matches!(line.attr("val"), Some("nil" | "none"))
-                    || style.child("basedOn").is_some()
-                    || style
-                        .child("tblPr")
-                        .and_then(|p| p.child("tblBorders"))
-                        .is_some()
-            }),
-            "tcMar" => element.elements().next().is_some(),
+            "tcBorders" | "tcMar" => element.elements().next().is_some(),
             "vAlign" => element.attr("val") != Some("top"),
             "shd" => {
                 !matches!(element.attr("val"), Some("clear" | "nil"))

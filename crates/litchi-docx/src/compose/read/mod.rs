@@ -871,42 +871,8 @@ impl<'p> Reader<'p, '_> {
         })
     }
 
-    /// Whether a table style or one of its parents formats some of the
-    /// `shown` parts apart.
-    fn conditional(&self, mut style: Option<usize>, shown: u16) -> bool {
-        for _ in 0..64 {
-            let Some(index) = style else { break };
-            if self.conditional_styles.get(index).copied().unwrap_or(0) & shown != 0 {
-                return true;
-            }
-            style = self
-                .model
-                .styles
-                .get(index)
-                .and_then(|style| style.based_on);
-        }
-        false
-    }
-
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
-        let style = props
-            .style
-            .filter(|&index| Some(index) != self.default_table_style);
-        if !self.conditional_styles.is_empty()
-            && self.conditional(style, table_look::shown(node.child("tblPr")))
-        {
-            self.conditional_tables = self.conditional_tables.saturating_add(1);
-        }
-        let mut cells = table_look::CELLS;
-        if !props.borders.is_empty() {
-            cells |= table_look::CLEAR_BORDER;
-        }
-        if self.conditional(style, cells) {
-            self.ids
-                .unread
-                .note(Aspect::Tables, "table style cell and row formatting");
-        }
         let grid = node
             .child("tblGrid")
             .map(|grid| {
@@ -938,26 +904,7 @@ impl<'p> Reader<'p, '_> {
                 cells,
             });
         }
-        if style.is_none()
-            && let Some(defaults) = &self.default_cells
-        {
-            let shown = table_look::shown(node.child("tblPr"));
-            let (whole, first) = defaults.losses(
-                &props,
-                &rows,
-                shown,
-                &self.model.styles,
-                self.default_table_style,
-            );
-            if whole {
-                self.ids
-                    .unread
-                    .note(Aspect::Tables, "table style cell and row formatting");
-            }
-            if first {
-                self.conditional_tables = self.conditional_tables.saturating_add(1);
-            }
-        }
+        self.check_table_style(node, &props, &rows);
         Ok(Table { props, grid, rows })
     }
 

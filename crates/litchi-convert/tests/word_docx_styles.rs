@@ -561,3 +561,70 @@ fn a_custom_note_mark_replaced_by_a_number_is_reported() {
         );
     }
 }
+
+#[test]
+fn default_style_checks_keep_uncompared_and_inherited_losses() {
+    let mut doc = default_table();
+    let Block::Table(t) = &mut doc.body[0] else {
+        unreachable!()
+    };
+    t.props.style = Some(0);
+    let cells = "table style cell and row formatting";
+    let parts = "table style row and column formatting";
+    for (extra, loss) in [
+        (
+            r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>"#,
+            parts,
+        ),
+        (
+            r#"<w:tblStylePr w:type="firstCol"><w:tcPr><w:shd w:val="clear" w:fill="FF0000"/></w:tcPr></w:tblStylePr>"#,
+            parts,
+        ),
+        (
+            r#"<w:tblStylePr w:type="band1Horz"><w:rPr><w:i/></w:rPr></w:tblStylePr>"#,
+            parts,
+        ),
+        (
+            r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:vAlign w:val="top"/></w:tcPr><w:rPr><w:b/></w:rPr></w:tblStylePr>"#,
+            parts,
+        ),
+        (
+            r#"<w:tcPr><w:vAlign w:val="top"/><w:textDirection w:val="tbRl"/></w:tcPr>"#,
+            cells,
+        ),
+        (
+            r#"<w:tcPr><w:tcBorders><w:tl2br w:val="single"/></w:tcBorders></w:tcPr>"#,
+            cells,
+        ),
+        (
+            r#"<w:basedOn w:val="Base"/></w:style><w:style w:type="table" w:styleId="Base"><w:tcPr><w:shd w:val="clear" w:fill="FF0000"/></w:tcPr>"#,
+            cells,
+        ),
+    ] {
+        let bytes = docx(
+            &doc,
+            "/word/styles.xml",
+            "</w:style>",
+            &format!("{extra}</w:style>"),
+        );
+        for target in [FileFormat::Rtf, FileFormat::Odt] {
+            let result = convert(&bytes, target, &Options::new()).unwrap();
+            assert!(
+                result.report.findings().iter().any(|f| f.reason
+                    == Reason::FormattingProperty {
+                        name: loss,
+                        count: 1
+                    }),
+                "{target:?} {extra}"
+            );
+            assert!(
+                convert(
+                    &bytes,
+                    target,
+                    &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+                )
+                .is_err()
+            );
+        }
+    }
+}
