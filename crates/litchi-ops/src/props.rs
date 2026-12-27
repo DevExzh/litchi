@@ -974,6 +974,7 @@ impl<'a> Props<'a> {
         feature = "docx",
         feature = "odt",
         feature = "rtf",
+        feature = "xls",
         feature = "xlsx"
     ))]
     #[inline(never)]

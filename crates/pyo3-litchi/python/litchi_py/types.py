@@ -24,6 +24,7 @@ from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union, fina
 
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
+from ._batch import WordStoriesItem, WordStoriesReplay
 from ._native import Length, Path, RGBColor, Selector
 from .vocabulary import ElementKindName, NodeKindName, PropertyKey
 
@@ -437,6 +438,7 @@ class Capabilities(TypedDict):
     state: FileStateName
     retainsSource: NotRequired[bool]
     """Whether the handle kept what an editor is built from."""
+    batchReplay: NotRequired[WordStoriesReplay]
     verbs: Dict[VerbName, Support]
     views: Dict[ViewModeName, Support]
     elements: List[CapabilityElement]
@@ -524,6 +526,7 @@ class Schema(TypedDict):
     """``schema(format)``: the format's property registry."""
 
     format: FormatName
+    batchReplay: NotRequired[WordStoriesReplay]
     elements: List[SchemaElement]
     gaps: List[Gap]
     pending: NotRequired[Support]
@@ -1091,7 +1094,9 @@ class ImportCellsItem(TypedDict):
     props: Dict[str, BatchPropValue]
 
 
-BatchItem: TypeAlias = Union[MetaItem, SetItem, AddItem, RemoveItem, MoveItem, SwapItem, ImportCellsItem]
+BatchItem: TypeAlias = Union[
+    MetaItem, SetItem, AddItem, RemoveItem, MoveItem, SwapItem, WordStoriesItem, ImportCellsItem
+]
 """One OfficeCLI batch item (``File.batch``, ``File.apply``, ``File.dump``).
 The keys are the canonical spellings; the extension also reads OfficeCLI's
 case-insensitive keys and the ``op`` alias of ``command`` from JSON text."""

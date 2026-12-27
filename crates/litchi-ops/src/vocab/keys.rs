@@ -78,10 +78,10 @@ pub const APPLICATION: PropKey<Text> = PropKey::new("application");
 /// `areafill` (string): chart in docx, pptx, xlsb, xlsx.
 pub const AREAFILL: PropKey<Text> = PropKey::new("areafill");
 
-/// `arrayformula` (bool, read only): cell in xlsb, xlsx.
+/// `arrayformula` (bool, read only): cell in xls, xlsb, xlsx.
 pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
 
-/// `arrayref` (string, read only): cell in xlsb, xlsx.
+/// `arrayref` (string, read only): cell in xls, xlsb, xlsx.
 pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 
 /// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, odb, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -702,7 +702,7 @@ pub const ERROR_STYLE: PropKey<Text> = PropKey::new("errorStyle");
 /// `errorTitle` (string): dataValidation in ods, xls, xlsb, xlsx.
 pub const ERROR_TITLE: PropKey<Text> = PropKey::new("errorTitle");
 
-/// `evaluated` (bool, read only): cell, field in doc, docx, odm, odt, oth, rtf, xlsb, xlsx.
+/// `evaluated` (bool, read only): cell, field in doc, docx, odm, odt, oth, rtf, xls, xlsb, xlsx.
 pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 
 /// `evenAndOddHeaders` (bool): document in doc, docx.
@@ -1824,7 +1824,7 @@ pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 /// `showDrill` (bool): pivottable in xlsb, xlsx.
 pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
-/// `showDropDown` (bool): dataValidation in xlsb, xlsx.
+/// `showDropDown` (bool): dataValidation in xls, xlsb, xlsx.
 pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
 /// `showError` (bool): dataValidation in ods, xls, xlsb, xlsx.
@@ -2831,11 +2831,11 @@ pub mod cell {
     pub const ALIGN: PropKey<tokens::cell::Align> = PropKey::new("align");
 
     /// `arrayformula` (bool, read only), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
 
     /// `arrayref` (string, read only), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 
     /// `border` (enum), scoped to the `cell` element.
@@ -2879,7 +2879,7 @@ pub mod cell {
     pub const EMPTY: PropKey<bool> = PropKey::new("empty");
 
     /// `evaluated` (bool, read only), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 
     /// `fill` (color), scoped to the `cell` element.
@@ -3879,7 +3879,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb, xlsx.
+    /// Declared by odb, xls, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -4397,7 +4397,7 @@ pub mod data_validation {
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `showDropDown` (bool), scoped to the `dataValidation` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
     /// `showError` (bool), scoped to the `dataValidation` element.
@@ -9740,7 +9740,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx, rtf, xlsx.
+    /// Declared by docx, rtf, xls, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.

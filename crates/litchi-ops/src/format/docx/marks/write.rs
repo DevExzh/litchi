@@ -135,10 +135,19 @@ fn admit_mark<const N: usize, const A: usize>(
     props: &Props<'_>,
     operation: Operation,
 ) -> Result<MarkValues> {
+    admit_values(&|key| table.resolve(key), props, operation)
+}
+
+#[inline(never)]
+fn admit_values<'r>(
+    resolve: &dyn Fn(&str) -> Result<(usize, &'r crate::registry::Entry<MarkSetter>)>,
+    props: &Props<'_>,
+    operation: Operation,
+) -> Result<MarkValues> {
     let mut values = MarkValues::default();
     let mut seen = 0_u32;
     for (key, value) in props.iter() {
-        let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
+        let (_, entry) = resolve(key.as_str()).map_err(|error| {
             error
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
