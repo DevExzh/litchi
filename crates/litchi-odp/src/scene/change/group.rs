@@ -28,7 +28,74 @@ impl GroupMarkup {
     }
 }
 
+impl Object {
+    /// The XML unit that must travel together, including a shape's click target.
+    pub(super) fn drawing_range(&self, xml: &str) -> Option<Range<usize>> {
+        if !self.wrapped {
+            return Some(self.range());
+        }
+        let (open, close) = super::super::parts::wrapper_ranges(xml, self)?;
+        Some(open.start..close.end)
+    }
+}
+
 impl Scene {
+    /// Group membership changes must not strand a timed effect on another
+    /// drawing level. Connector references remain valid by XML ID.
+    #[doc(hidden)]
+    pub fn can_reparent<'a>(
+        &self,
+        xml: &str,
+        members: &mut dyn Iterator<Item = &'a Object>,
+    ) -> bool {
+        use quick_xml::events::Event;
+        let mut ids = std::collections::HashSet::new();
+        let mut descendants = Vec::new();
+        while let Some(member) = descendants.pop().or_else(|| members.next()) {
+            if member.drawing_range(xml).is_none() {
+                return false;
+            }
+            if let Some(id) = member.id() {
+                ids.insert(id);
+            }
+            descendants.extend(member.children());
+        }
+        if ids.is_empty()
+            || ![":targetElement", ":shape-id", ":begin", ":end"]
+                .iter()
+                .any(|s| xml.contains(s))
+        {
+            return true;
+        }
+        let mut reader = quick_xml::Reader::from_str(xml);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(tag) | Event::Empty(tag)) => {
+                    for attr in tag.attributes().flatten() {
+                        let local = attr.key.local_name();
+                        let name = local.as_ref();
+                        if !matches!(name, b"targetElement" | b"shape-id" | b"begin" | b"end") {
+                            continue;
+                        }
+                        let raw = super::super::parts::unescape(&attr.value);
+                        if raw.split(';').any(|s| {
+                            let target = s.trim().trim_start_matches('#');
+                            ids.contains(target)
+                                || target
+                                    .rsplit_once('.')
+                                    .is_some_and(|(id, _)| ids.contains(id))
+                        }) {
+                            return false;
+                        }
+                    }
+                },
+                Ok(Event::Eof) => return true,
+                Err(_) => return false,
+                _ => {},
+            }
+        }
+    }
+
     /// Whether removing the wrapper would preserve the members' namespace,
     /// geometry and paint and leave no references to a deleted group ID.
     #[doc(hidden)]
@@ -70,7 +137,9 @@ impl Planner<'_> {
         let opening = xml.len();
         let mut ranges = Vec::with_capacity(members.len());
         for &i in members {
-            let range = objects[i].range();
+            let range = objects[i]
+                .drawing_range(self.xml)
+                .ok_or_else(|| unsupported("cannot relocate a partial drawing hyperlink"))?;
             xml.push_str(&self.xml[range.clone()]);
             ranges.push(range.clone());
             if i != top {
@@ -79,7 +148,8 @@ impl Planner<'_> {
         }
         xml.push_str(&format!("</{draw}:g>"));
         self.push(
-            last.range(),
+            last.drawing_range(self.xml)
+                .ok_or_else(|| unsupported("cannot relocate a partial drawing hyperlink"))?,
             Fragment::Group(Box::new(GroupMarkup {
                 xml,
                 opening,

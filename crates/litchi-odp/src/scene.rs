@@ -405,6 +405,7 @@ pub enum FrameContent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
     pub(crate) kind: ObjectKind,
+    pub(crate) wrapped: bool,
     pub(crate) content: FrameContent,
     pub(crate) range: Range<usize>,
     pub(crate) start_tag: Range<usize>,

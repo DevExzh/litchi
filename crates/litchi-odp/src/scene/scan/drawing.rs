@@ -59,6 +59,7 @@ impl Scanner<'_> {
         };
         let placeholder = attribute(PRESENTATION_NS, b"placeholder")?.map(|value| value == "true");
         let object = Object {
+            wrapped: self.parent() == Some(super::Frame::Link),
             kind,
             content: FrameContent::None,
             range: start..end,

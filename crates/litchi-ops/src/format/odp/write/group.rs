@@ -54,6 +54,15 @@ pub(super) fn addition(
     if members.len() < 2 || members.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(invalid());
     }
+    if !file.scene()?.can_reparent(
+        file.content_xml()?,
+        &mut members.iter().map(|&i| &drawings[i]),
+    ) {
+        return Err(super::add_property(
+            wire,
+            "grouping would change a drawing hyperlink or animation",
+        ));
+    }
     Ok(Change::Group {
         page,
         members,
