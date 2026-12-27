@@ -523,7 +523,18 @@ impl Workbook {
     ) -> Result<View> {
         let mut view: Option<View> = None;
         let mut records = Records::new(data, raw_limits);
-        while let Some(record) = records.step().transpose()? {
+        while let Some(record) = records.step() {
+            // The formula binding and the reserved cells precede the item
+            // lists. A truncated tail cannot change either of them.
+            let record = match record {
+                Err(crate::raw::Error::Truncated { .. })
+                    if details.is_none()
+                        && view.as_ref().is_some_and(|v| v.location().is_some()) =>
+                {
+                    break;
+                },
+                other => other?,
+            };
             if let Some(groups) = wrappers.as_deref_mut() {
                 match record.kind() {
                     kind::FRT_BEGIN | kind::AC_BEGIN => {
@@ -567,6 +578,12 @@ impl Workbook {
                             "PivotTable location exceeds the worksheet",
                         ))
                 };
+                if record.len() >= 36 {
+                    parent.pages = (
+                        binary::read_u32_le_at(record.payload(), 28)?,
+                        binary::read_u32_le_at(record.payload(), 32)?,
+                    );
+                }
                 parent.location = Some(litchi_sheet::Rect::at(
                     r.row_first,
                     r.col_first,

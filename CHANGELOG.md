@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB and XLS dumps warn once per sheet about each kind of content they leave out: notes, conditional formats, data validation, hyperlinks, merged cells, panes, page settings and breaks, protection and drawings. They also name defined names they leave out.
 - ODT users can create list styles, edit level labels and fonts, apply new styles to paragraphs and headings with `numId`, and replay supported lists with their restarts and continuations.
 - XLSB users can create pivot tables from worksheet ranges, tables and defined names, then refresh the saved results in Excel. Times and early dates keep their order on refresh, and renaming a source sheet updates its pivot caches. XLSB workbooks with VBA procedures that omit their description fields now open.
+- XLSB users can change pivot table settings, rebuild worksheet reports, also when Excel has saved them, and remove reports while keeping shared caches.
 - DOCX users can replay the lists of paragraphs and styles from dumps, add, resize, replace and remove embedded files, set and read script fonts, theme fonts, underline color and character styles on whole paragraphs, change the title of a contents table, and switch equations between `display` and `inline`.
 - PPT users can insert formatted text runs before or after a run or line break without extending a neighboring hyperlink.
 - RTF users can add, format, edit, remove and replay default, first-page and even-page headers and footers in every section, change the text of existing footnotes and endnotes, and remove them. The character formatting of text in a named paragraph style, as in most headers from Word, cannot be changed in place yet.
@@ -547,6 +548,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
 - The release CLI is smaller because document formats share sorting code for short lists of properties and cell types.
 - In DOC files, `/body/*` and `body > *` include the final section, as in DOCX, so formatting or replacing text through them is refused. Select the paragraphs with `/body > p` instead.

@@ -355,8 +355,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
     assert!(spark.properties().all(|p| p.add() && p.get() && p.set()));
     let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
     let ops = pivot.operations();
-    assert!(ops.add && ops.get && ops.query && !ops.set && !ops.remove);
-    assert!(pivot.properties().all(|p| !p.set()));
+    assert!(ops.add && ops.get && ops.query && ops.set && ops.remove);
     for key in ["position", "aggregate", "defaultSubtotal", "showDrill"] {
         let p = pivot.property(litchi_ops::Key::wire(key)).unwrap();
         assert!(p.add() && !p.get(), "{key}");
@@ -368,10 +367,11 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
         for p in pivot.properties() {
             let other = sibling.property(litchi_ops::Key::wire(p.name())).unwrap();
             assert_eq!(
-                (p.get(), p.add()),
+                (p.get(), p.add(), p.set()),
                 (
                     other.get(),
-                    other.add() && !matches!(p.name(), "blankRows" | "repeatLabels")
+                    other.add() && !matches!(p.name(), "blankRows" | "repeatLabels"),
+                    other.set()
                 ),
                 "{}",
                 p.name()
