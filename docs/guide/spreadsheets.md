@@ -594,10 +594,16 @@ and data validations. Litchi checks both operands of a comparison.
   In XLSX, put a structured reference such as `Sales[Total]` or a range
   expression such as `A1:INDEX(A1:A5,3)` in a defined name and use the
   name in the rule.
+- In XLSX, use A1 notation and put the sheet name on the first endpoint
+  only, as in `Sheet2!A1:A5`. A workbook reference such as
+  `[1]Sheet1!A1` needs an existing external link at that index.
+  Write a function name immediately before its opening parenthesis,
+  as in `AND(A1>1)`.
 
 Conversion omits a rule the destination cannot store and reports a
-conditional formatting or data validation loss. Existing rules remain
-readable. These restrictions apply only to worksheet rules.
+conditional formatting or data validation loss. You can still read existing
+rules, edit another operand or move the cells they refer to. Litchi checks
+new and changed rule operands. Cell formulas have separate rules.
 
 ## XLSX and XLSB data bars
 
