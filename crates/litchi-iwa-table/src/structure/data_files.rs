@@ -38,16 +38,14 @@ impl PackageMetadataMediaVisitor for Files<'_> {
     ) -> std::result::Result<(), DecodeError> {
         // Apple also lists assets that have no local copy. Only a declared
         // materialized length commits the package to supplying a member.
-        if self.missing.is_none()
-            && info.materialized_length().is_some()
-            && !info
+        if self.missing.is_none() && info.materialized_length().is_some() {
+            let name = info
                 .file_name()
-                .is_some_and(|name| self.names.contains(name))
-        {
-            self.missing = Some(info.file_name().map_or_else(
-                || "Index/Metadata.iwa".to_owned(),
-                |name| format!("Data/{name}"),
-            ));
+                .filter(|name| !name.is_empty())
+                .ok_or_else(DecodeError::invalid_for_adapter)?;
+            if !self.names.contains(name) {
+                self.missing = Some(format!("Data/{name}"));
+            }
         }
         Ok(())
     }

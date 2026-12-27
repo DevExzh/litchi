@@ -469,3 +469,34 @@ fn validation_finds_a_missing_registered_author() {
     let file = open_bytes(broken).unwrap();
     assert!(!file.validate().unwrap().is_valid());
 }
+
+#[test]
+fn materialized_media_without_a_filename_is_invalid_metadata() {
+    use litchi_iwa_archive::{Limits, SourceCatalog, iwa::SnappyStream, package::EntryEdit};
+    let bytes = include_bytes!("../../../test-data/iwork/numbers/audio-playback-native.numbers");
+    let name = "Index/Metadata.iwa";
+    let limits = Limits::default();
+    let catalog = SourceCatalog::from_bytes(bytes, limits).unwrap();
+    let mut archive = catalog.components().get(name).unwrap().archive().clone();
+    let data = &mut archive.object_mut(2).unwrap().messages[0].data;
+    // Replace DataInfo.file_name with a bookmark of the same length.
+    let field = b"\x22\x0dringin-16.wav";
+    let offset = data
+        .windows(field.len())
+        .position(|bytes| bytes == field)
+        .unwrap();
+    data[offset] = 0x32;
+    let payload = archive
+        .to_bytes(limits.effective_archive_limits().unwrap())
+        .unwrap();
+    let compressed = SnappyStream::compress(&payload, limits.snappy_limits().unwrap()).unwrap();
+    let broken = catalog
+        .package()
+        .reassemble_to_bytes(&[EntryEdit::new(name, &compressed)], limits)
+        .unwrap();
+    let file = open_bytes(broken).unwrap();
+    let report = file.validate().unwrap();
+    let issue = report.errors().next().unwrap();
+    assert!(issue.message().contains("invalid"));
+    assert_eq!(issue.locations()[0].part(), Some(name));
+}
