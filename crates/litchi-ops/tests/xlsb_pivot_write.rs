@@ -497,3 +497,35 @@ fn presentation_does_not_normalize_a_custom_measure_or_a_partial_view() {
         }
     }
 }
+
+#[test]
+fn cache_bound_controls_keep_their_last_report() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter};
+    let file = reports().remove(FIRST).unwrap();
+    let id = prop(&file, FIRST, "cacheId");
+    let mut package =
+        OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    package.add_part(Box::new(BlobPart::new(
+        PackURI::new("/xl/timelineCaches/timelineCache1.xml").unwrap(),
+        "application/vnd.ms-excel.timelineCache+xml".into(),
+        format!(
+            r#"<timelineCacheDefinition><state pivotCacheId="{id}"/></timelineCacheDefinition>"#
+        )
+        .into_bytes(),
+    )));
+    let bytes = PackageWriter::to_bytes(&package).unwrap();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    for result in [
+        file.remove(FIRST),
+        file.set(FIRST, props! {Key::wire("src")=>"A1:C3"}),
+    ] {
+        let error = result.err().unwrap();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(
+            error.message().contains("timeline"),
+            "{} {error:?}",
+            error.message()
+        );
+    }
+    assert!(file.to_bytes().unwrap() == bytes);
+}

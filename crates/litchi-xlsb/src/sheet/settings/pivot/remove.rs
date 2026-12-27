@@ -69,7 +69,7 @@ impl Existing {
         dependencies(stage, book, &t.name, t.cache_id)
     }
 
-    pub(super) fn areas(&self, stage: &Staged, book: &Workbook, sheet: usize) -> Result<Vec<Rect>> {
+    pub(super) fn areas(&self, book: &Workbook, sheet: usize) -> Result<Vec<Rect>> {
         let table = &self.report.table;
         if self.report.settings.layout.is_none() {
             return Err(unsupported("incomplete pivot report"));
@@ -77,22 +77,17 @@ impl Existing {
 
         let mut areas = vec![Rect::from_a1(&table.location_ref)?];
         let filters = table.filter_fields.len() as u32;
+        let pages = book
+            .pivot_views()
+            .iter()
+            .find(|v| {
+                v.sheet_index() == sheet && v.cache_id() == table.cache_id && v.name() == table.name
+            })
+            .map(|v| v.pages);
+        if pages != Some((filters, u32::from(filters != 0))) {
+            return Err(unsupported("unexpected pivot filter placement"));
+        }
         if filters != 0 {
-            let mut location = None;
-            let mut records = Records::new(stage.blob(&self.uri)?, stage.raw_limits());
-            while let Some(record) = records.step() {
-                let record = record?;
-                if record.kind() == kind::BEGIN_SX_LOCATION {
-                    location = Some(record.payload());
-                    break;
-                }
-            }
-            if !location.is_some_and(|data| {
-                data.get(28..32) == Some(&filters.to_le_bytes())
-                    && data.get(32..36) == Some(&1u32.to_le_bytes())
-            }) {
-                return Err(unsupported("unexpected pivot filter placement"));
-            }
             let top = areas[0].start().row().get();
             let left = areas[0].start().column().get();
             let row = top
@@ -133,16 +128,16 @@ impl Existing {
         Ok(areas)
     }
 
+    fn shared(&self, book: &Workbook) -> bool {
+        book.pivot_views()
+            .iter()
+            .filter(|v| v.cache_id() == self.report.table.cache_id)
+            .nth(1)
+            .is_some()
+    }
+
     pub(super) fn release_cache(&self, stage: &mut Staged, book: &Workbook) -> Result<()> {
-        // Some producers link only through the workbook cache id.
-        if stage.opc().inbound(&self.cache).try_count()? != 1
-            || book
-                .pivot_views()
-                .iter()
-                .filter(|v| v.cache_id() == self.report.table.cache_id)
-                .nth(1)
-                .is_some()
-        {
+        if self.shared(book) || stage.opc().inbound(&self.cache).try_count()? != 1 {
             return Ok(());
         }
         drop_cache(stage, &self.cache, self.report.table.cache_id)
@@ -159,8 +154,15 @@ impl Package {
         let mut stage = Staged::of_package(self)?;
         let book = stage.workbook()?;
         let old = Existing::load(&stage, &book, sheet, index)?;
-        let keep = old.dependencies(&stage, &book)?;
-        let areas = old.areas(&stage, &book, sheet)?;
+        if let Some(reason) = old.dependencies(&stage, &book)?
+            && !old.shared(&book)
+        {
+            return Err(unsupported(reason));
+        }
+        if stage.opc().get_part(&old.uri)?.rels().len() != 1 {
+            return Err(unsupported("this pivot has additional relationships"));
+        }
+        let areas = old.areas(&book, sheet)?;
         let ordinal = book
             .worksheet_for_catalog_position(sheet)
             .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
@@ -173,9 +175,7 @@ impl Package {
             .remove(&old.rid);
         stage.touch(&old.owner);
         stage.remove_part(&old.uri)?;
-        if keep.is_none() {
-            old.release_cache(&mut stage, &book)?;
-        }
+        old.release_cache(&mut stage, &book)?;
         Ok(Commit::new(stage.commit_with_snapshot_limit(
             options.max_snapshot_bytes_value(),
         )?))
@@ -209,14 +209,23 @@ fn drop_cache(stage: &mut Staged, cache: &PackURI, id: u32) -> Result<()> {
         return Ok(());
     }
     let mut rows = Vec::new();
-    for r in part.rels().iter().filter(|r| {
-        !r.is_external()
-            && matches!(
+    for r in part.rels().iter() {
+        if r.is_external()
+            || !matches!(
                 r.reltype(),
                 rt::PIVOT_CACHE_RECORDS | rt::STRICT_PIVOT_CACHE_RECORDS
             )
-    }) {
-        rows.push(r.target_partname()?);
+        {
+            return Err(unsupported("this pivot cache has additional relationships"));
+        }
+        let row = r.target_partname()?;
+        let part = stage.opc().get_part(&row)?;
+        if part.content_type() != parts::ROWS || !part.rels().is_empty() {
+            return Err(unsupported(
+                "pivot cache records have unrecognized content or attachments",
+            ));
+        }
+        rows.push(row);
     }
     let mut records = Records::new(data, limits);
     let mut collection = None;
@@ -255,9 +264,7 @@ fn drop_cache(stage: &mut Staged, cache: &PackURI, id: u32) -> Result<()> {
         .remove(rid);
     stage.remove_part(cache)?;
     for row in rows {
-        if !is_referenced(stage.opc(), &row)
-            && stage.opc().get_part(&row)?.content_type() == parts::ROWS
-        {
+        if !is_referenced(stage.opc(), &row) {
             stage.remove_part(&row)?;
         }
     }

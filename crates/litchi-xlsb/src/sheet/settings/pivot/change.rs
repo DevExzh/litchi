@@ -61,7 +61,7 @@ impl Package {
         if fields && old.changed(&request) {
             let (grid, ordinal) = target(&book, sheet)?;
             let keep = old.dependencies(&stage, &book)?;
-            let areas = old.areas(&stage, &book, sheet)?;
+            let areas = old.areas(&book, sheet)?;
             let anchor = areas
                 .last()
                 .ok_or_else(|| unsupported("missing pivot location"))?

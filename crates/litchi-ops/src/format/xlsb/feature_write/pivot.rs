@@ -84,7 +84,13 @@ impl Xlsb {
                 index,
                 xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
             )
-            .map_err(authored)?;
+            .map_err(|e| {
+                if let PackageError::Refused(reason) = e {
+                    error(Code::UnsupportedProperty, reason.reason())
+                } else {
+                    authored(e)
+                }
+            })?;
         self.publish_pivot(commit, maximum)
     }
 
