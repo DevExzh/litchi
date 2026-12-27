@@ -81,6 +81,7 @@ mod publish;
 mod remove;
 mod rows;
 pub(crate) use rows::run_props;
+pub(crate) use spec::RUN_FIELDS;
 mod scenes;
 mod settings;
 mod shape_add;

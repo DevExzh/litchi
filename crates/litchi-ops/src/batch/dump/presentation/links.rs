@@ -20,7 +20,8 @@ impl Link {
         if let Some(id) = self.placeholder
             && let Some((_, slot, _)) = slots.iter().find(|entry| entry.0 == id)
         {
-            self.path.push_str(&format!("/shape[{slot}]"));
+            let end = self.path.find("/paragraph[").unwrap_or(self.path.len());
+            self.path.insert_str(end, &format!("/shape[{slot}]"));
         }
     }
 }

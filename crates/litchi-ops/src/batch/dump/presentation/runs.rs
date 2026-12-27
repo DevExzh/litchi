@@ -3,13 +3,14 @@
 //! start another line in the paragraph writer.
 use super::{ElementKind, Out};
 use crate::Key;
-use litchi_drawingml::text::body::Paragraph;
+use litchi_drawingml::text::body::{Paragraph, Run};
 
 pub(super) fn emit(
     out: &mut Out,
     path: &str,
     paragraph: &Paragraph,
     loss: &mut bool,
+    mut click: Option<&mut dyn FnMut(&Run, usize)>,
 ) -> Option<String> {
     let mut seed = String::new();
     let mut first = true;
@@ -23,7 +24,7 @@ pub(super) fn emit(
     for run in &paragraph.runs {
         for (i, part) in run.text.split('\n').enumerate() {
             if i != 0 {
-                seed.push('\n');
+                seed.push(if click.is_some() { '\u{b}' } else { '\n' });
                 first = true;
                 line += 1;
             }
@@ -35,6 +36,9 @@ pub(super) fn emit(
                 return None;
             }
             ordinal += 1;
+            if let Some(defer) = click.as_mut() {
+                defer(run, ordinal);
+            }
             let mut props = crate::format::pptx::run_props(run, loss);
             if first {
                 seed.push_str(part);
@@ -55,4 +59,104 @@ pub(super) fn emit(
         }
     }
     Some(seed)
+}
+
+/// Restore mixed character properties on the individual runs. The run
+/// commands precede grouping, but click targets use their final paths.
+pub(super) fn shape(
+    out: &mut Out,
+    loss: &mut super::Omissions,
+    node: &super::Node<'_>,
+    props: &mut super::Props<'static>,
+    text: &mut String,
+    live: (&str, usize),
+    address: std::fmt::Arguments<'_>,
+) {
+    let Some(owner) = node.as_pptx() else { return };
+    let paragraphs = owner.cached_shape_paragraphs().unwrap_or_default();
+    let mut first = None;
+    let mut mixed = false;
+    let mut clicks = false;
+    for run in paragraphs
+        .iter()
+        .flat_map(|p| &p.runs)
+        .filter(|r| r.is_text())
+    {
+        let mark = &run.properties;
+        mixed |= *first.get_or_insert(mark) != mark;
+        clicks |= mark.hyperlink.is_some();
+    }
+    if mixed {
+        props.retain(&mut |key, _| {
+            key != "font"
+                && !crate::format::pptx::RUN_FIELDS
+                    .iter()
+                    .any(|spec| spec.name == key && !matches!(key, "link" | "tooltip"))
+        });
+    }
+    let mut wide = super::Props::new();
+    for key in ["link", "tooltip"] {
+        let key = Key::wire(key);
+        if let Some(value) = props.get(key.clone()) {
+            wide.push(key, value.clone());
+        }
+    }
+    loss.frame(node, props, text, address);
+    if !(mixed || clicks) || text.is_empty() {
+        return;
+    }
+    if !loss.extras {
+        loss.note(node, "individual runs");
+        return;
+    }
+    let final_path = address.to_string();
+    let mut seed = String::new();
+    let mut partial = false;
+    let start = out.items.len();
+    let links = loss.links.len();
+    for (i, para) in paragraphs.iter().enumerate() {
+        let p = i + 1;
+        if i > 0 {
+            seed.push('\n');
+        }
+        let path = format!("{}/shape[{}]/paragraph[{p}]", live.0, live.1);
+        let mut missing = false;
+        let mut defer = |run: &Run, n| {
+            if run.properties.hyperlink.is_none() {
+                return;
+            }
+            let Some(mut click) = owner.run_click(run) else {
+                missing = true;
+                return;
+            };
+            if click != wide {
+                loss.frame(
+                    node,
+                    &mut click,
+                    "",
+                    format_args!("{final_path}/paragraph[{p}]/run[{n}]"),
+                );
+            }
+        };
+        let Some(line) = emit(out, &path, para, &mut partial, Some(&mut defer)) else {
+            out.items.truncate(start);
+            loss.links.truncate(links);
+            loss.note(node, "individual runs");
+            return;
+        };
+        if missing {
+            partial = true;
+        }
+        seed.push_str(&line);
+    }
+    if partial {
+        loss.note(node, "run formatting or clicks");
+    }
+    if mixed {
+        *text = seed;
+        loss.rich = true;
+    } else {
+        // The whole box already has this formatting and line structure.
+        out.items.truncate(start);
+    }
 }

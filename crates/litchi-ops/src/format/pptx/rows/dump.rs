@@ -259,8 +259,17 @@ impl Cell {
 
 pub(crate) fn run_props(run: &Run, loss: &mut bool) -> Props<'static> {
     let mut props = Props::new();
-    character(run, &mut props);
-    *loss |= !run.is_text();
+    for (i, spec) in super::super::RUN_FIELDS.iter().enumerate() {
+        let Some(key) = RunKey::at(i) else { continue };
+        if !matches!(
+            key,
+            RunKey::TextOutlineColor | RunKey::TextOutlineWidth | RunKey::Tooltip | RunKey::Link
+        ) && let Some(value) = text::run_value(&run.properties, key)
+        {
+            props.push(Key::wire(spec.name), value.to_string());
+        }
+    }
+    *loss |= !run.is_text() || run.properties.symbol.is_some();
     check_attributes(&mut props, loss);
     if write::text::admit_for(
         &RUN_WRITE_TABLE,

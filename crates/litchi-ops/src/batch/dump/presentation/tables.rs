@@ -252,7 +252,7 @@ fn write(
                 let path = format!("{tc}/paragraph[{}]", i + 1);
                 let props = cell.paragraph(para, loss);
                 let first = out.items.len();
-                let Some(text) = super::runs::emit(out, &path, para, loss) else {
+                let Some(text) = super::runs::emit(out, &path, para, loss, None) else {
                     return Ok(false);
                 };
                 let edits = out.items.len() - first;

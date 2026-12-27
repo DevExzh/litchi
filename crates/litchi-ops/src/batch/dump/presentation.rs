@@ -22,6 +22,10 @@ struct Omissions {
     losses: Vec<drawings::Loss>,
     #[cfg(feature = "pptx")]
     links: Vec<links::Link>,
+    #[cfg(feature = "pptx")]
+    extras: bool,
+    #[cfg(feature = "pptx")]
+    rich: bool,
     long_text: Option<(String, usize)>,
 }
 
@@ -46,7 +50,11 @@ fn slides_by_layout(
     let mut layouts = Vec::new();
     let mut slides = 0_usize;
     let mut skipped = Vec::new();
-    let mut omitted = Omissions::default();
+    let mut omitted = Omissions {
+        #[cfg(feature = "pptx")]
+        extras: _extras,
+        ..Default::default()
+    };
     #[cfg(feature = "pptx")]
     let mut slide_numbers = Vec::new();
     #[cfg(feature = "pptx")]
@@ -327,7 +335,17 @@ fn slides_by_layout(
                     }
                     let text = shape_text(&shape, &mut omitted.long_text)?;
                     #[cfg(feature = "pptx")]
-                    omitted.frame(&shape, &mut props, &text, format_args!("{path}"));
+                    let (start, mut text) = (out.items.len(), text);
+                    #[cfg(feature = "pptx")]
+                    runs::shape(
+                        out,
+                        &mut omitted,
+                        &shape,
+                        &mut props,
+                        &mut text,
+                        (&path, slot + 1),
+                        format_args!("{path}"),
+                    );
                     #[cfg(feature = "pptx")]
                     if let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id()) {
                         targets.push((id, slot, text.split_terminator('\n').count()));
@@ -335,7 +353,11 @@ fn slides_by_layout(
                     if !text.is_empty() {
                         props.push(crate::Key::wire("text"), text);
                     }
+                    #[cfg(feature = "pptx")]
+                    let edits = out.items.len() - start;
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
+                    #[cfg(feature = "pptx")]
+                    out.items[start..].rotate_left(edits);
                 },
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
@@ -611,7 +633,7 @@ fn slides_by_layout(
             .push(Error::new(Code::UnsupportedElement, message));
     }
     #[cfg(feature = "pptx")]
-    let more_drawings = have_drawings || link_count != 0;
+    let more_drawings = have_drawings || link_count != 0 || omitted.rich;
     #[cfg(feature = "pptx")]
     let (keep, fits) = if !tables.is_empty() || more_drawings || matched_type {
         history::plan(out, &sizes, animations.len() + link_count)
@@ -705,12 +727,19 @@ fn add_shape(
     )?;
     let text = shape_text(shape, &mut omitted.long_text)?;
     #[cfg(feature = "pptx")]
-    omitted.frame(
+    let (start, mut text) = (out.items.len(), text);
+    #[cfg(feature = "pptx")]
+    runs::shape(
+        out,
+        omitted,
         shape,
         &mut props,
-        &text,
+        &mut text,
+        (path, count),
         format_args!("{}/shape[{}]", _final_path.0, _final_path.1),
     );
+    #[cfg(feature = "pptx")]
+    let edits = out.items.len() - start;
     if let Some(order) = order {
         props.push(crate::Key::wire("zorder"), order);
     }
@@ -750,6 +779,8 @@ fn add_shape(
         }
         out.add(path, ElementKind::Shape, props);
     }
+    #[cfg(feature = "pptx")]
+    out.items[start..].rotate_left(edits);
     Ok(paragraphs)
 }
 

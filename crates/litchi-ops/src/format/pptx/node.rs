@@ -1552,7 +1552,8 @@ impl<'f> Node<'f> {
                 Kind::Shape => {
                     let mut props = TreeProps::read(tree, true)?;
                     props.visual = visual::Visual::of_shape(tree.handle.view())?;
-                    props.link = super::links::of_shape(self.file, tree)?.map(|item| item.link);
+                    props.link = super::links::shape_click(self.file, tree, &mut props.run_click)?
+                        .map(|item| item.link);
                     (SHAPE_READ_PROPS, PropKind::Shape(Box::new(props)))
                 },
                 Kind::Picture | Kind::Group => {
@@ -1935,6 +1936,7 @@ struct TreeProps<'a> {
     /// read on first use.
     space: std::cell::OnceCell<GroupSpace>,
     dumping: bool,
+    run_click: bool,
 }
 
 /// The inputs a [`TreeProps`] reads.
@@ -2085,6 +2087,7 @@ impl<'a> TreeProps<'a> {
             link: None,
             space: std::cell::OnceCell::new(),
             dumping: false,
+            run_click: false,
         })
     }
 
@@ -2525,6 +2528,11 @@ impl<'a> Props<'a> {
                 // The dump emits shapes in order. Avoid a scan of all preceding
                 // siblings for every shape and a redundant move on replay.
                 props.dumping = true;
+                // A first-run fallback is a read convenience. A shape
+                // hyperlink assignment would stamp it onto every run.
+                if props.run_click {
+                    props.link = None;
+                }
                 props.visual.prepare_dump(placeholder)
             },
             _ => false,

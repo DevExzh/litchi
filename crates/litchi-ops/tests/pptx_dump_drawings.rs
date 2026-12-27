@@ -640,3 +640,85 @@ fn an_identity_group_can_keep_its_only_visible_child() {
         assert_eq!(prop(&output, &path, "name").as_deref(), Some(name));
     }
 }
+
+#[test]
+fn grouped_runs_keep_independent_formatting_and_slide_jumps() {
+    let file = add(
+        add(group(pair()), "slide", &[("layout", "Blank")]),
+        "slide",
+        &[("layout", "Blank")],
+    );
+    let shape = "/slide[1]/group[1]/shape[1]";
+    let para = format!("{shape}/paragraph[1]");
+    let first = format!("{para}/run[1]");
+    let second = format!("{para}/run[2]");
+    let file = file
+        .set(
+            &first,
+            props! {Key::wire("size")=>"14pt",Key::wire("bold")=>true},
+        )
+        .unwrap();
+    let file = file
+        .add(
+            &para,
+            NewNode::wire("run")
+                .prop(Key::wire("text"), "next")
+                .prop(Key::wire("size"), "24pt")
+                .prop(Key::wire("bold"), false),
+        )
+        .unwrap()
+        .file;
+    let file = file
+        .set(
+            &second,
+            props! {Key::wire("link")=>"slide[3]",Key::wire("tooltip")=>"B"},
+        )
+        .unwrap();
+    for file in [
+        file.clone(),
+        file.set(
+            &first,
+            props! {Key::wire("link")=>"slide[2]",Key::wire("tooltip")=>"A"},
+        )
+        .unwrap(),
+    ] {
+        let dump = file.dump().unwrap();
+        assert!(!dump.items().iter().any(|i| {
+            i.path.as_deref() == Some(shape)
+                && i.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("link")).is_some())
+        }));
+        let output = replay(&file);
+        for path in [&first, &second] {
+            for key in ["link", "tooltip", "size", "bold"] {
+                assert_eq!(
+                    prop(&output, path, key),
+                    prop(&file, path, key),
+                    "{path} {key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_override_follows_the_authored_shape_click() {
+    let shape = "/slide[1]/group[1]/shape[1]";
+    let run = format!("{shape}/paragraph[1]/run[1]");
+    let file = group(pair())
+        .set(
+            shape,
+            props! {Key::wire("link")=>"https://example.org/base"},
+        )
+        .unwrap()
+        .set(
+            &run,
+            props! {Key::wire("link")=>"https://example.org/local"},
+        )
+        .unwrap();
+    let output = replay(&file);
+    for path in [shape, run.as_str()] {
+        assert_eq!(prop(&output, path, "link"), prop(&file, path, "link"));
+    }
+}
