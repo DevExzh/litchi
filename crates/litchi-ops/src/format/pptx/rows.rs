@@ -809,7 +809,7 @@ impl super::Node<'_> {
     }
 
     /// The table add verb trims each field and uses unescaped delimiters.
-    pub(crate) fn table_data(&self, add: &mut Props<'static>) -> Option<()> {
+    pub(crate) fn table_data(&self, add: &mut Props<'static>, data: String) -> Option<()> {
         let Item::Tree(tree) = self.item() else {
             return None;
         };
@@ -842,15 +842,24 @@ impl super::Node<'_> {
         {
             add.push(crate::Key::wire("style"), style);
         }
-        let mut data = String::new();
-        if table.grid().ok()?.len() != rows as usize {
+        if table.grid().ok()?.len() != rows as usize
+            || (0..rows as usize).any(|row| table.cell_count(row).ok() != Some(cols))
+        {
             return None;
         }
-        for row in 0..rows as usize {
-            if table.cell_count(row).ok()? != cols {
-                return None;
-            }
-            for col in 0..cols {
+        add.push(crate::Key::wire("data"), data);
+        Some(())
+    }
+
+    /// The cell texts as `data` spells them, if it can.
+    pub(crate) fn table_text(&self) -> Option<String> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let table = tree.table_index().ok()?;
+        let mut data = String::new();
+        for row in 0..table.grid().ok()?.len() {
+            for col in 0..table.cell_count(row).ok()? {
                 let value = table.cell(row, col).ok()??.text().ok()?;
                 if value.contains([',', ';', '\r', '\n']) || value.trim() != value {
                     return None;
@@ -863,7 +872,6 @@ impl super::Node<'_> {
                 data.push_str(&value);
             }
         }
-        add.push(crate::Key::wire("data"), data);
-        Some(())
+        Some(data)
     }
 }

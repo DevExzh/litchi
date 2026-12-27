@@ -135,6 +135,10 @@ impl Tables {
 
 impl Entry {
     fn stage(&mut self, out: &mut Out, node: &Node<'_>, slide: &str) -> Option<()> {
+        // Many tables have texts that `data` cannot spell. Reading all of the
+        // properties costs much more.
+        let pptx = node.as_pptx()?;
+        let data = pptx.table_text()?;
         let mut add = out
             .props(
                 node,
@@ -152,8 +156,7 @@ impl Entry {
                 ],
             )
             .ok()?;
-        let pptx = node.as_pptx()?;
-        pptx.table_data(&mut add)?;
+        pptx.table_data(&mut add, data)?;
         let index = pptx.dump_table_index()?;
         self.loss.style = index
             .properties()
