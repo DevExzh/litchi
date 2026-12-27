@@ -8475,6 +8475,8 @@ fn scan_run_sources(
     result
         .try_reserve_exact(source.body().runs().count())
         .map_err(|_error| Error::Write("could not reserve run source map".to_string()))?;
+    let mut ends = run_boundary::ends(source).peekable();
+    let mut position = 0usize;
     let mut paragraph = 0usize;
     let mut run = 0usize;
     let mut run_offset = 0usize;
@@ -8747,6 +8749,7 @@ fn scan_run_sources(
                     ));
                 }
                 paragraph = paragraph.saturating_add(1);
+                position = paragraphs.get(paragraph).map_or(0, |p| p.text_range().start);
                 run = 0;
                 run_offset = 0;
                 run_source_start = None;
@@ -8760,7 +8763,7 @@ fn scan_run_sources(
                 unicode_skip = (*value).max(0) as usize;
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
-                if inline_anchor && run_offset == 0 => {},
+                if inline_anchor && run_offset == 0 => position += 1,
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineBreak(_))
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineHeight(_)) => {
@@ -8855,10 +8858,18 @@ fn scan_run_sources(
                         "ordinary run source text range is empty",
                     ));
                 }
+                position += expected.len();
                 // An unconsumed token suffix belongs to the next visible run.
                 let anchor = if inline_anchor && text_offset == 0 {
-                    run_boundary::after(&tokens, &spans, token_index + 1, end - body_span.start)
-                        .map(|at| at + body_span.start)
+                    run_boundary::after(
+                        &tokens,
+                        &spans,
+                        token_index + 1,
+                        end - body_span.start,
+                        position,
+                        &mut ends,
+                    )
+                    .map(|at| at + body_span.start)
                 } else {
                     Some(end)
                 };
