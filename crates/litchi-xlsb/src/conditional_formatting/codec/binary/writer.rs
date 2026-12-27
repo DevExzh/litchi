@@ -160,6 +160,7 @@ pub(crate) fn serialize_cf_rule(rule: &Rule, limits: Limits) -> Result<Vec<u8>> 
         0
     };
     for (index, formula) in formulas.iter().enumerate() {
+        crate::rule_formula::check(formula).map_err(Error::InvalidFormula)?;
         slots[start + index] = Some(formula);
     }
 
@@ -428,6 +429,9 @@ fn write_cfvo<W: Write>(writer: &mut Encoder<W>, cfvo: &Value, icon_set: bool) -
         return Err(invalid("BrtCFVO", "invalid type"));
     }
     let formula = effective_cfvo_formula(cfvo)?;
+    if let Some(formula) = &formula {
+        crate::rule_formula::check(formula).map_err(Error::InvalidFormula)?;
+    }
     if matches!(cfvo.cfvo_type, 2 | 3) && formula.is_some() {
         return Err(invalid("BrtCFVO", "min/max threshold contains a formula"));
     }

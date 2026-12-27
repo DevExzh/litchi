@@ -330,6 +330,7 @@ fn write_biff12_formula(
     string_list: bool,
 ) -> Result<()> {
     if let Some(binary) = compile_formula(base, binary, formula, string_list)? {
+        crate::rule_formula::check(&binary).map_err(Error::InvalidFormula)?;
         buf.extend_from_slice(&(binary.rgce.len() as u32).to_le_bytes());
         buf.extend_from_slice(&binary.rgce);
         buf.extend_from_slice(&(binary.rgcb.len() as u32).to_le_bytes());
