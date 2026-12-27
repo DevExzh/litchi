@@ -135,3 +135,29 @@ fn replacing_mixed_sizes_matches_a_new_frame_at_the_requested_size() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn placing_an_equation_leaves_an_unrelated_choice_shape_alone() -> Result<()> {
+    let label = neighbor("");
+    let geometry = r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="1800000" cy="1800000"/></a:xfrm>"#;
+    let body = block(&format!("<a:p>{MATH}</a:p>"))
+        .replace("<p:spPr/>", &format!("<p:spPr>{geometry}</p:spPr>"))
+        .replace(
+            "<p:spPr><a:blipFill>",
+            &format!("<p:spPr>{geometry}<a:blipFill>"),
+        );
+    for before in [true, false] {
+        let shared = if before {
+            body.replace(r#"Requires="a14">"#, &format!(r#"Requires="a14">{label}"#))
+        } else {
+            body.replace("</mc:Choice>", &format!("{label}</mc:Choice>"))
+        };
+        let package = with_slide(HANDOUT, SLIDE, &mixed_slide(&shared));
+        let mut edit = package.edit()?;
+        edit.place_drawing(1, 5, [Some(1440000), None, None, None])?;
+        let xml = slide2(&edit.commit()?.into_package());
+        assert!(xml.contains(&label));
+        assert_eq!(xml.matches(r#"x="1440000""#).count(), 2);
+    }
+    Ok(())
+}
