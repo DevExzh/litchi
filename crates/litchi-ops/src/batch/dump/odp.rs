@@ -172,7 +172,6 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
         let mut late = Vec::new();
         let mut number = 0;
         let mut connectors = 0;
-        let first_item = out.items.len();
         let mut moves = Vec::new();
         for step in 0..len * 2 {
             let i = if step < len {
@@ -334,7 +333,6 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                 4 + direct.map_or(0, Props::len)
                     + usize::from(!label.is_empty())
                     + usize::from(object.name().is_some())
-                    + usize::from(object.z_index().is_some())
                     + usize::from(turned.is_some())
                     + usize::from(shape.is_some())
                     + ends
@@ -417,7 +415,6 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
         for i in 0..len {
             prefix[i + 1] += prefix[i];
         }
-        let moved = !moves.is_empty();
         for (i, ordinal) in moves {
             if out.items.len() > limit {
                 return file.check_source();
@@ -429,9 +426,8 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             out.items.push(item);
         }
         if layer >= Layer::Lines && stack.keep_indices(&prefix) {
-            // Explicit values remain useful on ordinary, ungrouped slides.
-            // A forward connector must reach its slot before any such value
-            // is published or its move would renumber the other drawings.
+            // Publish explicit indices only after every insertion and move.
+            // An index on an earlier add could change later member positions.
             let mut counts = [0; 2];
             for (i, &(object, _)) in stack.leaves.iter().enumerate() {
                 if prefix[i] == prefix[i + 1] {
@@ -443,25 +439,17 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                     continue;
                 };
                 let value = PropValue::Int(i64::from(z));
-                if moved {
-                    if out.items.len() > limit {
-                        return file.check_source();
-                    }
-                    let kind = if line { "connector" } else { "shape" };
-                    let mut props = Props::new();
-                    put(&mut props, "zorder", value);
-                    optional.push(out.items.len());
-                    out.set(
-                        &format!("{path}/{kind}[{}]", counts[usize::from(line)]),
-                        props,
-                    );
-                } else {
-                    let props = out.items[first_item + prefix[i]]
-                        .props
-                        .as_mut()
-                        .expect("drawing geometry");
-                    put(props, "zorder", value);
+                if out.items.len() > limit {
+                    return file.check_source();
                 }
+                let kind = if line { "connector" } else { "shape" };
+                let mut props = Props::new();
+                put(&mut props, "zorder", value);
+                optional.push(out.items.len());
+                out.set(
+                    &format!("{path}/{kind}[{}]", counts[usize::from(line)]),
+                    props,
+                );
             }
         }
         omitted |= stack.close(&path, &prefix, out, optional, limit);

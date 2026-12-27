@@ -632,12 +632,7 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        self.add_with_limits(
-            parent,
-            node,
-            &crate::transaction::SemanticLimits::default(),
-            false,
-        )
+        self.add_with_limits(parent, node, &crate::transaction::SemanticLimits::default())
     }
 
     /// Add with the caller's transaction limits.
@@ -646,9 +641,8 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
         limits: &crate::transaction::SemanticLimits,
-        replay: bool,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        write::add_with_limits(self, parent, node, limits, replay)
+        write::add_with_limits(self, parent, node, limits)
     }
 
     /// Remove the selected slides, objects, paragraphs or runs.

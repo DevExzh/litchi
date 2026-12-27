@@ -330,8 +330,6 @@ pub(super) fn insertion(
     (order, edits, position)
 }
 
-/// Dumps emit drawings in their final order. Keep the attachment targets
-/// in their original slots until the replay has resolved the endpoints.
 pub(super) fn add(
     parent: &super::Node<'_>,
     page: usize,
@@ -339,23 +337,12 @@ pub(super) fn add(
     insert: &[Change],
     z: Option<u32>,
     link: Option<&str>,
-    replay: bool,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     let file = parent.file();
     let objects = parent.scene().pages()[page].objects();
     let n = objects.len();
-    let (order, mut edits, position) = if replay {
-        let mut edits = Vec::new();
-        if kind == super::Kind::Connector
-            && let Some(z) = z
-        {
-            edits.push(index(page, n, Some(z)));
-        }
-        (Vec::new(), edits, n)
-    } else {
-        insertion(page, objects, z)
-    };
+    let (order, mut edits, position) = insertion(page, objects, z);
     let ordinal = if order.is_empty() {
         objects
             .iter()

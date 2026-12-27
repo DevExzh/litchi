@@ -211,7 +211,6 @@ pub(crate) struct Run {
     // The next ordinal for appends, or the first grouped position for reverse group replay.
     append: Option<(usize, super::Kind, usize)>,
     changes: Vec<Change>,
-    stacking: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
     staged: usize,
@@ -263,7 +262,6 @@ impl Run {
             base: base.clone(),
             append: None,
             changes: Vec::new(),
-            stacking: Vec::new(),
             index: Index::default(),
             first_index: None,
             staged: 0,
@@ -281,12 +279,11 @@ impl Run {
         node: &crate::NewNode<'_>,
         limits: &SemanticLimits,
         index: usize,
-        replay: bool,
     ) -> Option<crate::path::Path<'static>> {
         use super::{Item, Kind, Nav, object_kind};
         let kind = match node.kind_name() {
             "connector" => Kind::Connector,
-            "group" if replay => Kind::Group,
+            "group" => Kind::Group,
             "shape"
                 if node.props().iter().all(|(key, _)| {
                     matches!(
@@ -298,7 +295,6 @@ impl Run {
                             | "height"
                             | "text"
                             | "rotation"
-                            | "zorder"
                             | "fill"
                             | "opacity"
                             | "gradient"
@@ -322,17 +318,16 @@ impl Run {
         let Item::Slide(page) = *slide.item() else {
             return None;
         };
-        // Grouping normalizes all indexed siblings. Later positions must
-        // resolve against that result even in a dump-version batch.
-        if (!replay || kind == Kind::Group)
-            && (node.props().get(crate::Key::wire("zorder")).is_some()
-                || self.append.is_none()
-                    && slide
-                        .scene()
-                        .page(page)?
-                        .objects()
-                        .iter()
-                        .any(|o| o.z_index().is_some()))
+        // Every insertion into an indexed list resolves its visible
+        // slot before subsequent positional references are interpreted.
+        if node.props().get(crate::Key::wire("zorder")).is_some()
+            || self.append.is_none()
+                && slide
+                    .scene()
+                    .page(page)?
+                    .objects()
+                    .iter()
+                    .any(|o| o.z_index().is_some())
         {
             return None;
         }
@@ -388,13 +383,11 @@ impl Run {
             self.changes.push(group);
             return Some(super::drawing_path(&slide, kind, ordinal));
         }
-        let mut z_index = None;
         let mut area = None;
         let change = if kind == Kind::Connector {
-            let (change, z) =
-                super::connector::insertion(&self.base, page, node, limits, replay).ok()?;
-            z_index = z;
-            change
+            super::connector::insertion(&self.base, page, node, limits)
+                .ok()?
+                .0
         } else {
             let v = super::admit(&self.base, None, kind, node.props(), limits).ok()?;
             area = v.area;
@@ -440,10 +433,6 @@ impl Run {
         }
         self.first_index.get_or_insert(index);
         self.staged = staged;
-        if let Some(z) = z_index {
-            let pos = slide.scene().page(page)?.objects().len() + self.changes.len();
-            self.stacking.push(super::stack::index(page, pos, Some(z)));
-        }
         if let Some(definition) = area {
             self.changes.push(*definition);
         }
@@ -553,9 +542,7 @@ impl Run {
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Odp, WriteCommit)> {
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
-        let commit = if !self.stacking.is_empty() {
-            super::commit_scene(&self.base, &self.changes, &self.stacking, limits)?
-        } else if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
+        let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
             let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
                 matches!(
                     change,

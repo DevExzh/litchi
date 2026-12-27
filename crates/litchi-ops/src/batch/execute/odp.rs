@@ -1,4 +1,4 @@
-//! Replay ODP append runs together, isolating any refused item before continuing.
+//! Apply ODP append runs together, isolating any refused item before continuing.
 use super::{
     Applied, BatchItem, BatchOp, Edit, FileFormat, ItemResult, Options, Result, TransactionError,
     Verb, admit, apply_item, fatal,
@@ -14,7 +14,7 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
         && Verb::of(item) == Verb::Add
 }
 
-pub(super) fn replay<'i>(
+pub(super) fn adds<'i>(
     source: &mut Input<'_, 'i>,
     first: BatchItem<'i>,
     edit: &mut Edit,

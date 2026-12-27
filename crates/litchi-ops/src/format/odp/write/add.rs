@@ -12,7 +12,6 @@ pub(crate) fn add_with_limits(
     parent: PathArg<'_>,
     node: crate::NewNode<'_>,
     limits: &SemanticLimits,
-    replay: bool,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.package()?;
     let nav = Nav::new(file);
@@ -41,7 +40,7 @@ pub(crate) fn add_with_limits(
         },
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "group") => group::add(file, &parent, *page, &node, limits),
-        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits, replay),
+        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(Error::new(
@@ -68,7 +67,7 @@ pub(crate) fn add_with_limits(
             };
             let mut changes=vec![change];
             if let Some(area)=values.area {changes.push(*area);}
-            super::stack::add(&parent,*page,Kind::Shape,&changes,values.z_index,values.link.as_deref(),replay,limits)
+            super::stack::add(&parent,*page,Kind::Shape,&changes,values.z_index,values.link.as_deref(),limits)
         },
         (Item::Object(_, Kind::Shape) | Item::Notes(_) | Item::Cell(..), "paragraph" | "p") => {
             let story = parent.own_story().ok_or_else(|| {

@@ -15,7 +15,6 @@ pub(super) struct Request {
     axes: [Option<i64>; 4],
     sites: [Option<u32>; 2],
     sides: [Option<u32>; 2],
-    replay: bool,
     route: Option<&'static str>,
 }
 
@@ -327,9 +326,10 @@ fn attachments(
         return Err(invalid(key, "a connector requires distinct targets"));
     }
     let single = positions.iter().flatten().count() == 1;
-    // A replay with one fixed end must orient both axes from that point.
-    // The automatic end's stored corner can differ from its facing side.
-    let one_fixed = request.replay && explicit && sites.iter().flatten().count() == 1;
+    // With explicit bounds, a missing site stays automatic. A single
+    // fixed end orients both axes even if the other corner is not facing it.
+    let bounded_add = object.is_none() && explicit;
+    let one_fixed = bounded_add && sites.iter().flatten().count() == 1;
     if object.is_none() && !explicit && single {
         return Err(invalid(key, "a single attachment needs all four bounds"));
     }
@@ -379,10 +379,8 @@ fn attachments(
             },
         };
         if changed[i] {
-            // An ordinary add chooses a fixed side. On replay that choice
-            // only orients the cached path: an omitted site stays automatic.
             if let Some(n) = resolved.position {
-                edit.ends[i] = Some((n, if request.replay { sites[i] } else { Some(site) }));
+                edit.ends[i] = Some((n, if bounded_add { sites[i] } else { Some(site) }));
             } else {
                 grouped[i] = Some(site);
             }
@@ -544,7 +542,6 @@ pub(super) fn add(
     page: usize,
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
-    replay: bool,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     if !matches!(node.placement(), None | Some(Placement::End)) {
         return Err(Error::new(
@@ -552,17 +549,8 @@ pub(super) fn add(
             "connectors require end placement",
         ));
     }
-    let (change, z) = insertion(file, page, node, limits, replay)?;
-    super::stack::add(
-        parent,
-        page,
-        Kind::Connector,
-        &[change],
-        z,
-        None,
-        replay,
-        limits,
-    )
+    let (change, z) = insertion(file, page, node, limits)?;
+    super::stack::add(parent, page, Kind::Connector, &[change], z, None, limits)
 }
 
 #[inline(never)]
@@ -571,12 +559,8 @@ pub(super) fn insertion(
     page: usize,
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
-    replay: bool,
 ) -> Result<(Change, Option<u32>)> {
     let mut values = admit(file, None, Kind::Connector, node.props(), limits)?;
-    if let Some(request) = &mut values.connector {
-        request.replay = replay;
-    }
     let mut connector = prepare(file, page, None, &mut values, node.props(), &mut [None; 2])?;
     connector.route.get_or_insert("line");
     connector.name = values.name;

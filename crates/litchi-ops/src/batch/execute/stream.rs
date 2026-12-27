@@ -81,11 +81,11 @@ impl File {
                 let verb = Verb::for_file(self, &item);
                 #[cfg(feature = "odp")]
                 if !coalesce
-                    && edit.odp_replay
+                    && matches!(self, File::Odp(_))
                     && edit.supports_coalesced_add()
                     && super::odp::candidate(&item)
                 {
-                    super::odp::replay(&mut items, item, edit, options, results)?;
+                    super::odp::adds(&mut items, item, edit, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "ods")]
@@ -397,10 +397,6 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
-                        #[cfg(feature = "odp")]
-                        if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
-                            edit.odp_replay = true;
-                        }
                         #[cfg(feature = "rtf")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
                             edit.rtf_replay = true;

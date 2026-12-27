@@ -227,3 +227,100 @@ fn omitted_drawings_do_not_reassign_the_survivors_to_old_slots() {
         assert_eq!(visible(replay.file()), "A,B,C");
     }
 }
+
+fn insertion(kind: &'static str, indexed: bool) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/slide[2]".into());
+    item.kind = Some(kind.into());
+    let mut props = Props::from_wire([("name", "X"), ("width", "2cm"), ("height", "1cm")]);
+    if kind == "picture" {
+        props.push(Key::wire("src"), crate::pictures::PNG);
+    }
+    if indexed {
+        props.push(Key::wire("zorder"), 0);
+    }
+    item.props = Some(props);
+    item
+}
+
+#[test]
+fn intervening_insertions_use_the_same_slots_in_every_batch_mode() {
+    let mut generator = Deck {
+        seed: 213,
+        counter: 0,
+    };
+    let mut meta = BatchItem::new("meta");
+    meta.dump_version = Some(2);
+    for _ in 0..6 {
+        let (body, names, order) = generator.list(0);
+        let source = page(&body);
+        let mut first: Vec<_> = order.iter().map(|&i| names[i].clone()).collect();
+        let mut slots = order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &n)| (n >= 2).then_some(i));
+        let left = slots.next().unwrap();
+        let right = slots.next().unwrap();
+        first[right] = format!("P({},{})", first[left], first[right]);
+        first.remove(left);
+        for kind in ["shape", "connector", "picture"] {
+            for indexed in [false, true] {
+                let ops = [
+                    group("P", "3,4"),
+                    insertion(kind, indexed),
+                    group("Q", "1,2"),
+                ];
+                let mut expected = first.clone();
+                expected.insert(if indexed { 0 } else { first.len() }, "X".into());
+                expected[1] = format!("Q({},{})", expected[0], expected[1]);
+                expected.remove(0);
+                let expected = expected.join(",");
+                let single = source.apply(ops[0].clone()).unwrap();
+                let second = single.file().apply(ops[1].clone());
+                // Picture placement via zorder is read-only on the existing API.
+                let unsupported = kind == "picture" && indexed;
+                if unsupported {
+                    assert_eq!(second.err().unwrap().property_wire(), Some("zorder"));
+                } else {
+                    assert_eq!(
+                        visible(second.unwrap().file().apply(ops[2].clone()).unwrap().file()),
+                        expected
+                    );
+                }
+                for versioned in [false, true] {
+                    let mut items = Vec::from(ops.clone());
+                    if versioned {
+                        items.insert(0, meta.clone());
+                    }
+                    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                        let result = source.batch(&items, mode);
+                        if unsupported && mode == BatchMode::Atomic {
+                            assert_eq!(result.err().unwrap().property_wire(), Some("zorder"));
+                            continue;
+                        }
+                        let want = if unsupported {
+                            format!("Q({},{}),{}", first[0], first[1], first[2])
+                        } else {
+                            expected.clone()
+                        };
+                        assert_eq!(
+                            visible(result.unwrap().file()),
+                            want,
+                            "{kind} {indexed} {versioned} {mode:?}"
+                        );
+                        let mut bad = items.clone();
+                        bad.insert(items.len() - 1, group("bad", "1,1"));
+                        if mode == BatchMode::BestEffort {
+                            assert_eq!(visible(source.batch(&bad, mode).unwrap().file()), want);
+                        } else {
+                            assert_eq!(
+                                source.batch(&bad, mode).err().unwrap().item(),
+                                Some(items.len() - 1)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
