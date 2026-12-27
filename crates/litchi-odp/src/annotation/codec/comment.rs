@@ -153,8 +153,8 @@ impl Record {
                 scope.set(&mut open, SVG, "svg", local, Some(value));
             }
             if self.span.close_start.is_none() && replacement.iter().any(|s| !s.is_empty()) {
-                open.truncate(open.trim_end_matches("/>").trim_end().len());
-                open.push('>');
+                // Only the slash disappears when a source tag gains children.
+                open.remove(open.len() - 2);
                 for child in &replacement {
                     open.push_str(child);
                 }

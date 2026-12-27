@@ -92,3 +92,62 @@ fn adding_comments_works_with_reserved_annotation_prefixes() {
         }
     }
 }
+
+#[test]
+fn expanding_empty_annotations_keeps_source_tag_spacing() {
+    let path = "/slide[1]/comment[1]";
+    for uri in [
+        "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+        "http://openoffice.org/2009/office",
+    ] {
+        for space in ["  ", "\t", "\n  "] {
+            let private = format!("xmlns:q = 'urn:private'{space}q:flag = 'Keep &amp; me'");
+            let open = format!(
+                r#"<a:annotation xmlns:a="{uri}" {private} svg:x = '1cm'{space}svg:y="2cm"  />"#
+            );
+            let src = FLAT.replace("</d:page>", &format!("{open}</d:page>"));
+            for file in presentations(&src) {
+                for (key, value, x, reverse) in [
+                    ("text", "Hello", "1cm", false),
+                    ("author", "Bee", "1cm", false),
+                    ("text", "First\nLast", "4cm", false),
+                    ("text", "First\nLast", "4cm", true),
+                ] {
+                    let saved = file
+                        .edit(|tx| {
+                            if x == "1cm" {
+                                tx.set(path, props! {Key::wire(key)=>value})?;
+                            } else if reverse {
+                                tx.set(path, props! {Key::wire("x")=>x,Key::wire(key)=>value})?;
+                            } else {
+                                tx.set(path, props! {Key::wire(key)=>value,Key::wire("x")=>x})?;
+                            }
+                            Ok(())
+                        })
+                        .unwrap();
+                    let changed = saved.file();
+                    let markup = xml(changed);
+                    assert!(markup.contains(&private), "{markup}");
+                    assert!(
+                        markup.contains(&format!("{space}svg:y=\"2cm\"  >")),
+                        "{markup}"
+                    );
+                    assert!(markup.contains(&format!("svg:x = '{x}'")));
+                    check(changed, path, key, value);
+                    check(changed, path, "x", x);
+                    check(changed, path, "y", "2cm");
+                    assert_eq!(
+                        saved
+                            .patch()
+                            .inverse()
+                            .apply(changed)
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap(),
+                        file.to_bytes().unwrap()
+                    );
+                }
+            }
+        }
+    }
+}
