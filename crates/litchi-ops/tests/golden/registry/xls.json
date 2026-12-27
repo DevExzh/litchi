@@ -499,7 +499,7 @@
             "Unknown"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1160,6 +1160,32 @@
           ],
           "valueAliases": {
             "centeracrossselection": "centerContinuous"
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "value": {
+          "type": "scalar",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error"
+          ],
+          "valueAliases": {
+            "bool": "boolean",
+            "err": "error",
+            "num": "number",
+            "str": "string"
           },
           "add": false,
           "set": true,
