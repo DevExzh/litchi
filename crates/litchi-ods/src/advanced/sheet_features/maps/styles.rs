@@ -56,6 +56,22 @@ fn plain_parent(base: &str) -> Result<Option<String>> {
     Ok(Some(parent))
 }
 
+// Distinct ordinary styles may have identical properties. Preserve the
+// source name in the derived name, but only use it when the ordinary
+// properties still agree. Map recognition itself is independent of names.
+fn source_name(name: &str) -> Option<&str> {
+    let (number, source) = name.strip_prefix("LitchiMap")?.split_once('_')?;
+    number.parse::<usize>().ok()?;
+    Some(source)
+}
+
+fn style_key(base: &mut String, source: Option<&str>) {
+    if let Some(name) = source {
+        base.push('\0');
+        base.push_str(name);
+    }
+}
+
 impl Styles {
     #[cold]
     pub(super) fn read(
@@ -120,6 +136,9 @@ impl Styles {
             }
             styles.bases.insert(name.clone(), base.clone());
             base.push_str(&maps);
+            if !maps.is_empty() {
+                style_key(&mut base, source_name(&name));
+            }
             styles.names.insert(base, name);
         }
         for (alias, name) in names {
@@ -133,10 +152,8 @@ impl Styles {
 
     pub(super) fn plain_map(&mut self, name: &str, default: &str) -> bool {
         if let Some(&i) = lookup(&self.mapped, name)
-            && self.bindings[i]
-                .plain_parent
-                .as_deref()
-                .is_some_and(|parent| parent.is_empty() || parent == default)
+            && default.is_empty()
+            && self.bindings[i].plain_parent.as_deref() == Some("")
         {
             self.bindings[i].touched = true;
             return true;
@@ -163,7 +180,7 @@ impl Styles {
             return Ok(tag.to_owned());
         }
         let ordinary = self.select(name, "", "")?;
-        super::super::set_attr(
+        set_attr(
             tag,
             "table:default-cell-style-name",
             (!ordinary.is_empty()).then_some(&ordinary),
@@ -175,36 +192,69 @@ impl Styles {
         if maps.is_empty() && !self.mapped(current) {
             return Ok(current.to_owned());
         }
-        if maps.is_empty() && self.plain_map(current, default) {
-            return Ok(String::new());
-        }
-        if let Some(&i) = lookup(&self.mapped, current) {
+        let source = if let Some(&i) = lookup(&self.mapped, current) {
             self.bindings[i].touched = true;
+            source_name(current).filter(|&original| {
+                let base = if original.is_empty() {
+                    default
+                } else {
+                    original
+                };
+                !self.mapped(base) && lookup(&self.bases, base) == lookup(&self.bases, current)
+            })
+        } else if !current.is_empty() || !default.is_empty() && !self.mapped(default) {
+            Some(current)
+        } else {
+            None
+        };
+        if maps.is_empty() {
+            if let Some(original) = source {
+                return Ok(original.to_owned());
+            }
+            if self.plain_map(current, default) {
+                return Ok(String::new());
+            }
         }
         let name = if current.is_empty() { default } else { current };
         let mut base = match lookup(&self.bases, name) {
             Some(b) => b.clone(),
             None => plain(name)?,
         };
+        let opening_len = base.len();
         base.push_str(maps);
+        let xml_end = base.len();
+        style_key(&mut base, source);
         let selected = if let Some(name) = lookup(&self.names, &base) {
             name.clone()
         } else {
             let name = loop {
                 self.next += 1;
-                let name = format!("LitchiMap{}", self.next);
+                let mut name = format!("LitchiMap{}", self.next);
+                if let Some(original) = source {
+                    name.push('_');
+                    name.push_str(original);
+                }
                 if lookup(&self.bases, &name).is_none() {
                     break name;
                 }
             };
-            let markup = replace_attribute_value(&base, "style:name", &name)?;
-            if self.bind_formula && !root_namespace_declared(&markup, "of") {
-                self.added.push_str(&super::super::bind(
-                    markup,
-                    "",
-                    "of",
-                    litchi_odf_common::namespace::OFNS,
-                ));
+            let markup = replace_attribute_value(
+                &base[..xml_end],
+                "style:name",
+                &super::super::escape_xml(&name),
+            )?;
+            if self.bind_formula && !maps.is_empty() && !root_namespace_declared(&markup, "of") {
+                // Scope the added binding to the new maps, so removing
+                // them recovers the exact ordinary style declaration.
+                let at = markup.len() - (xml_end - opening_len);
+                self.added.push_str(&markup[..at]);
+                for map in maps.split_inclusive("/>") {
+                    self.added.push_str(&super::super::bind_local(
+                        map.to_owned(),
+                        "of",
+                        litchi_odf_common::namespace::OFNS,
+                    ));
+                }
             } else {
                 self.added.push_str(&markup);
             }
