@@ -89,13 +89,21 @@ impl ExtensionList {
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn parse(xml: &[u8], limits: Limits) -> Result<List> {
-    let root = parse_document(xml, limits)?;
+    parse_slide(xml, limits, usize::MAX).map(|(pictures, _)| pictures)
+}
+
+pub(super) fn parse_slide(
+    xml: &[u8],
+    limits: Limits,
+    attribute_limit: usize,
+) -> Result<(List, Conformance)> {
+    let (root, _) = read_document::<true>(xml, limits, attribute_limit)?;
     let conformance = conformance(&root)?;
     let mut pictures = Vec::new();
     collect_pictures(&root, conformance, limits, &mut pictures)?;
     let value = List { pictures };
     validate_value_with_limits(&value, false, limits)?;
-    Ok(value)
+    Ok((value, conformance))
 }
 
 fn collect_pictures(
@@ -777,8 +785,7 @@ pub(crate) fn edit_conformance(
     policy: Limits,
     source: litchi_opc::SourceLimits,
 ) -> Result<Conformance> {
-    let mut limits = policy.constrained_by_source(source);
-    limits.max_string_bytes = policy.max_string_bytes;
+    let limits = policy.constrained_by_source(source);
     let (root, _) = read_document::<false>(xml, limits, source.max_xml_attribute_bytes())?;
     conformance(&root)
 }

@@ -8,7 +8,136 @@ enum Change<'a> {
     Move(Position, Position),
 }
 
+impl super::Package {
+    /// Continue from published slide XML without copying and reopening the ZIP.
+    /// A structural revision or managed source still needs ordinary publication.
+    #[doc(hidden)]
+    pub fn materialize_slide_batch(&self) -> Result<Option<crate::Package>> {
+        if self.topology.is_some()
+            || self.deferred.is_some()
+            || self.owner.package.execution_context().is_some()
+        {
+            return Ok(None);
+        }
+        let mut graph = self.owner.package.to_opc_package_preserving_source()?;
+        let mut replace = |name: &super::PackURI, bytes| {
+            let original = graph.get_part(name)?.blob_arc();
+            graph.try_replace_owned_xml_part_bytes(name, &original, bytes)
+        };
+        if let Some(bytes) = self.root.edited_bytes() {
+            replace(self.owner._presentation.source_partname(), bytes)?;
+        }
+        for slide in self.overlays.iter() {
+            if let Some(bytes) = slide.xml.edited_bytes() {
+                replace(&slide.part_uri, bytes)?;
+            }
+        }
+        self.check()?;
+        crate::Package::from_opc_package_with_provenance_and_semantic_limits(
+            graph,
+            true,
+            self.owner.semantic_limits.clone(),
+        )
+        .map(Some)
+    }
+
+    /// Check a possible cancellation after exhausting the slide overlay budget.
+    #[doc(hidden)]
+    pub fn same_eager_content(&self, other: &crate::Package) -> Result<bool> {
+        self.check()?;
+        let opc = other.opc()?;
+        let source = &self.owner.package;
+        let root = self.owner._presentation.source_partname();
+        if self.root.as_bytes() != opc.get_part(root)?.blob()
+            || source.non_part_members() != opc.non_part_members()
+        {
+            return Ok(false);
+        }
+        // Check the same part identities, relationships and payloads as
+        // the opened package proof, reading only one source part at a time.
+        let payload = |name: &super::PackURI, kind: &str, rels: &litchi_opc::Relationships| {
+            let part = opc.get_part(name).ok()?;
+            (part.partname() == name
+                && part.content_type() == kind
+                && rels.same_entries(part.rels()))
+            .then(|| part.blob())
+        };
+        if let Some(revision) = &self.topology {
+            let parts = revision.prepared.iter_parts()?;
+            if parts.len() != opc.part_count() || !revision.prepared.rels().same_entries(opc.rels())
+            {
+                return Ok(false);
+            }
+            for part in parts {
+                if payload(part.partname(), part.content_type(), part.rels())
+                    != Some(part.data()?.as_bytes())
+                {
+                    return Ok(false);
+                }
+            }
+        } else {
+            if source.iter_parts().count() != opc.part_count()
+                || !source.rels().same_entries(opc.rels())
+            {
+                return Ok(false);
+            }
+            for part in source.iter_parts() {
+                let name = part.partname();
+                let data;
+                let bytes = if name == root {
+                    self.root.as_bytes()
+                } else if let Some(overlay) = self.overlays.iter().find(|s| &s.part_uri == name) {
+                    overlay.xml.as_bytes()
+                } else {
+                    data = part.data()?;
+                    data.as_bytes()
+                };
+                if payload(name, part.content_type(), part.rels()) != Some(bytes) {
+                    return Ok(false);
+                }
+            }
+        }
+        self.check()?;
+        Ok(true)
+    }
+
+    /// Whether another distinct slide would exceed this revision's overlay budget.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn slide_batch_full(&self) -> bool {
+        self.topology
+            .as_ref()
+            .map_or(self.overlays.len(), |revision| revision.data.changes.len())
+            >= super::MAX_SOURCE_BACKED_SLIDE_BATCH
+    }
+}
+
 impl Edit {
+    /// Insert adjacent runs with one splice and return the first run's ordinal.
+    #[doc(hidden)]
+    pub fn insert_runs_located(
+        &mut self,
+        slide: Position,
+        body: crate::opened::TextBody,
+        paragraph: Position,
+        position: Position,
+        properties: &[crate::opened::TextProperties<'_>],
+    ) -> Result<Position> {
+        self.change_text_body(
+            slide,
+            body,
+            &crate::opened::TextChange::InsertRun {
+                paragraph: paragraph.get(),
+                position: position.get(),
+                properties,
+            },
+        )
+        .and_then(|inserted| {
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
+        })
+    }
+
     /// Whether a local formatting change must also replay as a topology patch.
     #[doc(hidden)]
     #[must_use]

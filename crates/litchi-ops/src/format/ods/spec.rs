@@ -108,7 +108,10 @@ pub(crate) static CELL_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS
 
 // Keep the readable prefix and the write-only keys in one allocation.
 static CELL_CAPABILITY_PROPS: &[PropSpec] = &[
-    PropSpec::new("type", ValueType::Token(&CELL_TYPE)),
+    PropSpec {
+        ty: ValueType::Token(&CELL_TYPE),
+        ..CELL_WRITE_PROPS[33]
+    },
     CELL_WRITE_PROPS[2],
     PropSpec::new("cachedValue", ValueType::Text),
     PropSpec::new("empty", ValueType::Bool),
@@ -240,6 +243,7 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
 pub(crate) enum CellSetter {
     /// A scalar value; `null` clears the value and keeps the direct style.
     Value,
+    Type,
     /// `clear=true`: the value, formula and links go; the direct style stays.
     Clear,
     /// An inert OpenFormula token; `null` removes the formula and keeps the
@@ -310,7 +314,7 @@ static UNDERLINE: Tokens = Tokens::new("underline", &["none", "single", "double"
 
 /// Cell assignments. `text` names `value`, as in the other workbook
 /// registries.
-static CELL_ENTRIES: [Entry<CellSetter>; 37] = {
+static CELL_ENTRIES: [Entry<CellSetter>; 38] = {
     use FormatKey::*;
     use ValueType::{Bool, Int, Token};
     let line = Token(&LINE);
@@ -377,6 +381,7 @@ static CELL_ENTRIES: [Entry<CellSetter>; 37] = {
         format_entry("protection.locked", Bool, Locked),
         format_entry("border.all", line, Border(5)),
         format_entry("border.color", color, BorderColor),
+        crate::format::workbook::cell_type::assignment(CellSetter::Type),
         cell_only("link", CellSetter::Link),
         cell_only("tooltip", CellSetter::Tooltip),
         cell_only("display", CellSetter::Display),
@@ -385,8 +390,8 @@ static CELL_ENTRIES: [Entry<CellSetter>; 37] = {
 };
 
 // Project just the setter keys for indexed reads, so no second entry table is needed.
-pub(super) static FORMAT_KEYS: [FormatKey; CELL_WRITE_PROPS.len() - 4] = {
-    let mut keys = [FormatKey::Bold; CELL_WRITE_PROPS.len() - 4];
+pub(super) static FORMAT_KEYS: [FormatKey; CELL_WRITE_PROPS.len() - 5] = {
+    let mut keys = [FormatKey::Bold; CELL_WRITE_PROPS.len() - 5];
     let mut i = 0;
     while i < keys.len() {
         if let Access::SetAndAdd(CellSetter::Format(key)) = CELL_ENTRIES[i + 4].access {
@@ -397,7 +402,7 @@ pub(super) static FORMAT_KEYS: [FormatKey; CELL_WRITE_PROPS.len() - 4] = {
     keys
 };
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 37, 5> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 38, 5> = Table::new(
     CELL_ENTRIES,
     [
         Alias {
@@ -414,11 +419,11 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 37, 5> = Table::new(
         },
         Alias {
             name: "url",
-            entry: 33,
+            entry: 34,
         },
         Alias {
             name: "screentip",
-            entry: 34,
+            entry: 35,
         },
     ],
 );
@@ -434,8 +439,8 @@ const fn cell_only(name: &'static str, setter: CellSetter) -> Entry<CellSetter> 
 
 // Only the prefix broadcasts to ranges. Range merges have their own boolean setter.
 static WRITES: &[PropSpec] = &CELL_WRITE_TABLE.readable();
-pub(super) static CELL_WRITE_PROPS: &[PropSpec] = WRITES.split_at(33).0;
-static CELL_ONLY: &[PropSpec] = WRITES.split_at(33).1;
+pub(super) static CELL_WRITE_PROPS: &[PropSpec] = WRITES.split_at(34).0;
+static CELL_ONLY: &[PropSpec] = WRITES.split_at(34).1;
 
 const fn format_entry(name: &'static str, ty: ValueType, key: FormatKey) -> Entry<CellSetter> {
     Entry {
@@ -601,6 +606,7 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
         props[RANGE_PROPS.len() + index] = prop;
         index += 1;
     }
+    props[34].ty = ValueType::Token(&crate::format::workbook::cell_type::ODS_TYPES);
     props
 }
 
@@ -982,14 +988,10 @@ mod tests {
     fn capability_projections_keep_the_read_order() {
         let cell = capability_props("cell").unwrap_or_default();
         assert_eq!(cell[0].name, "type");
-        assert!(
-            cell.iter()
-                .any(|prop| prop.name == "value" && prop.access.set)
-        );
-        assert!(
-            cell.iter()
-                .any(|prop| prop.name == "formula" && prop.access.get && prop.access.set)
-        );
+        for key in ["type", "value", "formula"] {
+            let prop = cell.iter().find(|p| p.name == key).unwrap();
+            assert!(prop.access.get && prop.access.set && prop.access.add);
+        }
         let range = capability_props("range").unwrap_or_default();
         assert!(range[0].access.set && range[0].access.get);
     }

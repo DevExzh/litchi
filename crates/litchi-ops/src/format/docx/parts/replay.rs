@@ -1,7 +1,5 @@
 //! Describe the lists of a document as commands on another one.
 
-use std::collections::HashMap;
-
 use litchi_docx::UnderlineStyle;
 use litchi_docx::numbering::catalog::{AbstractNum, Catalog, Lvl};
 use litchi_docx::properties as direct;
@@ -46,38 +44,36 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
         lists.undefined = nums.to_vec();
         return Ok(lists);
     };
-    // All maps are of one type, which is compiled once.
-    let mut places: HashMap<u32, usize> = HashMap::new();
-    for (place, definition) in catalog.abstract_nums().iter().enumerate() {
-        places.entry(definition.id()).or_insert(place);
+    // The catalogue has already indexed the definitions and instances.
+    // Keep only the state of this replay at each definition's position.
+    #[derive(Clone, Default)]
+    struct Usage {
+        users: usize,
+        shared: Option<usize>,
+        loss: Option<usize>,
     }
-    let mut by_id: HashMap<u32, usize> = HashMap::new();
-    for (at, num) in catalog.nums().iter().enumerate() {
-        by_id.entry(num.id()).or_insert(at);
-    }
-    // An instance, and the place and the identifier of its definition.
-    let found = |num: u32| {
-        let num = catalog.nums().get(*by_id.get(&num)?)?;
-        let definition = num.abstract_num_id()?;
-        Some((num, *places.get(&definition)?, definition))
+    let mut usage = vec![Usage::default(); catalog.abstract_nums().len()];
+    let found = |id| {
+        let num = catalog.num(id)?;
+        let (at, source) = catalog.level_definition(num.abstract_num_id()?)?;
+        Some((num, at, source))
     };
-    let mut users: HashMap<u32, usize> = HashMap::new();
-    for (_, _, definition) in nums.iter().filter_map(|num| found(*num)) {
-        *users.entry(definition).or_default() += 1;
+    for &num in nums {
+        if let Some((_, at, _)) = found(num) {
+            usage[at].users += 1;
+        }
     }
-    let mut losses: HashMap<u32, usize> = HashMap::new();
-    // The new definitions that instances without levels of their own share.
-    let mut shared: HashMap<u32, usize> = HashMap::new();
     // The levels of each new definition.
     let mut defined = Vec::new();
     let mut instances = Vec::new();
     for (&wanted, number) in nums.iter().zip(FIRST..) {
-        let Some((num, place, id)) = found(wanted) else {
+        let Some((num, place, source)) = found(wanted) else {
             lists.numbers.push(0);
             lists.levels.push(0);
             lists.undefined.push(wanted);
             continue;
         };
+        let definition_usage = &mut usage[place];
         let mut lost = Vec::new();
         let replaced = catalog.replaced_levels(wanted).unwrap_or_else(|_error| {
             lost.push("lvlOverride");
@@ -85,7 +81,7 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
         });
         // Word counts on through all instances of a definition, also through
         // those with levels of their own, which become a definition here.
-        if replaced.is_some() && users.get(&id).is_some_and(|users| *users > 1) {
+        if replaced.is_some() && definition_usage.users > 1 {
             lost.push("lvlOverride");
         }
         // An instance with levels of its own gets a definition of its own.
@@ -93,15 +89,14 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
         let new = if replaced.is_some() {
             count
         } else {
-            *shared.entry(id).or_insert(count)
+            *definition_usage.shared.get_or_insert(count)
         };
         let definition = FIRST + new as i64;
         if new == count {
-            let source = &catalog.abstract_nums()[linked(catalog, place)];
             defined.push(lists.define(catalog, source, replaced.as_ref(), definition, &mut lost));
         }
         if !lost.is_empty() {
-            let known = losses.entry(id).or_insert(lists.losses.len());
+            let known = definition_usage.loss.get_or_insert(lists.losses.len());
             match lists.losses.get_mut(*known) {
                 Some((_, known)) => {
                     lost.retain(|key| !known.contains(key));
@@ -141,23 +136,6 @@ pub(crate) fn lists(docx: &Docx, nums: &[u32]) -> Result<Lists> {
 }
 
 const NUMBERING: &str = "/numbering";
-
-/// The definition that holds the levels of the one at `place`: a numbering
-/// style can stand between them.
-fn linked(catalog: &Catalog, place: usize) -> usize {
-    let definitions = catalog.abstract_nums();
-    let definition = &definitions[place];
-    if !definition.levels().is_empty() {
-        return place;
-    }
-    let Some(link) = definition.num_style_link() else {
-        return place;
-    };
-    definitions
-        .iter()
-        .position(|other| other.style_link() == Some(link))
-        .unwrap_or(place)
-}
 
 impl Lists {
     /// Returns the levels that the definition has.
@@ -587,13 +565,8 @@ pub(crate) fn style_level(docx: &Docx, id: &str) -> Option<u8> {
     own.level.or_else(|| {
         let catalog = super::numbering(docx).ok()??;
         let definition = catalog.num(own.id?)?.abstract_num_id()?;
-        let place = catalog
-            .abstract_nums()
-            .iter()
-            .position(|other| other.id() == definition)?;
-        let mut levels = catalog.abstract_nums()[linked(catalog, place)]
-            .levels()
-            .iter();
+        let (_, source) = catalog.level_definition(definition)?;
+        let mut levels = source.levels().iter();
         levels
             .find(|level| level.paragraph_style() == Some(id))
             .map(|level| level.ilvl())

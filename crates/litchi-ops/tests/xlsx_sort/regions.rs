@@ -107,6 +107,10 @@ fn a_split_validation_keeps_the_cell_its_formula_counts_from() {
         moved(rule("A1 A3", "A1&gt;0")),
         r#"sqref="A2 A3"><formula1>A2&gt;0"#
     );
+    assert_eq!(
+        moved(rule("A1 A3", "SUM((A1,B1))")),
+        r#"sqref="A2 A3"><formula1>SUM((A2,B2))"#
+    );
     // The areas trade places, but the box around them starts at A1 again.
     assert_eq!(
         moved(rule("A1:A2", "A1&gt;0")),

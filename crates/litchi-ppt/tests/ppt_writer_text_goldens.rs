@@ -318,7 +318,7 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "text_interactions",
             text_interactions,
-            "6ef267e6efc3194c59c0f7c8dc900741e6862fcd1d499897dfe34833bbf9d2bc",
+            "c88b9b4ee27798c2819eabd582ba00a194ae288806a8ab0dc0910ac6996b871b",
         ),
         (
             "mixed_slide_children",

@@ -6668,6 +6668,9 @@
       "properties": {
         "latex": {
           "type": "string",
+          "aliases": [
+            "formula"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -6854,6 +6857,24 @@
       "code": "unsupported_capability",
       "followUp": "managed OOXML open and publication",
       "reason": "OpenOptions::execution checks open-boundary cancellation only; unified opens do not yet retain a managed owner for publication budgeting"
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "conditionalFormatting",
+      "context": "rule-formulas",
+      "code": "unsupported_capability",
+      "followUp": "Use a cell reference or a defined name for the rule operand.",
+      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "dataValidation",
+      "context": "rule-formulas",
+      "code": "unsupported_capability",
+      "followUp": "Use a cell reference or a defined name for the rule operand.",
+      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
     },
     {
       "subject": "operation",

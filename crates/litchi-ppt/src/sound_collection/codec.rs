@@ -7,8 +7,10 @@ use crate::records::Record;
 use std::collections::HashSet;
 
 const MAX_SOUNDS: usize = 4_096;
-const MAX_SOUND_BYTES: usize = 64 * 1_048_576;
-const MAX_AGGREGATE_SOUND_BYTES: usize = 256 * 1_048_576;
+/// Maximum encoded bytes in one embedded sound.
+pub const MAX_SOUND_BYTES: usize = 64 * 1_048_576;
+/// Maximum combined encoded bytes in the sound collection.
+pub const MAX_AGGREGATE_SOUND_BYTES: usize = 256 * 1_048_576;
 const MAX_NAME_UNITS: usize = 1_024;
 const MAX_ID_DIGITS: usize = 10;
 

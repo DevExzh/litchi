@@ -1711,8 +1711,7 @@ impl RevisionEditor {
                 ));
             }
             candidate.reject_destructive_interactions(start, end)?;
-            let formatting =
-                candidate.character_grpprl_at(candidate.insertion_format_cp(start, end)?)?;
+            let formatting = candidate.typing_grpprl(candidate.insertion_format_cp(start, end)?)?;
             let units = replacement.encode_utf16().collect::<Vec<_>>();
             if start == end && units.is_empty() {
                 return Err(corrupted("body insertion text is empty"));
@@ -2229,7 +2228,7 @@ impl RevisionEditor {
 
     /// A new paragraph holding `units` (its mark included) with the
     /// paragraph formatting of the paragraph marked at `template_mark` and
-    /// that mark's character formatting. A special-character mark
+    /// its shared typing format. A special-character mark
     /// (`sprmCFSpec` set to 1, `sprmCSymbol`) is not copied: the new text is
     /// ordinary text, which would otherwise display as the special character.
     pub(crate) fn template_paragraph(
@@ -2248,11 +2247,13 @@ impl RevisionEditor {
         }
         let length = u32::try_from(units.len())
             .map_err(|_error| corrupted("new paragraph length exceeds u32"))?;
-        let template = if template_mark + 1 == self.main_ccp && self.implicit_final_mark().is_some()
+        let template = if template_mark + 1 == self.main_ccp
+            && self.document_mark().is_none()
+            && self.implicit_final_mark().is_some()
         {
             Vec::new()
         } else {
-            self.character_grpprl_at(template_mark)?
+            self.typing_grpprl(template_mark)?
         };
         let mut grpprl = Vec::with_capacity(template.len());
         for sprm in strict_sprms(&template)? {
@@ -2288,7 +2289,9 @@ impl RevisionEditor {
         }
         if at != 0 {
             let previous = read_units(&self.word, &self.pieces, at - 1, at)?;
-            if !matches!(previous.as_slice(), [0x000D | 0x0007]) {
+            if !matches!(previous.as_slice(), [0x000D | 0x0007])
+                && self.after_section_breaks(at - 1, at)? != at
+            {
                 return Err(corrupted(
                     "paragraph insertion is not at a paragraph boundary",
                 ));
@@ -2318,9 +2321,7 @@ impl RevisionEditor {
         let fc =
             u32::try_from(fc).map_err(|_error| corrupted("inserted paragraph FC exceeds u32"))?;
         // Repacking otherwise extends the last text run over the mark.
-        if let Some(mark) = self.implicit_final_mark() {
-            self.chpx.push(mark);
-        }
+        self.materialize_final_mark();
         insert_piece(&mut self.pieces, at, added, fc)?;
         let mut cursor = fc;
         for (count, grpprl) in &copy.runs {
@@ -2347,6 +2348,9 @@ impl RevisionEditor {
             .main_ccp
             .checked_add(added)
             .ok_or_else(|| corrupted("main story CP insertion overflow"))?;
+        if at + added == self.main_ccp {
+            self.sync_document_character_mark()?;
+        }
         if let Some(replacement) = saved_selection {
             self.apply_saved_selection_splice(replacement)?;
         }
@@ -2394,6 +2398,9 @@ impl RevisionEditor {
             .main_ccp
             .checked_sub(removed)
             .ok_or_else(|| corrupted("main story CP deletion underflow"))?;
+        if end == self.main_ccp {
+            candidate.sync_document_character_mark()?;
+        }
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {

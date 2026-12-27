@@ -25,6 +25,9 @@
 //! # }
 //! ```
 
+pub(crate) mod defaults;
+pub use defaults::{Defaults, DefaultsUpdate};
+
 /// The family error: typed limits plus the common-core payload.
 pub use litchi_odf_common::Error;
 /// The dimension named by [`Error::Limit`] and [`Error::InvalidLimit`].
