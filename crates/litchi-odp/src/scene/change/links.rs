@@ -179,6 +179,7 @@ impl<'a> Planner<'a> {
             let replacement = edit.replacement.map(|s| encode(text, s)).transpose()?;
             let mut out = String::new();
             let wrap = !span_raw.is_empty()
+                || !edit.pieces.is_empty()
                 || style.is_some()
                 || body.contains('<')
                 || replacement.as_ref().is_some_and(|r| !r.plain);

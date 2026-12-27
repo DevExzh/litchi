@@ -195,3 +195,34 @@ fn random_replacements_follow_the_visible_text_model() {
         }
     }
 }
+
+#[test]
+fn a_word_edit_does_not_rewrite_a_distant_gap_or_a_field_neighbor() {
+    let adjacent = format!(
+        r#"<text:a xlink:href="{URL}">first </text:a><text:a xlink:href="{URL}"> last</text:a>"#
+    );
+    for body in [
+        format!("{adjacent} Read"),
+        "<text:page-number>7</text:page-number> Read".to_owned(),
+        "Read &#x20;<text:page-number>7</text:page-number>".to_owned(),
+        "a>Read&#x20; &#32;more".to_owned(),
+    ] {
+        let next = replace(&deck(&body), "Read", "Show");
+        assert!(
+            markup(&next).contains(&body.replace("Read", "Show")),
+            "{body}: {}",
+            markup(&next)
+        );
+    }
+}
+
+#[test]
+fn multiple_replacements_preserve_their_original_boundaries() {
+    for body in forms("First&#32;between\n  Last") {
+        let next = replace(&deck(&body), "between", "");
+        assert_eq!(displayed(&next), "First  Last");
+        let saved = replace(&next, "Last", "End ");
+        assert_eq!(displayed(&saved), "First  End ");
+        assert_eq!(displayed(&replace(&saved, "  End ", "!")), "First!");
+    }
+}

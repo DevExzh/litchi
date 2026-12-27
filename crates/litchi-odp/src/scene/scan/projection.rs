@@ -69,10 +69,16 @@ impl Scanner<'_> {
         let mut begin = 0;
         let mut space = raw.starts_with(xml_space);
         for (i, ch) in raw.char_indices() {
-            if xml_space(ch) != space {
-                self.text(&raw[begin..i], start + begin, start + i);
+            if xml_space(ch) != space || ch == '>' {
+                if i > begin {
+                    self.text(&raw[begin..i], start + begin, start + i);
+                }
                 begin = i;
-                space = !space;
+                space = xml_space(ch);
+                if ch == '>' {
+                    self.text(">", start + i, start + i + 1);
+                    begin += 1;
+                }
             }
         }
         if begin < raw.len() {

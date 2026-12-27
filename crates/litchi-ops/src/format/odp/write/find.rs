@@ -12,7 +12,7 @@
 //! root fan-out); a slide its objects; an object, table, row, cell,
 //! paragraph or run what lies inside it; a notes node its notes page.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use litchi_core::FileFormat;
 use litchi_odp::scene::{Change, Object, ObjectRef, RunKind, Scene, Scope, Story, StoryRef};
@@ -29,7 +29,7 @@ use crate::transaction::SemanticLimits;
 
 /// Where a surface run lives.
 struct Key {
-    story: StoryRef,
+    story: Rc<StoryRef>,
     paragraph: usize,
     run: usize,
     piece: usize,
@@ -41,7 +41,7 @@ struct Key {
 impl Key {
     fn change(&self, text: String) -> Change {
         Change::SetLinkPiece {
-            story: self.story.clone(),
+            story: (*self.story).clone(),
             paragraph: self.paragraph,
             run: self.run,
             piece: self.piece,
@@ -71,6 +71,7 @@ fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<C
             let mut leading = true;
             let mut after_literal = false;
             let mut consumed = false;
+            let mut adjacent_edit = false;
             for i in first..end {
                 let key = &keys[i];
                 if let Some(text) = changed[i].take() {
@@ -79,11 +80,13 @@ fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<C
                         after_literal = false;
                     }
                     consumed = key.literal;
+                    adjacent_edit = true;
                     out.push(key.change(text));
                 } else if key.literal && runs[i].text.is_empty() {
                     // An XML space can cover source bytes in several spans.
                     // Impress also renders a redundant prefix inside a link.
-                    if consumed || (after_literal && key.link && keys[i - 1].link) {
+                    if consumed || (adjacent_edit && after_literal && key.link && keys[i - 1].link)
+                    {
                         out.push(key.change(String::new()));
                     }
                 } else if !runs[i].text.is_empty() {
@@ -93,6 +96,7 @@ fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<C
                     if consumed {
                         out.push(key.change(" ".into()));
                     }
+                    adjacent_edit &= key.literal;
                     after_literal = key.literal && !consumed;
                     leading = false;
                 }
@@ -308,6 +312,7 @@ impl<'s> Surface<'s, '_, '_> {
     }
 
     fn story(&mut self, story: &'s Story, at: &StoryRef) {
+        let at = Rc::new(at.clone());
         for (index, paragraph) in story.paragraphs().iter().enumerate() {
             let range = paragraph.range();
             if let Some(ranges) = self.ranges
@@ -336,6 +341,21 @@ impl<'s> Surface<'s, '_, '_> {
                     // fields: a boundary, never searched.
                     _ => {
                         previous_link = None;
+                        self.group += 1;
+                        self.runs.push(
+                            Run::new(run.text(), self.group)
+                                .scoped(false)
+                                .editable(false),
+                        );
+                        self.keys.push(Key {
+                            story: at.clone(),
+                            paragraph: index,
+                            run: position,
+                            piece: 0,
+                            literal: false,
+                            paragraph_start: range.start,
+                            link: false,
+                        });
                         self.group += 1;
                         continue;
                     },
