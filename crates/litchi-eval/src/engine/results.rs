@@ -1,0 +1,124 @@
+//! Results saved by Excel with blanks, empty strings and numbers stored as text.
+
+use litchi_core::sheet::CellValue::{self, Bool, Empty, Float, Int};
+
+use super::{evaluate_expression, test_helpers::TestEngine};
+use crate::parser::parse_expression;
+
+fn text(s: &str) -> CellValue {
+    CellValue::String(s.into())
+}
+
+fn error(s: &str) -> CellValue {
+    CellValue::Error(s.into())
+}
+
+fn mixed() -> TestEngine {
+    let book = TestEngine::new();
+    book.add_range(
+        "Data",
+        1,
+        1,
+        10,
+        1,
+        vec![
+            Int(5),
+            text("x"),
+            Bool(true),
+            Empty,
+            text("12"),
+            Int(-3),
+            text(""),
+            Int(0),
+            Float(2.5),
+            Int(5),
+        ],
+    );
+    book.add_range("Data", 1, 2, 10, 1, (1..=10).map(Int).collect());
+    book
+}
+
+fn check(book: &TestEngine, cases: &[(&str, CellValue)]) {
+    for (formula, expected) in cases {
+        let expr = parse_expression("Data", formula).unwrap();
+        let value = evaluate_expression(book.ctx(), "Data", &expr).unwrap();
+        match (&value, expected) {
+            (Float(a), Float(b)) => assert!((a - b).abs() < 1e-10, "{formula}: {value:?}"),
+            _ => assert_eq!(&value, expected, "{formula}"),
+        }
+    }
+}
+
+#[test]
+fn conditional_aggregates_distinguish_blank_cells_and_empty_text() {
+    let book = mixed();
+    check(
+        &book,
+        &[
+            (r#"COUNTIF(A1:A10,"")"#, Int(2)),
+            (r#"COUNTIF(A1:A10,"=")"#, Int(1)),
+            (r#"COUNTIF(A1:A10,"<>")"#, Int(9)),
+            (r#"COUNTIF(A1:A10," ")"#, Int(0)),
+            (r#"COUNTIF(A1:A10,A4)"#, Int(1)),
+            (r#"SUMIF(A1:A10,A4,B1:B10)"#, Float(8.0)),
+            (r#"SUMIFS(B1:B10,A1:A10,A5)"#, Float(5.0)),
+            (r#"COUNTIFS(A1:A10,"<>5",B1:B10,">2")"#, Int(7)),
+            (r#"SUMIF(A1:A10,"<b",B1:B10)"#, Float(12.0)),
+            (r#"AVERAGEIF(A1:A10,"<>5",B1:B10)"#, Float(5.5)),
+            (r#"AVERAGEIFS(B1:B10,A1:A10,"<>5")"#, Float(5.5)),
+            (r#"AVERAGEIF(A1:A10,">100")"#, error("#DIV/0!")),
+        ],
+    );
+}
+
+#[test]
+fn comparisons_keep_cell_types_and_parse_numeric_text_only_for_equality() {
+    let book = TestEngine::new();
+    book.add_range(
+        "Data",
+        1,
+        1,
+        14,
+        1,
+        vec![
+            Int(5),
+            text("05"),
+            Bool(true),
+            text("TRUE"),
+            Bool(false),
+            error("#N/A"),
+            text("#N/A"),
+            error("#DIV/0!"),
+            Int(43831),
+            text("2020-01-01"),
+            text("1/1/2020"),
+            text("a*b"),
+            text("A~b"),
+            text(" "),
+        ],
+    );
+    check(
+        &book,
+        &[
+            (r#"COUNTIF(A1:A14,"=5")"#, Int(2)),
+            (r#"COUNTIF(A1:A14,"<>5")"#, Int(13)),
+            (r#"COUNTIF(A1:A14,"<=5")"#, Int(1)),
+            (r#"COUNTIF(A1:A14,"<TRUE")"#, Int(1)),
+            (r#"COUNTIF(A1:A14,"TRUE")"#, Int(1)),
+            (r##"COUNTIF(A1:A14,"#N/A")"##, Int(1)),
+            (r#"COUNTIF(A1:A14,"<#N/A")"#, Int(1)),
+            (r#"COUNTIF(A1:A14,"<>#N/A")"#, Int(13)),
+            (r#"COUNTIF(A1:A14,">=#DIV/0!")"#, Int(2)),
+            (r##"COUNTIF(A1:A14,"#N/*")"##, Int(1)),
+            (r#"COUNTIF(A1:A14,1/0)"#, Int(1)),
+            (r#"COUNTIF(A1:A14,"1/1/2020")"#, Int(3)),
+            (r#"COUNTIF(A1:A14,">=2020-01-01")"#, Int(1)),
+            (r#"COUNTIF(A1:A14,"a~~b")"#, Int(0)),
+            (r#"COUNTIF(A1:A14,"A~*b")"#, Int(1)),
+            (r#"COUNTIF(A1:A14,"a?b")"#, Int(2)),
+            (r#"COUNTIF(A1:A14," ")"#, Int(1)),
+            (r##"SUMIF(A1:A14,"#N/A")"##, error("#N/A")),
+            (r#"SUMIFS(A1:A14,A1:A14,"<>5")"#, error("#N/A")),
+        ],
+    );
+}

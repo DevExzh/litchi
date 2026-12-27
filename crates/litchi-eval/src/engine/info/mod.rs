@@ -110,7 +110,7 @@ pub(crate) fn classify_reference(
 
 /// ERROR.TYPE(error_value) — maps the seven standard Excel error values to
 /// their numeric codes; returns #N/A for anything else.
-fn error_type_code(code: &str) -> Option<i64> {
+pub(super) fn error_type_code(code: &str) -> Option<i64> {
     if code.eq_ignore_ascii_case("#NULL!") {
         Some(1)
     } else if code.eq_ignore_ascii_case("#DIV/0!") {

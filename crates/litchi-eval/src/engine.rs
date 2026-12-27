@@ -41,6 +41,8 @@ mod lookup;
 mod math;
 mod origin;
 mod registry;
+#[cfg(test)]
+mod results;
 mod statistical;
 mod text;
 mod web;

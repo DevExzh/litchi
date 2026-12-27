@@ -55,15 +55,18 @@ pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
     match value {
         CellValue::Empty => Some(0.0),
         CellValue::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-        CellValue::String(text) => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .or_else(|| formatted_number(text))
-            .filter(|n| n.is_finite())
-            .or_else(|| super::date_time::serial_from_text(text, date1904)),
+        CellValue::String(text) => numeric_text(text, date1904),
         other => to_number(other),
     }
+}
+
+pub(super) fn numeric_text(text: &str, date1904: bool) -> Option<f64> {
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .or_else(|| formatted_number(text))
+        .filter(|n| n.is_finite())
+        .or_else(|| super::date_time::serial_from_text(text, date1904))
 }
 
 /// Numeric text in the default US English format: an optional sign, an
@@ -157,7 +160,7 @@ fn eval_comparison(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue
                 l.partial_cmp(r).unwrap_or(Ordering::Equal)
             }
         },
-        (Key::Text(l), Key::Text(r)) => l.cmp(r),
+        (Key::Text(l), Key::Text(r)) => super::criteria::text_cmp(l, r),
         (Key::Bool(l), Key::Bool(r)) => l.cmp(r),
         _ => rank(&lk).cmp(&rank(&rk)),
     };

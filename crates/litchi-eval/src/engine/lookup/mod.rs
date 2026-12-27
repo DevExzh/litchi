@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn wildcard_tilde_escapes_are_shared_with_criteria() {
+    fn tilde_escaping_depends_on_the_presence_of_wildcards_in_criteria() {
         let engine = engine();
         engine.set_cell("Sheet1", 1, 2, text("a~b"));
         engine.set_cell("Sheet1", 2, 2, text("end~"));
@@ -205,7 +205,7 @@ mod tests {
         }
         assert_eq!(
             eval(&engine, r#"SUMIF(B1:B3,"a~~b",A1:A3)"#),
-            CellValue::Float(10.0)
+            CellValue::Float(30.0)
         );
         assert_eq!(
             eval(&engine, r#"COUNTIF(B1:B3,"<>a~~b")"#),
