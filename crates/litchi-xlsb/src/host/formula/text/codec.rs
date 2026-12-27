@@ -181,7 +181,13 @@ impl<'a> Compiler<'a> {
             } else {
                 output.extend_from_slice(&[0x41, 0xE0, 0x01]);
             }
-            patch_attribute_offset(output, attr, first - attr)?;
+            // Excel jumps to the GoTo for IFERROR and past it for IF.
+            let target = if function.index == 480 {
+                first - 4
+            } else {
+                first
+            };
+            patch_attribute_offset(output, attr, target - attr)?;
             patch_skip_to_end(output, first)?;
             if first != last {
                 patch_skip_to_end(output, last)?;
@@ -219,7 +225,7 @@ impl<'a> Compiler<'a> {
         for (index, argument) in arguments.enumerate() {
             output.extend_from_slice(argument);
             gotos.push(append_attribute(output, 0x08, 0));
-            let cumulative = output.len() - (attr_choose + attr_size);
+            let cumulative = output.len() - (attr_choose + 4);
             patch_u16(
                 output,
                 attr_choose + 6 + index * 2,

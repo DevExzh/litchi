@@ -353,6 +353,14 @@ impl<'a> Parser<'a> {
         Ok(Token::Error(error_code))
     }
 
+    pub(crate) fn excel_choose(table: &[u8], byte_len: usize) -> bool {
+        let last = usize::from(u16::from_le_bytes([
+            table[byte_len - 2],
+            table[byte_len - 1],
+        ]));
+        matches!(table.get(last..last+4), Some([0x22 | 0x42 | 0x62, argc, 100, 0]) if usize::from(*argc)*2 == byte_len)
+    }
+
     /// Parse the selector-specific payload of the `PtgAttr` token family.
     fn parse_attr(&mut self) -> Result<Token> {
         self.require(1, "PtgAttr selector")?;
@@ -379,10 +387,18 @@ impl<'a> Parser<'a> {
             if offsets[0] != byte_len {
                 return Err(Error::InvalidFormula("PtgAttrChoose first offset"));
             }
+            // Excel counts from the start of the offset table. Older
+            // writers counted all but the first entry from its end.
+            // The last offset points at the four-byte CHOOSE call.
+            let table = self.offset - byte_len;
+            let origin = if Self::excel_choose(&self.data[table..], byte_len) {
+                table
+            } else {
+                self.offset
+            };
             self.control_flow_targets.push(self.offset);
             for offset in &offsets[1..] {
-                let target = self
-                    .offset
+                let target = origin
                     .checked_add(*offset)
                     .ok_or(Error::InvalidFormula("PtgAttrChoose target overflow"))?;
                 if target > self.data.len() {
