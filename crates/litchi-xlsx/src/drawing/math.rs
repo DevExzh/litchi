@@ -202,15 +202,30 @@ pub(crate) struct Block {
     pub(crate) choice_content: Option<Range<usize>>,
     /// Drawings by branch (Choice, Fallback), and their text bodies by ID.
     children: [usize; 2],
-    pub(crate) bodies: Vec<(bool, u32, Range<usize>)>,
-    pub(crate) choice_picture: bool,
-    pub(crate) fallback_text: bool,
+    drawings: Vec<TextBox>,
     /// The anchor that holds an anchor-level block.
     pub(crate) outer_anchor: Option<usize>,
     /// The `mc:Fallback` element, and whether it is empty.
     pub(crate) fallback: Option<(Range<usize>, bool)>,
     /// The start tag of the `mc:Fallback` element.
     pub(crate) fallback_tag: Option<Range<usize>>,
+}
+
+/// One branch's drawing. A sibling may have different anchors, text,
+/// sizing, or a background picture of its own.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(
+    not(feature = "equation"),
+    allow(dead_code, reason = "the equation edits read it")
+)]
+pub(crate) struct TextBox {
+    choice: bool,
+    id: Option<u32>,
+    pub(crate) anchor: Option<usize>,
+    pub(crate) body: Option<Range<usize>>,
+    pub(crate) fill: Option<Range<usize>>,
+    pub(crate) no_fill: Option<Range<usize>>,
+    text_box: bool,
     /// The equations in the Choice branch.
     pub(crate) equations: usize,
     /// Whether the Choice branch holds text besides its equations.
@@ -221,10 +236,7 @@ pub(crate) struct Block {
     pub(crate) insets: [i64; 4],
     /// Whether the Choice shape resizes to its text (`a:spAutoFit`).
     pub(crate) autofit: bool,
-    /// The `a:ext` start tag of the Choice shape's frame.
-    pub(crate) choice_extent: Option<Range<usize>>,
-    /// The `a:ext` start tag of the Fallback shape's frame.
-    pub(crate) fallback_extent: Option<Range<usize>>,
+    pub(crate) extent: Option<Range<usize>>,
     /// The `a:blip` start tag of the Fallback shape's picture fill.
     pub(crate) blip: Option<Range<usize>>,
     /// The whole `a:stretch` element of the Fallback shape's picture fill.
@@ -428,15 +440,30 @@ impl Block {
         self.children[0] != 1 || self.children[1] > 1
     }
 
-    pub(crate) const fn background(&self) -> bool {
-        self.blip.is_some() && (self.choice_picture || self.fallback_text)
+    pub(crate) fn shape(&self, choice: bool, id: u32) -> Option<&TextBox> {
+        self.drawings
+            .iter()
+            .find(|shape| shape.choice == choice && shape.id == Some(id))
     }
 
-    pub(crate) fn body(&self, choice: bool, id: u32) -> Option<Range<usize>> {
-        self.bodies
-            .iter()
-            .find(|(branch, shape, _)| *branch == choice && *shape == id)
-            .map(|(_, _, range)| range.clone())
+    pub(crate) fn native(&self, id: u32) -> Result<&TextBox> {
+        self.shape(true, id)
+            .ok_or_else(|| invalid("the equation has no native text box"))
+    }
+}
+
+#[cfg(feature = "equation")]
+impl TextBox {
+    /// Excel's picture alternative replaces a transparent text box's
+    /// no-fill with a stretched picture and leaves its text body empty.
+    pub(crate) fn preview_of(&self, native: &Self) -> bool {
+        native.text_box
+            && native.no_fill.is_some()
+            && native.fill.is_none()
+            && self.blip.is_some()
+            && self.stretch.is_some()
+            && self.body.is_some()
+            && !self.other_content
     }
 }
 
@@ -534,7 +561,6 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                         block_index = blocks.len();
                         blocks.push(Block {
                             level,
-                            insets: DEFAULT_INSETS,
                             outer_anchor: if level == Level::Anchor { anchor } else { None },
                             ..Block::default()
                         });
@@ -578,6 +604,14 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                                 && matches!(grandparent_tag, Tag::Choice | Tag::Fallback));
                         shape = Some((shapes.len(), branch && owner.is_some()));
                         shapes.push((None, None));
+                        if branch && let Some((block, choice)) = owner {
+                            blocks[block].drawings.push(TextBox {
+                                choice,
+                                anchor,
+                                insets: DEFAULT_INSETS,
+                                ..TextBox::default()
+                            });
+                        }
                     },
                     Tag::Paragraph => paragraph_align = None,
                     _ => {},
@@ -616,26 +650,29 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                         integer_attribute(element, b"x").zip(integer_attribute(element, b"y"));
                 }
                 // The properties of the block branch's own shape.
-                if let (Some((block, choice)), Some((_, true))) = (owner, shape) {
-                    let record = &mut blocks[block];
+                if let (Some((block, choice)), Some((index, true))) = (owner, shape)
+                    && let Some(record) = blocks[block].drawings.last_mut()
+                {
+                    record.id = shapes[index].0;
                     match (space, local, parent_tag) {
                         (Space::Dml, b"ext", Tag::Transform)
                             if grandparent_tag == Tag::ShapeProperties =>
                         {
-                            let slot = if choice {
-                                &mut record.choice_extent
-                            } else {
-                                &mut record.fallback_extent
-                            };
-                            if slot.is_none() {
-                                *slot = Some(start..end);
-                            }
+                            record.extent = Some(start..end);
+                        },
+                        (Space::Xdr, b"cNvSpPr", _) => {
+                            record.text_box = text_attribute(element, b"txBox").is_some_and(|v| {
+                                litchi_drawingml::text::parse_bool(&v) == Ok(true)
+                            });
+                        },
+                        (Space::Dml, b"noFill", Tag::ShapeProperties) if empty => {
+                            record.no_fill = Some(start..end);
                         },
                         (Space::Dml, b"spAutoFit", Tag::BodyProperties) if choice => {
                             record.autofit = true;
                         },
-                        (Space::Dml, b"blipFill", Tag::ShapeProperties) if choice => {
-                            record.choice_picture = true;
+                        (Space::Dml, b"blipFill", Tag::ShapeProperties) => {
+                            record.fill = Some(start..end);
                         },
                         (Space::Dml, b"blip", Tag::BlipFill)
                             if !choice && record.blip.is_none() =>
@@ -662,8 +699,10 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                     }
                 }
                 if tag == Tag::Math {
-                    if let Some((block, true)) = owner {
-                        blocks[block].equations += 1;
+                    if let Some((block, true)) = owner
+                        && let Some(record) = blocks[block].drawings.last_mut()
+                    {
+                        record.equations += 1;
                     }
                     if sites.len() >= MAX_EQUATIONS {
                         return Err(Error::limit(
@@ -715,9 +754,10 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                     }
                 } else if tag == Tag::Stretch
                     && let (Some((block, false)), Some((_, true))) = (owner, shape)
-                    && blocks[block].stretch.is_none()
+                    && let Some(record) = blocks[block].drawings.last_mut()
+                    && record.stretch.is_none()
                 {
-                    blocks[block].stretch = Some(start..end);
+                    record.stretch = Some(start..end);
                 }
             },
             Event::Text(_) | Event::GeneralRef(_) | Event::CData(_) => {
@@ -736,12 +776,12 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                         }
                     },
                     Tag::Text if math.is_none() => {
-                        if let Some((block, choice)) = frame.owner
+                        if let Some((block, _)) = frame.owner
+                            && let Some(record) = blocks[block].drawings.last_mut()
                             && decoded(&event)?
                                 .is_some_and(|text| text.chars().any(|ch| !ch.is_whitespace()))
                         {
-                            blocks[block].other_content |= choice;
-                            blocks[block].fallback_text |= !choice;
+                            record.other_content = true;
                         }
                     },
                     _ => {},
@@ -787,19 +827,23 @@ pub(crate) fn scan_all(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>, Vec<Anchor>
                             anchors[index].to_marker = Some(frame.start..end);
                         }
                     },
-                    Tag::TextBody => {
-                        if let (Some((block, choice)), Some((shape, true))) =
-                            (frame.owner, frame.shape)
-                            && let Some(id) = shapes[shape].0
+                    Tag::TextBody | Tag::BlipFill => {
+                        if let (Some((block, _)), Some((_, true))) = (frame.owner, frame.shape)
+                            && let Some(record) = blocks[block].drawings.last_mut()
                         {
-                            blocks[block].bodies.push((choice, id, frame.start..end));
+                            if frame.tag == Tag::TextBody {
+                                record.body = Some(frame.start..end);
+                            } else {
+                                record.fill = Some(frame.start..end);
+                            }
                         }
                     },
                     Tag::Stretch => {
                         if let (Some((block, false)), Some((_, true))) = (frame.owner, frame.shape)
-                            && blocks[block].stretch.is_none()
+                            && let Some(record) = blocks[block].drawings.last_mut()
+                            && record.stretch.is_none()
                         {
-                            blocks[block].stretch = Some(frame.start..end);
+                            record.stretch = Some(frame.start..end);
                         }
                     },
                     _ => {},
@@ -906,16 +950,17 @@ mod tests {
         assert_eq!(sites[2].block, None);
         assert_eq!(sites[0].align.as_deref(), Some("r"));
         let root = &blocks[0];
-        assert_eq!(root.equations, 1);
-        assert!(!root.other_content);
-        assert!(root.autofit);
-        assert_eq!(root.text_anchor.as_deref(), Some("ctr"));
-        assert_eq!(root.insets[0], 0);
+        let native = &root.drawings[0];
+        assert_eq!(native.equations, 1);
+        assert!(!native.other_content);
+        assert!(native.autofit);
+        assert_eq!(native.text_anchor.as_deref(), Some("ctr"));
+        assert_eq!(native.insets[0], 0);
         assert_eq!(root.children, [1, 1]);
-        assert!(root.choice_extent.is_some() && root.fallback_extent.is_some());
+        assert!(native.extent.is_some() && root.drawings[1].extent.is_some());
         // The two anchors of the root-level block come first.
         assert_eq!(blocks[1].outer_anchor, Some(2));
-        assert_eq!(blocks[2].equations, 1);
+        assert!(blocks[2].drawings.is_empty());
     }
 
     #[test]

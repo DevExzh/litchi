@@ -688,16 +688,22 @@ fn editing_an_equation_preserves_shared_anchors_and_background_pictures() -> Res
         &neighbor[..neighbor.find("<a14:m>").unwrap()],
         &neighbor[neighbor.find("</a14:m>").unwrap() + "</a14:m>".len()..]
     );
-    for shared in [true, false] {
+    for (shared, leading) in [(true, true), (true, false), (false, false)] {
         let mut opc = pkg.opc().clone();
         let body = if shared {
-            before
-                .replacen(
-                    "<xdr:oneCellAnchor>",
-                    &format!("{neighbor}<xdr:oneCellAnchor>"),
-                    1,
-                )
-                .replacen("</mc:Fallback>", &format!("{neighbor}</mc:Fallback>"), 1)
+            if leading {
+                before
+                    .replacen(
+                        "<xdr:oneCellAnchor>",
+                        &format!("{neighbor}<xdr:oneCellAnchor>"),
+                        1,
+                    )
+                    .replacen("</mc:Fallback>", &format!("{neighbor}</mc:Fallback>"), 1)
+            } else {
+                before
+                    .replacen("</mc:Choice>", &format!("{neighbor}</mc:Choice>"), 1)
+                    .replacen("<mc:Fallback>", &format!("<mc:Fallback>{neighbor}"), 1)
+            }
         } else {
             let fill = &before[before.find("<a:blipFill").unwrap()
                 ..before.find("</a:blipFill>").unwrap() + "</a:blipFill>".len()];
@@ -716,14 +722,20 @@ fn editing_an_equation_preserves_shared_anchors_and_background_pictures() -> Res
         );
         let after = edit.commit()?.into_package();
         let xml = text(&after, drawing);
-        assert!(xml.contains(">yz<"));
+        assert_eq!(latex_of(&after, 0), ["yz", "x"]);
+        if !shared {
+            assert!(xml.contains(">yz<"));
+        }
         assert_eq!(xml.matches(&neighbor).count(), if shared { 2 } else { 0 });
-        assert!(has_part(&after, "/xl/media/image1.png"));
+        // Only the case with a native picture fill has a background.
+        assert_eq!(has_part(&after, "/xl/media/image1.png"), !shared);
+        assert_eq!(images(&after, drawing).len(), 1);
         let mut edit = after.edit_drawings()?;
         assert_eq!(edit.remove_equation(0, 0)?, 2);
         let removed = edit.commit()?.into_package();
         let xml = text(&removed, drawing);
         assert_eq!(xml.matches(&neighbor).count(), if shared { 2 } else { 0 });
+        assert_eq!(images(&removed, drawing).len(), usize::from(!shared));
         assert_eq!(latex_of(&removed, 0), ["x"]);
     }
     Ok(())
