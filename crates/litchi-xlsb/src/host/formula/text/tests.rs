@@ -85,3 +85,17 @@ fn classes_follow_the_formula_owner_and_nested_calls() {
         context.compile("Data!A$1:A$1048576", 0).unwrap()
     );
 }
+
+#[test]
+fn compatibility_names_use_the_native_worksheet_call() {
+    for formula in [
+        "IFERROR(A1,2)",
+        "COUNTIFS(A1:A2,3)",
+        "SUMIFS(A1:A2,B1:B2,4)",
+    ] {
+        assert_eq!(
+            Compiler::compile(&format!("_xlfn.{formula}")).unwrap(),
+            Compiler::compile(formula).unwrap()
+        );
+    }
+}

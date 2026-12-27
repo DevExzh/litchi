@@ -29,16 +29,22 @@ impl BuiltinFunction {
 }
 
 pub(super) fn builtin_function_by_name(name: &str) -> Option<BuiltinFunction> {
+    // Excel also registers compatibility names for these Ftab entries.
+    // A genuinely newer function needs a workbook name and a UDF call.
+    let prefixed = name
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("_xlfn."));
+    let name = if prefixed { &name[6..] } else { name };
     BUILTIN_FUNCTIONS
         .iter()
         .find_map(|&(index, function_name, min_args, max_args)| {
-            function_name
-                .eq_ignore_ascii_case(name)
-                .then_some(BuiltinFunction {
-                    index,
-                    min_args,
-                    max_args,
-                })
+            ((!prefixed || matches!(index, 368..=383 | 477..=484))
+                && function_name.eq_ignore_ascii_case(name))
+            .then_some(BuiltinFunction {
+                index,
+                min_args,
+                max_args,
+            })
         })
 }
 

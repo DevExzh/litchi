@@ -94,9 +94,7 @@ impl<'a> Compiler<'a> {
                 return Ok(CompileExpr::Function(function));
             }
             if self.offset == sheet_range_checkpoint {
-                return Err(Error::UnsupportedFeature(
-                    "XLSB formula function is not in the supported Ftab set",
-                ));
+                return Err(Error::UnsupportedFunction(identifier));
             }
             // A space can join a reference to a parenthesized intersection operand.
         }

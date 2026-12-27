@@ -376,7 +376,7 @@ mod tests {
         ));
         assert!(matches!(
             text::Compiler::compile("NOT_A_REAL_FUNCTION(1)"),
-            Err(Error::UnsupportedFeature(_))
+            Err(Error::UnsupportedFunction(name)) if name == "NOT_A_REAL_FUNCTION"
         ));
         assert!(matches!(
             text::Compiler::compile("'[Book.xlsx]Data Sheet'!A1"),
@@ -572,11 +572,11 @@ mod tests {
 
         assert!(matches!(
             text::Compiler::compile("EXEC(\"calc\")"),
-            Err(Error::UnsupportedFeature(_))
+            Err(Error::UnsupportedFunction(name)) if name == "EXEC"
         ));
         assert!(matches!(
             text::Compiler::compile("CONVERT(1,\"m\",\"ft\")"),
-            Err(Error::UnsupportedFeature(_))
+            Err(Error::UnsupportedFunction(name)) if name == "CONVERT"
         ));
     }
 

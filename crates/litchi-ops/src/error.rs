@@ -2170,7 +2170,7 @@ impl Classify for litchi_xlsb::package::PackageError {
                 litchi_ooxml_common::package_encryption::PolicyError::NoRetainedMode => Class::of(Code::UnsupportedCapability),
             },
             Self::PasswordProtected => Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
-            Self::UnsupportedFeature(_) => Class::of(Code::UnsupportedCapability),
+            Self::UnsupportedFeature(_) | Self::UnsupportedFunction(_) => Class::of(Code::UnsupportedCapability),
             Self::WorksheetNotFound(_) => Class::of(Code::NotFound),
             Self::Allocation { .. } | Self::CapacityOverflow { .. } => {
                 Class::of(Code::InternalError)
