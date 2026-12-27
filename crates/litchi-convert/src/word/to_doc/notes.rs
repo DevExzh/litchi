@@ -12,10 +12,13 @@ pub(super) enum Mark {
     Paragraph,
 }
 
-/// Bound the cache even when every note has a different format. Size
-/// selects a slot, then the full style and direct properties must match.
+/// Keep a small set per role. A citation can alternate colours or
+/// character styles without changing its size.
 #[derive(Default)]
-pub(super) struct Formats([Option<Box<CachedMark>>; 32]);
+pub(super) struct Formats {
+    entries: Vec<CachedMark>,
+    next: usize,
+}
 
 struct CachedMark {
     style: Option<usize>,
@@ -31,13 +34,11 @@ impl Writer<'_, '_, '_> {
         direct: &RunProps,
         location: Location,
     ) -> Result<Arc<CharacterFormatting>> {
-        let cache = &self.note_formats[role as usize].0;
-        let slot = usize::from(direct.size.unwrap_or(0)) % cache.len();
-        if let Some(last) = &cache[slot]
-            && last.style == style
-            && last.direct == *direct
-        {
-            return Ok(Arc::clone(&last.format));
+        let cache = &self.note_formats[role as usize];
+        if let Some(found) = cache.entries.iter().find(|entry| {
+            entry.direct.size == direct.size && entry.style == style && entry.direct == *direct
+        }) {
+            return Ok(Arc::clone(&found.format));
         }
         let props = self.cascade.run(style, direct);
         // Resolve potentially lossy properties on every occurrence so
@@ -52,11 +53,19 @@ impl Writer<'_, '_, '_> {
         }
         let format = Arc::new(format);
         if reusable {
-            self.note_formats[role as usize].0[slot] = Some(Box::new(CachedMark {
+            const LIMIT: usize = 16;
+            let cache = &mut self.note_formats[role as usize];
+            let entry = CachedMark {
                 style,
                 direct: direct.clone(),
                 format: Arc::clone(&format),
-            }));
+            };
+            if cache.entries.len() < LIMIT {
+                cache.entries.push(entry);
+            } else {
+                cache.entries[cache.next] = entry;
+                cache.next = (cache.next + 1) % LIMIT;
+            }
         }
         Ok(format)
     }
@@ -151,6 +160,9 @@ fn alternating_notes_reuse_a_format_without_mixing_direct_properties() {
     assert_eq!(second.font_size, Some(28));
     assert!(Arc::ptr_eq(&first, &mark(22, None)));
     assert_eq!(mark(54, None).font_size, Some(54));
-    assert_eq!(mark(22, Some(true)).bold, Some(true));
-    assert_eq!(mark(22, None).bold, None);
+    assert!(Arc::ptr_eq(&first, &mark(22, None)));
+    let bold = mark(22, Some(true));
+    assert_eq!(bold.bold, Some(true));
+    assert!(Arc::ptr_eq(&first, &mark(22, None)));
+    assert!(Arc::ptr_eq(&bold, &mark(22, Some(true))));
 }
