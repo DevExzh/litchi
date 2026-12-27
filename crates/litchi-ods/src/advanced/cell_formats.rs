@@ -37,6 +37,8 @@ pub enum CellAttribute {
     Position,
 }
 
+mod text;
+
 use CellAttribute as A;
 static ATTRIBUTES: &[(A, &str)] = &[
     (A::Top, "fo:border-top"),
@@ -153,14 +155,18 @@ static CODES: &[&str] = &[
     "0.00%",
     "yyyy-mm-dd",
     "hh:mm:ss",
+    "@",
 ];
 
 fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
-    use super::DataStyleNode;
+    use super::{DataStyleNode, NUMBER};
     let name = name.to_owned();
     let decimal_places =
         u8::try_from(code.matches('0').count().saturating_sub(1)).unwrap_or_default();
     match code {
+        "@" => Ok(format!(
+            r#"<number:text-style xmlns:number="{NUMBER}" xmlns:style="{STYLE}" style:name="{name}"><number:text-content/></number:text-style>"#
+        )),
         "yyyy-mm-dd" => super::data_style_markup(&DataStyleNode::Date { name }),
         "hh:mm:ss" => super::data_style_markup(&DataStyleNode::Time {
             name,
@@ -304,12 +310,17 @@ impl CellFormats {
                 return None;
             }
         }
-        if styles.styles.iter().any(|s| {
-            s.node
-                .data_style
-                .as_deref()
-                .is_some_and(|s| s.starts_with("LitchiNumber"))
-        }) {
+        // Only the first data style in the lineage is effective. Its
+        // declaration may follow the cell style, or live in styles.xml.
+        if let Some(data) = styles
+            .styles
+            .iter()
+            .find_map(|s| s.node.data_style.as_deref())
+            && !styles.numbers.contains_key(data)
+            && (data.starts_with("LitchiNumber")
+                || text::candidate(xml, data)
+                || common.is_some_and(|part| text::candidate(part, data)))
+        {
             return None;
         }
         styles.link_parents();
@@ -336,6 +347,7 @@ impl CellFormats {
         let mut family = None;
         let mut styles_part = false;
         let mut current = false;
+        let mut plain_text = None;
         let offset = |pos| {
             usize::try_from(pos).map_err(|_| invalid_error("ODS style offset overflows usize"))
         };
@@ -368,6 +380,20 @@ impl CellFormats {
                                 }))
                             || (depth == 3 && current);
                         if !relevant {
+                            // Calc usually declares the plain Text format before
+                            // its cell styles. Remember its tag, delaying the
+                            // name lookup until the selected cell refers to it.
+                            if depth == 2
+                                && family.is_some()
+                                && tag.name().as_ref() == b"number:text-style"
+                                && xml.as_bytes()[offset(search.buffer_position())?..]
+                                    .starts_with(b"<number:text-content/></number:text-style>")
+                                && !tag.windows(5).any(|w| w == b"xmlns")
+                                && bindings.resolve_element(tag.name()).0
+                                    == ResolveResult::Bound(Namespace(super::NUMBER.as_bytes()))
+                            {
+                                plain_text = Some(tag.clone());
+                            }
                             depth += usize::from(matches!(event, Event::Start(_)));
                             continue;
                         }
@@ -439,20 +465,27 @@ impl CellFormats {
                         && resolver.resolve_element(tag.name()).0
                             == ResolveResult::Bound(Namespace(super::NUMBER.as_bytes()))
                         && let Some(name) = get(STYLE, b"name")?
-                        && name.starts_with("LitchiNumber")
+                        && (local == b"text-style" || name.starts_with("LitchiNumber"))
                     {
-                        // The name narrows the candidate. Verify the definition before reporting a code.
-                        let start = offset(at)?;
-                        let code = name
-                            .strip_prefix("LitchiNumber")
-                            .and_then(|v| v.split_once('_'))
-                            .and_then(|(n, _)| CODES.get(n.parse::<usize>().ok()?))
-                            .copied()
-                            .filter(|code| {
-                                data_markup(&name, code)
-                                    .is_ok_and(|markup| xml[start..].starts_with(&markup))
-                            });
-                        self.numbers.insert(name, code);
+                        if local == b"text-style" {
+                            // Point lookups skip data styles. Only the full reader reaches this branch.
+                            let code = if open { text::read(&mut reader)? } else { None };
+                            self.numbers.insert(name, code);
+                            continue;
+                        } else {
+                            // The name narrows the candidate. Verify the definition before reporting a code.
+                            let start = offset(at)?;
+                            let code = name
+                                .strip_prefix("LitchiNumber")
+                                .and_then(|v| v.split_once('_'))
+                                .and_then(|(n, _)| CODES.get(n.parse::<usize>().ok()?))
+                                .copied()
+                                .filter(|code| {
+                                    data_markup(&name, code)
+                                        .is_ok_and(|markup| xml[start..].starts_with(&markup))
+                                });
+                            self.numbers.insert(name, code);
+                        }
                     } else if depth == 2
                         && style
                         && local == b"style"
@@ -482,6 +515,20 @@ impl CellFormats {
                             cell: CellProperties::default(),
                             text: TextProperties::default(),
                         };
+                        if let Some(tag) = &plain_text
+                            && let Some(data) = &node.data_style
+                            && optional_attribute_resolved(
+                                resolver,
+                                reader.decoder(),
+                                tag,
+                                STYLE.as_bytes(),
+                                b"name",
+                            )?
+                            .as_ref()
+                                == Some(data)
+                        {
+                            self.numbers.insert(data.clone(), Some("@"));
+                        }
                         self.styles.push(Style {
                             node,
                             attrs: Vec::new(),
@@ -805,3 +852,24 @@ fn point_lookup_finds_common_styles_without_masking_escaped_automatic_names() {
     assert!(lookup("ce1").is_some_and(|v| v.common.contains_key("Default")));
     assert!(lookup("Def&#97;ult").is_some_and(|v| v.automatic.contains_key("Default")));
 }
+
+#[test]
+fn automatic_cell_style_can_use_a_common_text_data_style() -> Result<(), Error> {
+    let limits = XmlStreamLimits::owner_default_value();
+    let common = format!(
+        r#"<o:document-styles xmlns:o="{OFFICE}" xmlns:s="{STYLE}" xmlns:n="{}"><o:styles><n:text-style s:name="N30"><n:text-content/></n:text-style></o:styles></o:document-styles>"#,
+        super::NUMBER
+    );
+    let content = format!(
+        r#"<o:document-content xmlns:o="{OFFICE}" xmlns:s="{STYLE}"><o:automatic-styles><s:style s:family="table-cell" s:name="ce3" s:data-style-name="N30"/></o:automatic-styles><o:body/></o:document-content>"#
+    );
+    let styles = match CellFormats::selected(&content, Some(&common), limits, "ce3") {
+        Some(styles) => styles,
+        None => CellFormats::read(&content, Some(&common), limits)?,
+    };
+    assert_eq!(styles.number_format("ce3"), Some("@"));
+    Ok(())
+}
+
+#[cfg(test)]
+mod text_tests;

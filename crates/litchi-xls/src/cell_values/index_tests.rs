@@ -108,6 +108,7 @@ fn structural_index_distinguishes_disjoint_cells_and_sheet_wide_axes() {
         after: None,
     };
     let axis = StructuralChange::Rows {
+        edges: None,
         sheet: 1,
         start: 4,
         count: 1,

@@ -17,6 +17,22 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 impl Document {
+    pub(crate) fn default_index(&self) -> &crate::metadata::defaults::Index {
+        &self.state.pages.defaults
+    }
+
+    /// Paragraph family defaults, or none if the declarations are ambiguous.
+    #[must_use]
+    pub fn document_defaults(&self) -> Option<crate::metadata::Defaults<'_>> {
+        self.state.pages.defaults(self.transaction_styles_xml())
+    }
+
+    /// Whether styles declare a page layout even if its master cannot be resolved.
+    #[doc(hidden)]
+    pub fn has_page_layout(&self) -> bool {
+        self.state.pages.has_layout()
+    }
+
     /// Geometry shared by the first master page and any masters referencing its layout.
     #[must_use]
     pub fn page_geometry(&self) -> Option<crate::page_layout::Geometry<'_>> {

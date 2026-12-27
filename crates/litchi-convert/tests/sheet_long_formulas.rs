@@ -107,21 +107,17 @@ fn long_chains_convert_on_a_small_stack() {
         (" A1", 80, 1500, 2730),
     ] {
         let input = |count| workbook(&format!("A1{}", repeated.repeat(count)));
-        let mut missing = lost(&input(xls), FileFormat::Xls);
-        if repeated.ends_with("A1") {
-            // Excel opens no XLS rule with a union or an intersection.
-            missing.retain(|category| {
-                !matches!(
-                    category,
-                    Category::ConditionalFormatting | Category::DataValidation
-                )
-            });
+        for (count, target) in [(xls, FileFormat::Xls), (xlsb, FileFormat::Xlsb)] {
+            let missing = lost(&input(count), target);
+            if repeated.ends_with("A1") {
+                // Only the two rules lose a root union or intersection.
+                assert_eq!(missing.len(), 2, "{target:?} {repeated:?}: {missing:?}");
+                assert!(missing.contains(&Category::ConditionalFormatting));
+                assert!(missing.contains(&Category::DataValidation));
+            } else {
+                assert!(missing.is_empty(), "{target:?} {repeated:?}: {missing:?}");
+            }
         }
-        assert!(missing.is_empty(), "{repeated:?}: {missing:?}");
-        assert!(
-            keeps_formulas(&input(xlsb), FileFormat::Xlsb),
-            "{repeated:?}"
-        );
         let input = input(longest);
         assert!(keeps_formulas(&input, FileFormat::Ods), "{repeated:?}");
         assert!(!keeps_formulas(&input, FileFormat::Xls), "{repeated:?}");

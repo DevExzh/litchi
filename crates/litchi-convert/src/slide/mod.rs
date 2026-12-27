@@ -19,6 +19,7 @@ mod ppt_read;
 mod ppt_write;
 mod pptx;
 mod presets;
+mod wave;
 
 use litchi_core::FileFormat;
 
@@ -151,7 +152,7 @@ pub fn pptx_to_ppt(
 ) -> Result<Converted<litchi_ppt::Package>> {
     let mut recorder = Recorder::new(options);
     let deck = pptx::read(source, FileFormat::Ppt, &mut recorder)?;
-    let output = ppt_write::write(&deck, &mut recorder)?;
+    let output = ppt_write::write(deck, &mut recorder)?;
     Ok(recorder.finish(output))
 }
 

@@ -9,9 +9,9 @@ mod contents;
 
 use std::collections::HashMap;
 
-use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::TextTarget;
+use litchi_core::FileFormat;
 
+use super::edit::slot::TextTarget;
 use super::spec::Kind;
 use super::{Doc, Nav, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -174,7 +174,7 @@ pub(crate) fn refresh(
             })
         {
             for (index, _, text) in updates {
-                edit.replace_text(TextTarget::FieldResult(Position::new(index)), &text)
+                edit.replace_text(TextTarget::field_result(index), &text)
                     .map_err(Error::from)?;
             }
         } else {
@@ -271,7 +271,7 @@ pub(super) fn story_counts(file: &Doc) -> (usize, usize) {
 /// Refuse the property as a whole when one result cannot be replaced.
 pub(super) fn recalculate(
     doc: &Doc,
-    edit: &mut litchi_doc::Edit<'_>,
+    edit: &mut crate::format::doc::edit::slot::BodyEdit,
     key: &str,
     limits: &SemanticLimits,
 ) -> Result<bool> {
@@ -327,7 +327,7 @@ pub(super) fn recalculate(
     for (index, result) in updates.into_iter().rev() {
         let field = &fields[index];
         if by_index {
-            edit.replace_text(TextTarget::FieldResult(Position::new(index)), &result)
+            edit.replace_text(TextTarget::field_result(index), &result)
         } else {
             edit.set_field(field.field.start_cp, None, Some(&result))
         }

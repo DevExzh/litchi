@@ -126,7 +126,10 @@ impl Xlsb {
             }
             let assignments = admit_cell_properties(props, limits)
                 .map_err(|error| super::content::spelled(error, props))?;
-            if assignments.formula.is_some() || assignments.retype.is_some() {
+            if assignments.formula.is_some()
+                || assignments.retype.is_some()
+                || props.cell_decimal().is_some()
+            {
                 return Ok(None);
             }
             if !assignments.format.is_empty() {
