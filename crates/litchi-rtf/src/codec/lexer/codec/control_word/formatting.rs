@@ -77,4 +77,35 @@ impl ControlWord<'_> {
                 | Self::Outline(_)
         )
     }
+
+    /// Include controls dispatched separately from the buffered text and
+    /// character properties which need not split a run in the reader.
+    pub(crate) const fn is_character_formatting(&self) -> bool {
+        self.changes_buffered_run()
+            || matches!(
+                self,
+                Self::Plain
+                    | Self::FontNumber(_)
+                    | Self::ColorBackground(_)
+                    | Self::CharacterGrid(_)
+                    | Self::AnimatedText(_)
+                    | Self::FitText(_)
+                    | Self::EmphasisMark(..)
+                    | Self::AssociatedAllCaps(_)
+                    | Self::AssociatedColor(_)
+                    | Self::AssociatedExpansion(_)
+                    | Self::AssociatedOutline(_)
+                    | Self::AssociatedSmallCaps(_)
+                    | Self::AssociatedShadow(_)
+                    | Self::AssociatedStrike(_)
+                    | Self::AssociatedUnderline(_)
+                    | Self::AssociatedUnderlineDotted(_)
+                    | Self::AssociatedUnderlineDouble(_)
+                    | Self::AssociatedUnderlineNone(_)
+                    | Self::AssociatedUnderlineWords(_)
+                    | Self::InsertRsid(_)
+                    | Self::CharStyleRsid(_)
+                    | Self::UnicodeSkip(_)
+            )
+    }
 }
