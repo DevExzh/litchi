@@ -900,6 +900,7 @@ impl Tracker {
                             | ("nouicompat", None)
                             | ("cbpat", Some("0"))
                             | ("ftnbj", None)
+                            | ("fet", Some("0" | "1" | "2"))
                     ) =>
             {
                 true

@@ -518,7 +518,15 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         // Without an explicit placement Word treats footnotes as endnotes
         // and reverses the meaning of the alternate note flag.
         if !doc.footnotes.is_empty() || !doc.endnotes.is_empty() {
-            self.raw("\\ftnbj")?;
+            // Word resets direct footnote mark formatting to its built-in
+            // style unless the document declares which note kinds it uses.
+            self.raw(if doc.footnotes.is_empty() {
+                r"\ftnbj\fet1"
+            } else if doc.endnotes.is_empty() {
+                r"\ftnbj\fet0"
+            } else {
+                r"\ftnbj\fet2"
+            })?;
         }
         if doc.settings.even_and_odd_headers {
             self.raw("\\facingp")?;

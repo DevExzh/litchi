@@ -2052,6 +2052,18 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
     if notes.footnote_placement == Some(r::NotePlacement::BottomOfPage) {
         notes.footnote_placement = None;
     }
+    if let Some(kinds) = notes.present_kinds {
+        let foot = source.notes().iter().any(|n| n.is_footnote);
+        let end = source.notes().iter().any(|n| !n.is_footnote);
+        if matches!(
+            (kinds, foot, end),
+            (r::PresentNoteKinds::FootnotesOnly, true, false)
+                | (r::PresentNoteKinds::EndnotesOnly, false, true)
+                | (r::PresentNoteKinds::FootnotesAndEndnotes, true, true)
+        ) {
+            notes.present_kinds = None;
+        }
+    }
     if !notes.is_empty() {
         unsupported(rec, Category::FootnotesEndnotes)?;
     }

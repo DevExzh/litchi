@@ -82,3 +82,68 @@ fn bottom_of_page_footnotes_round_trip_in_strict_mode() {
     );
     assert!(convert(other, FileFormat::Odt, &strict).is_err());
 }
+
+#[test]
+#[cfg(feature = "rtf")]
+fn direct_footnote_sizes_need_the_note_kind_declaration_in_word() {
+    use litchi_docx::compose::{
+        Block, Document, Inline, Note, NoteKind, Paragraph, RunProps, VerticalAlign, write,
+    };
+    let props = |size| RunProps {
+        size: Some(size),
+        vertical: Some(VerticalAlign::Superscript),
+        ..Default::default()
+    };
+    let kind = NoteKind::Footnote;
+    let doc = Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: vec![Inline::NoteReference {
+                kind,
+                index: 0,
+                props: props(34),
+            }],
+            ..Default::default()
+        })],
+        footnotes: vec![Note {
+            blocks: vec![Block::Paragraph(Paragraph {
+                inlines: vec![
+                    Inline::NoteMark {
+                        kind,
+                        props: props(18),
+                    },
+                    Inline::Text {
+                        text: "Note".into(),
+                        props: RunProps::default(),
+                    },
+                ],
+                ..Default::default()
+            })],
+        }],
+        ..Default::default()
+    };
+    let source = write(&doc).unwrap().package.to_bytes().unwrap();
+    let rtf = String::from_utf8(
+        convert(&source, FileFormat::Rtf, &Options::new())
+            .unwrap()
+            .output,
+    )
+    .unwrap();
+    assert!(
+        convert(
+            br"{\rtf1\ansi\ftnbj\fet1 Body{\footnote note}}",
+            FileFormat::Odt,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+        )
+        .is_err()
+    );
+    assert!(rtf.contains(r"\ftnbj\fet0"), "{rtf}");
+    for size in [34, 18] {
+        assert!(rtf.contains(&format!(r"\fs{size}\super \chftn")), "{rtf}");
+    }
+    convert(
+        rtf.as_bytes(),
+        FileFormat::Odt,
+        &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+    )
+    .unwrap();
+}
