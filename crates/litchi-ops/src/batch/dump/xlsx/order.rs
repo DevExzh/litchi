@@ -137,9 +137,15 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
         let mut bytes = 0;
         let mut plain = props.len() == 1 && item.kind.is_none();
         for (key, value) in props.iter() {
-            let text = value.as_text().map_or(0, escaped_len);
             let key = key.as_str();
             plain &= matches!(key, "value" | "formula");
+            // Plain cells take few edits, so their text needs no scan.
+            let measure = if plain {
+                |t: &str| 2 * t.len()
+            } else {
+                escaped_len
+            };
+            let text = value.as_text().map_or(0, measure);
             // A run of text states the whole font in the file.
             bytes += if key == "runs" { 16 * text } else { text };
         }
