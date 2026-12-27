@@ -234,3 +234,49 @@ fn a_protected_sheet_allows_pivot_style_edits_but_no_cell_changes() {
     assert!(changed.remove(FIRST).is_err());
     assert!(changed.set(FIRST, props! {Key::wire("pos")=>"L1"}).is_err());
 }
+
+#[test]
+fn unreadable_fields_do_not_hide_the_reason_for_an_unsupported_rebuild() {
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    let mut pkg =
+        litchi_opc::OpcPackage::from_bytes(&reports().to_bytes().unwrap(), Default::default())
+            .unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/pivotTables/pivotTable1.bin").unwrap();
+    let part = pkg.get_part_mut(&uri).unwrap();
+    let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+    for record in Records::new(part.blob(), Limits::DEFAULT) {
+        let r = record.unwrap();
+        let payload = if r.kind() == kind::BEGIN_SXVD {
+            &[][..]
+        } else {
+            r.payload()
+        };
+        out.write_record(r.kind(), payload).unwrap();
+    }
+    part.set_blob(out.finish());
+    let file = litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+    let err = file
+        .set(FIRST, props! {Key::wire("Rows")=>"Year"})
+        .err()
+        .unwrap();
+    assert_eq!(err.property_wire(), Some("Rows"));
+    assert!(err.message().contains("field"), "{}", err.message());
+    let changed = file
+        .set(FIRST, props! {Key::wire("style")=>"PivotStyleMedium9"})
+        .unwrap();
+    let after =
+        litchi_opc::OpcPackage::from_bytes(&changed.to_bytes().unwrap(), Default::default())
+            .unwrap();
+    let unchanged = |package: &litchi_opc::OpcPackage| {
+        Records::new(package.get_part(&uri).unwrap().blob(), Limits::DEFAULT)
+            .map(Result::unwrap)
+            .filter(|r| r.kind() != kind::TABLE_STYLE_CLIENT)
+            .map(|r| (r.kind(), r.payload().to_vec()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unchanged(&pkg), unchanged(&after));
+    assert_ne!(
+        pkg.get_part(&uri).unwrap().blob(),
+        after.get_part(&uri).unwrap().blob()
+    );
+}

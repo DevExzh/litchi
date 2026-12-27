@@ -69,7 +69,9 @@ impl Existing {
     pub(super) fn areas(&self, book: &Workbook, sheet: usize) -> Result<Vec<Rect>> {
         let table = &self.report.table;
         if self.report.settings.layout.is_none() {
-            return Err(unsupported("incomplete pivot report"));
+            return Err(unsupported(
+                "cannot locate the pivot filter cells without the field records and cache headings",
+            ));
         }
 
         let mut areas = vec![Rect::from_a1(&table.location_ref)?];

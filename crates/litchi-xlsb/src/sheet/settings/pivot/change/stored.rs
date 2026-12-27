@@ -302,9 +302,23 @@ pub(super) fn read(
             | END_SXLI_RWS | END_SXLI_COLS | END_SXLI | END_ISXVIS | END_SXPIS | END_SXPI
             | END_SXDIS | END_SXDI | END_SX_VIEW
                 if b.is_empty() => {},
-            _ => {
+            BEGIN_SXVD => {
                 return Err(unsupported(
-                    "pivot view contains an extension, filter or formatting record",
+                    "BrtBeginSXVD contains a field caption or extra field properties",
+                ));
+            },
+            TABLE_STYLE_CLIENT => {
+                return Err(unsupported(
+                    "pivot style contains extra flags or an unrecognized name",
+                ));
+            },
+            _ => {
+                return Err(crate::package::error::Error::PivotContent(
+                    "source",
+                    format!(
+                        "pivot view record {} cannot be preserved when changing fields",
+                        record.kind().get()
+                    ),
                 ));
             },
         }

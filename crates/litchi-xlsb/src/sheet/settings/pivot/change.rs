@@ -60,8 +60,12 @@ impl Package {
             settings::omit_equal(&mut request.settings, &old.report);
         }
         settings::validate(&book, &old, &request.settings)?;
-        if old.report.settings.layout.is_none() {
-            return Err(unsupported("incomplete pivot report"));
+        if old.report.settings.layout.is_none()
+            && (rebuild || !settings::style_only(&request.settings))
+        {
+            return Err(unsupported(
+                "pivot field records or cache headings are missing, invalid or too large to read",
+            ));
         }
         if rebuild {
             let (grid, ordinal) = target(&book, sheet)?;

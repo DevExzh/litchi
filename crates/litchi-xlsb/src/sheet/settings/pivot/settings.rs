@@ -76,6 +76,18 @@ pub(super) fn omit_equal(change: &mut Settings, report: &litchi_sheet::pivot::Re
     }
 }
 
+pub(super) fn style_only(s: &Settings) -> bool {
+    s.name.is_none()
+        && s.layout.is_none()
+        && s.subtotals.is_none()
+        && s.default_subtotal.is_none()
+        && s.row_grand_totals.is_none()
+        && s.col_grand_totals.is_none()
+        && s.grand_total_caption.is_none()
+        && s.blank_rows.is_none()
+        && s.repeat_labels.is_none()
+}
+
 pub(super) fn validate(book: &Workbook, old: &Existing, change: &Settings) -> Result<()> {
     for (key, text) in [
         ("name", &change.name),
@@ -144,6 +156,7 @@ impl Existing {
         let mut items = None;
         let mut refresh = None;
         let style = &change.style;
+        let style_only = style_only(change);
         let style_flags = [
             style.show_last_column,
             style.show_row_stripes,
@@ -230,7 +243,7 @@ impl Existing {
                         }
                     }
                 },
-                BEGIN_SX_VIEW => {
+                BEGIN_SX_VIEW if !style_only => {
                     let mut c = Cursor::new(b, "BrtBeginSXView", limits);
                     payload.extend_from_slice(c.read_bytes(32)?);
                     bit(&mut payload[5], 32, change.row_grand_totals);
@@ -300,7 +313,7 @@ impl Existing {
                         payload.extend_from_slice(&b[2..]);
                     }
                 },
-                BEGIN_SXVD => {
+                BEGIN_SXVD if !style_only => {
                     let heading = table.field_names.get(field);
                     field += 1;
                     if b.len() < 20 {
