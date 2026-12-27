@@ -118,11 +118,46 @@ pub(super) fn finish(
             "dump skipped a DOCX watermark that cannot be replayed".to_owned(),
         ),
     }
-    if has_symbol(body) {
+    // Ignore symbols in deleted or moved text.
+    if has_element(out, body, &[b"sym"], &[b"del", b"moveFrom"]) {
         warn(
             out,
             "dump writes characters of symbol fonts without their font".into(),
         );
+    }
+    // Display blocks already receive their own skipped-element warning.
+    if has_element(out, body, &[b"oMath"], &[b"oMathPara", b"del", b"moveFrom"]) {
+        // Inline math leaves the surrounding text. A plain first run can
+        // share the paragraph add without moving subsequent run addresses.
+        // Headers and notes need up to two operations of their own.
+        let stories = out
+            .docx_stories
+            .as_ref()
+            .map_or(0, |stories| 1 + usize::from(stories.even));
+        if out.items.len() + stories
+            > crate::transaction::SemanticLimits::default().max_operations()
+        {
+            out.items.dedup_by(|run, paragraph| {
+                if paragraph.kind.as_deref() == Some("paragraph")
+                    && paragraph.parent.as_deref() == Some("/body")
+                    && paragraph.props.is_none()
+                    && run.kind.as_deref() == Some("run")
+                    && run
+                        .props
+                        .as_ref()
+                        .is_some_and(|p| p.len() == 1 && p.get(Key::wire("text")).is_some())
+                {
+                    paragraph.props = run.props.take();
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump skipped inline math in the DOCX body",
+        ));
     }
     Lists::finish(out, docx)
 }
@@ -417,25 +452,31 @@ impl Table {
     }
 }
 
-// Ignore symbols in deleted or moved text.
-fn has_symbol(blocks: &litchi_docx::Blocks) -> bool {
+// Whether the cached visible blocks have one of the elements, apart from what
+// is inside an `except` element and from blocks that travel unchanged.
+fn has_element(out: &Out, blocks: &litchi_docx::Blocks, names: &[&[u8]], except: &[&[u8]]) -> bool {
     use quick_xml::events::Event;
+    let stories = out.docx_stories.as_deref();
     blocks.iter().any(|block| {
+        if stories.is_some_and(|stories| stories.holds(block.position().get())) {
+            return false;
+        }
         let xml = block.xml_bytes();
-        if memchr::memmem::find(xml, b"sym").is_none() {
+        if names
+            .iter()
+            .all(|name| memchr::memmem::find(xml, name).is_none())
+        {
             return false;
         }
         let mut reader = quick_xml::Reader::from_reader(xml);
         loop {
             match reader.read_event() {
                 Ok(Event::Start(tag) | Event::Empty(tag))
-                    if tag.local_name().as_ref() == b"sym" =>
+                    if names.contains(&tag.local_name().as_ref()) =>
                 {
                     return true;
                 },
-                Ok(Event::Start(tag))
-                    if matches!(tag.local_name().as_ref(), b"del" | b"moveFrom") =>
-                {
+                Ok(Event::Start(tag)) if except.contains(&tag.local_name().as_ref()) => {
                     if reader.read_to_end(tag.name()).is_err() {
                         return false;
                     }
@@ -585,4 +626,85 @@ pub(super) fn publish(out: &mut Out) -> bool {
     ordinary > limits.max_operations()
         || (ordinary + 1 + even <= limits.max_operations()
             && history::fits(&out.items, ordinary, bytes))
+}
+
+const TOKEN: usize = 4 * 1024 * 1024;
+
+/// Whether a run needs a character-by-character size check.
+fn check_run_size(text: &str) -> bool {
+    if text.len() <= TOKEN / 6 || text.len() > TOKEN {
+        return text.len() > TOKEN;
+    }
+    // Count the five ASCII escapes in bulk. Only a run that really
+    // needs splitting requires individual Unicode boundaries.
+    let bytes = text.as_bytes();
+    let count = |value| memchr::memchr_iter(value, bytes).count();
+    let quotes = count(b'"') + count(b'\'');
+    let markup = if memchr::memchr3(b'&', b'<', b'>', bytes).is_some() {
+        4 * count(b'&') + 3 * (count(b'<') + count(b'>'))
+    } else {
+        0
+    };
+    bytes.len() + 5 * quotes + markup > TOKEN
+}
+
+/// XML publication limits a token to 4 MiB. Split a long run on character
+/// boundaries, allowing for expansion of the escaped text in each token.
+pub(super) fn split_run(
+    out: &mut Out,
+    path: &str,
+    text: &str,
+    add: &crate::Props<'static>,
+    rest: &crate::Props<'static>,
+    runs: &mut usize,
+) -> bool {
+    if !check_run_size(text) {
+        return false;
+    }
+    let mut start = 0;
+    let mut bytes = 0;
+    for (at, c) in text.char_indices() {
+        let n = match c {
+            '&' => 5,
+            '<' | '>' => 4,
+            '"' | '\'' => 6,
+            _ => c.len_utf8(),
+        };
+        if bytes + n > TOKEN {
+            let mut props = add.clone();
+            props.push(Key::wire("text"), super::break_lines(&text[start..at]));
+            out.add(path, crate::ElementKind::Run, props);
+            *runs += 1;
+            out.set(&format!("{path}/r[{runs}]"), rest.clone());
+            bytes = 0;
+            start = at;
+        }
+        bytes += n;
+    }
+    if start == 0 {
+        return false;
+    }
+    let mut props = add.clone();
+    props.push(Key::wire("text"), super::break_lines(&text[start..]));
+    out.add(path, crate::ElementKind::Run, props);
+    *runs += 1;
+    out.set(&format!("{path}/r[{runs}]"), rest.clone());
+    true
+}
+
+#[test]
+fn long_quoted_runs_need_no_character_walk_until_the_xml_token_is_full() {
+    let mut text = "x".repeat(TOKEN - 6);
+    text.push('\'');
+    assert!(!check_run_size(&text));
+    text.push('x');
+    assert!(check_run_size(&text));
+    let prose = "Jane's little box of \"paper\" books is in a lovely quiet nook. ".repeat(50_000);
+    assert!(!check_run_size(&prose));
+    for (c, bytes) in [('&', 5), ('<', 4), ('>', 4), ('"', 6), ('\'', 6)] {
+        let mut run = c.to_string().repeat(TOKEN / bytes);
+        assert!(!check_run_size(&run));
+        run.push(c);
+        assert!(check_run_size(&run));
+    }
 }

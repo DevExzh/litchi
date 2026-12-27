@@ -100,6 +100,8 @@ pub enum Error {
     FileNotFound(&'static str),
     /// Unsupported feature
     UnsupportedFeature(&'static str),
+    /// An authored function has no callable worksheet encoding.
+    UnsupportedFunction(String),
     /// Formula text requires workbook metadata that is missing or ambiguous.
     UnresolvedDependency(&'static str),
     /// A drawing transfer was refused before any package mutation.
@@ -426,6 +428,9 @@ impl fmt::Display for Error {
             },
             Error::WorksheetNotFound(None) => write!(f, "no worksheet has the requested name"),
             Error::FileNotFound(part) => write!(f, "the {part} part is missing from the package"),
+            Error::UnsupportedFunction(name) => {
+                write!(f, "XLSB cannot encode the worksheet function {name}")
+            },
             Error::UnsupportedFeature(feature) => {
                 write!(f, "Unsupported feature: {}", feature)
             },
@@ -561,6 +566,7 @@ impl std::error::Error for Error {
             | Error::InvalidCellReference(_)
             | Error::WorksheetNotFound(_)
             | Error::FileNotFound(_)
+            | Error::UnsupportedFunction(_)
             | Error::UnsupportedFeature(_)
             | Error::UnresolvedDependency(_)
             | Error::Encoding(_)
@@ -861,7 +867,7 @@ impl From<Error> for litchi_core::sheet::Error {
             | Error::Range(_) => {
                 refused(RefusalKind::InvalidValue, "the cell reference is not valid")
             },
-            Error::UnsupportedFeature(_) => refused(
+            Error::UnsupportedFeature(_) | Error::UnsupportedFunction(_) => refused(
                 RefusalKind::UnsupportedContent,
                 "the XLSB workbook uses an unsupported feature",
             ),

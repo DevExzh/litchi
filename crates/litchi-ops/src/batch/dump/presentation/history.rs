@@ -26,6 +26,19 @@ pub(super) struct Slide {
     pub(super) effects: usize,
 }
 
+/// Only count escaped characters when a deck could approach the
+/// budget. Allow two snapshots per item and twice the source slide size.
+pub(super) fn needs_compaction(out: &Out, slides: &[Slide]) -> bool {
+    let limits = SemanticLimits::default();
+    let items = out.items.len();
+    let largest = slides.iter().map(|s| s.content).max().unwrap_or(0);
+    let upper = largest
+        .saturating_mul(4)
+        .saturating_add(PRESENTATION + LISTED * slides.len());
+    items > limits.max_operations()
+        || upper.saturating_mul(items) >= limits.max_snapshot_bytes() && !fits(out, slides)
+}
+
 /// Whether the replay retains both the items and the animations.
 pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
     let mut bytes = 0usize;
