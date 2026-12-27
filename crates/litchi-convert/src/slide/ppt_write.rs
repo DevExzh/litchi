@@ -1933,9 +1933,9 @@ mod tests {
             ..Deck::default()
         };
         let options = Options::default();
-        let full = write(&deck(4_094).into(), &mut Recorder::new(&options)).unwrap();
+        let full = write(deck(4_094).into(), &mut Recorder::new(&options)).unwrap();
         assert_eq!(full.presentation().unwrap().slide_count(), 4_094);
-        let error = write(&deck(4_095).into(), &mut Recorder::new(&options)).unwrap_err();
+        let error = write(deck(4_095).into(), &mut Recorder::new(&options)).unwrap_err();
         let reason = std::error::Error::source(&error).unwrap().to_string();
         assert!(reason.contains("at most 4094 slides"), "{reason}");
     }
