@@ -18,3 +18,6 @@ pub(crate) use validation::{FORMULA_ERRORS, excel_name_eq};
 
 #[cfg(test)]
 pub(super) use builtin::has_builtin_function;
+
+#[cfg(test)]
+mod tests;
