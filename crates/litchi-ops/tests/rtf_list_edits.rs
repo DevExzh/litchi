@@ -571,3 +571,23 @@ fn replayed_runs_use_their_own_list_paragraph_and_break_boundaries() {
         }
     }
 }
+
+#[test]
+fn all_fallback_groups_are_invalidated_together() {
+    let mut raw = three_items();
+    for name in ["A", "B", "C"] {
+        raw = raw.replace(
+            &format!("{{{name}}}"),
+            &format!(r"{{\listtext 1.\tab}}{{\pntext 1.\tab}}{{{name}}}"),
+        );
+    }
+    let file = open_bytes(raw.into_bytes()).unwrap();
+    for cmd in [
+        r#"[{"command":"move","path":"/body/p[1]","index":2}]"#,
+        r#"[{"command":"remove","path":"/body/p[1]"}]"#,
+        r#"[{"command":"set","path":"/body/p[1]","props":{"listStyle":"none"}}]"#,
+    ] {
+        let raw = String::from_utf8(edit(&file, cmd).to_bytes().unwrap()).unwrap();
+        assert!(!raw.contains(r"\listtext") && !raw.contains(r"\pntext"));
+    }
+}

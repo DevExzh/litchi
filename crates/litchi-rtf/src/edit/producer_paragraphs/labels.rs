@@ -63,10 +63,10 @@ pub(super) fn after_structure(
         counter.after += 1;
         counter.dirty |=
             !matches!(slot,Slot::Source(i) if prior.get(*i)==Some(&Some(counter.after)));
-        if counter.dirty
-            && let Some(marker) = history.locate(bytes, &tokens, &spans, range)?.list_text
-        {
-            edits.push((marker, Vec::new()));
+        if counter.dirty {
+            for marker in history.locate(bytes, &tokens, &spans, range)?.list_text {
+                edits.push((marker, Vec::new()));
+            }
         }
     }
     if edits.is_empty() {

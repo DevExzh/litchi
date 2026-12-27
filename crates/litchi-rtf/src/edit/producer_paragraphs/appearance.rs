@@ -326,7 +326,7 @@ impl Edit {
                 .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
             let scope = history.locate(bytes, &tokens, &spans, range.clone())?;
             let Some((i, p, run)) = change else {
-                if let Some(marker) = scope.list_text {
+                for marker in scope.list_text {
                     inserts.push((marker, Vec::new()));
                 }
                 continue;
@@ -386,14 +386,14 @@ impl Edit {
             }
             // The marker is a fallback for readers that do not understand
             // list overrides. It can precede or follow the paragraph reset.
-            if (changed || continued)
-                && let Some(marker) = scope.list_text
-            {
-                let at = inserts
-                    .get(first_insert..)
-                    .unwrap_or_default()
-                    .partition_point(|(span, _)| span.start <= marker.start);
-                inserts.insert(first_insert + at, (marker, Vec::new()));
+            if changed || continued {
+                for marker in scope.list_text {
+                    let at = inserts
+                        .get(first_insert..)
+                        .unwrap_or_default()
+                        .partition_point(|(span, _)| span.start <= marker.start);
+                    inserts.insert(first_insert + at, (marker, Vec::new()));
+                }
             }
             if let Some(end) = mark {
                 inserts.push((end..end, b"}".to_vec()));
