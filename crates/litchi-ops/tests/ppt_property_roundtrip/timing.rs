@@ -307,6 +307,13 @@ fn replace_and_check(source: &File, find: &str, replace: &str, expected: &[(u32,
     let slide = view.slide_at(1).unwrap().unwrap();
     let timing = slide.animation_extension().unwrap().unwrap();
     assert_eq!(timing.time_node.is_some(), !expected.is_empty());
+    if let Some(root) = &timing.time_node {
+        // Each word in this fixture has one behaviour under the same
+        // click group. Removing its target must remove its group too.
+        let effects = &root.children[0].children[0].children[0].children;
+        assert_eq!(effects.len(), expected.len());
+        assert!(effects.iter().all(|e| e.children[0].behavior.is_some()));
+    }
     let undo = outcome.patch().inverse().apply(outcome.file()).unwrap();
     assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
 }

@@ -24,7 +24,8 @@ fn prune(record: &[u8], at: usize, removed: &BTreeSet<usize>, depth: usize) -> R
         let ty = T::from(wire::record_type(child)?);
         let effect = matches!(
             ty,
-            T::ExtTimeNode
+            T::VisualShapeAtom
+                | T::ExtTimeNode
                 | T::TimeSubEffectContainer
                 | T::TimeClientVisualElement
                 | T::TimeBehaviorContainer
