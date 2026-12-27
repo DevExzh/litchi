@@ -468,6 +468,19 @@ fn stale_cache_cannot_block_a_live_ordinal_rewrite() {
     );
 }
 
+fn objects(pkg: &Package) -> Vec<u8> {
+    pkg.presentation()
+        .unwrap()
+        .live_document_ref()
+        .unwrap()
+        .children
+        .iter()
+        .find(|r| r.record_type == litchi_ppt::RecordType::ExObjList)
+        .unwrap()
+        .data
+        .to_vec()
+}
+
 #[test]
 fn unknown_hyperlink_variant_survives_an_unrelated_move() {
     let mut bytes = with_location("001", false);
@@ -480,17 +493,43 @@ fn unknown_hyperlink_variant_survives_an_unrelated_move() {
         .unwrap();
     bytes[at] = 31;
     let source = Package::from_bytes(&bytes).unwrap();
-    let objects = |pkg: &Package| {
-        pkg.presentation()
-            .unwrap()
-            .live_document_ref()
-            .unwrap()
-            .children
-            .iter()
-            .find(|r| r.record_type == litchi_ppt::RecordType::ExObjList)
-            .unwrap()
-            .data
-            .to_vec()
-    };
     assert_eq!(objects(&after_move(&bytes)), objects(&source));
+}
+
+#[test]
+fn unknown_extension_flags_leave_the_corresponding_location_opaque() {
+    let mut bytes = with_location("001", false);
+    let key = [
+        0, 0, 211, 15, 4, 0, 0, 0, 31, 0, 0, 0, 0, 0, 24, 16, 4, 0, 0, 0,
+    ];
+    let at = bytes.windows(key.len()).position(|b| b == key).unwrap() + key.len();
+    bytes[at] = 0x83;
+    let before = objects(&Package::from_bytes(&bytes).unwrap());
+    let after = objects(&after_move(&bytes));
+    assert!(before == after);
+}
+
+#[test]
+fn an_unknown_show_container_is_not_a_membership_list() {
+    let mut bytes = NAV.to_vec();
+    let header = [15, 0, 17, 4, 54, 0, 0, 0];
+    let at = bytes
+        .windows(header.len())
+        .position(|b| b == header)
+        .unwrap();
+    bytes[at] = 31;
+    let old = bytes[at..at + 62].to_vec();
+    let source = Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(Position::new(3)).unwrap();
+    let changed = edit.commit().unwrap().into_package();
+    let view = changed.presentation().unwrap();
+    let doc = view.live_document_ref().unwrap();
+    let data = &doc
+        .children
+        .iter()
+        .find(|r| r.record_type == litchi_ppt::RecordType::NamedShows)
+        .unwrap()
+        .data;
+    assert!(data.ends_with(&old));
 }

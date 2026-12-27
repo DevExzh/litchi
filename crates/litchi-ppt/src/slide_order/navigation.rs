@@ -68,11 +68,11 @@ fn show_lists(
         other => Err(other),
     };
     filter(document, &mut |shows| {
-        if wire::record_type(shows)? != T::NamedShows.as_u16() {
+        if wire::record_type(shows)? != T::NamedShows.as_u16() || shows[..2] != [15, 0] {
             return Ok(None);
         }
         filter(shows, &mut |show| {
-            if wire::record_type(show)? != T::NamedShow.as_u16() {
+            if wire::record_type(show)? != T::NamedShow.as_u16() || show[..2] != [15, 0] {
                 return Ok(None);
             }
             filter(show, &mut |atom| {
@@ -248,26 +248,9 @@ impl Transaction {
             .enumerate()
             .map(|(i, s)| (s.slide_id(), Position::new(i)))
             .collect();
-        let mut excluded = HashSet::new();
-        if let Ok(tags) = doc
-            .record()
-            .versioned_binary_tag_records(9, &self.source.limits)
-        {
-            for tag in tags
-                .iter()
-                .filter(|r| r.record_type == T::ExternalHyperlink9)
-            {
-                if let Ok((id, extension)) =
-                    crate::HyperlinkExtension::parse(tag, &self.source.limits)
-                    && extension.location_is_named_show
-                {
-                    excluded.insert(id);
-                }
-            }
-        }
         let mut seen = HashSet::new();
         for (id, address) in links {
-            if excluded.contains(&id) || !seen.insert(id) {
+            if !seen.insert(id) {
                 plan.links.remove(&id);
                 continue;
             }
@@ -290,6 +273,30 @@ impl Transaction {
                 _ => continue,
             };
             plan.links.insert(id, change);
+        }
+        if !plan.links.is_empty()
+            && let Ok(tags) = doc
+                .record()
+                .versioned_binary_tag_records(9, &self.source.limits)
+        {
+            for tag in tags
+                .iter()
+                .filter(|r| r.record_type == T::ExternalHyperlink9)
+            {
+                // A named show can itself have a comma-separated numeric name.
+                // Unknown flags also leave the interpretation ambiguous.
+                if let Some(atom) = tag
+                    .children
+                    .iter()
+                    .find(|c| c.record_type == T::ExternalHyperlinkAtom)
+                    && let Ok(id) = read_payload_u32(&atom.data, 0)
+                    && plan.links.contains_key(&id)
+                    && !crate::HyperlinkExtension::parse(tag, &self.source.limits)
+                        .is_ok_and(|(_, extension)| !extension.location_is_named_show)
+                {
+                    plan.links.remove(&id);
+                }
+            }
         }
         Ok(plan)
     }
