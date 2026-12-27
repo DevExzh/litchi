@@ -568,6 +568,7 @@ fn a_picture_fallback_keeps_its_kind() -> Result<()> {
     assert!(images(&removed, "/xl/drawings/drawing1.xml").is_empty());
     assert!(!has_part(&removed, &related[0].1));
     assert_eq!(latex_of(&removed, 0), ["x"]);
+    assert!(text(&removed, "/xl/drawings/drawing1.xml").contains(r#"id="2" name="TextBox 1""#));
     Ok(())
 }
 
@@ -669,5 +670,97 @@ fn hostile_latex_does_not_panic() -> Result<()> {
     let wide = "x+".repeat(2_000) + "x";
     // A long equation is drawn coarser, not refused.
     edit.add_equation(0, EquationSource::Latex(&wide), Marker::cell(0, 0), None)?;
+    Ok(())
+}
+
+#[test]
+fn editing_an_equation_preserves_shared_anchors_and_background_pictures() -> Result<()> {
+    let drawing = "/xl/drawings/drawing1.xml";
+    let pkg = hand_made();
+    let before = text(&pkg, drawing);
+    let start = before.find("<xdr:oneCellAnchor>").unwrap();
+    let end = before.find("</mc:Choice>").unwrap();
+    let neighbor = before[start..end]
+        .replace("id=\"2\"", "id=\"8\"")
+        .replace("TextBox 1", "Label");
+    let neighbor = format!(
+        "{}<a:r><a:t>Keep me</a:t></a:r>{}",
+        &neighbor[..neighbor.find("<a14:m>").unwrap()],
+        &neighbor[neighbor.find("</a14:m>").unwrap() + "</a14:m>".len()..]
+    );
+    for (shared, leading) in [(true, true), (true, false), (false, false)] {
+        let mut opc = pkg.opc().clone();
+        let body = if shared {
+            if leading {
+                before
+                    .replacen(
+                        "<xdr:oneCellAnchor>",
+                        &format!("{neighbor}<xdr:oneCellAnchor>"),
+                        1,
+                    )
+                    .replacen("</mc:Fallback>", &format!("{neighbor}</mc:Fallback>"), 1)
+            } else {
+                before
+                    .replacen("</mc:Choice>", &format!("{neighbor}</mc:Choice>"), 1)
+                    .replacen("<mc:Fallback>", &format!("<mc:Fallback>{neighbor}"), 1)
+            }
+        } else {
+            let fill = &before[before.find("<a:blipFill").unwrap()
+                ..before.find("</a:blipFill>").unwrap() + "</a:blipFill>".len()];
+            before.replacen("<a:noFill/>", fill, 1)
+        };
+        opc.get_part_mut(&part_name(drawing))
+            .unwrap()
+            .set_blob(body.into_bytes());
+        let book = pkg.derive(opc)?;
+        let mut edit = book.edit_drawings()?;
+        assert_eq!(
+            edit.set_equation(0, 0, EquationSource::Latex("yz"))?
+                .unwrap()
+                .shape_id,
+            2
+        );
+        let after = edit.commit()?.into_package();
+        let xml = text(&after, drawing);
+        assert_eq!(latex_of(&after, 0), ["yz", "x"]);
+        if !shared {
+            assert!(xml.contains(">yz<"));
+        }
+        assert_eq!(xml.matches(&neighbor).count(), if shared { 2 } else { 0 });
+        // Only the case with a native picture fill has a background.
+        assert_eq!(has_part(&after, "/xl/media/image1.png"), !shared);
+        assert_eq!(images(&after, drawing).len(), 1);
+        let mut edit = after.edit_drawings()?;
+        assert_eq!(edit.remove_equation(0, 0)?, 2);
+        let removed = edit.commit()?.into_package();
+        let xml = text(&removed, drawing);
+        assert_eq!(xml.matches(&neighbor).count(), if shared { 2 } else { 0 });
+        assert_eq!(images(&removed, drawing).len(), usize::from(!shared));
+        assert_eq!(latex_of(&removed, 0), ["x"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_fallback_picture_with_a_different_id_is_not_the_equation_preview() -> Result<()> {
+    let path = "/xl/drawings/drawing1.xml";
+    let pkg = hand_made();
+    let mut opc = pkg.opc().clone();
+    let xml = text(&pkg, path).replacen("id=\"2\"", "id=\"9\"", 1);
+    opc.get_part_mut(&part_name(path))
+        .unwrap()
+        .set_blob(xml.into_bytes());
+    let pkg = pkg.derive(opc)?;
+    for remove in [false, true] {
+        let mut edit = pkg.edit_drawings()?;
+        if remove {
+            edit.remove_equation(0, 0)?;
+        } else {
+            edit.set_equation(0, 0, EquationSource::Latex("yz"))?;
+        }
+        let edited = edit.commit()?.into_package();
+        assert_eq!(images(&edited, path), images(&pkg, path));
+        assert!(text(&edited, path).contains(r#"r:embed="rIdPicture""#));
+    }
     Ok(())
 }

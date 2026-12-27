@@ -767,10 +767,6 @@ impl Docx {
             return Err(error(Code::InvalidValue, "levels are a range such as 1-3")
                 .with_property_wire("levels"));
         }
-        let before = super::fields(self)?
-            .iter()
-            .filter(|field| super::is_toc(field))
-            .count();
         let anchor = super::super::structure::body_anchor(self, node.placement(), false)?;
         let mut edit = self.eager_work(editor)?;
         let position =
@@ -790,31 +786,15 @@ impl Docx {
                     Some("Update field to see table of contents"),
                 )
                 .map_err(Error::from)?;
-            // Equal field instructions cannot distinguish consecutive tables
-            // of contents. Use the field's owning paragraph before adding a title.
-            if before == 0 || anchor == litchi_docx::document::BodyAnchor::End {
-                None
-            } else {
-                eager.fields().ok().and_then(|index| {
-                    index
-                        .fields()
-                        .iter()
-                        .filter(|field| {
-                            field
-                                .instruction()
-                                .split_whitespace()
-                                .next()
-                                .is_some_and(|word| word.eq_ignore_ascii_case("TOC"))
-                        })
-                        .position(|field| {
-                            index
-                                .paragraphs()
-                                .get(field.paragraphs().0)
-                                .and_then(|paragraph| paragraph.body_position())
-                                == Some(position.get())
-                        })
-                })
-            }
+            // The newly inserted paragraph identifies even a duplicate TOC.
+            // Its title, if any, contains no fields and cannot change the ordinal.
+            let staged = eager.projected()?;
+            let range = staged.element_range(&path)?;
+            litchi_docx::Field::extract_with_offsets(staged.xml_bytes())?
+                .iter()
+                .filter(|(_, field)| super::is_toc(field))
+                .position(|(offset, _)| range.contains(offset))
+                .ok_or_else(|| refusal("the new table of contents did not read back"))?
         };
         if let Some(title) = values.title.filter(|title| !title.is_empty()) {
             let mut heading = litchi_docx::document::NewParagraph::new()
@@ -828,28 +808,7 @@ impl Docx {
             )?;
         }
         let commit = edit.commit(self)?;
-        let count = super::fields(commit.file())?
-            .iter()
-            .filter(|field| super::is_toc(field))
-            .count();
-        if count != before + 1 {
-            return Err(refusal("the new table of contents did not read back"));
-        }
-        if let Some(ordinal) = ordinal.filter(|&i| i < count) {
-            return Ok((commit, mark_path("toc", ordinal)));
-        }
-        // Tables of contents before the new one keep their positions.
-        let position = super::fields(commit.file())?
-            .iter()
-            .filter(|field| super::is_toc(field))
-            .zip(
-                super::fields(self)?
-                    .iter()
-                    .filter(|field| super::is_toc(field)),
-            )
-            .position(|(new, old)| new.instruction() != old.instruction())
-            .unwrap_or(before);
-        Ok((commit, mark_path("toc", position)))
+        Ok((commit, mark_path("toc", ordinal)))
     }
 }
 

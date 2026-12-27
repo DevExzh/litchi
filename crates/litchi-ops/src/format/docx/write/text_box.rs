@@ -21,8 +21,7 @@ fn drawing(docx: &Docx, index: u32) -> Result<u32> {
         .ok_or_else(|| refusal("editing a text box requires a unique drawing identifier"))
 }
 
-/// Why the text of a box cannot change when the edit was refused for a table
-/// or a content control. Reads the box only after a refusal.
+/// Read the box only after a refusal, to identify content a text edit would discard.
 pub(in super::super) fn blocked_text(
     docx: &Docx,
     index: u32,
@@ -43,6 +42,24 @@ pub(in super::super) fn blocked_text(
     let child = blocks.iter().find_map(|block| match block.kind() {
         BlockKind::Table => Some("table"),
         BlockKind::ContentControl => Some("content control"),
+        BlockKind::Equation => Some("display equation"),
+        BlockKind::Paragraph => {
+            use quick_xml::events::Event;
+            let mut reader = quick_xml::Reader::from_reader(block.xml_bytes());
+            loop {
+                match reader.read_event().ok()? {
+                    Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
+                        b"oMath" | b"oMathPara" => break Some("math equation"),
+                        b"hyperlink" => break Some("hyperlink"),
+                        b"ins" => break Some("tracked insertion"),
+                        b"sdt" => break Some("content control"),
+                        _ => {},
+                    },
+                    Event::Eof => break None,
+                    _ => {},
+                }
+            }
+        },
         _ => None,
     })?;
     Some(format!(
