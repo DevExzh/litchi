@@ -36,6 +36,8 @@ mod data_bars;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 mod omissions;
 #[cfg(feature = "xlsx")]
+mod pivots;
+#[cfg(feature = "xlsx")]
 mod sorts;
 #[cfg(feature = "xlsx")]
 mod trial;
@@ -2057,6 +2059,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut tables = xlsx_tables::Tables::default();
     #[cfg(feature = "xlsx")]
     let mut extras = xlsx::Sheets::default();
+    #[cfg(feature = "xlsx")]
+    let mut pivots = pivots::Pivots::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -2141,6 +2145,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         {
             extras.grid(&child, sheets, out, &mut bars);
             tables.collect(&child, sheets, out);
+            pivots.collect(&child, sheets);
         }
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
@@ -2309,6 +2314,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             sorts::check_limit(out);
         }
         extras.finish(out, workbook, tables, bars);
+        pivots.emit(out, file);
     }
     Ok(())
 }
@@ -2463,13 +2469,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             index,
             "XLSX array or data table formulas, retaining available cached values",
         );
-    }
-    #[cfg(feature = "xlsx")]
-    if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
-        ));
     }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet

@@ -4106,7 +4106,7 @@
         },
         "blankRows": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4202,7 +4202,7 @@
         },
         "repeatLabels": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4253,6 +4253,36 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "sort": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "topN": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelFilter": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "showDataAs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "mergeLabels": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

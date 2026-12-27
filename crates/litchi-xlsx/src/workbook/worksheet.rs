@@ -244,6 +244,21 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
 }
 
 impl Worksheet {
+    /// The sole pivot with replay options, if present. Checks the definition
+    /// for those options before loading a cache.
+    pub fn replay_pivot(&self) -> Result<Option<crate::pivot::Report>> {
+        use crate::pivot::reader::reports;
+        let pkg = &self.owner.package;
+        let names = reports::table_names(pkg.get_part(self.part_uri())?.rels())?;
+        let [uri] = names.as_slice() else {
+            return Ok(None);
+        };
+        if !reports::candidate(pkg.get_part(uri)?.blob()) {
+            return Ok(None);
+        }
+        reports::eager(pkg, uri, self.name(), &Default::default()).map(Some)
+    }
+
     /// The kinds of content this worksheet stores besides its cells, from
     /// its tags and relationships alone.
     ///

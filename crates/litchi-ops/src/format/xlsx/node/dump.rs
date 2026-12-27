@@ -89,6 +89,144 @@ impl super::Node<'_> {
         .unwrap_or(false)
     }
 
+    #[cold]
+    pub(crate) fn dump_pivot(
+        &self,
+    ) -> Option<(
+        litchi_xlsx::Rect,
+        Option<litchi_xlsx::Rect>,
+        crate::Props<'static>,
+        Vec<litchi_xlsx::pivot::PivotDataField>,
+    )> {
+        use super::super::feature_write::pivot;
+        use super::{Item, SheetHandle};
+        use crate::node::Value;
+        use crate::{Key, Props};
+        use litchi_xlsx::Rect;
+        let Item::Sheet(sheet) = self.item() else {
+            return None;
+        };
+        let report = match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.replay_pivot(),
+            SheetHandle::Eager { sheet, .. } => sheet.replay_pivot(),
+        }
+        .ok()??;
+        let r = &report;
+        let t = &r.table;
+        if !r.uniform_sort()
+            || r.custom_items
+            || r.data_on_rows
+            || !r.collapsed_fields.is_empty()
+            || !r.displays_known
+            || t.source_ref.is_none()
+            || t.field_names.iter().any(|s| s.contains(','))
+            || (!r.repeat_labels
+                && !r.settings.merge_labels.unwrap_or(false)
+                && !r.settings.blank_rows.unwrap_or(false)
+                && r.selection == Default::default()
+                && r.displays
+                    .iter()
+                    .all(|d| *d == litchi_xlsx::pivot::Display::Normal))
+        {
+            return None;
+        }
+        let area = Rect::from_a1(&t.location_ref).ok()?;
+        let pages = t.filter_fields.len() as u32;
+        let start = area.start();
+        let anchor = litchi_xlsx::Address::at(
+            start
+                .row()
+                .get()
+                .checked_sub(pages + u32::from(pages > 0))?,
+            start.column().get(),
+        )
+        .ok()?;
+        let mut props = Props::new().with(Key::wire("position"), anchor.to_string());
+        for (i, spec) in pivot::PROPS.iter().enumerate() {
+            if !spec.access.add || spec.name == "grandTotals" {
+                continue;
+            }
+            let name = Key::wire(spec.name);
+            match pivot::value(r, i) {
+                Some(Value::Text(v)) => props.push(name, v.into_owned()),
+                Some(Value::Bool(v)) => props.push(name, v),
+                Some(Value::Token(v)) => props.push(name, v),
+                _ => continue,
+            };
+        }
+        let pages = if pages == 0 {
+            None
+        } else {
+            Some(
+                Rect::new(
+                    anchor,
+                    anchor.row().get() + pages,
+                    anchor.column().get() + 2,
+                )
+                .ok()?,
+            )
+        };
+        Some((area, pages, props, report.table.data_fields))
+    }
+
+    /// Compare the complete sparse result, including absent intersections.
+    /// Treat an explicit cell format as a reason to keep the saved grid.
+    #[cold]
+    pub(crate) fn same_pivot_output(
+        &self,
+        other: &Self,
+        area: litchi_xlsx::Rect,
+        pages: Option<litchi_xlsx::Rect>,
+        fields: &[litchi_xlsx::pivot::PivotDataField],
+    ) -> Option<()> {
+        use super::{Item, SheetHandle};
+        let (Item::Sheet(a), Item::Sheet(b)) = (self.item(), other.item()) else {
+            return None;
+        };
+        let table = match &b.handle {
+            SheetHandle::Source { sheet } => sheet.pivot_reports(),
+            SheetHandle::Eager { sheet, .. } => sheet.pivot_reports(),
+        }
+        .ok()?
+        .pop()?
+        .table;
+        if table.location_ref != area.a1()
+            || !table
+                .data_fields
+                .iter()
+                .map(|f| &f.display_name)
+                .eq(fields.iter().map(|f| &f.display_name))
+        {
+            return None;
+        }
+        let a = a.grid().ok()?;
+        let b = b.grid().ok()?;
+        for range in [Some(area), pages].into_iter().flatten() {
+            let mut actual = b.cells(range).ok()?;
+            for (at, cell) in a.cells(range).ok()? {
+                if actual.next() != Some((at, cell))
+                    || a.format(at).ok()?.is_some()
+                    || b.format(at).ok()?.is_some()
+                {
+                    return None;
+                }
+            }
+            if actual.next().is_some() {
+                return None;
+            }
+        }
+        let inside = |m: &litchi_xlsx::Rect| area.contains(m.start());
+        if !a
+            .merges()
+            .ok()?
+            .filter(inside)
+            .eq(b.merges().ok()?.filter(inside))
+        {
+            return None;
+        }
+        Some(())
+    }
+
     /// The kinds of content the sheet stores besides its cells.
     pub(crate) fn dump_content_kinds(&self) -> Option<litchi_sheet::content::Content> {
         use super::{Item, SheetHandle};
