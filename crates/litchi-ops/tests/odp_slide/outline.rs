@@ -378,3 +378,26 @@ fn separate_dash_refusal_keeps_compound_width_and_color() {
         }
     }
 }
+
+#[test]
+fn clearing_an_inactive_pattern_does_not_enable_the_stroke() {
+    let input = FLAT.replace("</office:automatic-styles>", r##"<style:style style:name="G" style:family="graphic"><style:graphic-properties d:stroke="none" svg:stroke-color="#BB1111" d:stroke-dash="Dormant"/></style:style></office:automatic-styles>"##)
+        .replace(r#"<d:frame p:class="title">"#,r#"<d:line d:style-name="G" svg:x1="1cm" svg:y1="1cm" svg:x2="4cm" svg:y2="2cm"/><d:frame d:style-name="G">"#);
+    for file in presentations(&input) {
+        for (path, key) in [(A, "line"), ("/slide[1]/connector[1]", "color")] {
+            for dash in ["lineDashPattern", "lineDash"] {
+                let same = file.set(path, Props::from_wire([(dash, "none")])).unwrap();
+                check(&same, path, key, "none");
+                assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+                for fields in [
+                    [(key, "#123456"), (dash, "none")],
+                    [(dash, "none"), (key, "#123456")],
+                ] {
+                    let next = file.set(path, Props::from_wire(fields)).unwrap();
+                    check(&next, path, key, "#123456");
+                    check(&next, path, "lineDash", "solid");
+                }
+            }
+        }
+    }
+}

@@ -109,6 +109,10 @@ pub(super) fn admit(
         }
         seen |= bit;
         // Clearing is a distinct request even on a slide timed at zero.
+        let clear_dash = matches!(entry.spec.name, "lineDash" | "lineDashPattern")
+            && value
+                .as_text()
+                .is_some_and(|s| s.eq_ignore_ascii_case("none"));
         let opacity;
         let value = if (matches!(kind, Kind::Shape | Kind::Placeholder)
             && entry.spec.name == "opacity"
@@ -125,11 +129,7 @@ pub(super) fn admit(
             )
         {
             &PropValue::Text(std::borrow::Cow::Borrowed("none"))
-        } else if entry.spec.name == "lineDash"
-            && value
-                .as_text()
-                .is_some_and(|s| s.eq_ignore_ascii_case("none"))
-        {
+        } else if clear_dash && entry.spec.name == "lineDash" {
             &PropValue::Text(std::borrow::Cow::Borrowed("solid"))
         } else if entry.spec.name == "advanceTime" && clears_timer(value) {
             clear_time = true;
@@ -396,7 +396,14 @@ pub(super) fn admit(
                         } else {
                             false
                         };
-                        if line {
+                        if clear_dash {
+                            let dashed = if let Some(node) = target && let Some(object) = node.object() {
+                                node.scene().connector_effects(file.content_xml()?, object,
+                                    file.automatic_styles()?, file.common_styles()?)[0]
+                            } else { false };
+                            outline.clear_dash(key, dashed)?;
+                            if !dashed { return Ok(()); }
+                        } else if line {
                             // A connector colour keeps its stored opacity.
                             outline.record(
                                 key,

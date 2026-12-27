@@ -160,6 +160,12 @@ fn marker_width(line: Option<Length>) -> i64 {
 }
 
 impl<'a> Edit<'a> {
+    pub(in crate::format::odp) fn clear_dash(&mut self, name: &'a str, active: bool) -> Result<()> {
+        self.record(name, Attr::StrokeDash, None, false)?;
+        self.dash = active.then_some("solid");
+        Ok(())
+    }
+
     pub(in crate::format::odp) fn record(
         &mut self,
         name: &'a str,
@@ -280,7 +286,9 @@ impl<'a> Edit<'a> {
             )
             .with_property_wire(key));
         }
-        if let Some(mode) = self.dash {
+        if !self.off
+            && let Some(mode) = self.dash
+        {
             // A new colour may have enabled a solid stroke in this call.
             out.retain(|(key, _)| *key != Stroke);
             out.push((Stroke, mode.into()));
