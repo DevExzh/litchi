@@ -651,8 +651,8 @@ impl File {
 
     /// [`Self::write_to`] for publications in memory. They share one sink type,
     /// since each one adds a copy of every package writer to a program.
-    pub(crate) fn publish(&self, mut sink: &mut dyn Write) -> Result<u64> {
-        self.write_to(&mut sink)
+    pub(crate) fn publish(&self, sink: &mut dyn Write) -> Result<u64> {
+        self.write_to(sink)
     }
 
     /// Publish this snapshot into an owned byte buffer in its original format.
