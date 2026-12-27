@@ -1306,6 +1306,18 @@ impl Builder {
             )?;
             fib.set_dgg_info(table_offset, dgg_info.len() as u32);
             table_stream.extend_from_slice(&dgg_info);
+            fib.append_textbox_breaks(
+                &mut table_stream,
+                crate::TextBoxBreakKind::Main,
+                &txbx_start_cps,
+                ccp_txbx,
+            );
+            fib.append_textbox_breaks(
+                &mut table_stream,
+                crate::TextBoxBreakKind::Header,
+                &hdr_txbx_start_cps,
+                ccp_hdr_txbx,
+            );
         }
 
         // Set FibBase fields
