@@ -11,12 +11,15 @@ pub(super) fn arrange(
     rows: usize,
     labels: &[Label],
     used: &[bool],
+    core: bool,
 ) -> (Vec<u32>, bool) {
     const LONG_BAND: usize = 500;
     let optional = &labels[rows..];
     let mut delay = Vec::new();
-    let (slots, ready) = slots(items, required, optional, &mut delay);
+    let (slots, ready) = slots(items, required, optional, &mut delay, core);
     let has_names = optional.iter().any(|l| l.what == NAMES);
+    let first =
+        core && (has_names || slots.len() > 2 && items[..required].iter().any(refers_to_sheet));
     let tab_count = slots.len();
     let mut moved = false;
     let mut tab = 1;
@@ -32,7 +35,7 @@ pub(super) fn arrange(
         let mut part = 2;
         if sheet {
             tab += 1;
-            keys.push((part, slots[tab], tab));
+            keys.push((if first { 0 } else { part }, slots[tab], tab));
             continue;
         }
         if i <= slots[1] {
@@ -61,6 +64,7 @@ pub(super) fn arrange(
     for (i, label) in optional.iter().enumerate() {
         tags[required + i] = (rows + i + 1) as u32;
         keys.push(match label.what {
+            NAMES if core => (1, i, 0),
             NAMES => {
                 let sheet = ready.get(i).copied().unwrap_or(1);
                 let unused = label.name.is_none_or(|n| used.get(n) != Some(&true));
@@ -70,7 +74,7 @@ pub(super) fn arrange(
                     tab_count + (1 + usize::from(unused)) * optional.len() + i,
                 )
             },
-            super::AREA | super::TITLES if has_names => (
+            super::AREA | super::TITLES if has_names && !core => (
                 2,
                 slots.get(label.sheet).copied().unwrap_or(0),
                 tab_count + i,
@@ -115,6 +119,7 @@ fn slots(
     required: usize,
     labels: &[Label],
     delay: &mut Vec<(usize, usize)>,
+    core: bool,
 ) -> (Vec<usize>, Vec<usize>) {
     use litchi_sheet::formula::{Expr, SheetScope, text};
     use std::collections::HashMap;
@@ -137,10 +142,12 @@ fn slots(
             .and_then(crate::PropValue::as_text)
         {
             tabs[number] = i;
-            sheets.insert(name.to_uppercase(), number);
+            if !core {
+                sheets.insert(name.to_uppercase(), number);
+            }
         }
     }
-    if tabs.len() == 2 {
+    if core || tabs.len() == 2 {
         return (tabs, Vec::new());
     }
     sheets.entry("SHEET1".to_owned()).or_insert(1);
@@ -218,6 +225,35 @@ fn slots(
     (tabs, ready)
 }
 
+fn refers_to_sheet(item: &BatchItem<'_>) -> bool {
+    item.props
+        .as_ref()
+        .and_then(|props| props.get(Key::wire("formula")))
+        .and_then(crate::PropValue::as_text)
+        .is_some_and(|formula| {
+            formula.contains('!') && formula.split('"').step_by(2).any(|part| part.contains('!'))
+        })
+}
+
+/// Whether a replay can come near a limit. A quarter of the history leaves
+/// room for what the coarse measure does not see.
+pub(super) fn core_near(items: &[BatchItem<'static>]) -> bool {
+    const MANY_ROWS: usize = 30_000;
+    const LONG_TEXT: usize = 4 * 1024 * 1024;
+    let rows = items.iter().filter(|item| {
+        let path = item.path.as_deref();
+        path.is_some_and(|path| path.contains(':') && row_sheet(path).is_some())
+    });
+    let text = items.iter().flat_map(|item| item.props.iter());
+    let text = text.flat_map(|props| props.iter());
+    rows.map(extent).sum::<usize>() > MANY_ROWS
+        || text
+            .map(|(_, v)| v.as_text().map_or(0, str::len))
+            .sum::<usize>()
+            > LONG_TEXT
+        || core_history(&mut items.iter()) > SemanticLimits::default().max_snapshot_bytes() / 4
+}
+
 /// Whether a replay can come near a limit. A quarter of the history leaves
 /// room for what the coarse measure does not see.
 pub(super) fn near_limit(items: &[BatchItem<'static>], grid_only: bool) -> bool {
@@ -272,6 +308,12 @@ pub(super) fn near_limit(items: &[BatchItem<'static>], grid_only: bool) -> bool 
 /// before and after it. Consecutive plain cells share an edit, also with the
 /// rows between them.
 pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    measure(items, false)
+}
+pub(super) fn core_history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    measure(items, true)
+}
+fn measure(items: &mut dyn Iterator<Item = &BatchItem<'static>>, core: bool) -> usize {
     // A longer stretch of cells between two rows splits the edit.
     const STRETCH: usize = 30;
     // A column command writes an element for each of its columns, but only its
@@ -324,7 +366,7 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
                 128 + 16 * props.len()
             },
             Some("hyperlink") => 128 + 16 * props.len(),
-            Some("table") => {
+            Some("table") if !core => {
                 let area = props
                     .get(Key::wire("ref"))
                     .and_then(crate::PropValue::as_text)
@@ -339,7 +381,8 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
         part += bytes;
         // Classic additions on one sheet share their endpoints. A new
         // worksheet or a priority or extension edit ends that run.
-        let classic = item.kind.as_deref() == Some("conditionalFormatting")
+        let classic = !core
+            && item.kind.as_deref() == Some("conditionalFormatting")
             && props.get(Key::wire("type")).is_some();
         if rules && classic {
             history = history.saturating_add(4 * bytes);

@@ -24,12 +24,19 @@ impl Bars {
     pub(super) fn collect(
         &mut self,
         node: &crate::format::xlsx::Node<'_>,
+        core: bool,
         index: usize,
         other: bool,
     ) {
-        let (rules, skipped_bars, skipped) = node
+        let (mut rules, skipped_bars, skipped) = node
             .dump_rules(other)
             .unwrap_or_else(|_| (Vec::new(), !other, other));
+        if core {
+            rules.retain(|(_, p)| p.get(Key::wire("axisPosition")).is_some());
+            for (i, (priority, _)) in rules.iter_mut().enumerate() {
+                *priority = i as i32 + 1;
+            }
+        }
         if skipped || skipped_bars || !rules.is_empty() {
             self.0.push(Sheet {
                 index,
@@ -42,6 +49,19 @@ impl Bars {
 
     pub(super) fn len(&self) -> usize {
         self.0.iter().map(|s| s.commands.len()).sum()
+    }
+
+    pub(super) fn emit_core(self, out: &mut Out) {
+        for sheet in self.0 {
+            let path = format!("/sheet[{}]", sheet.index);
+            for command in sheet.commands {
+                if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations()
+                {
+                    return;
+                }
+                out.add(&path, ElementKind::ConditionalFormatting, command.props);
+            }
+        }
     }
 
     pub(super) fn emit(

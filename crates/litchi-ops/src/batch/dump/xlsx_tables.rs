@@ -6,9 +6,10 @@ use litchi_xlsx::{Rect, Table};
 
 #[derive(Default)]
 pub(super) struct Tables {
-    items: Vec<(usize, Props<'static>)>,
+    items: Vec<(usize, Props<'static>, usize)>,
     names: std::collections::HashSet<String>,
-    truncated: bool,
+    table_bytes: usize,
+    history: usize,
 }
 
 impl Tables {
@@ -24,8 +25,20 @@ impl Tables {
             Ok(parts) => {
                 for part in parts {
                     let table = part.table();
-                    if self.items.len() >= SemanticLimits::default().max_operations() {
-                        self.truncated = true;
+                    // Each new part, relationship and header stays in both endpoints
+                    // of every following table edit. Bound the plan before comparing
+                    // more ranges, even for a sheet with thousands of declarations.
+                    if out.xlsx_core {
+                        self.table_bytes = self.table_bytes.saturating_add(6 * 1024);
+                        for col in &table.columns {
+                            self.table_bytes =
+                                self.table_bytes.saturating_add(1024 + 24 * col.name.len());
+                        }
+                        self.history = self.history.saturating_add(self.table_bytes);
+                    } else if self.items.len() >= SemanticLimits::default().max_operations() {
+                        self.history = usize::MAX;
+                    }
+                    if self.history > SemanticLimits::default().max_snapshot_bytes() {
                         break;
                     }
                     if let Some((area, props, complete)) = properties(node, table)
@@ -33,7 +46,7 @@ impl Tables {
                         && self.names.insert(table.name.to_uppercase())
                     {
                         areas.push(area);
-                        self.items.push((index, props));
+                        self.items.push((index, props, self.table_bytes));
                         skipped |= !complete
                             || table.sort_state.is_some()
                             || table.columns.iter().any(|c| {
@@ -60,11 +73,45 @@ impl Tables {
     }
 
     pub(super) fn emit(self, out: &mut Out, label: &mut dyn FnMut(usize)) {
-        for (index, props) in self.items {
+        for (index, props, _) in self.items {
             label(index);
             out.add(&format!("/sheet[{index}]"), ElementKind::Table, props);
         }
-        if self.truncated {
+        if self.history > SemanticLimits::default().max_snapshot_bytes() {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump omitted XLSX tables at the replay limit",
+            ));
+        }
+    }
+
+    pub(super) fn emit_core(self, out: &mut Out) {
+        let mut truncated = self.history > SemanticLimits::default().max_snapshot_bytes();
+        if self.items.is_empty() && !truncated {
+            return;
+        }
+        // Include the workbook's fixed parts, cell markup and escaped strings.
+        // The worksheet can occur four times (two owners and two patch images).
+        let mut charge = 320usize * 1024;
+        for item in &out.items {
+            charge = charge.saturating_add(1024);
+            if let Some(props) = &item.props {
+                for (_, value) in props.iter() {
+                    charge = charge.saturating_add(24 * value.as_text().map_or(0, str::len));
+                }
+            }
+        }
+        let mut remaining = SemanticLimits::default().max_snapshot_bytes();
+        for (index, props, table_bytes) in self.items {
+            let charge = charge.saturating_add(table_bytes);
+            if out.items.len() >= SemanticLimits::default().max_operations() || charge > remaining {
+                truncated = true;
+                break;
+            }
+            remaining -= charge;
+            out.add(&format!("/sheet[{index}]"), ElementKind::Table, props);
+        }
+        if truncated {
             out.warnings.push(Error::new(
                 Code::UnsupportedElement,
                 "dump omitted XLSX tables at the replay limit",

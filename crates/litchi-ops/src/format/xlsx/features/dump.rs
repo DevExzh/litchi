@@ -10,6 +10,7 @@ use litchi_xlsx::data_validation::{Source, Validation, ValidationType};
 impl Node<'_> {
     pub(crate) fn dump_validations(
         &self,
+        core: bool,
         other: &mut dyn FnMut(&'static str),
         add: &mut dyn FnMut(Props<'static>),
     ) -> Option<()> {
@@ -41,6 +42,9 @@ impl Node<'_> {
         for collection in sheet.handle.validations().ok()? {
             // Add creates a core rule. Collection-wide switches and window
             // placement have no independent batch assignments.
+            if core && (collection.source() != Source::Core || collection.disable_prompts()) {
+                continue;
+            }
             skipped |= collection.disable_prompts()
                 || collection.x_window().is_some()
                 || collection.y_window().is_some();

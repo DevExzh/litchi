@@ -32,7 +32,7 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
         #[cfg(feature = "xlsx")]
         Node::Xlsx(node) => {
             let links = node.dump_drawing_links();
-            if links.present {
+            if links.present && !out.xlsx_core {
                 let (pictures, objects) = out.xlsx_drawings.collect(node, index, links.images);
                 warn_objects(out, index, pictures, objects);
             }

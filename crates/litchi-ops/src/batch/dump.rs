@@ -435,6 +435,8 @@ struct Out {
     #[cfg(feature = "xlsx")]
     xlsx_drawings: xlsx::Drawings,
     #[cfg(feature = "xlsx")]
+    xlsx_core: bool,
+    #[cfg(feature = "xlsx")]
     omitted_arrays: bool,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
@@ -525,6 +527,8 @@ impl Out {
             external_sheet: 0,
             #[cfg(feature = "xlsx")]
             xlsx_drawings: Default::default(),
+            #[cfg(feature = "xlsx")]
+            xlsx_core: false,
             #[cfg(feature = "xlsx")]
             omitted_arrays: false,
             #[cfg(feature = "docx")]
@@ -2298,8 +2302,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
-        extras.titles(workbook);
-        extras.names(out, workbook);
+        if out.xlsx_core {
+            extras.names(out, workbook);
+            extras.titles(workbook);
+        } else {
+            extras.titles(workbook);
+            extras.names(out, workbook);
+        }
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2356,11 +2365,21 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
+        if out.xlsx_core {
+            std::mem::take(&mut bars).emit_core(out);
+            std::mem::take(&mut tables).emit_core(out);
+        }
         if sorted {
             sorts::check_limit(out);
         }
         let recreated = pivots.emit(out, file);
-        extras.finish(out, workbook, &recreated, tables, bars);
+        extras.finish(out, workbook, &recreated, tables, bars, &|| {
+            let mut core = Out::new(format);
+            core.xlsx_core = true;
+            core.items.push(meta());
+            self::workbook(&mut core, root, file, format).ok()?;
+            Some(core)
+        });
     }
     Ok(())
 }
@@ -2642,7 +2661,7 @@ fn cell_content(_out: &mut Out, cell: &Node<'_>) -> Result<(Option<String>, Opti
     }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
-        return node.dump_content(&mut _out.omitted_arrays);
+        return node.dump_content(&mut _out.omitted_arrays, _out.xlsx_core);
     }
     let mut kind = None;
     let mut formula = None;
@@ -2700,14 +2719,27 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
-    } else if !text.is_empty()
-        // A present text cache becomes a stored string on replay. Both
-        // may be empty. A missing cache has neither string type.
-        || (out.format == FileFormat::Xlsx && matches!(kind.as_deref(),Some("String" | "SharedString")))
-    {
+    } else if !text.is_empty() || {
+        #[cfg(feature = "xlsx")]
+        {
+            out.format == FileFormat::Xlsx
+                && !out.xlsx_core
+                && matches!(kind.as_deref(), Some("String" | "SharedString"))
+        }
+        #[cfg(not(feature = "xlsx"))]
+        {
+            false
+        }
+    } {
         #[cfg(feature = "xlsx")]
         if out.format == FileFormat::Xlsx {
-            xlsx::cached_type(&mut content, kind.as_deref(), &text);
+            if out.xlsx_core {
+                if kind.as_deref() == Some("Error") {
+                    content.push(crate::Key::wire("type"), "error");
+                }
+            } else {
+                xlsx::cached_type(&mut content, kind.as_deref(), &text);
+            }
         }
         #[cfg(feature = "xlsb")]
         if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {

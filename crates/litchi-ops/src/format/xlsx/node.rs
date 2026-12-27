@@ -1177,6 +1177,7 @@ impl<'f> Node<'f> {
     pub(crate) fn dump_content(
         &self,
         omitted: &mut bool,
+        core: bool,
     ) -> Result<(Option<String>, Option<String>)> {
         self.file.0.owner.finish(|| {
             let Item::Cell(item) = &self.item else {
@@ -1186,11 +1187,12 @@ impl<'f> Node<'f> {
                 CellState::Stored(cell) => {
                     let formula = match cell {
                         xlsx::Cell::Formula(f)
-                            if matches!(
-                                f.kind(),
-                                xlsx::formula::Kind::Array { .. }
-                                    | xlsx::formula::Kind::DataTable { .. }
-                            ) =>
+                            if !core
+                                && matches!(
+                                    f.kind(),
+                                    xlsx::formula::Kind::Array { .. }
+                                        | xlsx::formula::Kind::DataTable { .. }
+                                ) =>
                         {
                             *omitted = true;
                             None

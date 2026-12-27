@@ -39,13 +39,27 @@ pub(super) type Weigh<'a> = &'a dyn Fn(&mut dyn Iterator<Item = &BatchItem<'stat
 /// learn where the item stood, so an item may be optional only if no other
 /// item addresses something by a position that changes without it.
 ///
-/// Returns false if even the required items fail in either mode. In that
-/// case only the required items remain, ready for an alternate encoding.
 pub(super) fn settle(
     format: FileFormat,
     items: &mut Items,
     ranks: &mut Vec<u32>,
     near: bool,
+    weigh: Weigh<'_>,
+    omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
+) {
+    settle_with(format, items, ranks, near, false, weigh, omit);
+}
+
+/// A non-strict projection reproduces the scalar plan even if it can
+/// only replay atomically. It is never published without a strict check.
+/// Returns false if even the required items fail in either mode. In that
+/// case only the required items remain, ready for an alternate encoding.
+pub(super) fn settle_with(
+    format: FileFormat,
+    items: &mut Items,
+    ranks: &mut Vec<u32>,
+    near: bool,
+    strict: bool,
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
 ) -> bool {
@@ -60,11 +74,15 @@ pub(super) fn settle(
     if !near || items.len() > SemanticLimits::default().max_operations() {
         return items.len() <= SemanticLimits::default().max_operations();
     }
+    if !strict && kept == 0 {
+        return true;
+    }
+    let mut single = strict.then_some(true);
     let Ok(blank) = create(format) else {
         return false;
     };
     for margin in MARGINS.into_iter().map(Some).chain([None]) {
-        let Some(refusal) = refused(&blank, items) else {
+        let Some(refusal) = refused(&blank, items, ranks, &mut single) else {
             return true;
         };
         if kept == 0 {
@@ -94,8 +112,11 @@ pub(super) fn settle(
             (Some(_), None) => kept / 2,
         };
         cut(items, ranks, kept, omit);
+        if !strict && kept == 0 {
+            return true;
+        }
     }
-    refused(&blank, items).is_none()
+    refused(&blank, items, ranks, &mut single).is_none()
 }
 
 /// Keep the optional items of the first `kept` ranks.
@@ -124,13 +145,20 @@ fn cut(
 
 /// Check a required sequence before selecting a more compact encoding.
 /// Both modes must accept it, even when none of its commands is optional.
+#[cfg(feature = "xlsx")]
 pub(super) fn accepts(format: FileFormat, items: &[BatchItem<'static>]) -> bool {
-    create(format).is_ok_and(|blank| refused(&blank, items).is_none())
+    create(format).is_ok_and(|blank| refused(&blank, items, &[], &mut Some(true)).is_none())
 }
 
 /// Where a replay is refused: at an item, or as a whole when it is
-/// published. Each mode can retain a different amount of history.
-fn refused(blank: &File, items: &[BatchItem<'static>]) -> Option<Option<usize>> {
+/// published. Best effort counts unless the required items fail in it alone,
+/// which `single` remembers.
+fn refused(
+    blank: &File,
+    items: &[BatchItem<'static>],
+    ranks: &[u32],
+    single: &mut Option<bool>,
+) -> Option<Option<usize>> {
     match blank.batch(items, BatchMode::Atomic) {
         Err(error) => return Some(error.item()),
         Ok(commit) => {
@@ -139,6 +167,20 @@ fn refused(blank: &File, items: &[BatchItem<'static>]) -> Option<Option<usize>> 
             }
         },
     }
+    if *single == Some(false) {
+        return None;
+    }
+    let at = best_effort(blank, &mut items.iter())?;
+    let required = &mut items.iter().zip(ranks).filter(|(_, rank)| **rank == 0);
+    let single =
+        single.get_or_insert_with(|| best_effort(blank, &mut required.map(|r| r.0)).is_none());
+    single.then_some(at)
+}
+
+fn best_effort(
+    blank: &File,
+    items: &mut dyn Iterator<Item = &BatchItem<'static>>,
+) -> Option<Option<usize>> {
     match blank.batch(items, BatchMode::BestEffort) {
         Err(error) => Some(error.item()),
         Ok(commit) => commit
@@ -192,10 +234,11 @@ fn a_failed_required_sequence_needs_another_plan() {
     item.path = Some("/sheet[9]/A1".into());
     item.props = Some(crate::Props::from_wire([("value", "1")]));
     let mut items = vec![item.clone(), item];
-    assert!(!settle(
+    assert!(!settle_with(
         FileFormat::Xlsx,
         &mut items,
         &mut vec![0, 1],
+        true,
         true,
         &|i| i.count(),
         &mut |_, _, _| {}

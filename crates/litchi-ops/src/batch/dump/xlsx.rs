@@ -3,6 +3,7 @@ use super::{BatchItem, ElementKind, Node, Out, Props, trial};
 use crate::{Key, transaction::SemanticLimits};
 
 mod blocks;
+mod core;
 mod filter;
 mod omitted;
 mod order;
@@ -201,6 +202,7 @@ impl Sheets {
         let content = node.dump_content_kinds();
         bars.collect(
             node,
+            out.xlsx_core,
             index,
             content.as_ref().is_some_and(|c| c.conditional_formatting),
         );
@@ -223,7 +225,7 @@ impl Sheets {
         }
         let mut other = Vec::new();
         if node
-            .dump_validations(&mut |kind| other.push(kind), &mut |p| {
+            .dump_validations(out.xlsx_core, &mut |kind| other.push(kind), &mut |p| {
                 self.add(index, "data validations", ElementKind::DataValidation, p)
             })
             .is_none()
@@ -413,6 +415,7 @@ impl Sheets {
         }
         let items = &mut self.items;
         self.unnamed = node.dump_names(
+            out.xlsx_core,
             &mut out.warnings,
             &mut managed,
             &mut |index, name, props| {
@@ -428,7 +431,9 @@ impl Sheets {
         // The worksheet is the sole writer of print names. Give each
         // setting the same dependency rank as the name it restores.
         for item in items {
-            if let Some(area) = print_name(&item.props) {
+            if !out.xlsx_core
+                && let Some(area) = print_name(&item.props)
+            {
                 item.name = managed.get(&(item.index, area)).copied().flatten();
             }
         }
@@ -542,6 +547,7 @@ impl Sheets {
         pivots: &[(usize, litchi_xlsx::Rect)],
         tables: super::xlsx_tables::Tables,
         bars: super::data_bars::Bars,
+        project: &dyn Fn() -> Option<Out>,
     ) {
         if !pivots.is_empty() {
             self.omit_pivot_merges(pivots);
@@ -568,7 +574,11 @@ impl Sheets {
             crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
         }
         let mut styles = Vec::new();
-        let grid = blocks::prepare(out, extra, &mut styles);
+        let grid = if out.xlsx_core {
+            None
+        } else {
+            blocks::prepare(out, extra, &mut styles)
+        };
         let mut labels = Vec::new();
         self.make_room(out, &mut labels);
         let required = out.items.len();
@@ -624,6 +634,11 @@ impl Sheets {
         );
         // Rows that main content needs the room of come first in `labels`.
         let rows = labels.len() - (out.items.len() - required);
+        if out.xlsx_core {
+            core::project(&mut self, out, book, required, rows, &labels);
+            self.skipped.emit(out);
+            return;
+        }
         let crowded = out.items.len() > SemanticLimits::default().max_operations();
         let dependencies = labels.iter().any(|l| l.name.is_some() || l.what == TABLES);
         let check_uses =
@@ -631,22 +646,35 @@ impl Sheets {
         let mut referenced_tables = std::collections::HashSet::new();
         let used = if check_uses {
             let collect = labels.iter().any(|l| l.what == TABLES);
-            book.dump_name_uses(&out.items, collect.then_some(&mut referenced_tables))
+            book.dump_name_uses(false, &out.items, collect.then_some(&mut referenced_tables))
         } else {
             Vec::new()
         };
-        let (tags, moved) = order::arrange(&mut out.items, required, rows, &labels, &used);
+        let (tags, moved) = order::arrange(&mut out.items, required, rows, &labels, &used, false);
         // An unchanged grid has already passed the grid check. Measure
         // any new or reordered sequence in its actual replay order.
         let changed = !labels.is_empty() || moved;
         let near = grid.is_some() || changed && order::near_limit(&out.items, false);
         if near || crowded {
             let used = if dependencies && !check_uses {
-                book.dump_name_uses(&out.items, Some(&mut referenced_tables))
+                book.dump_name_uses(false, &out.items, Some(&mut referenced_tables))
             } else {
                 used
             };
-            let (ranks, by_rank, protected) = rank(
+            if !crowded && trial::accepts(out.format, &out.items) {
+                self.skipped.emit(out);
+                book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
+                return;
+            }
+            if let Some(core) = project()
+                && trial::accepts(out.format, &core.items)
+            {
+                core::extend(&mut self, out, core, &labels, &tags, &used);
+                self.skipped.emit(out);
+                book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
+                return;
+            }
+            let (ranks, by_rank) = rank(
                 &out.items,
                 tags,
                 &mut labels,
@@ -659,7 +687,7 @@ impl Sheets {
                 by_rank: &by_rank,
                 sheets: &mut self,
             }
-            .settle(out, ranks, near, protected);
+            .reduce(out, ranks);
         }
         self.skipped.emit(out);
         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
@@ -744,7 +772,7 @@ fn rank(
     used: &[bool],
     tables: &std::collections::HashSet<String>,
     grid: Option<usize>,
-) -> (Vec<u32>, Vec<usize>, u32) {
+) -> (Vec<u32>, Vec<usize>) {
     // The verified prefix needs its own sheets, not every tab in the
     // source. Sheet creation alone can exhaust the history on large books.
     let required_tab = grid.map_or(usize::MAX, |prefix| {
@@ -810,14 +838,14 @@ fn rank(
             labels[*tag as usize - 1].what = USED_TABLES;
         }
     }
-    // Preserve the commands of an ordinary worksheet replay together.
-    // If that alone fails, their order here is also their fallback priority.
-    const OPTIONAL: u8 = 13;
+    number(tags, labels, used)
+}
+
+fn number(tags: Vec<u32>, labels: &[Label], used: &[bool]) -> (Vec<u32>, Vec<usize>) {
     let class = |label: &Label| match label.what {
         "sheets" => 0,
         USED_TABLES => 1,
         NAMES | HIDDEN | AREA | TITLES if label.name.is_some_and(|name| used[name]) => 1,
-        LINKED => 2,
         TABLES => 3,
         "merged ranges" => 4,
         NAMES => 6,
@@ -826,12 +854,11 @@ fn rank(
         "page breaks" => 9,
         "notes" => 10,
         ROWS => 11,
-        PREFIX | EXTENSION => 12,
-        CELLS => OPTIONAL,
+        CELLS => 12,
         CACHES => 14,
         FORMATTING => 15,
         HIDDEN => 16,
-        RULES => 17,
+        LINKED | RULES | PREFIX | EXTENSION => 17,
         "pictures" | "shapes" => 18,
         _ => 5,
     };
@@ -848,8 +875,7 @@ fn rank(
             tag => ranks[tag as usize - 1],
         })
         .collect();
-    let protected = by_rank.partition_point(|&i| class(&labels[i]) < OPTIONAL);
-    (tags, by_rank, protected as u32)
+    (tags, by_rank)
 }
 
 fn sheet_number(path: &str) -> Option<usize> {

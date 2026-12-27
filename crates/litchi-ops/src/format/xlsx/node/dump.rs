@@ -453,6 +453,7 @@ impl super::Node<'_> {
     /// Returns the others, by their position in the workbook.
     pub(crate) fn dump_names(
         &self,
+        core: bool,
         warnings: &mut Vec<crate::Error>,
         managed: &mut std::collections::HashMap<(usize, bool), Option<usize>>,
         add: &mut dyn FnMut(usize, usize, crate::Props<'static>),
@@ -496,7 +497,8 @@ impl super::Node<'_> {
                 chain.push(i);
                 let n = &names[i];
                 let b = &table.entries()[i];
-                if !super::super::names::valid_name(&n.name)
+                if (core && (n.hidden || b.builtin.is_some()))
+                    || !super::super::names::valid_name(&n.name)
                     || b.kind.is_procedure()
                     || !table.unique(i)
                     || n.local_sheet_id.is_some_and(|id| {
@@ -511,16 +513,11 @@ impl super::Node<'_> {
                     break false;
                 };
                 match &expr {
-                    Expr::Number(_)
-                    | Expr::Bool(_)
-                    | Expr::Text(_)
-                    | Expr::Error(_)
-                    | Expr::Array(_) => break true,
+                    Expr::Number(_) | Expr::Bool(_) | Expr::Text(_) => break true,
+                    Expr::Error(_) | Expr::Array(_) => break !core,
                     Expr::Reference(r) => {
-                        break matches!(
-                            r.scope,
-                            SheetScope::Local | SheetScope::Sheet(_) | SheetScope::Span(..)
-                        );
+                        break matches!(r.scope, SheetScope::Local | SheetScope::Sheet(_))
+                            || (!core && matches!(r.scope, SheetScope::Span(..)));
                     },
                     Expr::Name(_) => {
                         let Some(target) =
@@ -577,6 +574,7 @@ impl super::Node<'_> {
     #[cold]
     pub(crate) fn dump_name_uses(
         &self,
+        core: bool,
         items: &[crate::BatchItem<'_>],
         tables: Option<&mut std::collections::HashSet<String>>,
     ) -> Vec<bool> {
@@ -598,6 +596,9 @@ impl super::Node<'_> {
             }
         };
         bindings.each_use(items, tables, &mut |_, _, name| retain(name));
+        if core {
+            return used;
+        }
         // An alias can be used by a validation, a rule or INDIRECT. Keep
         // its target chain ahead of unrelated declarations even when no
         // cell formula names the alias directly.

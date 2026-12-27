@@ -862,3 +862,40 @@ fn a_forward_local_name_delays_only_the_using_cell() {
         assert!(reopened.get("/Sheet1/dataValidation[1]").is_ok());
     }
 }
+
+#[test]
+fn empty_text_does_not_displace_formulas_or_formats_in_the_replay_prefix() {
+    use std::fmt::Write as _;
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let source = settings::modify(&blank.to_bytes().unwrap(), |parts| {
+        let styles = parts.get_mut("xl/styles.xml").unwrap();
+        *styles=styles.replace(r#"<cellXfs count="1">"#,r#"<cellXfs count="2">"#).replace("</cellXfs>",r#"<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>"#);
+        let mut data = String::from(
+            r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t/></is></c></row>"#,
+        );
+        let text = "z".repeat(960);
+        for i in 2..=16_002 {
+            write!(data, r#"<row r="{i}">"#).unwrap();
+            match i {
+                2..=16 => write!(data, r#"<c r="A{i}" s="1"><v>{i}</v></c>"#),
+                10_000 => write!(data, r#"<c r="A{i}"><f>40+2</f></c>"#),
+                _ => write!(data, r#"<c r="A{i}" t="str"><v>{text}</v></c>"#),
+            }
+            .unwrap();
+            data.push_str("</row>");
+        }
+        data.push_str("</sheetData>");
+        let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+        *sheet = sheet.replace("<sheetData/>", &data);
+    });
+    let dump = open_bytes_owner(source, false).dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        let bytes = replay.file().to_bytes().unwrap();
+        let xml = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
+        assert!(xml.contains("<f>40+2</f>"));
+        assert_eq!(xml.matches(" s=\"").count(), 15);
+        assert!(xml.matches("<c ").count() >= 9_999);
+        assert!(open_bytes_owner(bytes, false).get("/Sheet1/A10000").is_ok());
+    }
+}
