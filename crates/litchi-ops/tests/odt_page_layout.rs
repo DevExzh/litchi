@@ -13,6 +13,7 @@ fn flat(styles: &str) -> File {
     xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
     xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
     xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+    xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
     xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
     {styles}
     <o:body><o:text><t:p>  keep <t:s/> this  </t:p></o:text></o:body>
@@ -401,5 +402,99 @@ fn one_column_retains_the_gap_silently_and_allows_resetting_the_rule() {
             .unwrap();
         assert_eq!(prop(kept.file(), "columns").as_deref(), Some("1"));
         assert_eq!(prop(kept.file(), "marginLeft").as_deref(), Some("1cm"));
+    }
+}
+
+#[test]
+fn facing_pages_and_gutter_share_one_layout() {
+    let file = flat(
+        r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin="2cm"/></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Header</t:p></s:header><s:footer><t:p>Footer</t:p></s:footer></s:master-page></o:master-styles>"#,
+    );
+    let cases = [
+        ("marginGutter", "0.4cm", "0.3cm"),
+        ("mirrorMargins", "true", "false"),
+    ];
+    let attrs = Props::from_wire(cases.map(|(key, value, _)| (key, value)));
+    let before = file.to_bytes().unwrap();
+    let changed = file
+        .edit(|tx| {
+            tx.set("/", attrs.clone())?;
+            Ok(())
+        })
+        .unwrap();
+    let bytes = changed.file().to_bytes().unwrap();
+    let saved = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(saved.set("/", attrs).unwrap().to_bytes().unwrap(), bytes);
+    let dump = saved.dump().unwrap();
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for (key, a, b) in cases {
+        assert_eq!(prop(&saved, key).as_deref(), Some(a), "{key}");
+        assert_eq!(prop(replay.file(), key).as_deref(), Some(a), "{key}");
+        let items = [b, a].map(|v| set_root(Props::from_wire([(key, v)])));
+        assert_eq!(
+            prop(saved.batch(&items, BatchMode::Atomic).unwrap().file(), key).as_deref(),
+            Some(a)
+        );
+    }
+    assert_eq!(
+        changed
+            .patch()
+            .inverse()
+            .apply(changed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}
+
+#[test]
+fn region_geometry_is_not_exposed_as_an_editable_distance() {
+    for height in [
+        r#"f:min-height="42pt""#,
+        r#"svg:height="36pt""#,
+        r#"f:min-height="14pt""#,
+        "",
+    ] {
+        let file = flat(&format!(
+            r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="36pt" f:margin-bottom="30pt"/><s:header-style><s:header-footer-properties {height}/></s:header-style><s:footer-style><s:header-footer-properties {height}/></s:footer-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>A</t:p><t:p>B</t:p></s:header><s:footer><t:p>C</t:p></s:footer></s:master-page></o:master-styles>"#
+        ));
+        for key in ["marginHeader", "marginFooter"] {
+            for value in ["24pt", "18pt", "95pt"] {
+                let err = file.set("/", Props::from_wire([(key, value)])).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert_eq!(err.property_wire(), Some(key));
+            }
+            assert!(prop(&file, key).is_none());
+        }
+        let dump = file.dump().unwrap();
+        if !height.is_empty() {
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|e| e.property_wire() == Some("pageLayout"))
+                    .count(),
+                1
+            );
+        }
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for key in ["marginTop", "marginBottom"] {
+            assert_eq!(prop(replay.file(), key), prop(&file, key));
+        }
+        for item in dump.items() {
+            if let Some(props) = &item.props {
+                assert!(
+                    !props
+                        .iter()
+                        .any(|(key, _)| matches!(key.as_str(), "marginHeader" | "marginFooter"))
+                );
+            }
+        }
     }
 }

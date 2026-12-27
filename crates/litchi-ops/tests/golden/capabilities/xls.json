@@ -574,7 +574,7 @@
             "Unknown"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1143,6 +1143,25 @@
             "justify",
             "centerContinuous",
             "distributed"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "value": {
+          "type": "scalar",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error"
           ],
           "add": false,
           "set": true,
@@ -3873,6 +3892,24 @@
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (OLE property sets)",
       "reason": "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped"
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "conditionalFormatting",
+      "context": "rule-formulas",
+      "code": "unsupported_capability",
+      "followUp": "Use a cell reference or a defined name for the rule operand.",
+      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "dataValidation",
+      "context": "rule-formulas",
+      "code": "unsupported_capability",
+      "followUp": "Use a cell reference or a defined name for the rule operand.",
+      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
     },
     {
       "subject": "operation",

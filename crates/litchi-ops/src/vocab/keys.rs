@@ -93,7 +93,7 @@ pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
 /// `autoFilter` (string): sheet in ods, xls, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
-/// `autoHyphenation` (bool): document in doc, docx.
+/// `autoHyphenation` (bool): document in doc, docx, odm, odt, oth.
 pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
 /// `autoPlay` (bool): audio, media, video in pptx.
@@ -567,7 +567,7 @@ pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 /// `defaultSubtotal` (bool): pivottable in xlsb, xlsx.
 pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
-/// `defaultTabStop` (string): document in doc, docx.
+/// `defaultTabStop` (string): document in doc, docx, odm, odt, oth.
 pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
 /// `delay` (int): animation in ppt, pptx.
@@ -1008,7 +1008,7 @@ pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 /// `keywords` (list | string): document, metadata, presentation, workbook in doc, docx, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
-/// `kinsoku` (bool): document, paragraph, style in doc, docx.
+/// `kinsoku` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
 pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
 /// `label` (string): series in odc.
@@ -1176,7 +1176,7 @@ pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 /// `marginFooter` (length): document, section in doc, docx, rtf.
 pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
-/// `marginGutter` (length): document, section in doc, docx, rtf.
+/// `marginGutter` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
 /// `marginHeader` (length): document, section in doc, docx, rtf.
@@ -1278,7 +1278,7 @@ pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 /// `mirrorIndents` (bool): paragraph in doc, docx.
 pub const MIRROR_INDENTS: PropKey<bool> = PropKey::new("mirrorIndents");
 
-/// `mirrorMargins` (bool): document in doc, docx.
+/// `mirrorMargins` (bool): document in doc, docx, odm, odt, oth.
 pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
 /// `miterLimit` (int | number): connector, placeholder, shape in ppt, pptx.
@@ -1386,7 +1386,7 @@ pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 /// `overflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const OVERFLOW_BIN: PropKey<f64> = PropKey::new("overflowBin");
 
-/// `overflowPunct` (bool): document, paragraph, style in doc, docx.
+/// `overflowPunct` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
 pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
 /// `overlap` (int): chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -4488,41 +4488,41 @@ pub mod detectedtable {
 pub mod doc_defaults {
     use super::*;
 
-    /// `docDefaults.bold` (bool): document in doc, docx.
+    /// `docDefaults.bold` (bool): document in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
 
-    /// `docDefaults.color` (color): document in doc, docx.
+    /// `docDefaults.color` (color): document in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
 
-    /// `docDefaults.font` (string): document in doc, docx.
+    /// `docDefaults.font` (string): document in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
 
-    /// `docDefaults.fontSize` (font-size): document in doc, docx.
+    /// `docDefaults.fontSize` (font-size): document in doc, docx, odm, odt, oth.
     pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
 
-    /// `docDefaults.italic` (bool): document in doc, docx.
+    /// `docDefaults.italic` (bool): document in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
 
-    /// `docDefaults.lineSpacing` (string): document in doc, docx.
+    /// `docDefaults.lineSpacing` (string): document in doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
 
-    /// `docDefaults.rtl` (bool): document in doc, docx.
+    /// `docDefaults.rtl` (bool): document in doc, docx, odm, odt, oth.
     pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
 
-    /// `docDefaults.spaceAfter` (length): document in doc, docx.
+    /// `docDefaults.spaceAfter` (length): document in doc, docx, odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
 
-    /// `docDefaults.spaceBefore` (length): document in doc, docx.
+    /// `docDefaults.spaceBefore` (length): document in doc, docx, odm, odt, oth.
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
 
     /// The `docDefaults.font.*` properties.
     pub mod font {
         use super::*;
 
-        /// `docDefaults.font.complexScript` (string): document in doc, docx.
+        /// `docDefaults.font.complexScript` (string): document in doc, docx, odm, odt, oth.
         pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
 
-        /// `docDefaults.font.eastAsia` (string): document in doc, docx.
+        /// `docDefaults.font.eastAsia` (string): document in doc, docx, odm, odt, oth.
         pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
 
         /// `docDefaults.font.hAnsi` (string): document in doc, docx.
@@ -4550,7 +4550,7 @@ pub mod document {
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `autoHyphenation` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
     /// `autoSpaceDE` (bool), scoped to the `document` element.
@@ -4594,7 +4594,7 @@ pub mod document {
     pub const CREATED: PropKey<Text> = PropKey::new("created");
 
     /// `defaultTabStop` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
     /// `description` (string), scoped to the `document` element.
@@ -4634,7 +4634,7 @@ pub mod document {
     pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
     /// `kinsoku` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `lastModifiedBy` (string), scoped to the `document` element.
@@ -4650,7 +4650,7 @@ pub mod document {
     pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
     /// `marginGutter` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
     /// `marginHeader` (length), scoped to the `document` element.
@@ -4670,7 +4670,7 @@ pub mod document {
     pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
     /// `mirrorMargins` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
     /// `modified` (string), scoped to the `document` element.
@@ -4682,7 +4682,7 @@ pub mod document {
     pub const ORIENTATION: PropKey<tokens::document::Orientation> = PropKey::new("orientation");
 
     /// `overflowPunct` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
     /// `pageHeight` (length), scoped to the `document` element.
@@ -4774,27 +4774,27 @@ pub mod document {
     pub const MODE: PropKey<Text> = PropKey::new("compatibility.mode");
 
     /// `docDefaults.alignment` (enum), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ALIGNMENT: PropKey<tokens::document::Alignment> = PropKey::new("docDefaults.alignment");
 
     /// `docDefaults.bold` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
 
     /// `docDefaults.color` (color), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
 
     /// `docDefaults.font` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
 
     /// `docDefaults.font.complexScript` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
 
     /// `docDefaults.font.eastAsia` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
 
     /// `docDefaults.font.hAnsi` (string), scoped to the `document` element.
@@ -4802,27 +4802,27 @@ pub mod document {
     pub const H_ANSI: PropKey<Text> = PropKey::new("docDefaults.font.hAnsi");
 
     /// `docDefaults.fontSize` (font-size), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
 
     /// `docDefaults.italic` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
 
     /// `docDefaults.lineSpacing` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
 
     /// `docDefaults.rtl` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
 
     /// `docDefaults.spaceAfter` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
 
     /// `docDefaults.spaceBefore` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
 
     /// `docGrid.charSpace` (int), scoped to the `document` element.
@@ -9505,7 +9505,7 @@ pub mod range {
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `type` (enum), scoped to the `range` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const TYPE: PropKey<tokens::range::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `range` element.
@@ -9513,7 +9513,7 @@ pub mod range {
     pub const UNDERLINE: PropKey<tokens::range::Underline> = PropKey::new("underline");
 
     /// `value` (scalar), scoped to the `range` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
 
     /// `alignment.horizontal` (enum), scoped to the `range` element.

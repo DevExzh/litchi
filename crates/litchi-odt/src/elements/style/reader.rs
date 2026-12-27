@@ -21,7 +21,16 @@ impl StyleRegistry {
         let mut reader = quick_xml::Reader::from_str(xml_content);
 
         loop {
+            let at = reader.buffer_position() as usize;
             let event = reader.read_event();
+            // Comments without markup cannot disguise a face. A nested
+            // element, CDATA or a comment containing a tag can.
+            if depth == 2
+                && !matches!(event, Ok(Event::Empty(_) | Event::Text(_)))
+                && !matches!(&event, Ok(Event::Comment(c)) if !c.contains(&b'<'))
+            {
+                pages.defaults.end_simple_faces(at);
+            }
             match &event {
                 Ok(Event::Start(e) | Event::Empty(e)) => {
                     pages.record(depth, e, xml_content);

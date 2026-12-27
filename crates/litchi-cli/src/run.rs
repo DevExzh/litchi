@@ -169,10 +169,20 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         && exported.target != litchi_core::FileFormat::Xlsb
         && !args.upgrade_biff8;
     let warnings = exported.report.xlsb_warnings().chain(
-        show_pivots
-            .then(|| exported.report.findings_in(Category::Pivots))
-            .into_iter()
-            .flatten()
+        exported
+            .report
+            .findings()
+            .iter()
+            .filter(|f| {
+                (show_pivots && f.category == Category::Pivots)
+                    || (matches!(
+                        exported.target,
+                        litchi_core::FileFormat::Xls | litchi_core::FileFormat::Xlsx
+                    ) && matches!(
+                        f.category,
+                        Category::DataValidation | Category::ConditionalFormatting
+                    ) && f.reason == litchi_ops::conversion::Reason::FormulaNotTranslatable)
+            })
             .map(|finding| (finding, 1)),
     );
     let findings_retained = exported.report.findings().len();
@@ -233,7 +243,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
 
 /// `--prop key=value` assignments, parsed by `litchi-ops`.
 fn props(assignments: &[String]) -> Result<Props<'_>> {
-    Props::from_props(litchi_ops::props::wire_entries(assignments))
+    Props::from_cli(assignments)
 }
 
 /// The command-channel options a `--unsupported` policy selects.
