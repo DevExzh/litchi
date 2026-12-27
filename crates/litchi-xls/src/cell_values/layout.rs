@@ -33,6 +33,8 @@ const COLUMN_USER_SET: u16 = 0x0002;
 const COLUMN_BEST_FIT: u16 = 0x0004;
 /// BIFF8 default row height (12.75 pt) when no `DefaultRowHeight` exists.
 const FALLBACK_ROW_HEIGHT: u16 = 0x00ff;
+/// The smallest height, in twips, that Excel displays as a visible XLS row.
+pub const MIN_VISIBLE_ROW_TWIPS: u16 = 14;
 /// The largest row height Excel accepts, 409 pt.
 pub(crate) const MAX_ROW_TWIPS: u16 = 8_180;
 /// The largest column width Excel accepts, 255 characters.
@@ -186,33 +188,53 @@ pub(super) fn row_record_state(record: &[u8]) -> Result<RowState> {
 }
 
 /// Read the ROW and return the offset for the next ascending lookup.
-/// A search from the start also picks up the height for an absent row.
-pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowState, usize)> {
-    let mut height = None;
+/// A search from the start also picks up the default height and the end
+/// of a gap, inclusive. A match makes no claim about subsequent rows.
+pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowState, usize, u16)> {
+    let mut gap_end = u16::MAX;
+    let mut defaults = None;
     for item in Records::new(&stream[offset..], litchi_biff::Limits::default())? {
         let record = item?;
         match record.kind().get() {
             EOF => break,
-            DEFAULT_ROW_HEIGHT if height.is_none() && record.payload().len() >= 4 => {
-                height = Some(binary::read_u16_le_at(record.payload(), 2)? & 0x7fff);
+            DEFAULT_ROW_HEIGHT if defaults.is_none() && record.payload().len() >= 4 => {
+                defaults = Some(binary::read_u32_le_at(record.payload(), 0)?);
             },
-            ROW if binary::read_u16_le_at(record.payload(), 0)? == row => {
+            ROW => {
+                let stored = binary::read_u16_le_at(record.payload(), 0)?;
+                if stored > row {
+                    gap_end = gap_end.min(stored - 1);
+                }
+                if stored != row {
+                    continue;
+                }
                 let start = offset + record.offset();
                 let end = start + 4 + record.payload().len();
-                return Ok((row_record_state(&stream[start..end])?, end));
+                return Ok((row_record_state(&stream[start..end])?, end, row));
             },
             _ => {},
         }
     }
+    // DefaultRowHeight uses bits 0 and 1 for fUnsynced and fDyZero.
+    // A materialized ROW needs both flags even if it also gains cells.
+    let defaults = defaults.unwrap_or(u32::from(FALLBACK_ROW_HEIGHT) << 16);
+    // Excel hides shorter rows even with fDyZero clear. Use the normal
+    // height so a visibility override can show an inherited row.
+    let height = (defaults >> 16) as u16 & 0x7fff;
     Ok((
         RowState {
             present: false,
-            height: height.unwrap_or(FALLBACK_ROW_HEIGHT),
-            custom: false,
-            hidden: false,
+            height: if height < MIN_VISIBLE_ROW_TWIPS {
+                FALLBACK_ROW_HEIGHT
+            } else {
+                height
+            },
+            custom: defaults & 1 != 0,
+            hidden: defaults & 2 != 0,
             outline: Outline::default(),
         },
         stream.len(),
+        gap_end,
     ))
 }
 
