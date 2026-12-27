@@ -525,3 +525,40 @@ fn remove_empty_vml_groups_but_keep_other_shapes() {
         assert_eq!(header_xml(&file.remove(PATH).unwrap()), expected);
     }
 }
+
+#[test]
+fn equivalent_watermark_units_do_not_warn() {
+    let mark = |id, width, height, opacity| {
+        format!(
+            r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject{id}" style="width:{width};height:{height}"><v:textpath string="DRAFT" style="font-size:{height}"/><v:fill opacity="{opacity}"/></v:shape></w:pict></w:r></w:p>"#
+        )
+    };
+    let first = mark(1, "1in", "36pt", "0.50");
+    for (other, different) in [
+        (mark(2, "72pt", "0.5in", "50%"), false),
+        (mark(2, "2.54cm", "36pt", "32768f"), false),
+        (mark(2, "72pt", "36pt", "0.49"), true),
+        (mark(2, "73pt", "36pt", "50%"), true),
+    ] {
+        let file = marked_header(&format!("{first}{other}"));
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("different DOCX watermarks")),
+            different
+        );
+        let props = dump
+            .items()
+            .iter()
+            .find(|i| i.kind.as_deref() == Some("watermark"))
+            .unwrap()
+            .props
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            props.get(Key::wire("width")).and_then(|v| v.as_text()),
+            Some("1in")
+        );
+    }
+}

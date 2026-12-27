@@ -269,6 +269,28 @@ fn prepare(
     Ok((p, image))
 }
 
+// Compare the physical values without changing the spelling that dump replays.
+fn same_mark(a: &WatermarkShape, b: &WatermarkShape) -> bool {
+    let length = |left: Option<&str>, right: Option<&str>| {
+        // VML sizes can use any physical unit. Bare values are points.
+        let parse = |s: &str| Length::parse_in(s, LengthContext::LineWidth).ok();
+        left == right
+            || left
+                .and_then(parse)
+                .is_some_and(|l| right.and_then(parse) == Some(l))
+    };
+    let opacity =
+        |mark: &WatermarkShape| mark.opacity.as_deref().and_then(|v| v.parse::<f64>().ok());
+    a.text == b.text
+        && a.color == b.color
+        && a.font == b.font
+        && a.rotation == b.rotation
+        && opacity(a) == opacity(b)
+        && length(a.width.as_deref(), b.width.as_deref())
+        && length(a.height.as_deref(), b.height.as_deref())
+        && length(a.size.as_deref(), b.size.as_deref())
+}
+
 impl Docx {
     pub(super) fn watermark(
         &self,
@@ -321,11 +343,10 @@ impl Docx {
             } else {
                 None
             };
-            let current = (mark, picture);
-            if let Some(previous) = &first {
-                others = previous != &current;
+            if let Some((previous, image)) = &first {
+                others = !same_mark(previous, &mark) || image != &picture;
             } else {
-                first = Some(current);
+                first = Some((mark, picture));
             }
             Ok(others)
         })?;
