@@ -14,7 +14,7 @@ pub(super) fn run(file: &File, json: &str) -> litchi_ops::Result<File> {
     Ok(open_bytes(result.file().to_bytes().unwrap()).unwrap())
 }
 
-fn texts(file: &File) -> Vec<String> {
+pub(super) fn texts(file: &File) -> Vec<String> {
     file.query("body > p")
         .unwrap()
         .map(|p| p.unwrap().view().text().unwrap().unwrap().into_owned())
@@ -227,53 +227,4 @@ fn text_behind_a_break_is_searched_and_merged() {
         texts(merged.file()),
         ["Alpha", "\nUpdated and Updated", "\nCharlie"]
     );
-}
-
-#[test]
-fn sections_give_way_to_headers_and_notes_in_a_large_dump() {
-    let mut commands = vec![
-        r#"{"command":"set","path":"/body/p[1]","props":{"text":"First"}}"#.to_owned(),
-        r#"{"command":"add","parent":"/","type":"header","props":{"text":"Header"}}"#.to_owned(),
-        r#"{"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"Note"}}"#
-            .to_owned(),
-    ];
-    for i in 0..80 {
-        commands.push(format!(
-            r#"{{"command":"add","parent":"/body","type":"section","props":{{"columns":{}}}}}"#,
-            i % 2 + 1
-        ));
-        commands.push(format!(
-            r#"{{"command":"add","parent":"/body","type":"p","props":{{"text":"Word {i}"}}}}"#
-        ));
-    }
-    for _ in 0..40 {
-        commands.push(format!(
-            r#"{{"command":"add","parent":"/body","type":"p","props":{{"text":"{}"}}}}"#,
-            "a".repeat(25_000)
-        ));
-    }
-    let file = create(FileFormat::Doc).unwrap();
-    let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
-    let dump = file.dump().unwrap();
-    assert!(
-        dump.warnings()
-            .iter()
-            .any(|w| w.message().contains("section settings")),
-        "{:?}",
-        dump.warnings()
-    );
-    let copy = create(FileFormat::Doc)
-        .unwrap()
-        .batch(dump.items(), BatchMode::Atomic)
-        .unwrap();
-    let copy = copy.file();
-    let plain = |file: &File| -> Vec<String> {
-        let texts = texts(file).into_iter();
-        texts.map(|t| t.trim_start().to_owned()).collect()
-    };
-    assert_eq!(plain(copy), plain(&file));
-    assert_eq!(texts(copy)[1], "Word 0");
-    for kind in ["header", "footnote"] {
-        assert_eq!(copy.query(kind).unwrap().count(), 1, "{kind}");
-    }
 }

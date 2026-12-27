@@ -65,6 +65,12 @@ struct History {
     operations: usize,
 }
 
+/// The snapshot budget for commands that can stay out of a dump. A best-effort
+/// replay keeps more history than the estimate, so they leave it some room.
+fn room(limits: &SemanticLimits) -> usize {
+    limits.max_snapshot_bytes() / 16 * 15
+}
+
 /// Estimate an upper working size from the emitted text, without reading
 /// the source again. Charge both endpoints of each replay edit and room
 /// for CFB allocation, formatting records and retained text descriptors.

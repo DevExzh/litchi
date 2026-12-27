@@ -767,24 +767,31 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
     if !stories.is_empty() || !marks.paragraphs.is_empty() {
         let limits = SemanticLimits::default();
         let checked = !stories.is_empty();
-        let fits = |out: &Out, history: &super::History| {
-            out.items.len() <= limits.max_operations()
-                && history.bytes <= limits.max_snapshot_bytes()
+        let fits = |out: &Out, history: &super::History, bytes: usize| {
+            out.items.len() <= limits.max_operations() && history.bytes <= bytes
+        };
+        // Without the sections, the rest replays closer to the limit.
+        let bytes = if marks.breaks == 0 {
+            limits.max_snapshot_bytes()
+        } else {
+            super::room(&limits)
         };
         let start = out.items.len();
         out.items.append(&mut stories);
         let mut history = super::estimated_history(out, &Props::new(), &limits);
-        if checked && !fits(out, &history) {
+        if checked && !fits(out, &history, bytes) {
             if marks.breaks == 0 {
                 return false;
             }
             // The sections give way to the fields, notes, headers and
             // footers, and the extra formatting of paragraphs with them.
             let stories = out.items.split_off(start);
-            let mut stories = super::sections::leave_out(out, stories);
+            let Some(mut stories) = super::sections::leave_out(out, stories) else {
+                return false;
+            };
             out.items.append(&mut stories);
             history = super::estimated_history(out, &Props::new(), &limits);
-            if !fits(out, &history) {
+            if !fits(out, &history, limits.max_snapshot_bytes()) {
                 return false;
             }
             marks.lost |= SECTION;

@@ -380,6 +380,8 @@ fn section_predicates_select_the_same_text_for_reads_and_edits() {
     }
 }
 
+#[path = "doc_sections/dumps.rs"]
+mod dumps;
 #[path = "doc_sections/edits.rs"]
 mod edits;
 #[path = "doc_sections/random.rs"]

@@ -106,7 +106,7 @@ impl Paragraphs {
         if out.items.len().saturating_add(commands) > limits.max_operations()
             || history.operations.saturating_add(self.operations) > limits.max_operations()
             || growth > limits.max_staged_bytes()
-            || history.bytes.saturating_add(additional) > limits.max_snapshot_bytes()
+            || history.bytes.saturating_add(additional) > super::room(limits)
         {
             self.leave_out(out);
             return;
