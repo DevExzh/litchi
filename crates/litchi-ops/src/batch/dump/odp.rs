@@ -112,7 +112,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     replay::presentation(out, root)
 }
 
-fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usize>) -> Result<()> {
+fn project(
+    out: &mut Out,
+    root: &Node<'_>,
+    layers: &[Layer],
+    optional: &mut Vec<(usize, usize)>,
+) -> Result<()> {
     let file = root.file();
     file.check_source()?;
     let scene = root.scene();
@@ -135,7 +140,9 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
         if out.items.len() > limit {
             return file.check_source();
         }
+        let layer = layers[index];
         let path = format!("/slide[{}]", index + 1);
+        let mut skipped = Vec::<String>::new();
         let mut lost = [false; 7];
         let mut styled_text = false;
         let mut styled_shape = false;
@@ -182,6 +189,12 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                 break;
             };
             let (object, grouped) = stack.leaves[i];
+            if layer < Layer::Groups && object.kind() == ObjectKind::Group {
+                if !skipped.iter().any(|s| s == "groups and their members") {
+                    skipped.push("groups and their members".to_owned());
+                }
+                continue;
+            }
             if out.items.len() > limit {
                 return file.check_source();
             }
@@ -212,7 +225,6 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                 // Defer just this connector and return it to its own slot
                 // before any group consumes positional references.
                 if step < len
-                    && layer == Layer::Groups
                     && route
                         .targets
                         .iter()
@@ -302,7 +314,7 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                             &style,
                             &mut paint,
                             outlines,
-                            layer != Layer::Base && fills && !line,
+                            fills && !line,
                             line.then_some(&mut effects),
                         );
                         styled_shape |= shape_style
@@ -357,16 +369,21 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             }
             if let Some(direct) = direct {
                 for (key, value) in direct.iter() {
-                    if layer < Layer::Lines
-                        && (if line {
-                            !matches!(key.as_str(), "color" | "lineWidth")
-                        } else {
-                            matches!(
-                                key.as_str(),
-                                "headEndWidth" | "tailEndWidth" | "lineDashPattern"
-                            )
-                        })
+                    if layer == Layer::Base
+                        && matches!(key.as_str(), "fill" | "pattern" | "gradient" | "opacity")
+                        || layer < Layer::Lines
+                            && (if line {
+                                !matches!(key.as_str(), "color" | "lineWidth")
+                            } else {
+                                matches!(
+                                    key.as_str(),
+                                    "headEndWidth" | "tailEndWidth" | "lineDashPattern"
+                                )
+                            })
                     {
+                        if !skipped.iter().any(|s| s == key.as_str()) {
+                            skipped.push(key.as_str().to_owned());
+                        }
                         continue;
                     }
                     let key = if reverse_markers {
@@ -396,7 +413,7 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             number += 1;
             prefix[i + 1] = 1;
             if grouped {
-                optional.push(out.items.len());
+                optional.push((out.items.len(), index));
             }
             if line {
                 connectors += 1;
@@ -422,10 +439,9 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             let mut item = super::BatchItem::new("move");
             item.path = Some(format!("{path}/connector[{ordinal}]").into());
             item.index = Some(prefix[i] as i32);
-            optional.push(out.items.len());
             out.items.push(item);
         }
-        if layer >= Layer::Lines && stack.keep_indices(&prefix) {
+        if stack.keep_indices(&prefix) {
             // Publish explicit indices only after every insertion and move.
             // An index on an earlier add could change later member positions.
             let mut counts = [0; 2];
@@ -438,6 +454,10 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                 let Some(z) = object.z_index().and_then(|v| v.trim().parse::<u32>().ok()) else {
                     continue;
                 };
+                if layer < Layer::Groups {
+                    skipped.push("zorder".to_owned());
+                    break;
+                }
                 let value = PropValue::Int(i64::from(z));
                 if out.items.len() > limit {
                     return file.check_source();
@@ -445,14 +465,25 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                 let kind = if line { "connector" } else { "shape" };
                 let mut props = Props::new();
                 put(&mut props, "zorder", value);
-                optional.push(out.items.len());
+                optional.push((out.items.len(), index));
                 out.set(
                     &format!("{path}/{kind}[{}]", counts[usize::from(line)]),
                     props,
                 );
             }
         }
-        omitted |= stack.close(&path, &prefix, out, optional, limit);
+        let start = out.items.len();
+        omitted |= stack.close(&path, &prefix, out, limit);
+        for slot in start..out.items.len() {
+            optional.push((slot, index));
+        }
+        if !skipped.is_empty() {
+            warn(
+                out,
+                &format!("{} beyond replay limits", skipped.join(", ")),
+                &path,
+            );
+        }
         for (skip, what) in lost.into_iter().zip([
             "connector dash patterns",
             "connector arrowheads",

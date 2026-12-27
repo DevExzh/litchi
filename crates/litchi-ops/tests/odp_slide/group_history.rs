@@ -151,3 +151,42 @@ fn interleaved_drawings_share_history_without_changing_order() {
         );
     }
 }
+
+#[test]
+fn a_group_limit_on_another_slide_preserves_order_and_forward_targets() {
+    let pair = format!("<d:g d:name=\"Pair\">{BOX}{BOX}</d:g>");
+    let target = BOX.replace("<d:frame ", r#"<d:frame d:id="box0" "#);
+    let forward = LINE.replace("Arrow", "Forward").replace(
+        "<d:connector ",
+        r#"<d:connector d:start-shape="box0" d:start-glue-point="1" "#,
+    );
+    let first = format!("{LINE}{forward}{target}{BOX}{pair}");
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let deck = two_slides(&first, &pair.repeat(limit / 3 + 1));
+    let dump = deck.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = blank.batch(dump.items(), mode).unwrap();
+        let raw = super::xml(commit.file());
+        let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+        let objects = scene.pages()[0].objects();
+        assert_eq!(
+            objects
+                .iter()
+                .map(|o| o.name().unwrap())
+                .collect::<Vec<_>>(),
+            ["Arrow", "Forward", "Box", "Box", "Pair"]
+        );
+        assert_eq!(objects[4].children().len(), 2);
+        assert!(objects[2].id().is_some());
+        assert_eq!(
+            scene.connector_routing(&raw, &objects[1]).targets[0].as_deref(),
+            objects[2].id()
+        );
+    }
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("groups") && w.message().contains("/slide[2]"))
+    );
+}

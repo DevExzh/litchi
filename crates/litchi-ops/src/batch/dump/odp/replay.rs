@@ -71,7 +71,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let mut optional = Vec::new();
     let header = out.items.len();
     let warnings = out.warnings.len();
-    project(out, root, Layer::Groups, &mut optional)?;
+    let mut layers = vec![Layer::Groups; root.scene().pages().len()];
+    project(out, root, &layers, &mut optional)?;
     let limits = SemanticLimits::default();
     let near = out.items.len() >= limits.max_operations()
         || history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4
@@ -87,23 +88,29 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     if !near {
         return Ok(());
     }
-    let mut layer = Layer::Lines;
+    let mut layer = Layer::Groups;
     if !optional.is_empty() {
         // Each group operation follows every member it uses. Removing any
         // member changes the positions of later connector targets. Never
         // return that intermediate list: project the parent level again.
         let mut ranks = vec![0; out.items.len()];
-        for (i, slot) in optional.drain(..).enumerate() {
+        for (i, &(slot, _)) in optional.iter().enumerate() {
             ranks[slot] = i as u32 + 1;
         }
         let mut omitted = false;
+        let trial_needed = out.items.len() <= limits.max_operations();
         trial::settle(
             out.format,
             &mut out.items,
             &mut ranks,
-            near,
+            trial_needed,
             &history,
-            &mut |_, _, _| omitted = true,
+            &mut |_, rank, _| {
+                // Only the slide that lost a dependent item needs a new
+                // projection. No other slide's references depend on it.
+                layers[optional[rank as usize - 1].1] = Layer::Lines;
+                omitted = true;
+            },
         );
         if !omitted {
             return root.file().check_source();
@@ -120,7 +127,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     loop {
         out.items.truncate(header);
         out.warnings.truncate(warnings);
-        project(out, root, layer, &mut optional)?;
+        optional.clear();
+        if layer != Layer::Groups {
+            layers.fill(layer);
+        }
+        project(out, root, &layers, &mut optional)?;
         if layer == Layer::Base {
             // A very long deck can exceed even the original projection.
             // Use actual replay to retain the longest valid prefix.
@@ -154,12 +165,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         if trial::accepts(out.format, &out.items, true) {
             break;
         }
-        layer = if layer == Layer::Lines {
-            Layer::Fills
-        } else {
-            Layer::Base
+        layer = match layer {
+            Layer::Groups => Layer::Lines,
+            Layer::Lines => Layer::Fills,
+            _ => Layer::Base,
         };
     }
-    warn(out, "grouping or formatting beyond replay limits", "/");
     root.file().check_source()
 }

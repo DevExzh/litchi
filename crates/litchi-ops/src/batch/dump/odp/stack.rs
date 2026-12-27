@@ -1,6 +1,6 @@
 //! Flatten each sibling list in visible order. Close groups from the right
 //! and inside out, so a completed subtree takes exactly one member slot.
-use super::{ElementKind, Layer, Object, ObjectKind, Out, Props, is_connector, put};
+use super::{ElementKind, Layer, Object, ObjectKind, Out, Props, put};
 use crate::format::odp::write::effective;
 use litchi_odp::scene::Scene;
 use std::ops::Range;
@@ -19,26 +19,22 @@ pub(super) struct Stack<'a> {
 impl<'a> Stack<'a> {
     pub(super) fn new(scene: &Scene, xml: &str, objects: &'a [Object], layer: Layer) -> Self {
         let mut stack = Self::default();
-        if layer == Layer::Groups {
-            stack.visit(scene, xml, objects, 0);
-        } else {
-            // The fallback must cost no more history than the original dump.
-            for line in [false, true] {
-                stack.leaves.extend(
-                    objects
-                        .iter()
-                        .filter(|o| is_connector(o) == line)
-                        .map(|o| (o, false)),
-                );
-            }
-        }
+        stack.visit(scene, xml, objects, 0, layer);
         stack
     }
 
-    fn visit(&mut self, scene: &Scene, xml: &str, siblings: &'a [Object], depth: usize) {
+    fn visit(
+        &mut self,
+        scene: &Scene,
+        xml: &str,
+        siblings: &'a [Object],
+        depth: usize,
+        layer: Layer,
+    ) {
         for i in effective(&mut siblings.iter(), None) {
             let object = &siblings[i];
-            if object.kind() == ObjectKind::Group
+            if layer == Layer::Groups
+                && object.kind() == ObjectKind::Group
                 && object.children().len() >= 2
                 && scene.can_ungroup(xml, object)
             {
@@ -46,7 +42,7 @@ impl<'a> Stack<'a> {
                     self.levels.push(Vec::new());
                 }
                 let start = self.leaves.len();
-                self.visit(scene, xml, object.children(), depth + 1);
+                self.visit(scene, xml, object.children(), depth + 1, layer);
                 self.levels[depth].push(Group {
                     object,
                     leaves: start..self.leaves.len(),
@@ -75,14 +71,7 @@ impl<'a> Stack<'a> {
         effective(&mut emitted, None).into_iter().eq(0..count)
     }
 
-    pub(super) fn close(
-        self,
-        path: &str,
-        prefix: &[usize],
-        out: &mut Out,
-        optional: &mut Vec<usize>,
-        limit: usize,
-    ) -> bool {
+    pub(super) fn close(self, path: &str, prefix: &[usize], out: &mut Out, limit: usize) -> bool {
         if self.levels.is_empty() {
             return false;
         }
@@ -119,7 +108,6 @@ impl<'a> Stack<'a> {
                 if let Some(name) = object.name().filter(|n| !n.is_empty()) {
                     put(&mut props, "name", name.to_owned().into());
                 }
-                optional.push(out.items.len());
                 out.add(path, ElementKind::Group, props);
             }
             out.items[base..].reverse();
