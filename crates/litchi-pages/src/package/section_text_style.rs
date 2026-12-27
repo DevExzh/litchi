@@ -439,7 +439,13 @@ impl Edit<'_> {
                 style,
             ));
         }
-        let (candidate, created) = publish(self.source, &absolute)?;
+        let (candidate, created) = if section_runs(self.source, self.section)
+            .is_ok_and(|runs| styles_match(&runs, &self.spans))
+        {
+            (self.source.clone(), 0)
+        } else {
+            publish(self.source, &absolute)?
+        };
         let runs = section_runs(&candidate, self.section)?;
         if !styles_match(&runs, &self.spans)
             || candidate.sections().len() != self.source.sections().len()

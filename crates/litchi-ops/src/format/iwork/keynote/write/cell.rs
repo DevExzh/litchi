@@ -9,7 +9,7 @@ use super::{
 
 /// A one-value set of a slide-table cell named by the direct path
 /// `/slide[N]/table[M]/tr[R]/tc[C]` (exactly those step names, each with one
-/// positional index), committed without reading the table: the slide's part
+/// positional index), without expanding the grid: the slide's part
 /// locates the table's drawable through its stand-in, and the leaf writer
 /// checks the cell against the table. `None` sends any other target, and any
 /// failure, to the general route, which reports it (the leaf refuses a cell
@@ -55,6 +55,18 @@ pub(super) fn direct_cell(
         .iter()
         .filter(|&child| file.kind_at(child) == ordinal)
         .nth(table)?;
+    if let Ok(read) = package.slide_table_cells(slide, table)
+        && super::super::super::write::same_stored_cell(&read, row, column, key, value)
+    {
+        return super::super::super::write::finish_with_patch(
+            file,
+            file.owner().clone(),
+            super::super::super::write::Patch::Unchanged,
+            1,
+            limits,
+        )
+        .ok();
+    }
     let mut pending = Pending::default();
     let [slide, _, _, drawable] = file.stand_in(table_at).leaf().map(|value| value as usize);
     let cell = table_cell_value(key, value).ok()?;

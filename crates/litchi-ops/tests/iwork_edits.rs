@@ -75,3 +75,130 @@ fn cell_comments_with_one_author_are_independent() {
         }
     }
 }
+
+#[test]
+fn displayed_text_keeps_typed_cells_and_formulas() {
+    for (source, table, formula) in [
+        (
+            "keynote/slide-table-read-native.key",
+            "/slide[1]/table[1]",
+            "/tr[2]/tc[4]",
+        ),
+        (
+            "pages/body-table-cells-native.pages",
+            "/body/tbl[1]",
+            "/tr[4]/tc[2]",
+        ),
+    ] {
+        let file = fixture(source);
+        for suffix in ["/tr[1]/tc[1]", "/tr[2]/tc[2]", "/tr[2]/tc[3]", formula] {
+            let path = format!("{table}{suffix}");
+            let shown = property(&file, &path, "text").unwrap();
+            unchanged(&file, &path, Props::from_wire([("text", &*shown)]));
+            let alias = path.replace("/tr[", "/row[").replace("/tc[", "/cell[");
+            unchanged(&file, &alias, Props::from_wire([("text", &*shown)]));
+        }
+        unchanged(
+            &file,
+            &format!("{table}/tr[2]/tc[2]"),
+            Props::from_wire([("value", 12.5)]),
+        );
+        unchanged(
+            &file,
+            &format!("{table}/tr[2]/tc[3]"),
+            Props::from_wire([("value", true)]),
+        );
+    }
+}
+
+#[test]
+fn equal_frame_coordinates_do_not_round_trip_the_other_axes() {
+    let file = fixture("keynote/basic.key");
+    let path = "/slide[1]/placeholder[1]";
+    for key in ["x", "y", "width", "height", "rotation"] {
+        let shown = property(&file, path, key).unwrap();
+        unchanged(&file, path, Props::from_wire([(key, &*shown)]));
+    }
+    let x = property(&file, path, "x").unwrap();
+    for props in [[("x", &*x), ("y", "40pt")], [("y", "40pt"), ("x", &*x)]] {
+        let moved = file.set(path, Props::from_wire(props)).unwrap();
+        assert_eq!(property(&moved, path, "y").as_deref(), Some("40pt"));
+        assert_eq!(property(&moved, path, "x").unwrap(), x);
+    }
+}
+
+#[test]
+fn numbers_preserves_unchanged_formula_and_cache_together() {
+    let file = fixture("numbers/cell-value-native.numbers");
+    let path = "/sheet[1]/table[1]/B6";
+    let formula = property(&file, path, "formula").unwrap();
+    let expression = ("formula", PropValue::from(formula.as_str()));
+    let cache = ("cachedValue", PropValue::from(43.5));
+    unchanged(&file, path, Props::from_wire([expression.clone()]));
+    unchanged(
+        &file,
+        path,
+        Props::from_wire([expression.clone(), cache.clone()]),
+    );
+    unchanged(&file, path, Props::from_wire([cache, expression]));
+    let file = fixture("numbers/custom-datetime-native.numbers");
+    let path = "/sheet[1]/table[1]/B2";
+    let seconds: f64 = property(&file, path, "value").unwrap().parse().unwrap();
+    unchanged(&file, path, Props::from_wire([("value", seconds)]));
+}
+
+#[test]
+fn repeated_styles_leave_the_package_unchanged() {
+    for (name, path, key) in [
+        (
+            "keynote/basic.key",
+            "/slide[1]/placeholder[title]/p[1]/run[1]",
+            "bold",
+        ),
+        ("pages/basic.pages", "/body/p[1]", "font.bold"),
+        (
+            "numbers/basic.numbers",
+            "/sheet[1]/table[1]/B2",
+            "font.bold",
+        ),
+    ] {
+        let props = Props::from_wire([(key, true)]);
+        let file = fixture(name).set(path, &props).unwrap();
+        unchanged(&file, path, props);
+    }
+}
+
+#[test]
+fn a_changed_value_followed_by_the_original_uses_the_staged_cell() {
+    for (source, path, key) in [
+        (
+            "keynote/table-discovery.key",
+            "/slide[1]/table[1]/tr[1]/tc[1]",
+            "text",
+        ),
+        ("numbers/basic.numbers", "/sheet[1]/table[1]/B2", "value"),
+        (
+            "pages/body-table-cells-native.pages",
+            "/body/tbl[1]/tr[1]/tc[1]",
+            "text",
+        ),
+    ] {
+        let file = fixture(source)
+            .set(path, Props::from_wire([(key, "first")]))
+            .unwrap();
+        let commit = file
+            .edit(|tx| {
+                tx.set(path, Props::from_wire([(key, "second")]))?;
+                tx.set(path, Props::from_wire([(key, "first")]))
+            })
+            .unwrap();
+        assert_eq!(property(commit.file(), path, key).as_deref(), Some("first"));
+        for keys in [["text", "value"], ["value", "text"], [key, key]] {
+            let result = file.set(
+                path,
+                Props::from_wire([(keys[0], "first"), (keys[1], "second")]),
+            );
+            assert_eq!(result.unwrap_err().code(), litchi_ops::Code::InvalidValue);
+        }
+    }
+}

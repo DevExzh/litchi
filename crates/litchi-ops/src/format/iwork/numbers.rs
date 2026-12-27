@@ -1336,7 +1336,11 @@ pub(crate) fn set(
     )?;
     let cached_formula = match &targets {
         Targets::EmptyCell(_) => cached_formula_write(props)?,
-        Targets::Nodes(nodes) if nodes.iter().any(|node| node.item().type_name() == "cell") => {
+        Targets::Nodes(nodes)
+            if nodes.iter().any(|node| {
+                node.item().type_name() == "cell" && !assignment::same_assignment(node, props)
+            }) =>
+        {
             cached_formula_write(props)?
         },
         Targets::Nodes(_) => None,
@@ -1406,12 +1410,19 @@ pub(crate) fn set(
         },
         Targets::Nodes(nodes) => {
             for node in &nodes {
+                let same =
+                    node.item().type_name() == "cell" && assignment::same_assignment(node, props);
                 for (index, (key, value)) in props.iter().enumerate() {
                     operations += 1;
                     bound(LimitKind::Operations, operations, limits.max_operations())?;
                     let key = key.as_str();
                     let [sheet, table, _, _] = node.item().leaf().map(|value| value as usize);
                     match node.item().type_name() {
+                        "cell"
+                            if same
+                                && ["value", "text", "formula", "cachedValue"]
+                                    .iter()
+                                    .any(|name| name.eq_ignore_ascii_case(key)) => {},
                         "cell" => stage_cell(&mut staged, cell_address(node), index, key, value)?,
                         "chart" if key.eq_ignore_ascii_case("font.size") => {
                             staged.chart_sizes.push((

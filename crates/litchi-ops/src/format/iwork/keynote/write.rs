@@ -1037,6 +1037,9 @@ impl Pending {
             );
             return Ok(());
         }
+        if super::super::write::same_cell(node, key, value) {
+            return Ok(());
+        }
         let cell = table_cell_value(key, value)?;
         self.cells.insert(
             (
@@ -1114,9 +1117,21 @@ impl Pending {
                     "height" => geometry.height = points(value, "height", true)?,
                     _ => geometry.rotation = Some(degrees(value)?),
                 }
-                self.frames.insert((slide, drawable), (geometry, index));
+                // Coordinates are rounded to EMUs in a view. Do not feed
+                // an unchanged frame through a second conversion.
+                if geometry != current {
+                    self.frames.insert((slide, drawable), (geometry, index));
+                }
             },
             ("run", "bold" | "italic" | "underline" | "size" | "color" | "font.latin") => {
+                if let Some(current) = item.value(key)
+                    && let Some(property) = item.props().iter().find(|p| p.name == key)
+                    && value
+                        .with_coerced(property.ty, |v| Ok(v == Some(current.as_scalar())))
+                        .unwrap_or(false)
+                {
+                    return Ok(());
+                }
                 self.stage_run_style(file, node, key, value, index)?;
             },
             ("run", _) => return Err(run_refusal(key)),

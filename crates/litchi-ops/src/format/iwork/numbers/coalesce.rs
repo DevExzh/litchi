@@ -79,13 +79,18 @@ impl Iwork {
             return Ok(None);
         };
         let located = match tables {
-            Some(tables) => self.cached_cell(path.path(), tables),
+            Some(tables) => self.cached_cell(path.path(), tables, value.as_text()),
             None => None,
         };
         let (address, stored) = match located {
             Some(located) => located,
             None => match node_at::<Numbers>(self, path) {
-                Ok(node) if node.item().type_name() == "cell" => (cell_address(&node), true),
+                Ok(node) if node.item().type_name() == "cell" => {
+                    if super::assignment::same_assignment(&node, props) {
+                        return Ok(None);
+                    }
+                    (cell_address(&node), true)
+                },
                 Ok(_) => return Ok(None),
                 Err(error) if error.code() == Code::PathNotFound => {
                     match empty_cell(self, path.path()) {
@@ -119,7 +124,12 @@ impl Iwork {
     /// The address of the bare A1 cell `path` names and whether the leaf
     /// stores it, through the run's table cache; `None` sends the caller to
     /// the tree walk.
-    fn cached_cell(&self, path: &Path<'_>, tables: &mut Tables) -> Option<(Address, bool)> {
+    fn cached_cell(
+        &self,
+        path: &Path<'_>,
+        tables: &mut Tables,
+        text: Option<&str>,
+    ) -> Option<(Address, bool)> {
         let (last, parent) = path.steps().split_last()?;
         if !last.predicates().is_empty() || parent.is_empty() {
             return None;
@@ -177,9 +187,20 @@ impl Iwork {
             .get(info.sheet)?
             .tables()
             .nth(info.table)?
-            .get(address.position())
-            .is_some();
-        Some((address, stored))
+            .get(address.position());
+        // Compare native formulas and values whose displayed type differs
+        // from storage through the same projection as a single set.
+        use super::CellValue;
+        match stored {
+            Some(
+                CellValue::Date(_)
+                | CellValue::Duration(_)
+                | CellValue::Formula(_)
+                | CellValue::Error(_),
+            ) => None,
+            Some(CellValue::Number(_) | CellValue::Boolean(_)) if text.is_some() => None,
+            _ => Some((address, stored.is_some())),
+        }
     }
 }
 

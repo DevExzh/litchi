@@ -1234,6 +1234,14 @@ pub(crate) fn set(
                 ("section", "text") => {
                     pending.flush(&mut chain)?;
                     let value = super::write::text(value, "text")?.unwrap_or_default();
+                    if node
+                        .item()
+                        .value("text")
+                        .and_then(crate::node::Value::as_str)
+                        == Some(value.as_str())
+                    {
+                        continue;
+                    }
                     let error = |error| failure(LeafError::PagesText(error));
                     let commit = chain
                         .package
@@ -1299,6 +1307,9 @@ pub(crate) fn set(
                     push(&mut chain, commit.into_package(), Patch::Footnote(patch));
                 },
                 ("cell", "text" | "value") => {
+                    if super::write::same_cell(node, key, value) {
+                        continue;
+                    }
                     let value = table_value(key, value)?;
                     cells.entry(leaf[0]).or_default().push((
                         u32::try_from(leaf[1]).unwrap_or(u32::MAX),

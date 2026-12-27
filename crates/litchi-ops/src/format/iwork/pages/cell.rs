@@ -8,8 +8,8 @@ use super::{
 
 /// A one-value set of a body-table cell named by the direct path
 /// `/body/tbl[N]/tr[R]/tc[C]` (`table` for `tbl`; each of the last three
-/// steps with one positional index, `body` with none), committed without
-/// reading the table: the body lists the table's stand-in, and the leaf
+/// steps with one positional index, `body` with none), without expanding
+/// the grid: the body lists the table's stand-in, and the leaf
 /// transaction checks the cell against the table. `None` sends any other
 /// target, and any failure, to the general route, which reports it.
 pub(super) fn direct_cell(
@@ -57,6 +57,18 @@ pub(super) fn direct_cell(
         .filter(|&child| file.kind_at(child) == ordinal)
         .nth(table)?;
     let index = file.stand_in(table_at).leaf()[0] as usize;
+    if let Ok(read) = package.body_table_cells(super::BodyTableSelector::index(index))
+        && super::super::write::same_stored_cell(&read, row, column, key, value)
+    {
+        return super::super::write::finish_with_patch(
+            file,
+            file.owner().clone(),
+            super::super::write::Patch::Unchanged,
+            1,
+            limits,
+        )
+        .ok();
+    }
     let mut chain = Chain::new(package.clone());
     let value = table_value(key, value).ok()?;
     let values = vec![(u32::try_from(row).ok()?, u32::try_from(column).ok()?, value)];

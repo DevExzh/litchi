@@ -279,6 +279,7 @@ impl Run {
                 "a Keynote run with new slides staged a set",
             ));
         }
+        super::super::write::check_assignments(props)?;
         self.admit(index)?;
         let Self { base, pending, .. } = self;
         let node = Node::new(base, node);
