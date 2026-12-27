@@ -8,6 +8,7 @@
 //! format-neutral wire details.
 
 mod records;
+pub(super) use records::MediaPlan;
 mod semantic;
 mod validation;
 
