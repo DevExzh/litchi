@@ -533,3 +533,28 @@ fn an_unknown_show_container_is_not_a_membership_list() {
         .data;
     assert!(data.ends_with(&old));
 }
+
+#[test]
+fn an_unreadable_unused_definition_does_not_block_an_ordinal_rewrite() {
+    let mut bytes = with_location("001", false);
+    let header = [
+        15, 0, 215, 15, 100, 0, 0, 0, 0, 0, 211, 15, 4, 0, 0, 0, 14, 0, 0, 0,
+    ];
+    let at = bytes
+        .windows(header.len())
+        .position(|b| b == header)
+        .unwrap();
+    bytes[at] = 31;
+    let original = objects(&Package::from_bytes(&bytes).unwrap());
+    let moved = objects(&after_move(&bytes));
+    let start = original
+        .windows(header.len())
+        .position(|b| b == &bytes[at..at + header.len()])
+        .unwrap();
+    assert_eq!(&original[start..start + 108], &moved[start..start + 108]);
+    let expected = "260,1,DESTINATION_003"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    assert!(moved.windows(expected.len()).any(|s| s == expected));
+}

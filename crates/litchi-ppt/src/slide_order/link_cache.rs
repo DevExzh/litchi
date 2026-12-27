@@ -79,8 +79,12 @@ fn reconcile(
         return Ok(None);
     };
     let parse = |data: &[u8]| -> Result<crate::hyperlink::Hyperlink> {
-        let (record, _) = Record::parse(data, 0, limits)?;
-        Ok(crate::hyperlink::Hyperlink::parse(&record, limits)?)
+        Record::parse(data, 0, limits)
+            .and_then(|(record, _)| crate::Hyperlink::parse(&record, limits))
+            .map_err(|error| match error {
+                crate::Error::Corrupted(_) | crate::Error::InvalidFormat(_) => ambiguous(),
+                other => other.into(),
+            })
     };
     if old.len() != cache.len() {
         return Err(ambiguous());
