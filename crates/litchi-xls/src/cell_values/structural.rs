@@ -2460,7 +2460,7 @@ fn worksheet_range_in(
 
 enum RowEdit<'a> {
     Changes(&'a super::Snapshot, &'a [&'a StructuralChange]),
-    Shift(Option<band::Band>),
+    Shift(Option<Band>),
 }
 
 fn rebuild_sheet(

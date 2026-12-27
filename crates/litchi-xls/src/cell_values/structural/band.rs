@@ -260,7 +260,8 @@ pub(crate) fn shift_cells(
     if target.is_empty() || target.end > workbook.len() {
         return Err(refused("missing XLS worksheet"));
     }
-    let changed = band.dependencies(workbook, &records, tab, target.clone(), limits)?;
+    let (changed, dependent) =
+        band.dependencies(workbook, &records, tab, target.clone(), limits)?;
     if !changed && band.features(&workbook[target.clone()])? == workbook[target.clone()] {
         return Ok(());
     }
@@ -269,22 +270,34 @@ pub(crate) fn shift_cells(
     let mut positions: Vec<_> = bounds.iter().map(|b| b.position as usize).collect();
     positions.sort_unstable();
     positions.push(workbook.len());
-    let mut strings = Vec::new();
-    for rec in &records {
-        if rec.kind == FORMULA {
-            let p = &mut workbook[rec.start + 4..rec.end];
-            p[6..14].copy_from_slice(&[3, 0, 0, 0, 0, 0, 255, 255]);
-            p[14] |= 1;
-        } else if rec.kind == STRING && !target.contains(&rec.start) {
-            strings.push(rec.start);
-        }
-    }
     // Rebuild each affected sheet once at its original position. The
     // workbook splice relocates its INDEX when earlier sheets change size.
     let mut replacements = Vec::new();
     for pair in positions.windows(2).rev() {
         let range = pair[0]..pair[1];
         let current = range == target;
+        if !current
+            && !dependent
+                .get(dependent.partition_point(|&n| n < range.start))
+                .is_some_and(|pos| range.contains(pos))
+        {
+            continue;
+        }
+        let mut strings = false;
+        for rec in records[records.partition_point(|r| r.start < range.start)..]
+            .iter()
+            .take_while(|r| r.start < range.end)
+        {
+            if rec.kind == FORMULA {
+                let p = &mut workbook[rec.start + 4..rec.end];
+                p[6..14].copy_from_slice(&[3, 0, 0, 0, 0, 0, 255, 255]);
+                p[14] |= 1;
+            }
+            strings |= rec.kind == STRING;
+        }
+        if !current && !strings {
+            continue;
+        }
         let bytes = workbook
             .get(range.clone())
             .ok_or_else(|| refused("invalid XLS sheet bounds"))?;
@@ -292,13 +305,8 @@ pub(crate) fn shift_cells(
         let bytes = if current {
             sheet = band.features(bytes)?;
             sheet.as_slice()
-        } else if strings
-            .get(strings.partition_point(|&n| n < range.start))
-            .is_some_and(|at| range.contains(at))
-        {
-            bytes
         } else {
-            continue;
+            bytes
         };
         let replacement = rebuild_sheet(
             bytes,

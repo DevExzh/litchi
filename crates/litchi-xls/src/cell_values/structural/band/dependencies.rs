@@ -180,7 +180,8 @@ impl Band {
         tab: usize,
         target: std::ops::Range<usize>,
         limits: &SourceLimits,
-    ) -> Result<bool> {
+    ) -> Result<(bool, Vec<usize>)> {
+        let mut dependent = Vec::new();
         let xti = extern_sheets(workbook, records)?;
         let bounds = bound_sheets_in(workbook, records)?;
         let name = decode_bound_name(record_payload(workbook, &bounds[tab].record, "BoundSheet")?)?;
@@ -238,7 +239,16 @@ impl Band {
                                 write_formula_u16(tokens, 3, to.first_column)?;
                             }
                         } else {
+                            if !local
+                                && crate::formula::formula_reference_spans(tokens)
+                                    .is_some_and(|refs| !refs.indirect && refs.three_d.is_empty())
+                            {
+                                continue;
+                            }
                             patch(tokens)?;
+                        }
+                        if !local {
+                            dependent.push(rec.start);
                         }
                     } else if matches!(k, CF | DV | rules::CF12) {
                         for range in rules::rule_formula_ranges(k, p)? {
@@ -269,6 +279,6 @@ impl Band {
                 _ => {},
             }
         }
-        Ok(changed)
+        Ok((changed, dependent))
     }
 }
