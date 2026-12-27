@@ -268,7 +268,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sibling_frames_resolve_their_own_declarations() {
+    fn sibling_frames_resolve_their_own_declarations() -> Result<()> {
         let xml = format!(
             r#"<draw:g xmlns:draw="{DRAW}" xmlns:svg="{SVG}">
             <draw:frame svg:width="1cm"/>
@@ -276,12 +276,17 @@ mod tests {
             <draw:frame svg:width="3cm"/>
         </draw:g>"#
         );
-        let spans = crate::advanced::scan(&xml).unwrap();
+        let spans = crate::advanced::scan(&xml)?;
         let mut scope = Scope::default();
         for i in 1..=3 {
-            let fields = scope.attributes(&xml, &spans, i).unwrap();
-            let width = fields.iter().find(|(k, _)| k == "svg:width").unwrap();
-            assert_eq!(width.1, format!("{i}cm"));
+            let fields = scope.attributes(&xml, &spans, i)?;
+            let expected = format!("{i}cm");
+            assert!(
+                fields
+                    .iter()
+                    .any(|(k, v)| k == "svg:width" && v == &expected)
+            );
         }
+        Ok(())
     }
 }
