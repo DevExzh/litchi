@@ -199,3 +199,44 @@ fn many_sections_leave_a_dump_that_replays_command_by_command() {
         assert_eq!(copy.query(kind).unwrap().count(), 1, "{kind}");
     }
 }
+
+/// The font table is written again for each font that it does not have yet.
+#[test]
+fn many_fonts_of_marks_leave_a_dump_that_replays() {
+    for with_section in [false, true] {
+        let mut commands = Vec::new();
+        commands.extend((1..=80).map(|i| paragraph(&format!("Text {i}"))));
+        if with_section {
+            commands.insert(40, section());
+            commands.push(
+                r#"{"command":"add","parent":"/section[1]","type":"header","props":{"text":"Head"}}"#
+                    .into(),
+            );
+            commands.push(
+                r#"{"command":"add","parent":"/body/p[3]","type":"footnote","props":{"text":"Note"}}"#
+                    .into(),
+            );
+        }
+        let mut file = create(FileFormat::Doc).unwrap();
+        file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
+        let marks: Vec<_> = (2..=81)
+            .map(|i| {
+                let fonts = ["ascii", "hAnsi", "ea", "cs"].map(|slot| {
+                    format!(r#""markRPr.font.{slot}":"UniqueFamilyForSample{slot}{i}""#)
+                });
+                let fonts = fonts.join(",");
+                format!(r#"{{"command":"set","path":"/body/p[{i}]","props":{{{fonts}}}}}"#)
+            })
+            .collect();
+        for some in marks.chunks(20) {
+            file = run(&file, &format!("[{}]", some.join(","))).unwrap();
+        }
+        let copy = replay(&file, "fonts");
+        let font = prop(&copy, "/body/p[2]", "markRPr.font.ascii");
+        assert_eq!(font.as_deref(), Some("UniqueFamilyForSampleascii2"));
+        for kind in ["header", "footnote"] {
+            let count = copy.query(kind).unwrap().count();
+            assert_eq!(count, usize::from(with_section), "{kind}");
+        }
+    }
+}

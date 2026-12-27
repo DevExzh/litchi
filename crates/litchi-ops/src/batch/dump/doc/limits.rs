@@ -11,6 +11,7 @@ use super::super::{BatchItem, Dump, trial};
 use super::{Code, Error, FileFormat, PropValue, Props, SemanticLimits, paragraphs};
 use crate::error::Result;
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 /// Return `dump`, or what fits of it. `again` reads the document again with
 /// the first sections only.
@@ -147,22 +148,31 @@ fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
 /// commands. As one step, more commands share an edit, which retains less.
 ///
 /// An edit writes the tables again that list the formatting of the text, so
-/// what it adds rises with the number of paragraphs.
+/// what it adds rises with the number of paragraphs. The table of the fonts is
+/// written again for each name that it does not have yet.
 fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let (mut file, mut all) = (64_000_usize, 0_usize);
     let (mut paragraphs, mut last) = (1, None);
+    let (mut names, mut fonts) = (BTreeSet::new(), 0_usize);
     for item in items {
+        fonts += item.doc_fonts.as_deref().map_or(0, str::len);
         let shared = if item.doc_style_change().is_some() {
             Some("styles")
         } else {
             item.doc_list_change().map(|_| "lists")
         };
-        let grown = text(item)
+        let mut grown = text(item)
             + if shared.is_some() {
                 2_500
             } else {
                 6_000 + 40 * paragraphs + 500 * targets(item)
             };
+        for name in font_names(item) {
+            if names.insert(name) {
+                fonts += 42 + 2 * name.len();
+                grown += fonts;
+            }
+        }
         file = file.saturating_add(grown);
         let joins = shared.is_some() && shared == last;
         all = all.saturating_add(2 * if joins { grown } else { file });
@@ -173,6 +183,19 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         last = shared;
     }
     all
+}
+
+/// The fonts that the settings of a command name.
+fn font_names<'a>(item: &'a BatchItem<'_>) -> impl Iterator<Item = &'a str> {
+    let props = item.props.iter().flat_map(Props::iter);
+    let fonts = props.filter(|(key, _)| key.as_str().split('.').any(|part| part == "font"));
+    fonts.flat_map(|(_, value)| {
+        let names = match value {
+            PropValue::List(names) => &names[..],
+            _ => &[],
+        };
+        names.iter().map(String::as_str).chain(value.as_text())
+    })
 }
 
 /// How many places a path addresses.

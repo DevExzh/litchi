@@ -1,6 +1,6 @@
 //! The bound against what replays of random documents retain.
 use super::*;
-use crate::batch::{SourceLimits, from_bytes};
+use crate::batch::{ItemResult, SourceLimits, from_bytes};
 use crate::{BatchMode, File, create, open_bytes};
 
 struct Random(u64);
@@ -74,13 +74,20 @@ fn document(random: &mut Random) -> File {
         let props = format!(r#""name":"Style {style}","type":"paragraph","bold":true"#);
         commands.push(add("/styles", "style", &props));
     }
+    let fonts = random.below(3) * 40;
     let often: [usize; 4] = std::array::from_fn(|_| [1, 3, 10, 1_000][random.below(4)]);
     // A command that turns a path aside would change the paths behind it.
     for at in 1..=count {
         let path = format!("/body/p[{at}]");
         if random.one_in(often[0]) {
-            let size = 1 + random.below(600);
-            commands.push(set(&path, &format!(r#""markRPr.size":"{size}pt""#)));
+            let mut props = format!(r#""markRPr.size":"{}pt""#, 1 + random.below(600));
+            if fonts > 0 {
+                let [ascii, asian] = [0; 2].map(|_| random.below(fonts));
+                props += &format!(r#","markRPr.font.ascii":"Latin sample {ascii}""#);
+                props += &format!(r#","markRPr.font.ea":"Asian sample {asian}""#);
+                props += &format!(r#","markRPr.color":"{:06X}""#, random.below(1 << 24));
+            }
+            commands.push(set(&path, &props));
         }
         if random.one_in(often[1]) {
             let props = [
@@ -103,6 +110,11 @@ fn document(random: &mut Random) -> File {
         if random.one_in(12) {
             let note = ["footnote", "endnote"][random.below(2)];
             commands.push(add(&path, note, r#""text":"Note""#));
+        }
+        if random.one_in(12) {
+            let field = format!(r#""instruction":"REF mark{at}","text":"Field""#);
+            commands.push(add(&path, "field", &field));
+            commands.push(add(&path, "bookmark", &format!(r#""name":"mark{at}""#)));
         }
     }
     for _ in 0..[0, 3, 40][random.below(3)] {
@@ -152,6 +164,100 @@ fn the_bound_is_never_below_what_a_replay_retains() {
         }
     }
     assert!(commands > 1_000, "{commands} commands");
+}
+
+/// What many different values of one kind retain. Each may be kept in a table
+/// that a later edit writes again.
+#[test]
+fn the_bound_holds_for_many_distinct_values() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let name = |at: usize, slot: &str| format!("Name of a sample {slot} {at}");
+    // The first paragraph of a new document has no text.
+    let path = |at: usize| format!("/body/p[{}]", at + 1);
+    let fonts = |prefix: &str, at: usize| {
+        ["ascii", "hAnsi", "ea", "cs"]
+            .map(|slot| format!(r#""{prefix}font.{slot}":"{}""#, name(at, slot)))
+            .join(",")
+    };
+    type Make<'a> = &'a dyn Fn(usize) -> Vec<String>;
+    let kinds: [(&str, Make<'_>); 10] = [
+        ("fonts of marks", &|at| {
+            vec![set(&path(at), &fonts("markRPr.", at))]
+        }),
+        // A run of the body takes no font that the table does not have.
+        ("fonts of styles", &|at| {
+            let style = format!(
+                r#""name":"Style {at}","type":"paragraph",{}"#,
+                fonts("", at)
+            );
+            let id = format!(r#""styleId":"Style{at}""#);
+            vec![add("/styles", "style", &style), set(&path(at), &id)]
+        }),
+        ("fonts of lists", &|at| {
+            let level = format!("/numbering/abstractNum[{at}]/level[1]");
+            vec![
+                add("/numbering", "abstractNum", r#""type":"multilevel""#),
+                add(
+                    "/numbering",
+                    "num",
+                    &format!(r#""abstractNumId":"{}""#, at - 1),
+                ),
+                set(&level, &format!(r#""font":"{}""#, name(at, "level"))),
+                set(&path(at), &format!(r#""numId":{at},"ilvl":0"#)),
+            ]
+        }),
+        ("fonts of stories", &|at| {
+            let run = format!("/header[{at}]/p[1]/r[1]");
+            vec![
+                add("/body", "section", r#""columns":2"#),
+                add(&format!("/section[{at}]"), "header", r#""text":"Story""#),
+                set(&run, &fonts("", at)),
+            ]
+        }),
+        ("colours", &|at| {
+            let mark = format!(r#""markRPr.color":"{at:06X}""#);
+            let run = format!(r#""text":"Run","color":"{:06X}""#, at * 77);
+            vec![set(&path(at), &mark), add(&path(at), "run", &run)]
+        }),
+        ("footnotes", &|at| {
+            vec![add(&path(at), "footnote", r#""text":"Note""#)]
+        }),
+        ("endnotes", &|at| {
+            vec![add(&path(at), "endnote", r#""text":"Note""#)]
+        }),
+        ("fields", &|at| {
+            let field = format!(r#""instruction":"REF mark{at}","text":"Field""#);
+            vec![add(&path(at), "field", &field)]
+        }),
+        ("bookmarks", &|at| {
+            vec![add(&path(at), "bookmark", &format!(r#""name":"mark{at}""#))]
+        }),
+        ("stories", &|at| {
+            let parent = format!("/section[{at}]");
+            let mut all = vec![add("/body", "section", r#""columns":2"#)];
+            all.extend(["header", "footer"].map(|kind| add(&parent, kind, r#""text":"Story""#)));
+            all
+        }),
+    ];
+    for (kind, make) in kinds {
+        let count = 40;
+        let mut commands = vec![add("/body", "p", r#""text":"Text""#); count];
+        commands.extend((1..=count).flat_map(make));
+        let json = format!("[{}]", commands.join(","));
+        let items = from_bytes(json.as_bytes(), &SourceLimits::default()).unwrap();
+        let items: Vec<_> = items.into_iter().map(BatchItem::into_owned).collect();
+        let bound = retained(&mut items.iter());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let done = blank.batch(&items, mode).unwrap_or_else(|e| {
+                let command = e.item().map(|at| &commands[at]);
+                panic!("{kind} {mode:?}: {e} {command:?}")
+            });
+            let failed = |result: &ItemResult| matches!(result, ItemResult::Failed(_));
+            assert!(!done.value().iter().any(failed), "{kind}");
+            let real = done.diagnostics().snapshot_bytes();
+            assert!(bound >= real, "{kind} {mode:?}: {bound} < {real}");
+        }
+    }
 }
 
 /// A replay publishes the setting of each mark alone, in both modes.
