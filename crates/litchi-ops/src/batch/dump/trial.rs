@@ -121,7 +121,7 @@ fn refused(
     match blank.batch(items, BatchMode::Atomic) {
         Err(error) => return Some(error.item()),
         Ok(commit) => {
-            if commit.file().write_to(std::io::sink()).is_err() {
+            if commit.file().publish(&mut std::io::sink()).is_err() {
                 return Some(None);
             }
         },

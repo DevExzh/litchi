@@ -118,10 +118,13 @@ pub(super) fn near_limit(items: &[BatchItem<'static>]) -> bool {
 }
 
 /// About what a replay retains: every edit keeps the workbook and its sheet
-/// before and after it. Consecutive plain cells share an edit.
+/// before and after it. Consecutive plain cells share an edit, also with the
+/// rows between them.
 pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    // A longer stretch of cells between two rows splits the edit.
+    const STRETCH: usize = 30;
     let (mut book, mut part, mut history) = (8 * 1024, 0, 0_usize);
-    let mut sheet = 0;
+    let (mut sheet, mut cells) = (0, 0);
     let mut joins = false;
     for item in items {
         let Some(props) = &item.props else { continue };
@@ -134,25 +137,37 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
         let mut bytes = 0;
         let mut plain = props.len() == 1 && item.kind.is_none();
         for (key, value) in props.iter() {
-            let len = value.as_text().map_or(0, str::len);
+            let text = value.as_text().map_or(0, escaped_len);
             let key = key.as_str();
             plain &= matches!(key, "value" | "formula");
             // A run of text states the whole font in the file.
-            bytes += if key == "runs" { 16 * len } else { 2 * len };
+            bytes += if key == "runs" { 16 * text } else { text };
         }
-        let size = if plain {
-            64 + bytes
-        } else if path.and_then(row_sheet).is_some() {
-            extent(item) * (24 + 16 * props.len())
-        } else {
-            512 + 32 * props.len() + bytes
+        let row = path.and_then(row_sheet).is_some();
+        bytes += match item.kind.as_deref() {
+            _ if plain => 64,
+            None if row => extent(item) * (24 + 16 * props.len()),
+            None if path.is_some_and(|path| path.matches('/').count() == 2) => {
+                128 + 16 * props.len()
+            },
+            Some("hyperlink") => 128 + 16 * props.len(),
+            // The cell has a shape too.
+            Some("comment") => 1024,
+            _ => 512 + 32 * props.len(),
         };
-        book += size;
-        part += size;
-        if !(plain && joins) {
+        book += bytes;
+        part += bytes;
+        if !joins || !(plain || row && cells < STRETCH) {
             history = history.saturating_add(2 * (book + part));
         }
-        joins = plain;
+        joins = plain || row;
+        cells = if row { 0 } else { cells + 1 };
     }
     history
+}
+
+/// The length in XML, where a special character is at most eight bytes.
+fn escaped_len(text: &str) -> usize {
+    let special = |b: &u8| *b < b' ' || matches!(b, b'&' | b'<' | b'>' | b'"');
+    text.len() + 7 * text.bytes().filter(special).count()
 }
