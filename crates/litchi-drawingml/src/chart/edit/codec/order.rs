@@ -28,6 +28,7 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
             "idx order tx spPr invertIfNegative marker pictureOptions explosion dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D shape smooth extLst"
         },
         b"marker" => "symbol size spPr extLst",
+        b"dPt" => "idx invertIfNegative marker bubble3D explosion spPr pictureOptions extLst",
         b"spPr" => {
             "xfrm prstGeom custGeom noFill solidFill gradFill blipFill pattFill grpFill ln effectLst effectDag scene3d sp3d extLst"
         },

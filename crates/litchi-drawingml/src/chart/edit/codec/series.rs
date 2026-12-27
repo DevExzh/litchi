@@ -65,6 +65,7 @@ impl Update<'_> {
         let family = self.doc.node(group).local.as_slice();
         let line = matches!(family, b"lineChart" | b"scatterChart");
         let supported = match change {
+            F::SliceColor(..) => matches!(family, b"pieChart" | b"pie3DChart" | b"doughnutChart"),
             F::Marker(_) | F::MarkerSize(_) | F::MarkerColor(_) => {
                 line || matches!(family, b"radarChart" | b"line3DChart")
             },
@@ -86,6 +87,7 @@ impl Update<'_> {
         let mut value = String::new();
         let mut clear = false;
         let mut parameters = None;
+        let mut parent = ser;
         let path = match change {
             F::Marker(v) => {
                 value = v.xml_value().into();
@@ -98,6 +100,46 @@ impl Update<'_> {
             F::MarkerColor(v) => {
                 body = color(v);
                 "marker spPr solidFill"
+            },
+            F::AreaColor(value) => {
+                // Match the compact series fill emitted by chart authoring.
+                body = Self {
+                    worksheet: false,
+                    ..*self
+                }
+                .solid_fill(drawing, value);
+                "spPr solidFill"
+            },
+            F::SliceColor(index, value) => {
+                body = self.solid_fill(drawing, value);
+                for point in self.children(ser) {
+                    let node = self.doc.node(point);
+                    if node.local != b"dPt" || !self.doc.matches_namespace(node, Chart) {
+                        continue;
+                    }
+                    let id = self.find(point, "idx", Chart).ok_or_else(invalid)?;
+                    let val = self
+                        .doc
+                        .attribute_from(self.xml, id, b"val")?
+                        .ok_or_else(invalid)?;
+                    if parse_u32(&val)? == index {
+                        if parent != ser {
+                            return Err(invalid());
+                        }
+                        parent = point;
+                    }
+                }
+                if parent == ser {
+                    let point = c("idx", &index.to_string()) + &element(chart, "spPr", "", &body);
+                    let fragment = element(chart, "dPt", "", &point);
+                    return self.insert_ordered(ser, "dPt", Chart, fragment).map(Some);
+                }
+                if let Some(shape) = self.find(parent, "spPr", Chart)
+                    && self.shows(shape, value)?
+                {
+                    return Ok(Some((0..0, String::new())));
+                }
+                "spPr solidFill"
             },
             F::Width(v @ 1..=20_116_800) => {
                 attr = "w";
@@ -238,12 +280,11 @@ impl Update<'_> {
             },
             _ => return Err(invalid()),
         };
-        let mut parent = ser;
         let mut parts = path.split_ascii_whitespace().peekable();
         while let Some(name) = parts.next() {
             let last = parts.peek().is_none();
             let p = self.doc.node(parent);
-            let ns = if matches!(p.local.as_slice(), b"ser" | b"marker") {
+            let ns = if matches!(p.local.as_slice(), b"ser" | b"marker" | b"dPt") {
                 Chart
             } else {
                 Drawing
