@@ -859,3 +859,35 @@ fn renamed_end_markers_and_image_links_follow_grid_changes() {
     let removed = kept.remove("/Copy/col[C]").must();
     assert!(!part(&removed, "META-INF/manifest.xml").contains("image/png"));
 }
+
+#[test]
+fn row_and_cell_prefixes_keep_the_same_drawing_origins() {
+    let file = modify(&anchored(), |s| {
+        s.replace("xmlns:table=", "xmlns:tt=")
+            .replace("table:", "tt:")
+            .replace("xmlns:tt:1.0", "xmlns:table:1.0")
+    });
+    assert_drawing_namespaces(&file);
+    assert_eq!(prop(&file, PIC, "x").as_deref(), Some("2"));
+    let moved = file
+        .set(PIC, props! {Key::wire("x")=>5, Key::wire("y")=>8})
+        .must();
+    assert_drawing_namespaces(&moved);
+    let row = moved
+        .add(
+            "/Sheet1",
+            NewNode::wire("row").at(litchi_ops::Placement::Position(litchi_core::Position::new(
+                0,
+            ))),
+        )
+        .must()
+        .file;
+    assert_drawing_namespaces(&row);
+    let renamed = row
+        .set("/Sheet1", props! {Key::wire("name")=>"Moved"})
+        .must();
+    assert_eq!(
+        prop(&renamed, "/Moved/picture[1]", "y").as_deref(),
+        Some("9")
+    );
+}

@@ -116,9 +116,10 @@ impl Grid<'_> {
         if n == run.repeat {
             return Ok(out);
         }
+        let actual = sf::drawing::fields::name(xml, self.spans, run.span, repeat)?;
         let tag = set_attr(
             &out[..tag_end],
-            repeat,
+            actual.as_deref().unwrap_or(repeat),
             (n > 1).then(|| n.to_string()).as_deref(),
         )?;
         Ok(tag + &out[tag_end..])
@@ -162,7 +163,7 @@ impl Grid<'_> {
         let find = |i: u32| runs.iter().find(|r| i < r.first.saturating_add(r.repeat));
         let fragment =
             |run: &RowRun, n: u32, refs: &[Splice], keep| self.fragment(run, n, repeat, refs, keep);
-        let mut data = blank.to_owned();
+        let mut data = sf::bind(blank.to_owned(), xml, "table", TABLE);
         if let Some(r) = cut.and_then(find) {
             let s = &spans[r.span];
             let first = cut == Some(r.first);
@@ -230,7 +231,7 @@ impl Grid<'_> {
         } else {
             if at > total {
                 let pad = set_attr(blank, repeat, Some(&(at - total).to_string()))?;
-                data.insert_str(0, &pad);
+                data.insert_str(0, &sf::bind(pad, xml, "table", TABLE));
             }
             put_lines(edits, end..end, data)?;
         }

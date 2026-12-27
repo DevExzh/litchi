@@ -364,16 +364,22 @@ pub(super) struct RowRun {
 /// One cell run of a row.
 type CellRun = RowRun;
 
-fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
-    Ok(match attribute(xml, span, name)? {
-        Some(value) => value
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|value| *value > 0)
-            .ok_or_else(|| invalid_error("ODS repeat count is invalid"))?,
-        None => 1,
-    })
+fn repeat_of(xml: &str, spans: &[Span], i: usize, local: &str) -> Result<u32> {
+    let s = &spans[i];
+    if !xml[s.start..s.tag_end].contains(local) {
+        return Ok(1);
+    }
+    Ok(
+        match super::resolved_attribute(xml, spans, i, TABLE, local)? {
+            Some(value) => value
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or_else(|| invalid_error("ODS repeat count is invalid"))?,
+            None => 1,
+        },
+    )
 }
 
 /// The row runs of a table, through row groups and header rows.
@@ -389,10 +395,10 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
     let mut out = Vec::new();
     let mut first = 0u32;
     let mut walk = crate::worksheet::lines::Lines::new(table, rows);
-    let key: &[u8] = if rows {
-        b"table:number-rows-repeated"
+    let key = if rows {
+        "number-rows-repeated"
     } else {
-        b"table:number-columns-repeated"
+        "number-columns-repeated"
     };
     for (index, span) in spans.iter().enumerate().skip(table + 1) {
         if span.start >= spans[table].end {
@@ -401,7 +407,7 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
         if span.namespace.as_deref() == Some(TABLE)
             && walk.visit(span.parent, index, span.local.as_bytes())
         {
-            let repeat = repeat_of(xml, span, key)?;
+            let repeat = repeat_of(xml, spans, index, key)?;
             out.push(RowRun {
                 span: index,
                 first,
@@ -463,7 +469,7 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
         {
             continue;
         }
-        let repeat = repeat_of(xml, span, b"table:number-columns-repeated")?;
+        let repeat = repeat_of(xml, spans, index, "number-columns-repeated")?;
         out.push(CellRun {
             span: index,
             first: next,

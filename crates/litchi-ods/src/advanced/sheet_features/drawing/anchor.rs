@@ -46,6 +46,8 @@ pub(in crate::advanced::sheet_features) fn within(
     } else {
         "table:number-columns-repeated"
     };
+    let repeat = super::fields::name(xml, spans, run.span, repeat)?
+        .ok_or_else(|| super::invalid_error("missing repeat count"))?;
     let tag = &xml[span.start..span.tag_end];
     let body = &xml[span.tag_end..span.end];
     let mut plain = String::new();
@@ -113,7 +115,7 @@ pub(in crate::advanced::sheet_features) fn within(
     };
     add(n, 1, &raw, &rest);
     add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
-    let markup = run_markup(xml, span, run.first, run.repeat, repeat, &parts)?;
+    let markup = run_markup(xml, span, run.first, run.repeat, &repeat, &parts)?;
     Ok((span.start..span.end, runs::split_markup(markup)?))
 }
 
@@ -134,12 +136,13 @@ pub(in crate::advanced::sheet_features) fn insert(
         .transpose()?
         .unwrap_or_default();
     let after = |runs: &[RowRun]| runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
+    let bind = |markup| super::bind(markup, xml, "table", super::TABLE);
     let mut markup = String::new();
     if col > after(&cells) {
-        markup = format!(
+        markup = bind(format!(
             r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
             col - after(&cells)
-        );
+        ));
     }
     if let Some(r) = r {
         let s = &spans[r.span];
@@ -158,19 +161,20 @@ pub(in crate::advanced::sheet_features) fn insert(
                 xml,
                 s,
                 at,
-                format!("{markup}<table:table-cell>{element}</table:table-cell>"),
+                markup + &bind(format!("<table:table-cell>{element}</table:table-cell>")),
             )?
         };
         return within(xml, spans, r, row, true, edit);
     }
     let gap = if row > after(&rows) {
-        row_markup(row - after(&rows), &[], "", None)
+        bind(row_markup(row - after(&rows), &[], "", None))
     } else {
         String::new()
     };
-    let row = format!(
-        "{gap}<table:table-row>{markup}<table:table-cell>{element}</table:table-cell></table:table-row>"
-    );
+    let row = gap
+        + &bind(format!(
+            "<table:table-row>{markup}<table:table-cell>{element}</table:table-cell></table:table-row>"
+        ));
     super::insert(xml, &spans[table], after_rows(spans, table), row)
 }
 
