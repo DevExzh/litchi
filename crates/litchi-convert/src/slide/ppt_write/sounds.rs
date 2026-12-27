@@ -153,9 +153,13 @@ impl<'a> Sounds<'a> {
         // An unreadable picture or another omitted drawing never reached actions().
         let mut missing: Vec<_> = self.pending.drain().collect();
         missing.sort_unstable_by_key(|(owner, _)| *owner);
-        for ((slide, _), cues) in missing {
+        for ((slide, id), cues) in missing {
             for cue in cues {
-                recorder.unmapped(Category::Media, Location::Slide { slide }, &cue.name)?;
+                recorder.unmapped(
+                    Category::Media,
+                    Location::Slide { slide },
+                    &format!("{} (shape {id})", cue.name),
+                )?;
             }
         }
         if self.resources.is_empty() {

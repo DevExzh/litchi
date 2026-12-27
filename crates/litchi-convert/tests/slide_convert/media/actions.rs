@@ -236,7 +236,7 @@ fn each_bad_reference_has_a_name_even_if_the_wave_is_shared() {
 }
 
 #[test]
-fn a_dropped_picture_reports_its_own_click_sound() {
+fn omitted_pictures_with_the_same_sound_have_distinct_findings() {
     let src = rewrite_slide(&with_cues(), |xml| {
         let id = xml
             .split_once("<a:audioFile r:link=\"")
@@ -248,15 +248,27 @@ fn a_dropped_picture_reports_its_own_click_sound() {
         let pic = format!(
             r#"<p:pic><p:nvPicPr><p:cNvPr id="8" name="Poster"><a:hlinkClick r:id=""><a:snd r:embed="{id}" name="ClipSound"/></a:hlinkClick></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:link="rId99"/></p:blipFill><p:spPr/></p:pic>"#
         );
-        xml.replace("</p:spTree>", &format!("{pic}</p:spTree>"))
+        let second = pic
+            .replace("id=\"8\"", "id=\"9\"")
+            .replace("Poster", "Twin");
+        xml.replace("</p:spTree>", &format!("{pic}{second}</p:spTree>"))
     });
     let ppt = convert_ok(&src, FileFormat::Ppt, "missing picture");
     assert_eq!(ppt.report.converted(Category::Media), 4);
-    assert!(
-        ppt.report
-            .findings_in(Category::Media)
-            .any(|loss| loss.to_string().contains("ClipSound"))
-    );
+    let losses: Vec<_> = ppt
+        .report
+        .findings_in(Category::Media)
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(losses.len(), 2);
+    for (loss, id) in losses.iter().zip([8, 9]) {
+        assert!(
+            loss.contains("ClipSound")
+                && loss.contains("slide: 0")
+                && loss.contains(&format!("shape {id}")),
+            "{loss}"
+        );
+    }
 }
 
 #[test]
