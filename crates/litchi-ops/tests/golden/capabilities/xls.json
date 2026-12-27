@@ -574,7 +574,7 @@
             "Unknown"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1143,6 +1143,25 @@
             "justify",
             "centerContinuous",
             "distributed"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "value": {
+          "type": "scalar",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error"
           ],
           "add": false,
           "set": true,
