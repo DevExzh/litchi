@@ -31,18 +31,10 @@ impl Bindings<'_> {
         visit: &mut dyn FnMut(usize, &str, usize),
     ) {
         for item in items {
-            let path = item.path.as_deref().or_else(|| {
-                if rules
-                    && matches!(
-                        item.kind.as_deref(),
-                        Some("dataValidation" | "conditionalFormatting")
-                    )
-                {
-                    item.parent.as_deref()
-                } else {
-                    None
-                }
-            });
+            let path = match item.kind.as_deref() {
+                Some("dataValidation" | "conditionalFormatting") if rules => item.parent.as_deref(),
+                _ => item.path.as_deref(),
+            };
             let Some(path) = path else {
                 continue;
             };
