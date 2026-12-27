@@ -322,6 +322,7 @@ pub(crate) fn source<'a>(
 struct Rules {
     ranges: Vec<(Rect, usize)>,
     maps: Vec<String>,
+    owners: Vec<usize>,
 }
 
 // Normalize Calc's display names, optional formula prefix and absolute
@@ -367,6 +368,80 @@ impl Rules {
     }
 }
 
+/// Report only the current request and assignments lost in this edit.
+/// A sheet can already contain unrelated rules that Calc alone displays.
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Projection {
+    pub(crate) skipped: bool,
+    pub(crate) displaced: String,
+}
+
+impl Projection {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.skipped |= other.skipped;
+        if !other.displaced.is_empty() {
+            if !self.displaced.is_empty() {
+                self.displaced.push_str(", ");
+            }
+            self.displaced.push_str(&other.displaced);
+        }
+    }
+
+    // Only overflow requires a look at the old assignments. Comparing by
+    // both meaning and location excludes unused styles and other sheets.
+    #[cold]
+    fn lost(
+        &mut self,
+        grid: &super::layout::shift::Grid<'_>,
+        rules: &Rules,
+        cutoff: usize,
+        names: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        use super::column_letters;
+        let mut previous: BTreeMap<String, Vec<Rect>> = BTreeMap::new();
+        for format in imported(grid.xml, grid.spans, grid.table, grid.sheet)? {
+            for rule in format.conditions() {
+                if let Some(map) = render(rule, names) {
+                    previous.entry(map).or_default().extend(
+                        format
+                            .target_range_addresses
+                            .iter()
+                            .filter_map(|s| parse_address(s).map(|(_, r)| r)),
+                    );
+                }
+            }
+        }
+        for &((top, left, bottom, right), i) in &rules.ranges {
+            if i < cutoff {
+                continue;
+            }
+            let Some(&index) = rules.owners.get(i) else {
+                continue;
+            };
+            if !lookup(&previous, &rules.maps[i]).is_some_and(|areas| {
+                areas
+                    .iter()
+                    .any(|&(a, b, c, d)| a <= bottom && c >= top && b <= right && d >= left)
+            }) {
+                continue;
+            }
+            if !self.displaced.is_empty() {
+                self.displaced.push_str(", ");
+            }
+            self.displaced.push_str(&format!(
+                "/{}/cf[{}] ({}{}:{}{})",
+                grid.sheet,
+                index + 1,
+                column_letters(left),
+                top + 1,
+                column_letters(right),
+                bottom + 1
+            ));
+        }
+        Ok(())
+    }
+}
+
 // Clear the map before checking whether its named style can go. This also
 // makes deleting the last map-only rule observable, even though promoting
 // it and dropping its extension leave identical sheet markup.
@@ -375,7 +450,7 @@ pub(super) fn edited(
     sheet: &str,
     max: usize,
     affected: Range<usize>,
-    skipped: &mut bool,
+    notice: &mut Projection,
 ) -> Result<Vec<u8>> {
     let package = Archive::from_bytes(bytes)?;
     Ok(refresh(
@@ -383,7 +458,7 @@ pub(super) fn edited(
         &package,
         max,
         Update::Sheet(sheet, affected),
-        skipped,
+        notice,
     )?
     .unwrap_or_else(|| package.into_bytes()))
 }
@@ -400,7 +475,7 @@ pub(crate) fn refresh(
     before: &Archive,
     max: usize,
     update: Update<'_>,
-    skipped: &mut bool,
+    notice: &mut Projection,
 ) -> Result<Option<Vec<u8>>> {
     let xml = package.content_xml();
     let old = before.content_xml();
@@ -479,9 +554,10 @@ pub(crate) fn refresh(
             for i in super::drawing::direct(&spans, container, CALCEXT, "conditional-format") {
                 let before = rules.maps.len();
                 rules.push(&parse_format(xml, &spans, i)?, &names);
+                rules.owners.resize(rules.maps.len(), declared);
                 if affected.as_ref().is_some_and(|r| r.contains(&declared)) {
                     needed = rules.maps.len();
-                    *skipped |= before == needed;
+                    notice.skipped |= before == needed;
                 }
                 declared += 1;
             }
@@ -520,14 +596,17 @@ pub(crate) fn refresh(
             table,
             sheet: &sheet,
         };
-        grid::project(
+        let cutoff = grid::project(
             &grid,
-            &mut rules,
+            &rules,
             &mut styles,
             &mut edits,
             matches!(update, Update::Reconcile(_)),
         )?;
-        *skipped |= needed > rules.maps.len();
+        notice.skipped |= needed > cutoff;
+        if cutoff < rules.maps.len() && xml.contains(":map") {
+            notice.lost(&grid, &rules, cutoff, &names)?;
+        }
     }
     if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);

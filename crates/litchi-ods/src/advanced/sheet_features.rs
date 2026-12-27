@@ -1555,7 +1555,7 @@ pub(crate) fn set_format(
     format: &Format,
     style: &FormatStyle,
     max_output: usize,
-    skipped: &mut bool,
+    notice: &mut maps::Projection,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
     let (_, _, formats) = format_spans(&xml, &spans, sheet)?;
@@ -1571,14 +1571,14 @@ pub(crate) fn set_format(
         Some(cf::Rule::DateIs(d)) => Some(&d.style),
         _ => None,
     };
-    let (source, style_name) = if !*skipped
+    let (source, style_name) = if !notice.skipped
         && let Some(name) = name
         && read_format_styles(part_xml(source, "styles.xml")?.as_deref(), true)?.get(name)
             == Some(style)
     {
         (source.to_vec(), name.clone())
     } else {
-        put_format_style(source, format, style, !*skipped, max_output)?
+        put_format_style(source, format, style, !notice.skipped, max_output)?
     };
     let previous: Vec<String> = editor_styles(&xml, &spans, at)
         .into_iter()
@@ -1596,10 +1596,10 @@ pub(crate) fn set_format(
         vec![(span.start..span.end, markup.into_bytes())],
         max_output,
     )?;
-    let bytes = if *skipped {
+    let bytes = if notice.skipped {
         bytes
     } else {
-        maps::edited(bytes, sheet, max_output, index..index + 1, skipped)?
+        maps::edited(bytes, sheet, max_output, index..index + 1, notice)?
     };
     drop_unused_styles(&bytes, &previous, max_output)
 }
@@ -1612,7 +1612,7 @@ pub(crate) fn remove_format(
     sheet: &str,
     index: usize,
     max_output: usize,
-    skipped: &mut bool,
+    notice: &mut maps::Projection,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
     let (_, container, formats) = format_spans(&xml, &spans, sheet)?;
@@ -1625,10 +1625,10 @@ pub(crate) fn remove_format(
     };
     let styles_used: Vec<String> = editor_styles(&xml, &spans, formats[index]);
     let bytes = splice_part(source, "content.xml", vec![(range, Vec::new())], max_output)?;
-    let bytes = if *skipped {
+    let bytes = if notice.skipped {
         bytes
     } else {
-        maps::edited(bytes, sheet, max_output, 0..0, skipped)?
+        maps::edited(bytes, sheet, max_output, 0..0, notice)?
     };
     drop_unused_styles(&bytes, &styles_used, max_output)
 }

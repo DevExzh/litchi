@@ -51,6 +51,82 @@ fn only_the_unprojected_rule_gets_a_warning() {
 }
 
 #[test]
+fn expanding_a_rule_reports_the_displaced_map_on_the_responsible_item() {
+    use super::{comparison, prop};
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            comparison("A1:A2", "greaterThan", "1", "#FF0000"),
+        )
+        .must()
+        .file
+        .add(
+            "/Sheet1",
+            comparison("D1:D1048576", "greaterThan", "2", "#0000FF"),
+        )
+        .must()
+        .file;
+    let set = |path: &'static str, key: &'static str, value: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_props(props! {Key::wire(key)=>value}).must());
+        item
+    };
+    let change = set("/Sheet1/cf[1]", "ref", "A1:C1048576");
+    let check = |done: &litchi_ops::batch::Applied, idx| {
+        assert_eq!(done.warnings.len(), 1);
+        let warning = &done.warnings[0];
+        assert_eq!(warning.item(), Some(idx));
+        for token in ["Excel", "cf[2]", "D1:D1048576"] {
+            assert!(warning.message().contains(token), "{}", warning.message());
+        }
+    };
+    let changed = file.apply(&change).must();
+    check(changed.value(), 0);
+    assert_eq!(
+        prop(changed.file(), "/Sheet1/cf[2]", "ref").as_deref(),
+        Some("D1:D1048576")
+    );
+    let unrelated = changed
+        .file()
+        .apply(set("/Sheet1/cf[1]", "value", "3"))
+        .must();
+    assert!(unrelated.value().warnings.is_empty());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch(
+                [
+                    set("/Sheet1/B2", "value", "51"),
+                    change.clone(),
+                    set("/Sheet1/A1", "value", "42"),
+                ],
+                mode,
+            )
+            .must();
+        for (i, item) in result.value().iter().enumerate() {
+            let ItemResult::Applied(done) = item else {
+                panic!("failed edit")
+            };
+            if i == 1 {
+                check(done, i);
+            } else {
+                assert!(done.warnings.is_empty());
+            }
+        }
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+}
+
+#[test]
 fn grouped_comparisons_match_sequential_style_names_and_package_bytes() {
     use super::comparison;
     let seed = workbook();

@@ -139,13 +139,14 @@ fn covering(rules: &Rules, active: &[(u32, u32, usize)], col: u32) -> String {
 #[cold]
 pub(super) fn project(
     grid: &Grid<'_>,
-    rules: &mut Rules,
+    rules: &Rules,
     styles: &mut Styles,
     edits: &mut Vec<Splice>,
     reconcile: bool,
-) -> Result<()> {
+) -> Result<usize> {
     use crate::worksheet::validation::{MAX_LOGICAL_CELLS, MAX_PHYSICAL_RUNS};
     let xml = grid.xml;
+    let mut cutoff = rules.maps.len();
     let limit = MAX_LOGICAL_CELLS as u64 - u64::from(super::super::MAX_COLUMNS);
     let mut upper = grid.spans.len() as u64;
     if grid.spans.len() >= MAX_PHYSICAL_RUNS / 2
@@ -154,28 +155,33 @@ pub(super) fn project(
             .saturating_add(rules.ranges.len().saturating_mul(2))
             > MAX_PHYSICAL_RUNS
     {
-        rules.maps.clear();
-        rules.ranges.clear();
+        cutoff = 0;
     }
     for &((a, b, c, d), _) in &rules.ranges {
         upper = upper.saturating_add(u64::from(c - a + 1) * u64::from(d - b + 1));
     }
-    if !rules.maps.is_empty()
-        && (upper >= limit || xml.contains("-spanned=") || xml.contains("-repeated="))
-    {
+    if cutoff > 0 && (upper >= limit || xml.contains("-spanned=") || xml.contains("-repeated=")) {
         let mut costs = vec![0; rules.maps.len() + 1];
-        walk(grid, rules, styles, &mut Vec::new(), reconcile, &mut costs)?;
+        walk(
+            grid,
+            rules,
+            styles,
+            &mut Vec::new(),
+            reconcile,
+            &mut costs,
+            cutoff,
+        )?;
         let mut total = costs[0];
         for (i, &charge) in costs[1..].iter().enumerate() {
             total = total.saturating_add(charge);
             if total > limit && charge != 0 {
-                rules.ranges.retain(|&(_, j)| j < i);
-                rules.maps.truncate(i);
+                cutoff = i;
                 break;
             }
         }
     }
-    walk(grid, rules, styles, edits, reconcile, &mut [])
+    walk(grid, rules, styles, edits, reconcile, &mut [], cutoff)?;
+    Ok(cutoff)
 }
 
 #[cold]
@@ -186,6 +192,7 @@ fn walk(
     edits: &mut Vec<Splice>,
     reconcile: bool,
     costs: &mut [u64],
+    cutoff: usize,
 ) -> Result<()> {
     let measure = !costs.is_empty();
     let Grid {
@@ -205,7 +212,10 @@ fn walk(
     let mut breaks = Vec::new();
     // Update the priority-ordered active list only at range edges.
     let mut events = Vec::with_capacity(2 * rules.ranges.len());
-    for (i, &((top, _, bottom, _), _)) in rules.ranges.iter().enumerate() {
+    for (i, &((top, _, bottom, _), rule)) in rules.ranges.iter().enumerate() {
+        if rule >= cutoff {
+            break;
+        }
         breaks.extend([top, bottom + 1]);
         events.extend([(top, i), (bottom + 1, i)]);
     }

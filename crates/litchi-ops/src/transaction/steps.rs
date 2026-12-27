@@ -171,8 +171,11 @@ impl super::Edit {
 
 #[cfg(feature = "ods")]
 impl super::Edit {
-    pub(crate) fn calc_only_rule(&self) -> bool {
-        matches!(&self.steps.last.as_ref().map(|s| &s.after),Some(File::Ods(file)) if file.cache().calc_only.get().is_some())
+    pub(crate) fn calc_only_rule(&self) -> Option<&str> {
+        let File::Ods(file) = &self.steps.last.as_ref()?.after else {
+            return None;
+        };
+        file.cache().calc_only.get().map(String::as_str)
     }
 }
 

@@ -13,6 +13,7 @@ mod structure;
 pub use structure::ColumnEdit;
 mod chart;
 mod conditional;
+use crate::advanced::sheet_features::maps::Projection;
 mod drawing;
 
 use std::{
@@ -1023,7 +1024,7 @@ impl Package {
             package: Arc::clone(&before.package),
             before,
             steps: Vec::new(),
-            calc_only: false,
+            projection: Projection::default(),
             map_names: OnceLock::new(),
             added_rules: Vec::new(),
             same_assignments: false,
@@ -1229,7 +1230,7 @@ pub struct Edit {
     candidate: Arc<Vec<u8>>,
     package: Arc<Archive>,
     steps: Vec<Step>,
-    calc_only: bool,
+    projection: Projection,
     map_names: OnceLock<bool>,
     // Staging step and first newly added position on its sheet.
     added_rules: Vec<(usize, usize)>,
@@ -2405,7 +2406,10 @@ impl Edit {
         format: &crate::model::conditional_format::Format,
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<()> {
-        let mut skipped = !self.maps_allowed();
+        let mut notice = Projection {
+            skipped: !self.maps_allowed(),
+            ..Default::default()
+        };
         let bytes = crate::advanced::sheet_features::set_format(
             &self.rule_source(sheet, None)?,
             sheet,
@@ -2413,10 +2417,10 @@ impl Edit {
             format,
             style,
             self.before.limits.package_bytes,
-            &mut skipped,
+            &mut notice,
         )?;
         self.stage_feature("conditional-format.set", sheet, bytes)?;
-        self.calc_only |= skipped;
+        self.projection.merge(notice);
         Ok(())
     }
 
@@ -2426,16 +2430,19 @@ impl Edit {
     ///
     /// Returns an error for a missing format, bounds, or splice failure.
     pub fn remove_sheet_format(&mut self, sheet: &str, index: usize) -> FamilyResult<()> {
-        let mut skipped = !self.maps_allowed();
+        let mut notice = Projection {
+            skipped: !self.maps_allowed(),
+            ..Default::default()
+        };
         let bytes = crate::advanced::sheet_features::remove_format(
             &self.rule_source(sheet, None)?,
             sheet,
             index,
             self.before.limits.package_bytes,
-            &mut skipped,
+            &mut notice,
         )?;
         self.stage_feature("conditional-format.remove", sheet, bytes)?;
-        self.calc_only |= skipped;
+        self.projection.merge(notice);
         Ok(())
     }
 
@@ -3249,6 +3256,7 @@ impl Edit {
             return Ok(Commit {
                 snapshot: self.before,
                 patch,
+                displaced: String::new(),
                 diagnostics: Diagnostics::unchanged(self.steps.len()),
             });
         }
@@ -3275,8 +3283,9 @@ impl Edit {
             diagnostics: Diagnostics::for_changed_commit(
                 operation_count,
                 content_provenance_spliced,
-                self.calc_only,
+                self.projection.skipped || !self.projection.displaced.is_empty(),
             ),
+            displaced: self.projection.displaced,
         })
     }
 
@@ -3578,6 +3587,7 @@ impl Patch {
         Ok(Commit {
             snapshot: target,
             patch: self.clone(),
+            displaced: String::new(),
             diagnostics: Diagnostics::patch_replay(self.changed()),
         })
     }
@@ -3859,6 +3869,7 @@ pub struct Commit {
     snapshot: Package,
     patch: Patch,
     diagnostics: Diagnostics,
+    displaced: String,
 }
 
 /// The bounded publication route observed by one unified ODS commit.
@@ -3971,6 +3982,12 @@ impl Commit {
     #[must_use]
     pub const fn patch(&self) -> &Patch {
         &self.patch
+    }
+
+    /// Rules and ranges whose previous Excel maps no longer fit the sheet.
+    #[must_use]
+    pub fn displaced_rules(&self) -> &str {
+        &self.displaced
     }
 
     /// Content-free commit diagnostics suitable for benchmark attribution.

@@ -444,7 +444,10 @@ pub(super) fn finish(
 fn publish(file: &Ods, edit: Edit, operations: usize, limits: &SemanticLimits) -> Result<Commit> {
     let commit = edit.commit().map_err(odf_error)?;
     let changed = commit.diagnostics().changed();
-    let calc_only = commit.diagnostics().calc_only();
+    let calc_only = commit
+        .diagnostics()
+        .calc_only()
+        .then(|| commit.displaced_rules().to_owned());
     let (package, patch) = commit.into_parts();
     let before = file.materialized()?.as_bytes().len();
     let snapshot_bytes = if changed {
@@ -464,8 +467,8 @@ fn publish(file: &Ods, edit: Edit, operations: usize, limits: &SemanticLimits) -
     } else {
         file.clone()
     };
-    if changed && calc_only {
-        let _ = after.cache().calc_only.set(());
+    if changed && let Some(displaced) = calc_only {
+        let _ = after.cache().calc_only.set(displaced);
     }
     Ok(Commit {
         before: file.clone(),

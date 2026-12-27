@@ -306,7 +306,7 @@ pub(crate) struct Cache {
     /// Per-sheet worksheet features of `content.xml`.
     features: OnceLock<Box<[OnceLock<FeatureSlot>]>>,
     /// This snapshot was produced by a rule edit only Calc can display.
-    pub(crate) calc_only: OnceLock<()>,
+    pub(crate) calc_only: OnceLock<String>,
     pub(super) map_names: OnceLock<bool>,
     /// The named cell styles conditional formats apply.
     format_styles: OnceLock<std::result::Result<FormatStyles, Error>>,

@@ -173,13 +173,17 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
 fn step_warning(edit: &Edit) -> Option<Error> {
     #[cfg(feature = "ods")]
-    if edit.calc_only_rule() {
-        return Some(
-            Error::new(
-                Code::UnsupportedCapability,
-                "The Excel copy of this ODS conditional format was not updated. LibreOffice Calc uses the sheet rule.",
+    if let Some(displaced) = edit.calc_only_rule() {
+        let message = if displaced.is_empty() {
+            "The Excel copy of this ODS conditional format was not updated. LibreOffice Calc uses the sheet rule.".to_owned()
+        } else {
+            format!(
+                "The worksheet limit removed Excel formatting for {displaced}. LibreOffice Calc still uses the sheet rules."
             )
-            .with_format(litchi_core::FileFormat::Ods),
+        };
+        return Some(
+            Error::new(Code::UnsupportedCapability, message)
+                .with_format(litchi_core::FileFormat::Ods),
         );
     }
     #[cfg(feature = "ppt")]

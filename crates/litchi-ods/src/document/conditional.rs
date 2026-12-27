@@ -70,7 +70,7 @@ impl Edit {
                 &self.before.package,
                 self.before.limits.package_bytes,
                 maps::Update::Reconcile(sheet),
-                &mut self.calc_only,
+                &mut self.projection,
             )?
         {
             self.stage_spliced("conditional-format.edit", sheet, bytes)?;
@@ -105,7 +105,7 @@ impl Edit {
             return Ok(());
         }
         if !self.maps_allowed() {
-            self.calc_only |= self
+            self.projection.skipped |= self
                 .steps
                 .iter()
                 .any(|s| s.op.starts_with("conditional-format."));
@@ -124,7 +124,7 @@ impl Edit {
                 .any(|s| s.target == sheet && s.op.starts_with("conditional-format."))
                 .then_some(0..0)
         };
-        let mut skipped = false;
+
         if let Some(bytes) = maps::refresh(
             &self.package,
             &self.before.package,
@@ -141,11 +141,11 @@ impl Edit {
                 },
                 _ => maps::Update::Changed(&explicit),
             },
-            &mut skipped,
+            &mut self.projection,
         )? {
             self.stage_spliced("conditional-format.edit", "cells", bytes)?;
         }
-        self.calc_only |= skipped;
+
         Ok(())
     }
 }
