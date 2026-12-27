@@ -143,16 +143,17 @@ impl Index {
         if resolved != [true; 3] {
             let catalog = self.catalog(xml);
             let bindings = xml::Bindings::new(root, catalog);
-            let candidates = self
-                .declarations
-                .filter(|_| !catalog.ends_with("/>"))
-                .and_then(|at| xml.get(at + catalog.len()..self.simple_end))
-                .map(|faces| {
-                    properties
-                        .face_references()
-                        .map(|id| candidate(faces, id?, &bindings))
-                })
-                .unwrap_or_default();
+            let mut candidates = [None; 3];
+            if !catalog.ends_with("/>")
+                && let Some(at) = self.declarations
+                && let Some(faces) = xml.get(at + catalog.len()..self.simple_end)
+            {
+                for (slot, id) in candidates.iter_mut().zip(properties.face_references()) {
+                    if let Some(id) = id {
+                        *slot = candidate(faces, id, &bindings);
+                    }
+                }
+            }
             let mut visit = |face: &str| {
                 #[cfg(test)]
                 VISITS.set(VISITS.get() + 1);
@@ -204,6 +205,7 @@ impl Index {
 /// The first literal occurrence in a run of empty elements can identify
 /// a direct face. Earlier entity references can hide a match, so defer to
 /// the XML visitor when the prefix is ambiguous.
+#[inline(never)]
 fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::Bindings) -> Option<&'a str> {
     let bytes = faces.as_bytes();
     let at = memchr::memmem::find(bytes, id.as_bytes())?;
@@ -212,11 +214,10 @@ fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::Bindings) -> Option<&
     }
     let start = memchr::memrchr(b'<', &bytes[..at])?;
     let tag = opening(faces, start)?;
-    (xml::tag_name_local(xml::tag_name(tag).as_bytes()) == b"font-face"
-        && bindings.face(tag).face_name().as_deref() == Some(id))
-    .then_some(tag)
+    (bindings.face(tag).face_name().as_deref() == Some(id)).then_some(tag)
 }
 
+#[inline(never)]
 fn opening(xml: &str, at: usize) -> Option<&str> {
     xml.get(at..xml::tag_end(xml.as_bytes(), at)?)
 }

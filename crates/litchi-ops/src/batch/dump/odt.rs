@@ -373,6 +373,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
 /// each escaped ampersand becomes a separate event in the authored fragment.
 pub(super) const RUN_CHUNK: usize = marks::MAX_TEXT / 2;
 
+#[inline(never)]
 pub(super) fn split_run(
     out: &mut Out,
     path: &str,

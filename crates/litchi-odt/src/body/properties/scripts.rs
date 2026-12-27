@@ -123,10 +123,9 @@ impl<'a> TextProperties<'a> {
         let names = self.face_references();
         // Decode only possible matches. An entity can hide the spelling.
         if !tag.as_bytes().contains(&b'&')
-            && !names
-                .iter()
-                .flatten()
-                .any(|n| n.len() <= tag.len() && tag.contains(*n))
+            && !names.iter().flatten().any(|n| {
+                n.len() <= tag.len() && memchr::memmem::find(tag.as_bytes(), n.as_bytes()).is_some()
+            })
         {
             return;
         }
