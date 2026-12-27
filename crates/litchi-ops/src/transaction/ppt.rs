@@ -46,3 +46,53 @@ impl Edit {
         self.limits == SemanticLimits::default() && matches!(self.current, File::Ppt(_))
     }
 }
+
+impl Edit {
+    /// Resolve each selector on its own input while delaying the shared
+    /// destination check until all items have run.
+    pub(crate) fn remove_ppt(
+        &mut self,
+        target: crate::TargetArg<'_>,
+        index: usize,
+    ) -> Result<bool> {
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        let mut removals = self.ppt_removals.take().unwrap_or_default();
+        let result = self.isolated(|edit| {
+            edit.execute(|file| {
+                let File::Ppt(base) = file else {
+                    unreachable!()
+                };
+                let commit = base.remove_in_batch(target, &limits, Some((&mut removals, index)))?;
+                wrap_ppt(base, commit, ())
+            })
+        });
+        self.ppt_removals = Some(removals);
+        result.map(|(_, changed)| changed)
+    }
+
+    pub(crate) fn advance_ppt_removals(&mut self) -> Result<()> {
+        if let Some(removals) = &mut self.ppt_removals
+            && !removals.is_empty()
+            && let File::Ppt(file) = &self.current
+        {
+            removals.advance(file.reader()?)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_ppt_removals(&mut self) -> Result<()> {
+        if let Some(removals) = self.ppt_removals.take()
+            && !removals.is_empty()
+            && let File::Ppt(file) = &self.current
+        {
+            removals
+                .check(file.reader()?)
+                .map_err(|(index, e)| crate::Error::from(e).with_item(index))?;
+        }
+        Ok(())
+    }
+}
