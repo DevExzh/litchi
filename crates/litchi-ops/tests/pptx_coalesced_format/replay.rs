@@ -110,12 +110,9 @@ fn table_ordinals_and_shape_positions_are_independent() {
     table.parent = Some("/slide[1]".into());
     table.kind = Some("table".into());
     table.props = Some(Props::new().with(Key::wire("data"), "1,2;3"));
-    let mut items = vec![table; 4];
-    items[1].props = Some(Props::new().with(Key::wire("name"), "Sales & <\"costs\">"));
     for eager in [false, true] {
         let file = open(&bytes, eager);
-        assert_eq!(check(&file, &items), 1);
-        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        let batch = file.batch([table.clone()], BatchMode::Atomic).unwrap();
         assert_eq!(check(batch.file(), &boxes(3)), 1);
     }
 }

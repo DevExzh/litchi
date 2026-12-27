@@ -12,17 +12,17 @@ type Indexed<'i> = (usize, BatchItem<'i>);
 /// A declined group goes back through the normal dispatcher exactly once,
 /// including its warning policy and its original wire indices.
 #[derive(Default)]
-pub(super) struct Appends<'i> {
+pub(super) struct Pairs<'i> {
     first: usize,
     retry: std::vec::IntoIter<BatchItem<'i>>,
 }
 
-fn append(item: &BatchItem<'_>) -> bool {
+fn run(item: &BatchItem<'_>) -> bool {
     Verb::of(item) == Verb::Add
-        && item.parent.is_some()
-        && item.kind.as_deref().is_some_and(|kind| {
-            kind.eq_ignore_ascii_case("run") || kind.eq_ignore_ascii_case("table")
-        })
+        && item
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("run"))
 }
 
 fn shape(item: &BatchItem<'_>) -> bool {
@@ -43,7 +43,7 @@ fn text(item: &BatchItem<'_>) -> bool {
         })
 }
 
-impl<'i> Appends<'i> {
+impl<'i> Pairs<'i> {
     pub(super) fn buffered(&self) -> bool {
         self.retry.len() != 0
     }
@@ -63,21 +63,15 @@ impl<'i> Appends<'i> {
             let Some((first, item)) = source.next() else {
                 return Ok(None);
             };
-            if append(&item)
-                && source.peek().is_some_and(|(i, next)| {
-                    *i < limit
-                        && append(next)
-                        && next.kind == item.kind
-                        && next.parent == item.parent
-                })
+            if run(&item)
+                && source
+                    .peek()
+                    .is_some_and(|(i, next)| *i < limit && run(next) && next.parent == item.parent)
             {
                 let mut group = vec![item];
-                while let Some((_, next)) = source.next_if(|(i, next)| {
-                    *i < limit
-                        && append(next)
-                        && next.kind == group[0].kind
-                        && next.parent == group[0].parent
-                }) {
+                while let Some((_, next)) = source
+                    .next_if(|(i, next)| *i < limit && run(next) && next.parent == group[0].parent)
+                {
                     group.push(next);
                 }
                 if publish(edit, &group, results)? == 0 {

@@ -2209,7 +2209,6 @@ impl Edit {
             cells,
             bounds,
             shape_id,
-            &format!("Table {shape_id}"),
             conformance,
             self.source_ref()?.limits,
         )?;
@@ -4254,7 +4253,6 @@ fn table_fragment(
     cells: &[Vec<String>],
     (x, y, width, height): (i64, i64, i64, i64),
     shape_id: u32,
-    name: &str,
     conformance: crate::media_parts::Conformance,
     limits: super::Limits,
 ) -> Result<String> {
@@ -4311,7 +4309,7 @@ fn table_fragment(
         ),
     };
     let mut xml = format!(
-        "<p:graphicFrame xmlns:p=\"{presentation_namespace}\" xmlns:a=\"{drawing_namespace}\"><p:nvGraphicFramePr><p:cNvPr id=\"{shape_id}\" name=\"{name}\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr firstRow=\"1\" bandRow=\"1\"/><a:tblGrid>"
+        "<p:graphicFrame xmlns:p=\"{presentation_namespace}\" xmlns:a=\"{drawing_namespace}\"><p:nvGraphicFramePr><p:cNvPr id=\"{shape_id}\" name=\"Table {shape_id}\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr firstRow=\"1\" bandRow=\"1\"/><a:tblGrid>"
     );
     for column in 0..columns_i64 {
         let column_width = column_width + i64::from(column < remainder);

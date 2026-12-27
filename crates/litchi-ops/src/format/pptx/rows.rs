@@ -689,64 +689,23 @@ const TABLE_Y: i64 = 1_600_200;
 const TABLE_WIDTH: i64 = 8_229_600;
 const TABLE_ROW_HEIGHT: i64 = 370_840;
 
-type TableInput = (TableOptions, Vec<Vec<String>>, (i64, i64, i64, i64), usize);
-
 impl Pptx {
-    /// Consecutive plain tables need no edits of existing cells or frames.
-    pub(super) fn append_tables(
+    /// `add(/slide[N], table, {rows, cols, data, x, y, width, height, name})`.
+    pub(super) fn add_table(
         &self,
-        slide: usize,
-        items: &[crate::BatchItem<'_>],
+        parent: PathArg<'_>,
+        node: NewNode<'_>,
         limits: &SemanticLimits,
-    ) -> Option<(Commit, Vec<Option<Box<Path<'static>>>>)> {
-        let scene = self.slide_scene(slide).ok()??;
-        let first = scene
-            .roots()
-            .filter(|shape| super::steps::tree_kind(shape) == Some(Kind::Table))
-            .count();
-        let mut tables = Vec::new();
-        let mut paths = Vec::new();
-        let mut remaining = limits.max_staged_bytes();
-        for (i, item) in items.iter().enumerate() {
-            let crate::batch::BatchOp::Add { node, .. } =
-                crate::batch::BatchOp::try_from(item).ok()?
-            else {
-                return None;
-            };
-            let (options, cells, bounds, _) = Self::table_input(&node, limits).ok()?;
-            if options.needs_grid()
-                || options.style.is_some()
-                || options.widths.is_some()
-                || options.switches.iter().any(Option::is_some)
-            {
-                return None;
-            }
-            let name = options
-                .name
-                .unwrap_or_else(|| format!("Table {}", first + i + 1));
-            remaining = remaining.checked_sub(name.len())?;
-            for cell in cells.iter().flatten() {
-                remaining = remaining.checked_sub(size_of::<String>() + cell.len())?;
-            }
-            tables.push(litchi_pptx::opened::TableAddition {
-                name,
-                cells,
-                bounds,
-            });
-            paths.push(Some(Box::new(table_path(slide, first + i).ok()?)));
-        }
-        let source = self.editable_owner().ok()?;
-        let mut edit = self.native_edit(&source, limits).ok()?;
-        if edit.append_tables(Position::new(slide), &tables).ok()? != first {
-            return None;
-        }
-        let mut commit = self.commit_native(source, edit).ok()?;
-        self.check_source_for_write().ok()?;
-        commit.operations = items.len();
-        Some((commit, paths))
-    }
-
-    fn table_input(node: &NewNode<'_>, limits: &SemanticLimits) -> Result<TableInput> {
+    ) -> Result<(Commit, Path<'static>)> {
+        let resolved = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let Item::Slide(slide) = resolved.item() else {
+            return Err(error(
+                Code::UnsupportedType,
+                "tables require a slide parent",
+            ));
+        };
+        let slide = slide.position as usize;
+        drop(resolved);
         if !matches!(node.placement(), None | Some(Placement::End)) {
             return Err(error(
                 Code::UnsupportedCapability,
@@ -798,36 +757,6 @@ impl Pptx {
             frame[2].unwrap_or(TABLE_WIDTH),
             frame[3].unwrap_or(TABLE_ROW_HEIGHT.saturating_mul(row_count as i64)),
         );
-
-        Ok((
-            options,
-            cells,
-            bounds,
-            request
-                .limits(super::write::request::Owner::Payload, limits)
-                .max_staged_bytes(),
-        ))
-    }
-
-    /// `add(/slide[N], table, {rows, cols, data, x, y, width, height, name})`.
-    pub(super) fn add_table(
-        &self,
-        parent: PathArg<'_>,
-        node: NewNode<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<(Commit, Path<'static>)> {
-        let resolved = crate::path::resolve::get(&Nav::new(self), &parent)?;
-        let Item::Slide(slide) = resolved.item() else {
-            return Err(error(
-                Code::UnsupportedType,
-                "tables require a slide parent",
-            ));
-        };
-        let slide = slide.position as usize;
-        drop(resolved);
-        let (mut options, cells, bounds, budget) = Self::table_input(&node, limits)?;
-        let row_count = cells.len();
-        let col_count = cells.first().map_or(0, Vec::len);
         let scene = self
             .slide_scene(slide)?
             .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
@@ -852,19 +781,21 @@ impl Pptx {
             position.get(),
             grid.as_deref(),
             limits,
-            budget,
+            request
+                .limits(super::write::request::Owner::Payload, limits)
+                .max_staged_bytes(),
         )?;
         let commit = self.commit_native(source, edit)?;
-        let path = table_path(slide, ordinal.get())?;
+        let path = Path::parse(&format!(
+            "/slide[{}]/table[{}]",
+            slide + 1,
+            ordinal.get() + 1
+        ))
+        .map(Path::into_owned)
+        .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
         commit
             .after
             .verify_inserted_drawing(&path, Kind::Table, id, 0)?;
         Ok((commit, path))
     }
-}
-
-fn table_path(slide: usize, ordinal: usize) -> Result<Path<'static>> {
-    Path::parse(&format!("/slide[{}]/table[{}]", slide + 1, ordinal + 1))
-        .map(Path::into_owned)
-        .map_err(|_| error(Code::InternalError, "the table path does not parse"))
 }
