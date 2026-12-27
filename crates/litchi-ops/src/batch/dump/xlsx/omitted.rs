@@ -101,6 +101,15 @@ impl Omission {
 /// The path of what a command sets or adds.
 pub(super) fn place(item: &BatchItem<'_>) -> String {
     if let Some(path) = &item.path {
+        if item.kind.as_deref() == Some("cells")
+            && let Some((key, _)) = item
+                .props
+                .as_ref()
+                .and_then(|props| props.as_slice().first())
+            && let Some((at, _)) = key.as_str().split_once('.')
+        {
+            return format!("{path}/{at}");
+        }
         return path.to_string();
     }
     let parent = item.parent.as_deref().unwrap_or_default();
@@ -211,4 +220,19 @@ fn warnings_give_a_place_beside_uncounted_items_and_the_first_of_later_tries() {
             "dump skipped XLSX panes on /sheet[1]",
         ]
     );
+}
+
+#[cfg(test)]
+#[test]
+fn omitted_block_starts_at_the_first_qualified_assignment() {
+    for field in ["D12499.formula", "D12499.value", "D12499.font.bold"] {
+        let mut item = BatchItem::new("import");
+        item.kind = Some("cells".into());
+        item.path = Some("/sheet[1]".into());
+        item.props = Some(crate::Props::from_wire([
+            (field, "1"),
+            ("A12500.value", "2"),
+        ]));
+        assert_eq!(place(&item), "/sheet[1]/D12499");
+    }
 }
