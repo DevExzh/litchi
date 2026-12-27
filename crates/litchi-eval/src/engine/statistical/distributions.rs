@@ -1108,7 +1108,7 @@ pub(crate) fn eval_negbinom_dist(
     };
     let cumulative = to_bool(&evaluate_expression(ctx, current_sheet, &args[3])?);
 
-    if !(0.0..=1.0).contains(&p) {
+    if r == 0 || !(0.0..=1.0).contains(&p) {
         return Ok(CellValue::Error("#NUM!".to_string()));
     }
 

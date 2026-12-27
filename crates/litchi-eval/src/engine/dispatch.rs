@@ -31,6 +31,9 @@ pub(super) fn eval_function(
 }
 
 #[cfg(test)]
+mod arguments;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::test_helpers::TestEngine;
