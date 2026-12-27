@@ -365,3 +365,24 @@ fn a_covered_value_does_not_block_unrelated_merges() {
             .any(|w| w.message().contains("merged ranges"))
     );
 }
+
+#[test]
+fn a_refused_formula_skips_only_its_own_validation() {
+    let file = source(
+        r#"<sheetData/><dataValidations count="2">
+        <dataValidation type="custom" sqref="A1"><formula1>(B1,C1)</formula1></dataValidation>
+        <dataValidation type="list" sqref="A2"><formula1>"B1,C1"</formula1></dataValidation>
+        </dataValidations>"#,
+    );
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("data validations"))
+            .count(),
+        1
+    );
+    let xml = replay(&file);
+    assert!(xml.contains(r#"sqref="A2""#));
+    assert!(!xml.contains(r#"sqref="A1""#));
+}
