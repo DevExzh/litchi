@@ -3,7 +3,7 @@ use super::{
     Error, Refusal, Result, StructuralChange, Transaction, blank, objects::filter, read_payload_u32,
 };
 use crate::{RecordType as T, document_structure, record_wire as wire};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Publish show membership with the slide order, including during patch replay.
 /// A named show can exist without its optional list of slide IDs.
@@ -116,18 +116,20 @@ fn location(link: &crate::Record) -> Option<Location> {
         .position(|u| *u == [0, 0])
         .unwrap_or(units.len());
     let mut fields = units[..end].split(|u| *u == [b',', 0]);
-    let mut number = || {
-        crate::text_edit::decode_utf16(fields.next()?.as_flattened())
-            .ok()?
-            .trim()
-            .parse::<u32>()
-            .ok()
-    };
+    let mut number = || fields.next().and_then(numeric_field);
     Some(Location {
         link: id?,
         slide: number(),
         number: number().map(|n| n as usize),
     })
+}
+
+fn numeric_field(units: &[[u8; 2]]) -> Option<u32> {
+    crate::text_edit::decode_utf16(units.as_flattened())
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn locations(document: &document_structure::Snapshot) -> impl Iterator<Item = Location> {
@@ -140,52 +142,75 @@ fn locations(document: &document_structure::Snapshot) -> impl Iterator<Item = Lo
         .filter_map(location)
 }
 
+fn children_of(record: &[u8], kind: T) -> impl Iterator<Item = &[u8]> {
+    wire::children(record)
+        .into_iter()
+        .flatten()
+        .map_while(std::result::Result::ok)
+        .filter(move |child| wire::record_type(child).ok() == Some(kind.as_u16()))
+}
+
+fn referenced_id(link: &[u8]) -> Option<u32> {
+    for field in children_of(link, T::CString) {
+        match wire::record_instance(field).ok()? {
+            1 if field.len() > 8 && !field[8..].starts_with(&[0, 0]) => return None,
+            3 => {
+                let units = field[8..].as_chunks::<2>().0;
+                return numeric_field(units.split(|u| *u == [b',', 0] || *u == [0, 0]).next()?);
+            },
+            _ => {},
+        }
+    }
+    None
+}
+
 impl Transaction {
-    /// Reserve dangling references too. In an incremental save, an earlier
-    /// DocumentContainer can still name a slide no longer in the live list.
-    pub(super) fn available_slide_id(&self, mut first: u32, last: u32) -> Result<u32> {
-        let mut reserved = BTreeSet::new();
+    /// A detached notes page and an earlier document can still name a
+    /// slide. Inspect those references once for the whole insertion.
+    pub(super) fn reserved_slide_ids(&self, first: u32) -> Result<HashSet<u32>> {
+        let mut reserved = HashSet::new();
         let mut reserve = |id| {
             if (first..=0x7fff_ffff).contains(&id) {
                 reserved.insert(id);
             }
         };
-        let doc = &self.allocation_base.document;
-        for id in locations(doc).filter_map(|location| location.slide) {
-            reserve(id);
-        }
-        if doc
-            .record()
-            .children
-            .iter()
-            .any(|r| r.record_type == T::NamedShows)
-        {
-            let mut collect = |atom: &[u8]| {
-                for id in wire::payload(atom)?.as_chunks::<4>().0 {
-                    reserve(u32::from_le_bytes(*id));
+        let view = self.working_presentation()?;
+        // A damaged old record must not obscure the live document.
+        let (past, current) = view
+            .document_stream()
+            .split_at(view.slide_directory().document_offset());
+        for mut stream in [past, current] {
+            while let Ok(payload) = wire::payload(stream) {
+                let (record, rest) = stream.split_at(wire::HEADER_LEN + payload.len());
+                stream = rest;
+                match T::from(wire::record_type(record)?) {
+                    T::Document => {
+                        let _ = show_lists(record, &mut |atom| {
+                            for id in wire::payload(atom)?.as_chunks::<4>().0 {
+                                reserve(u32::from_le_bytes(*id));
+                            }
+                            Ok(None)
+                        });
+                        for list in children_of(record, T::ExObjList) {
+                            for link in children_of(list, T::ExternalHyperlink) {
+                                if let Some(id) = referenced_id(link) {
+                                    reserve(id);
+                                }
+                            }
+                        }
+                    },
+                    T::Notes => {
+                        for atom in children_of(record, T::NotesAtom) {
+                            if let Ok(id) = read_payload_u32(atom, 8) {
+                                reserve(id);
+                            }
+                        }
+                    },
+                    _ => {},
                 }
-                Ok(None)
-            };
-            show_lists(doc.bytes(), &mut collect)?;
-            // Old show lists can survive in the incremental save history.
-            // Only traverse framed records. An incomplete older document
-            // is not a reason to refuse an edit of the live document.
-            let view = self.working_presentation()?;
-            let mut history = &view.document_stream()[..view.slide_directory().document_offset()];
-            while let Ok(payload) = wire::payload(history) {
-                if wire::record_type(history)? == T::Document.as_u16() {
-                    let _ = show_lists(history, &mut collect);
-                }
-                history = &history[wire::HEADER_LEN + payload.len()..];
             }
         }
-        for id in reserved {
-            if id > first.saturating_add(last) {
-                break;
-            }
-            first = id + 1;
-        }
-        Ok(first)
+        Ok(reserved)
     }
 
     /// Only locations that could change need a search for live actions.

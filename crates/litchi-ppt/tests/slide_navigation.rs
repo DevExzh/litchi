@@ -318,3 +318,94 @@ fn damaged_show_does_not_hide_a_healthy_sibling() {
         );
     }
 }
+
+fn last_id(p: &Package) -> u32 {
+    p.presentation()
+        .unwrap()
+        .slide_directory()
+        .entries()
+        .last()
+        .unwrap()
+        .slide_id()
+}
+
+#[test]
+fn old_notes_and_links_reserve_their_ids_without_shows() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    for notes in [false, true] {
+        let source = Package::from_bytes(bytes).unwrap();
+        let index = Position::new(source.presentation().unwrap().slide_count());
+        let mut edit = source.edit().unwrap();
+        edit.insert_slide(index).unwrap();
+        let added = edit.commit().unwrap().into_package();
+        let mut edit = added.edit().unwrap();
+        if notes {
+            edit.add_notes_page(index, "Note").unwrap();
+        } else {
+            use litchi_ppt::hyperlink::{Click, Target};
+            let first = Position::new(0);
+            edit.set_shape_hyperlink(
+                litchi_ppt::text_edit::Target::new(first, first),
+                Some(&Click {
+                    target: Target::Slide(index),
+                    tooltip: None,
+                }),
+            )
+            .unwrap();
+        }
+        let linked = edit.commit().unwrap().into_package();
+        let mut edit = linked.edit().unwrap();
+        edit.remove_slide(index).unwrap();
+        if !notes {
+            edit.remove_slide(Position::new(0)).unwrap();
+        }
+        let deleted = edit.commit().unwrap().into_package();
+        let mut edit = deleted.edit().unwrap();
+        edit.insert_slide(Position::new(deleted.presentation().unwrap().slide_count()))
+            .unwrap();
+        let replacement = edit.commit().unwrap().into_package();
+        assert_eq!(
+            last_id(&replacement),
+            last_id(&added) + 1,
+            "notes = {notes}"
+        );
+    }
+}
+
+#[test]
+fn grouped_slides_use_each_free_id_in_order() {
+    use litchi_ppt::package::edit::NewSlide;
+    use litchi_ppt::writer::spec::SlideLayoutType;
+    let mut bytes = NAV.to_vec();
+    beta_list(&mut bytes)[8..12].copy_from_slice(&263u32.to_le_bytes());
+    let source = Package::from_bytes(&bytes).unwrap();
+    let slide = NewSlide {
+        layout: SlideLayoutType::Blank,
+        name: None,
+        title: None,
+        body: None,
+        hidden: false,
+    };
+    let mut edit = source.edit().unwrap();
+    edit.insert_slides(Position::new(6), [slide, slide].into_iter())
+        .unwrap();
+    let result = edit.commit().unwrap();
+    let view = result.package().presentation().unwrap();
+    assert_eq!(view.slide_at(6).unwrap().unwrap().slide_id(), 262);
+    assert_eq!(last_id(result.package()), 264);
+    let limits = PatchLimits::new(
+        BlobLimits::new(100, 1 << 24, 1 << 26),
+        1 << 20,
+        64,
+        8,
+        4096,
+        8 << 20,
+    );
+    let stored = result.patch().to_durable(limits).unwrap();
+    let replay = source.apply_durable(&stored).unwrap();
+    assert_eq!(
+        replay.package().to_bytes().unwrap(),
+        result.package().to_bytes().unwrap()
+    );
+}

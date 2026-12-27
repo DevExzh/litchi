@@ -103,10 +103,9 @@ impl Transaction {
         let first_persist =
             next_persist_id(&self.allocation_base, &self.working, &self.inserted_records)?;
         let last = u32::try_from(payloads.len() - 1).unwrap_or(u32::MAX);
-        let first_slide = self.available_slide_id(next_slide_id(&self.document)?, last)?;
-        if first_persist.saturating_add(last) > 0x000f_ffff
-            || first_slide.saturating_add(last) > 0x7fff_ffff
-        {
+        let mut next = next_slide_id(&self.document)?;
+        let reserved = self.reserved_slide_ids(next)?;
+        if first_persist.saturating_add(last) > 0x000f_ffff {
             return Err(PackageError::ResourceLimit("PPT slide IDs are exhausted".into()).into());
         }
         // A notes entry can survive deletion of its persisted page. Never
@@ -125,11 +124,16 @@ impl Transaction {
             }
         }
         for (offset, payload) in (0..).zip(&mut payloads) {
-            rewrite_slide_persist(
-                &mut payload.group,
-                first_persist + offset,
-                first_slide + offset,
-            )?;
+            while reserved.contains(&next) {
+                next += 1;
+            }
+            if next > 0x7fff_ffff {
+                return Err(
+                    PackageError::ResourceLimit("PPT slide IDs are exhausted".into()).into(),
+                );
+            }
+            rewrite_slide_persist(&mut payload.group, first_persist + offset, next)?;
+            next += 1;
         }
         let mut order = self
             .document
@@ -147,7 +151,7 @@ impl Transaction {
         let mut before_order = digest_slide_ids(order.iter().copied());
         for (offset, payload) in (0..).zip(payloads) {
             let at = position.get() + offset as usize;
-            order.insert(at, first_slide + offset);
+            order.insert(at, read_payload_u32(&payload.group[0].data, 12)?);
             let after_order = digest_slide_ids(order.iter().copied());
             self.inserted_records
                 .insert(first_persist + offset, payload.record.clone());
