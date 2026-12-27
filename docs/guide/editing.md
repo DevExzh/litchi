@@ -156,6 +156,8 @@ on each measure use `values=Sales:sum,Sales:sum:percentOfTotal`.
 Times that round to the same second share one
 row or column.
 If the same field is also in `values`, each time gets its own.
+The subtotal caption of a date with a time can omit the time until Excel
+refreshes the report.
 
 The `position` cell includes the filter area. By default the report starts
 one empty column after the source or at A1 on a different sheet.
