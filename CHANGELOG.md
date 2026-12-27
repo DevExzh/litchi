@@ -916,7 +916,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports identify lost playback settings and sounds by name.
+- PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
 - Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.
 - Excel opens XLSB files with `IFERROR` and `CHOOSE` and recalculates `COLUMN`, `CELL` and `SUMPRODUCT` correctly. Litchi reads nested choices and Excel array formulas, and setting the same formula again repairs older files while preserving valid references.
