@@ -92,3 +92,42 @@ fn validate_reports_missing_tiles_and_media_at_open_or_on_lazy_read() {
         assert_eq!(finding["issues"][0]["severity"], "error");
     }
 }
+
+#[test]
+fn large_views_stream_without_a_writable_temp_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("table.key");
+    cli(
+        "add",
+        &fixture("keynote/table-discovery.key"),
+        &[
+            "/slide[1]",
+            "--type",
+            "table",
+            "--prop",
+            "rows=40",
+            "--prop",
+            "cols=40",
+            "--out",
+            path.to_str().unwrap(),
+        ],
+        0,
+    );
+    for (command, target) in [("get", "/"), ("query", "*")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_litchi"))
+            .env("TMPDIR", dir.path().join("absent"))
+            .env("TMP", dir.path().join("absent"))
+            .arg(command)
+            .arg(&path)
+            .args([target, "--depth", "6", "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.len() > 65536);
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
+    }
+}

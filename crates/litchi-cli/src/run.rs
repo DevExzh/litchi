@@ -311,24 +311,6 @@ fn node_output<'a, W: Write>(
     std::io::BufWriter::with_capacity(if buffered { 8192 } else { 0 }, out)
 }
 
-// A lazy iWork read may fail late in a view. Keep JSON private until it
-// is complete, spilling large results to disk instead of retaining them.
-fn node_json(
-    out: &mut dyn Write,
-    file: &File,
-    render: impl FnOnce(&mut dyn Write) -> Result<()>,
-) -> Result<()> {
-    if !matches!(file, File::Pages(_) | File::Keynote(_) | File::Numbers(_)) {
-        return render(out);
-    }
-    use std::io::Seek as _;
-    let mut buffer = tempfile::spooled_tempfile(64 * 1024);
-    render(&mut buffer)?;
-    buffer.rewind().map_err(|err| render::io(&err))?;
-    std::io::copy(&mut buffer, out).map_err(|err| render::io(&err))?;
-    Ok(())
-}
-
 fn view_warning(file: &File) {
     if let File::Pages(owner) | File::Keynote(owner) | File::Numbers(owner) = file
         && let Some(warning) = owner.view_warning()
@@ -343,7 +325,10 @@ fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));
     if json {
-        node_json(&mut out, &file, |sink| render::view_json(sink, &view))?;
+        if let Some(iwork) = node.as_iwork() {
+            iwork.preflight_view(view.options())?;
+        }
+        render::view_json(&mut out, &view)?;
     } else {
         render::node_text(&mut out, &view, 0)?;
     }
@@ -362,9 +347,14 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
     let nodes = matches.collect::<Result<Vec<_>>>()?;
     let mut out = node_output(out, nodes.first());
     if json {
-        node_json(&mut out, &file, |sink| {
-            render::nodes_json(sink, &nodes, options)
-        })?;
+        if matches!(&file, File::Pages(_) | File::Keynote(_) | File::Numbers(_)) {
+            for node in &nodes {
+                if let Some(iwork) = node.as_iwork() {
+                    iwork.preflight_view(options)?;
+                }
+            }
+        }
+        render::nodes_json(&mut out, &nodes, options)?;
     } else {
         for node in &nodes {
             render::node_text(&mut out, &node.view_with(options), 0)?;

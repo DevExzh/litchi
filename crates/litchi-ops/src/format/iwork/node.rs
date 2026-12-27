@@ -115,9 +115,13 @@ impl<'f> Node<'f> {
         if item.type_name() != "chart" {
             return Ok(item.values());
         }
-        if let Some(values) = item.lazy_values().get() {
-            return Ok(values);
-        }
+        item.lazy_values()
+            .get_or_init(|| self.read_chart(item).map_err(Box::new))
+            .as_deref()
+            .map_err(|error| (**error).clone())
+    }
+
+    fn read_chart(&self, item: &Item) -> Result<Box<[Option<Value<'static>>]>> {
         let leaf = item.leaf();
         let value = match self.file.owner() {
             #[cfg(feature = "pages")]
@@ -196,11 +200,57 @@ impl<'f> Node<'f> {
                 )
             })?;
         values[index] = Some(value);
-        let _ = item.lazy_values().set(values);
-        Ok(item
-            .lazy_values()
-            .get()
-            .expect("deferred chart values were just initialized"))
+        Ok(values)
+    }
+
+    /// Resolve deferred chart reads and check the node budget before
+    /// streaming JSON. No serialized data needs to be buffered.
+    ///
+    /// # Errors
+    /// Returns the same budget and read failures as rendering the view.
+    pub fn preflight_view(&self, options: ViewOptions) -> Result<()> {
+        if options.depth > crate::node::MAX_VIEW_DEPTH {
+            return Err(crate::Error::new(
+                crate::Code::MaxDepthExceeded,
+                "view depth exceeds the supported recursion limit",
+            ));
+        }
+        self.preflight(
+            options.depth,
+            &mut (options.max_nodes as usize),
+            options.max_nodes,
+        )
+    }
+
+    fn preflight(&self, depth: u32, left: &mut usize, limit: u32) -> Result<()> {
+        let exceeded = || {
+            crate::Error::new(
+                crate::Code::OutputTooLarge,
+                format!("the node view exceeds its budget of {limit} nodes"),
+            )
+            .with_suggestion("lower `depth` or raise `max_nodes` in the view options")
+        };
+        *left = left.checked_sub(1).ok_or_else(exceeded)?;
+        let item = self.item();
+        if item.type_name() == "chart" {
+            Project::format(self)?;
+        }
+        if depth != 0 {
+            let kids = self.file.kids(self.at);
+            self.file.check_expansion(self.at)?;
+            // Table rows contain only cells. Numbers tables contain cells
+            // and merge ranges. All are leaves with finite scalar values.
+            if matches!(item.type_name(), "tr" | "row")
+                || (item.type_name() == "table" && self.file.format() == FileFormat::Numbers)
+            {
+                *left = left.checked_sub(kids.len()).ok_or_else(exceeded)?;
+            } else {
+                for child in kids.iter() {
+                    Self::new(self.file, child).preflight(depth - 1, left, limit)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

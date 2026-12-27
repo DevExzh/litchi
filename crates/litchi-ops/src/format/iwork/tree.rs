@@ -71,7 +71,7 @@ pub(crate) struct Item {
     /// for them (currently chart font-size).  A failed focused read is not
     /// cached: the caller receives its typed leaf error and no refusal is
     /// flattened into an absent property.
-    lazy_values: OnceLock<Box<[Option<Value<'static>>]>>,
+    lazy_values: OnceLock<DeferredValues>,
     /// The item's own text, if it has any.
     text: Option<String>,
     /// The name a bare `[NAME]` step (or a `[TOKEN]` step) matches.
@@ -146,7 +146,7 @@ impl Item {
         &self.values
     }
 
-    pub(crate) fn lazy_values(&self) -> &OnceLock<Box<[Option<Value<'static>>]>> {
+    pub(crate) fn lazy_values(&self) -> &OnceLock<DeferredValues> {
         &self.lazy_values
     }
 
@@ -186,6 +186,8 @@ impl Item {
         self.values.get(index)?.as_ref()
     }
 }
+
+type DeferredValues = Result<Box<[Option<Value<'static>>]>, Box<crate::Error>>;
 
 /// The items of one package, the root first; or of one lazily built part,
 /// its anchor first.
