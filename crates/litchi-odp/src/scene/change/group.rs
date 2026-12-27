@@ -43,11 +43,7 @@ impl Scene {
     /// Group membership changes must not strand a timed effect on another
     /// drawing level. Connector references remain valid by XML ID.
     #[doc(hidden)]
-    pub fn can_reparent<'a>(
-        &self,
-        xml: &str,
-        members: &mut dyn Iterator<Item = &'a Object>,
-    ) -> bool {
+    pub fn can_reparent(&self, xml: &str, members: &mut dyn Iterator<Item = &Object>) -> bool {
         use quick_xml::events::Event;
         let mut ids = std::collections::HashSet::new();
         let mut descendants = Vec::new();
