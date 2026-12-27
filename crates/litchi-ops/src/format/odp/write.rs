@@ -10,6 +10,7 @@
 mod admission;
 mod connector;
 mod fill;
+mod group;
 mod picture;
 use admission::admit;
 pub(crate) mod coalesce;
@@ -89,6 +90,8 @@ pub(crate) struct Plan {
 #[derive(Debug, Default)]
 struct Values {
     connector: Option<Box<connector::Request>>,
+    members: Option<String>,
+    ungroup: bool,
     text: Option<String>,
     name: Option<String>,
     alt: Option<String>,
@@ -409,6 +412,15 @@ pub(crate) fn plan_set(
         if values.span.iter().any(Option::is_some) {
             plan.separate = true;
             super::table::merge(node, &values.span, nodes.len(), &mut plan)?;
+        }
+        if let Item::Object(object, Kind::Group) = node.item()
+            && values.ungroup
+        {
+            plan.separate = true;
+            plan.changes.push(Change::Ungroup {
+                object: object.clone(),
+            });
+            continue;
         }
         if let Item::Object(object, Kind::Connector) = node.item() {
             connector::set(node, object, &mut values, props, &mut plan)?;
@@ -932,6 +944,7 @@ pub(crate) fn add_with_limits(
             Ok((commit, path))
         },
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
+        (Item::Slide(page), "group") => group::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits, replay),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {

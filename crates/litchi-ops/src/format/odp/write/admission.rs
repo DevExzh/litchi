@@ -538,10 +538,35 @@ pub(super) fn admit(
                     Setter::Connector(i) => {
                         values.connector.get_or_insert_default().stage(i, value)?
                     },
+                    Setter::Members => {
+                        values.members = Some(match value {
+                            Some(Scalar::Text(s)) => s.to_owned(),
+                            Some(Scalar::List(items)) => items.join(","),
+                            _ => unreachable!("group members"),
+                        });
+                    },
+                    Setter::Ungroup => {
+                        if matches!(value, Some(Scalar::Bool(true))) {
+                            let scene = file.scene()?;
+                            let xml = file.content_xml()?;
+                            if props.len() != 1
+                                || target.and_then(Node::object).is_none_or(|g| !scene.can_ungroup(xml, g))
+                            {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "ungroup needs a plain group and no other assignments",
+                                ));
+                            }
+                            values.ungroup = true;
+                        }
+                    },
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
                             unreachable!("ODP name coercion returned a non-text scalar");
                         };
+                        if kind == Kind::Group && target.is_none() && !name.chars().all(litchi_core::xml::is_xml_char) {
+                            return Err(Error::new(Code::InvalidValue, "a group name must be valid XML text"));
+                        }
                         values.name = Some(name.to_owned());
                     },
                     Setter::X | Setter::Y | Setter::Width | Setter::Height => {

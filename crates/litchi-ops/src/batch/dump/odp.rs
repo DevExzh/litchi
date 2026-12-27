@@ -161,9 +161,23 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         let mut runs = [0u8; 2];
         // Attachments may refer to later shapes. Publish the boxes first.
         let objects = page.objects();
-        let boxes = objects.iter().filter(|o| !is_connector(o));
-        let lines = objects.iter().filter(|o| is_connector(o));
-        for object in boxes.chain(lines) {
+        let mut groups: Vec<(&Object, usize, usize)> = Vec::new();
+        let boxes = objects.iter().filter(|o| !is_connector(o)).flat_map(|o| {
+            // Emit members as ordinary text boxes. Unsupported group geometry
+            // is still reported as omitted, just like other drawing types.
+            let group = (o.kind() == ObjectKind::Group
+                && o.children().len() >= 2
+                && scene.can_ungroup(xml, o)
+                && !o.children().iter().any(is_connector))
+            .then_some(o);
+            let members = group.map_or_else(|| std::slice::from_ref(o), Object::children);
+            members.iter().map(move |item| (item, group))
+        });
+        let lines = objects
+            .iter()
+            .filter(|o| is_connector(o))
+            .map(|o| (o, None));
+        for (object, group) in boxes.chain(lines) {
             // The scene already indexes these references. Reading the style
             // definitions here would make plain text dumps pay for formatting.
             styled_text = styled_text
@@ -330,6 +344,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             *count = count.saturating_add(1);
             if !line {
                 number += 1;
+                if let Some(group) = group {
+                    if let Some((previous, _, last)) = groups.last_mut()
+                        && std::ptr::eq(*previous, group)
+                    {
+                        *last = number;
+                    } else {
+                        groups.push((group, number, number));
+                    }
+                }
                 if let (Some(id), Some(rect)) = (object.id(), points) {
                     targets.insert(id, number, rect);
                 }
@@ -338,6 +361,27 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 continue;
             }
             out.add(&path, ElementKind::Connector, props);
+        }
+        // Close groups from the end so earlier member positions stay valid.
+        for (i, (group, first, last)) in groups.into_iter().rev().enumerate() {
+            if last - first + 1 != group.children().len() {
+                omitted = true;
+                continue;
+            }
+            let mut members = first.to_string();
+            for member in first + 1..=last {
+                use std::fmt::Write as _;
+                let _ = write!(members, ",{member}");
+            }
+            let mut props = Props::new();
+            put(&mut props, "shapes", members.into());
+            if let Some(name) = group.name().filter(|n| !n.is_empty()) {
+                put(&mut props, "name", name.to_owned().into());
+            }
+            if !budget.admit(out, &props, i < 2) {
+                return file.check_source();
+            }
+            out.add(&path, ElementKind::Group, props);
         }
         for (skip, what) in lost.into_iter().zip([
             "connector dash patterns",

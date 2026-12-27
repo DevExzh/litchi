@@ -206,7 +206,7 @@ impl Index {
 /// A pending run of coalesced sets on one base snapshot.
 pub(crate) struct Run {
     base: Odp,
-    // Consecutive appends share the page, kind and next ordinal.
+    // The next ordinal for appends, or the first grouped position for reverse group replay.
     append: Option<(usize, super::Kind, usize)>,
     changes: Vec<Change>,
     stacking: Vec<Change>,
@@ -284,6 +284,7 @@ impl Run {
         use super::{Item, Kind, Nav, object_kind};
         let kind = match node.kind_name() {
             "connector" => Kind::Connector,
+            "group" if replay => Kind::Group,
             "shape"
                 if node.props().iter().all(|(key, _)| {
                     matches!(
@@ -328,9 +329,40 @@ impl Run {
                 if objects.is_empty() {
                     return None;
                 }
-                objects.iter().filter(|o| object_kind(o) == kind).count()
+                if kind == Kind::Group {
+                    objects
+                        .iter()
+                        .position(|o| object_kind(o) == kind)
+                        .unwrap_or(objects.len())
+                } else {
+                    objects.iter().filter(|o| object_kind(o) == kind).count()
+                }
             },
         };
+        if kind == Kind::Group {
+            // The dump closes disjoint blocks in descending order. Their
+            // positions in the original list are still current.
+            if !node
+                .props()
+                .get(crate::Key::wire("shapes"))?
+                .as_text()?
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b',')
+            {
+                return None;
+            }
+            let group = super::group::addition(&self.base, page, node, limits).ok()?;
+            let Change::Group { members, .. } = &group else {
+                return None;
+            };
+            if *members.last()? >= ordinal {
+                return None;
+            }
+            self.first_index.get_or_insert(index);
+            self.append = Some((page, kind, *members.first()?));
+            self.changes.push(group);
+            return Some(super::drawing_path(&slide, kind, 0));
+        }
         let mut z_index = None;
         let mut area = None;
         let change = if kind == Kind::Connector {

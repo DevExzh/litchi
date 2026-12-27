@@ -2188,7 +2188,7 @@
         "group"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2255,7 +2255,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2270,6 +2270,18 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "shapes": {
+          "type": "list",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "ungroup": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

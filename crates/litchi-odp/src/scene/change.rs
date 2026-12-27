@@ -5,6 +5,7 @@ mod connector;
 pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
+mod group;
 pub use frame::PictureSource;
 pub(super) mod links;
 mod merge;
@@ -362,6 +363,20 @@ pub enum Change {
         alt: Option<String>,
         /// Package reference or inline binary data.
         source: PictureSource,
+    },
+    /// Place existing drawings inside a new drawing group.
+    Group {
+        /// Zero-based slide index.
+        page: usize,
+        /// At least two distinct zero-based positions in increasing order.
+        members: Vec<usize>,
+        /// Optional group name.
+        name: Option<String>,
+    },
+    /// Dissolve a plain drawing group.
+    Ungroup {
+        /// The existing group.
+        object: ObjectRef,
     },
     /// Remove an object.
     RemoveObject {
@@ -834,6 +849,12 @@ impl<'a> Planner<'a> {
                 self.drawings.push(change);
                 Ok(())
             },
+            Change::Group {
+                page,
+                members,
+                name,
+            } => self.group(*page, members, name.as_deref()),
+            Change::Ungroup { object } => self.ungroup(object),
             Change::RemoveObject { object } => self.remove_object(object),
             Change::MoveObject { object, to } => self.move_object(object, *to),
             Change::SwapObjects { first, second } => self.swap_objects(first, second),

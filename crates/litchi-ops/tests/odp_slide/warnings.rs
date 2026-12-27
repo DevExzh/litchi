@@ -99,6 +99,8 @@ fn warning_mode_preserves_only_supported_assignments() {
             (SHAPE, "FillRECT", "0,0,0,0", Skip),
             (SHAPE, "FillRECT", "garbage", Invalid),
             (SHAPE, "ImageFill", "true", Skip),
+            ("/slide[1]/group[1]", "UnGroup", "true", Skip),
+            ("/slide[1]/group[1]", "UnGroup", "bad", Invalid),
             (LINE, "FromSide", "left", Skip),
             (LINE, "ToSide", "center", Skip),
             (LINE, "FromSide", "bad", Invalid),

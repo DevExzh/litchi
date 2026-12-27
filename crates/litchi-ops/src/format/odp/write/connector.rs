@@ -81,7 +81,7 @@ fn error(props: &Props<'_>, key: &str, code: Code, reason: &'static str) -> Erro
 }
 
 #[inline(never)]
-fn resolve(file: &Odp, objects: &[Object], page: usize, value: &str) -> Option<usize> {
+pub(super) fn resolve(file: &Odp, objects: &[Object], page: usize, value: &str) -> Option<usize> {
     if value.starts_with('/') {
         let path = crate::path::raw::path(value).ok()?;
         let node = crate::path::resolve::get(&Nav::new(file), &path).ok()?;

@@ -396,3 +396,80 @@ fn moving_a_shape_resynchronizes_explicit_stacking_order() {
         }
     }
 }
+
+#[test]
+fn groups_replay_in_drawing_order_and_ungroup_without_rewriting_members() {
+    use litchi_ops::Placement;
+    let mut deck = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for i in 1..=6 {
+        deck = deck
+            .add(
+                FIRST,
+                NewNode::wire("shape")
+                    .prop(Key::wire("name"), format!("B{i}"))
+                    .prop(Key::wire("line"), "#ab1122:2pt:dash")
+                    .prop(Key::wire("width"), "3cm")
+                    .prop(Key::wire("height"), "2cm"),
+            )
+            .unwrap()
+            .file;
+    }
+    let group = |name: &'static str, members: &'static str| {
+        NewNode::wire("group")
+            .prop(Key::wire("name"), name)
+            .prop(Key::wire("shapes"), members)
+    };
+    let first = deck
+        .add(
+            FIRST,
+            group("Pair", "/slide[1]/shape[3],/slide[1]/shape[1]"),
+        )
+        .unwrap()
+        .file;
+    let second = first
+        .add(
+            FIRST,
+            NewNode::wire("group")
+                .prop(Key::wire("name"), "Second")
+                .prop(Key::wire("shapes"), vec!["3", "4"]),
+        )
+        .unwrap()
+        .file;
+    let dump = second.dump().unwrap();
+    let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let path = "/slide[1]/group[1]";
+    for file in [&second, replay.file()] {
+        check(file, path, "name", "Pair");
+        check(file, "/slide[1]/group[1]/shape[2]", "name", "B3");
+        check(file, "/slide[1]/group[2]/shape[1]", "lineDash", "dash");
+        let moved = file.move_to(path, Placement::End).unwrap();
+        check(&moved, "/slide[1]/group[2]", "name", "Pair");
+        let loose = file
+            .set(path, Props::from_wire([("ungroup", "true")]))
+            .unwrap();
+        check(&loose, "/slide[1]/shape[3]", "name", "B3");
+        check(&loose, path, "name", "Second");
+    }
+}
+
+#[test]
+fn ungroup_refuses_to_drop_an_explicit_stacking_order() {
+    let input = FLAT.replace("<d:g>", r#"<d:g d:z-index="5">"#);
+    for file in presentations(&input) {
+        let path = "/slide[1]/group[1]";
+        let err = file
+            .set(path, Props::from_wire([("UnGroup", "true")]))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("UnGroup"));
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("other unsupported content"))
+        );
+    }
+}
