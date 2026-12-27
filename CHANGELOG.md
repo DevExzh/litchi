@@ -908,7 +908,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Word opens converted DOC files with text boxes. Conversions keep DOC note formatting and RTF note types and style sizes, divide unused ODT table width among unsized columns in DOCX, and report more DOCX table formatting losses.
+- Word opens newly converted DOC files with text boxes. DOCX conversions keep automatic note references separate from DOC paragraph marks and preserve their sizes in RTF. Partially sized ODT tables share the available space in DOCX. Conversion reports identify custom note marks and more table formatting losses.
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
