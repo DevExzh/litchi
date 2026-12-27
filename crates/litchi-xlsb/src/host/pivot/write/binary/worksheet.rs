@@ -17,7 +17,16 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
     let count = source.area.rows() - 1;
     // A saved worksheet cache always has a records relationship and no
     // refresh author. Reuse the payload buffer for the field dictionaries.
-    let mut payload = vec![8, 3, 3, wire::DEF_SAVE_DATA | wire::DEF_ENABLE_REFRESH];
+    let cache = source.definition();
+    let mut payload = vec![
+        cache.refreshed_version,
+        cache.min_refreshable_version,
+        cache.created_version,
+        wire::DEF_SAVE_DATA | wire::DEF_ENABLE_REFRESH,
+    ];
+    if cache.refresh_on_load {
+        payload[3] |= wire::DEF_REFRESH_ON_LOAD;
+    }
     payload.extend_from_slice(&(-1i32).to_le_bytes());
     payload.extend_from_slice(&0f64.to_le_bytes());
     payload.push(wire::DEF_LOAD_REL_ID_RECORDS);
@@ -27,7 +36,6 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
     out.write_record(kind::BEGIN_PIVOT_CACHE_DEF, &payload)?;
     out.write_record(kind::BEGIN_PCD_SOURCE, &[0; 8])?;
     let area = source.area;
-    let cache = source.definition();
     let range = PivotCacheWorksheetSource {
         named_range: cache.source_name.clone(),
         built_in_name: false,
