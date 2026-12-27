@@ -1955,7 +1955,6 @@ fn rename_sheet(
     );
     replacement.extend_from_slice(&encoded);
     replace_range_and_adjust_bounds(workbook, bound.record.start, bound.record.end, &replacement)?;
-    pivots::rename_sources(workbook, before, after)?;
     crate::sheet_features::edit::sheet_links(
         workbook,
         &source.raw_record_limits()?,

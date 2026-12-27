@@ -1,7 +1,12 @@
-//! Internal hyperlinks address sheets and defined names by spelling.
+//! Internal hyperlinks and the sources of pivot tables address sheets and
+//! defined names by spelling.
 
 use super::{Globals, Result, field_refusal, invalid, stream, user_name};
-use crate::consolidation::{ConsolidationSource, parse_source};
+use crate::chart::wire::xl_unicode_string;
+use crate::consolidation::{
+    ConsolidationSource, DCON_BIN_RECORD_TYPE, DCON_NAME_RECORD_TYPE, DCON_REF_RECORD_TYPE,
+    parse_source,
+};
 use crate::defined_names::unicode_name_eq;
 use crate::hyperlinks::parse_hlink_record;
 use crate::sheet_features::encode::hyperlink_string;
@@ -67,31 +72,6 @@ pub(super) fn update(
             }
         }
     }
-    if let Some(old) = old
-        && (changed || new.is_none())
-    {
-        // A pivot cache finds its source by the spelling of the name.
-        for r in &globals.records {
-            if r.kind == crate::consolidation::DCON_NAME_RECORD_TYPE
-                && let Ok(ConsolidationSource::DefinedName { name, file }) =
-                    parse_source(r.kind, r.payload(bytes))
-                && unicode_name_eq(&name, old)
-                && match file {
-                    Some(file) => original.as_ref().is_some_and(|tab| {
-                        file.encoded_path()
-                            .strip_prefix('\u{2}')
-                            .is_some_and(|s| crate::sheet_name::equivalent(s, tab))
-                    }),
-                    None => from == 0 || !ambiguous,
-                }
-            {
-                return Err(field_refusal(
-                    if from != to { "scope" } else { "name" },
-                    "a pivot table uses this defined name as its source",
-                ));
-            }
-        }
-    }
     if old.is_none() && !global && new_locals.is_empty() {
         return Ok(());
     }
@@ -129,13 +109,13 @@ pub(super) fn update(
         if from != to {
             return Err(field_refusal(
                 "scope",
-                "a hyperlink depends on the existing name scope",
+                "a hyperlink or pivot table depends on the existing name scope",
             ));
         }
         let Some(new) = new else {
             return Err(field_refusal(
                 "name",
-                "a hyperlink refers to this defined name",
+                "a hyperlink or pivot table refers to this defined name",
             ));
         };
         if ambiguous && sheet.is_none() {
@@ -255,15 +235,78 @@ pub(crate) fn sheet_links(
     Ok(())
 }
 
+/// The text of a pivot source as a location, and the offset of its sheet. The
+/// offset is zero for a source that is a defined name.
+fn source_location(kind: u16, payload: &[u8]) -> Option<(usize, String)> {
+    if !matches!(
+        kind,
+        DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
+    ) {
+        return None;
+    }
+    let (at, name, file) = match parse_source(kind, payload).ok()? {
+        ConsolidationSource::CellRange { file, .. } => (6, String::new(), Some(file)),
+        ConsolidationSource::BuiltInName { file, .. } => (4, String::new(), Some(file?)),
+        ConsolidationSource::DefinedName { name, file } => (0, name, file),
+    };
+    let Some(file) = file else {
+        return Some((at, name));
+    };
+    let sheet = file.encoded_path().strip_prefix('\u{2}')?;
+    Some((at, format!("{sheet}!{name}")))
+}
+
+/// The payload of a pivot source on another sheet. Some producers omit the
+/// unused character after the name.
+fn moved_source(payload: &[u8], at: usize, old: &str, new: &str) -> Option<Vec<u8>> {
+    let encoded = |sheet: &str| xl_unicode_string(&format!("\u{2}{sheet}")).ok();
+    let tail = payload.get(at..)?.strip_prefix(&*encoded(old)?)?;
+    if !tail.is_empty() && tail != &[0; 2][..1 + usize::from(payload[at + 2])] {
+        return None;
+    }
+    let mut data = payload[..at].to_vec();
+    data.extend(encoded(new)?);
+    if !tail.is_empty() {
+        data.resize(data.len() + 1 + usize::from(data[at + 2]), 0);
+    }
+    Some(data)
+}
+
 fn rewrite(
     bytes: &mut Vec<u8>,
     globals: &Globals,
     limits: &crate::SourceLimits,
     replacement: Replacement<'_>,
 ) -> Result<()> {
-    for record in globals.records.iter().filter(|r| r.kind == stream::LBL) {
-        if let Some((tokens, extra)) = formula_parts(*record, bytes) {
+    // Rebuild all matching records together so every INDEX and BoundSheet
+    // pointer is relocated once. Preserve display, frame, GUID and time.
+    let mut spans = Vec::new();
+    let mut delta = 0i64;
+    for record in &globals.records {
+        let p = record.payload(bytes);
+        if record.kind == stream::LBL
+            && let Some((tokens, extra)) = formula_parts(*record, bytes)
+        {
             formula_link(None, tokens, extra, replacement)?;
+        }
+        if let Some((at, location)) = source_location(record.kind, p)
+            && let Some(new) = replacement(None, &location)?
+        {
+            if at == 0 && unicode_name_eq(&location, &new) {
+                continue;
+            }
+            let data = location
+                .strip_suffix('!')
+                .zip(new.strip_suffix('!'))
+                .and_then(|(old, new)| moved_source(p, at, old, &unquote(new)))
+                .ok_or_else(|| {
+                    crate::Error::UnsupportedFeature(format!(
+                        "a pivot table uses {location:?} as its source. Make this change in Excel"
+                    ))
+                })?;
+            let data = stream::record(record.kind, &data)?;
+            delta += data.len() as i64 - (record.end - record.start) as i64;
+            spans.push((*record, data, delta));
         }
     }
     // BoundSheet order can differ from the physical sheet order. Each key is
@@ -275,10 +318,6 @@ fn rewrite(
         }
     }
     sheets.sort_unstable();
-    // Rebuild all matching records together so every INDEX and BoundSheet
-    // pointer is relocated once. Preserve display, frame, GUID and time.
-    let mut spans = Vec::new();
-    let mut delta = 0i64;
     for key in sheets {
         let sheet = &globals.bounds[key as u32 as usize];
         let position = sheet.position;
@@ -331,13 +370,15 @@ fn rewrite(
     let Some((first, _, _)) = spans.first() else {
         return Ok(());
     };
-    let patches = stream::offset_patches(bytes, globals, false, &|at| at >= first.end, &|at| {
-        let n = spans.partition_point(|(r, _, _)| r.end <= at);
-        let shift = spans[..n].last().map_or(0, |s| s.2);
-        u32::try_from(at as i64 + shift).map_err(|_| {
-            crate::Error::InvalidData("hyperlink edit exceeds the Workbook stream limit".into())
-        })
-    })?;
+    let in_globals = first.start < globals.end();
+    let patches =
+        stream::offset_patches(bytes, globals, in_globals, &|at| at >= first.end, &|at| {
+            let n = spans.partition_point(|(r, _, _)| r.end <= at);
+            let shift = spans[..n].last().map_or(0, |s| s.2);
+            u32::try_from(at as i64 + shift).map_err(|_| {
+                crate::Error::InvalidData("hyperlink edit exceeds the Workbook stream limit".into())
+            })
+        })?;
     for (at, value) in patches {
         bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
@@ -469,4 +510,60 @@ fn drawing_links(
         data = &data[if record.is_container() { 8 } else { n }..];
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(kind: u16, data: &[u8]) -> Vec<u8> {
+        let mut bytes = kind.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(data);
+        bytes
+    }
+
+    #[test]
+    fn a_sheet_rename_reaches_every_pivot_source_and_restores_its_spelling() {
+        let bof = record(0x0809, &[0, 6, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let eof = record(0x000a, &[]);
+        let source = |name: &[u8], tail: &[u8]| {
+            let mut data = vec![0, 0, 3, 0, 1, 2, name.len() as u8 + 1, 0, 0, 2];
+            data.extend_from_slice(name);
+            data.extend_from_slice(tail);
+            record(DCON_REF_RECORD_TYPE, &data)
+        };
+        let mut globals = [
+            bof.clone(),
+            record(0x0085, b"\0\0\0\0\0\0\x04\0Data"),
+            source(b"Data", b"\0"),
+            source(b"Other", b""),
+            source(b"DATA", b""),
+            eof.clone(),
+        ]
+        .concat();
+        let position = globals.len() as u32;
+        let at = bof.len() + 4;
+        globals[at..at + 4].copy_from_slice(&position.to_le_bytes());
+        let original = [globals, bof, eof].concat();
+        let limits = crate::SourceLimits::default();
+        let mut workbook = original.clone();
+        let mut links = crate::cell_values::LinkSpellings::default();
+        sheet_links(&mut workbook, &limits, "Data", Some("合同 2"), &mut links).unwrap();
+        let names = |bytes: &[u8]| {
+            let globals = Globals::parse(bytes).unwrap();
+            assert_eq!(globals.bounds[0].position, globals.end());
+            globals
+                .records
+                .iter()
+                .filter_map(|r| source_location(r.kind, r.payload(bytes)))
+                .map(|(_, name)| name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&workbook), ["合同 2!", "Other!", "合同 2!"]);
+        assert_eq!(names(&original), ["Data!", "Other!", "DATA!"]);
+        links.restore = std::mem::take(&mut links.source);
+        sheet_links(&mut workbook, &limits, "合同 2", Some("Data"), &mut links).unwrap();
+        assert!(workbook == original);
+    }
 }
