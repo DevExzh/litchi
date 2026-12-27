@@ -199,7 +199,12 @@ fn conventional_formula_declarations_with_spaces_are_not_duplicated() {
                 .set("/S/cf[1]", props! {Key::wire("value")=>"10"})
                 .must();
             let text = xml(&next);
-            assert_eq!(text.matches("xmlns:of").count(), 1, "{text}");
+            assert_eq!(
+                text.matches("urn:oasis:names:tc:opendocument:xmlns:of:1.2")
+                    .count(),
+                1,
+                "{text}"
+            );
             assert_eq!(text.matches("&gt;10").count(), 2);
             assert_eq!(next.query("cf").must().count(), 1);
         }
@@ -223,13 +228,21 @@ fn fallback_compares_named_styles_with_the_original_spelling() {
         ),
     ] {
         let style = format!(
-            r##"<style:style {name} style:family="table-cell"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="#FF0000"/></style:style>"##
+            r##"<style:style {name} xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:family="table-cell"><style:table-cell-properties fo:background-color="#FF0000"/></style:style>"##
         );
         let styles = part(&file, "styles.xml").replace(
             r#"<style:style style:name="Good" style:family="table-cell"/>"#,
             &style,
         );
-        let file = with_parts(&source, &styles);
+        let content = if want == "Default" {
+            source.replace(
+                r#"style:apply-style-name="Litchi_CF_1""#,
+                r#"style:apply-style-name="Encoded""#,
+            )
+        } else {
+            source.clone()
+        };
+        let file = with_parts(&content, &styles);
         let changed = file
             .set("/S/cf[1]", props! {Key::wire("value")=>"9"})
             .must();
