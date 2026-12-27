@@ -122,3 +122,51 @@ fn comparisons_keep_cell_types_and_parse_numeric_text_only_for_equality() {
         ],
     );
 }
+
+#[test]
+fn legacy_lookups_coerce_the_key_and_propagate_expression_errors() {
+    let book = mixed();
+    book.set_cell("Data", 1, 4, error("#N/A"));
+    book.add_range(
+        "Data",
+        1,
+        3,
+        10,
+        1,
+        vec![
+            text("Apple"),
+            text("apple"),
+            text("b*"),
+            text("bat"),
+            Empty,
+            text("10"),
+            text(">3"),
+            text(""),
+            text("~x"),
+            text("b"),
+        ],
+    );
+    check(
+        &book,
+        &[
+            ("MATCH(A4,A1:A10,0)", Int(8)),
+            ("MATCH(A4,C1:C10,0)", error("#N/A")),
+            ("MATCH(4,B1:B10,-1)", error("#N/A")),
+            ("MATCH(1,B1:B10,-1)", Int(1)),
+            ("MATCH(1,B1:B10,2)", Int(1)),
+            ("MATCH(1,B1:B10,D1)", error("#REF!")),
+            ("MATCH(1,B1:B10,#N/A)", error("#N/A")),
+            ("VLOOKUP(5,A1:B10,D1,FALSE)", error("#REF!")),
+            ("VLOOKUP(99,A1:B10,0,FALSE)", error("#N/A")),
+            ("VLOOKUP(5,A1:B10,1/0,FALSE)", error("#DIV/0!")),
+            ("VLOOKUP(A4,A1:B10,2,TRUE)", Int(8)),
+            ("VLOOKUP(A4,A1:B10,2,FALSE)", Int(8)),
+            (r#"VLOOKUP("~~x",A1:B10,2,TRUE)"#, error("#N/A")),
+            (r#"LOOKUP("bb",C1:C10)"#, text("b")),
+            ("LOOKUP(2,1/0,B1:B3)", error("#DIV/0!")),
+            (r#"LOOKUP(2,1/(#REF!="a"),B1:B3)"#, error("#REF!")),
+            ("HLOOKUP(1/0,A1:C2,0,FALSE)", error("#DIV/0!")),
+            ("VLOOKUP(1/0,A1:B10,0,TRUE)", error("#DIV/0!")),
+        ],
+    );
+}

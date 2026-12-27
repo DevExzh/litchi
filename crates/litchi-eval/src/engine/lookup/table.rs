@@ -4,7 +4,9 @@ use litchi_core::sheet::{CellValue, Result};
 use super::super::bin_op::arithmetic;
 use super::super::logical::logical;
 use super::super::{EvalCtx, evaluate_expression};
-use super::helpers::{exact_matcher, flatten_lookup_array, name_error, not_available, value_error};
+use super::helpers::{
+    exact_matcher, flatten_lookup_array, legacy_key, name_error, not_available, value_error,
+};
 use super::vector::approximate_match;
 
 enum Direction {
@@ -48,17 +50,22 @@ fn table_lookup(
     args: &[Expr],
     direction: Direction,
 ) -> Result<CellValue> {
-    let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let lookup_val = legacy_key(evaluate_expression(ctx, current_sheet, &args[0])?);
     let Some(table) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
         return Ok(name_error());
     };
 
-    let index = evaluate_expression(ctx, current_sheet, &args[2])?;
-    if let CellValue::Error(_) = index {
-        return Ok(index);
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
     }
+    let (index, referenced) =
+        super::super::origin::evaluate_with_origin(ctx, current_sheet, &args[2])?;
     let index = match arithmetic(&index, ctx.is_1904_date_system()) {
-        Some(n) if n.is_finite() && n >= 1.0 => n.trunc() as usize,
+        Some(n) if n.is_finite() => n as usize,
+        // An error in an index cell is an invalid reference. An error
+        // raised by the index expression itself propagates immediately.
+        _ if matches!(index, CellValue::Error(_)) && !referenced => return Ok(index),
+        _ if matches!(index, CellValue::Error(_)) => usize::MAX,
         _ => return Ok(value_error()),
     };
 
@@ -79,13 +86,6 @@ fn table_lookup(
         Direction::Vertical => (&table.values[..], table.cols, table.cols, 1),
         Direction::Horizontal => (&table.values[..table.cols], 1, table.rows, table.cols),
     };
-    if index > limit {
-        return Ok(CellValue::Error("#REF!".into()));
-    }
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
-
     let position = if approximate {
         approximate_match(&lookup_val, keys, stride, false)
     } else {
@@ -93,9 +93,17 @@ fn table_lookup(
             .step_by(stride)
             .position(exact_matcher(&lookup_val, true))
     };
-    Ok(position
-        .map(|pos| table.values[pos * stride + (index - 1) * result_stride].clone())
-        .unwrap_or_else(not_available))
+    // Excel checks the numeric index only after finding a key.
+    let Some(pos) = position else {
+        return Ok(not_available());
+    };
+    if index == 0 {
+        return Ok(value_error());
+    }
+    if index > limit {
+        return Ok(CellValue::Error("#REF!".into()));
+    }
+    Ok(table.values[pos * stride + (index - 1) * result_stride].clone())
 }
 
 #[cfg(test)]
