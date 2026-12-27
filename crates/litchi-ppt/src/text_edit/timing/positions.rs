@@ -4,8 +4,8 @@
 //! align their words once. Both produce spans in original UTF-16 order
 //! that all effects on the same text share.
 use std::ops::Range;
-mod positions;
-use positions::Positions;
+mod alignment;
+use alignment::Positions;
 
 const MARK: u16 = 13;
 

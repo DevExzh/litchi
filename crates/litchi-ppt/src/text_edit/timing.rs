@@ -4,7 +4,7 @@
 use super::{Error, Refusal, Result, ShapeTextRewrite, body::TextChange};
 use crate::{RecordType as T, record_wire as wire};
 
-mod paragraphs;
+mod positions;
 mod remove;
 use std::collections::BTreeSet;
 
@@ -58,7 +58,7 @@ fn changes(
 ) -> Result<()> {
     let own = targets.iter().filter(|t| t.shape == id);
     let ranges: Vec<_> = own.clone().map(|t| t.range).collect();
-    let places = paragraphs::follow_matches(old, new, &ranges, edits).ok_or_else(unsafe_range)?;
+    let places = positions::follow_matches(old, new, &ranges, edits).ok_or_else(unsafe_range)?;
     for (target, range) in own.zip(places) {
         if range == Some(target.range) {
             continue;
