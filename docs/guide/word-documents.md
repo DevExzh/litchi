@@ -615,7 +615,45 @@ its picture until you open and save it in Word. `contentType`, `embedExt` and
 `oleKind` say what a new file is when its name does not. Reads report the
 program, size, content type and file size, never the file itself. Removing an
 object also removes its file and picture, unless something else uses them.
-Dumps do not carry embedded objects.
+
+## DOCX dump replay
+
+Replay the entire batch, starting with its version declaration, on a newly
+created DOCX. Keep the final `import` item of type `wordStories` together
+with the preceding commands. It inserts the WordprocessingML blocks that
+hold fields, bookmarks, controls, links, pictures, embedded objects and
+shapes at their original positions. It also carries headers, footers,
+notes and comments with their formatting and references. Several references
+to the same media part share one payload.
+
+Schema and capabilities reports identify this batch-only item as
+`batchReplay`. The separate `import` verb describes worksheet import.
+Treat the item as part of the dump. It expects a blank DOCX, the version
+declaration and only the ordinary style, numbering, body and header-mode
+commands that the dump writes first.
+
+The item targets `/`. Its `props` keys can appear in any order.
+
+- `block/N` holds a Word block at its one-based position in the rebuilt
+  body. `section` holds the final section properties.
+- `header/ID`, `footer/ID`, `footnotes/ID`, `endnotes/ID` and `comments/ID`
+  hold the related XML parts. For a simple text watermark, edit `text` to
+  change the shared label.
+- `media/N.ext` and `embeddings/N.ext` carry a single base64 picture or
+  embedded file per part. Embedded files include a data URI prefix.
+- `image/OWNER/ID`, `ole/OWNER/ID` and `package/OWNER/ID` point to those
+  payloads. `link/OWNER/ID` carries a web or mail link. The owner is
+  `body` or a story ID.
+
+Review the source before opening the result in Word. Replay checks part
+types, references and payloads together. File links and Office files of a
+macro-enabled type are excluded, but an embedded file is otherwise carried
+unchanged and its contents are not checked. Invalid or unused references fail
+the whole item.
+Best effort can still apply independent commands. If related content is
+unreadable, unsupported or exceeds 4 MiB, 128 package parts or the replay
+budget, the dump warns and uses ordinary text and formatting commands
+for those blocks. Charts and SmartArt diagrams are omitted.
 
 ## DOC and DOCX section breaks
 
@@ -624,7 +662,22 @@ content. The new break copies the final section’s layout, headers and footers.
 Properties supplied with the break apply to the content **before** it.
 The final section keeps its original settings for content added later.
 
-Breaks can only be appended. The default `nextPage` break can leave a blank
+In DOC, the first text added after a break goes into the empty paragraph
+behind it, so Word shows no extra blank line. The paragraph number stays the
+same, and its text starts with a line feed that stands for the break. You can
+change the text and its formatting, move it or remove it. `move` puts the
+break that ends `/section[N]` at another paragraph boundary, and `remove`
+joins the section with the following one, whose layout applies.
+
+A break added under a paragraph, as in `/body/p[3]`, goes to the end of its
+text. The paragraph mark then starts the new section as an empty line, and
+text added later follows below that line. Add the break under `/body` to avoid
+it. A break that stands directly before a table counts as a paragraph of its
+own, which you cannot edit, move or add anything to. `move` with `--before` or
+`--after` puts a paragraph on the named side of a table. Find and replace and
+template merges search the text on each side of a break separately.
+
+New breaks can only be appended. The default `nextPage` break can leave a blank
 last page until you add more content. To change the existing layout without
 adding a break, set properties on `/section[N]`, where `N` is the one-based
 section number. For example, after adding the first break, set

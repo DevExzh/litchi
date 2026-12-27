@@ -118,6 +118,7 @@ pub(super) fn page_value(page: &Geometry<'_>, key: P) -> Option<Value<'static>> 
 
 pub(super) struct Page {
     pub(super) values: [Option<Value<'static>>; PAGE_KEYS.len()],
+    required: usize,
     omitted: bool,
 }
 
@@ -154,7 +155,16 @@ impl Page {
                 break;
             }
         }
-        Self { values, omitted }
+        let required = if page.uses_scoped_names() {
+            0
+        } else {
+            P::Mirrored as usize
+        };
+        Self {
+            values,
+            required,
+            omitted,
+        }
     }
 }
 
@@ -208,23 +218,29 @@ pub(super) static PROPS: &[PropSpec] = &{
 };
 
 impl Node<'_> {
-    /// The text view supplies the same cell separators and list handling
-    /// that readers see after replay. The new paragraph adds the last newline.
-    #[inline(never)]
-    pub(crate) fn dump_body_text(&self) -> Result<String> {
-        let mut text = String::new();
-        super::views::view_to(self.odt, crate::view::Mode::Text, &mut text)?;
-        text.pop();
-        Ok(text)
+    /// Project the two ranges independently. Core geometry and metadata
+    /// reserve space before numbering, while scoped layouts and defaults
+    /// can only use what remains after the required commands.
+    pub(crate) fn document_dump_format(&self, optional: bool) -> Result<crate::node::Format<'_>> {
+        use super::props::Props;
+        use crate::node::{Format, Source};
+        let count = self.odt.page()?.map_or(0, |page| page.required);
+        let (core, settings) = PROPS.split_at(INDICES.len() + count);
+        let (spec, source) = if optional {
+            (settings, Props::Settings(self.odt, count))
+        } else {
+            (core, Props::of(self)?)
+        };
+        Ok(Format::new(spec, Source::Odt(source)))
     }
 
-    /// Whether there is a page assignment to replay and whether the
-    /// document uses additional layouts or unrepresentable values.
-    pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {
+    /// Whether the dump has page geometry, optional settings or omissions.
+    pub(crate) fn page_dump(&self) -> Result<(bool, bool, bool)> {
         let defaults = self.odt.default_values()?.is_some();
         if let Some(page) = self.odt.page()? {
             return Ok((
-                defaults || page.values.iter().any(Option::is_some),
+                page.values[..page.required].iter().any(Option::is_some),
+                defaults || page.values[page.required..].iter().any(Option::is_some),
                 page.omitted,
             ));
         }
@@ -233,7 +249,7 @@ impl Node<'_> {
             #[cfg(any(unix, windows))]
             OdtOwner::Source(doc) => doc.has_page_layout(),
         };
-        Ok((defaults, skipped))
+        Ok((false, defaults, skipped))
     }
 
     /// Borrow the metadata already retained at open for dump planning.

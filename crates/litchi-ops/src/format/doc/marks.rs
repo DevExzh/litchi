@@ -152,13 +152,13 @@ pub(crate) fn outer_fields(doc: &Doc) -> Result<HashMap<u32, FieldText>> {
 
 /// Whether the first page of the first section, and even pages, have their
 /// own headers and footers.
-pub(crate) fn page_switches(doc: &Doc) -> [bool; 2] {
+pub(crate) fn page_switches(doc: &Doc, index: usize) -> [bool; 2] {
     let reader = doc.parsed();
     let field = litchi_doc::section::LayoutField::FacingPages;
     [
         reader
             .sections()
-            .first()
+            .get(index)
             .is_some_and(|section| section.behavior.different_first_page),
         reader.layout_value(field).is_some_and(|value| value != 0),
     ]
@@ -334,7 +334,9 @@ pub(super) fn toc_value(field: &FieldText, index: usize) -> Option<Value<'static
 /// Whether the page break character at `at` ends a section.
 pub(crate) fn ends_section(doc: &Doc, at: u32) -> Result<bool> {
     let sections = doc.reader()?.sections();
-    Ok(sections.iter().any(|section| section.start_cp == at + 1))
+    Ok(sections
+        .binary_search_by_key(&(at + 1), |section| section.start_cp)
+        .is_ok())
 }
 
 /// The manual breaks of a paragraph and their document character positions.

@@ -74,8 +74,7 @@ anything is written; a write never applies part of a change.
 
 ## Creating a pivot table in XLSX or XLSB
 
-Both formats support creating and reading pivot tables. Changing or removing
-an existing pivot table is available only in XLSX.
+Both formats support creating, reading, changing and removing pivot tables.
 
 Add the report to the destination sheet. The source needs a header row
 with nonempty headings and at least one data row. A repeated heading is
@@ -112,9 +111,52 @@ also covers the fields after it. Without `aggregate` they are summed.
 LibreOffice may mix up the measures when it refreshes a report with more than
 two measures of the same field.
 
+Sorting, label and value filters, `showDataAs` and `mergeLabels` require XLSX.
+In XLSB, set `repeatLabels` and `blankRows` after creating the report.
+
+Use `sort=asc` or `sort=desc` on axis labels. The `locale` and `locale-desc`
+orders enable Excel's custom lists. The saved grid recognizes English month
+and weekday names. Use `value-asc` or `value-desc` to sort the outer row
+labels by the first measure, or `none` to clear automatic sorting. Excel can
+reorder labels with equal measures on refresh. For example, three cities
+with the same average can change from `a1, c3, zz` to `a1, zz, c3`.
+Avoid relying on the position of a tied item for a running calculation.
+
+`topN=5` keeps the five largest outer row groups by the first measure,
+including ties. A top filter keeps column headings even when all their
+values fall outside the selected rows. `labelFilter=Region:beginsWith:N`
+selects matching row labels.
+The comparisons are `equals`, `notEquals`, `beginsWith`, `endsWith`, `contains`,
+`notContains`, `greaterThan`, `greaterThanEqual`, `lessThan`, `lessThanEqual`,
+`between` and `notBetween`. Give two bounds as in `Region:between:East:North`.
+The bounds cannot contain a comma or colon. `beginsWith`, `endsWith`, `contains`
+and `notContains` search the displayed text. The other comparisons follow Excel:
+
+- A number compares by value with number labels, so `Size:greaterThan:9` keeps
+  10 and `Size:equals:10.0` keeps 10. `greaterThan`, `lessThan`, `between` and
+  the like leave out all other labels, including texts such as `10`. `equals`
+  also keeps texts of the same value, and `notEquals` leaves out only the number.
+- A text compares with text labels. Every number comes before it.
+
+Date labels, wildcard patterns and values that Excel could read as a date, a
+percentage or another number are unsupported. Use an empty string to clear
+either filter.
+
+If a saved range filter has a comma or colon in either bound, `get` omits
+`labelFilter` because its text would be ambiguous. Other edits preserve
+both bounds. Set `labelFilter` to an empty string to clear that filter.
+
+`showDataAs` sets the default calculation for all measures. Choose `normal`,
+`percentOfTotal`, `percentOfRow`, `percentOfCol` or `index`. With a single row
+field, `runningTotal` accumulates down the rows, and `difference` and
+`percentDifference` compare with the first item. For a different calculation
+on each measure use `values=Sales:sum,Sales:sum:percentOfTotal`.
+
 Times that round to the same second share one
 row or column.
 If the same field is also in `values`, each time gets its own.
+The subtotal caption of a date with a time can omit the time until Excel
+refreshes the report.
 
 The `position` cell includes the filter area. By default the report starts
 one empty column after the source or at A1 on a different sheet.
@@ -122,18 +164,51 @@ Leave room for headings,
 subtotals and grand totals. Output cannot overlap populated cells, merged
 ranges, tables or another report. Choose `layout` from `compact`,
 `outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
-A dump retains the displayed cells and warns that it omitted the pivot.
+Use `repeatLabels` to fill down outer row labels in tabular or outline layout
+and repeat outer column labels across each group's data columns.
+Use `mergeLabels` to merge the labels of a group in tabular layout.
+Use `blankRows` to separate outer row groups.
+
+XLSB dumps retain the displayed cells and warn that the pivot is omitted.
+An XLSX dump can recreate a worksheet range pivot with these options. For complex
+reports or large batches it retains the displayed cells and warns that it
+omitted the pivot.
 
 If an XLSX or XLSB pivot would take a command over its 32 MiB label budget,
 only the name, cache ID and location are shown, so filters on other
 properties do not match it.
 
-## Changing or removing an XLSX pivot table
+## Changing or removing a pivot table in XLSX or XLSB
 
-Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or
-`position` writes the report again from the present source cells. Everything
-you do not name stays, including captions, number formats and the order of the
-items. This also works on pivots that Excel saved.
+In XLSB, you can rebuild a worksheet report after changing its presentation or
+editing source cells, also when Excel has saved it. Litchi reads the current
+source and keeps the report’s field settings, captions, automatic sorting and
+refresh policy. Turn off `blankRows` and `repeatLabels` before rebuilding.
+Litchi refuses a change that would lose something, and the message names it.
+This concerns grouped and calculated fields, hidden, collapsed and renamed
+items, selections in report filters, other filters and calculations, merged
+labels, values on rows, formats of single areas and unknown extensions.
+Changes to `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or `position`
+recalculate the report. Removing a report leaves the source cells, the gap below the filters and
+any cache used by another report intact.
+
+In XLSX, setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `position`,
+`sort`, `topN`, `labelFilter`, `mergeLabels`, `blankRows`, `repeatLabels` or
+`showDataAs` writes a supported report again from the present source cells.
+Unchanged fields retain their captions and number formats. This also works on
+pivots that Excel saved.
+
+In XLSX, a report on which Excel repeats all item labels reads as
+`repeatLabels=true`, and a rewrite keeps the labels of its inner fields. Excel can also repeat the
+labels of single fields. If these are neither all fields nor just the outer
+ones, `get` omits the property. Settings such as `style` keep them. To rewrite
+such a report, set `repeatLabels`: `true` repeats the labels of every field and
+`false` of none.
+
+In XLSB, `repeatLabels` reads as true as soon as one row or column field
+repeats its labels. Setting `true` then changes nothing. On a report without
+repeated labels it repeats those of the outer row field and of the outer
+column field. `false` clears all of them.
 
 ```rust
 use litchi::{keys::pivottable, props};
@@ -154,13 +229,15 @@ Each list replaces the old one, and an empty text removes the row, column or
 filter fields. `aggregate` alone changes the functions of the present values.
 Together with new `rows` or `cols`, `subtotals` applies to all of these fields.
 If the report would grow over a cell that is in use, the change is refused and
-the message names the cell. Cell formats that you applied by hand are reset.
+the message names the cell. In XLSX, changing only `repeatLabels` or `blankRows` preserves
+direct formatting where the cell contents stay the same. Other rewrites
+reset formats that you applied by hand.
 
-A change is also refused when the report would lose something. The message
-names it. This concerns sorted, hidden, selected, collapsed and grouped items,
-label, value and top filters, `showDataAs` modes, calculated fields, merged
-labels, hidden drill buttons, values on rows, the classic layout, formats of
-single areas and external or OLAP sources. Settings such as `style` and
+In XLSX, a change is also refused when the report would lose something. The message
+names it. This concerns mixed sort orders, manually hidden, selected, collapsed
+and grouped items, other filters and calculations, calculated fields,
+hidden drill buttons, values on rows, the classic layout, formats of single
+areas and external or OLAP sources. Settings such as `style` and
 `layout` can still change on such pivots.
 
 Slicers, timelines, pivot charts and `GETPIVOTDATA` formulas that use a pivot
@@ -168,7 +245,7 @@ refuse both its change and its removal. Litchi cannot remove slicers and
 timelines, so remove those in Excel first.
 
 Removing a pivot also removes its cells, their formats and a cache that no
-other pivot uses. Removing a sheet removes its pivots.
+other pivot uses. Removing an XLSX sheet removes its pivots.
 
 ## Chart plot options
 
@@ -376,6 +453,10 @@ a document out as such a batch: replaying it onto
 `litchi::create(format)` rebuilds the body, sheets or slides. Content the
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
+
+A batch of consecutive XLS row insertions can store the same workbook
+streams in different compound-file sectors than individual commands.
+Undo restores the exact original file.
 
 Atomic DOCX batches and `File::edit` check affected headers and footers
 when the group finishes. A later command can correct an earlier value

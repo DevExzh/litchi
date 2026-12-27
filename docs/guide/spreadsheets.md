@@ -240,10 +240,16 @@ An XLSB dump skips row and column layout and reports one warning per
 affected sheet. It restores non-default date and calculation settings
 together in one workbook command when the batch has room.
 
-A dump does not write notes, conditional formats, data validation or page
-breaks, nor, in XLSX and XLSB, panes, merged cells and page settings. It
-names each kind it leaves out once per sheet in `Dump::warnings`. XLSX data
-bars are written.
+An XLSB or XLS dump does not write notes, conditional formats, data
+validation or page breaks, nor, in XLSB, panes and page settings. An XLSX
+dump writes these except conditional formats, of which it writes data bars.
+A dump names each kind it leaves out once per sheet in `Dump::warnings`.
+
+An XLSX dump that comes near the batch limits is replayed in memory first.
+If the replay fails, the dump leaves out notes, page breaks, column widths
+and other optional content, the least important first. Each warning gives
+the number of omitted items and the path of the first one. If the dump could
+not count all of them, it says "at least" and gives the path of one.
 
 In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
@@ -568,6 +574,36 @@ later does not change that copy; a spreadsheet program refreshes it. Add a
 An XLSB dump replays the charts that `add` can build with exactly the same
 content. It warns once per sheet about others, such as charts from another
 program or with values from formulas. An XLSX dump omits charts.
+
+## Excel rule formulas
+
+Use a formula without a leading `=` for a conditional format. For a list
+validation, use `formula1=Red,Green` for literal choices or
+`formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
+also be a condition. In XLSX, a `time` validation accepts clock bounds such
+as `09:00:00` and returns the fraction of a day Excel stores, here `0.375`.
+
+Excel cannot open some formulas in conditional formats, their thresholds
+and data validations. Litchi checks both operands of a comparison.
+
+- Use `SUM(A1,B1)` to add two cells. XLS and XLSX reject the union
+  `(A1,B1)` and the intersection `A1:B2 B1:B3`, even inside a function.
+  XLSB can pass these references to `SUM` but rejects either as the
+  entire formula.
+- Avoid array constants and macro functions in all three formats.
+  In XLSX, put a structured reference such as `Sales[Total]` or a range
+  expression such as `A1:INDEX(A1:A5,3)` in a defined name and use the
+  name in the rule.
+- In XLSX, use A1 notation and put the sheet name on the first endpoint
+  only, as in `Sheet2!A1:A5`. A workbook reference such as
+  `[1]Sheet1!A1` needs an existing external link at that index.
+  Write a function name immediately before its opening parenthesis,
+  as in `AND(A1>1)`.
+
+Conversion omits a rule the destination cannot store and reports a
+conditional formatting or data validation loss. You can still read existing
+rules, edit another operand or move the cells they refer to. Litchi checks
+new and changed rule operands. Cell formulas have separate rules.
 
 ## XLSX and XLSB data bars
 

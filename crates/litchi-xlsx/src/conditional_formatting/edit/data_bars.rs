@@ -185,6 +185,7 @@ impl DataBars {
             return Err(refuse(OTHER_RULE));
         };
         let data = bar(rule)?;
+        package::check_formulas(rule, None)?;
         if rule.rule_type != Some(Kind::DataBar)
             || data.colors.len() != 1
             || data.thresholds.len() != 2

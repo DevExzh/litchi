@@ -1198,7 +1198,7 @@ fn read_sheet(
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb) {
-        read_validations(worksheet, context, sheet_index, sheet, recorder)?;
+        read_validations(worksheet, context, sheet_index, sheet, target, recorder)?;
     }
     worksheet.visit_stored_cells(|view| -> Result<()> {
         let cell = match view {
@@ -1754,6 +1754,7 @@ fn read_validations(
     context: &Context,
     sheet_index: usize,
     sheet: &mut Sheet,
+    destination: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     use crate::sheet::model::{CompareOp, DvKind, Validation};
@@ -1812,6 +1813,22 @@ fn read_validations(
                 )?;
                 continue;
             };
+            if destination == FileFormat::Xlsx
+                && formula1
+                    .iter()
+                    .chain(&formula2)
+                    .any(|f| litchi_sheet::formula::rule::refusal(destination, f).is_some())
+            {
+                recorder.dropped(
+                    Category::DataValidation,
+                    Location::SheetObject {
+                        sheet: sheet_index,
+                        index: ordinal,
+                    },
+                    Reason::FormulaNotTranslatable,
+                )?;
+                continue;
+            }
             if rule.explicit_list()
                 && let Some(crate::sheet::formula::Expr::Text(list)) = &mut formula1
             {
@@ -1984,7 +2001,12 @@ fn read_features(
         let Some(formulas) = rule
             .formulas
             .iter()
-            .map(|formula| rendered(Some(formula)))
+            .map(|formula| {
+                rendered(Some(formula)).filter(|expr| {
+                    target != FileFormat::Xlsx
+                        || litchi_sheet::formula::rule::refusal(target, expr).is_none()
+                })
+            })
             .collect::<Option<Vec<_>>>()
         else {
             recorder.dropped(

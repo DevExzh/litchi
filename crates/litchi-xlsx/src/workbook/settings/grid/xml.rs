@@ -1,6 +1,6 @@
 //! Namespace-aware source spans for the grid and its reference carriers.
 
-use super::body::{self, Edits, Up};
+use super::body::{self, Edits, RangeKind, Up};
 use super::{Change, GridResult, INVALID, Shift, guard};
 use super::{markup, rules::Rule};
 use litchi_sheet::{Cell, Rect};
@@ -79,6 +79,7 @@ fn scan(
     let mut prefix = "";
     let mut pending = change.filter(|_| shift.insert);
     let mut extent: Option<Rect> = None;
+    let mut merge_cuts = Vec::new();
     #[inline(never)]
     fn include(extent: &mut Option<Rect>, rect: Rect) {
         *extent = Some(extent.map_or(rect, |a| a.union(rect)));
@@ -342,7 +343,7 @@ fn scan(
         if name == "hyperlink" && band.is_none() {
             if selected {
                 let span = attr.span(b"ref")?;
-                let (dest, _) = shift.ranges(field(xml, span.clone()), false)?;
+                let (dest, _) = shift.ranges(field(xml, span.clone()), RangeKind::Reference)?;
                 remove = dest.is_empty();
                 if !remove {
                     kept += 1;
@@ -537,14 +538,12 @@ fn scan(
                             return Err("cell shift intersects a merged range");
                         }
                         include(&mut extent, rect);
+                    } else if let Some(new) = shift.merge(rect, change, &mut merge_cuts)? {
+                        include(&mut extent, new);
+                        kept += 1;
+                        edits.replace(xml, r, new.a1());
                     } else {
-                        let (new, _) = shift.ranges(field(xml, r.clone()), false)?;
-                        remove = !new.contains(':');
-                        if !remove {
-                            include(&mut extent, Rect::from_a1(&new).map_err(|_| INVALID)?);
-                            kept += 1;
-                            edits.replace(xml, r, new);
-                        }
+                        remove = true;
                     }
                 },
                 "rowBreaks" | "colBreaks" => breaks = (name == "rowBreaks") == shift.rows,
@@ -627,7 +626,12 @@ fn scan(
                             return Err("cannot delete the header row of an auto filter");
                         }
                     }
-                    let (out, _) = shift.ranges(input, selection)?;
+                    let kind = if selection {
+                        RangeKind::Selection
+                    } else {
+                        RangeKind::Cells
+                    };
+                    let (out, _) = shift.ranges(input, kind)?;
                     if out.is_empty() {
                         return Err(if name.starts_with("sort") {
                             "the deleted range holds the key of the stored sort order; \

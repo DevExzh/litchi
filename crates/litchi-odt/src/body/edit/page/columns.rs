@@ -53,7 +53,7 @@ pub(super) fn update(
         super::replace(source, edits, tag, updated, child);
         Ok(None)
     } else {
-        if !p.is_bound(Ns::Fo) {
+        if page.layout.is_some() && !p.is_bound(Ns::Fo) {
             return Err(invalid("page columns require a formatting namespace"));
         }
         let tag = rewrite_tag(&format!("<{s}:columns/>"), p, &attrs);

@@ -5,6 +5,8 @@
 
 #[path = "pptx_coalesced_format/failures.rs"]
 mod failures;
+#[path = "pptx_coalesced_format/replay.rs"]
+mod replay;
 
 use litchi_ops::{BatchItem, BatchMode, File, ItemResult, OpenOptions, Props, SourceMode};
 
@@ -299,7 +301,7 @@ fn structural_runs_keep_paths_sequential_bytes_and_exact_undo() {
 }
 
 #[test]
-fn shape_runs_respect_the_native_source_slide_limit() {
+fn shape_runs_cross_the_native_source_slide_limit() {
     let mut builder = litchi_pptx::builder::Builder::new().unwrap();
     let deck = builder.presentation().unwrap();
     let count = litchi_pptx::MAX_SOURCE_BACKED_SLIDE_BATCH + 1;
@@ -316,9 +318,11 @@ fn shape_runs_respect_the_native_source_slide_limit() {
             Props::new().with(litchi_ops::Key::wire("fill"), "#ABCDEF"),
         )
     });
-    let err = file.batch(fills.clone(), BatchMode::Atomic).unwrap_err();
-    assert_eq!(err.item(), Some(count - 1));
-    assert_eq!(file.to_bytes().unwrap(), bytes);
+    let all = file.batch(fills.clone(), BatchMode::Atomic).unwrap();
+    assert_eq!(changes(all.value()), vec![true; count]);
+    assert!(all.diagnostics().commits() <= 2);
+    let undone = all.patch().inverse().apply(all.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), bytes);
     let filled = file
         .batch(fills.take(count - 1), BatchMode::Atomic)
         .unwrap();
