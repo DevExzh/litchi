@@ -97,10 +97,15 @@ Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
 
-Picture reads resolve alternate XML namespace prefixes. Cell anchoring,
-moving drawings with the grid, image replacement, rotation and picture
-effects require the usual ODS prefixes. If replay would exceed the history
-limit, the dump warns about omitted pictures and keeps the cell formatting.
+Direct pictures keep their existing positions. With the usual ODS namespace
+prefixes, the picture list continues with pictures inside groups and shapes.
+Files with unusual prefixes retain the original direct picture properties
+and page edits. A move requires the same XML namespace bindings at the new
+cell for every name used by the drawing.
+
+A dump keeps cell formatting and limits how much of the workbook it rewrites
+when testing picture replay. A warning gives the number of pictures omitted
+at the limit and the path of the first one.
 
 Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
 repeat those rows and columns on each printed page. Set `autoFilter` to
