@@ -305,15 +305,31 @@ impl Fields {
     // Remove dedicated runs as units. A shared marker run must keep
     // neighbouring text, other fields and any unrecognised children.
     pub(super) fn finish_run(&mut self, run: &super::OpenRun, close: usize, end: usize) {
-        if let Some(part) = self.parts.last_mut()
-            && part.range.end as usize == close
-            && (run.content == part.range.start as usize
+        let blank = |start, end| {
+            self.xml
+                .get(start..end)
+                .is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
+        };
+        let mut before = close;
+        let mut first = None;
+        for part in self.parts.iter_mut().rev() {
+            if (part.range.start as usize) < run.content {
+                break;
+            }
+            if !blank(part.range.end as usize, before) {
+                return;
+            }
+            before = part.range.start as usize;
+            first = Some(part);
+        }
+        if let Some(first) = first
+            && (blank(run.content, before)
                 || run
                     .properties
                     .as_ref()
-                    .is_some_and(|r| r.start == run.content && r.end == part.range.start as usize))
+                    .is_some_and(|r| blank(run.content, r.start) && blank(r.end, before)))
         {
-            part.removal = run.start as u32..end as u32;
+            first.removal = run.start as u32..end as u32;
         }
     }
 
@@ -359,14 +375,24 @@ impl Fields {
         // A drawing can itself enclose runs, so consume only outermost items.
         let first = splices.len();
         let mut cursor = span.start;
+        // A run can contain several fields. Its first part owns the wrapper
+        // only when every following part of that run is also in this cut.
+        let next = self
+            .parts
+            .partition_point(|p| (p.range.start as usize) < span.end);
         for part in self.parts(span.clone()) {
             if part.range.start as usize >= cursor {
-                splices.push((
-                    part.removal.start as usize,
-                    part.removal.end as usize,
-                    Vec::new(),
-                ));
-                cursor = part.range.end as usize;
+                let cut = if self
+                    .parts
+                    .get(next)
+                    .is_some_and(|p| p.range.start < part.removal.end)
+                {
+                    &part.range
+                } else {
+                    &part.removal
+                };
+                splices.push((cut.start as usize, cut.end as usize, Vec::new()));
+                cursor = cut.end as usize;
             }
         }
         if cursor < span.end {

@@ -407,16 +407,20 @@ impl File {
             let mut items = source.peekable();
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
+            #[cfg(feature = "pptx")]
+            let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
             let mut lists = None;
             loop {
-                #[cfg(feature = "xlsb")]
-                let next = if matches!(self, File::Xlsb(_)) {
-                    groups.next(&mut items, edit, options, results)?
-                } else {
-                    items.next()
+                #[cfg(any(feature = "xlsb", feature = "pptx"))]
+                let next = match self {
+                    #[cfg(feature = "xlsb")]
+                    File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
+                    #[cfg(feature = "pptx")]
+                    File::Pptx(_) if coalesce => appends.next(&mut items, edit, limits, results)?,
+                    _ => items.next(),
                 };
-                #[cfg(not(feature = "xlsb"))]
+                #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
                 let next = items.next();
                 let Some((index, item)) = next else { break };
                 #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
@@ -453,7 +457,11 @@ impl File {
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)
-                        || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                        || mode == BatchMode::BestEffort
+                        || item
+                            .path
+                            .as_deref()
+                            .is_some_and(|p| p.ends_with(']') || p.contains(':')))
                     && items.try_group(&mut item, edit, options, results)?
                 {
                     continue;
@@ -492,6 +500,23 @@ impl File {
                 if index == 0 && verb == Verb::Meta && matches!(self, File::Docx(_)) {
                     lists = Some(docx::Lists::default());
                 } else if let Some(lists) = &mut lists {
+                    if item.command == "import"
+                        && item.kind.as_deref() == Some("wordStories")
+                        && let File::Docx(doc) = self
+                    {
+                        edit.flush_pending()?;
+                        edit.wire_item = Some(index);
+                        let result = docx::stories(doc, edit, &item, lists)
+                            .map_err(|error| error.with_item(index));
+                        results.push(match result {
+                            Ok(applied) => ItemResult::Applied(applied),
+                            Err(error) if mode == BatchMode::Atomic || fatal(&error) => {
+                                return Err(error);
+                            },
+                            Err(error) => ItemResult::Failed(error),
+                        });
+                        continue;
+                    }
                     if docx::candidate(&item) {
                         let mut group = vec![item];
                         while let Some((_, next)) = items.next_if(|(n, next)| {
@@ -502,7 +527,31 @@ impl File {
                         lists.apply(edit, &group, options, results)?;
                         continue;
                     }
+                    lists.observe(&item);
                     lists.rename(&mut item);
+                }
+                #[cfg(feature = "docx")]
+                if matches!(self, File::Docx(_))
+                    && docx::independent(&item, verb)
+                    && items
+                        .peek()
+                        .is_some_and(|(_, next)| docx::independent(next, verb))
+                {
+                    let mut group = vec![item];
+                    while let Some((_, mut next)) = items.next_if(|(n, next)| {
+                        // Release the first pass as soon as a second one starts.
+                        *n < limits.max_operations()
+                            && docx::independent(next, verb)
+                            && (verb != Verb::Set || next.path != group[0].path)
+                    }) {
+                        if let Some(lists) = &mut lists {
+                            lists.observe(&next);
+                            lists.rename(&mut next);
+                        }
+                        group.push(next);
+                    }
+                    docx::apply(edit, verb, &group, options, results)?;
+                    continue;
                 }
                 #[cfg(feature = "rtf")]
                 if coalesce
@@ -536,6 +585,7 @@ impl File {
                 #[cfg(feature = "pptx")]
                 if coalesce
                     && matches!(self, File::Pptx(_))
+                    && !appends.buffered()
                     && pptx::candidate(&item, verb)
                     && items
                         .peek()
@@ -703,6 +753,10 @@ impl File {
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
                             edit.odp_replay = true;
                         }
+                        #[cfg(feature = "odt")]
+                        if index == 0 && verb == Verb::Meta {
+                            edit.odt_replay = true;
+                        }
                         #[cfg(feature = "rtf")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
                             edit.rtf_replay = true;
@@ -751,7 +805,7 @@ impl File {
 /// The verb of a batch item: its `command` string, classified once per item
 /// (ASCII case-insensitively, without trimming).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Verb {
+pub(super) enum Verb {
     Meta,
     Set,
     Add,
@@ -931,7 +985,7 @@ fn dispatch(
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
 /// the first requirement an item breaks is the one reported.
-fn admit<'a>(
+pub(super) fn admit<'a>(
     verb: Verb,
     item: &'a BatchItem<'_>,
     format: Option<FileFormat>,

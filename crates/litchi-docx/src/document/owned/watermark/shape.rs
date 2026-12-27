@@ -55,6 +55,14 @@ impl WatermarkShape {
         })
     }
 
+    /// Read every watermark in a header in source order, without loading pictures.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable XML.
+    pub fn all(xml: &[u8]) -> Result<Vec<Self>> {
+        Ok(find(&scan(xml)?).map(|m| m.values).collect())
+    }
+
     /// Read the first watermark in a header without loading image data.
     ///
     /// # Errors

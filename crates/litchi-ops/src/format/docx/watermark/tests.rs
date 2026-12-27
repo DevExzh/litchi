@@ -444,8 +444,8 @@ fn removal_follows_the_references_and_keeps_a_header_readable() {
 }
 
 #[test]
-fn a_dump_names_a_watermark_color_it_leaves_out() {
-    for (fill, warnings) in [("silver", 0), ("infoBackground", 1)] {
+fn a_dump_preserves_watermark_colors_including_system_colors() {
+    for fill in ["silver", "infoBackground"] {
         let file = marked_header(&format!(
             r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1" fillcolor="{fill}"><v:textpath string="X"/></v:shape></w:pict></w:r></w:p>"#
         ));
@@ -454,8 +454,10 @@ fn a_dump_names_a_watermark_color_it_leaves_out() {
             .warnings()
             .iter()
             .filter(|w| w.message().contains("color of the DOCX watermark"));
-        assert_eq!(about.count(), warnings);
-        assert_eq!(values(&replay(&file), PATH)["color"], "#C0C0C0");
+        assert_eq!(about.count(), 0);
+        let copy = replay(&file);
+        assert_eq!(header_xml(&copy), header_xml(&file));
+        assert_eq!(values(&copy, PATH), values(&file, PATH));
     }
 }
 
@@ -483,16 +485,21 @@ fn header_text_and_watermark_share_a_paragraph() {
 }
 
 #[test]
-fn a_dump_says_when_it_leaves_out_other_watermarks() {
+fn a_dump_preserves_different_watermarks_in_each_header() {
     let mark = |id, text| {
         format!(
             r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject{id}" fillcolor="silver"><v:textpath string="{text}"/></v:shape></w:pict></w:r></w:p>"#
         )
     };
-    for (headers, warnings) in [
-        ([mark(1, "X"), mark(2, "X"), "<w:p/>".to_owned()], 0),
-        ([mark(1, "X"), "<w:p/>".to_owned(), mark(2, "Y")], 1),
-        ([mark(1, "X"), mark(2, "X"), mark(3, "Y")], 1),
+    for headers in [
+        [mark(1, "X"), mark(2, "X"), "<w:p/>".to_owned()],
+        [
+            mark(1, "X") + &mark(2, "Y"),
+            mark(3, "X"),
+            "<w:p/>".to_owned(),
+        ],
+        [mark(1, "X"), "<w:p/>".to_owned(), mark(2, "Y")],
+        [mark(1, "X"), mark(2, "X"), mark(3, "Y")],
     ] {
         let headers: Vec<_> = headers.iter().map(String::as_str).collect();
         let file = marked_headers(&headers);
@@ -501,7 +508,54 @@ fn a_dump_says_when_it_leaves_out_other_watermarks() {
             .warnings()
             .iter()
             .filter(|w| w.message().contains("different DOCX watermarks"));
-        assert_eq!(about.count(), warnings, "{headers:?}");
-        assert_eq!(values(&replay(&file), PATH)["text"], "X");
+        assert_eq!(about.count(), 0, "{headers:?}");
+        let copy = replay(&file);
+        assert_eq!(values(&copy, PATH)["text"], "X");
+        let before = parts(&file);
+        let after = parts(&copy);
+        for i in 1..=3 {
+            let name = format!("word/header{i}.xml");
+            assert_eq!(after[&name], before[&name]);
+        }
+    }
+}
+
+#[test]
+fn remove_empty_vml_groups_but_keep_other_shapes() {
+    let mark = r#"<v:shape id="PowerPlusWaterMarkObject1"><v:textpath string="DRAFT"/></v:shape>"#;
+    for sibling in ["", "<v:rect/>", "<!--keep-->"] {
+        let shape = format!("<w:r><w:pict><v:group>{mark}{sibling}</v:group></w:pict></w:r>");
+        let file = marked_header(&format!("<w:p>{shape}</w:p>"));
+        let before = header_xml(&file);
+        let expected = before.replace(if sibling.is_empty() { &shape } else { mark }, "");
+        assert_eq!(header_xml(&file.remove(PATH).unwrap()), expected);
+    }
+}
+
+#[test]
+fn equivalent_watermark_units_do_not_warn() {
+    let mark = |id, width, height, opacity| {
+        format!(
+            r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject{id}" style="width:{width};height:{height}"><v:textpath string="DRAFT" style="font-size:{height}"/><v:fill opacity="{opacity}"/></v:shape></w:pict></w:r></w:p>"#
+        )
+    };
+    let first = mark(1, "1in", "36pt", "0.50");
+    for (other, different) in [
+        (mark(2, "72pt", "0.5in", "50%"), false),
+        (mark(2, "2.54cm", "36pt", "32768f"), false),
+        (mark(2, "72pt", "36pt", "0.49"), true),
+        (mark(2, "73pt", "36pt", "50%"), true),
+    ] {
+        let file = marked_header(&format!("{first}{other}"));
+        // The dump carries whole headers, so ask for its fallback directly.
+        let File::Docx(docx) = &file else {
+            panic!("expected a DOCX file");
+        };
+        let (props, others) = docx.dump_watermark().unwrap().unwrap();
+        assert_eq!(others, different);
+        assert_eq!(
+            props.get(Key::wire("width")).and_then(|v| v.as_text()),
+            Some("1in")
+        );
     }
 }

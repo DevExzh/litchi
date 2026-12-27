@@ -12,6 +12,8 @@ use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use serde_json::{Value, json};
 
+#[path = "cli/cell_values.rs"]
+mod cell_values;
 #[path = "cli/docx_shapes.rs"]
 mod docx_shapes;
 #[path = "cli/merge_onto_template.rs"]
@@ -30,6 +32,8 @@ mod xls_pivots;
 mod xls_string_index;
 #[path = "cli/xlsb_conversion.rs"]
 mod xlsb_conversion;
+#[path = "cli/xlsb_formula.rs"]
+mod xlsb_formula;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 

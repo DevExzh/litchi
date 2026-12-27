@@ -31,7 +31,7 @@ files are covered by the repository's Apache-2.0 license.
 |---|---:|---|
 | `modern-comments.pptx` | 10,725 | `2b1af0c58ef084017c981338ede7cc7931e198380df3485f952b02ad061f9bcb` |
 | `connectors.ppt` | 7,168 | `0637b3cffb2469960d66306bf7d97e0dd424a87a9c25bb71e9d3247305ca271c` |
-| `elements.ppt` | 11,776 | `5e4eaa49d78b0eff2d146894d23b26682597c1baa35d6664068385d5c74bbb27` |
+| `elements.ppt` | 11,776 | `f63e73c693259906a3be05f3356887490573ec12a39f55af8d16dd2a1ed9a7da` |
 | `table.xlsb` | 5,771 | `4b6688f1b959dbfb98b3579c555201c9bdf1c716c9af9789aa9973a456103664` |
 | `comments.odp` | 2,182 | `3edc6b69218e252e486ab901ba203700f1dfffe06a66effd1ab8e40d2b451363` |
 | `layers.odg` | 908 | `118de79bef150787a5474aff373b4a0a8ab3980a3837192e25eaf458e8761d04` |

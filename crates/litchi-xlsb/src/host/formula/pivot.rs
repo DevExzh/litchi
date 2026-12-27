@@ -4,6 +4,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
     pub(crate) location: Option<litchi_sheet::Rect>,
+    pub(crate) pages: (u32, u32),
     pub(super) cache_id: u32,
     pub(super) sheet_index: usize,
     pub(super) name: String,
@@ -14,6 +15,7 @@ impl View {
         validate_pivot_identifier(&name, "PivotTable view name", 255)?;
         Ok(Self {
             location: None,
+            pages: (0, 0),
             cache_id,
             sheet_index,
             name,

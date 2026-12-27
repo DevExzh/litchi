@@ -29,8 +29,8 @@ impl Default for SoundCollectionLimits {
     fn default() -> Self {
         Self {
             max_sounds: 4_096,
-            max_sound_bytes: 64 * 1_048_576,
-            max_aggregate_sound_bytes: 256 * 1_048_576,
+            max_sound_bytes: crate::sound_collection::MAX_SOUND_BYTES,
+            max_aggregate_sound_bytes: crate::sound_collection::MAX_AGGREGATE_SOUND_BYTES,
             max_name_units: 1_024,
         }
     }

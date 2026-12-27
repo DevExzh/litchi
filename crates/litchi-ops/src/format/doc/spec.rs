@@ -942,7 +942,10 @@ const EQUATION: ElementSpec<Kind> = element(
     &[],
     &[],
     &["/body/p[N]/equation[M]"],
-    EQUATION_PROPS,
+    &crate::format::equation::projection::<{ EQUATION_PROPS.len() }>(
+        litchi_core::FileFormat::Doc,
+        EQUATION_PROPS,
+    ),
 );
 
 const BOOKMARK: ElementSpec<Kind> = element(
@@ -1180,6 +1183,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "bookmark",
     "tab",
     "section",
+    #[cfg(feature = "equation")]
     "equation",
     "break",
 ];
@@ -1201,11 +1205,13 @@ pub(crate) const ADDABLE: &[&str] = &[
     "hyperlink",
     "bookmark",
     "tab",
+    #[cfg(feature = "equation")]
     "equation",
     "break",
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "section",
     "footnote",
     "endnote",
     "toc",

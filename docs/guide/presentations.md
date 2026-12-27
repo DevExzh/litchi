@@ -118,6 +118,36 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Equations in PPTX
+
+With the `equation` feature, add Office Math to a slide to create a text
+box, or to an ordinary shape to append it to existing text. On a slide,
+`x`, `y`, `width` and `height` place the box and `size` sets the font size.
+An equation appended to an existing shape uses that shape's settings.
+Changing the position or dimensions of an equation moves or resizes its
+entire drawing. The drawing's `id` is read-only. A placeholder that gets
+its position from the layout refuses a new one.
+
+```rust
+fn main() -> litchi::Result<()> {
+    use litchi::{ElementKind, NewNode, keys};
+    let file = litchi::open("../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.pptx")?;
+    let added = file.add(
+        "/slide[1]",
+        NewNode::new(ElementKind::Equation).prop(keys::equation::LATEX, r"\frac{a}{b}"),
+    )?;
+    let equation = added.file.get(&added.path)?;
+    println!("{}", equation.view().path());
+    Ok(())
+}
+```
+
+Use `query("equation")` to find equations, including those in shape text.
+A slide path such as `/slide[1]/equation[1]` counts Office Math first,
+then OLE objects. A shape path counts only its own Office Math equations.
+Replacing the content accepts `latex`, `formula` or `omml`. Removing an
+equation leaves other text in the shape intact.
+
 ## Drawing order and connections in PPTX
 
 Use `zorder=1` or `back` to put a drawing behind its siblings. Use `front`
@@ -181,13 +211,6 @@ Set `ungroup=true` on a group, and nothing else, to put its members back in
 its place. They keep the position, size, rotation and mirroring they had in a
 scaled or turned group, and shapes that used the fill of the group get that
 fill as their own.
-
-## Equations in PPTX
-
-An `equation` takes `latex` (or `formula`, another spelling of it) or `omml`.
-Its `x`, `y`, `width` and `height` are those of the text box or object that
-holds it, and `id` is the read-only number of that drawing. An equation in a
-placeholder takes its place from the layout and refuses a new one.
 
 ## Connectors in binary PPT
 

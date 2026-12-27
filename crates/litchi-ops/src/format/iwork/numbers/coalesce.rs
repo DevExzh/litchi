@@ -74,6 +74,9 @@ impl Iwork {
         let Some(path) = target.path() else {
             return Ok(None);
         };
+        if props.cell_decimal().is_some() {
+            return Ok(None);
+        }
         let mut entries = props.iter();
         let (Some((key, value)), None) = (entries.next(), entries.next()) else {
             return Ok(None);

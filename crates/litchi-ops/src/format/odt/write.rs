@@ -46,6 +46,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
+pub(super) mod defaults;
 pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;
@@ -620,6 +621,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     target: TargetArg<'p>,
     props: impl IntoProps<'v>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<Commit> {
     file.check_source()?;
     let props = Props::from_props(props)?;
@@ -643,7 +645,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 "a metadata set cannot be combined with element targets",
             ));
         }
-        return metadata::set(file, nodes[0].element_kind(), &props, limits);
+        return metadata::set(file, nodes[0].element_kind(), &props, limits, replay);
     }
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         return set_parts(file, &nodes, &props, limits);
@@ -1502,6 +1504,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         path.clone().into_target()?,
         formatting,
         limits,
+        false,
     )?;
     // Placement can already supply the requested header state. A redundant
     // follow-up must not hide the insertion from batch diagnostics or save.
