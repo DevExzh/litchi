@@ -76,3 +76,29 @@ fn replay_retries_in_wire_order_and_keeps_an_unpaired_add() {
     assert_eq!(err.item(), Some(3));
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn appended_runs_preserve_order_style_and_undo() {
+    let bytes = fixture(1);
+    let mut items: Vec<_> = (0..8)
+        .map(|i| {
+            let mut add = BatchItem::new("add");
+            add.parent = Some("/slide[1]/shape[1]/paragraph[1]".into());
+            add.kind = Some("run".into());
+            add.props = Some(
+                Props::new()
+                    .with(Key::wire("text"), format!(" <{i}> "))
+                    .with(Key::wire("bold"), i % 2 == 0),
+            );
+            add
+        })
+        .collect();
+    for eager in [false, true] {
+        assert_eq!(check(&open(&bytes, eager), &items), 1);
+    }
+    items[5].props = Some(Props::new().with(Key::wire("text"), "not\na run"));
+    let file = open(&bytes, false);
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(5));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

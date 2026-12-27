@@ -17,6 +17,14 @@ pub(super) struct Pairs<'i> {
     retry: std::vec::IntoIter<BatchItem<'i>>,
 }
 
+fn run(item: &BatchItem<'_>) -> bool {
+    Verb::of(item) == Verb::Add
+        && item
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("run"))
+}
+
 fn shape(item: &BatchItem<'_>) -> bool {
     candidate(item, Verb::Add)
         && item.kind.as_deref().is_some_and(|kind| {
@@ -55,6 +63,23 @@ impl<'i> Pairs<'i> {
             let Some((first, item)) = source.next() else {
                 return Ok(None);
             };
+            if run(&item)
+                && source
+                    .peek()
+                    .is_some_and(|(i, next)| *i < limit && run(next) && next.parent == item.parent)
+            {
+                let mut group = vec![item];
+                while let Some((_, next)) = source
+                    .next_if(|(i, next)| *i < limit && run(next) && next.parent == group[0].parent)
+                {
+                    group.push(next);
+                }
+                if publish(edit, &group, results)? == 0 {
+                    self.first = first;
+                    self.retry = group.into_iter();
+                }
+                continue;
+            }
             if !shape(&item)
                 || !source
                     .peek()

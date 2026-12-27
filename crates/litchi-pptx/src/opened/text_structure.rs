@@ -72,7 +72,7 @@ pub(crate) enum Change<'a> {
     InsertRun {
         paragraph: usize,
         position: usize,
-        properties: TextProperties<'a>,
+        properties: &'a [TextProperties<'a>],
     },
     /// Remove run child `run` of `paragraph`.
     RemoveRun { paragraph: usize, run: usize },
@@ -91,11 +91,22 @@ impl Change<'_> {
 
 /// Check the assignments a new paragraph or run may carry.
 fn validate(change: &Change<'_>, max_text_bytes: usize) -> Result<()> {
-    let (properties, run) = match change {
-        Change::InsertParagraph { properties, .. } => (properties, false),
-        Change::InsertRun { properties, .. } => (properties, true),
-        Change::RemoveParagraph { .. } | Change::RemoveRun { .. } => return Ok(()),
-    };
+    match change {
+        Change::InsertParagraph { properties, .. } => {
+            validate_properties(properties, false, max_text_bytes)
+        },
+        Change::InsertRun { properties, .. } => properties
+            .iter()
+            .try_for_each(|p| validate_properties(p, true, max_text_bytes)),
+        Change::RemoveParagraph { .. } | Change::RemoveRun { .. } => Ok(()),
+    }
+}
+
+fn validate_properties(
+    properties: &TextProperties<'_>,
+    run: bool,
+    max_text_bytes: usize,
+) -> Result<()> {
     if properties.frame != super::TextFrameFormat::default()
         || properties.has_cell_properties()
         || properties.has_shape_properties()
@@ -256,7 +267,7 @@ fn change_body(
         Change::InsertRun {
             paragraph,
             position,
-            ref properties,
+            properties,
         } => {
             let target = paragraphs
                 .get(paragraph)
@@ -292,12 +303,18 @@ fn change_body(
 fn insert_run(
     paragraph: &[u8],
     position: usize,
-    properties: &TextProperties<'_>,
+    properties: &[TextProperties<'_>],
     inherited: &NamespaceResolver,
 ) -> Result<(Vec<u8>, Position)> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
-    let run = new_run(&prefix, properties)?;
+    let (first, rest) = properties
+        .split_first()
+        .ok_or_else(|| invalid("a run insertion needs at least one run"))?;
+    let mut run = new_run(&prefix, first)?;
+    for p in rest {
+        run.extend_from_slice(&new_run(&prefix, p)?);
+    }
     if node.empty {
         if position > 0 {
             return Err(Error::IndexOutOfBounds {
@@ -359,12 +376,19 @@ pub(crate) fn stage_text_structure_with_limits(
     super::expanded::refuse_unwritten_namespace_forms(xml, change.operation())?;
     let mut inserted = None;
     let mut strict_change;
+    let mut strict_runs;
     let change = if super::strict_part(xml)? {
         strict_change = *change;
-        if let Change::InsertParagraph { properties, .. } | Change::InsertRun { properties, .. } =
-            &mut strict_change
-        {
-            properties.strict = true;
+        match &mut strict_change {
+            Change::InsertParagraph { properties, .. } => properties.strict = true,
+            Change::InsertRun { properties, .. } => {
+                strict_runs = properties.to_vec();
+                for run in &mut strict_runs {
+                    run.strict = true;
+                }
+                *properties = &strict_runs;
+            },
+            _ => {},
         }
         &strict_change
     } else {

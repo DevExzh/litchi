@@ -73,6 +73,21 @@ impl Pptx {
             return self.direct_animations(items, limits);
         }
         self.check_source_for_write().ok()?;
+        if items
+            .first()?
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("run"))
+        {
+            let BatchOp::Add { parent, .. } = BatchOp::try_from(items.first()?).ok()? else {
+                return None;
+            };
+            // A text predicate could stop matching after the first insertion.
+            let (_, _, _, Some(super::TextStep::Paragraph(_))) = direct_path(parent.path())? else {
+                return None;
+            };
+            return self.append_runs(items, limits);
+        }
         let source = self.editable_owner().ok()?;
         // Custom names and filling a new, empty body use the eager editor.
         let paired = items

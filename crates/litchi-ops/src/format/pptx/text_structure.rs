@@ -185,7 +185,7 @@ fn parent_body(
 enum Change<'a> {
     InsertParagraph(usize, TextProperties<'a>),
     RemoveParagraph(usize),
-    InsertRun(usize, usize, TextProperties<'a>),
+    InsertRun(usize, usize, &'a [TextProperties<'a>]),
     RemoveRun(usize, usize),
 }
 
@@ -227,7 +227,7 @@ impl Pptx {
                         edit.remove_paragraph(slide, body, Position::new(paragraph))?;
                     },
                     Change::InsertRun(paragraph, position, properties) => {
-                        inserted = Some(edit.insert_run_located(
+                        inserted = Some(edit.insert_runs_located(
                             slide,
                             body,
                             Position::new(paragraph),
@@ -259,8 +259,8 @@ impl Pptx {
                         edit.remove_paragraph(slide, body, Position::new(paragraph))?;
                     },
                     Change::InsertRun(paragraph, position, properties) => {
-                        inserted = Some(edit.insert_run_located(
-                            slide,
+                        inserted = Some(edit.insert_runs_located(
+                            slide.into(),
                             body,
                             Position::new(paragraph),
                             Position::new(position),
@@ -350,6 +350,65 @@ impl Pptx {
         Ok((commit, path))
     }
 
+    /// Consecutive end insertions in the same paragraph have a single
+    /// insertion point. Resolve the parent once, then check the final path.
+    pub(super) fn append_runs(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        limits: &SemanticLimits,
+    ) -> Option<(Commit, Vec<Option<Box<Path<'static>>>>)> {
+        let parent = items.first()?.parent.as_deref()?;
+        let resolved =
+            crate::path::resolve::get(&Nav::new(self), &PathArg::parse(parent).ok()?).ok()?;
+        let Item::Paragraph(paragraph) = resolved.item() else {
+            return None;
+        };
+        let located = text_body(paragraph).ok()?;
+        let path = crate::node::Project::path(&resolved).to_string();
+        let at = paragraph.paragraph()?.runs.len();
+        let mut runs = Vec::new();
+        let mut remaining = limits.max_staged_bytes();
+        for item in items {
+            let crate::batch::BatchOp::Add { node, .. } =
+                crate::batch::BatchOp::try_from(item).ok()?
+            else {
+                return None;
+            };
+            if !matches!(node.placement(), None | Some(Placement::End))
+                || item.parent.as_deref() != Some(parent)
+            {
+                return None;
+            }
+            let values = run_values(&node, limits).ok()?;
+            remaining = remaining.checked_sub(values.charge())?;
+            runs.push(values);
+        }
+        let properties: Vec<_> = runs
+            .iter()
+            .map(super::write::text::TextValues::properties)
+            .collect();
+        let (mut commit, first) = self
+            .commit_text_structure(
+                located,
+                Change::InsertRun(paragraph.paragraph as usize, at, &properties),
+                limits,
+            )
+            .ok()?;
+        let first = first?.get();
+        let mut paths = Vec::with_capacity(runs.len());
+        for i in 0..runs.len() {
+            paths.push(Some(Box::new(child_path(&path, "run", first + i).ok()?)));
+        }
+        crate::path::resolve::get(
+            &Nav::new(&commit.after),
+            &PathArg::from(paths.last()?.as_deref()?),
+        )
+        .ok()?;
+        self.check_source_for_write().ok()?;
+        commit.operations = items.len();
+        Some((commit, paths))
+    }
+
     /// `add(paragraph, run, {…})`.
     pub(super) fn add_run(
         &self,
@@ -367,18 +426,7 @@ impl Pptx {
         drop(resolved);
         let located = text_body(&paragraph)?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        super::write::request::Request::for_add(Kind::Run, node.props(), limits)?;
-        let values =
-            super::write::text::admit_for(&RUN_WRITE_TABLE, node.props(), Operation::Add, limits)?;
-        if values
-            .text()
-            .is_some_and(|text| text.contains(['\n', '\r']))
-        {
-            return Err(
-                error(Code::InvalidValue, "run text cannot contain a line break")
-                    .with_property_wire("text"),
-            );
-        }
+        let values = run_values(&node, limits)?;
         let Some(runs) = paragraph.paragraph().map(|paragraph| &paragraph.runs) else {
             return Err(error(Code::PathNotFound, "the paragraph is gone"));
         };
@@ -423,7 +471,7 @@ impl Pptx {
         };
         let (commit, inserted) = self.commit_text_structure(
             located,
-            Change::InsertRun(paragraph.paragraph as usize, at, values.properties()),
+            Change::InsertRun(paragraph.paragraph as usize, at, &[values.properties()]),
             limits,
         )?;
         let path = child_path(
@@ -472,6 +520,25 @@ impl Pptx {
             .map(|(commit, _)| commit)
             .map(Some)
     }
+}
+
+fn run_values(
+    node: &NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<super::write::text::TextValues> {
+    super::write::request::Request::for_add(Kind::Run, node.props(), limits)?;
+    let values =
+        super::write::text::admit_for(&RUN_WRITE_TABLE, node.props(), Operation::Add, limits)?;
+    if values
+        .text()
+        .is_some_and(|text| text.contains(['\n', '\r']))
+    {
+        return Err(
+            error(Code::InvalidValue, "run text cannot contain a line break")
+                .with_property_wire("text"),
+        );
+    }
+    Ok(values)
 }
 
 /// `parent/name[position + 1]` as a path.
