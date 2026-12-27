@@ -656,3 +656,22 @@ fn a_warning_skips_only_the_blocked_box_of_a_selection() {
         file.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn drawing_errors_name_the_wire_key() {
+    let file = open(&alternate_box(), false);
+    for (key, value, code) in [
+        ("WiDth", "garbage", crate::Code::InvalidValue),
+        ("ShAdOw", "true", crate::Code::UnsupportedProperty),
+        ("GeOmEtRy", "garbage", crate::Code::InvalidValue),
+    ] {
+        let err = file
+            .set(
+                BOX_PATH,
+                props! {Key::wire(key)=>value,Key::wire("alt")=>"Note"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), code);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}

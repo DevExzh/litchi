@@ -379,7 +379,8 @@ fn prepare(kind: Kind, props: &Props<'_>, operation: Operation) -> Result<(Shape
                 _ => return Err(invalid()),
             }
             Ok(())
-        })?;
+        })
+        .map_err(|e| e.with_property_wire(key.as_str()))?;
     }
     Ok((p, text))
 }
