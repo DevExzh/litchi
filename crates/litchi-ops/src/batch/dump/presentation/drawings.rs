@@ -2,6 +2,8 @@
 //! path because its native drawing ID is allocated by the new deck.
 use super::{Command, ElementKind, Node, Omissions, Out, Props, Result, children};
 use crate::Key;
+use crate::format::group_space::{self, GroupSpace};
+use litchi_pptx::shape::Bounds;
 use std::collections::HashMap;
 
 // Connectors may be horizontal or vertical. A picture, shape or group
@@ -19,6 +21,7 @@ pub(super) struct Siblings {
     connectors: usize,
     groups: usize,
     base_groups: usize,
+    refit: Vec<(usize, Bounds)>,
     address: String,
     ids: HashMap<u32, String>,
     ends: Vec<(usize, [u32; 4], String)>,
@@ -27,7 +30,12 @@ pub(super) struct Siblings {
 
 pub(super) fn place(out: &mut Out, order: Option<i64>) {
     if let Some(order) = order
-        && let Some(props) = out.items.last_mut().and_then(|i| i.props.as_mut())
+        && let Some(props) = out
+            .items
+            .iter_mut()
+            .rev()
+            .find(|i| i.kind.is_some())
+            .and_then(|i| i.props.as_mut())
     {
         props.push(Key::wire("zorder"), order);
     }
@@ -221,30 +229,56 @@ impl Siblings {
             Command::Add,
             &["zorder"],
         )?;
-        match frame.regrouped_bounds() {
-            Some(bounds) if Some(bounds) == frame.bounds() => {},
-            Some(bounds) if bounds.width() > 0 && bounds.height() > 0 => {
-                // The group writer normalizes padded child space. Keep the
-                // child placement and report the changed group frame.
+        let mut space = GroupSpace::IDENTITY;
+        if let Some((bounds, local)) = frame.regrouped_bounds()
+            && bounds.width() > 0
+            && bounds.height() > 0
+            && let Some(mut outer) = frame.bounds()
+        {
+            if bounds != outer {
                 loss.note(node, "normalized child transform");
-                props.retain(&mut |key, _| !matches!(key, "x" | "y" | "width" | "height"));
-                for (key, n) in [
-                    ("x", bounds.x()),
-                    ("y", bounds.y()),
-                    ("width", bounds.width()),
-                    ("height", bounds.height()),
-                ] {
-                    props.push(Key::wire(key), format!("{n}emu"));
+                if self.address.is_empty() {
+                    outer = bounds;
+                    props.retain(&mut |key, _| !matches!(key, "x" | "y" | "width" | "height"));
+                    placement(&mut props, bounds, GroupSpace::IDENTITY);
+                } else {
+                    // Form the parent around the authored frames first. A
+                    // refitted child must not resize the parent's child space.
+                    self.refit
+                        .push((self.groups - self.base_groups + 1, bounds));
                 }
-            },
-            _ => loss.note(node, "unrepresentable child transform"),
+            }
+            space = GroupSpace::of_group(coords(outer), coords(local));
+        } else {
+            loss.note(node, "unrepresentable child transform");
         }
         loss.frame(node, &mut props, "", format_args!("{}", inner.address));
         props.push(Key::wire("shapes"), members);
         out.add(path, ElementKind::Group, props);
         self.groups += 1;
+        for (index, bounds) in inner.refit {
+            let mut props = Props::new();
+            placement(&mut props, bounds, space);
+            out.set(
+                &format!("{path}/group[{}]/group[{index}]", self.groups),
+                props,
+            );
+        }
         self.record(node, self.groups);
         Ok(true)
+    }
+}
+
+fn coords(b: Bounds) -> [i64; 4] {
+    [b.x(), b.y(), b.width(), b.height()]
+}
+
+fn placement(props: &mut Props<'static>, bounds: Bounds, space: GroupSpace) {
+    for (key, value) in ["x", "y", "width", "height"]
+        .into_iter()
+        .zip(space.map_box(coords(bounds)))
+    {
+        props.push(Key::wire(key), format!("{}emu", group_space::round(value)));
     }
 }
 

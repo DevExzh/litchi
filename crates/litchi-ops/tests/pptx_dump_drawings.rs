@@ -577,3 +577,21 @@ fn connector_clicks_are_counted_also_in_groups() {
     );
     assert!(replay(&file).get("/slide[1]/connector[1]").is_ok());
 }
+
+#[test]
+fn refitting_a_padded_subgroup_preserves_the_sibling() {
+    let outer = group(shape(group(pair()), "Third", "3in"))
+        .set(GROUP,props!{Key::wire("width")=>"6in",Key::wire("height")=>"1in",Key::wire("flipH")=>true,Key::wire("rotation")=>30}).unwrap();
+    let file = edit_xml(&outer, |x| {
+        x.replace(r#"<a:chExt cx="1828800""#, r#"<a:chExt cx="3657600""#)
+            .replace(
+                r#"<a:chOff x="914400" y="0"/><a:chExt cx="3657600""#,
+                r#"<a:chOff x="0" y="0"/><a:chExt cx="3657600""#,
+            )
+    });
+    let output = replay(&file);
+    let path = "/slide[1]/group[1]/shape[1]";
+    for key in ["x", "y", "width", "height"] {
+        assert_eq!(prop(&output, path, key), prop(&file, path, key), "{key}");
+    }
+}

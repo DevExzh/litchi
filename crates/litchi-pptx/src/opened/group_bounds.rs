@@ -131,11 +131,11 @@ pub(super) fn around<'a>(
 }
 
 impl Shape<'_> {
-    /// Frame for a group rebuilt around the original local member boxes.
+    /// Outer frame and child rectangle of a group rebuilt around its members.
     /// Grouping uses the union of the rotated boxes as its child space.
     /// Refit the outer box to preserve the original mapping into the parent.
     #[doc(hidden)]
-    pub fn regrouped_bounds(self) -> Option<Bounds> {
+    pub fn regrouped_bounds(self) -> Option<(Bounds, Bounds)> {
         let Self::Group(group) = self else {
             return None;
         };
@@ -143,7 +143,10 @@ impl Shape<'_> {
         let outer = fit(self.bounds(), self.transform().ok()?, local)
             .ok()?
             .outer;
-        Some(Bounds::new(outer.x, outer.y, outer.w, outer.h))
+        Some((
+            Bounds::new(outer.x, outer.y, outer.w, outer.h),
+            Bounds::new(local.x, local.y, local.w, local.h),
+        ))
     }
 }
 
