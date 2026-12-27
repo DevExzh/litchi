@@ -435,7 +435,12 @@ fn an_equation_reads_and_takes_the_place_of_its_text_box() {
         assert!(id.parse::<u32>().is_ok(), "{id}");
         assert_eq!(rest, ["2.54cm", "5.08cm", "7.62cm", "2.54cm"]);
         let before = added.to_bytes().unwrap();
-        // Both the text box and its picture move, with the content.
+        // Only height is assigned. Width follows the replacement content.
+        let resized = added
+            .set(path, props! { litchi_ops::Key::wire("formula") => "y" })
+            .unwrap();
+        let width = prop(&resized, path, "width").unwrap();
+        assert_ne!(width, "7.62cm");
         let moved = added
             .set(
                 path,
@@ -448,7 +453,7 @@ fn an_equation_reads_and_takes_the_place_of_its_text_box() {
             .unwrap();
         assert_eq!(
             frame(&moved, path),
-            [id.as_str(), "10.16cm", "5.08cm", "7.62cm", "5.08cm"]
+            [id.as_str(), "10.16cm", "5.08cm", &width, "5.08cm"]
         );
         assert_eq!(prop(&moved, path, "latex").as_deref(), Some("y"));
         // What it reads changes nothing.
