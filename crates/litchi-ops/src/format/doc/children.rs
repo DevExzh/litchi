@@ -21,7 +21,7 @@ use crate::path::navigate::KindSet;
 pub(crate) struct Children<'f> {
     doc: &'f Doc,
     state: State<'f>,
-    /// Nodes listed after the streamed body: its text boxes and shapes.
+    /// Text boxes, shapes and the final section follow the streamed blocks.
     tail: Option<std::vec::IntoIter<Node<'f>>>,
 }
 
@@ -77,6 +77,9 @@ impl<'f> Children<'f> {
             (Item::Bare, Kind::Body) => {
                 let include_paragraphs = wants(Kind::Paragraph);
                 let include_tables = wants(Kind::Table);
+                if !include_paragraphs && !include_tables {
+                    return Ok(State::Done);
+                }
                 State::Blocks {
                     blocks: doc.reader()?.body_blocks()?,
                     cursor: 0,
@@ -175,12 +178,19 @@ impl<'f> Children<'f> {
     }
 }
 
-/// The root's children: the body, then each non-empty header and footer
-/// story, each footnote and endnote, and the comment collection.
+/// As in DOCX, the sections closed by breaks precede the body, which
+/// contains the final section. The other stories follow the body.
 fn root_children<'f>(doc: &'f Doc, wants: &dyn Fn(Kind) -> bool) -> Result<Vec<Node<'f>>> {
     let below = wants;
     let reader = doc.reader()?;
     let mut nodes = Vec::new();
+    if wants(Kind::Section)
+        && let Some((_, earlier)) = reader.sections().split_last()
+    {
+        for (index, section) in earlier.iter().enumerate() {
+            nodes.push(super::nav::section_node(doc, index, section));
+        }
+    }
     if wants(Kind::Body) {
         nodes.push(Node::body(doc));
     }
@@ -345,6 +355,25 @@ impl<'f> Iterator for Children<'f> {
                     }
                 },
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_queries_skip_the_main_story_index() {
+        let file = crate::create(litchi_core::FileFormat::Doc).unwrap();
+        let doc = match &file {
+            crate::File::Doc(doc) => doc,
+            _ => unreachable!(),
+        };
+        let body = Node::body(doc);
+        for kind in [Kind::Section, Kind::Shape, Kind::TextBox] {
+            let state = Children::state(&body, &|k| k == kind).unwrap();
+            assert!(matches!(state, State::Done), "{kind:?}");
         }
     }
 }
