@@ -703,7 +703,7 @@ pub(super) fn check_assignments(
             "text" | "value" | "formula" => {
                 let writable = |field| fields.iter().any(|p| p.name == field && p.access.set);
                 let cell = matches!(kind, "cell" | "tc") && writable("value");
-                if !writable(name.as_str()) && !(cell && name == "text") {
+                if !(writable(name.as_str()) || cell && name == "text") {
                     return Err(unwritable(kind, key.as_str()));
                 }
                 if cell { "value".to_owned() } else { name }
