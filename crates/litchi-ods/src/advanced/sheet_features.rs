@@ -1412,7 +1412,13 @@ pub(crate) fn add_format(
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
     let mut markup = String::new();
     for format in added {
-        markup.push_str(&cf::styled_markup(format, &style_name)?);
+        let mut rule = cf::styled_markup(format, &style_name)?;
+        if !project && container.is_some() {
+            // The normal extension writer binds each inserted rule
+            // independently when the root has no calcext declaration.
+            rule = bind(rule, &xml, "calcext", CALCEXT);
+        }
+        markup.push_str(&rule);
     }
     let edit = insert_formats(&xml, &spans, table, container, markup, max_output)?;
     Ok((
@@ -1438,24 +1444,16 @@ fn insert_formats(
     markup: String,
     max: usize,
 ) -> Result<Splice> {
-    let (owner, at, markup) = match container {
-        // A canonical container already binds calcext, even if the
-        // declaration is local. Its children share that binding.
-        Some(i) if xml[spans[i].start..spans[i].tag_end].starts_with("<calcext:") => {
-            return insert_child(xml, &spans[i], spans[i].close_start, markup, max);
-        },
-        Some(i) => (i, spans[i].close_start, markup),
-        None => (
-            table,
-            after_rows(spans, table),
-            format!("<calcext:conditional-formats>{markup}</calcext:conditional-formats>"),
-        ),
-    };
+    if let Some(i) = container {
+        // Promotion uses the binding on the existing calcext container.
+        return insert_child(xml, &spans[i], spans[i].close_start, markup, max);
+    }
+    let catalog = format!("<calcext:conditional-formats>{markup}</calcext:conditional-formats>");
     insert_child(
         xml,
-        &spans[owner],
-        at,
-        bind(markup, xml, "calcext", CALCEXT),
+        &spans[table],
+        after_rows(spans, table),
+        bind(catalog, xml, "calcext", CALCEXT),
         max,
     )
 }

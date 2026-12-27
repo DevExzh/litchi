@@ -93,3 +93,30 @@ fn an_aliased_condition_or_shared_sheet_disables_mapping_for_the_workbook() {
         }
     }
 }
+
+#[test]
+fn fallback_additions_keep_the_normal_per_rule_declarations() {
+    let file = input("", "", "", "", "");
+    let source=xml(&file)
+        .replace(&format!(r#" xmlns:calcext="{CALC}""#),"")
+        .replacen("</table:table>",&format!(r#"<calcext:conditional-formats xmlns:calcext="{CALC}"></calcext:conditional-formats></table:table>"#),1);
+    let styles = part(&file, "styles.xml")
+        .replace("<office:styles>", r#"<office:styles xmlns:fo="urn:other">"#);
+    let file = with_parts(&source, &styles);
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/S".into());
+    item.kind = Some("cellIs".into());
+    item.props =
+        Some(Props::from_props(props! {Key::wire("ref")=>"A1",Key::wire("value")=>"1"}).must());
+    let result = file
+        .batch([item.clone(), item], litchi_ops::BatchMode::Atomic)
+        .must();
+    let content = xml(result.file());
+    assert_eq!(
+        content
+            .matches("<calcext:conditional-format xmlns:calcext=")
+            .count(),
+        2
+    );
+    assert!(!content.contains("<style:map"));
+}
