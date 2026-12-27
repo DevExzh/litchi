@@ -252,6 +252,21 @@ impl InlinePlaces {
         Some(places.get(index)?.1)
     }
 
+    /// Locate a readback mismatch on the same run axis as the insertion.
+    #[cold]
+    pub(super) fn run_offset(&self, run: usize) -> Option<usize> {
+        let places = self.runs.as_ref()?;
+        let key = self
+            .package
+            .body()
+            .paragraphs()
+            .enumerate()
+            .flat_map(|(p, paragraph)| paragraph.runs().enumerate().map(move |(i, _)| (p, i + 1)))
+            .nth(run)?;
+        let i = places.binary_search_by_key(&key, |p| p.0).ok()?;
+        Some(places.get(i)?.1.at)
+    }
+
     /// The place at the end of a paragraph.
     #[must_use]
     pub fn end(&self, paragraph: usize) -> Option<InlinePlace> {

@@ -580,3 +580,49 @@ fn ambiguity_after_the_last_range_does_not_move_the_anchor() {
         );
     }
 }
+
+#[test]
+fn refused_run_publication_names_the_placement() {
+    // Splitting a run from its trailing revision identifier changes its
+    // formatting. This is detected by readback after locating the anchor.
+    for control in [r"\insrsid1", r"\charrsid1"] {
+        let input = format!(r"{{\rtf1\ansi\pard {{\b Word{control} }} Last\par}}");
+        let file = open(input.as_bytes());
+        for (target, key) in [
+            (r#""parent":"/body/p[1]/r[1]""#, "parent"),
+            (r#""parent":"/body/p[1]","index":1"#, "index"),
+        ] {
+            for (kind, props) in [
+                ("footnote", r#""text":"New""#),
+                ("comment", r#""text":"New""#),
+                ("pagebreak", ""),
+                ("linebreak", ""),
+            ] {
+                let json = format!(
+                    r#"[{{"command":"add",{target},"type":"{kind}","props":{{{props}}}}}]"#
+                );
+                let err = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+                assert_eq!(err.property_wire(), Some(key), "{kind} {input}");
+                assert_eq!(source(&file), input);
+            }
+        }
+    }
+}
+
+#[test]
+fn refused_run_publication_names_the_item_in_command_order() {
+    let input = br"{\rtf1\ansi\pard {\b Word\insrsid1 } Last\par\pard Safe\par}";
+    let file = open(input);
+    let good = r#"{"command":"add","parent":"/body/p[2]/r[1]","type":"pagebreak"}"#;
+    let bad = r#"{"command":"add","parent":"/body/p[1]","index":1,"type":"linebreak"}"#;
+    for (json, index) in [
+        (format!("[{good},{bad}]"), 1),
+        (format!("[{bad},{good}]"), 0),
+    ] {
+        let err = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.item(), Some(index));
+        assert_eq!(err.property_wire(), Some("index"));
+        assert_eq!(file.to_bytes().unwrap(), input);
+    }
+}

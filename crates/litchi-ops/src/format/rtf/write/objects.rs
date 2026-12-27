@@ -152,7 +152,23 @@ struct Staged {
     parent: usize,
     axis: Axis,
     place: InlinePlace,
-    object: InlineObject,
+    object: Option<InlineObject>,
+    anchor: Option<RunAnchor>,
+}
+
+#[derive(Clone, Copy)]
+enum RunAnchor {
+    Parent,
+    Index,
+}
+
+impl RunAnchor {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Parent => "parent",
+            Self::Index => "index",
+        }
+    }
 }
 
 /// Each insertion counts on one axis, except links, which also count as fields.
@@ -287,6 +303,11 @@ impl Objects {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Path<'static>> {
+        let anchor = if matches!(node.placement(), Some(Placement::Position(_))) {
+            RunAnchor::Index
+        } else {
+            RunAnchor::Parent
+        };
         let place = match at {
             At::Leading(index) => self.places.leading(p, index),
             At::Run(run) => self.places.run(p, run),
@@ -299,11 +320,7 @@ impl Objects {
                     return refusal(
                         Code::UnsupportedCapability,
                         "the RTF paragraph has no run at that place, or its boundary cannot be located",
-                    ).with_property_wire(if matches!(node.placement(), Some(Placement::Position(_))) {
-                        "index"
-                    } else {
-                        "parent"
-                    });
+                    ).with_property_wire(anchor.key());
                 },
                 _ => {},
             }
@@ -407,7 +424,8 @@ impl Objects {
             parent: if is_link { p } else { parent },
             axis: if is_link { Axis::Link } else { axis },
             place,
-            object,
+            object: Some(object),
+            anchor: matches!(at, At::Run(_)).then_some(anchor),
         });
         Ok(path)
     }
@@ -420,12 +438,14 @@ impl Objects {
     ) -> Result<Commit> {
         let mut order: Vec<_> = self.items.iter().map(|item| item.key).collect();
         order.sort_unstable();
-        let mut items: Vec<_> = self.items.into_iter().map(Some).collect();
+        let mut staged = self.items;
         let command = |(at, i): &(usize, usize)| if at % 2 == 1 { *i } else { !i };
         let items = order
             .iter()
-            .filter_map(|key| items.get_mut(command(key))?.take())
-            .map(|item| (item.place, item.object))
+            .filter_map(|key| {
+                let item = staged.get_mut(command(key))?;
+                Some((item.place, item.object.take()?))
+            })
             .collect();
         let edit = native_edit(file, limits)?;
         let native = self
@@ -434,15 +454,24 @@ impl Objects {
                 edit.commit_inline(InlineChange::Insert(&self.places, items))
             })
             .map_err(|e| {
-                if let litchi_rtf::edit::Error::Update { index, source } = e {
-                    let error = Error::from(*source);
-                    if let Some(start) = first {
-                        let item = order.get(index).map_or(index, command);
-                        return error.with_item(start + item);
+                let (mut error, item) = match e {
+                    litchi_rtf::edit::Error::Update { index, source } => (
+                        Error::from(*source),
+                        Some(order.get(index).map_or(index, command)),
+                    ),
+                    other => (Error::from(other), (staged.len() == 1).then_some(0)),
+                };
+                if let Some(i) = item {
+                    if error.code() == Code::UnsupportedCapability
+                        && let Some(anchor) = staged.get(i).and_then(|s| s.anchor)
+                    {
+                        error = error.with_property_wire(anchor.key());
                     }
-                    return error;
+                    if let Some(start) = first {
+                        error = error.with_item(start + i);
+                    }
                 }
-                Error::from(e)
+                error
             })?;
         publish_format(file, native, limits)
     }

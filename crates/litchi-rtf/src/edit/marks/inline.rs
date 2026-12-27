@@ -2,8 +2,8 @@
 
 use super::{Bump, Commit, Error, Package, Source, control_name};
 use crate::edit::{
-    Edit, byte_offsets, ensure_changed_publication_allowed, producer_paragraphs::opens_destination,
-    run_transport, same_source_runs, splice_body_ranges,
+    Edit, byte_offsets, compare_source_runs, ensure_changed_publication_allowed,
+    producer_paragraphs::opens_destination, run_transport, same_source_runs, splice_body_ranges,
 };
 use std::borrow::Cow;
 use std::ops::Range;
@@ -281,9 +281,17 @@ impl Edit {
         };
         if !text_matches
             || next.paragraph_count() != package.paragraph_count()
-            || !same_source_runs(&package, &next)
             || next.tables().len() != package.tables().len()
         {
+            return Err(refused());
+        }
+        if let Err(run) = compare_source_runs(&package, &next) {
+            if let InlineChange::Insert(places, items) = &change
+                && let Some(at) = places.run_offset(run)
+                && let Some(index) = items.iter().position(|(place, _)| place.at == at)
+            {
+                return Err(UNSAFE.at_update(index));
+            }
             return Err(refused());
         }
         match change {
