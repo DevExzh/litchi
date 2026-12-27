@@ -586,7 +586,7 @@ impl Worksheet {
         } else {
             compiled = crate::package::formula::text::Compiler::compile(formula_text).map_err(
                 |error| match error {
-                    Error::UnsupportedFeature(_) | Error::UnsupportedFunction(_) => Error::refused(
+                    Error::UnsupportedFeature(_) => Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedContent,
                         "build_xlsb",
                         "the formula uses a construct outside the XLSB writer vocabulary",

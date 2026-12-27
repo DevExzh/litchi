@@ -487,7 +487,7 @@ fn unsupported_formula_is_an_error_instead_of_a_cached_constant() {
     let mut writer = Encoder::new(&mut buffer, crate::raw::Limits::DEFAULT);
     let mut shared_strings = crate::writer::SharedStringsWriter::new();
     let error = sheet.write(&mut writer, &mut shared_strings).unwrap_err();
-    assert!(matches!(error, Error::Refused(_)));
+    assert!(matches!(error, Error::UnsupportedFunction(name) if name == "UNSUPPORTED"));
 }
 
 #[test]

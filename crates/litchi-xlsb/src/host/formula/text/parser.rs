@@ -94,7 +94,8 @@ impl<'a> Compiler<'a> {
                 return Ok(CompileExpr::Function(function));
             }
             if self.offset == sheet_range_checkpoint
-                || (self.context.is_none() && parse_a1_reference(&identifier).is_none())
+                || (parse_a1_reference(&identifier).is_none()
+                    && self.resolve_defined_name(&identifier).is_err())
             {
                 return Err(super::builtin::unsupported_call(self.input, identifier));
             }

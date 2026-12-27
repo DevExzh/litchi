@@ -360,7 +360,7 @@ impl Worksheet {
             Err(error) if formula_requires_context_free_authoring(&error) => {
                 crate::package::formula::text::Compiler::compile("0")?
             },
-            Err(Error::UnsupportedFeature(_) | Error::UnsupportedFunction(_)) => {
+            Err(Error::UnsupportedFeature(_)) => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "set_array_formula",
@@ -401,7 +401,7 @@ impl Worksheet {
             Err(error) if formula_requires_context_free_authoring(&error) => {
                 crate::package::formula::text::Compiler::compile_shared("0", row_first, col_first)?
             },
-            Err(Error::UnsupportedFeature(_) | Error::UnsupportedFunction(_)) => {
+            Err(Error::UnsupportedFeature(_)) => {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "set_shared_formula",

@@ -148,3 +148,19 @@ mod tests {
         assert!(context.compile("SUM(Data:Calc!A1)", 0).is_err());
     }
 }
+
+#[test]
+fn spaced_calls_preserve_names_and_intersections() {
+    let mut context = BuilderContext::new(vec!["Data".to_string()]);
+    context.add_defined_name("Revenue", None);
+    assert!(context.compile("Revenue (A1)", 0).is_ok());
+    assert!(context.compile("B1 (A1)", 0).is_ok());
+    for name in ["XLOOKUP", "_xlfn.XLOOKUP"] {
+        let text = format!("{name} (1,A1:A2,B1:B2)");
+        let error = context.compile(&text, 0).unwrap_err();
+        assert!(
+            matches!(error,crate::package::PackageError::UnsupportedFunction(ref spelling) if spelling==name),
+            "{error}"
+        );
+    }
+}
