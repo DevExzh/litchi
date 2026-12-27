@@ -147,3 +147,147 @@ fn full_staging_window_keeps_both_large_paragraphs() {
         assert!(bytes(&batch.patch().inverse().apply(batch.file()).unwrap()) == bytes(&blank));
     }
 }
+
+// Run each command with the same replay declaration. A grouped refusal
+// must have the same wire key, warnings and index as that command alone.
+fn error_at(error: &litchi_ops::Error, index: usize) -> String {
+    assert_eq!(error.item(), Some(index));
+    let warnings: Vec<_> = error
+        .warnings()
+        .iter()
+        .map(|w| error_at(w, index))
+        .collect();
+    format!(
+        "{:?} {:?} {warnings:?}",
+        error.code(),
+        error.property_wire()
+    )
+}
+
+fn outcome(result: &ItemResult, index: usize) -> String {
+    match result {
+        ItemResult::Failed(e) => error_at(e, index),
+        ItemResult::Applied(done) => {
+            let path = done.path.as_ref().map(|p| p.to_string());
+            let warnings: Vec<_> = done.warnings.iter().map(|w| error_at(w, index)).collect();
+            format!("{path:?} {} {warnings:?}", done.changed)
+        },
+        _ => panic!("unexpected batch result"),
+    }
+}
+
+#[test]
+fn replay_with_invalid_commands_matches_single_execution_in_wire_order() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let bad = commands(
+        r#"[
+        {"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":""}},
+        {"command":"add","parent":"/body/p[1]","type":"hyperlink","props":{"url":""}},
+        {"command":"add","parent":"/body/p[99]","type":"footnote","props":{"text":"bad"}},
+        {"command":"add","parent":"/header[99]","type":"paragraph","props":{"align":"left"}},
+        {"command":"add","parent":"/body","type":"table","props":{"rows":-1,"cols":1,"PaDDing":11}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"bogus"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":""}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"ok","UnKnown":"x"}},
+        {"command":"set","path":"/body/p[99]","props":{"text":"bad"}},
+        {"command":"remove","path":"/body/p[99]"},
+        {"command":"move","path":"/body/p[99]","to":"/body"},
+        {"command":"swap","path":"/body/p[99]","path2":"/body/p[98]"},
+        {"command":"unknown"}
+    ]"#,
+    );
+    let mut seed = 263u32;
+    for item in bad {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut script = vec![META, PARA, RUN, LATER];
+        script.insert(1 + (seed as usize % 4), TABLE);
+        if seed & 4 != 0 {
+            let at = 2 + usize::from(script[1] == TABLE);
+            script.swap(at, 4);
+        }
+        let json = format!("[{}]", script.join(","))
+            .replace("After", &format!("After {seed}"))
+            .replace("left", ["left", "right", "center"][seed as usize % 3]);
+        let base = commands(&json);
+        for pos in 1..=base.len() {
+            let mut items = base.clone();
+            items.insert(pos, item.clone());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                for policy in [Unsupported::Warn, Unsupported::Refuse] {
+                    let opts = Options::new().mode(mode).unsupported(policy);
+                    let grouped = blank.batch_with(&items, &opts);
+                    let mut file = blank.clone();
+                    let mut expected = Vec::new();
+                    let mut failed = false;
+                    for (i, command) in items.iter().enumerate().skip(1) {
+                        match file.batch_with([&base[0], command], &opts) {
+                            Ok(step) => {
+                                expected.push(outcome(&step.value()[1], 1));
+                                file = step.into_file();
+                            },
+                            Err(e) => {
+                                assert_eq!(
+                                    error_at(grouped.as_ref().unwrap_err(), i),
+                                    error_at(&e, 1)
+                                );
+                                failed = true;
+                                break;
+                            },
+                        }
+                    }
+                    if !failed {
+                        let result = grouped.unwrap();
+                        let actual: Vec<_> = result
+                            .value()
+                            .iter()
+                            .enumerate()
+                            .skip(1)
+                            .map(|(i, v)| outcome(v, i))
+                            .collect();
+                        assert_eq!(actual, expected, "at {pos}, {json}");
+                        assert_eq!(bytes(result.file()), bytes(&file), "at {pos}, {json}");
+                        assert!(
+                            bytes(&result.patch().inverse().apply(result.file()).unwrap())
+                                == bytes(&blank)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_objects_do_not_consume_the_body_replay_history() {
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(80 * 1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = Options::new()
+        .mode(BatchMode::BestEffort)
+        .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+    let blank = create(FileFormat::Rtf).unwrap();
+    let mut rows = vec![META, TABLE, PARA, RUN];
+    rows.extend(std::iter::repeat_n(PARA, 120));
+    let script = format!("[{}]", rows.join(","));
+    let original = commands(&script);
+    let expected = blank.batch_with(&original, &options).unwrap();
+    let rejected = commands(
+        r#"[
+        {"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":""}},
+        {"command":"add","parent":"/body/p[999]","type":"footnote","props":{"text":"absent"}},
+        {"command":"add","parent":"/header[50]","type":"paragraph","props":{"align":"left"}},
+        {"command":"remove","path":"/body/p[999]"}
+    ]"#,
+    );
+    for bad in rejected {
+        for i in [1, 2, 3, 4, 60, original.len()] {
+            let mut items = original.clone();
+            items.insert(i, bad.clone());
+            let result = blank.batch_with(&items, &options).unwrap();
+            assert!(matches!(&result.value()[i], ItemResult::Failed(e) if e.item()==Some(i)));
+            assert!(bytes(result.file()) == bytes(expected.file()));
+        }
+    }
+}

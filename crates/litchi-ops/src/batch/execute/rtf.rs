@@ -111,18 +111,70 @@ fn single_add(
     Ok(())
 }
 
+/// On a fresh revision check the suspect command through ordinary dispatch.
+/// Roll back its prefix too, so a skipped command does not cost the history
+/// of every later paragraph. A failure publishing the prefix proves nothing
+/// about this command.
+fn confirm(
+    edit: &mut Edit,
+    items: &[BatchItem<'_>],
+    options: &super::Options,
+    results: &mut Vec<ItemResult>,
+    at: usize,
+    refusal: &super::Error,
+) -> Option<ItemResult> {
+    let first = results.len();
+    let item = items.get(at.checked_sub(first)?)?;
+    let mut outcome = None;
+    let _ = edit.isolated(|edit| {
+        attempt(edit, &items[..at - first], results, None)?;
+        single_add(edit, item, options, results)?;
+        outcome = results.pop();
+        Err::<(), _>(refusal.clone())
+    });
+    results.truncate(first);
+    outcome
+}
+
 /// Try the whole window under one savepoint. A refusal, even one which
 /// warning mode can skip, invalidates the editor and all its item reports.
-fn attempt(edit: &mut Edit, items: &[BatchItem<'_>], results: &mut Vec<ItemResult>) -> Result<()> {
+fn attempt(
+    edit: &mut Edit,
+    items: &[BatchItem<'_>],
+    results: &mut Vec<ItemResult>,
+    retry: Option<(usize, ItemResult)>,
+) -> Result<()> {
     let format = Some(FileFormat::Rtf);
     edit.isolated(|edit| {
+        let mut retry = retry;
         for item in items {
             let index = results.len();
+            let mut reduced;
+            let mut skipped = Box::default();
+            let mut item = item;
+            if let Some((_, confirmed)) = retry.take_if(|(i, _)| *i == index) {
+                match confirmed {
+                    ItemResult::Failed(_) => {
+                        results.push(confirmed);
+                        continue;
+                    },
+                    ItemResult::Applied(done) => {
+                        reduced = item.clone();
+                        for warning in &done.warnings {
+                            reduced.props = reduced.props.as_ref().and_then(|props| {
+                                super::warnings::without_refused(format, props, warning)
+                            });
+                        }
+                        item = &reduced;
+                        skipped = done.warnings;
+                    },
+                }
+            }
             let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, item, format)?
             else {
                 unreachable!("add admission returned a different command");
             };
-            let applied = if let Some(path) = edit.coalesce_add(parent, node, index)? {
+            let mut applied = if let Some(path) = edit.coalesce_add(parent, node, index)? {
                 Applied {
                     path: Some(Box::new(path)),
                     changed: true,
@@ -133,6 +185,7 @@ fn attempt(edit: &mut Edit, items: &[BatchItem<'_>], results: &mut Vec<ItemResul
                 edit.flush_pending()?;
                 apply_item(format, edit, Verb::Add, item, Unsupported::Refuse, index)?
             };
+            applied.warnings = skipped;
             results.push(ItemResult::Applied(applied));
         }
         Ok(())
@@ -156,7 +209,18 @@ pub(super) fn publish(
         let count = width.min(items.len());
         if count > 1 {
             let first = results.len();
-            match attempt(edit, &items[..count], results) {
+            let group = &items[..count];
+            let mut result = attempt(edit, group, results, None);
+            if let Err(ref error) = result
+                && !super::fatal(error)
+            {
+                let at = results.len();
+                results.truncate(first);
+                if let Some(confirmed) = confirm(edit, group, options, results, at, error) {
+                    result = attempt(edit, group, results, Some((at, confirmed)));
+                }
+            }
+            match result {
                 Ok(()) => {
                     items = &items[count..];
                     width = count.saturating_mul(2);

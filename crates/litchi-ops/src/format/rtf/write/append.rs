@@ -150,9 +150,10 @@ impl Appends {
             && rows.is_none()
             && !numbered(parent, node)
             && (!replay
-                || !(paragraph(parent, node) || grid(parent, node))
-                || base.0.package.paragraph_count() != 0
-                || !base.0.package.tables().is_empty())
+                || !(paragraph(parent, node)
+                    || grid(parent, node)
+                        && base.package().paragraph_count() == 0
+                        && base.package().tables().is_empty()))
         {
             return Ok(None);
         }
@@ -346,14 +347,15 @@ impl Appends {
             };
             self.bytes = self.bytes.saturating_add(bytes);
             structure::path(litchi_rtf::edit::TableTarget::Table(index))
-        } else if self.numbered.is_empty() && self.replay && paragraph(parent, node)
+        } else if self.replay && paragraph(parent, node)
             || self.paragraphs.is_empty() && self.grids.is_empty() && numbered(parent, node)
         {
             let fields = super::paragraph_properties(node.props())?;
             let direct = !self.replay
                 || fields.text.is_some()
                 || !self.numbered.is_empty()
-                || self.base.package().paragraph_count() != 0;
+                || self.base.package().paragraph_count() != 0
+                || !self.base.package().tables().is_empty();
             if direct && self.numbered.is_empty() {
                 for p in self.base.package().body().paragraphs() {
                     let binding = super::lists::binding(p.format());
