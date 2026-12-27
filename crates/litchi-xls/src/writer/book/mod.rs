@@ -685,8 +685,15 @@ impl EncodeContext for Links<'_> {
                     deps.push(binding.ordinal);
                 }
                 let index = u16::try_from(binding.ordinal + 1).ok()?;
-                // The NAME ordinal already selects the exact local scope.
-                // Internal PtgNameX can fail on forward references in NAME bodies.
+                // Excel uses NameX for a cell referring to another tab's
+                // local name. Keep Name in name bodies for forward references.
+                if self.dependencies.is_none()
+                    && let litchi_sheet::names::NameScope::Sheet(sheet) = binding.scope
+                    && self.current_sheet != Some(sheet)
+                {
+                    let book = self.book_index(SupBook::Internal);
+                    return Some(NameToken::NameX(self.xti((book, -2, -2)), index));
+                }
                 Some(NameToken::Name(index))
             },
             SheetScope::External { book, first, .. } => {
