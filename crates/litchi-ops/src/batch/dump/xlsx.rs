@@ -731,6 +731,18 @@ fn rank(
     tables: &std::collections::HashSet<String>,
     grid: Option<usize>,
 ) -> (Vec<u32>, Vec<usize>) {
+    // The verified prefix needs its own sheets, not every tab in the
+    // source. Sheet creation alone can exhaust the history on large books.
+    let required_tab = grid.map_or(usize::MAX, |prefix| {
+        items
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("cells"))
+            .take(prefix)
+            .filter_map(|i| i.path.as_deref().and_then(sheet_number))
+            .max()
+            .unwrap_or(1)
+    });
+    let mut tab = 1;
     let mut block = 0;
     for (item, tag) in items.iter().zip(&mut tags) {
         if *tag != 0 {
@@ -745,7 +757,13 @@ fn rank(
                 }
                 CELLS
             },
-            Some("sheet") if grid == Some(0) => "sheets",
+            Some("sheet") => {
+                tab += 1;
+                if tab <= required_tab {
+                    continue;
+                }
+                "sheets"
+            },
             None if blocks::empty(item) => CACHES,
             _ => continue,
         };

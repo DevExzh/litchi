@@ -20,10 +20,17 @@ pub(super) fn prepare(
 ) -> Option<usize> {
     let limit = SemanticLimits::default().max_operations();
     let crowded = out.items.len() + extra > limit;
-    if (!crowded && !order::near_limit(&out.items))
-        || !out.items.iter().any(|i| cell(i.path.as_deref()).is_some())
-        || (!crowded && trial::accepts(out.format, &out.items))
-    {
+    if !crowded && !order::near_limit(&out.items) {
+        return None;
+    }
+    if !out.items.iter().any(|i| cell(i.path.as_deref()).is_some()) {
+        return out
+            .items
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("sheet"))
+            .then_some(0);
+    }
+    if !crowded && trial::accepts(out.format, &out.items) {
         return None;
     }
     pack(out);
@@ -265,4 +272,28 @@ fn retrying_without_formatting_keeps_the_cell_type_and_value_together() {
     assert!(body.get(Key::wire("A1.type")).is_some());
     assert!(body.get(Key::wire("A1.value")).is_some());
     assert!(body.get(Key::wire("B1.formula")).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn a_verified_cell_prefix_requires_only_its_own_tabs() {
+    use super::rank;
+    let mut items = vec![
+        BatchItem::new("add"),
+        BatchItem::new("add"),
+        BatchItem::new("import"),
+    ];
+    items[0].kind = Some("sheet".into());
+    items[1].kind = Some("sheet".into());
+    items[2].kind = Some("cells".into());
+    items[2].path = Some("/sheet[2]".into());
+    let (ranks, _) = rank(
+        &items,
+        vec![0; 3],
+        &mut Vec::new(),
+        &[],
+        &Default::default(),
+        Some(1),
+    );
+    assert_eq!(ranks, [0, 1, 0]);
 }
