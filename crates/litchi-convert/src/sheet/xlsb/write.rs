@@ -4,6 +4,7 @@
 
 use litchi_core::sheet::CellValue;
 use litchi_core::{FileFormat, RGBColor};
+use litchi_sheet::formula::classes::Slot;
 use litchi_xlsb::Package;
 use litchi_xlsb::builder::{
     Builder, CellData, CellTextFormat, CellTextFormats, ColumnSpan, Worksheet,
@@ -487,8 +488,9 @@ pub(super) fn compile_names(
     text: &str,
     sheet: u32,
     origin: Option<(u32, u32)>,
+    root: Slot,
 ) -> Option<(litchi_xlsb::formula::ParsedFormula, Vec<usize>)> {
-    let parsed = context.compile_at(text, sheet, origin).ok()?;
+    let parsed = context.compile_in(text, sheet, origin, root).ok()?;
     let refs = if context.name_bindings().entries().is_empty() {
         Vec::new()
     } else {
@@ -584,6 +586,7 @@ fn write_workbook(
                     &xlsb_text(f),
                     name.scope.formula_sheet() as u32,
                     None,
+                    Slot::root(true, true),
                 )
             })
             .filter(|(p, _)| p.rgcb.is_empty());
@@ -600,14 +603,7 @@ fn write_workbook(
         let index = binding.ordinal;
         let name = &workbook.names[index];
         let usable = body.filter(|_| !dependencies[index].iter().any(|i| unavailable.contains(i)));
-        let tokens = if let Some(mut tokens) = usable {
-            // A defined name returns the union or intersection as a reference.
-            // The cell compiler supplies a value-class PtgMemFunc at the root.
-            if let Some(first) = tokens.first_mut()
-                && *first == 0x49
-            {
-                *first = litchi_xlsb::formula::ptg_types::PTG_MEM_FUNC;
-            }
+        let tokens = if let Some(tokens) = usable {
             tokens
         } else {
             recorder.dropped(
@@ -712,8 +708,14 @@ fn write_workbook(
                 None
             };
             if let Some((kind, text)) = formula {
-                let compiled = compile_names(&context, text, current, None)
-                    .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)));
+                let compiled = compile_names(
+                    &context,
+                    text,
+                    current,
+                    None,
+                    Slot::root(false, matches!(kind, FormulaKind::Array(_))),
+                )
+                .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)));
                 if let Some((parsed, _)) = compiled {
                     match kind {
                         FormulaKind::Normal => {
@@ -790,6 +792,7 @@ fn write_workbook(
                             range,
                             formula,
                             always_calculate: false,
+                            unused_flags: 0,
                         })
                         .is_ok()
                 });
