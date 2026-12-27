@@ -10,10 +10,6 @@ use litchi_core::FileFormat;
 use std::collections::VecDeque;
 use std::iter::Peekable;
 
-/// Only cells *between* row commands belong to a run of rows. A wider
-/// stretch streams as a normal cell run, without a history split.
-pub(in crate::batch) const ROW_LOOKAHEAD: usize = 32;
-
 // Bound the text held for a retry even when the input is a lazy iterator.
 // An oversized item still goes through normal single-command admission.
 fn input_bytes(item: &BatchItem<'_>) -> usize {
@@ -75,13 +71,21 @@ impl<'a, 'i> Input<'a, 'i> {
         let Some((run, sheet)) = candidate(first) else {
             return Ok(false);
         };
-        if run == Run::Cell {
-            return Ok(false);
-        }
+        // An atomic batch streams plain cells. Best effort would keep a
+        // snapshot for each of them.
+        let cells = options.mode == BatchMode::BestEffort;
+        let run = match run {
+            Run::Cell if !cells => return Ok(false),
+            Run::Cell => Run::Rows,
+            run => run,
+        };
         let limits = options.edit.semantic_limits_value();
         let mut remaining = limits.max_staged_bytes().saturating_sub(input_bytes(first));
         let mut group = Vec::new();
-        while self.cells.len() < ROW_LOOKAHEAD
+        // Only cells *between* row commands belong to this run. A wider
+        // stretch streams as a normal cell run, without a history split.
+        const LOOKAHEAD: usize = 32;
+        while self.cells.len() < LOOKAHEAD
             && let Some((i, next)) = self.source.peek()
         {
             if *i >= limits.max_operations() {
@@ -98,7 +102,7 @@ impl<'a, 'i> Input<'a, 'i> {
             };
             remaining = left;
             let next = self.source.next().expect("peeked command");
-            if kind == Run::Cell {
+            if kind == Run::Cell && !cells {
                 self.cells.push_back(next);
             } else {
                 group

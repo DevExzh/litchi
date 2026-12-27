@@ -1,16 +1,12 @@
 //! Add worksheet tables after the cell runs and other required replay items.
 
 use super::{Code, ElementKind, Error, Node, Out, Props};
-use super::{
-    budget::{Cost, Xml},
-    xlsx::history::Plan,
-};
 use crate::{Key, transaction::SemanticLimits};
 use litchi_xlsx::{Rect, Table};
 
 #[derive(Default)]
 pub(super) struct Tables {
-    items: Vec<(usize, Props<'static>, usize)>,
+    items: Vec<(usize, Props<'static>)>,
     names: std::collections::HashSet<String>,
     truncated: bool,
 }
@@ -37,13 +33,7 @@ impl Tables {
                         && self.names.insert(table.name.to_uppercase())
                     {
                         areas.push(area);
-                        let bytes = 3072
-                            + table
-                                .columns
-                                .iter()
-                                .map(|c| 256 + 12 * c.name.len())
-                                .sum::<usize>();
-                        self.items.push((index, props, bytes));
+                        self.items.push((index, props));
                         skipped |= !complete
                             || table.sort_state.is_some()
                             || table.columns.iter().any(|c| {
@@ -69,22 +59,12 @@ impl Tables {
         self.items.len() + usize::from(self.truncated)
     }
 
-    pub(super) fn emit(self, out: &mut Out, plan: &mut Plan) {
-        let mut truncated = self.truncated;
-        for (index, props, bytes) in self.items {
-            let cost = Cost {
-                commands: 1,
-                patch: bytes,
-                xml: Xml::new(256, 4, 6),
-                ..Cost::default()
-            };
-            if !plan.group(index, cost, 1) {
-                truncated = true;
-                break;
-            }
+    pub(super) fn emit(self, out: &mut Out, label: &mut dyn FnMut(usize)) {
+        for (index, props) in self.items {
+            label(index);
             out.add(&format!("/sheet[{index}]"), ElementKind::Table, props);
         }
-        if truncated {
+        if self.truncated {
             out.warnings.push(Error::new(
                 Code::UnsupportedElement,
                 "dump omitted XLSX tables at the replay limit",

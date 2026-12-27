@@ -117,12 +117,17 @@ fn each_kind_is_named_once_per_sheet() {
             usize::from(format != FileFormat::Xlsx),
             "{format:?}"
         );
-        let other: Vec<_> = found.iter().filter(|m| m.ends_with("/sheet[2]")).collect();
+        let other: Vec<_> = found
+            .iter()
+            .filter(|m| m.contains(" on /sheet[2]"))
+            .collect();
         if format == FileFormat::Xlsx {
             // XLSX notes are written, but not the size and place of their boxes.
             assert_eq!(
                 other,
-                ["dump skipped XLSX note formatting and placement on /sheet[2]"]
+                [
+                    "dump skipped XLSX note formatting and placement on /sheet[2] (1, first at /sheet[2]/A2)"
+                ]
             );
             for (key, value) in [
                 ("ref", "B3"),

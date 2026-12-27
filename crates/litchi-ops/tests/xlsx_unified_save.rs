@@ -861,3 +861,6 @@ mod replay;
 
 #[path = "xlsx_unified_save/rules.rs"]
 mod rules;
+
+#[path = "xlsx_unified_save/limits.rs"]
+mod limits;

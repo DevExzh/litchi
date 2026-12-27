@@ -44,7 +44,7 @@ pub(super) fn rows_and_cells(
         }
     }
     #[cfg(feature = "xlsx")]
-    super::xlsx::rows(out, &bands, index);
+    bands.finish(out, index);
     Ok(())
 }
 

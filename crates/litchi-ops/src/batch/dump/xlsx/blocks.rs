@@ -1,7 +1,7 @@
 //! Preserve the cells when individual formatted sets would retain a copy
 //! of the worksheet for every change, or exhaust the command count.
-use super::super::budget::Xml;
 use super::{BatchItem, Key, Out, Props, SemanticLimits};
+use super::{Omissions, order, row_sheet, sheet_number, trial};
 use litchi_sheet::Cell;
 
 fn cell(path: Option<&str>) -> Option<(&str, &str)> {
@@ -10,59 +10,160 @@ fn cell(path: Option<&str>) -> Option<(&str, &str)> {
     Some((sheet, at))
 }
 
-pub(in crate::batch::dump) fn compact(out: &mut Out, sheets: usize, reserve: usize) -> Vec<Xml> {
-    let limits = SemanticLimits::default();
-    if out.items.len() + reserve <= limits.max_operations() {
-        let mut edits = 0usize;
-        let mut scalar_bytes = 0usize;
-        let mut scalar_history = 0usize;
-        let mut rows = 0usize;
-        let mut bytes = 0usize;
-        for item in &out.items {
-            let path = item.path.as_deref().unwrap_or_default();
-            if path.contains(':') {
-                rows += super::history::rows(path);
-            }
-            if let Some(p) = &item.props
-                && cell(item.path.as_deref()).is_some()
-            {
-                let size = 128 + 32 * p.len() + super::history::payload(p);
-                bytes = bytes.saturating_add(size);
-                if matches!(p.as_slice(), [(k,_)] if matches!(k.as_str(), "value" | "formula")) {
-                    scalar_bytes = scalar_bytes.saturating_add(size);
-                    scalar_history = scalar_history.saturating_add(2 * size);
-                } else {
-                    // Earlier scalar runs are retained in full in both
-                    // endpoints and both patch images of this edit.
-                    scalar_history = scalar_history.saturating_add(scalar_bytes.saturating_mul(4));
-                    edits += 1;
-                }
-            }
+/// When plain assignments do not replay, try a single native edit per
+/// block instead. Only the transaction's staging and target limits affect
+/// block boundaries. The batch trial decides whether the result fits.
+pub(super) fn prepare(out: &mut Out, extra: usize, omitted: &mut Omissions) -> Option<usize> {
+    let limit = SemanticLimits::default().max_operations();
+    let crowded = out.items.len() + extra > limit;
+    if (!crowded && !order::near_limit(&out.items))
+        || !out.items.iter().any(|i| cell(i.path.as_deref()).is_some())
+        || (!crowded && trial::accepts(out.format, &out.items))
+    {
+        return None;
+    }
+    pack(out);
+    if !order::near_limit(&out.items) || trial::accepts(out.format, &out.items) {
+        return None;
+    }
+    // The values have priority over their formatting. A full worksheet
+    // can fit without the styles even when publication of both failed.
+    let mut changed = false;
+    out.items.retain_mut(|item| {
+        if item.kind.as_deref() != Some("cells") {
+            return true;
         }
-        let limit = super::history::part_limit();
-        // The formatted part grows over the run, with a mean size of
-        // half its final size. Scalar history was counted in command order.
-        let history = edits
-            .saturating_mul(bytes - scalar_bytes)
-            .saturating_mul(2)
-            .saturating_add(scalar_history);
-        if history < limits.max_snapshot_bytes() && rows.saturating_mul(8) < limit.attributes {
-            if bytes < limit.events && bytes.saturating_mul(7) < limit.bytes {
-                return Vec::new();
+        let Some(fields) = &mut item.props else {
+            return false;
+        };
+        let len = fields.len();
+        fields.retain(&mut |k, _| {
+            k.ends_with(".value") || k.ends_with(".formula") || k.ends_with(".type")
+        });
+        if fields.len() != len {
+            changed = true;
+            let sheet = item.path.as_deref().and_then(sheet_number).unwrap_or(0);
+            omitted.note(sheet, "cell formatting");
+        }
+        !fields.is_empty()
+    });
+    if changed && trial::accepts(out.format, &out.items) {
+        return None;
+    }
+    // If the cells alone still fail, keep the original scalar command
+    // prefix whenever it replays, and let settle rank the remaining blocks.
+    Some(prefix(out, limit - 1))
+}
+
+/// Split a refused block only between complete cells. Avoid a single
+/// all-or-nothing item even for a very large shared string expanded often.
+#[cold]
+fn prefix(out: &mut Out, limit: usize) -> usize {
+    let total = out
+        .items
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("cells"))
+        .map(count)
+        .sum::<usize>();
+    let mut kept = 0;
+
+    let mut end = 0;
+    for item in std::mem::take(&mut out.items) {
+        if item.kind.as_deref() != Some("cells") {
+            out.items.push(item);
+            continue;
+        }
+        let mut fields = Props::new();
+        let flush = |out: &mut Out, fields: &mut Props<'static>| {
+            let mut part = BatchItem::new("import");
+            part.path = item.path.clone();
+            part.kind = Some("cells".into());
+            part.props = Some(std::mem::take(fields));
+            out.items.push(part);
+        };
+        let Some(props) = item.props else { continue };
+        let step = if total <= limit {
+            total.div_ceil(8).max(1)
+        } else {
+            limit
+        };
+        let mut n = 0;
+        for (key, value) in props {
+            let Some((at, _)) = key.as_str().split_once('.') else {
+                continue;
+            };
+            let previous = fields
+                .as_slice()
+                .last()
+                .and_then(|(k, _)| k.as_str().split_once('.'))
+                .map(|(addr, _)| addr);
+            if previous != Some(at) {
+                if n > 0 && (kept == limit || n == step) {
+                    flush(out, &mut fields);
+
+                    n = 0;
+                }
+                if kept == limit {
+                    end = out.items.len();
+                }
+                kept += 1;
+                n += 1;
             }
-            // Check the actual XML when entity references could exhaust
-            // the event limit. Leave a fitting calculation plan intact.
-            let before = out.items.len();
-            let grid = fit_grid(out, sheets);
-            if out.items.len() != before {
-                pack(out);
-            }
-            return grid;
+            fields.push(key, value);
+        }
+        if n > 0 {
+            flush(out, &mut fields);
         }
     }
-    let grid = fit_grid(out, sheets);
-    pack(out);
-    grid
+    if end > 0 && trial::accepts(out.format, &out.items[..end]) {
+        out.items[..end]
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("cells"))
+            .count()
+    } else {
+        0
+    }
+}
+
+pub(super) fn count(item: &BatchItem<'_>) -> usize {
+    item.props
+        .iter()
+        .flat_map(|p| p.iter())
+        .filter(|(k, _)| k.as_str().ends_with(".value") || k.as_str().ends_with(".formula"))
+        .count()
+}
+
+pub(super) fn empty(item: &BatchItem<'_>) -> bool {
+    item.props
+        .as_ref()
+        .and_then(|p| p.get(Key::wire("value")))
+        .and_then(crate::PropValue::as_text)
+        == Some("")
+}
+
+/// Table names can be implicit arguments or the root of a structured reference.
+pub(super) fn tables(items: &[BatchItem<'_>], used: &mut std::collections::HashSet<String>) {
+    use litchi_sheet::formula::{Expr, text};
+    for item in items {
+        let Some(props) = &item.props else { continue };
+        for (k, v) in props.iter() {
+            if (k.as_str() == "formula" || k.as_str().ends_with(".formula"))
+                && let Some(Ok(expr)) = v.as_text().map(text::parse)
+            {
+                expr.walk(&mut |node| match node {
+                    Expr::Structured(s) => {
+                        if let Some((name, _)) = s.split_once('[') {
+                            used.insert(name.to_uppercase());
+                        }
+                    },
+                    Expr::Name(n) => {
+                        used.insert(n.name.to_uppercase());
+                    },
+                    _ => {},
+                });
+            }
+        }
+    }
 }
 
 // Keep row settings adjacent so they share the row writer. Never split
@@ -75,7 +176,7 @@ fn pack(out: &mut Out) {
     let mut targets = 0;
     for item in std::mem::take(&mut out.items) {
         let Some((sheet, at)) = cell(item.path.as_deref()) else {
-            if super::history::rows(item.path.as_deref().unwrap_or_default()) == 0 {
+            if item.path.as_deref().and_then(row_sheet).is_none() {
                 out.items.append(&mut blocks);
             }
             out.items.push(item);
@@ -117,210 +218,4 @@ fn pack(out: &mut Out) {
         remaining = remaining.saturating_sub(cost);
     }
     out.items.append(&mut blocks);
-}
-
-// Account for the published representation, not the source shared-string
-// indices. Blocks on the same tab grow the same XML part. Reserve values
-// before layout and cell styles, which may be left out independently.
-#[cold]
-fn fit_grid(out: &mut Out, sheets: usize) -> Vec<Xml> {
-    let limit = super::history::part_limit();
-    let mut parts = vec![Xml::new(224, 2, 7); sheets + 1];
-    let mut index = 1;
-    let mut last = None;
-    let mut full = false;
-    out.items.retain(|item| {
-        if item.kind.as_deref() == Some("sheet") {
-            index += 1;
-            last = None;
-            full = false;
-        }
-        // A non-default tab color or filter adds markup to the grid.
-        let Some((_, at)) = cell(item.path.as_deref()) else {
-            if let Some(p) = &item.props
-                && (item.kind.as_deref() == Some("sheet")
-                    || item.path.as_deref() == Some("/sheet[1]"))
-            {
-                let extra = p.len() - usize::from(p.get(Key::wire("name")).is_some());
-                parts[index] = parts[index] + Xml::new(128 * extra, 4 * extra, 8 * extra);
-            }
-            return true;
-        };
-        if full {
-            return false;
-        }
-        let Some(p) = item.props.as_ref() else {
-            return true;
-        };
-        let row = Cell::from_a1(at).ok().map(|c| c.row());
-        let value = p.get(Key::wire("value"));
-        let text = value.and_then(crate::PropValue::as_text);
-        let formula = p
-            .get(Key::wire("formula"))
-            .and_then(crate::PropValue::as_text);
-        let inline = text.is_some() && p.get(Key::wire("type")).is_none();
-        let payload = text.or(formula).map_or(24, super::history::text_size);
-        let mut xml = if inline {
-            Xml::new(
-                r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len(),
-                3,
-                7,
-            )
-        } else {
-            Xml::new(
-                32,
-                1 + usize::from(text.is_some() || matches!(value, Some(crate::PropValue::Bool(_)))),
-                5,
-            )
-        };
-        // Entity references are separate reader events. Count both
-        // references and intervening runs of ordinary text.
-        if let Some(value) = text.or(formula).filter(|s| s.len() < payload) {
-            let mut plain = false;
-            let mut events = 0usize;
-            for byte in value.bytes() {
-                let escaped = matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
-                events += usize::from(escaped || !plain);
-                plain = !escaped;
-            }
-            xml.events += events.saturating_sub(1);
-        }
-        xml.bytes += at.len() + payload;
-        if row != last {
-            xml = xml
-                + Xml::new(
-                    16 + at
-                        .trim_start_matches(|c: char| c.is_ascii_alphabetic())
-                        .len(),
-                    1,
-                    2,
-                );
-            last = row;
-        }
-        let next = parts[index] + xml;
-        if !next.fits(limit) {
-            full = true;
-            let path = format!("/sheet[{index}]/{at}");
-            let msg =
-                format!("dump skipped XLSX cells at the worksheet XML limit starting at {path}");
-            out.warnings
-                .push(crate::Error::new(crate::Code::UnsupportedProperty, msg));
-            return false;
-        }
-        parts[index] = next;
-        true
-    });
-    let mut index = 1;
-    let mut skipped = false;
-    out.items.retain_mut(|item| {
-        if item.kind.as_deref() == Some("sheet") {
-            index += 1;
-            skipped = false;
-        }
-        let Some(p) = &mut item.props else {
-            return true;
-        };
-        let rows = super::history::rows(item.path.as_deref().unwrap_or_default());
-        let xml = if rows > 0 {
-            Xml::new(
-                rows * (24 + 24 * p.len()),
-                rows * (1 + 2 * p.len()),
-                2 * rows,
-            )
-        } else if cell(item.path.as_deref()).is_some()
-            && p.iter()
-                .any(|(k, _)| !matches!(k.as_str(), "value" | "formula" | "type"))
-        {
-            Xml::new(10, 1, 0)
-        } else {
-            return true;
-        };
-        let next = parts[index] + xml;
-        if next.fits(limit) {
-            parts[index] = next;
-            return true;
-        }
-        if !skipped {
-            let msg = format!(
-                "dump skipped XLSX formatting at the worksheet XML limit on /sheet[{index}]"
-            );
-            out.warnings
-                .push(crate::Error::new(crate::Code::UnsupportedProperty, msg));
-            skipped = true;
-        }
-        if rows > 0 {
-            return false;
-        }
-        p.retain(&mut |k, _| matches!(k, "value" | "formula" | "type"));
-        !p.is_empty()
-    });
-    parts
-}
-
-#[cfg(test)]
-#[test]
-fn references_in_a_shared_string_each_consume_an_xml_event() {
-    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
-    for row in 1..=32 {
-        out.set(
-            &format!("/sheet[1]/A{row}"),
-            Props::new().with(Key::wire("value"), "&".repeat(32_000)),
-        );
-    }
-    compact(&mut out, 1, 0);
-    assert_eq!(out.warnings.len(), 1);
-    assert_eq!(out.items.last().unwrap().props.as_ref().unwrap().len(), 31);
-}
-
-#[cfg(test)]
-#[test]
-fn plain_text_bytes_are_not_xml_events() {
-    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
-    for row in 1..=200 {
-        out.set(
-            &format!("/sheet[1]/A{row}"),
-            Props::new().with(Key::wire("value"), "x".repeat(25_000)),
-        );
-    }
-    compact(&mut out, 1, 0);
-    assert!(out.warnings.is_empty());
-    assert_eq!(out.items.len(), 200);
-    assert_eq!(out.items[199].path.as_deref(), Some("/sheet[1]/A200"));
-}
-
-#[cfg(test)]
-#[test]
-fn number_formats_count_towards_the_block_threshold() {
-    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
-    for row in 1..=115 {
-        out.set(
-            &format!("/sheet[1]/A{row}"),
-            Props::new()
-                .with(Key::wire("numberformat"), "#,##0.00")
-                .with(Key::wire("value"), "x".repeat(10_000)),
-        );
-    }
-    compact(&mut out, 1, 0);
-    assert!(out.warnings.is_empty());
-    assert_eq!(out.items.len(), 1);
-    assert_eq!(out.items[0].kind.as_deref(), Some("cells"));
-}
-
-#[cfg(test)]
-#[test]
-fn a_large_scalar_prefix_is_retained_in_each_later_formatted_edit() {
-    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
-    for row in 1..=98 {
-        let p = if row <= 63 {
-            Props::new().with(Key::wire("value"), "x".repeat(30_000))
-        } else {
-            Props::new()
-                .with(Key::wire("numberformat"), "#,##0.00")
-                .with(Key::wire("value"), 1)
-        };
-        out.set(&format!("/sheet[1]/A{row}"), p);
-    }
-    compact(&mut out, 1, 0);
-    assert_eq!(out.items.len(), 1);
-    assert_eq!(out.items[0].kind.as_deref(), Some("cells"));
 }

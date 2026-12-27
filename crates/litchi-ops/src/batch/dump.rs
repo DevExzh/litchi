@@ -29,8 +29,6 @@ mod presentation;
 #[cfg(feature = "rtf")]
 mod rtf;
 use presentation::presentation;
-#[cfg(feature = "xlsx")]
-mod budget;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
 #[cfg(feature = "xlsx")]
@@ -39,6 +37,8 @@ mod data_bars;
 mod omissions;
 #[cfg(feature = "xlsx")]
 mod sorts;
+#[cfg(feature = "xlsx")]
+mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -563,7 +563,7 @@ impl Out {
         ));
     }
 
-    #[cfg(any(feature = "xls", feature = "ods", feature = "xlsx"))]
+    #[cfg(any(feature = "xls", feature = "ods"))]
     fn skip_sheet_format(&mut self, index: usize, what: &str) {
         self.warnings.push(Error::new(
             Code::UnsupportedProperty,
@@ -2139,12 +2139,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         #[cfg(feature = "xlsx")]
         {
-            let content = child
-                .as_xlsx()
-                .and_then(|node| node.dump_content_kinds())
-                .unwrap_or_default();
-            omissions::xlsx(out, &format!("/sheet[{sheets}]"), &content);
-            extras.grid(&child, sheets, &mut bars, content.conditional_formatting);
+            extras.grid(&child, sheets, out, &mut bars);
             tables.collect(&child, sheets, out);
         }
         #[cfg(feature = "xls")]
@@ -2198,7 +2193,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                         .and_then(|s| s.strip_suffix(']'))
                         .and_then(|s| s.parse().ok())
                     {
-                        extras.omit_links(index);
+                        extras.omit_link(index, &path);
                     }
                     continue;
                 }
@@ -2310,10 +2305,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
-        extras.finish(out, sheets, tables, bars);
         if sorted {
             sorts::check_limit(out);
         }
+        extras.finish(out, workbook, tables, bars);
     }
     Ok(())
 }
