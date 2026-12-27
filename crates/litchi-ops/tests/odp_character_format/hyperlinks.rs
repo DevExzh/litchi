@@ -783,3 +783,43 @@ fn ordinary_span_keeps_its_lexemes_and_inherited_style_prefix() {
         assert_eq!(displayed(&edited), "One  two");
     }
 }
+
+#[test]
+fn moving_a_link_respects_shadowed_names_on_both_sides() {
+    let ns = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+    let mixed = format!(
+        r#"<t:a xlink:href="{URL}" xmlns:t="{ns}" xmlns:text="urn:private">Read <t:span text:keep="private">docs</t:span></t:a>"#
+    );
+    for body in [
+        mixed.clone(),
+        format!("<text:span>{mixed}</text:span>"),
+        format!(
+            r#"<text:a xlink:href="{URL}"><text:span xmlns:xlink="urn:private" xlink:keep="private">Read docs</text:span></text:a>"#
+        ),
+        format!(
+            r#"<text:a xlink:href="{URL}">Read <text:span xmlns:xlink="urn:private" xlink:keep="private">docs</text:span></text:a>"#
+        ),
+    ] {
+        let file = deck(&body);
+        for (changed, expected) in [
+            (
+                file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+                URL,
+            ),
+            (
+                file.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+                TARGET,
+            ),
+            (replace(&file, "docs", "news"), URL),
+        ] {
+            let saved = reopen(&changed);
+            assert_eq!(
+                prop(&saved, FIRST, "link").as_deref(),
+                Some(expected),
+                "{}",
+                markup(&saved)
+            );
+            assert!(markup(&saved).contains(r#":keep="private""#));
+        }
+    }
+}

@@ -159,7 +159,11 @@ impl<'a> Planner<'a> {
                 || body.contains('<')
                 || replacement.as_ref().is_some_and(|r| !r.plain);
             let span_name = if span_raw.is_empty() {
-                format!("{text}:span")
+                if direct {
+                    span_for(raw)?
+                } else {
+                    format!("{text}:span")
+                }
             } else {
                 StartTag::parse(span_raw)?.name.to_owned()
             };
@@ -208,6 +212,15 @@ impl<'a> Planner<'a> {
     }
 }
 
+// An anchor's own name is already bound to the text namespace. The
+// document's usual prefix can be shadowed locally by an extension.
+fn span_for(anchor: &str) -> Result<String> {
+    Ok(StartTag::parse(anchor)?
+        .name
+        .rsplit_once(':')
+        .map_or_else(|| "span".to_owned(), |(p, _)| format!("{p}:span")))
+}
+
 fn carry_bindings(link: &str, outer: &str, tag: &mut String) {
     if !link.contains("xmlns") {
         return;
@@ -242,6 +255,7 @@ struct Pieces<'a> {
     more: String,
     close: String,
     first: bool,
+    inherited: Vec<(String, String)>,
     styles: std::slice::Iter<'a, String>,
 }
 impl Pieces<'_> {
@@ -261,12 +275,13 @@ impl Pieces<'_> {
             scope.set(&mut self.open, OFFICENS, "office", "title", title);
         }
         scope.set(&mut self.open, TEXTNS, "text", "style-name", None);
+        self.inherited = scope.inherited(&self.open);
         let tag = StartTag::parse(&self.open)?;
         self.more = tag.write(&[], false, true);
         self.close = format!("</{}>", tag.name);
         Ok(())
     }
-    fn text(&mut self, out: &mut String, text: &str) -> Result<()> {
+    fn text(&mut self, out: &mut String, text: &str, scope: &Bindings<'_>) -> Result<()> {
         // Every control can require another copy of a long URL.
         if out.len() + self.open.len() + text.len() + self.close.len()
             > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
@@ -276,6 +291,19 @@ impl Pieces<'_> {
             ));
         }
         out.push_str(if self.first { &self.open } else { &self.more });
+        for (prefix, uri) in &self.inherited {
+            if scope.uri(prefix) != Some(uri.as_str()) {
+                let key = if prefix.is_empty() {
+                    "xmlns".to_owned()
+                } else {
+                    format!("xmlns:{prefix}")
+                };
+                out.insert_str(
+                    out.len() - 1,
+                    &format!(r#" {key}="{}""#, escape_attribute(uri)),
+                );
+            }
+        }
         self.first = false;
         out.push_str(text);
         out.push_str(&self.close);
@@ -292,7 +320,7 @@ impl Pieces<'_> {
     ) -> Result<()> {
         let mut scope = Bindings(inherited.0.clone());
         let mut marks = Vec::new();
-        let mut wrapped = false;
+        let mut wrapped = None;
         let replacing = new_text.is_some();
         let mut reader = Reader::from_str(body);
         let mut cursor = 0;
@@ -316,7 +344,7 @@ impl Pieces<'_> {
                         // text:s here would force indentation to be visible.
                         out.push_str("&#32;");
                     } else {
-                        self.text(out, chunk)?;
+                        self.text(out, chunk, &scope)?;
                     }
                 }
             }
@@ -340,16 +368,17 @@ impl Pieces<'_> {
                                 .split_once('<')
                                 .is_some_and(|(_, rest)| !rest.starts_with('/'));
                         if carry || derived.is_some() {
-                            let mut span = format!("<{prefix}:span>");
+                            let wrapper = span_for(raw)?;
+                            let mut span = format!("<{wrapper}>");
                             carry_bindings(raw, "", &mut span);
                             if let Some(name) = derived {
                                 scope.set(&mut span, TEXTNS, prefix, "style-name", Some(name));
                             }
                             out.push_str(&span);
-                            wrapped = true;
+                            wrapped = Some(wrapper);
                         }
                         if empty && !replacing {
-                            self.text(out, "")?;
+                            self.text(out, "", &scope)?;
                         }
                     } else if !replacing || local == b"span" {
                         let mut tag = raw.to_owned();
@@ -360,9 +389,10 @@ impl Pieces<'_> {
                     }
                     if empty {
                         scope.0.truncate(mark);
-                        if local == b"a" && wrapped {
-                            out.push_str(&format!("</{prefix}:span>"));
-                            wrapped = false;
+                        if local == b"a"
+                            && let Some(name) = wrapped.take()
+                        {
+                            out.push_str(&format!("</{name}>"));
                         }
                     } else {
                         marks.push(mark);
@@ -371,9 +401,8 @@ impl Pieces<'_> {
                 Event::End(e) => {
                     scope.0.truncate(marks.pop().unwrap_or(0));
                     if e.local_name().as_ref() == b"a" {
-                        if wrapped {
-                            out.push_str(&format!("</{prefix}:span>"));
-                            wrapped = false;
+                        if let Some(name) = wrapped.take() {
+                            out.push_str(&format!("</{name}>"));
                         }
                     } else if !replacing || e.local_name().as_ref() == b"span" {
                         out.push_str(&body[start..cursor]);
@@ -381,14 +410,14 @@ impl Pieces<'_> {
                 },
                 Event::CData(_) if replacing => {},
                 Event::Eof => break,
-                Event::CData(_) => self.text(out, &body[start..cursor])?,
+                Event::CData(_) => self.text(out, &body[start..cursor], &scope)?,
                 _ => out.push_str(&body[start..cursor]),
             }
         }
         if let Some(value) = new_text {
             self.emit(out, value, prefix, None, &scope, target)?;
         } else if self.first {
-            self.text(out, "")?;
+            self.text(out, "", &scope)?;
         }
         Ok(())
     }
