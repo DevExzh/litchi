@@ -628,3 +628,44 @@ fn default_style_checks_keep_uncompared_and_inherited_losses() {
         }
     }
 }
+
+#[test]
+fn only_the_active_shading_colours_count_as_style_losses() {
+    use litchi_docx::compose::{Shading, ShadingPattern};
+    let green = Some(litchi_core::RGBColor::new(0, 255, 0));
+    for (pattern, name, inactive, active) in [
+        (0, "clear", "color", "fill"),
+        (1, "solid", "fill", "color"),
+        (2, "pct5", "fill", "color"),
+    ] {
+        let mut doc = default_table();
+        let Block::Table(t) = &mut doc.body[0] else {
+            unreachable!()
+        };
+        t.props.style = Some(0);
+        t.props.shading = Some(Shading {
+            color: green,
+            fill: green,
+            pattern: ShadingPattern(pattern),
+        });
+        for (color, expected) in [(inactive, pattern == 2), (active, true)] {
+            let other = if color == active { inactive } else { active };
+            let xml = format!(
+                r#"<w:tcPr><w:shd w:val="{name}" w:{color}="FF0000" w:{other}="00FF00"/></w:tcPr></w:style>"#
+            );
+            let bytes = docx(&doc, "/word/styles.xml", "</w:style>", &xml);
+            for target in [FileFormat::Rtf, FileFormat::Odt] {
+                let result = convert(&bytes, target, &Options::new()).unwrap();
+                assert_eq!(
+                    result.report.findings().iter().any(|f| f.reason
+                        == Reason::FormattingProperty {
+                            name: "table style cell and row formatting",
+                            count: 1
+                        }),
+                    expected,
+                    "{target:?} {name} {color}"
+                );
+            }
+        }
+    }
+}

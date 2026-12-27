@@ -60,7 +60,15 @@ impl CellStyle {
 
 fn fill_visible(value: Option<Shading>) -> Option<Shading> {
     use crate::compose::model::ShadingPattern;
-    value.filter(|s| s.pattern != ShadingPattern::NIL && (s.pattern.0 != 0 || s.fill.is_some()))
+    let mut shading = value?;
+    match shading.pattern {
+        ShadingPattern::NIL => return None,
+        ShadingPattern(0) if shading.fill.is_none() => return None,
+        ShadingPattern(0) => shading.color = None,
+        ShadingPattern(1) => shading.fill = None,
+        _ => {},
+    }
+    Some(shading)
 }
 
 /// Only these properties participate in the comparison on actual cells.
