@@ -107,6 +107,7 @@ pub(crate) fn add_sheet(
     let mut name = None;
     let mut color = None;
     let mut filter = None;
+    let mut hidden = None;
     for (key, value) in node.props().iter() {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
@@ -145,8 +146,19 @@ pub(crate) fn add_sheet(
                     );
                     Ok(())
                 },
+                SheetSetter::Hidden => {
+                    let Some(Scalar::Bool(flag)) = value else {
+                        return Err(refusal(Code::InvalidValue, "hidden needs a boolean"));
+                    };
+                    if hidden.replace(flag).is_some() {
+                        return Err(refusal(
+                            Code::InvalidArgument,
+                            "duplicate worksheet visibility",
+                        ));
+                    }
+                    Ok(())
+                },
                 SheetSetter::Page(_)
-                | SheetSetter::Hidden
                 | SheetSetter::Visibility
                 | SheetSetter::Freeze
                 | SheetSetter::Zoom
@@ -215,7 +227,23 @@ pub(crate) fn add_sheet(
         }
         commit = commit.with_features(edit, limits)?;
     }
-    Ok((commit, sheet_path(position)))
+    let path = sheet_path(position);
+    if hidden == Some(true) {
+        use crate::target::IntoTarget;
+        let remaining = limits
+            .max_snapshot_bytes()
+            .saturating_sub(commit.snapshot_bytes);
+        let visibility = commit.after.set_with_limits(
+            (&path).into_target()?,
+            crate::props! {crate::Key::wire("hidden")=>true},
+            &limits.with_snapshot_budget(remaining),
+        )?;
+        commit.snapshot_bytes += visibility.snapshot_bytes;
+        commit.patch =
+            super::write::StepPatch::Sequence(Box::new((commit.patch, visibility.patch)));
+        commit.after = visibility.after;
+    }
+    Ok((commit, path))
 }
 
 fn add_position(file: &Xls, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {
@@ -295,6 +323,17 @@ pub(crate) fn remove_sheet(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Option<WriteCommit>> {
+    if let Some(path) = target.path()
+        && path.path().steps().last().is_some_and(|step| {
+            step.name().eq_ignore_ascii_case("namedrange")
+                || step.name().eq_ignore_ascii_case("definedname")
+        })
+        && let super::node::Item::NamedRange(index) =
+            crate::path::resolve::get(&Nav::new(file), path)?.item()
+    {
+        admit(1, 64, limits)?;
+        return file.remove_name(*index, limits).map(Some);
+    }
     let Some(position) = sheet_removal_target(file, target)? else {
         return Ok(None);
     };

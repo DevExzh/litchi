@@ -618,7 +618,7 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
 }
 
 // The table name and range are independent of the data axis and caption.
-pub(super) fn view_header(data: &[u8], partial: bool) -> Result<(PivotViewDef, usize)> {
+pub(crate) fn view_header(data: &[u8], partial: bool) -> Result<(PivotViewDef, usize)> {
     if data.len() < 44 {
         return Err(Error::InvalidLength {
             expected: 44,
