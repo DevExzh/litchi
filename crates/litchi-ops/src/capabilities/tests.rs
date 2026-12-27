@@ -676,6 +676,26 @@ fn spec_tables_agree_with_their_vocabularies() {
     check(&crate::format::odt::SPEC, FileFormat::Odt);
 }
 
+/// The lookup by key finds what the enumeration lists, and nothing for a
+/// native key, which the enumeration leaves out.
+#[test]
+fn property_lookup_agrees_with_the_enumeration() {
+    for format in FORMATS {
+        for element in Capabilities::of(format).elements() {
+            let data = element.data();
+            for spec in data.props.iter().chain(data.seeds) {
+                assert_eq!(
+                    element.property(crate::Key::wire(spec.name)),
+                    element.properties().find(|p| p.name() == spec.name),
+                    "{format:?} {} {}",
+                    element.name(),
+                    spec.name
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn locked_files_refuse_every_verb_and_still_list_their_elements() {
     let locked = crate::Locked::new(

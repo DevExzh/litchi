@@ -532,6 +532,29 @@ impl File {
                     lists.observe(&item);
                     lists.rename(&mut item);
                 }
+                #[cfg(feature = "docx")]
+                if matches!(self, File::Docx(_))
+                    && docx::independent(&item, verb)
+                    && items
+                        .peek()
+                        .is_some_and(|(_, next)| docx::independent(next, verb))
+                {
+                    let mut group = vec![item];
+                    while let Some((_, mut next)) = items.next_if(|(n, next)| {
+                        // Release the first pass as soon as a second one starts.
+                        *n < limits.max_operations()
+                            && docx::independent(next, verb)
+                            && (verb != Verb::Set || next.path != group[0].path)
+                    }) {
+                        if let Some(lists) = &mut lists {
+                            lists.observe(&next);
+                            lists.rename(&mut next);
+                        }
+                        group.push(next);
+                    }
+                    docx::apply(edit, verb, &group, options, results)?;
+                    continue;
+                }
                 #[cfg(feature = "rtf")]
                 if coalesce
                     && unsupported == Unsupported::Warn
@@ -744,6 +767,10 @@ impl File {
                         #[cfg(feature = "odp")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
                             edit.odp_replay = true;
+                        }
+                        #[cfg(feature = "odt")]
+                        if index == 0 && verb == Verb::Meta {
+                            edit.odt_replay = true;
                         }
                         #[cfg(feature = "rtf")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {

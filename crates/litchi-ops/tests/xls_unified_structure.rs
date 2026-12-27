@@ -571,3 +571,6 @@ fn hiding_first_visible_and_active_tabs_updates_their_windows() {
         }
     }
 }
+
+#[path = "xls_unified_structure/edge_ranges.rs"]
+mod edge_ranges;

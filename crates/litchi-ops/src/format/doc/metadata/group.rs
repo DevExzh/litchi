@@ -1,4 +1,5 @@
 //! One staged DOC layout and one OLE summary for consecutive settings.
+use super::super::edit::slot::BodyEdit;
 use super::{
     Change, Doc, DocumentSettings, Result, Root, SemanticLimits, SummaryProperties, V, WriteCommit,
     combine, layout_error, refused, state_error,
@@ -53,9 +54,9 @@ impl<'a> Settings<'a> {
         if let Some(ref mut layout) = self.layout {
             return Ok(layout);
         }
-        Ok(self
-            .layout
-            .insert(SectionLayouts::new(self.doc.native_edit(&self.limits)?)))
+        Ok(self.layout.insert(SectionLayouts::new(
+            self.doc.native_edit(&self.limits)?.into_native(),
+        )))
     }
 
     pub(super) fn stage_document(&mut self, root: &Root<'_>, props: &Props<'_>) -> Result<bool> {
@@ -99,7 +100,7 @@ impl<'a> Settings<'a> {
                     changed |= super::defaults::stage(&mut styles, &root.defaults)?;
                     styles.finish().map_err(|e| state_error(e.into(), key))?;
                 }
-                self.layout = Some(SectionLayouts::new(edit));
+                self.layout = Some(SectionLayouts::new(edit.into_native()));
             }
             changed |= self
                 .layout()
@@ -210,7 +211,9 @@ impl<'a> Settings<'a> {
             ..
         } = self;
         let layout = match layout {
-            Some(layout) => Some(doc.publish(layout.finish()?, operations, &limits)?),
+            Some(layout) => {
+                Some(doc.publish(BodyEdit::new(layout.finish()?), operations, &limits)?)
+            },
             None => None,
         };
         if let Some(summary) = summary {

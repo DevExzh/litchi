@@ -104,7 +104,7 @@ impl Pptx {
     ) -> Result<(Commit, Path<'static>)> {
         self.check_source()?;
         let result = self
-            .add_ordered(parent, node, limits)
+            .add_across_slides(parent, node, limits)
             .and_then(|(commit, path)| {
                 // Drawings already proved the exact native ID and kind while
                 // assembling the private result. Verify the remaining paths

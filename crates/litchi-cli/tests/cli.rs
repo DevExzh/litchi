@@ -30,6 +30,8 @@ mod xls_pivots;
 mod xls_string_index;
 #[path = "cli/xlsb_conversion.rs"]
 mod xlsb_conversion;
+#[path = "cli/xlsb_formula.rs"]
+mod xlsb_formula;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 

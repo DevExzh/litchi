@@ -412,7 +412,10 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[25], super::runs::PROPS),
     with_props(
         &workbook::SPEC.elements[26],
-        super::features::EQUATION_PROPS,
+        &crate::format::equation::projection::<{ super::features::EQUATION_PROPS.len() }>(
+            litchi_core::FileFormat::Xls,
+            super::features::EQUATION_PROPS,
+        ),
     ),
     ElementSpec {
         ..workbook::SPEC.elements[27]
@@ -548,7 +551,9 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+    crate::format::workbook::rule_formula::gap("conditionalFormatting"),
+    crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
         "get",
         "metadata",

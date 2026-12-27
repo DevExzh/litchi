@@ -626,6 +626,9 @@ pub struct Edit {
     /// Runs from a dump are independent even after a publication barrier.
     #[cfg(feature = "rtf")]
     pub(crate) rtf_replay: bool,
+    /// Document defaults in ODT dumps are independent script declarations.
+    #[cfg(feature = "odt")]
+    pub(crate) odt_replay: bool,
     /// As with a coalesced run, report a final story failure at the
     /// first item in the group requiring readback.
     #[cfg(feature = "docx")]
@@ -763,6 +766,8 @@ impl File {
                 doc_replay: false,
                 #[cfg(feature = "rtf")]
                 rtf_replay: false,
+                #[cfg(feature = "odt")]
+                odt_replay: false,
                 #[cfg(feature = "odp")]
                 odp_replay: false,
                 steps: Steps::default(),
@@ -985,6 +990,8 @@ impl Edit {
             );
             #[cfg(feature = "doc")]
             let doc_replay = self.doc_replay;
+            #[cfg(feature = "odt")]
+            let odt_replay = self.odt_replay;
             #[cfg(feature = "ppt")]
             let removals = self.ppt_removals.take();
             let result = self.execute(|file| match file {
@@ -1060,7 +1067,7 @@ impl Edit {
                 #[cfg(feature = "odt")]
                 File::Odt(handle) | File::Oth(handle) | File::Odm(handle) => wrap_odt(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_with_limits(target, props, &operation_limits, odt_replay)?,
                     (),
                 ),
 

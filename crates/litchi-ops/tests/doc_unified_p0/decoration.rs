@@ -291,6 +291,14 @@ fn batch_names_the_paragraph_without_private_layout_coverage() {
     use litchi_ops::ItemResult;
     let bytes =
         include_bytes!("../../../../test-data/microsoft-office/word/word-master-native.doc");
+    // A section break behind its text divides the third paragraph.
+    let bytes = super::open_bytes(bytes.to_vec())
+        .unwrap()
+        .add("/body/p[3]", litchi_ops::NewNode::wire("section"))
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
     for (key, value) in [("fill", "ABCDEF"), ("pbdr.top", "single;8;ABCDEF;0")] {
         let file = super::open_bytes(bytes.to_vec()).unwrap();
         let mut items = Vec::new();

@@ -18,6 +18,8 @@ use crate::header_footer::{Kind, Role};
 use crate::part_scan::{self, Child, Tree, escape, qualified, splice_error};
 use crate::properties;
 
+mod section;
+
 pub(super) const WORD_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(super) const STRICT_WORD_NAMESPACE: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";

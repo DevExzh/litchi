@@ -217,7 +217,16 @@ fn test_build_ptg_for_value_quoted_string() {
 #[test]
 fn test_write_biff12_formula_empty() {
     let mut buf = Vec::new();
-    write_biff12_formula(&mut buf, CellRange::new(0, 0, 0, 0), None, None, false).unwrap();
+    write_biff12_formula(
+        &mut buf,
+        CellRange::new(0, 0, 0, 0),
+        None,
+        None,
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     assert_eq!(buf.len(), 8); // cb_ptg(4) + cb_adddata(4) both zeros
     assert_eq!(i32::from_le_bytes(buf[0..4].try_into().unwrap()), 0);
     assert_eq!(i32::from_le_bytes(buf[4..8].try_into().unwrap()), 0);
@@ -231,6 +240,8 @@ fn test_write_biff12_formula_with_equals() {
         CellRange::new(0, 0, 0, 0),
         None,
         Some("=A1+B1"),
+        false,
+        false,
         false,
     )
     .unwrap();
@@ -246,6 +257,8 @@ fn test_write_biff12_formula_number() {
         CellRange::new(0, 0, 0, 0),
         None,
         Some("100"),
+        false,
+        false,
         false,
     )
     .unwrap();
