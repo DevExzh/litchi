@@ -9,20 +9,24 @@ pub(super) fn prepare<'a>(
     props: &'a Props<'_>,
     stored: Option<&Value<'_>>,
 ) -> Result<Option<Props<'a>>> {
+    if !props.types_cell_value() {
+        return Ok(None);
+    }
     let mut types = props
         .iter()
         .filter(|(key, _)| key.eq_ignore_ascii_case("type"));
     let kind = types.next();
-    let token = props.cell_decimal();
-    if kind.is_none() && token.is_none() {
-        return Ok(None);
-    }
     let mut values = props
         .iter()
         .filter(|(key, _)| key.eq_ignore_ascii_case("value") || key.eq_ignore_ascii_case("text"));
     let value = values.next();
     if types.next().is_some()
         || values.next().is_some()
+        || props
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case("numberFormat"))
+            .nth(1)
+            .is_some()
         || props.iter().any(|(key, _)| {
             key.eq_ignore_ascii_case("formula") || key.eq_ignore_ascii_case("cachedValue")
         })
@@ -85,7 +89,7 @@ pub(super) fn prepare<'a>(
             },
             _ => return Err(invalid()),
         }
-    } else if let Some(text) = token {
+    } else if let Some(text) = props.cell_decimal() {
         let literal = match props.get(Key::wire("numberFormat")) {
             Some(code) => code.as_text().map(str::trim) == Some("@"),
             None => stored.is_some() && text_format(package, address),

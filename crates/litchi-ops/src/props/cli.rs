@@ -25,6 +25,15 @@ impl<'a> Props<'a> {
         Ok(props)
     }
 
+    /// CLI values and explicit types require an unambiguous value.
+    /// Untyped API calls keep the format's existing ordered assignments.
+    #[cfg(any(feature = "ods", feature = "numbers"))]
+    pub(crate) fn types_cell_value(&self) -> bool {
+        self.iter().any(|(key, _)| {
+            matches!(key.0, KeyRepr::CliValue(_)) || key.eq_ignore_ascii_case("type")
+        })
+    }
+
     /// A command-line decimal. Even an explicitly typed number may need
     /// the original spelling of an equal stored value.
     #[cfg(any(

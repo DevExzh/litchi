@@ -222,13 +222,10 @@ impl CellAssignments {
                             }
                         },
                         CellSetter::Value => {
-                            if out
-                                .value
-                                .replace(scalar.map(cell_value).transpose()?)
-                                .is_some()
-                            {
+                            if out.value.is_some() && props.types_cell_value() {
                                 return Err(refusal(Code::InvalidArgument, "duplicate cell value"));
                             }
+                            out.value = Some(scalar.map(cell_value).transpose()?);
                         },
                         CellSetter::Type => {
                             let kind = CellType::of(scalar)
@@ -276,7 +273,7 @@ impl CellAssignments {
                             })?;
                             let value = Value::from(scalar).into_owned();
                             if let Some(previous) = out.format.iter_mut().find(|p| p.0 == key) {
-                                if key == FormatKey::NumberFormat {
+                                if key == FormatKey::NumberFormat && props.types_cell_value() {
                                     return Err(refusal(
                                         Code::InvalidArgument,
                                         "duplicate number format",
