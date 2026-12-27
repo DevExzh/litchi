@@ -119,6 +119,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
                 .retain(|item| item.command.as_str() != "set" || item.props.is_some());
         }
         out.items.sort_by_key(|item| match item.kind.as_deref() {
+            _ if item.command.as_str() == "meta" => 0,
             Some("sheet") => 0,
             Some("namedrange") => 1,
             _ if item.path.as_deref() == Some("/sheet[1]")
