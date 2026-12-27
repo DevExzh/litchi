@@ -513,3 +513,15 @@ fn a_dump_says_when_it_leaves_out_other_watermarks() {
         assert_eq!(values(&replay(&file), PATH)["text"], "X");
     }
 }
+
+#[test]
+fn remove_empty_vml_groups_but_keep_other_shapes() {
+    let mark = r#"<v:shape id="PowerPlusWaterMarkObject1"><v:textpath string="DRAFT"/></v:shape>"#;
+    for sibling in ["", "<v:rect/>", "<!--keep-->"] {
+        let shape = format!("<w:r><w:pict><v:group>{mark}{sibling}</v:group></w:pict></w:r>");
+        let file = marked_header(&format!("<w:p>{shape}</w:p>"));
+        let before = header_xml(&file);
+        let expected = before.replace(if sibling.is_empty() { &shape } else { mark }, "");
+        assert_eq!(header_xml(&file.remove(PATH).unwrap()), expected);
+    }
+}

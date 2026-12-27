@@ -606,3 +606,23 @@ fn consecutive_field_edits_match_separate_writes_and_reindex_a_repeated_target()
     let done = file.batch(&bad, BatchMode::BestEffort).unwrap();
     assert!(super::applied(&done.value()[3]).changed);
 }
+
+#[test]
+fn remove_only_runs_emptied_by_a_field_cut() {
+    let field = r#"<w:fldChar w:fldCharType="begin"/> <w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType="end"/>"#;
+    for suffix in ["", field, "<w:t>keep</w:t>", "<!--keep-->"] {
+        let props = " <w:rPr><w:b/></w:rPr> ";
+        let run = format!("<w:r>{props}{field}{suffix} </w:r>");
+        let xml = XML.replace("<w:sectPr/>", &format!("<w:p>{run}</w:p>"));
+        let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let expected = if suffix.is_empty() {
+            String::new()
+        } else {
+            format!("<w:r>{props} {suffix} </w:r>")
+        };
+        assert_eq!(
+            main_document_xml(&file.remove("/field[1]").unwrap()),
+            xml.replace(&run, &expected)
+        );
+    }
+}
