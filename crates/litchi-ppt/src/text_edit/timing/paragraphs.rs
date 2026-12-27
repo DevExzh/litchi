@@ -3,7 +3,6 @@
 //! Find matches supply exact offsets. Other edits pair paragraphs and
 //! align their words once. Both produce spans in original UTF-16 order
 //! that all effects on the same text share.
-use std::cell::OnceCell;
 use std::ops::Range;
 mod positions;
 use positions::Positions;
@@ -52,13 +51,11 @@ pub(super) fn follow_matches(
     ranges: &[(usize, usize)],
     edits: &[(usize, usize, usize)],
 ) -> Option<Vec<Option<(usize, usize)>>> {
-    if !edits.is_empty() {
-        let map = Positions::exact(old, new, edits)?;
-        if ranges.iter().any(|&(a, b)| a >= b || b > old.len() + 1) {
-            return None;
-        }
-        return Some(ranges.iter().map(|&(a, b)| map.project(a, b)).collect());
-    }
+    let exact = if edits.is_empty() {
+        None
+    } else {
+        Some(Positions::exact(old, new, edits)?)
+    };
     let (old, new) = (parts(old), parts(new));
     // The first and last paragraph of a range.
     let ends = |&(a, b): &(usize, usize)| {
@@ -73,7 +70,51 @@ pub(super) fn follow_matches(
         }
     }
     let mut budget = MAX_CELLS;
-    let matches = Matches::align(&old, &new, &mut budget, true);
+    let places = if exact.is_some() {
+        (0..old.len()).map(Some).collect()
+    } else {
+        destinations(&old, &new, &mut timed, &mut budget)
+    };
+    // Reuse a single map for each affected paragraph.
+    // A missing paragraph is still an unsafe edit. A missing range
+    // within a surviving paragraph removes just that effect.
+    let mut aligned = Vec::new();
+    aligned.resize_with(old.len(), std::cell::OnceCell::new);
+    let mut inside = |i: usize, a, b| {
+        let from = &old[i];
+        let to = new.get(places[i]?)?;
+        if from.text != to.text && a == from.start && b + 1 >= from.end() {
+            return Some(Some((to.start, to.end())));
+        }
+        let map = exact
+            .as_ref()
+            .unwrap_or_else(|| aligned[i].get_or_init(|| Positions::align(from, to, &mut budget)));
+        Some(map.project(a, b))
+    };
+    ranges
+        .iter()
+        .map(|&(a, b)| {
+            let (i, k) = ends(&(a, b))?;
+            let first = inside(i, a, b.min(old[i].end()))?;
+            if i == k {
+                return Some(first);
+            }
+            let last = inside(k, a.max(old[k].start), b)?;
+            match (first, last) {
+                (Some((x, _)), Some((_, y))) => (x < y).then_some(Some((x, y))),
+                _ => Some(first.or(last)),
+            }
+        })
+        .collect()
+}
+
+fn destinations(
+    old: &[Part<'_>],
+    new: &[Part<'_>],
+    timed: &mut [bool],
+    budget: &mut usize,
+) -> Vec<Option<usize>> {
+    let matches = Matches::align(old, new, budget, true);
     let mut places = matches.to.clone();
     for i in 0..old.len() {
         if timed[i] && places[i].is_none() {
@@ -93,28 +134,7 @@ pub(super) fn follow_matches(
             });
         }
     }
-    // Build at most one word alignment for each paragraph with effects.
-    let aligned: Vec<OnceCell<Positions>> = (0..old.len()).map(|_| OnceCell::new()).collect();
-    let mut inside = |i: usize, a, b| {
-        let from = &old[i];
-        let to = &new[places[i]?];
-        let whole = (to.start, to.end());
-        if from.text != to.text && a == from.start && b + 1 >= from.end() {
-            return Some(whole);
-        }
-        let map = aligned[i].get_or_init(|| Positions::align(from, to, &mut budget));
-        Some(map.project(a, b).unwrap_or(whole))
-    };
-    let place = |&(a, b): &(usize, usize)| {
-        let (i, k) = ends(&(a, b))?;
-        let (left, right) = inside(i, a, b.min(old[i].end()))?;
-        if i == k {
-            return Some((left, right));
-        }
-        let (_, right) = inside(k, a.max(old[k].start), b)?;
-        (left < right).then_some((left, right))
-    };
-    Some(ranges.iter().map(place).collect())
+    places
 }
 
 struct Matches<'a> {

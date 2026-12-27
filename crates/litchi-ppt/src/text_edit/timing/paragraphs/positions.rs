@@ -1,21 +1,15 @@
 //! A position map is built once per edit, before projecting any effect.
-//! Copied spans translate by a fixed offset. Touching a replacement
-//! includes its whole new span. Deleted units have no entry.
+//! Each span records the positions of surviving characters. An edit
+//! can change the distance between them without creating new endpoints.
 use super::{Matches, Part};
 use std::ops::Range;
 
 #[derive(Default)]
 pub(super) struct Positions(Vec<Span>);
 
-enum Kind {
-    Copy,
-    Replacement,
-}
-
 struct Span {
     old: Range<usize>,
     new: Range<usize>,
-    kind: Kind,
 }
 
 impl Positions {
@@ -26,7 +20,6 @@ impl Positions {
         // Adjacent aligned words, including the unchanged ends of a
         // paragraph, only need one translation.
         if let Some(last) = self.0.last_mut()
-            && matches!(last.kind, Kind::Copy)
             && last.old.end == old.start
             && last.new.end == start
         {
@@ -36,7 +29,6 @@ impl Positions {
             self.0.push(Span {
                 new: start..start + old.len(),
                 old,
-                kind: Kind::Copy,
             });
         }
     }
@@ -57,12 +49,8 @@ impl Positions {
                 return None;
             }
             map.copy(from..a, to);
-            if start < end {
-                map.0.push(Span {
-                    old: a..b,
-                    new: start..end,
-                    kind: Kind::Replacement,
-                });
+            if old[a..b] == new[start..end] {
+                map.copy(a..b, start);
             }
             (from, to) = (b, end);
         }
@@ -133,14 +121,8 @@ impl Positions {
         let end = self.0.partition_point(|span| span.old.start < b);
         let spans = self.0.get(first..end)?;
         let (left, right) = (spans.first()?, spans.last()?);
-        let mut start = left.new.start;
-        let mut stop = right.new.end;
-        if !matches!(left.kind, Kind::Replacement) {
-            start += a.saturating_sub(left.old.start);
-        }
-        if !matches!(right.kind, Kind::Replacement) {
-            stop -= right.old.end.saturating_sub(b);
-        }
+        let start = left.new.start + a.saturating_sub(left.old.start);
+        let stop = right.new.end - right.old.end.saturating_sub(b);
         (start < stop).then_some((start, stop))
     }
 }

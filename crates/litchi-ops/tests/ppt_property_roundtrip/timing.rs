@@ -328,7 +328,7 @@ fn a_matched_paragraph_cannot_move_onto_an_equal_neighbour() {
 fn deleting_a_match_removes_only_the_effect_that_lost_its_text() {
     let source = targeted("left red / red tail", [(5, 8), (11, 14), (15, 19)]);
     replace_and_check(&source, " / red", "", &[(5, 8), (9, 13)]);
-    replace_and_check(&source, " / red", "🍊", &[(5, 8), (8, 10), (11, 15)]);
+    replace_and_check(&source, " / red", "🍊", &[(5, 8), (11, 15)]);
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn deleting_every_timed_word_does_not_leave_empty_effects() {
     replace_and_check(&source, "a", "", &[]);
     let source = targeted("left red / red tail", [(5, 8), (11, 14), (15, 19)]);
     replace_and_check(&source, "red", "", &[(9, 13)]);
-    replace_and_check(&source, "red", "🦊", &[(5, 7), (10, 12), (13, 17)]);
+    replace_and_check(&source, "red", "🦊", &[(13, 17)]);
 }
 
 #[test]
@@ -356,4 +356,25 @@ fn a_chinese_range_keeps_its_characters_beside_an_unchanged_word() {
         let result = set(&source, path, &["text=明天很开心 结束"]);
         assert_eq!(ranges(&result), [(3, 5); 3], "{path}");
     }
+}
+
+#[test]
+fn an_erased_word_loses_its_effect_in_every_text_path() {
+    let source = targeted("left red / red tail", [(5, 8), (11, 14), (15, 19)]);
+    for path in [BODY, FIRST, "/slide[2]/shape[2]/paragraph[1]/run[1]"] {
+        let mut request = BatchItem::new("set");
+        request.path = Some(path.into());
+        request.props = Some(Props::from_wire([("text", "left red tail")]));
+        for mode in [
+            litchi_ops::batch::BatchMode::Atomic,
+            litchi_ops::batch::BatchMode::BestEffort,
+        ] {
+            let outcome = source.batch([&request], mode).unwrap();
+            assert_eq!(ranges(outcome.file()), [(5, 8), (9, 13)], "{path}");
+            let undo = outcome.patch().inverse().apply(outcome.file()).unwrap();
+            assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+        }
+    }
+    let lost = targeted("alpha beta gamma", [(6, 10); 3]);
+    assert!(ranges(&set(&lost, FIRST, &["text=alpha gamma"])).is_empty());
 }

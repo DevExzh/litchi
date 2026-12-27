@@ -1,35 +1,28 @@
 use std::ops::Range;
 
 fn follow(old: &[u16], new: &[u16], ranges: &[(usize, usize)]) -> Vec<Option<(usize, usize)>> {
-    super::follow_matches(old, new, ranges, &[]).unwrap()
+    super::follow_matches(old, new, ranges, &[]).unwrap_or_else(|| vec![None; ranges.len()])
 }
 
 fn units(parts: &[&str]) -> Vec<u16> {
     parts.join("\r").encode_utf16().collect()
 }
 
-/// The range of each paragraph with its mark.
-fn spans(parts: &[&str]) -> Vec<(usize, usize)> {
-    let mut at = 0;
-    parts
-        .iter()
-        .map(|p| {
-            let start = at;
-            at += p.encode_utf16().count() + 1;
-            (start, at)
-        })
-        .collect()
-}
-
-/// The new paragraph of the effect on each paragraph in `timed`. Panics if
-/// an effect is not on exactly one whole paragraph.
 fn moved(old: &[&str], new: &[&str], timed: &[usize]) -> Vec<Option<usize>> {
-    let (from, to) = (spans(old), spans(new));
-    let ranges: Vec<_> = timed.iter().map(|&i| from[i]).collect();
-    follow(&units(old), &units(new), &ranges)
-        .into_iter()
-        .map(|r| r.map(|r| to.iter().position(|t| *t == r).expect("one paragraph")))
-        .collect()
+    let from = units(old);
+    let to = units(new);
+    let mut flags = vec![false; old.len()];
+    for &i in timed {
+        flags[i] = true;
+    }
+    let mut budget = super::MAX_CELLS;
+    let matched = super::destinations(
+        &super::parts(&from),
+        &super::parts(&to),
+        &mut flags,
+        &mut budget,
+    );
+    timed.iter().map(|&i| matched[i]).collect()
 }
 
 fn all(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
@@ -130,18 +123,21 @@ fn an_equal_neighbour_without_an_effect_is_removed_first() {
 }
 
 #[test]
-fn a_part_of_a_paragraph_keeps_its_place_or_takes_the_whole() {
+fn only_surviving_characters_keep_a_partial_effect() {
     let old = units(&["x", "one two three"]);
     // "two"
     for (new, expected) in [
         ("one two four", (6, 9)),
         ("the one two three", (10, 13)),
-        ("one 2 three", (2, 14)),
         ("other", (3, 4)), // The t from two remains.
     ] {
         let text = units(&["x", new]);
         assert_eq!(follow(&old, &text, &[(6, 9)]), [Some(expected)], "{new}");
     }
+    assert_eq!(
+        follow(&old, &units(&["x", "one 2 three"]), &[(6, 9)]),
+        [None]
+    );
     // "one two three" without its mark is the whole paragraph.
     let longer = units(&["x", "one two three four"]);
     assert_eq!(follow(&old, &longer, &[(2, 15)]), [Some((2, 21))]);
@@ -257,7 +253,7 @@ fn a_changed_word_does_not_take_an_unchanged_neighbours_position() {
     let new = units(&["one six and two"]);
     assert_eq!(
         follow(&old, &new, &[(4, 7), (12, 15)]),
-        [Some((0, 16)), Some((12, 15))]
+        [None, Some((12, 15))]
     );
 }
 
@@ -287,55 +283,54 @@ fn exact_positions_follow_matches_even_when_paragraphs_become_equal() {
 }
 
 #[test]
-fn matched_ranges_follow_a_marked_character_model() {
+fn edits_follow_the_same_marked_character_model() {
     let mut rng = Random(0x751b_b813_ffa0);
-    let letters = ["a", "🍏", "茶", "a", "b", "\t", "\r", " ", "\r"];
     for _ in 0..500 {
-        let replacement = ["", "🍏", "a", "テスト"][rng.below(0..4)];
-        let mut old = Vec::new();
-        let mut new = Vec::new();
+        let replacement = ["", "🍏", "🌱", "测试"][rng.below(0..4)];
+        let (mut old, mut new) = (Vec::new(), Vec::new());
         let mut edits = Vec::new();
-        let mut marks = Vec::new();
-        let mut boundaries = vec![0];
-        // Each character carries its own label. All labels in a match
-        // attach to every character of its replacement.
-        for _ in 0..rng.below(3..40) {
-            let token = letters[rng.below(0..letters.len())];
-            let hit = token == "a";
-            let start = old.len();
-            let out = new.len();
-            old.extend(token.encode_utf16());
-            if hit && rng.below(0..2) == 0 {
-                boundaries.push(old.len());
-                old.push('b' as u16);
-                marks.push(out..out + replacement.encode_utf16().count());
-            }
-            new.extend(if hit { replacement } else { token }.encode_utf16());
-            if hit {
-                edits.push((start, old.len(), new.len()));
-            }
-            boundaries.push(old.len());
-            marks.push(out..new.len());
-        }
-        if edits.is_empty() {
-            continue;
-        }
-        let mut expected = Vec::new();
         let mut ranges = Vec::new();
-        for _ in 0..20 {
-            let a = rng.below(0..marks.len());
-            let b = rng.below(a + 1..marks.len() + 1);
-            ranges.push((boundaries[a], boundaries[b]));
-            let mut kept = marks[a..b].iter().filter(|r| !r.is_empty());
-            expected.push(
-                kept.next()
-                    .map(|first| (first.start, kept.next_back().unwrap_or(first).end)),
+        let mut expected = Vec::new();
+        // Every surviving character has its own mark. The fixed flanks
+        // make each sampled range a strict part of the paragraph.
+        for _ in 0..rng.below(1..5) {
+            old.extend([13, 13, 65]);
+            new.extend([13, 13, 65]);
+            let mut marks = Vec::new();
+            for _ in 0..rng.below(3..16) {
+                let token = ["今", "天", "心", "🦊", "今", "x"][rng.below(0..6)];
+                let (start, out) = (old.len(), new.len());
+                old.extend(token.encode_utf16());
+                if token == "x" {
+                    new.extend(replacement.encode_utf16());
+                    edits.push((start, old.len(), new.len()));
+                } else {
+                    new.extend(token.encode_utf16());
+                }
+                marks.push((start, old.len(), (token != "x").then_some((out, new.len()))));
+            }
+            old.extend([90, 9]);
+            new.extend([90, 9]);
+            for _ in 0..10 {
+                let a = rng.below(0..marks.len());
+                let b = rng.below(a..marks.len());
+                ranges.push((marks[a].0, marks[b].1));
+                let mut kept = marks[a..=b].iter().filter_map(|m| m.2);
+                expected.push(
+                    kept.next()
+                        .map(|first| (first.0, kept.next_back().unwrap_or(first).1)),
+                );
+            }
+        }
+        for matches in [edits.as_slice(), &[]] {
+            assert_eq!(
+                super::follow_matches(&old, &new, &ranges, matches).unwrap(),
+                expected,
+                "{:?} -> {:?} {matches:?}",
+                String::from_utf16_lossy(&old),
+                String::from_utf16_lossy(&new)
             );
         }
-        assert_eq!(
-            super::follow_matches(&old, &new, &ranges, &edits).unwrap(),
-            expected
-        );
     }
 }
 
@@ -434,6 +429,39 @@ fn changes_inside_words_align_each_gap_in_unicode_characters() {
             follow(&units(&[old]), &units(&[new]), &[span]),
             [Some(expected)],
             "{old}"
+        );
+    }
+}
+
+#[test]
+fn replacements_are_included_only_between_two_surviving_characters() {
+    let old = units(&["A甲乙茶Z", "A甲乙茶Z"]);
+    let new = units(&["A甲🦊茶Z", "A甲🦊茶Z"]);
+    let edits = [(2, 3, 4), (8, 9, 11)];
+    let spans = [
+        (1, 3),
+        (2, 4),
+        (1, 4),
+        (2, 3),
+        (7, 9),
+        (8, 10),
+        (7, 10),
+        (8, 9),
+    ];
+    let expected = [
+        Some((1, 2)),
+        Some((4, 5)),
+        Some((1, 5)),
+        None,
+        Some((8, 9)),
+        Some((11, 12)),
+        Some((8, 12)),
+        None,
+    ];
+    for matches in [&edits[..], &[]] {
+        assert_eq!(
+            super::follow_matches(&old, &new, &spans, matches).unwrap(),
+            expected
         );
     }
 }

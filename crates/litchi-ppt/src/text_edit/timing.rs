@@ -45,61 +45,50 @@ fn targets(page: &[u8]) -> Result<Vec<Target>> {
     Ok(found)
 }
 
-/// Copy the slide only when there is a field to patch. This preserves
-/// producer-specific tags.
-fn adjust(
-    source: &[u8],
-    staged: &mut Option<Vec<u8>>,
-    removed: &mut BTreeSet<usize>,
-    targets: &[Target],
-    id: u32,
-    matches: &[(usize, usize, usize)],
-    units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
-) -> Result<()> {
-    for_each_change(targets, id, matches, units, &mut |at, place| {
-        let Some((left, right)) = place else {
-            removed.insert(at);
-            return;
-        };
-        let slide = staged.get_or_insert_with(|| source.to_vec());
-        slide[at..at + 4].copy_from_slice(&left.to_le_bytes());
-        slide[at + 4..at + 8].copy_from_slice(&right.to_le_bytes());
-    })
-}
+type Patch = (usize, Option<(u32, u32)>);
 
-/// Preflight checks exactly the same UTF-16 ranges that publication writes.
-fn for_each_change(
+/// Preflight and publication use the same ranges from the native atom.
+fn changes(
     targets: &[Target],
     id: u32,
-    matches: &[(usize, usize, usize)],
-    units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
-    write: &mut dyn FnMut(usize, Option<(u32, u32)>),
+    old: &[u16],
+    new: &[u16],
+    edits: &[(usize, usize, usize)],
+    patches: &mut Vec<Patch>,
 ) -> Result<()> {
-    let ranges = ranges(targets, id);
-    if ranges.is_empty() {
-        return Ok(());
-    }
-    let (old, new) = units();
-    let places =
-        paragraphs::follow_matches(&old, &new, &ranges, matches).ok_or_else(unsafe_range)?;
     let own = targets.iter().filter(|t| t.shape == id);
+    let ranges: Vec<_> = own.clone().map(|t| t.range).collect();
+    let places = paragraphs::follow_matches(old, new, &ranges, edits).ok_or_else(unsafe_range)?;
     for (target, range) in own.zip(places) {
-        let Some((left, right)) = range else {
-            // Only an exact deletion proves that the entire target went
-            // away. Missing paragraph matches remain an unsafe edit.
-            if matches.is_empty() || !target.sized {
-                return Err(unsafe_range());
-            }
-            write(target.at, None);
-            continue;
-        };
-        if (left, right) == target.range {
+        if range == Some(target.range) {
             continue;
         }
-        if !target.sized || right > i32::MAX as usize {
+        if !target.sized || range.is_some_and(|(_, right)| right > i32::MAX as usize) {
             return Err(unsafe_range());
         }
-        write(target.at, Some((left as u32, right as u32)));
+        patches.push((target.at, range.map(|(a, b)| (a as u32, b as u32))));
+    }
+    Ok(())
+}
+
+/// All offsets refer to the original slide. Update the fixed fields
+/// before pruning any empty timing containers.
+fn publish(source: &[u8], staged: &mut Option<Vec<u8>>, patches: Vec<Patch>) -> Result<()> {
+    let mut removed = BTreeSet::new();
+    for (at, range) in patches {
+        if let Some((left, right)) = range {
+            let slide = staged.get_or_insert_with(|| source.to_vec());
+            slide[at..at + 4].copy_from_slice(&left.to_le_bytes());
+            slide[at + 4..at + 8].copy_from_slice(&right.to_le_bytes());
+        } else {
+            removed.insert(at);
+        }
+    }
+    if !removed.is_empty() {
+        *staged = Some(remove::effects(
+            staged.as_deref().unwrap_or(source),
+            &removed,
+        )?);
     }
     Ok(())
 }
@@ -126,25 +115,17 @@ impl TextEffects {
     /// the untrimmed text of the native atom becomes `after`.
     #[must_use]
     pub fn survive(&self, shape: u32, before: &str, after: &str) -> bool {
-        for_each_change(
-            &self.0,
-            shape,
-            &[],
-            &|| {
-                (
-                    before.encode_utf16().collect(),
-                    after.encode_utf16().collect(),
-                )
-            },
-            &mut |_, _| {},
-        )
-        .is_ok()
+        !self.targets(shape)
+            || changes(
+                &self.0,
+                shape,
+                &before.encode_utf16().collect::<Vec<_>>(),
+                &after.encode_utf16().collect::<Vec<_>>(),
+                &[],
+                &mut Vec::new(),
+            )
+            .is_ok()
     }
-}
-
-fn ranges(targets: &[Target], shape: u32) -> Vec<(usize, usize)> {
-    let own = targets.iter().filter(|t| t.shape == shape);
-    own.map(|t| t.range).collect()
 }
 
 fn walk(payload: &[u8], depth: usize, visit: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
@@ -175,37 +156,23 @@ pub(super) fn grouped(
     staged: &mut Option<Vec<u8>>,
     updates: &[ShapeTextRewrite<'_>],
 ) -> Result<()> {
-    let targets = targets(wire::payload(staged.as_deref().unwrap_or(source))?)?;
-    // Most slides have no timed text.
-    if targets.is_empty() {
-        return Ok(());
-    }
-    let mut removed = BTreeSet::new();
+    let effects = TextEffects(targets(wire::payload(
+        staged.as_deref().unwrap_or(source),
+    )?)?);
+    let mut patches = Vec::new();
     for item in updates {
-        adjust(
-            source,
-            staged,
-            &mut removed,
-            &targets,
-            item.shape_id,
-            item.matches,
-            &|| {
-                (
-                    TextChange::units(item.kind, item.before),
-                    TextChange::units(item.after_kind, item.after),
-                )
-            },
-        )?;
+        if effects.targets(item.shape_id) {
+            changes(
+                &effects.0,
+                item.shape_id,
+                &TextChange::units(item.kind, item.before),
+                &TextChange::units(item.after_kind, item.after),
+                item.matches,
+                &mut patches,
+            )?;
+        }
     }
-    // Target offsets belong to the pre-splice slide. Apply all fixed
-    // writes before changing the size of any enclosing timing record.
-    if !removed.is_empty() {
-        *staged = Some(remove::effects(
-            staged.as_deref().unwrap_or(source),
-            &removed,
-        )?);
-    }
-    Ok(())
+    publish(source, staged, patches)
 }
 
 /// Follow the change of one shape's text from `old` to `new`.
@@ -216,13 +183,9 @@ pub(super) fn single(
     (old, new): &(Vec<u16>, Vec<u16>),
 ) -> Result<()> {
     let targets = targets(wire::payload(staged.as_deref().unwrap_or(source))?)?;
-    adjust(
-        source,
-        staged,
-        &mut BTreeSet::new(),
-        &targets,
-        id,
-        &[],
-        &|| (old.clone(), new.clone()),
-    )
+    let mut patches = Vec::new();
+    if targets.iter().any(|t| t.shape == id) {
+        changes(&targets, id, old, new, &[], &mut patches)?;
+    }
+    publish(source, staged, patches)
 }
