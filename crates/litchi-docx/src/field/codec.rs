@@ -48,11 +48,29 @@ impl Field {
         doc_xml: &[u8],
     ) -> Result<(Vec<Field>, crate::leniency::ToleranceReport)> {
         let mut tolerance = crate::leniency::ToleranceReport::default();
+        let fields = Self::read_offsets(doc_xml, &mut tolerance)?;
+        Ok((
+            fields.into_iter().map(|(_, field)| field).collect(),
+            tolerance,
+        ))
+    }
+
+    /// Fields in document order with the byte offset of their opening marker.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable field markup.
+    pub fn extract_with_offsets(doc_xml: &[u8]) -> Result<Vec<(usize, Self)>> {
+        Self::read_offsets(doc_xml, &mut Default::default())
+    }
+
+    fn read_offsets(
+        doc_xml: &[u8],
+        tolerance: &mut crate::leniency::ToleranceReport,
+    ) -> Result<Vec<(usize, Self)>> {
         let mut reader = Reader::from_reader(doc_xml);
         reader.config_mut().trim_text(false);
 
         let mut fields = Vec::new();
-        let mut next_order = 0usize;
         let mut in_instr_text = false;
         let mut in_field_result = false;
         let mut in_result_text = false;
@@ -84,22 +102,13 @@ impl Field {
                     simple_fields.push(PendingSimpleField::parse(
                         &e,
                         reader.decoder(),
-                        next_order,
                         offset,
-                        &mut tolerance,
+                        tolerance,
                     )?);
-                    next_order += 1;
                     in_simple_result_text = false;
                 },
                 Ok(Event::Empty(e)) if e.local_name().as_ref() == b"fldSimple" => {
-                    let field = PendingSimpleField::parse(
-                        &e,
-                        reader.decoder(),
-                        next_order,
-                        offset,
-                        &mut tolerance,
-                    )?;
-                    next_order += 1;
+                    let field = PendingSimpleField::parse(&e, reader.decoder(), offset, tolerance)?;
                     fields.push((field.order, field.finish()));
                 },
                 Ok(Event::Start(e) | Event::Empty(e)) => {
@@ -149,8 +158,7 @@ impl Field {
                                         }
                                         field_depth += 1;
                                         if field_depth == 1 {
-                                            current_order = next_order;
-                                            next_order += 1;
+                                            current_order = offset as usize;
                                             current_instruction.clear();
                                             current_result.clear();
                                             current_dirty = dirty.unwrap_or(false);
@@ -339,10 +347,7 @@ impl Field {
         }
 
         fields.sort_unstable_by_key(|(order, _)| *order);
-        Ok((
-            fields.into_iter().map(|(_, field)| field).collect(),
-            tolerance,
-        ))
+        Ok(fields)
     }
 }
 pub(super) fn has_field_switch(switches: &[Switch], name: char) -> bool {
@@ -1382,7 +1387,6 @@ impl PendingSimpleField {
     fn parse(
         element: &BytesStart<'_>,
         decoder: Decoder,
-        order: usize,
         offset: u64,
         tolerance: &mut crate::leniency::ToleranceReport,
     ) -> Result<Self> {
@@ -1410,7 +1414,7 @@ impl PendingSimpleField {
             String::new()
         });
         Ok(Self {
-            order,
+            order: offset as usize,
             instruction,
             result: String::new(),
             dirty,
