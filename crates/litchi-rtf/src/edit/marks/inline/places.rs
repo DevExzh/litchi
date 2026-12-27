@@ -35,7 +35,7 @@ pub struct InlinePlaces {
     head: usize,
     /// Where the switch for footnotes goes, if the document has none.
     pub(super) switch: Option<usize>,
-    /// Groups written by previous insertions at a run boundary.
+    /// Existing closing marks and earlier insertions at a run boundary.
     peers: Vec<Range<usize>>,
     /// Source boundaries following each run, located only when needed.
     runs: Option<Vec<((usize, usize), InlinePlace)>>,
@@ -122,6 +122,9 @@ impl InlinePlaces {
             .filter_map(|(i, g)| {
                 let raw = source.bytes().get(g.range.clone())?;
                 let child = match g.word.as_slice() {
+                    // Leave a range ending on this run closed. Opening marks
+                    // and following fields still belong to the next position.
+                    b"bkmkend" | b"atrfend" => return Some(g.range.clone()),
                     b"page" | b"column" if matches!(raw, br"{\page}" | br"{\column}") => {
                         return Some(g.range.clone());
                     },
