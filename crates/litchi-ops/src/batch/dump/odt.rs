@@ -9,12 +9,32 @@ use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
-    if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    if out.format == FileFormat::Odt && out.items.len() > limit {
+        // Fold consecutive plain paragraph/run pairs only when needed.
+        // Each paragraph keeps its ordinal so later paths stay valid.
+        out.items.dedup_by(|run, paragraph| {
+            if paragraph.parent.as_deref() == Some("/body")
+                && paragraph.kind.as_deref() == Some("paragraph")
+                && paragraph.props.is_none()
+                && run.kind.as_deref() == Some("run")
+                && run
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.len() == 1 && p.get(crate::Key::wire("text")).is_some())
+            {
+                paragraph.props = run.props.take();
+                true
+            } else {
+                false
+            }
+        });
+        out.odt_literal_pairs = 0;
+    }
+    if out.items.len() > limit {
         marks::remove(out);
     }
-    if out.format == FileFormat::Odt
-        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-    {
+    if out.format == FileFormat::Odt && out.items.len() > limit {
         let count = out.items.len();
         out.items.retain(|item| !layout_only(item));
         if count != out.items.len() {
