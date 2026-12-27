@@ -16,6 +16,8 @@ mod pptx;
 mod rtf;
 mod text;
 mod warnings;
+#[cfg(feature = "xls")]
+mod xls;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -417,7 +419,7 @@ impl File {
                 #[cfg(not(feature = "xlsb"))]
                 let next = items.next();
                 let Some((index, item)) = next else { break };
-                #[cfg(any(feature = "docx", feature = "xlsx"))]
+                #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
                 let mut item = item;
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
@@ -438,6 +440,13 @@ impl File {
                 if verb == Verb::Add
                     && matches!(self, File::Ods(_))
                     && ods::group(&mut items, &item, edit, options, results)?
+                {
+                    continue;
+                }
+                #[cfg(feature = "xls")]
+                if verb == Verb::Add
+                    && matches!(self, File::Xls(_))
+                    && xls::group(&mut items, &mut item, edit, options, results)?
                 {
                     continue;
                 }

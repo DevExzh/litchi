@@ -13,14 +13,33 @@ pub(crate) static ROW_WRITE_TABLE: Table<LayoutSetter, 4, 2> =
 // assignments for sizes and visibility.
 const fn layout_props(shared: &[PropSpec]) -> [PropSpec; 6] {
     let mut size = shared[0];
+    size.access.add = true;
     size.admission = crate::registry::Admission::NONE;
     let mut hidden = shared[1];
+    hidden.access.add = true;
     hidden.admission.clear = false;
     [size, hidden, shared[2], shared[3], shared[4], shared[5]]
 }
 
-pub(super) static ROW_CAPABILITY_PROPS: [PropSpec; 6] =
-    layout_props(&dimensions::row_props(&ROW_WRITE_TABLE));
+pub(in crate::format::xls) static COLS: Entry<()> = Entry {
+    spec: write_only("cols", ValueType::Int),
+    constraint: Constraint::Int { min: 0, max: 256 },
+    access: Access::Add(()),
+    clear: false,
+};
+pub(super) static ROW_CAPABILITY_PROPS: [PropSpec; 7] = {
+    let [height, hidden, level, collapsed, custom, outline] =
+        layout_props(&dimensions::row_props(&ROW_WRITE_TABLE));
+    [
+        height,
+        hidden,
+        level,
+        collapsed,
+        custom,
+        outline,
+        COLS.readable(),
+    ]
+};
 pub(in crate::format::xls) static AUTOFIT: Entry<()> = Entry {
     spec: write_only("autofit", ValueType::Bool),
     access: Access::Set(()),
@@ -54,7 +73,9 @@ pub(crate) static COLUMN_PROPS: &[PropSpec] = &{
     let p = super::workbook::COLUMN_PROPS;
     [p[0], p[1], p[2], p[3], p[4], COLUMN_FORMAT.readable()[0]]
 };
-pub(super) static COLUMN_CAPABILITY_PROPS: [PropSpec; 8] = {
+pub(super) static COLUMN_CAPABILITY_PROPS: [PropSpec; 9] = {
+    let mut name = write_only("name", ValueType::Text);
+    name.access.add = true;
     let [width, hidden, custom, level, collapsed, outline] =
         layout_props(dimensions::COLUMN_CAPABILITY_PROPS);
     [
@@ -66,5 +87,6 @@ pub(super) static COLUMN_CAPABILITY_PROPS: [PropSpec; 8] = {
         outline,
         AUTOFIT.readable(),
         COLUMN_FORMAT.readable()[0],
+        name,
     ]
 };
