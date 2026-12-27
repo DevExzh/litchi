@@ -270,6 +270,19 @@ fn patch(
     }
 }
 
+impl super::Snapshot {
+    /// The source extent of the paragraph section break at a zero-based
+    /// logical section index. Final sections and unproven ranges have none.
+    #[must_use]
+    pub fn section_break_range(&self, index: usize) -> Option<std::ops::Range<usize>> {
+        let crate::section::Ownership::Paragraph(_) = self.section(index)?.ownership() else {
+            return None;
+        };
+        let (start, end) = self.inventory.source_span(index)?.range();
+        Some(start..end)
+    }
+}
+
 impl super::raw::Tree {
     /// Copy the projected layout for a paragraph section break in the same body.
     /// The original section keeps its revision identifiers and change history.

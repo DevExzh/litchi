@@ -7217,6 +7217,9 @@
         },
         "latex": {
           "type": "string",
+          "aliases": [
+            "formula"
+          ],
           "add": true,
           "set": true,
           "get": true
