@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODT users can add, query and edit page and column breaks at paragraph boundaries. Dumps flag page styles and numbering restarts they omit.
+- ODT users can add, query and edit page and column breaks at paragraph boundaries. Dumps warn when replay limits omit breaks or when page styles or numbering restarts cannot be preserved.
 - ODT users can edit comments and replies across paragraphs. Dumps warn when a range becomes a point or replay limits prevent keeping a comment.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
