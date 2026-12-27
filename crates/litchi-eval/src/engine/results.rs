@@ -531,3 +531,16 @@ fn omitted_years_are_unsupported_only_when_the_answer_depends_on_the_clock() {
         ],
     );
 }
+
+#[test]
+fn mround_accepts_zero_and_small_multiples() {
+    check(
+        &mixed(),
+        &[("MROUND(5,0)", Int(0)), ("MROUND(10,-3)", error("#NUM!"))],
+    );
+    let expr = parse_expression("Data", "MROUND(0.000000000000015,0.00000000000001)").unwrap();
+    assert_eq!(
+        evaluate_expression(mixed().ctx(), "Data", &expr).unwrap(),
+        Float(2e-14)
+    );
+}

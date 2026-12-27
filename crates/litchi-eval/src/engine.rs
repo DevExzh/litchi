@@ -223,6 +223,31 @@ fn intersect(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<CellValue> {
     Ok(CellValue::Error("#VALUE!".into()))
 }
 
+/// Fill the supplied slots in order. Some Excel functions convert
+/// numbers stored as text but reject logical arguments.
+fn fill_numeric_inputs(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    values: &mut [f64],
+    allow_logical: bool,
+) -> Result<Option<CellValue>> {
+    for (arg, slot) in args.iter().zip(values) {
+        let value = evaluate_intersection(ctx, current_sheet, arg)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(Some(value));
+        }
+        if !allow_logical && matches!(value, CellValue::Bool(_)) {
+            return Ok(Some(CellValue::Error("#VALUE!".into())));
+        }
+        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system())? else {
+            return Ok(Some(CellValue::Error("#VALUE!".into())));
+        };
+        *slot = n;
+    }
+    Ok(None)
+}
+
 /// Evaluate the scalar arguments of a numeric function once, in order.
 /// Callers check arity and supply any nonzero defaults. Omitted trailing
 /// arguments default to zero. Errors propagate before computation.
@@ -233,15 +258,8 @@ pub(crate) fn numeric_inputs<const N: usize>(
     compute: impl FnOnce([f64; N]) -> CellValue,
 ) -> Result<CellValue> {
     let mut values = [0.0; N];
-    for (arg, slot) in args.iter().zip(&mut values) {
-        let value = evaluate_intersection(ctx, current_sheet, arg)?;
-        if matches!(value, CellValue::Error(_)) {
-            return Ok(value);
-        }
-        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system())? else {
-            return Ok(CellValue::Error("#VALUE!".into()));
-        };
-        *slot = n;
+    if let Some(error) = fill_numeric_inputs(ctx, current_sheet, args, &mut values, true)? {
+        return Ok(error);
     }
     let result = compute(values);
     if matches!(result, CellValue::Float(n) if !n.is_finite()) {
