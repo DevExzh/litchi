@@ -1,7 +1,7 @@
 //! Preserve the cells when individual formatted sets would retain a copy
 //! of the worksheet for every change, or exhaust the command count.
 use super::{BatchItem, Key, Out, Props, SemanticLimits};
-use super::{order, row_sheet};
+use super::{order, row_sheet, trial};
 use litchi_sheet::Cell;
 
 fn cell(path: Option<&str>) -> Option<(&str, &str)> {
@@ -10,11 +10,12 @@ fn cell(path: Option<&str>) -> Option<(&str, &str)> {
     Some((sheet, at))
 }
 
-/// Pack only when the scalar grid can reach a limit. Do not split off
-/// formatting or decide on a prefix before trying the complete plan.
+/// Preserve a replayable scalar run, including any shared calculation
+/// and formatting edits. The assembled plan still checks additions and
+/// any change of order before publication.
 pub(super) fn prepare(out: &mut Out, extra: usize) -> bool {
     if out.items.len() + extra <= SemanticLimits::default().max_operations()
-        && !order::near_limit(&out.items, true)
+        && (!order::near_limit(&out.items, true) || trial::accepts(out.format, &out.items))
     {
         return false;
     }
@@ -282,4 +283,21 @@ fn trial_distinguishes_single_runs_from_separate_edits() {
         );
     }
     assert!(order::near_limit(&out.items, false));
+}
+
+#[cfg(test)]
+#[test]
+fn a_replayable_scalar_run_keeps_its_command_boundaries() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=80 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new()
+                .with(Key::wire("font.bold"), row % 2 == 0)
+                .with(Key::wire("value"), "X".repeat(6_000)),
+        );
+    }
+    assert!(order::near_limit(&out.items, true));
+    assert!(!prepare(&mut out, 0));
+    assert_eq!(out.items.len(), 80);
 }
