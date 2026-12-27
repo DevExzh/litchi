@@ -294,6 +294,7 @@ pub(super) struct Batch {
     tables: RunTables,
     positions: Vec<Position>,
     patches: Vec<ParagraphAppearance>,
+    reserved: Option<usize>,
     origins: Vec<(Option<usize>, Box<str>)>,
 }
 
@@ -311,13 +312,27 @@ impl Batch {
             tables: RunTables::new(file.package()),
             positions: Vec::new(),
             patches: Vec::new(),
+            reserved: None,
             origins: Vec::new(),
         }
     }
 
-    pub(super) fn accepts(&self, position: Position, limits: &SemanticLimits) -> bool {
+    pub(super) fn accepts(&mut self, position: Position, limits: &SemanticLimits) -> bool {
         if self.positions.len() >= limits.max_expanded_targets() {
             return false;
+        }
+        // A staging failure publishes the accepted prefix before retrying
+        // this command. Never allocate the retried list in both snapshots.
+        if !self.positions.is_empty() {
+            let reserved = *self
+                .reserved
+                .get_or_insert_with(|| self.tables.staged_bytes_with_list().unwrap_or(usize::MAX));
+            if reserved
+                .saturating_add((self.positions.len() + 1) * size_of::<ParagraphAppearance>())
+                > limits.max_staged_bytes()
+            {
+                return false;
+            }
         }
         match self.positions.as_slice() {
             [] => true,
@@ -345,6 +360,7 @@ impl Batch {
             .get_mut(index)
             .ok_or_else(|| Error::new(Code::PathNotFound, "RTF paragraph does not exist"))?;
         let mut patch = appearance::parse(file, fields, &mut self.tables)?;
+        let prior = self.tables.staged_bytes();
         self.planner.plan(
             file,
             &mut self.tables,
@@ -360,6 +376,9 @@ impl Batch {
                 .saturating_add(self.tables.staged_bytes()),
             limits.max_staged_bytes(),
         )?;
+        if self.tables.staged_bytes() != prior {
+            self.reserved = None;
+        }
         self.origins.push((
             item,
             Box::from(

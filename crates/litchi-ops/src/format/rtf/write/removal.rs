@@ -131,10 +131,11 @@ impl Removals {
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
         use litchi_rtf::edit::{StoryId, StoryPlaces, StoryUpdate};
         self.base.admit_edit()?;
-        let mut indices: Vec<_> = self.removed.iter().copied().rev().collect();
+        let mut indices = self.removed;
+        indices.reverse();
         // In ascending rank order each deletion occupies the first original
         // slot at or after its rank that is not already selected.
-        if self.axis != Axis::Picture {
+        if matches!(self.axis, Axis::Comment | Axis::Note(_)) {
             let mut next = 0;
             for i in &mut indices {
                 *i = (*i).max(next);
@@ -171,17 +172,11 @@ impl Removals {
                     return crate::Error::from(error);
                 };
                 let error = crate::Error::from(*source);
-                // Follow just the rejected original slot through the staged
-                // deletions, including repeated ranks on the surviving axis.
-                if let Some(mut rank) = indices.get(index).copied() {
-                    for (&target, &item) in self.removed.iter().zip(&self.items) {
-                        if rank == target {
-                            return error.with_item(item);
-                        }
-                        rank -= usize::from(target < rank);
-                    }
+                if let Some(&item) = self.items.iter().rev().nth(index) {
+                    error.with_item(item)
+                } else {
+                    error
                 }
-                error
             })?,
             Axis::Picture => {
                 indices.sort_unstable();
