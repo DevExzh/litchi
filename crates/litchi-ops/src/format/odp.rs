@@ -71,6 +71,7 @@ struct OdpState {
     /// The common styles of `styles.xml` (or the flat document), indexed
     /// on first use.
     common_styles: OnceLock<litchi_odp::scene::CommonStyles>,
+    stroke: std::sync::Mutex<Option<Box<graphic::outline::Cache>>>,
     outlines: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
     fills: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
     /// Master pages, layouts and annotations, each parsed on first use.
@@ -202,6 +203,7 @@ impl Odp {
             markdown_slides: OnceLock::new(),
             styles: OnceLock::new(),
             common_styles: OnceLock::new(),
+            stroke: Default::default(),
             outlines: OnceLock::new(),
             fills: OnceLock::new(),
             masters: OnceLock::new(),
@@ -245,6 +247,7 @@ impl Odp {
                 markdown_slides: OnceLock::new(),
                 styles: OnceLock::new(),
                 common_styles: OnceLock::new(),
+                stroke: Default::default(),
                 outlines: OnceLock::new(),
                 fills: OnceLock::new(),
                 masters: OnceLock::new(),

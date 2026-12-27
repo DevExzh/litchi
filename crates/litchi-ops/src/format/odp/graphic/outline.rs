@@ -64,6 +64,37 @@ fn resources(file: &Odp) -> Option<&Outline> {
         .as_deref()
 }
 
+/// A single shared stroke per immutable document. Resolve only requested
+/// fields, and avoid retaining large producer extensions or waiting on a reader.
+#[derive(Default)]
+pub(in crate::format::odp) struct Cache {
+    source: String,
+    fields: [Option<Option<Value<'static>>>; super::PEN.len()],
+}
+
+pub(in crate::format::odp) fn cached(
+    file: &Odp,
+    style: &GraphicProperties<'_>,
+    i: usize,
+) -> Option<Value<'static>> {
+    let (attr, ref spec) = super::PEN[i];
+    let source = style.outline_source();
+    if source.len() <= 2048
+        && let Ok(mut guard) = file.0.stroke.try_lock()
+    {
+        let cache = guard.get_or_insert_default();
+        if source != cache.source {
+            cache.source.clear();
+            cache.source.push_str(source);
+            cache.fields = Default::default();
+        }
+        return cache.fields[i]
+            .get_or_insert_with(|| read(file, style, attr, spec.name))
+            .clone();
+    }
+    read(file, style, attr, spec.name)
+}
+
 pub(in crate::format::odp) fn read(
     file: &Odp,
     style: &GraphicProperties<'_>,

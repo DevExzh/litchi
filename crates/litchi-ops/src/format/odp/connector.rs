@@ -109,6 +109,7 @@ const SIDES_START: usize = COLOR + super::graphic::PEN.len();
 #[derive(Default)]
 pub(crate) struct Properties<'a> {
     xml: OnceCell<Option<&'a str>>,
+    routing: OnceCell<litchi_odp::scene::parts::ConnectorRouting>,
     graphic: OnceCell<Option<GraphicProperties<'a>>>,
     bounds: OnceCell<Option<[i64; 4]>>,
 }
@@ -124,19 +125,21 @@ impl<'a> Properties<'a> {
     ) -> Option<Value<'static>> {
         let scene = file.scene().ok()?;
         let xml = (*self.xml.get_or_init(|| file.content_xml().ok()))?;
-        let get = |name| scene.connector_attribute(xml, object, name);
+        let route = || {
+            self.routing
+                .get_or_init(|| scene.connector_routing(xml, object))
+        };
         match index {
-            0 | 1 | 5 | 6 => Some(Value::Text(Cow::Owned(get(
-                IDS[usize::from(matches!(index, 1 | 6))]
-            )?))),
+            0 | 1 | 5 | 6 => Some(Value::Text(Cow::Owned(
+                route().targets[usize::from(matches!(index, 1 | 6))].clone()?,
+            ))),
             2 | 3 | 7 | 8 => {
                 let end = usize::from(matches!(index, 3 | 8));
-                let site = get(SITES[end])?.parse().ok()?;
-                Some(Value::Int(i64::from(reverse(site))))
+                Some(Value::Int(i64::from(reverse(route().sites[end]?))))
             },
-            4 => preset(object, get("type").as_deref()),
+            4 => preset(object, route().kind.as_deref()),
             SIDES_START.. => {
-                let site = get(*SITES.get(index - SIDES_START)?)?.parse().ok()?;
+                let site = (*route().sites.get(index - SIDES_START)?)?;
                 (site < 4).then(|| Value::Token(SIDES.values()[reverse(site) as usize]))
             },
             COLOR.. => {
@@ -144,8 +147,7 @@ impl<'a> Properties<'a> {
                     object.style_name()?;
                     scene.graphic_properties(xml, file.automatic_styles().ok()?, object)
                 });
-                let (attr, ref spec) = super::graphic::PEN[index - COLOR];
-                super::graphic::outline::read(file, style.as_ref()?, attr, spec.name)
+                super::graphic::outline::cached(file, style.as_ref()?, index - COLOR)
             },
             9..=12 => Some(Value::Length(Length::from_emu(
                 self.bounds

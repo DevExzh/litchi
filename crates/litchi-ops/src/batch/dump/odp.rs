@@ -247,23 +247,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 omitted = true;
                 continue;
             }
-            let mut props = Props::with_capacity(13);
-            for (key, v) in ["x", "y", "width", "height"].into_iter().zip(bounds) {
-                put(&mut props, key, PropValue::Length(Length::from_emu(v)));
-            }
-            if let Some(name) = object.name().filter(|s| !s.is_empty()) {
-                put(&mut props, "name", name.to_owned().into());
-            }
-            let label = object.text();
-            if !label.is_empty() {
-                put(&mut props, "text", label.into());
-            }
-            if turned.is_some()
-                && let Some(Value::Number(angle)) = placement::read(file, object, None, 0)
-            {
-                put(&mut props, "rotation", PropValue::Number(angle));
-            }
-            if object.style_name().or(object.text_style_name()).is_some()
+            let direct = if object.style_name().or(object.text_style_name()).is_some()
                 && let (outlines, fills) = *paint_flags.get_or_insert_with(|| {
                     let has =
                         |needle: &[u8]| memchr::memmem::find(xml.as_bytes(), needle).is_some();
@@ -309,15 +293,54 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     }
                     last_style = Some(source);
                 }
-                for (key, value) in paint.iter() {
-                    props.push(key.clone(), value.clone());
-                }
-            } else if line {
-                if lost[..4].contains(&false) {
+                Some(&paint)
+            } else {
+                if line && lost[..4].contains(&false) {
                     note_omissions(&mut lost, decorations.get(file, scene, xml, object));
                 }
-            } else {
                 styled_shape |= shape_style;
+                None
+            };
+            // Reserve the actual projection. A marker or dash pattern can
+            // otherwise double the storage of every item in a large dump.
+            let label = object.text();
+            let mut props = Props::with_capacity(
+                4 + direct.map_or(0, Props::len)
+                    + usize::from(!label.is_empty())
+                    + usize::from(object.name().is_some())
+                    + usize::from(object.z_index().is_some())
+                    + usize::from(turned.is_some())
+                    + usize::from(shape.is_some())
+                    + ends
+                        .iter()
+                        .flatten()
+                        .map(|(_, site)| 1 + usize::from(site.is_some()))
+                        .sum::<usize>(),
+            );
+            for (key, v) in ["x", "y", "width", "height"].into_iter().zip(bounds) {
+                put(&mut props, key, PropValue::Length(Length::from_emu(v)));
+            }
+            if let Some(name) = object.name().filter(|s| !s.is_empty()) {
+                put(&mut props, "name", name.to_owned().into());
+            }
+            if !label.is_empty() {
+                put(&mut props, "text", label.into());
+            }
+            if turned.is_some()
+                && let Some(Value::Number(angle)) = placement::read(file, object, None, 0)
+            {
+                put(&mut props, "rotation", PropValue::Number(angle));
+            }
+            // The fixed drawing allowance covers a connector's short
+            // route and stroke properties. Charge its label and name once.
+            let count = &mut runs[usize::from(line)];
+            if line && !budget.admit(out, &props, *count < 2) {
+                return file.check_source();
+            }
+            if let Some(direct) = direct {
+                for (key, value) in direct.iter() {
+                    props.push(key.clone(), value.clone());
+                }
             }
             if let Some(z) = object.z_index() {
                 match z.trim().parse::<u32>() {
@@ -337,8 +360,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             }
             // The first insertion can expand an empty page or publish
             // the preceding run. Subsequent appends of that kind share a splice.
-            let count = &mut runs[usize::from(line)];
-            if !budget.admit(out, &props, *count < 2) {
+            if !line && !budget.admit(out, &props, *count < 2) {
                 return file.check_source();
             }
             *count = count.saturating_add(1);

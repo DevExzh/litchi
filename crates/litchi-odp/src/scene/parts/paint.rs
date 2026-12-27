@@ -72,6 +72,13 @@ impl<'a> GraphicProperties<'a> {
             })
     }
 
+    /// Direct graphic tag shared by all objects with this outline.
+    /// The paragraph's area paint cannot override strokes.
+    #[doc(hidden)]
+    pub fn outline_source(&self) -> &str {
+        self.tag
+    }
+
     /// Raw clipping rectangle, borrowed unless XML entities need expansion.
     #[must_use]
     pub fn clip(&self) -> Option<std::borrow::Cow<'a, str>> {
