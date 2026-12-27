@@ -1424,8 +1424,15 @@ pub(crate) fn set(
                     None
                 };
                 let props = prepared.as_ref().unwrap_or(props);
-                let same =
-                    node.item().type_name() == "cell" && assignment::same_assignment(node, props);
+                // Dates and durations expose seconds, errors expose text.
+                // A resolved scalar can replace that type even at equal value.
+                let same = node.item().type_name() == "cell"
+                    && assignment::same_assignment(node, props)
+                    && (prepared.is_none()
+                        || matches!(
+                            node.item().value("type").and_then(Value::as_str),
+                            Some("number" | "boolean" | "text")
+                        ));
                 for (index, (key, value)) in props.iter().enumerate() {
                     operations += 1;
                     bound(LimitKind::Operations, operations, limits.max_operations())?;

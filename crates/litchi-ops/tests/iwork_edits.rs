@@ -546,3 +546,25 @@ fn numbers_compares_resolved_types_alongside_a_matching_formula_cache() {
         assert!(undo.to_bytes().unwrap() == file.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn numbers_explicit_number_retypes_date_seconds() {
+    let file = fixture("numbers/custom-datetime-native.numbers");
+    let path = "/sheet[1]/table[1]/B2";
+    let seconds = property(&file, path, "value").unwrap();
+    let value = ("value", seconds.as_str());
+    let kind = ("type", "number");
+    for props in [
+        Props::from_wire([kind]),
+        Props::from_wire([kind, value]),
+        Props::from_wire([value, kind]),
+    ] {
+        let edit = file.edit(|tx| tx.set(path, &props)).unwrap();
+        let next = edit.file();
+        assert_eq!(property(next, path, "type").as_deref(), Some("number"));
+        assert_eq!(property(next, path, "value").as_ref(), Some(&seconds));
+        unchanged(next, path, props);
+        let undo = edit.patch().inverse().apply(next).unwrap();
+        assert!(undo.to_bytes().unwrap() == file.to_bytes().unwrap());
+    }
+}
