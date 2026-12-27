@@ -272,3 +272,22 @@ fn inserts_before_an_equation_or_a_paragraph_keep_each_projected_path() {
         }
     }
 }
+
+#[test]
+fn replay_remaps_every_grouped_numbering_id() {
+    let batch = litchi_ops::batch::from_bytes(br#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":100,"type":"singleLevel","level0.format":"decimal","level0.text":"%1."}},
+        {"command":"add","parent":"/numbering","type":"num","props":{"id":1,"abstractNumId":100,"continue":true}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"end"}},
+        {"command":"add","parent":"/body","type":"p","before":"/body/p[1]","props":{"text":"one","numId":1,"numLevel":0}},
+        {"command":"add","parent":"/body","type":"p","before":"/body/p[1]","props":{"text":"two","numId":"1","numLevel":0}}
+    ]"#, &Default::default()).unwrap();
+    let file = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = file.batch(&batch, mode).unwrap();
+        let id = property(done.file(), "/body/p[2]", "numId").unwrap();
+        assert_ne!(id, "1");
+        assert_eq!(property(done.file(), "/body/p[1]", "numId"), Some(id));
+    }
+}

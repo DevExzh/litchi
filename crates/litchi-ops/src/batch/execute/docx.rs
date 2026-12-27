@@ -44,7 +44,7 @@ impl Lists {
             return;
         };
         props.retain(&mut |key, value| {
-            if key == "numId" {
+            if key.eq_ignore_ascii_case("numId") {
                 let id = match &*value {
                     PropValue::Int(id) => Some(*id),
                     text => text.as_text().and_then(|id| id.trim().parse().ok()),

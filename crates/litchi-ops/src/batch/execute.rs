@@ -503,9 +503,12 @@ impl File {
                         .is_some_and(|(_, next)| docx::independent(next, verb))
                 {
                     let mut group = vec![item];
-                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                    while let Some((_, mut next)) = items.next_if(|(n, next)| {
                         *n < limits.max_operations() && docx::independent(next, verb)
                     }) {
+                        if let Some(lists) = &lists {
+                            lists.rename(&mut next);
+                        }
                         group.push(next);
                     }
                     docx::apply(edit, verb, &group, options, results)?;
