@@ -6,6 +6,7 @@ mod model;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use model::SlideAddress;
 pub use model::{
     Hyperlink, HyperlinkExtension, Hyperlinks, Interaction, InteractionAction, InteractionJump,
     InteractionLimits, InteractionLinkTarget, InteractionTrigger, InteractiveInfoAtom,

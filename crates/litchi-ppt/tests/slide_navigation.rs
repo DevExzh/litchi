@@ -446,3 +446,51 @@ fn removal_names_the_blocking_slide_and_link() {
         assert!(msg.contains(field), "{msg}");
     }
 }
+
+#[test]
+fn stale_cache_cannot_block_a_live_ordinal_rewrite() {
+    let mut bytes = with_location("001", true);
+    // Change the live definition too, leaving both cached strings alone.
+    let at = bytes
+        .windows(10)
+        .position(|b| b == b"2\x006\x000\x00,\x005\x00")
+        .unwrap();
+    bytes[at..at + 6].copy_from_slice(b"0\x000\x001\x00");
+    let moved = after_move(&bytes);
+    let links = moved.presentation().unwrap().hyperlinks().unwrap();
+    assert_eq!(
+        links.get(14).unwrap().location.as_deref(),
+        Some("001,5,DESTINATION_003")
+    );
+    assert_eq!(
+        links.get(31).unwrap().location.as_deref(),
+        Some("260,1,DESTINATION_003")
+    );
+}
+
+#[test]
+fn unknown_hyperlink_variant_survives_an_unrelated_move() {
+    let mut bytes = with_location("001", false);
+    let header = [
+        15, 0, 215, 15, 100, 0, 0, 0, 0, 0, 211, 15, 4, 0, 0, 0, 31, 0, 0, 0,
+    ];
+    let at = bytes
+        .windows(header.len())
+        .position(|b| b == header)
+        .unwrap();
+    bytes[at] = 31;
+    let source = Package::from_bytes(&bytes).unwrap();
+    let objects = |pkg: &Package| {
+        pkg.presentation()
+            .unwrap()
+            .live_document_ref()
+            .unwrap()
+            .children
+            .iter()
+            .find(|r| r.record_type == litchi_ppt::RecordType::ExObjList)
+            .unwrap()
+            .data
+            .to_vec()
+    };
+    assert_eq!(objects(&after_move(&bytes)), objects(&source));
+}

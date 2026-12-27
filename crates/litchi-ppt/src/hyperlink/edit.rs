@@ -161,36 +161,13 @@ impl Click {
 
 /// The slide a slide link's location (`slideId,slideNumber,title`) names.
 fn slide_of(definition: &Hyperlink, slide_ids: &[u32]) -> Option<Position> {
-    if definition
-        .extension
-        .as_ref()
-        .is_some_and(|e| e.location_is_named_show)
-        || definition
-            .target
-            .as_ref()
-            .is_some_and(|target| !target.is_empty())
-    {
-        return None;
-    }
-    let location = definition.location.as_deref()?;
-    let mut fields = location.split(',');
-    let id = fields.next()?.trim().parse::<u32>().ok()?;
-    // Only the legacy ordinal encoding uses 1 in place of a slide ID.
-    // A real ID is authoritative even if its slide has been deleted.
-    if id != 1 {
-        return slide_ids
-            .iter()
-            .position(|slide| *slide == id)
-            .map(Position::new);
-    }
-    fields
-        .next()?
-        .trim()
-        .parse::<usize>()
-        .ok()?
-        .checked_sub(1)
-        .filter(|position| *position < slide_ids.len())
-        .map(Position::new)
+    use super::SlideAddress;
+    let index = match definition.slide_address()? {
+        SlideAddress::Id(id) => slide_ids.iter().position(|&slide| slide == id)?,
+        SlideAddress::Ordinal(index) if index < slide_ids.len() => index,
+        SlideAddress::Ordinal(_) => return None,
+    };
+    Some(Position::new(index))
 }
 
 /// The click atom of `target`, naming `hyperlink_id` for a URL or slide.

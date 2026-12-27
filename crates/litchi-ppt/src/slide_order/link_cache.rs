@@ -49,9 +49,9 @@ pub(super) fn update(
     }
     let result = reconcile(summary, &old, &new, limits);
     // Some Office files have an unrelated or already stale cache. Preserve
-    // that opaque section when deleting references. Adding a link still
-    // requires a known insertion position.
-    if new.len() < old.len() && matches!(result, Err(Error::Refused(_))) {
+    // that opaque section when removing links or correcting an existing
+    // slide ordinal. Adding a link still needs a known insertion position.
+    if new.len() <= old.len() && matches!(result, Err(Error::Refused(_))) {
         return Ok(None);
     }
     result

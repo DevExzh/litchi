@@ -3,6 +3,7 @@ use super::{
     Error, Position, Refusal, Result, StructuralChange, Transaction, blank, objects::filter,
     read_payload_u32,
 };
+use crate::hyperlink::SlideAddress;
 use crate::{RecordType as T, document_structure, record_wire as wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -89,45 +90,6 @@ fn show_lists(
     })
 }
 
-struct Location {
-    link: u32,
-    slide: Option<u32>,
-    number: Option<usize>,
-}
-
-/// Read only the two numeric fields of a local subaddress. An unknown
-/// sibling, the title and any data after the terminator stay opaque.
-fn location(link: &crate::Record) -> Option<Location> {
-    if link.record_type != T::ExternalHyperlink {
-        return None;
-    }
-    let mut id = None;
-    let mut address = None;
-    for field in &link.children {
-        match (field.record_type, field.instance) {
-            (T::ExternalHyperlinkAtom, _) => id = read_payload_u32(&field.data, 0).ok(),
-            // A nonempty address names another file.
-            (T::CString, 1) if !field.data.is_empty() && !field.data.starts_with(&[0, 0]) => {
-                return None;
-            },
-            (T::CString, 3) => address = Some(field.data.as_chunks::<2>().0),
-            _ => {},
-        }
-    }
-    let units = address?;
-    let end = units
-        .iter()
-        .position(|u| *u == [0, 0])
-        .unwrap_or(units.len());
-    let mut fields = units[..end].split(|u| *u == [b',', 0]);
-    let mut number = || fields.next().and_then(numeric_field);
-    Some(Location {
-        link: id?,
-        slide: number(),
-        number: number().map(|n| n as usize),
-    })
-}
-
 fn numeric_field(units: &[[u8; 2]]) -> Option<u32> {
     crate::text_edit::decode_utf16(units.as_flattened())
         .ok()?
@@ -136,14 +98,28 @@ fn numeric_field(units: &[[u8; 2]]) -> Option<u32> {
         .ok()
 }
 
-fn locations(document: &document_structure::Snapshot) -> impl Iterator<Item = Location> {
+/// An unknown variant or damaged subaddress must not be rewritten. Parse
+/// definitions individually so an unrelated one cannot hide a valid link.
+fn locations<'a>(
+    document: &'a document_structure::Snapshot,
+    limits: &'a crate::SourceLimits,
+) -> impl Iterator<Item = (u32, SlideAddress)> + 'a {
     document
         .record()
         .children
         .iter()
         .filter(|r| r.record_type == T::ExObjList)
         .flat_map(|r| &r.children)
-        .filter_map(location)
+        .filter(|r| {
+            r.record_type == T::ExternalHyperlink
+                && r.children
+                    .iter()
+                    .any(|c| c.record_type == T::CString && c.instance == 3)
+        })
+        .filter_map(|record| {
+            let link = crate::Hyperlink::parse(record, limits).ok()?;
+            Some((link.id, link.slide_address()?))
+        })
 }
 
 fn children_of(record: &[u8], kind: T) -> impl Iterator<Item = &[u8]> {
@@ -258,7 +234,7 @@ impl Transaction {
             }
         }
 
-        let mut links = locations(doc).peekable();
+        let mut links = locations(doc, &self.source.limits).peekable();
         if links.peek().is_none() {
             return Ok(plan);
         }
@@ -290,45 +266,30 @@ impl Transaction {
             }
         }
         let mut seen = HashSet::new();
-        for Location {
-            link: id,
-            slide: target,
-            number,
-        } in links
-        {
+        for (id, address) in links {
             if excluded.contains(&id) || !seen.insert(id) {
                 plan.links.remove(&id);
                 continue;
             }
-            // PowerPoint leaves the ordinal unchanged for ID-based links.
-            if target.is_some_and(|key| order.contains_key(&key)) {
-                continue;
-            }
-            if let Some(&at) = target.and_then(|key| original.get(&key)) {
-                plan.links.insert(id, Change::Removed(at));
-                continue;
-            }
-            if target != Some(1) {
-                continue;
-            }
-            // Some writers put 1 in place of the slide ID. Bind the
-            // original ordinal before another slide can occupy its slot.
-            let Some(old) = number
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|n| doc.slides().get(n))
-            else {
-                continue;
+            // Resolve against the input. A missing ID cannot be replaced
+            // by whatever happens to be at its former ordinal.
+            let old = match address {
+                SlideAddress::Id(id) => original.get(&id).copied(),
+                SlideAddress::Ordinal(at) if at < doc.slides().len() => Some(Position::new(at)),
+                SlideAddress::Ordinal(_) => None,
             };
-            let target = old.slide_id();
-            match order.get(&target) {
-                None => {
-                    plan.links.insert(id, Change::Removed(original[&target]));
+            let Some(old) = old else { continue };
+            let target = doc.slides()[old.get()].slide_id();
+            let change = match order.get(&target) {
+                None => Change::Removed(old),
+                Some(&new)
+                    if matches!(address, SlideAddress::Ordinal(_)) && old.get() + 1 != new =>
+                {
+                    Change::Moved(target, new)
                 },
-                Some(&new) if Some(new) != number => {
-                    plan.links.insert(id, Change::Moved(target, new));
-                },
-                _ => {},
-            }
+                _ => continue,
+            };
+            plan.links.insert(id, change);
         }
         Ok(plan)
     }
