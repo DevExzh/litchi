@@ -130,3 +130,28 @@ fn first_color_or_font_installs_a_reversible_theme() {
         }
     }
 }
+
+#[test]
+fn theme_replay_uses_the_manifest_after_sheet_creation() {
+    use litchi_ops::{BatchMode, ElementKind, NewNode};
+    let blank = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let file = open_bytes_owner(blank.clone(), false)
+        .add(
+            "/",
+            NewNode::new(ElementKind::Sheet).prop(Key::wire("name"), "Second"),
+        )
+        .unwrap()
+        .file
+        .set(
+            "/",
+            Props::new().with(Key::wire("theme.color.accent1"), "#1177AA"),
+        )
+        .unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = open_bytes_owner(blank.clone(), false)
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    }
+}

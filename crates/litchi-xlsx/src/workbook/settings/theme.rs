@@ -249,9 +249,10 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
     let opc = staged.opc_mut()?;
     let limits = opc.read_limits();
     let types = opc.source_content_types(limits)?;
-    // An unused override makes the OPC projection fall back to a
-    // generated manifest. Replacing that would discard producer data.
-    if opc.content_types_source_bytes().is_some() && opc.retained_content_types_xml()?.is_none() {
+    // An unused override in an intact source would be discarded by
+    // regenerating the manifest. A prior structural edit (such as adding
+    // a sheet) can already have a generated manifest as its current view.
+    if opc.is_unmodified_owned_source() && opc.retained_content_types_xml()?.is_none() {
         return Err(ambiguous());
     }
     let name = opc.next_partname("/xl/theme/theme%d.xml")?;
