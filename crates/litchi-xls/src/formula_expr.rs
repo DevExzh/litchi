@@ -282,6 +282,7 @@ fn decode_with_origin(
 mod choose;
 #[cfg(test)]
 mod class_tests;
+pub(crate) mod extension;
 pub(crate) mod legacy;
 mod operators;
 pub(crate) mod rule;
@@ -1463,8 +1464,19 @@ impl Encoder<'_> {
             },
         }
         let class = slot.function_class(Class::Value);
-        for argument in arguments {
-            self.emit(argument, slot.named_argument(class))?;
+        let name = match function {
+            Function::Named(name) => name.strip_prefix("_xlfn.").unwrap_or(name),
+            _ => "",
+        };
+        let signature = functions::biff12_by_name(name)
+            .and_then(|(index, ..)| functions::biff12_signature(index));
+        for (i, argument) in arguments.iter().enumerate() {
+            let place = match &signature {
+                Some(f) => slot.argument(f, class, i),
+                None if i == 0 && matches!(name, "XLOOKUP" | "XMATCH" | "IFNA") => slot.operand(),
+                None => slot.named_argument(class),
+            };
+            self.emit(argument, place)?;
         }
         self.push(0x02 | class_bits(class));
         self.push(u8::try_from(arguments.len() + 1).unwrap_or(0));

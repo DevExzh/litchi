@@ -158,9 +158,9 @@ impl FormulaContext {
         }
     }
 
-    fn defined_name(&self, one_based_index: u32) -> Option<&str> {
+    fn defined_name(&self, one_based_index: u32) -> Option<&litchi_sheet::names::NameBinding> {
         let index = usize::try_from(one_based_index.checked_sub(1)?).ok()?;
-        Some(self.defined_names.get(index)?.as_ref()?.spelling.as_str())
+        self.defined_names.get(index)?.as_ref()
     }
 
     fn name_x(&self, extern_sheet: u16, one_based_index: u16) -> Option<String> {
@@ -1019,6 +1019,8 @@ impl<'a> FormulaDecoder<'a> {
             0x23 if self.scan == ReferenceScan::Workbook => {
                 self.indirect = true;
                 self.u32()?;
+                self.name_x_operands.try_reserve(1).map_err(|_| ())?;
+                self.name_x_operands.push(self.operands.len());
                 self.push_text("_")
             },
             0x23 => {
@@ -1027,7 +1029,13 @@ impl<'a> FormulaDecoder<'a> {
                     .context
                     .and_then(|context| context.defined_name(index))
                     .ok_or(())?;
-                self.push_text(name)
+                if name.kind.function {
+                    self.name_x_operands.try_reserve(1).map_err(|_| ())?;
+                    self.name_x_operands.push(self.operands.len());
+                    let bare = name.spelling.strip_prefix("_xlfn.").ok_or(())?;
+                    return self.push_text(bare.strip_prefix("_xlws.").unwrap_or(bare));
+                }
+                self.push_text(&name.spelling)
             },
             0x24 => {
                 let row_offset = self.pos;

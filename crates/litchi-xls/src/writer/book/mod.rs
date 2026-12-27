@@ -733,13 +733,10 @@ impl EncodeContext for Links<'_> {
             Function::Custom(name) => return self.name(name),
         };
         let bare = name.strip_prefix("_xlfn.").unwrap_or(&name).to_owned();
-        let analysis = functions::BIFF12_ONLY
-            .iter()
-            .any(|entry| entry.name == bare && entry.index < 480);
-        if analysis && !name.starts_with("_xlfn.") {
+        if formula_expr::extension::toolpak(&bare) {
             return self.add_in(&bare);
         }
-        if !name.starts_with("_xlfn.") && functions::biff12_by_name(&bare).is_none() {
+        if !name.starts_with("_xlfn.") && formula_expr::extension::signature(&bare).is_none() {
             // An unknown function name: an add-in call.
             return self.add_in(&name);
         }

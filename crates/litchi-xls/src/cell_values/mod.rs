@@ -21,6 +21,7 @@
 )]
 
 mod format;
+mod formula_links;
 mod layout;
 mod patch_size;
 mod rename;
@@ -1337,6 +1338,7 @@ impl Snapshot {
             max_layout_row: None,
             empty_layout_rows: None,
             source_strings: OnceLock::new(),
+            formula_links: None,
         }
     }
 
@@ -1964,6 +1966,7 @@ pub(crate) struct Edit {
     empty_layout_rows: Option<(usize, u16, u16, layout::RowState)>,
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
+    formula_links: Option<Box<crate::sheet_features::edit::CellLinks>>,
 }
 
 /// Hash index of one immutable source SST, for exact text membership.
@@ -3054,21 +3057,18 @@ impl Edit {
                 "authored Formula target is occupied",
             ));
         }
-        let tokens = crate::writer::FormulaTokenizer::new().compile_cell(expression)?;
-        if tokens.is_empty() || tokens.len() > MAX_FORMULA_TOKEN_BYTES {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "authored Formula token bytes are empty or exceed the BIFF8 record limit",
-            ));
-        }
+        let (tokens, links) = self.compile_formula(sheet, expression)?;
         self.stage_resource(ResourceChange::FormulaCell {
             sheet,
             reference,
             style,
             tokens,
             insert: true,
-        })
+        })?;
+        if links.is_some() {
+            self.formula_links = links;
+        }
+        Ok(())
     }
 
     /// Writes one formula cell from the writer's bounded BIFF8 tokenizer.
@@ -3129,14 +3129,7 @@ impl Edit {
                 "authored Formula expression must be nonempty".into(),
             ));
         }
-        let tokens = crate::writer::FormulaTokenizer::new().compile_cell(expression)?;
-        if tokens.is_empty() || tokens.len() > MAX_FORMULA_TOKEN_BYTES {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "authored Formula token bytes are empty or exceed the BIFF8 record limit",
-            ));
-        }
+        let (tokens, links) = self.compile_formula(sheet, expression)?;
         if cell.storage == Storage::Formula {
             let mut records = Vec::new();
             crate::writer::biff::write_formula(
@@ -3146,7 +3139,7 @@ impl Edit {
                 cell.style.get(),
                 &tokens,
             )?;
-            return self.stage_structural(StructuralChange::Cell {
+            self.stage_structural(StructuralChange::Cell {
                 sheet,
                 reference,
                 before: Some((cell.storage, cell.value, cell.style)),
@@ -3156,7 +3149,11 @@ impl Edit {
                     cell.style,
                 )),
                 records: Some(records),
-            });
+            })?;
+            if links.is_some() {
+                self.formula_links = links;
+            }
+            return Ok(());
         }
         let mut staged = self.clone();
         staged.stage_structural(StructuralChange::Cell {
@@ -3173,6 +3170,9 @@ impl Edit {
             tokens,
             insert: true,
         })?;
+        if links.is_some() {
+            staged.formula_links = links;
+        }
         *self = staged;
         Ok(())
     }
@@ -4874,6 +4874,9 @@ impl Edit {
             )?;
         }
 
+        if let Some(links) = self.formula_links.take() {
+            links.publish(&mut workbook_bytes)?;
+        }
         let semantic = match semantic {
             Some(patch) => patch,
             None => patch_for(&self.structural_changes)?,
