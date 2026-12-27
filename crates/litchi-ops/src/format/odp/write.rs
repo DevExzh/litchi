@@ -21,7 +21,7 @@ pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(crate) mod refresh;
 mod stack;
-pub(crate) use stack::move_to_with_limits;
+pub(crate) use stack::{effective, move_to_with_limits};
 mod text;
 use text::format_story;
 

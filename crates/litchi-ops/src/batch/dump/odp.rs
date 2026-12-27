@@ -1,6 +1,7 @@
 //! Replay top-level ODP drawings. Shape references must point at the new
 //! slide's positions, since its XML identifiers are allocated on attachment.
 mod replay;
+mod stack;
 use super::{Code, ElementKind, Error, Out, Props, Result};
 use crate::{
     Key, PropValue,
@@ -165,27 +166,23 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             out.add("/", ElementKind::Slide, props)
         }
         let mut targets = Targets::default();
-        let mut number = 0usize;
-        // Attachments may refer to later shapes. Publish the boxes first.
-        let objects = page.objects();
-        let mut groups: Vec<(&Object, usize, usize)> = Vec::new();
-        let boxes = objects.iter().filter(|o| !is_connector(o)).flat_map(|o| {
-            // Emit members as ordinary text boxes. Unsupported group geometry
-            // is still reported as omitted, just like other drawing types.
-            let group = (layer == Layer::Groups
-                && o.kind() == ObjectKind::Group
-                && o.children().len() >= 2
-                && scene.can_ungroup(xml, o)
-                && !o.children().iter().any(is_connector))
-            .then_some(o);
-            let members = group.map_or_else(|| std::slice::from_ref(o), Object::children);
-            members.iter().map(move |item| (item, group))
-        });
-        let lines = objects
-            .iter()
-            .filter(|o| is_connector(o))
-            .map(|o| (o, None));
-        for (object, group) in boxes.chain(lines) {
+        let stack = stack::Stack::new(scene, xml, page.objects(), layer);
+        let len = stack.leaves.len();
+        let mut prefix = vec![0usize; len + 1];
+        let mut late = Vec::new();
+        let mut number = 0;
+        let mut connectors = 0;
+        let first_item = out.items.len();
+        let mut moves = Vec::new();
+        for step in 0..len * 2 {
+            let i = if step < len {
+                step
+            } else if let Some(&slot) = late.get(step - len) {
+                slot
+            } else {
+                break;
+            };
+            let (object, grouped) = stack.leaves[i];
             if out.items.len() > limit {
                 return file.check_source();
             }
@@ -212,6 +209,20 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             let mut shape = None;
             let points = if line {
                 let route = scene.connector_routing(xml, object);
+                // A forward attachment needs its target on the slide first.
+                // Defer just this connector and return it to its own slot
+                // before any group consumes positional references.
+                if step < len
+                    && layer == Layer::Groups
+                    && route
+                        .targets
+                        .iter()
+                        .flatten()
+                        .any(|id| !targets.ids.contains_key(id.as_str()))
+                {
+                    late.push(i);
+                    continue;
+                }
                 lost[4] |= route.kind.as_deref() == Some("lines");
                 lost[5] |= route.skew;
                 shape = connector::preset(object, route.kind.as_deref());
@@ -374,14 +385,6 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                     props.push(key, value.clone());
                 }
             }
-            if layer >= Layer::Lines
-                && let Some(z) = object.z_index()
-            {
-                match z.trim().parse::<u32>() {
-                    Ok(z) => put(&mut props, "zorder", PropValue::Int(i64::from(z))),
-                    Err(_) => omitted = true,
-                }
-            }
             if line {
                 if let Some(Value::Text(t)) = shape {
                     put(&mut props, "shape", PropValue::Text(t));
@@ -392,49 +395,76 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
                     }
                 }
             }
-            if !line {
-                number += 1;
-                if let Some(group) = group {
-                    optional.push(out.items.len());
-                    if let Some((previous, _, last)) = groups.last_mut()
-                        && std::ptr::eq(*previous, group)
-                    {
-                        *last = number;
-                    } else {
-                        groups.push((group, number, number));
-                    }
+            number += 1;
+            prefix[i + 1] = 1;
+            if grouped {
+                optional.push(out.items.len());
+            }
+            if line {
+                connectors += 1;
+                if step >= len {
+                    moves.push((i, connectors));
                 }
+                out.add(&path, ElementKind::Connector, props);
+            } else {
                 if let (Some(id), Some(rect)) = (object.id(), points) {
                     targets.insert(id, number, rect);
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
                 out.add(&path, ElementKind::Shape, props);
-                continue;
             }
-            out.add(&path, ElementKind::Connector, props);
         }
-        // Close groups from the end so earlier member positions stay valid.
-        for (group, first, last) in groups.into_iter().rev() {
+        for i in 0..len {
+            prefix[i + 1] += prefix[i];
+        }
+        let moved = !moves.is_empty();
+        for (i, ordinal) in moves {
             if out.items.len() > limit {
                 return file.check_source();
             }
-            if last - first + 1 != group.children().len() {
-                omitted = true;
-                continue;
-            }
-            let mut members = first.to_string();
-            for member in first + 1..=last {
-                use std::fmt::Write as _;
-                let _ = write!(members, ",{member}");
-            }
-            let mut props = Props::new();
-            put(&mut props, "shapes", members.into());
-            if let Some(name) = group.name().filter(|n| !n.is_empty()) {
-                put(&mut props, "name", name.to_owned().into());
-            }
+            let mut item = super::BatchItem::new("move");
+            item.path = Some(format!("{path}/connector[{ordinal}]").into());
+            item.index = Some(prefix[i] as i32);
             optional.push(out.items.len());
-            out.add(&path, ElementKind::Group, props);
+            out.items.push(item);
         }
+        if layer >= Layer::Lines && !stack.grouped() {
+            // Explicit values remain useful on ordinary, ungrouped slides.
+            // A forward connector must reach its slot before any such value
+            // is published or its move would renumber the other drawings.
+            let mut counts = [0; 2];
+            for (i, &(object, _)) in stack.leaves.iter().enumerate() {
+                if prefix[i] == prefix[i + 1] {
+                    continue;
+                }
+                let line = is_connector(object);
+                counts[usize::from(line)] += 1;
+                let Some(z) = object.z_index().and_then(|v| v.trim().parse::<u32>().ok()) else {
+                    continue;
+                };
+                let value = PropValue::Int(i64::from(z));
+                if moved {
+                    if out.items.len() > limit {
+                        return file.check_source();
+                    }
+                    let kind = if line { "connector" } else { "shape" };
+                    let mut props = Props::new();
+                    put(&mut props, "zorder", value);
+                    optional.push(out.items.len());
+                    out.set(
+                        &format!("{path}/{kind}[{}]", counts[usize::from(line)]),
+                        props,
+                    );
+                } else {
+                    let props = out.items[first_item + prefix[i]]
+                        .props
+                        .as_mut()
+                        .expect("drawing geometry");
+                    put(props, "zorder", value);
+                }
+            }
+        }
+        omitted |= stack.close(&path, &prefix, out, optional, limit);
         for (skip, what) in lost.into_iter().zip([
             "connector dash patterns",
             "connector arrowheads",

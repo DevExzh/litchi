@@ -370,3 +370,66 @@ fn a_group_index_is_local_to_the_parent_that_is_dissolved() {
     assert_eq!(tree(&loose), "outer(C,D,B,A)");
     assert!(!xml(&loose).contains("z-index="));
 }
+
+fn replays_as(file: &File, expected: &str) {
+    let dump = file.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = blank.batch(dump.items(), mode).unwrap();
+        assert!(
+            !commit
+                .value()
+                .iter()
+                .any(|item| matches!(item, litchi_ops::ItemResult::Failed(_)))
+        );
+        assert_eq!(tree(commit.file()), expected, "{mode:?}");
+    }
+}
+
+#[test]
+fn replay_keeps_indices_local_to_sibling_and_nested_groups() {
+    let g = format!(
+        r#"<d:g d:name="G">{}{}</d:g>"#,
+        drawing("A", Some(1)),
+        drawing("B", Some(2))
+    );
+    let h = format!(
+        r#"<d:g d:name="H">{}{}</d:g>"#,
+        drawing("C", Some(0)),
+        drawing("D", Some(1))
+    );
+    replays_as(&page(&format!("{g}{h}")), "G(A,B),H(C,D)");
+    let source = format!(
+        r#"<d:g d:name="outer" d:z-index="4">{}{}{} </d:g>{}"#,
+        g,
+        drawing("E", Some(0)),
+        h,
+        drawing("F", Some(0))
+    );
+    replays_as(&page(&source), "F,outer(E,G(A,B),H(C,D))");
+}
+
+#[test]
+fn forward_connector_replay_resolves_the_emitted_members_before_grouping() {
+    let target = drawing("target", Some(0)).replace("<d:frame ", r#"<d:frame d:id="a" "#);
+    let line = r#"<d:connector d:name="arrow" d:start-shape="a" d:start-glue-point="1" svg:x1="3cm" svg:y1="1.5cm" svg:x2="5cm" svg:y2="2cm"/>"#;
+    let source = format!(
+        r#"{line}<d:g d:name="G">{}{target}</d:g>"#,
+        drawing("B", Some(1))
+    );
+    let file = page(&source);
+    replays_as(&file, "arrow,G(target,B)");
+    let dump = file.dump().unwrap();
+    let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let raw = xml(replay.file());
+    let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+    let objects = scene.pages()[1].objects();
+    let id = objects[1].children()[0].id().unwrap();
+    assert_eq!(
+        scene.connector_routing(&raw, &objects[0]).targets[0].as_deref(),
+        Some(id)
+    );
+}
