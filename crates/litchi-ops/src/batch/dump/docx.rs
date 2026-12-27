@@ -2,6 +2,7 @@
 use super::{Code, Error, Node, Out, Result};
 use crate::Key;
 use crate::format::docx::Node as WordNode;
+use crate::format::docx::stories::{Losses, Selection, Stories};
 use std::fmt::Write as _;
 
 mod breaks;
@@ -583,18 +584,38 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
     assert_eq!(count, 100);
 }
 
-pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: bool) -> Result<()> {
-    let mut losses = crate::format::docx::stories::Losses::default();
-    match crate::format::docx::stories::Stories::read(
-        doc,
-        &mut |n| out.docx_lists.place(n),
-        &mut losses,
-        enabled,
-    ) {
-        Ok(stories) => out.docx_stories = stories,
-        Err(error) if error.code() == Code::IoError => return Err(error),
-        Err(_) => out.docx_lists = Lists::default(),
-    }
+pub(super) fn prepare(
+    out: &mut Out,
+    doc: &crate::format::docx::Docx,
+    enabled: bool,
+    extra: bool,
+) -> Result<()> {
+    let mut selection = match (enabled, extra) {
+        (false, _) => Selection::None,
+        (true, false) => Selection::Anchors,
+        (true, true) => Selection::All,
+    };
+    let mut losses = loop {
+        let mut losses = Losses::default();
+        match Stories::read(
+            doc,
+            &mut |n| out.docx_lists.place(n),
+            &mut losses,
+            selection,
+        ) {
+            Ok(stories) => {
+                out.docx_stories = stories;
+                break losses;
+            },
+            Err(error) if error.code() == Code::IoError => return Err(error),
+            Err(_) => out.docx_lists = Lists::default(),
+        }
+        selection = match selection {
+            Selection::All if losses.additional => Selection::Anchors,
+            Selection::All | Selection::Anchors if losses.independent => Selection::Independent,
+            _ => break losses,
+        };
+    };
     let mut omitted = Vec::new();
     losses.report(doc, out.docx_stories.as_deref(), &mut |message| {
         omitted.push(message)
@@ -606,10 +627,11 @@ pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: b
     Ok(())
 }
 
-pub(super) fn publish(out: &mut Out) -> bool {
-    let Some(stories) = out.docx_stories.take() else {
-        return true;
-    };
+/// A retry rebuilds the ordinary commands at their new positions. Keep the
+/// original anchors when only the additional blocks failed to fit.
+pub(super) fn publish(out: &mut Out) -> Option<bool> {
+    let stories = out.docx_stories.take()?;
+    let selection = stories.selection;
     let limits = crate::transaction::SemanticLimits::default();
     let even = usize::from(stories.even);
     let ordinary = out.items.len();
@@ -621,11 +643,33 @@ pub(super) fn publish(out: &mut Out) -> bool {
         );
     }
     out.items.push(stories.item());
+    if selection != Selection::Anchors {
+        let count = out.items.len();
+        let near = selection == Selection::Independent
+            || history::ceiling(&out.items, ordinary, bytes) > limits.max_snapshot_bytes();
+        if near || count > limits.max_operations() {
+            let mut ranks = vec![0; count];
+            ranks[count - 1] = 1;
+            super::trial::settle(
+                litchi_core::FileFormat::Docx,
+                &mut out.items,
+                &mut ranks,
+                near,
+                &|items| items.count(),
+                &mut |_, _, _| {},
+            );
+            if out.items.len() != count {
+                return Some(selection == Selection::All);
+            }
+        }
+        return None;
+    }
     // When the ordinary commands alone pass the operation limit, writing them
     // again without the stories only makes their number larger.
-    ordinary > limits.max_operations()
+    let fits = ordinary > limits.max_operations()
         || (ordinary + 1 + even <= limits.max_operations()
-            && history::fits(&out.items, ordinary, bytes))
+            && history::fits(&out.items, ordinary, bytes));
+    (!fits).then_some(false)
 }
 
 const TOKEN: usize = 4 * 1024 * 1024;

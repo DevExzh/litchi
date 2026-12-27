@@ -41,7 +41,7 @@ mod omissions;
 mod pivots;
 #[cfg(feature = "xlsx")]
 mod sorts;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "docx", feature = "xlsx"))]
 mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -250,7 +250,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
-                    docx::prepare(&mut out, docx, doc_marks)?;
+                    docx::prepare(&mut out, docx, doc_marks, doc_styles)?;
                     document(&mut out, &root, format)
                 };
                 owner.ensure_current()?;
@@ -264,7 +264,7 @@ impl File {
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                 {
-                    docx::prepare(&mut out, docx, doc_marks)?;
+                    docx::prepare(&mut out, docx, doc_marks, doc_styles)?;
                 }
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "doc")]
@@ -321,8 +321,8 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        if !docx::publish(&mut out) {
-            return self.dump_with(doc_styles, false);
+        if let Some(retry) = docx::publish(&mut out) {
+            return self.dump_with(false, retry);
         }
         Ok(Dump {
             items: out.items,
@@ -1861,6 +1861,14 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         match child.kind() {
             ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
+                // A move source can have ordinary w:t runs. They must never
+                // become live text when the checked block could not travel.
+                #[cfg(feature = "docx")]
+                if let Node::Docx(node) = &child
+                    && node.as_run()?.is_some_and(litchi_docx::Run::is_removed)
+                {
+                    continue;
+                }
                 #[cfg_attr(not(feature = "odt"), allow(unused_mut))]
                 let (mut add, rest) = out.split(&child, kind, &["text"])?;
                 #[cfg(feature = "odt")]

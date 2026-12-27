@@ -150,9 +150,14 @@ impl<'a> Graph<'a> {
         let mut instruction = false;
         let mut entries = 0;
         let mut depth = 0usize;
+        let mut move_marker = false;
         let capture = matches!(mode, Mode::Capture(..));
         loop {
             let event = reader.read_event().ok()?;
+            // Word places these empty boundaries between paragraphs too.
+            if move_marker && depth != 0 && !matches!(event, Event::End(_)) {
+                return None;
+            }
             let tag = match &event {
                 Event::Start(t) | Event::Empty(t) => t,
                 Event::Text(t) if instruction && first => {
@@ -198,6 +203,9 @@ impl<'a> Graph<'a> {
             }
             if uri == WORD && FORBIDDEN.contains(&name) {
                 return None;
+            }
+            if depth == 0 {
+                move_marker = name.starts_with("move");
             }
             instruction = uri == WORD && name == "instrText" && matches!(event, Event::Start(_));
             let mut record = None;
@@ -293,7 +301,30 @@ impl<'a> Graph<'a> {
             if rule.is_some() && !(rid || name == "hyperlink" && anchor || name == "fill") {
                 return None;
             }
+            if move_marker && record.is_none() {
+                return None;
+            }
             if !capture && uri == WORD {
+                // A standalone boundary needs its partner, which may be
+                // inside a paragraph. Block keys can arrive in any order.
+                if kind == "block"
+                    && let Some(id) = record
+                    && name.starts_with("move")
+                {
+                    let partner = match name {
+                        "moveFromRangeStart" => Some("moveFromRangeEnd"),
+                        "moveFromRangeEnd" => Some("moveFromRangeStart"),
+                        "moveToRangeStart" => Some("moveToRangeEnd"),
+                        "moveToRangeEnd" => Some("moveToRangeStart"),
+                        _ => None,
+                    };
+                    if let Some(partner) = partner {
+                        self.mark(key, format!("move/{name}/{id}"), DEFINED | USED)?;
+                        if move_marker {
+                            self.mark(key, format!("move/{partner}/{id}"), USED)?;
+                        }
+                    }
+                }
                 if name == "bookmarkStart" {
                     self.mark(key, format!("bookmark/{owner}/{}", record?), DEFINED | USED)?;
                 } else if name == "bookmarkEnd" {

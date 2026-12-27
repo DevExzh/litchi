@@ -9,8 +9,20 @@ use base64::Engine;
 use litchi_docx::BlockKind;
 use litchi_opc::PreparedTopology;
 
+/// Keep the original set of anchors if a larger import would displace it.
+/// If their parts are damaged, blocks without parts can still travel together.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Selection {
+    #[default]
+    All,
+    Anchors,
+    Independent,
+    None,
+}
+
 #[derive(Default)]
 pub(crate) struct Stories {
+    pub(crate) selection: Selection,
     pub(crate) even: bool,
     pub(crate) headers: bool,
     pub(crate) notes: [bool; 3],
@@ -33,9 +45,9 @@ impl Stories {
         doc: &Docx,
         number: &mut dyn FnMut(u32) -> i64,
         losses: &mut Losses,
-        enabled: bool,
+        selection: Selection,
     ) -> Result<Option<Box<Self>>> {
-        let stories = Self::collect(doc, number, losses, enabled)?;
+        let stories = Self::collect(doc, number, losses, selection)?;
         // The dump numbers the blocks later, in the same order. Everything
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
@@ -49,10 +61,11 @@ impl Stories {
         doc: &Docx,
         number: &mut dyn FnMut(u32) -> i64,
         losses: &mut Losses,
-        enabled: bool,
+        selection: Selection,
     ) -> Result<Option<Box<Self>>> {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
+        let enabled = selection != Selection::None;
         let mut index = 1;
         let mut selected = Vec::new();
         let body = nav::load_body(doc)?;
@@ -65,25 +78,43 @@ impl Stories {
                 BlockKind::SectionProperties => "section",
                 _ => "block",
             };
-            let mut flags = anchors(xml, losses, unit, block.ordinal().get() + 1);
+            let ordinal = block.ordinal().get() + 1;
+            let mut flags = anchors(xml, losses, unit, ordinal);
             let skip = flags & OTHER != 0;
-            flags &= !OTHER;
+            let extra = flags & EXTRA;
+            flags &= !(OTHER | EXTRA);
             if section && !stories.headers && flags & HEADER == 0 {
                 flags = 0;
             }
             if enabled && flags == 0 && !section && holds_canvas(&block, skip)? {
                 flags = DRAWING;
             }
-            if flags != 0
-                && (section
-                    || matches!(
-                        block.kind(),
-                        BlockKind::Paragraph
-                            | BlockKind::Table
-                            | BlockKind::ContentControl
-                            | BlockKind::Unknown
-                    ))
-            {
+            let present = flags | extra;
+            let independent = present & !LOCAL == 0 && present != 0 && !section;
+            losses.independent |= independent;
+            let selected_block = match selection {
+                Selection::All => present != 0,
+                Selection::Anchors => flags != 0,
+                Selection::Independent => independent,
+                Selection::None => false,
+            } && (section
+                || matches!(
+                    block.kind(),
+                    BlockKind::Paragraph
+                        | BlockKind::Table
+                        | BlockKind::ContentControl
+                        | BlockKind::Unknown
+                ));
+            if !selected_block && present & LOCAL != 0 {
+                let mut lost = present & LOCAL;
+                while lost != 0 {
+                    let bit = lost.trailing_zeros() as usize;
+                    count(&mut losses.omitted[bit], unit, ordinal);
+                    lost &= lost - 1;
+                }
+            }
+            if selected_block {
+                losses.additional |= flags == 0;
                 let layout = flags & (SECTION | HEADER) != 0;
                 for (n, flag) in [FOOTNOTE, ENDNOTE, COMMENT].into_iter().enumerate() {
                     stories.notes[n] |= flags & flag != 0;
@@ -95,14 +126,19 @@ impl Stories {
                 };
                 stories.headers |= layout;
                 stories.positions.push_back(block.position().get());
-                if enabled {
-                    selected.push((block, key, skip));
-                }
+                selected.push((block, key, skip));
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
             }
             index += 1;
         }
+        // Use the original history check when no additional block joined
+        // the anchors. A separate import never includes the parts.
+        stories.selection = if selection == Selection::All && !losses.additional {
+            Selection::Anchors
+        } else {
+            selection
+        };
         if !selected.is_empty()
             && losses.kinds[DRAWING.trailing_zeros() as usize].0 != 0
             && over_budget(doc, &selected)
@@ -450,6 +486,11 @@ const CONTROL: u16 = 512;
 const LINK: u16 = 1024;
 const CHART: u16 = 2048;
 const DIAGRAM: u16 = 4096;
+const SMART_TAG: u16 = 8192;
+const REVISION: u16 = 16384;
+const NESTED: u16 = 32768;
+const EXTRA: u16 = SMART_TAG | REVISION | NESTED;
+const LOCAL: u16 = EXTRA | FIELD | BOOKMARK;
 const OTHER: u16 = CHART | DIAGRAM;
 
 /// Test the local names of start tags only. Ordinary paragraphs need
@@ -482,10 +523,36 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             b"hyperlink" => LINK,
             b"chart" => CHART,
             b"relIds" => DIAGRAM,
+            b"smartTag" => SMART_TAG,
+            b"tbl" if unit == "tbl" && at != 0 => NESTED,
+            b"ins"
+            | b"del"
+            | b"delText"
+            | b"delInstrText"
+            | b"moveFrom"
+            | b"moveTo"
+            | b"moveFromRangeStart"
+            | b"moveFromRangeEnd"
+            | b"moveToRangeStart"
+            | b"moveToRangeEnd"
+            | b"rPrChange"
+            | b"pPrChange"
+            | b"sectPrChange"
+            | b"tblPrChange"
+            | b"tblPrExChange"
+            | b"tblGridChange"
+            | b"trPrChange"
+            | b"tcPrChange"
+            | b"cellIns"
+            | b"cellDel"
+            | b"cellMerge"
+            | b"numberingChange" => REVISION,
             _ => 0,
         };
+        let repeated = flag & EXTRA != 0 && flags & flag != 0;
         flags |= flag;
         if flag != 0
+            && !repeated
             && !matches!(
                 name,
                 b"commentRangeStart"
@@ -498,7 +565,12 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             // A complex field is one from its beginning to its end.
             && (name != b"fldChar" || begins(&xml[at..]))
         {
-            losses.count(if flag & OBJECT != 0 { OBJECT } else { flag }, unit, index);
+            let kind = if flag & OBJECT != 0 { OBJECT } else { flag };
+            count(
+                &mut losses.kinds[kind.trailing_zeros() as usize],
+                unit,
+                index,
+            );
         }
     }
     flags
@@ -560,21 +632,24 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
-    kinds: [(usize, &'static str, usize); 13],
+    kinds: [(usize, &'static str, usize); 16],
+    pub(crate) additional: bool,
+    pub(crate) independent: bool,
+    omitted: [(usize, &'static str, usize); 16],
 }
+
+fn count(row: &mut (usize, &'static str, usize), unit: &'static str, index: usize) {
+    if row.0 == 0 {
+        row.1 = unit;
+        row.2 = index;
+    }
+    row.0 += 1;
+}
+
 impl Losses {
     /// Whether references to footnotes and endnotes were counted.
     pub(crate) fn notes(&self) -> [bool; 2] {
         [FOOTNOTE, ENDNOTE].map(|flag| self.kinds[flag.trailing_zeros() as usize].0 != 0)
-    }
-
-    fn count(&mut self, flag: u16, unit: &'static str, index: usize) {
-        let row = &mut self.kinds[flag.trailing_zeros() as usize];
-        if row.0 == 0 {
-            row.1 = unit;
-            row.2 = index;
-        }
-        row.0 += 1;
     }
 
     pub(crate) fn report(
@@ -596,9 +671,17 @@ impl Losses {
             (FIELD, "fields"),
             (CHART, "charts"),
             (DIAGRAM, "SmartArt diagrams"),
+            (SMART_TAG, "blocks with smart tags"),
+            (REVISION, "blocks with tracked changes"),
+            (NESTED, "blocks with nested tables"),
         ] {
-            let (n, unit, index) = self.kinds[flag.trailing_zeros() as usize];
-            if n != 0 && (kept.is_none() || flag & OTHER != 0) {
+            let bit = flag.trailing_zeros() as usize;
+            let (n, unit, index) = match kept {
+                Some(_) if flag & LOCAL != 0 => self.omitted[bit],
+                Some(s) if s.selection != Selection::Independent && flag & OTHER == 0 => continue,
+                _ => self.kinds[bit],
+            };
+            if n != 0 {
                 warn(format!(
                     "dump skipped {n} DOCX {name} starting at /body/{unit}[{index}]"
                 ));

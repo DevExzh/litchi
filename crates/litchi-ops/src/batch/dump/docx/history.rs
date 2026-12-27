@@ -114,7 +114,7 @@ fn import(main: usize, items: usize, stories: usize) -> usize {
 
 /// At least the history of a replay in either mode, without a look at the
 /// writer: no step keeps more than the main part before and after it.
-fn ceiling(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> usize {
+pub(super) fn ceiling(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> usize {
     let (mut main, mut spent) = (BLANK, 0_usize);
     for item in &items[..ordinary] {
         let added = added(item).bytes();

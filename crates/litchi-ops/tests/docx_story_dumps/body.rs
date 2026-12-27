@@ -119,6 +119,21 @@ fn move_ranges_close_between_paragraphs() {
 }
 
 #[test]
+fn standalone_move_boundaries_need_unique_matching_ids() {
+    use super::{NS, admission::refuses};
+    use serde_json::json;
+    let start = format!(r#"<w:moveFromRangeStart {NS} w:id="1" w:name="m" w:author="Alex"/>"#);
+    let end = format!(r#"<w:moveFromRangeEnd {NS} w:id="1"/>"#);
+    for boundary in [&start, &end] {
+        refuses(json!({"block/1": boundary}), "block/1", "reference");
+    }
+    refuses(json!({"block/1":start, "block/2":start}), "block/2", "XML");
+    let other = end.replace("moveFrom", "moveTo");
+    let invalid = super::import(json!({"block/1":start,"block/2":other}));
+    assert!(blank().batch(invalid, BatchMode::Atomic).is_err());
+}
+
+#[test]
 fn a_refused_block_never_turns_removed_text_into_a_run() {
     let mark = r#"<w:p><w:bookmarkStart w:id="7" w:name="keep"/><w:bookmarkEnd w:id="7"/></w:p>"#;
     for kind in ["del", "moveFrom"] {
