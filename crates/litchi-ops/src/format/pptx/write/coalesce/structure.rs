@@ -46,11 +46,17 @@ impl Pptx {
                 }
                 parent
             },
-            BatchOp::Set { target, .. } => {
+            BatchOp::Set { target, props } => {
                 let path = target.path()?;
-                if !missing(direct_path(path.path())?.0) {
+                // Paragraph and run text have their own admission errors.
+                // Resolve those commands in order through the ordinary writer.
+                let (pos, DirectKind::Shape, _, None) = direct_path(path.path())? else {
+                    return None;
+                };
+                if !missing(pos) {
                     return None;
                 }
+                super::admit_shape_props(props, limits).ok()?;
                 path
             },
             _ => return None,

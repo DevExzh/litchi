@@ -288,3 +288,14 @@ fn invalid_shapes_do_not_split_the_surviving_additions() {
     let batch = file.batch(commands, BatchMode::BestEffort).unwrap();
     assert_eq!(batch.diagnostics().commits(), 1);
 }
+
+#[test]
+fn a_bad_run_value_precedes_a_missing_slide_even_after_an_add() {
+    let batch = items(
+        r#"[
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"2cm","height":"1cm"}},
+        {"command":"set","path":"/slide[77]/placeholder[2]/paragraph[1]/run[1]","props":{"text":"two\nlines"}}
+    ]"#,
+    );
+    compare(&deck(), &batch, Unsupported::Refuse);
+}
