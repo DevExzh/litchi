@@ -124,7 +124,7 @@ fn valid_serial(serial: f64, date1904: bool) -> bool {
     (0.0..end).contains(&serial)
 }
 
-pub(super) fn calendar_parts(serial: f64, date1904: bool) -> Option<(i64, i64, i64)> {
+pub(in crate::engine) fn calendar_parts(serial: f64, date1904: bool) -> Option<(i64, i64, i64)> {
     if !valid_serial(serial, date1904) {
         return None;
     }

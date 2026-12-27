@@ -74,10 +74,11 @@ pub(super) fn parse_number(
     // Only digits, numeric prefixes or month names can start a number.
     if let Some(first) = text.as_bytes().first()
         && first.is_ascii_alphabetic()
-        && !matches!(
-            first.to_ascii_lowercase(),
-            b'j' | b'f' | b'm' | b'a' | b's' | b'o' | b'n' | b'd'
-        )
+        && (text.len() > 14
+            || !matches!(
+                first.to_ascii_lowercase(),
+                b'j' | b'f' | b'm' | b'a' | b's' | b'o' | b'n' | b'd'
+            ))
     {
         return Ok(None);
     }

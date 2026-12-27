@@ -1,5 +1,6 @@
 //! Comparisons in COUNTIF, SUMIF, AVERAGEIF and their multi-condition variants.
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 use litchi_core::sheet::{CellValue, Result};
@@ -28,6 +29,7 @@ pub(crate) struct Condition {
     op: Op,
     rhs: Operand,
     date1904: bool,
+    calendar: OnceCell<Option<(i64, i64, i64)>>,
 }
 
 impl Condition {
@@ -67,7 +69,31 @@ impl Condition {
             },
             _ => Operand::Number(to_number(&value).ok_or(crate::UNSUPPORTED_FORMULA)?),
         };
-        Ok(Self { op, rhs, date1904 })
+        Ok(Self {
+            op,
+            rhs,
+            date1904,
+            calendar: OnceCell::new(),
+        })
+    }
+
+    // Reject a different month or day before converting each date in a
+    // column to a serial. The common parser still verifies every candidate.
+    fn different_date(&self, text: &str, target: f64) -> bool {
+        let b = text.as_bytes();
+        if !(8..=10).contains(&b.len()) || b[b.len() - 5] != b'/' || target.fract() != 0.0 {
+            return false;
+        }
+        let Some((m, d)) = text[..b.len() - 5].split_once('/') else {
+            return false;
+        };
+        let Some((_, month, day)) = self.calendar.get_or_init(|| {
+            crate::engine::date_time::helpers::calendar_parts(target, self.date1904)
+        }) else {
+            return false;
+        };
+        m.parse::<u8>().is_ok_and(|v| i64::from(v) != *month)
+            || d.parse::<u8>().is_ok_and(|v| i64::from(v) != *day)
     }
 
     pub(crate) fn matches(&self, value: &CellValue) -> Result<bool> {
@@ -82,6 +108,9 @@ impl Condition {
         };
         let order = match (&self.rhs, value) {
             (Operand::Number(n), CellValue::String(s)) if matches!(self.op, Op::Eq) => {
+                if self.different_date(s, *n) {
+                    return Ok(false);
+                }
                 match parse_number(s, self.date1904) {
                     Ok(number) => number.and_then(|v| number_order(v, n)),
                     Err(date) => date.compare(*n, self.date1904, true)?,

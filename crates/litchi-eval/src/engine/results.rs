@@ -581,3 +581,35 @@ fn means_and_ztest_propagate_errors_and_coerce_direct_arguments() {
         ],
     );
 }
+
+#[test]
+fn numeric_lookup_of_date_text_respects_both_epochs() {
+    for (epoch, day) in [(false, 45293), (true, 43831)] {
+        let book = TestEngine::new().with_date_system(epoch);
+        book.add_range(
+            "Data",
+            1,
+            1,
+            7,
+            1,
+            vec![
+                text("1/2/2024"),
+                text("01/02/2024"),
+                text("1/3/2024"),
+                text("12/2/2024"),
+                text("2024/1/2"),
+                text("1/2/2023"),
+                text("1/2/2024 12:00"),
+            ],
+        );
+        book.set_cell("Data", 1, 2, Int(day));
+        check(
+            &book,
+            &[
+                ("COUNTIF(A1:A7,B1)", Int(3)),
+                ("COUNTIF(A1:A7,B1+0.5)", Int(1)),
+                ("COUNTIF(A1:A7,B1-0.00000000001)", Int(3)),
+            ],
+        );
+    }
+}
