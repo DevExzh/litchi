@@ -205,11 +205,16 @@ impl Index {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Append {
+    Drawings { shapes: usize, connectors: usize },
+    GroupsBefore(usize),
+}
+
 /// A pending run of coalesced sets on one base snapshot.
 pub(crate) struct Run {
     base: Odp,
-    // The next ordinal for appends, or the first grouped position for reverse group replay.
-    append: Option<(usize, super::Kind, usize)>,
+    append: Option<(usize, Append)>,
     changes: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
@@ -269,9 +274,8 @@ impl Run {
     }
 
     /// Append consecutive text boxes or connectors to an already open slide.
-    /// A different kind goes through ordinary dispatch so new endpoints can
-    /// resolve the shapes in the preceding run. Any refusal also takes that
-    /// path, including the original property spelling in warning mode.
+    /// Preserve mixed drawing order in one splice. A reference that needs
+    /// a pending object closes the run before ordinary dispatch.
     #[inline(never)]
     pub(crate) fn append(
         &mut self,
@@ -331,28 +335,36 @@ impl Run {
         {
             return None;
         }
-        let ordinal = match self.append {
-            Some((p, k, n)) if page == p && kind == k => n,
+        let objects = slide.scene().page(page)?.objects();
+        let mut run = match self.append {
+            Some((p, run)) if page == p => run,
             Some(_) => return None,
+            None if objects.is_empty() => return None,
+            None if kind == Kind::Group => {
+                let mut groups = 0;
+                for object in objects {
+                    self.index.group_prefix.push(groups);
+                    groups += usize::from(object_kind(object) == kind);
+                }
+                Append::GroupsBefore(objects.len())
+            },
             None => {
-                let objects = slide.scene().page(page)?.objects();
-                // A self-closing page needs one expansion first.
-                if objects.is_empty() {
-                    return None;
-                }
-                if kind == Kind::Group {
-                    let mut groups = 0;
-                    for object in objects {
-                        self.index.group_prefix.push(groups);
-                        groups += usize::from(object_kind(object) == kind);
+                let mut shapes = 0;
+                let mut connectors = 0;
+                for object in objects {
+                    match object_kind(object) {
+                        Kind::Shape => shapes += 1,
+                        Kind::Connector => connectors += 1,
+                        _ => {},
                     }
-                    objects.len()
-                } else {
-                    objects.iter().filter(|o| object_kind(o) == kind).count()
                 }
+                Append::Drawings { shapes, connectors }
             },
         };
         if kind == Kind::Group {
+            let Append::GroupsBefore(boundary) = run else {
+                return None;
+            };
             // The dump closes disjoint blocks in descending order. Their
             // positions in the original list are still current.
             if !node
@@ -369,22 +381,44 @@ impl Run {
                 return None;
             };
             let (&last, rest) = members.split_last()?;
-            if last >= ordinal {
+            if last >= boundary {
                 return None;
             }
-            let objects = slide.scene().page(page)?.objects();
             let ordinal = self.index.group_prefix[last]
                 - rest
                     .iter()
                     .filter(|&&i| object_kind(&objects[i]) == kind)
                     .count();
             self.first_index.get_or_insert(index);
-            self.append = Some((page, kind, *members.first()?));
+            self.append = Some((page, Append::GroupsBefore(*members.first()?)));
             self.changes.push(group);
             return Some(super::drawing_path(&slide, kind, ordinal));
         }
+        let Append::Drawings { shapes, connectors } = &mut run else {
+            return None;
+        };
+        let count = if kind == Kind::Connector {
+            connectors
+        } else {
+            shapes
+        };
+        let ordinal = *count;
+        *count += 1;
         let mut area = None;
         let change = if kind == Kind::Connector {
+            // A path or an ID can depend on earlier additions. A numeric
+            // position either still names the same object or is out of
+            // range on the snapshot, which also ends the run.
+            if self.append.is_some()
+                && ["from", "to"].iter().any(|k| {
+                    node.props()
+                        .get(crate::Key::wire(*k))
+                        .and_then(|v| v.as_text())
+                        .is_some_and(|s| s.parse::<usize>().is_err())
+                })
+            {
+                return None;
+            }
             super::connector::insertion(&self.base, page, node, limits)
                 .ok()?
                 .0
@@ -404,7 +438,7 @@ impl Run {
                 && transform.is_none()
                 && !matches!(
                     self.changes.last(),
-                    Some(Change::InsertStyledTextBox { .. })
+                    Some(Change::InsertStyledTextBox { .. } | Change::InsertConnector { .. })
                 )
             {
                 Change::InsertTextBox { page, text_box }
@@ -437,7 +471,7 @@ impl Run {
             self.changes.push(*definition);
         }
         self.changes.push(change);
-        self.append = Some((page, kind, ordinal + 1));
+        self.append = Some((page, run));
         Some(super::drawing_path(&slide, kind, ordinal))
     }
 

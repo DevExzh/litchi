@@ -118,3 +118,36 @@ fn nested_group_replay_shares_disjoint_runs_at_each_depth() {
         );
     }
 }
+
+const LINE: &str = r#"<d:connector d:name="Arrow" d:type="line" svg:x1="1cm" svg:y1="2cm" svg:x2="6cm" svg:y2="2cm"/>"#;
+const BOX: &str = r#"<d:frame d:name="Box" svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="1cm"><d:text-box><text:p>x</text:p></d:text-box></d:frame>"#;
+
+fn two_slides(first: &str, second: &str) -> litchi_ops::File {
+    let (head, tail) = FLAT.split_once("<d:frame").unwrap();
+    let (_, end) = tail.split_once("</office:presentation>").unwrap();
+    let source = format!(
+        r#"{head}{first}</d:page><d:page d:name="Two">{second}</d:page></office:presentation>{end}"#
+    );
+    litchi_ops::open_bytes(source.into_bytes()).unwrap()
+}
+
+#[test]
+fn interleaved_drawings_share_history_without_changing_order() {
+    let source = two_slides(BOX, &format!("{LINE}{BOX}").repeat(30));
+    let dump = source.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = blank.batch(dump.items(), mode).unwrap();
+        let raw = super::xml(result.file());
+        let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+        let names: Vec<_> = scene.pages()[1]
+            .objects()
+            .iter()
+            .map(|o| o.name().unwrap())
+            .collect();
+        assert_eq!(names, ["Arrow", "Box"].repeat(30));
+        assert!(
+            result.diagnostics().snapshot_bytes() < 20 * result.file().to_bytes().unwrap().len()
+        );
+    }
+}

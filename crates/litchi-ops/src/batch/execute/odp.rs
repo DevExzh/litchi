@@ -27,7 +27,8 @@ pub(super) fn adds<'i>(
     while let Some((index, next)) = source.peek() {
         if *index >= limits.max_operations()
             || next.parent != items[0].parent
-            || next.kind != items[0].kind
+            || (next.kind.as_deref() == Some("group"))
+                != (items[0].kind.as_deref() == Some("group"))
             || !candidate(next)
         {
             break;
