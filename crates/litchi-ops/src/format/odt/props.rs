@@ -26,6 +26,7 @@ pub(crate) enum Props<'a> {
     Style(StyleRef<'a>),
     Metadata(Box<Metadata>),
     Document(Box<Metadata>, &'a super::Odt),
+    Settings(&'a super::Odt, usize),
     /// A part.
     Part(PartRef<'a>),
     Empty,
@@ -321,13 +322,22 @@ impl<'a> Props<'a> {
                 if let Some(&field) = INDICES.get(index) {
                     metadata_value(metadata, field)
                 } else {
-                    odt.page().ok()??.values.get(index - INDICES.len())?.clone()
+                    setting(odt, index - INDICES.len())
                 }
             },
+            Self::Settings(odt, start) => setting(odt, *start + index),
             Self::Metadata(metadata) => metadata_value(metadata, index),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
             Self::Empty => None,
         }
+    }
+}
+
+fn setting(odt: &super::Odt, index: usize) -> Option<Value<'static>> {
+    if let Some(slot) = index.checked_sub(super::document::PAGE_KEYS.len()) {
+        odt.default_values().ok()??.visible.get(slot)?.clone()
+    } else {
+        odt.page().ok()??.values.get(index)?.clone()
     }
 }
 
