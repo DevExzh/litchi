@@ -1346,32 +1346,28 @@ impl Edit {
         let Some(bucket) = self.inbound.get(id) else {
             return Ok(());
         };
-        if let Some((source_token, kinds)) = bucket.sources.iter().find(|(source_token, _)| {
-            self.token_indices
-                .get(source_token)
-                .is_none_or(|source| *source != selected)
-        }) {
-            let source = self
-                .owner()?
-                .changes
-                .get(
-                    self.token_indices
-                        .get(source_token)
-                        .copied()
-                        .ok_or_else(|| {
-                            Error::InvalidFormat(
-                                "tracked-change inbound index source is missing".to_string(),
-                            )
-                        })?,
+        let changes = &self.owner()?.changes;
+        let mut first = None;
+        for (token, kinds) in &bucket.sources {
+            let index = *self.token_indices.get(token).ok_or_else(|| {
+                Error::InvalidFormat("tracked-change inbound index source is missing".to_string())
+            })?;
+            if index == selected {
+                continue;
+            }
+            let source = changes.get(index).ok_or_else(|| {
+                Error::InvalidFormat(
+                    "tracked-change inbound index source is out of bounds".to_string(),
                 )
-                .ok_or_else(|| {
-                    Error::InvalidFormat(
-                        "tracked-change inbound index source is out of bounds".to_string(),
-                    )
-                })?;
+            })?;
+            let name = source.metadata().id.as_str();
+            if first.is_none_or(|(previous, _)| name < previous) {
+                first = Some((name, kinds));
+            }
+        }
+        if let Some((name, kinds)) = first {
             return invalid(format!(
-                "tracked-change id '{id}' is still referenced by '{}' ({:?})",
-                source.metadata().id,
+                "tracked-change id '{id}' is still referenced by '{name}' ({:?})",
                 kinds.first()?
             ));
         }

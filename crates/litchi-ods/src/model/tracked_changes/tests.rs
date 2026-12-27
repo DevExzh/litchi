@@ -453,3 +453,24 @@ fn tracked_changes_source_envelope_matrix() {
         },
     );
 }
+
+#[test]
+fn removal_names_the_smallest_referring_change() {
+    let info = "<office:change-info><dc:creator>A</dc:creator><dc:date>2026-01-01T00:00:00Z</dc:date></office:change-info>";
+    let xml = format!(
+        r#"{PREFIX}<table:tracked-changes>
+        <table:insertion table:id="base" table:type="row" table:position="0" table:count="1">{info}</table:insertion>
+        <table:insertion table:id="zzz" table:type="row" table:position="1" table:count="1">{info}
+          <table:dependencies><table:dependency table:id="base"/></table:dependencies>
+        </table:insertion>
+        <table:insertion table:id="aaa" table:type="row" table:position="2" table:count="1">{info}
+          <table:dependencies><table:dependency table:id="base"/></table:dependencies>
+        </table:insertion>
+    </table:tracked-changes>{SUFFIX}"#
+    );
+    let snapshot = Snapshot::parse(xml).unwrap();
+    for _ in 0..24 {
+        let error = snapshot.transaction().unwrap().remove("base").unwrap_err();
+        assert!(error.to_string().contains("referenced by 'aaa'"), "{error}");
+    }
+}
