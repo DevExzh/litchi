@@ -280,11 +280,11 @@ fn outer_column_labels_repeat_over_measures_and_inner_fields() {
 }
 
 #[test]
-fn numeric_bounds_on_mixed_labels_are_refused() {
+fn label_ranges_without_a_known_result_are_refused() {
     let file = add(r#""sort":"asc""#)
         .set("/Sheet1/A5", props! {Key::wire("value")=>10})
         .unwrap();
-    for predicate in ["notEquals:10", "between:East:10"] {
+    for predicate in ["notBetween:10:East", "between:East:10"] {
         let e = file
             .set(
                 PATH,
@@ -618,4 +618,35 @@ fn mixed_labels_match_numeric_suffixes_as_text() {
     );
     let next = set(&filtered, r#""labelFilter":"Region:endsWith:1""#);
     assert_eq!(cells(&next, "B6:B6"), [["Grand Total"]]);
+}
+
+#[test]
+fn numeric_label_filters_compare_values_in_the_saved_report() {
+    let mut file = sales();
+    for (row, size) in [(2, 5), (3, 10), (4, 100), (5, 9)] {
+        let path = format!("/Sheet1/A{row}");
+        file = file
+            .set(&path, props! {Key::wire("value") => size})
+            .unwrap();
+    }
+    let add = |filter: &str| {
+        let pivot = PIVOT.replace(
+            r#""rows":"Region""#,
+            &format!(r#""rows":"Region","labelFilter":"Region:{filter}""#),
+        );
+        run(&file, &format!("[{pivot}]"))
+    };
+    let above = add("greaterThan:9");
+    let labels = cells(&above, "B4:B12").concat();
+    assert!(labels.iter().any(|v| v == "10") && labels.iter().any(|v| v == "100"));
+    assert!(!labels.iter().any(|v| v == "5" || v == "9"), "{labels:?}");
+    let equal = set(&above, r#""labelFilter":"Region:equals:10.0""#);
+    let labels = cells(&equal, "B4:B12").concat();
+    assert!(labels.iter().any(|v| v == "10"), "{labels:?}");
+    assert!(!labels.iter().any(|v| v == "100"), "{labels:?}");
+    let error = set::refused(&equal, r#""labelFilter":"Region:lessThan:50%""#);
+    assert_eq!(
+        (error.code(), error.property_wire()),
+        (Code::UnsupportedProperty, Some("labelFilter"))
+    );
 }

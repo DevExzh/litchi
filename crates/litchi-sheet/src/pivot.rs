@@ -330,6 +330,7 @@ impl Report {
     }
 }
 
+mod bound;
 pub mod cache;
 mod calculate;
 mod display;

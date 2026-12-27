@@ -5,7 +5,7 @@ fn pivot() -> File {
     run(&sales(), &format!("[{PIVOT}]"))
 }
 
-fn refused(file: &File, props: &str) -> Error {
+pub(super) fn refused(file: &File, props: &str) -> Error {
     let json = format!(r#"[{{"command":"set","path":"{PATH}","props":{{{props}}}}}]"#);
     let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
     file.apply(&items[0]).err().unwrap()

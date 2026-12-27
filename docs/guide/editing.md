@@ -130,10 +130,18 @@ selects matching row labels.
 The comparisons are `equals`, `notEquals`, `beginsWith`, `endsWith`, `contains`,
 `notContains`, `greaterThan`, `greaterThanEqual`, `lessThan`, `lessThanEqual`,
 `between` and `notBetween`. Give two bounds as in `Region:between:East:North`.
-The bounds cannot contain a comma or colon. The label comparison uses
-literal text. Date filters and wildcard patterns are unsupported. For mixed
-label types, only `endsWith` accepts a numeric operand. Use an empty string
-to clear either filter.
+The bounds cannot contain a comma or colon. `beginsWith`, `endsWith`, `contains`
+and `notContains` search the displayed text. The other comparisons follow Excel:
+
+- A number compares by value with number labels, so `Size:greaterThan:9` keeps
+  10 and `Size:equals:10.0` keeps 10. `greaterThan`, `lessThan`, `between` and
+  the like leave out all other labels, including texts such as `10`. `equals`
+  also keeps texts of the same value, and `notEquals` leaves out only the number.
+- A text compares with text labels. Every number comes before it.
+
+Date labels, wildcard patterns and values that Excel could read as a date, a
+percentage or another number are unsupported. Use an empty string to clear
+either filter.
 
 If a saved range filter has a comma or colon in either bound, `get` omits
 `labelFilter` because its text would be ambiguous. Other edits preserve

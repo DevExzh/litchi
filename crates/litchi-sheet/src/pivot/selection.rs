@@ -1,5 +1,6 @@
 //! Pivot axis order and filters shared by the saved grid and its definition.
 
+use super::bound::Bound;
 use super::calculate::{Datum, Summary};
 use super::grid::{datum, member};
 use super::view::View;
@@ -140,6 +141,98 @@ impl LabelFilter {
         })
     }
 
+    /// Which items of the field pass, by the rules of Excel. A numeric
+    /// bound orders only the numbers of a field, whatever else it holds. It
+    /// equals texts of the same value too, but excludes just the number.
+    /// Numbers come before every text bound.
+    fn keep(&self, items: &[Item], key: fn(&str) -> Box<str>) -> Result<Vec<bool>> {
+        let refuse = |why| unsupported("labelFilter", why);
+        let unclear = || refuse("Excel may read this value as a number or a date");
+        let (a, b) = (key(&self.first), key(&self.second));
+        let low = Bound::of(&self.first);
+        let high = (self.op > 9).then(|| Bound::of(&self.second));
+        // These compare the displayed text of every label.
+        let part = matches!(self.op, 2..=5);
+        let has = |kind: fn(&Item) -> bool| items.iter().any(kind);
+        let ordered = self.op > 5;
+        let symbol = |text: &str| !text.starts_with(char::is_alphabetic);
+        if part {
+        } else if low == Bound::Unclear && self.op != 0 || high == Some(Bound::Unclear) {
+            return Err(unclear());
+        } else if self.op != 0
+            && [&self.first, &self.second].iter().any(|v| {
+                ["true", "false"]
+                    .iter()
+                    .any(|word| v.trim().eq_ignore_ascii_case(word))
+            })
+        {
+            return Err(refuse("only equals can compare with a truth value"));
+        } else if matches!(low, Bound::Number(_)) && has(|item| matches!(item, Item::Error(_))) {
+            return Err(refuse("a number cannot be compared with error labels"));
+        } else if (low == Bound::Text && matches!(high, Some(Bound::Number(_))))
+            || (self.op == 11 && matches!(low, Bound::Number(_)) && high == Some(Bound::Text))
+        {
+            return Err(refuse("a range needs two numbers or two texts"));
+        } else if ordered
+            && low == Bound::Text
+            && (symbol(&a) || (self.op > 9 && symbol(&b)))
+            && has(|item| matches!(item, Item::Number(_)))
+        {
+            return Err(refuse("numbers cannot be compared with this text"));
+        }
+        let mut keep = Vec::new();
+        for item in items {
+            let text;
+            let name = match item {
+                Item::String(s) => s.as_str(),
+                Item::Missing => "(blank)",
+                Item::DateTime(_) => return Err(refuse("date filters require a calendar")),
+                _ => {
+                    text = item.as_string();
+                    &text
+                },
+            };
+            let number = match item {
+                Item::Number(n) => Some(*n),
+                _ => None,
+            };
+            let name = key(name);
+            keep.push(match (low, high) {
+                _ if part => self.matches(&name, &a, &b),
+                (Bound::Number(low), None | Some(Bound::Number(_))) => match self.op {
+                    0 => match item {
+                        Item::String(s) if name != a => match Bound::of(s) {
+                            Bound::Number(n) => n == low,
+                            Bound::Text => false,
+                            Bound::Unclear => return Err(unclear()),
+                        },
+                        _ => name == a || number == Some(low),
+                    },
+                    1 => number != Some(low),
+                    _ => number.is_some_and(|n| {
+                        let high = match high {
+                            Some(Bound::Number(high)) => high,
+                            _ => low,
+                        };
+                        in_order(self.op, n, low, high)
+                    }),
+                },
+                // A range from a number to a text holds nothing.
+                (Bound::Number(_), _) => false,
+                _ if ordered && number.is_some() => matches!(self.op, 8 | 9 | 11),
+                (Bound::Unclear, _)
+                    if name != a
+                        && (number.is_some()
+                            || matches!(item, Item::String(s) if Bound::of(s) != Bound::Text)) =>
+                {
+                    return Err(unclear());
+                },
+                _ => self.matches(&name, &a, &b),
+            });
+        }
+        Ok(keep)
+    }
+
     fn matches(&self, text: &str, a: &str, b: &str) -> bool {
         match self.op {
             0 => text == a,
@@ -148,13 +241,20 @@ impl LabelFilter {
             3 => text.ends_with(a),
             4 => text.contains(a),
             5 => !text.contains(a),
-            6 => text > a,
-            7 => text >= a,
-            8 => text < a,
-            9 => text <= a,
-            10 => a <= text && text <= b,
-            _ => text < a || text > b,
+            op => in_order(op, text, a, b),
         }
+    }
+}
+
+/// The comparisons from `greaterThan` on, as numbered in [`LABELS`].
+fn in_order<T: PartialOrd>(op: usize, value: T, a: T, b: T) -> bool {
+    match op {
+        6 => value > a,
+        7 => value >= a,
+        8 => value < a,
+        9 => value <= a,
+        10 => a <= value && value <= b,
+        _ => value < a || value > b,
     }
 }
 
@@ -206,56 +306,14 @@ fn select(selection: &Selection, source: &Source, view: &mut View) -> Result<Vec
     let mut visible = Vec::new();
     if let Some(label) = &label {
         let column = &source.cache.cache_fields[label.field as usize];
-        let key = source.key;
-        let (a, b) = (key(&label.first), key(&label.second));
-        // Excel compares a suffix to the displayed label even when
-        // the field contains both numbers and strings.
-        if label.op != 3
-            && [&label.first, &label.second]
-                .iter()
-                .any(|v| v.trim().parse::<f64>().is_ok())
-            && column
-                .shared_items
-                .iter()
-                .any(|v| matches!(v, Item::Number(_)))
-            && column
-                .shared_items
-                .iter()
-                .any(|v| !matches!(v, Item::Number(_) | Item::Missing))
-        {
-            return Err(unsupported(
-                "labelFilter",
-                "numeric bounds on mixed pivot labels are ambiguous",
-            ));
-        }
-        let mut keep = Vec::new();
-        for item in &column.shared_items {
-            let text;
-            let name = match item {
-                Item::String(s) => s.as_str(),
-                Item::Missing => "(blank)",
-                Item::DateTime(_) => {
-                    return Err(unsupported(
-                        "labelFilter",
-                        "date filters require a calendar",
-                    ));
-                },
-                _ => {
-                    text = item.as_string();
-                    &text
-                },
-            };
-            keep.push(if label.matches(&key(name), &a, &b) {
+        let keep = label.keep(&column.shared_items, source.key)?;
+        visible.extend(records.iter().map(|row| {
+            if keep[member(&row.values, label.field) as usize] {
                 Inclusion::Both
             } else {
                 Inclusion::Neither
-            });
-        }
-        visible.extend(
-            records
-                .iter()
-                .map(|row| keep[member(&row.values, label.field) as usize]),
-        );
+            }
+        }));
     }
     if top.is_some() || order.by_value() {
         let key = if top.is_some() { "topN" } else { "sort" };
@@ -333,4 +391,127 @@ fn select(selection: &Selection, source: &Source, view: &mut View) -> Result<Vec
     view.top = top.map(|n| (view.rows[0].x, n));
     view.label = label;
     Ok(visible)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(items: &[Item], op: &str, first: &str, second: &str) -> Option<String> {
+        let filter = LabelFilter {
+            field: 0,
+            op: LABELS.iter().position(|label| label.0 == op).unwrap(),
+            first: first.into(),
+            second: second.into(),
+        };
+        let keep = filter.keep(items, |s| s.to_lowercase().into()).ok()?;
+        let names: Vec<_> = items
+            .iter()
+            .zip(keep)
+            .filter(|(_, keep)| *keep)
+            .map(|(item, _)| match item {
+                Item::String(s) => format!("'{s}"),
+                Item::Missing => "-".to_owned(),
+                item => item.as_string(),
+            })
+            .collect();
+        Some(names.join(" "))
+    }
+
+    fn text(s: &str) -> Item {
+        Item::String(s.into())
+    }
+
+    // Excel 2024 kept these labels when it refreshed the filters.
+    #[test]
+    fn label_comparisons_follow_excel() {
+        let mut numbers: Vec<_> = [-4.0, 3.5, 5.0, 9.0, 10.0, 100.0].map(Item::Number).into();
+        numbers.push(Item::Missing);
+        let texts = ["-4", "007", "10", "100", "1e1", "5", "9", "abc"].map(text);
+        let mut mixed: Vec<_> = [5.0, 10.0, 100.0].map(Item::Number).into();
+        mixed.extend(["10", "9", "abc", "x5"].map(text));
+        mixed.extend([Item::Boolean(true), Item::Missing]);
+        let everything = "-4 3.5 5 9 10 100 -";
+        for (items, op, a, b, expected) in [
+            (&numbers[..], "greaterThan", "9", "", "10 100"),
+            (&numbers, "greaterThanEqual", "9", "", "9 10 100"),
+            (&numbers, "lessThan", "9", "", "-4 3.5 5"),
+            (&numbers, "lessThanEqual", "9", "", "-4 3.5 5 9"),
+            (&numbers, "equals", "10.0", "", "10"),
+            (&numbers, "equals", "1e1", "", "10"),
+            (&numbers, "notEquals", "9", "", "-4 3.5 5 10 100 -"),
+            (&numbers, "between", "4", "10", "5 9 10"),
+            (&numbers, "between", "10", "4", ""),
+            (&numbers, "notBetween", "4", "10", "-4 3.5 100"),
+            (&numbers, "greaterThan", "F", "", ""),
+            (&numbers, "lessThan", "F", "", everything),
+            (&numbers, "equals", "F", "", ""),
+            (&numbers, "notEquals", "F", "", everything),
+            (&numbers, "between", "5", "F", ""),
+            (&numbers, "between", "A", "F", ""),
+            (&numbers, "notBetween", "A", "F", everything),
+            (&texts, "greaterThan", "9", "", ""),
+            (&texts, "lessThanEqual", "9", "", ""),
+            (&texts, "between", "4", "10", ""),
+            (&texts, "equals", "10.0", "", "'10 '1e1"),
+            (&texts, "equals", "7", "", "'007"),
+            (
+                &texts,
+                "notEquals",
+                "9",
+                "",
+                "'-4 '007 '10 '100 '1e1 '5 '9 'abc",
+            ),
+            (&texts, "greaterThan", "a", "", "'abc"),
+            (&mixed, "greaterThan", "9", "", "10 100"),
+            (&mixed, "lessThan", "9", "", "5"),
+            (&mixed, "equals", "10", "", "10 '10"),
+            (
+                &mixed,
+                "notEquals",
+                "10",
+                "",
+                "5 100 '10 '9 'abc 'x5 TRUE -",
+            ),
+            (&mixed, "notBetween", "4", "10", "100"),
+            (&mixed, "beginsWith", "1", "", "10 100 '10"),
+            (&mixed, "notContains", "0", "", "5 '9 'abc 'x5 TRUE -"),
+            (&mixed, "greaterThan", "a", "", "'abc 'x5 TRUE"),
+            (&mixed, "lessThan", "a", "", "5 10 100 '10 '9 -"),
+            (&mixed, "between", "4", "b", ""),
+            (&mixed, "equals", "TRUE", "", "TRUE"),
+        ] {
+            assert_eq!(
+                kept(items, op, a, b).as_deref(),
+                Some(expected),
+                "{op} {a} {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn comparisons_without_a_known_result_are_refused() {
+        let numbers = [Item::Number(5.0)];
+        for (op, a, b) in [
+            ("equals", "500%", ""),
+            ("greaterThan", "1/2", ""),
+            ("lessThan", "(x", ""),
+            ("notEquals", "true", ""),
+            ("notBetween", "4", "F"),
+            ("between", "A", "4"),
+        ] {
+            assert_eq!(kept(&numbers, op, a, b), None, "{op} {a} {b}");
+        }
+        let errors = [Item::Error("#N/A".into())];
+        assert_eq!(kept(&errors, "greaterThan", "4", ""), None);
+        assert_eq!(kept(&errors, "notEquals", "z", "").as_deref(), Some("#N/A"));
+        // A date in another spelling could be the same label.
+        let months = [text("2023-10"), text("2023-11")];
+        assert_eq!(kept(&months, "equals", "2023-10", ""), None);
+        let single = [text("2023-10"), text("open")];
+        assert_eq!(
+            kept(&single, "equals", "2023-10", "").as_deref(),
+            Some("'2023-10")
+        );
+    }
 }
