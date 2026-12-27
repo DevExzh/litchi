@@ -9,6 +9,11 @@ pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
     diagnose_expr(format, expr, None).map(|(reason, _)| reason)
 }
 
+const R1C1: (&str, &str) = (
+    "Excel does not accept an R1C1 reference in an A1 rule formula",
+    "Write the reference in A1 notation.",
+);
+
 fn diagnose_expr(
     format: FileFormat,
     expr: &Expr,
@@ -52,7 +57,7 @@ fn diagnose_expr(
                     Some(("The rule refers to a missing external workbook link", "Use an existing workbook link or a local reference."))
                 },
                 Expr::Name(name) if format == FileFormat::Xlsx && r1c1(&name.name) => {
-                    Some(("Excel does not accept an R1C1 reference in an A1 rule formula", "Write the reference in A1 notation."))
+                    Some(R1C1)
                 },
                 Expr::Structured(_) if format == FileFormat::Xlsx => {
                     Some(("Excel does not accept a structured reference in this rule formula", "Refer to the cells directly or use a defined name."))
@@ -130,8 +135,44 @@ pub fn diagnose(
             "Remove the space, for example AND(A1>1).",
         ));
     }
+    if format == FileFormat::Xlsx && relative_r1c1(formula) {
+        return Some(R1C1);
+    }
     let expr = text::parse(formula).ok()?;
     diagnose_expr(format, &expr, external_books)
+}
+
+// Check before parsing. R[1]C[1] has no A1 syntax, and RC[-1] parses as a
+// column of a table. No table can have one of these names.
+fn relative_r1c1(text: &str) -> bool {
+    let (mut quote, mut depth) = (None, 0_usize);
+    for (i, c) in text.char_indices() {
+        if Some(c) == quote {
+            quote = None;
+            continue;
+        }
+        match c {
+            _ if quote.is_some() => {},
+            '"' | '\'' => quote = Some(c),
+            '[' => {
+                let name = text[..i]
+                    .rsplit(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '\\' | '?'))
+                    .next()
+                    .unwrap_or_default();
+                let offset = text[i + 1..].split_once(']').map(|(offset, _)| offset);
+                if depth == 0
+                    && r1c1(name)
+                    && offset.is_some_and(|offset| offset.trim().parse::<i32>().is_ok())
+                {
+                    return true;
+                }
+                depth += 1;
+            },
+            ']' => depth = depth.saturating_sub(1),
+            _ => {},
+        }
+    }
+    false
 }
 
 // Check before parsing. LOG10 can look like a cell, while AND followed
@@ -224,6 +265,28 @@ fn rule_names_cannot_be_r1c1_references() {
         );
     }
     for formula in [
+        "R[1]C[1]>1",
+        "R[-1]C>1",
+        "R[1]C>1",
+        "SUM(R[-2]C:R[-1]C)>1",
+        "Sheet2!R[1]C[1]>1",
+        "RC[-1]",
+        "R2C[1]",
+        "r[1]",
+        "C[1]",
+        "$A$1+R[+2]C3",
+    ] {
+        let reason = text_refusal(FileFormat::Xlsx, formula);
+        assert!(
+            reason.is_some_and(|r| r.contains("R1C1")),
+            "{formula}: {reason:?}"
+        );
+    }
+    for formula in [
+        "[1]Sheet1!A1",
+        "[Book2.xlsx]Sheet1!A1>1",
+        "'C[1]'!A1",
+        r#"A1="R[1]C[1]""#,
         "R1>1",
         "C1",
         "RC1",
