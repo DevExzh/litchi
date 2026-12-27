@@ -14,7 +14,7 @@ pub(super) struct Scope {
     pub at: usize,
     pub close: Option<usize>,
     pub active: Active,
-    pub list_text: Option<Range<usize>>,
+    pub list_text: Vec<Range<usize>>,
 }
 
 struct Lead {
@@ -47,7 +47,7 @@ impl History {
         let mut destination = 0usize;
         let mut mark = None;
         let mut marker_start = None;
-        let mut list_text = None;
+        let mut list_text = Vec::new();
         for (token, span) in tokens.iter().zip(spans).skip(self.offset) {
             if span.start >= range.end {
                 break;
@@ -78,7 +78,7 @@ impl History {
                         if destination == 0
                             && let Some(start) = marker_start.take()
                         {
-                            list_text = Some(start..span.end);
+                            list_text.push(start..span.end);
                         }
                     },
                     _ => {},

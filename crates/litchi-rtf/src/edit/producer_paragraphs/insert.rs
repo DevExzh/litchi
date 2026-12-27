@@ -145,7 +145,14 @@ impl edit::Edit {
             group.append(br"{\pard\par }")?;
         }
         let mut expected = None;
-        let after = if properties.has_appearance() {
+        let default = edit::paragraph_format::default_paragraph(&source);
+        // A plain prefix buffered on an empty document uses the ordinary
+        // body spelling until the first formatted paragraph terminates it.
+        let mut prefix =
+            count == 0 && !rest.is_empty() && !properties.has_appearance() && alignment.is_none();
+        let after = if prefix {
+            edit::ParagraphLayout::from_raw(&default)
+        } else if properties.has_appearance() {
             group.append(br"{\pard\plain\uc1")?;
             let (p, base) = properties.apply(
                 &source,
@@ -164,26 +171,40 @@ impl edit::Edit {
         };
         // Keep the paragraph mark outside the run. In particular, a
         // superscript mark makes Writer apply the preceding alignment.
-        group.append(b"{")?;
-        group.append(&edit::encoded_run_format_controls(run, source.limits())?)?;
-        edit::Writer::new(&mut group)
-            .shared()
-            .write_text(text)
-            .map_err(|error| group.map_io_error(error))?;
-        group.append(br"}\par}")?;
-        let default = edit::paragraph_format::default_paragraph(&source);
+        if !prefix {
+            group.append(b"{")?;
+            group.append(&edit::encoded_run_format_controls(run, source.limits())?)?;
+        }
+        write_item(&mut group, text, prefix)?;
+        let mut encoded = Vec::new();
         for (i, (text, patch)) in rest.iter().enumerate() {
+            if !patch.has_appearance() && patch.alignment.is_none() {
+                if prefix {
+                    group.append(b" ")?;
+                    write_item(&mut group, text, true)?;
+                } else {
+                    // Match an ordinary standalone insertion, including the
+                    // scoped Unicode transport used in producer documents.
+                    group.append(br"{\pard\plain ")?;
+                    encoded.clear();
+                    edit::destination_splice::encode_text(text, false, &mut encoded)?;
+                    group.append(&encoded)?;
+                    group.append(br"\par}")?;
+                }
+                continue;
+            }
+            prefix = false;
             let (p, base) = patch
                 .apply(&source, &default, None)
                 .map_err(|e| e.at_update(i + 1))?;
-            group.append(br"{\pard\plain\uc1")?;
-            appearance::write_controls(&mut group, &p, base.new, &source)?;
+            if patch.has_appearance() {
+                group.append(br"{\pard\plain\uc1")?;
+                appearance::write_controls(&mut group, &p, base.new, &source)?;
+            } else {
+                paragraph_start(&mut group, &source, patch.alignment, patch.layout)?;
+            }
             group.append(b"{")?;
-            edit::Writer::new(&mut group)
-                .shared()
-                .write_text(text)
-                .map_err(|error| group.map_io_error(error))?;
-            group.append(br"}\par}")?;
+            write_item(&mut group, text, false)?;
         }
         let output = edit::splice_body(&bytes, offset..offset, &group.bytes, source.limits())?;
         let snapshot = Package::from_bytes_with_options(&output, source.options())?;
@@ -233,4 +254,12 @@ impl edit::Edit {
         let delta = semantic_changes(&self.operations, &[]);
         Ok(Commit::new(source, snapshot, 1, delta))
     }
+}
+
+fn write_item(group: &mut edit::BoundedVec, text: &str, plain: bool) -> Result<(), Error> {
+    edit::Writer::new(&mut *group)
+        .shared()
+        .write_text(text)
+        .map_err(|error| group.map_io_error(error))?;
+    group.append(if plain { br"\par" } else { br"}\par}" })
 }

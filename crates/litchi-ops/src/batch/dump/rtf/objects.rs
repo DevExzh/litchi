@@ -101,6 +101,13 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     // The text position of a bookmark in a cell is that of the next paragraph.
     let placed = package.tables().is_empty() || !package.has_cell_marks();
     let mut budget = BUDGET;
+    // A best-effort replay keeps both endpoints of each individual edit.
+    // Reserve space for the body and the growing prefix of inline objects.
+    let mut history = SemanticLimits::default().max_snapshot_bytes();
+    let body = package
+        .body()
+        .len()
+        .saturating_add(out.items.len().saturating_mul(256));
     let mut exact = true;
     let blank = if package.notes().is_empty() {
         None
@@ -227,6 +234,16 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             if charge > budget {
                 exact = false;
                 continue;
+            }
+            if matches!(object, Object::Note(_) | Object::Comment(_)) {
+                let endpoints = body
+                    .saturating_add(BUDGET - budget + charge)
+                    .saturating_mul(2);
+                let Some(left) = history.checked_sub(endpoints) else {
+                    exact = false;
+                    continue;
+                };
+                history = left;
             }
             budget -= charge;
             let mut item = BatchItem::new("add");

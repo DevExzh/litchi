@@ -405,7 +405,9 @@ impl Run {
                 return Ok(None);
             }
             let fields = paragraph_properties(props)?;
-            return batch.add(&self.base, p, &fields, &self.limits).map(Some);
+            return batch
+                .add(&self.base, p, &fields, &self.limits, Some(index))
+                .map(Some);
         }
         if self.lists.is_some() {
             return Ok(None);
@@ -653,13 +655,15 @@ impl Run {
 }
 
 fn list_keys(props: &Props<'_>) -> bool {
-    !props.is_empty()
-        && props.iter().all(|(k, _)| {
-            matches!(
-                super::appearance::field(k.as_str()),
-                Some((11 | 12 | 31 | 32, _))
-            )
-        })
+    let mut numbered = false;
+    for (k, _) in props.iter() {
+        match super::appearance::field(k.as_str()) {
+            Some((11 | 12 | 31 | 32, _)) => numbered = true,
+            Some((1, _)) => {},
+            _ => return false,
+        }
+    }
+    numbered
 }
 
 pub(crate) fn deferred_set(props: &Props<'_>) -> bool {

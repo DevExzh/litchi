@@ -63,10 +63,10 @@ pub(super) fn after_structure(
         counter.after += 1;
         counter.dirty |=
             !matches!(slot,Slot::Source(i) if prior.get(*i)==Some(&Some(counter.after)));
-        if counter.dirty
-            && let Some(marker) = history.locate(bytes, &tokens, &spans, range)?.list_text
-        {
-            edits.push((marker, Vec::new()));
+        if counter.dirty {
+            for marker in history.locate(bytes, &tokens, &spans, range)?.list_text {
+                edits.push((marker, Vec::new()));
+            }
         }
     }
     if edits.is_empty() {
@@ -98,10 +98,15 @@ impl crate::edit::Edit {
             // a survivor. The individual editor restores them at that boundary.
             Err(Error::Refused(_)) if positions.len() > 1 => {
                 let mut current = base.clone();
-                for &position in positions.iter().rev() {
+                for (index, &position) in positions.iter().enumerate().rev() {
                     let mut edit = current.edit_with_options(options);
-                    edit.remove_paragraph(litchi_core::Position::new(position))?;
-                    current = edit.commit()?.into_parts().0;
+                    edit.remove_paragraph(litchi_core::Position::new(position))
+                        .map_err(|e| e.at_update(index))?;
+                    current = edit
+                        .commit()
+                        .map_err(|e| e.at_update(index))?
+                        .into_parts()
+                        .0;
                 }
                 Ok(crate::edit::Commit::new(
                     base,

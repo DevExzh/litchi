@@ -1,5 +1,5 @@
-//! Direct removals against one RTF snapshot. Strictly descending
-//! indices keep their meaning after all prior deletions on the same axis.
+//! Direct removals against one RTF snapshot. Non-increasing indices
+//! refer to survivors of prior deletions on the same axis.
 //! Pictures instead resolve against the remaining pictures of a paragraph.
 
 use litchi_core::selector::Path;
@@ -23,6 +23,8 @@ pub(crate) struct Removals {
     base: Rtf,
     axis: Axis,
     removed: Vec<usize>,
+    remaining: usize,
+    items: Vec<usize>,
     first_index: Option<usize>,
 }
 
@@ -32,6 +34,8 @@ impl Removals {
             base: base.clone(),
             axis: Axis::Picture,
             removed: Vec::new(),
+            remaining: 0,
+            items: Vec::new(),
             first_index: None,
         }
     }
@@ -51,7 +55,7 @@ impl Removals {
         &self,
         target: &TargetArg<'_>,
         limits: &SemanticLimits,
-    ) -> Option<(Axis, usize)> {
+    ) -> Option<(Axis, usize, usize)> {
         use super::destination::DirectPath;
         use coalesce::Target;
         let path = target.path()?;
@@ -79,7 +83,11 @@ impl Removals {
                 return None;
             }
             if let Some(&last) = self.removed.last() {
-                return (self.axis == axis && i < last).then_some((axis, i));
+                return (self.axis == axis && i <= last && i < self.remaining).then_some((
+                    axis,
+                    i,
+                    self.remaining,
+                ));
             }
             let count = match axis {
                 Axis::Note(foot) => doc.notes().iter().filter(|n| n.is_footnote == foot).count(),
@@ -96,7 +104,7 @@ impl Removals {
                 },
                 _ => return None,
             };
-            return (i < count).then_some((axis, i));
+            return (i < count).then_some((axis, i, count));
         }
         if self.axis != Axis::Picture {
             return None;
@@ -109,20 +117,30 @@ impl Removals {
         )
         .filter(|index| !self.removed.contains(index))
         .nth(ordinal)
-        .map(|i| (Axis::Picture, i))
+        .map(|i| (Axis::Picture, i, 0))
     }
 
-    pub(crate) fn stage(&mut self, (axis, position): (Axis, usize), index: usize) {
+    pub(crate) fn stage(&mut self, (axis, position, count): (Axis, usize, usize), index: usize) {
         self.axis = axis;
+        self.remaining = count.saturating_sub(1);
         self.first_index.get_or_insert(index);
         self.removed.push(position);
+        self.items.push(index);
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
         use litchi_rtf::edit::{StoryId, StoryPlaces, StoryUpdate};
         self.base.admit_edit()?;
-        let mut indices = self.removed;
-        indices.reverse();
+        let mut indices: Vec<_> = self.removed.iter().copied().rev().collect();
+        // In ascending rank order each deletion occupies the first original
+        // slot at or after its rank that is not already selected.
+        if self.axis != Axis::Picture {
+            let mut next = 0;
+            for i in &mut indices {
+                *i = (*i).max(next);
+                next = *i + 1;
+            }
+        }
         let doc = self.base.package();
         let mut edit = super::native_edit(&self.base, limits)?;
         let native = match self.axis {
@@ -148,7 +166,23 @@ impl Removals {
                 edit.remove_paragraph(litchi_core::Position::new(indices[0]))?;
                 edit.commit()?
             },
-            Axis::Paragraph => edit.commit_numbered_removals(&indices)?,
+            Axis::Paragraph => edit.commit_numbered_removals(&indices).map_err(|error| {
+                let litchi_rtf::edit::Error::Update { index, source } = error else {
+                    return crate::Error::from(error);
+                };
+                let error = crate::Error::from(*source);
+                // Follow just the rejected original slot through the staged
+                // deletions, including repeated ranks on the surviving axis.
+                if let Some(mut rank) = indices.get(index).copied() {
+                    for (&target, &item) in self.removed.iter().zip(&self.items) {
+                        if rank == target {
+                            return error.with_item(item);
+                        }
+                        rank -= usize::from(target < rank);
+                    }
+                }
+                error
+            })?,
             Axis::Picture => {
                 indices.sort_unstable();
                 let commit = destination::remove_pictures(&self.base, &indices, limits)?;

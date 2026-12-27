@@ -8485,6 +8485,7 @@ fn scan_run_sources(
     let mut ignored_group_depth = 0usize;
     let mut detached = run_fields::Detached::default();
     let mut text_offset = 0usize;
+    let mut suffix_start = None;
     let mut token_index = 0usize;
     while token_index < tokens.len() {
         let token = tokens
@@ -8569,7 +8570,7 @@ fn scan_run_sources(
                     let start = absolute_span
                         .start
                         .checked_add(leading)
-                        .and_then(|start| start.checked_add(current_text_offset))
+                        .map(|start| suffix_start.take().unwrap_or(start))
                         .ok_or(Error::InputTooLarge {
                             observed: usize::MAX,
                             limit: source.limits().max_input_bytes(),
@@ -8671,16 +8672,25 @@ fn scan_run_sources(
                                     spans.get(fallback_cursor).ok_or(Error::unsupported_source(
                                         "ordinary Unicode fallback span disappeared",
                                     ))?;
+                                let raw = body_bytes
+                                    .get(fallback_span.clone())
+                                    .ok_or(Error::PatchConflict)?;
+                                let consumed = run_fields::fallback_prefix(
+                                    raw,
+                                    remaining_fallback,
+                                    prefix_bytes,
+                                )?;
                                 partial_fallback_end = Some(
                                     fallback_span
                                         .start
-                                        .checked_add(prefix_bytes)
+                                        .checked_add(consumed)
                                         .and_then(|end| end.checked_add(body_span.start))
                                         .ok_or(Error::InputTooLarge {
                                             observed: usize::MAX,
                                             limit: source.limits().max_input_bytes(),
                                         })?,
                                 );
+                                suffix_start = partial_fallback_end;
                                 text_offset = prefix_bytes;
                                 break;
                             }

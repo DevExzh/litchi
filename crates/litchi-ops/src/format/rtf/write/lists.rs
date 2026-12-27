@@ -280,21 +280,21 @@ pub(super) fn set(
     )?;
     let mut batch = Batch::new(file, 0);
     for &pos in positions {
-        batch.add(file, pos, fields, limits)?;
+        batch.add(file, pos, fields, limits, None)?;
     }
     batch.commit(file, limits)
 }
 
-/// Strictly increasing exact paragraph paths can use the same publication
-/// as a selection. A repeated or earlier target needs the published state.
+/// Distinct monotone paragraph paths can share a publication. Resolve
+/// continuations in command order before visiting targets in source order.
 pub(super) struct Batch {
     pub(super) first: usize,
-    bindings: Vec<Option<Binding>>,
+    bindings: Vec<(Option<Binding>, litchi_rtf::Alignment)>,
     planner: Planner,
     tables: RunTables,
     positions: Vec<Position>,
     patches: Vec<ParagraphAppearance>,
-    key: String,
+    origins: Vec<(Option<usize>, Box<str>)>,
 }
 
 impl Batch {
@@ -305,19 +305,26 @@ impl Batch {
                 .package()
                 .body()
                 .paragraphs()
-                .map(|p| binding(p.format()))
+                .map(|p| (binding(p.format()), p.format().alignment()))
                 .collect(),
             planner: Planner::default(),
             tables: RunTables::new(file.package()),
             positions: Vec::new(),
             patches: Vec::new(),
-            key: String::new(),
+            origins: Vec::new(),
         }
     }
 
     pub(super) fn accepts(&self, position: Position, limits: &SemanticLimits) -> bool {
-        self.positions.last().is_none_or(|&p| p < position)
-            && self.positions.len() < limits.max_expanded_targets()
+        if self.positions.len() >= limits.max_expanded_targets() {
+            return false;
+        }
+        match self.positions.as_slice() {
+            [] => true,
+            [p] => *p != position,
+            [first, .., last] if first < last => *last < position,
+            [.., last] => *last > position,
+        }
     }
 
     pub(super) fn add(
@@ -326,14 +333,14 @@ impl Batch {
         position: Position,
         fields: &ParagraphProperties<'_>,
         limits: &SemanticLimits,
+        item: Option<usize>,
     ) -> Result<bool> {
         let index = position.get();
         let previous = index
             .checked_sub(1)
             .and_then(|i| self.bindings.get(i))
-            .copied()
-            .flatten();
-        let current = self
+            .and_then(|b| b.0);
+        let (current, alignment) = self
             .bindings
             .get_mut(index)
             .ok_or_else(|| Error::new(Code::PathNotFound, "RTF paragraph does not exist"))?;
@@ -353,29 +360,50 @@ impl Batch {
                 .saturating_add(self.tables.staged_bytes()),
             limits.max_staged_bytes(),
         )?;
-        if self.key.is_empty() {
-            self.key.push_str(
+        self.origins.push((
+            item,
+            Box::from(
                 fields
                     .appearance
                     .iter()
                     .find(|f| matches!(f.0, 11 | 12 | 31 | 32))
                     .map_or("listStyle", |f| f.1),
-            );
-        }
-        let changed = patch.numbering.flatten() != *current;
+            ),
+        ));
+        let changed = patch.numbering.flatten() != *current
+            || patch.alignment.is_some_and(|a| a != *alignment);
         *current = patch.numbering.flatten();
         self.positions.push(position);
         self.patches.push(patch);
         Ok(changed)
     }
 
-    pub(super) fn commit(self, file: &Rtf, limits: &SemanticLimits) -> Result<Commit> {
+    pub(super) fn commit(mut self, file: &Rtf, limits: &SemanticLimits) -> Result<Commit> {
+        if self.positions.first() > self.positions.last() {
+            self.positions.reverse();
+            self.patches.reverse();
+            self.origins.reverse();
+        }
         let native = self
             .tables
             .commit(native_edit(file, limits)?, |edit| {
                 edit.commit_paragraph_appearances(&self.positions, &self.patches)
             })
-            .map_err(|e| appearance::refusal(e, &self.key))?;
+            .map_err(|e| {
+                let (index, cause) = match e {
+                    litchi_rtf::edit::Error::Update { index, source } => (index, *source),
+                    _ => (0, e),
+                };
+                let Some((item, key)) = self.origins.get(index) else {
+                    return Error::from(cause);
+                };
+                let error = appearance::refusal(cause, key);
+                if let Some(n) = item {
+                    error.with_item(*n)
+                } else {
+                    error
+                }
+            })?;
         publish_format(file, native, limits)
     }
 }

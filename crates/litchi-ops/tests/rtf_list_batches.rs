@@ -142,3 +142,107 @@ fn joined_removals_preserve_inherited_controls() {
         assert_eq!(combined.to_bytes().unwrap(), separate.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn large_inline_dumps_budget_for_individual_snapshots() {
+    for group in [
+        r"{\uc1{\*\atnid }{\*\atnauthor }\chatn{\*\annotation Z}}",
+        r"{\super\chftn{\footnote\pard\plain Z}}",
+    ] {
+        let file = open_bytes(
+            format!(r"{{\rtf1\ansi\pard Text{}\par}}", group.repeat(10_000)).into_bytes(),
+        )
+        .unwrap();
+        let dump = file.dump().unwrap();
+        assert!(!dump.warnings().is_empty());
+        // A best-effort replay retains both endpoints of every operation.
+        let n = dump.items().len();
+        assert!(n > 3 && n * n * group.len() < 256 * 1024 * 1024, "{n}");
+    }
+}
+
+fn matches_separate(file: &File, commands: &[String]) {
+    let together = apply(file, commands, 2);
+    let mut separate = open_bytes(file.to_bytes().unwrap()).unwrap();
+    for command in commands {
+        separate = apply(&separate, std::slice::from_ref(command), 1);
+    }
+    assert!(together.to_bytes().unwrap() == separate.to_bytes().unwrap());
+}
+#[test]
+fn mixed_paragraph_encoding_matches_separate_additions() {
+    for base in [create(FileFormat::Rtf).unwrap(), numbered()] {
+        for first in [0, 1] {
+            let items: Vec<_> = (first..6)
+                .map(|i| {
+                    add(
+                        i,
+                        if i % 2 == 0 {
+                            ""
+                        } else {
+                            r#","listStyle":"ordered""#
+                        },
+                    )
+                })
+                .collect();
+            matches_separate(&base, &items);
+        }
+    }
+}
+
+#[test]
+fn aligned_appends_and_list_changes_join_in_either_direction() {
+    let items: Vec<_> = (0..10)
+        .map(|i| {
+            add(
+                i,
+                if i % 2 == 0 {
+                    r#","align":"left""#
+                } else {
+                    r#","align":"right","listStyle":"ordered""#
+                },
+            )
+        })
+        .collect();
+    matches_separate(&create(FileFormat::Rtf).unwrap(), &items);
+    let mut changes: Vec<_>=(1..=10).map(|i|format!(r#"{{"command":"set","path":"/body/p[{i}]","props":{{"align":"center","listStyle":"bullet"}}}}"#)).collect();
+    matches_separate(&numbered(), &changes);
+    changes.reverse();
+    matches_separate(&numbered(), &changes);
+}
+#[test]
+fn repeated_removals_follow_survivors() {
+    let paragraphs =
+        [3, 3, 2, 1, 1].map(|i| format!(r#"{{"command":"remove","path":"/body/p[{i}]"}}"#));
+    matches_separate(&numbered(), &paragraphs);
+    let original = open_bytes(br"{\rtf1\ansi\pard Text\par}".as_slice()).unwrap();
+    for (kind, path) in [
+        ("comment", "/comments/comment"),
+        ("footnote", "/footnote"),
+        ("endnote", "/endnote"),
+    ] {
+        let adds:Vec<_>=(1..=8).map(|i|format!(r#"{{"command":"add","type":"{kind}","parent":"/body/p[1]","props":{{"text":"Note{i}"}}}}"#)).collect();
+        let file = apply(&original, &adds, 1);
+        let removes =
+            [3, 3, 2, 1, 1].map(|i| format!(r#"{{"command":"remove","path":"{path}[{i}]"}}"#));
+        matches_separate(&file, &removes);
+    }
+}
+
+#[test]
+fn deferred_failures_name_the_original_command_and_key() {
+    let file = inherited(r"\pard A\par\pard{\*\pn\pnlvlblt{\pntxtb X}}B\par");
+    let json=br#"[{"command":"set","path":"/body/p[1]","props":{"listStyle":"bullet"}},{"command":"set","path":"/body/p[2]","props":{"NuMiD":1}}]"#;
+    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1), "{error}");
+    assert_eq!(error.property_wire(), Some("NuMiD"));
+    let file = inherited(r"\pard A\par\pard\unknownkeep B\par\pard C\par");
+    let json =
+        br#"[{"command":"remove","path":"/body/p[3]"},{"command":"remove","path":"/body/p[2]"}]"#;
+    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    assert_eq!(
+        file.batch(&items, BatchMode::Atomic).unwrap_err().item(),
+        Some(1)
+    );
+}
