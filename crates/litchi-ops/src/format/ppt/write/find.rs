@@ -16,7 +16,6 @@
 //! searched and refused when they would change (the native editor
 //! addresses direct slide shapes only). Format properties are refused.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use litchi_core::{FileFormat, Position};
@@ -51,7 +50,6 @@ struct Key {
     paragraph: usize,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Holder {
     /// A direct slide shape (`None` target: nested in a group).
     Shape {
@@ -268,25 +266,20 @@ fn commit(
     limits: &SemanticLimits,
     find: Option<(crate::find::Matcher<'_>, usize)>,
 ) -> Result<WriteCommit> {
-    let mut changed = BTreeMap::new();
-    for change in changes {
-        let key = &keys[change.run];
-        let original = &texts[key.text];
-        let (_, paragraphs) = changed
-            .entry(&original.holder)
-            .or_insert_with(|| (original, original.paragraphs.clone()));
-        let slot = paragraphs.get_mut(key.paragraph).ok_or_else(|| {
-            Error::new(
-                Code::InternalError,
-                "a PPT paragraph vanished from its shape",
-            )
-        })?;
-        *slot = change.text;
-    }
-    let mut plans = Vec::with_capacity(changed.len());
-    for (holder, (original, paragraphs)) in changed {
+    // Both surface planners emit changes in run order. Consume each
+    // holder once and keep the original publication order, with notes last.
+    let mut changes = changes.into_iter().peekable();
+    let mut plans = Vec::new();
+    let mut notes = Vec::new();
+    while let Some(first) = changes.peek() {
+        let index = keys[first.run].text;
+        let original = &texts[index];
+        let mut paragraphs = original.paragraphs.clone();
+        while let Some(change) = changes.next_if(|c| keys[c.run].text == index) {
+            paragraphs[keys[change.run].paragraph] = change.text;
+        }
         let text = paragraphs.join("\r");
-        plans.push(match *holder {
+        plans.push(match original.holder {
             Holder::Shape {
                 target: Some((slide, shape)),
                 ..
@@ -334,12 +327,16 @@ fn commit(
                     "a nested PPT shape was planned for a change",
                 ));
             },
-            Holder::Notes(slide) => Plan::Notes(SlideTextPlan {
-                position: Position::new(slide),
-                text,
-            }),
+            Holder::Notes(slide) => {
+                notes.push(Plan::Notes(SlideTextPlan {
+                    position: Position::new(slide),
+                    text,
+                }));
+                continue;
+            },
         });
     }
+    plans.append(&mut notes);
     let native = stage_plans(
         file,
         plans,
