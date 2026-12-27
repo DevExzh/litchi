@@ -493,3 +493,38 @@ fn direct_pagination_overrides_style_and_numbering_in_either_order() {
         assert_eq!(property(file, FIRST, "outlineLvl"), "1");
     }
 }
+
+#[test]
+fn oversized_paragraph_dumps_replay_the_body_text_with_a_warning() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+    for text in [
+        "a".repeat(litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS),
+        r"\pard\keepn abc\par ".repeat(SemanticLimits::default().max_operations() / 2),
+    ] {
+        let input = format!(r"{{\rtf1\ansi {text}}}");
+        let original = open_bytes(input.as_bytes()).unwrap();
+        let dump = original.dump().unwrap();
+        assert_eq!(dump.warnings().len(), 1);
+        let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+        assert_eq!(original.text().unwrap(), replay.file().text().unwrap());
+    }
+}
+
+#[test]
+fn oversized_plain_text_stops_on_a_character_boundary_and_warns() {
+    let budget = SemanticLimits::default().max_staged_bytes()
+        - std::mem::size_of::<litchi_rtf::edit::ParagraphTextReplacement>();
+    let input = format!(r"{{\rtf1\ansi A\par {}\u8364?}}", "b".repeat(budget - 3));
+    let original = open_bytes(input.as_bytes()).unwrap();
+    let dump = original.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("omitting the rest"))
+    );
+    let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+    let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+    let text = replay.file().text().unwrap();
+    assert_eq!(text.len(), budget - 1);
+    assert!(text.starts_with("A\nb"));
+}

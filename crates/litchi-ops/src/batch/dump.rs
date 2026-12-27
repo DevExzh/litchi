@@ -1117,10 +1117,22 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Body {
+            #[cfg(feature = "rtf")]
+            if let Node::Rtf(node) = &child
+                && rtf::needs_plain_text(node.file())
+            {
+                rtf::plain_text(out, node.file());
+                continue;
+            }
             body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
             #[cfg(feature = "rtf")]
             if let Node::Rtf(node) = &child {
                 let file = node.file();
+                if out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+                {
+                    rtf::plain_text(out, file);
+                    continue;
+                }
                 rtf::objects::append(out, file, "/body");
                 rtf::stories::append(out, file, &doc)?;
             }

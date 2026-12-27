@@ -72,7 +72,9 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
             let kind = usize::from(!is_header(native));
             let path = format!("/{}[{}]", ELEMENTS[kind].as_str(), counts[kind] + 1);
             let copied = match file.read_story(section, index) {
-                Some(story) if story.package().tables().is_empty() => {
+                Some(story)
+                    if story.package().tables().is_empty() && !super::needs_plain_text(&story) =>
+                {
                     let file = File::Rtf(story.clone());
                     body(out, &file.get("/body")?, &path, doc, false)?;
                     super::objects::append(out, &story, &path);

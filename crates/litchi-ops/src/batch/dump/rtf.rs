@@ -296,3 +296,63 @@ pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>)
         );
     }
 }
+
+/// A replayed run needs one Unicode control per UTF-16 unit. A plain
+/// body replacement can use literal spans and preserve paragraph breaks.
+pub(super) fn needs_plain_text(file: &crate::format::rtf::Rtf) -> bool {
+    let package = file.package();
+    package.paragraph_count() >= SemanticLimits::default().max_operations()
+        || file.near_replay_limit()
+            && package
+                .text()
+                .encode_utf16()
+                .count()
+                .saturating_add(package.paragraph_count().saturating_mul(160))
+                .saturating_add(package.raw().blocks().len().saturating_mul(64))
+                >= litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS
+}
+
+/// Keep only the body text when its individual paragraphs and runs
+/// would exhaust the limits before the rest of the document can replay.
+pub(super) fn plain_text(out: &mut Out, file: &crate::format::rtf::Rtf) {
+    out.items.truncate(1);
+    let text = file.package().text();
+    let mut end = 0;
+    let mut events = litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS - 64;
+    // The plain paragraph addition and replacement are separate edits.
+    // The latter charges its action and the complete replacement text.
+    let budget = SemanticLimits::default().max_staged_bytes()
+        - std::mem::size_of::<litchi_rtf::edit::ParagraphTextReplacement>();
+    for ch in text.chars() {
+        // Escapes and their fallback bytes can split a literal span.
+        let cost = match ch {
+            '\n' | '\t' | '\\' | '{' | '}' => 2,
+            ch if ch.is_control() => break,
+            ch if ch.is_ascii() => 0,
+            ch => 2 * ch.len_utf16() + 1,
+        };
+        if cost > events || end + ch.len_utf8() > budget {
+            break;
+        }
+        events -= cost;
+        end += ch.len_utf8();
+    }
+    if let Some(body) = text.get(..end).filter(|s| !s.is_empty()) {
+        let props = |s: &str| Props::new().with(Key::wire("text"), s.to_owned());
+        // Adding a paragraph rejects embedded breaks. A single literal
+        // gives the subsequent multiline replacement an editable span.
+        if body.contains(['\n', '\t']) {
+            out.add("/body", ElementKind::Paragraph, props(" "));
+            out.set("/body/p[1]", props(body));
+        } else {
+            out.add("/body", ElementKind::Paragraph, props(body));
+        }
+    }
+    let reason = if end == text.len() {
+        "RTF replay limits allow only plain body text, omitting formatting and other content"
+    } else {
+        "RTF replay limits allow only the beginning of the plain body text, omitting the rest"
+    };
+    out.warnings
+        .push(Error::new(Code::UnsupportedProperty, reason).with_format(FileFormat::Rtf));
+}
