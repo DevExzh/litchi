@@ -11,6 +11,7 @@ pub(super) struct Lists {
     definitions: ListTable<'static>,
     overrides: ListOverrideTable,
     next: i32,
+    definitions_in_use: std::collections::HashSet<i32>,
     unused: i32,
     unresolved: std::collections::HashSet<i32>,
 }
@@ -25,6 +26,22 @@ impl RunTables {
         Ok(self.layout()?.highest_list)
     }
 
+    /// Smallest free positive paragraph override, independently of the
+    /// list definition IDs. Word uses compact numbers for these references.
+    ///
+    /// # Errors
+    /// Refuses unreadable header tables or an exhausted override namespace.
+    pub fn next_list_override(&mut self) -> Result<i32, Error> {
+        let layout = self.layout()?;
+        while layout.list_refs.contains(&layout.next_override) {
+            layout.next_override = layout
+                .next_override
+                .checked_add(1)
+                .ok_or(Error::unsupported_source("no free RTF list override"))?;
+        }
+        Ok(layout.next_override)
+    }
+
     /// Stage a nine-level list and its override. The override number is
     /// the paragraph's \ls value. Word derives the counters from the levels.
     ///
@@ -37,14 +54,9 @@ impl RunTables {
             ));
         }
         let lists = self.lists.get_or_insert_with(|| {
-            let next = self
-                .source
-                .lists()
-                .iter()
-                .map(|l| l.id)
-                .max()
-                .unwrap_or(0)
-                .max(0);
+            let mut definitions_in_use = std::collections::HashSet::new();
+            definitions_in_use.extend(self.source.lists().iter().map(|l| l.id));
+            definitions_in_use.extend(self.source.list_overrides().iter().map(|l| l.list_id));
             // Keep unbound references free in both tables. Negative IDs
             // are reserved separately for unnumbered slots.
             let mut unresolved = self
@@ -57,9 +69,9 @@ impl RunTables {
                     unresolved.remove(&entry.index);
                 }
             }
-            unresolved.extend(self.source.lists().iter().map(|l| l.id).filter(|&n| n < 0));
+
             Box::new(Lists {
-                next,
+                definitions_in_use,
                 // Word refuses a definition with list ID -1. Allocate
                 // downward starting at -2, skipping existing negative IDs.
                 unused: -1,
@@ -72,7 +84,9 @@ impl RunTables {
                 .next
                 .checked_add(1)
                 .ok_or(Error::unsupported_source("no free RTF list id"))?;
-            if !lists.unresolved.contains(&lists.next) {
+            if !lists.unresolved.contains(&lists.next)
+                && !lists.definitions_in_use.contains(&lists.next)
+            {
                 break;
             }
         }
@@ -84,7 +98,9 @@ impl RunTables {
         while lists.unresolved.contains(&(ordinal as i32)) {
             loop {
                 lists.unused -= 1;
-                if !lists.unresolved.contains(&lists.unused) {
+                if !lists.unresolved.contains(&lists.unused)
+                    && !lists.definitions_in_use.contains(&lists.unused)
+                {
                     break;
                 }
             }

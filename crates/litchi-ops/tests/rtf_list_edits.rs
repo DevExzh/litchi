@@ -358,7 +358,7 @@ fn explicit_then_automatic_ids_match_separate_commands() {
         assert_eq!(prop(&together, 3, "numId"), prop(&separate, 3, "numId"));
         assert_eq!(
             prop(&together, 3, "numId"),
-            Some((id.max(definition + 1) + 1).to_string())
+            Some(if id == 2 { "3" } else { "2" }.to_owned())
         );
     }
 }
@@ -520,4 +520,21 @@ fn large_run_keeps_its_text_and_font_at_the_event_limit() {
     let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
     assert!(doc.text().trim_end() == text);
     assert!(String::from_utf8_lossy(&bytes).contains("Arial"));
+}
+
+#[test]
+fn compact_overrides_ignore_large_definition_numbers() {
+    for n in [1699926391, i32::MAX] {
+        let raw = three_items().replace(r"\listid1", &format!(r"\listid{n}"));
+        let file = edit(
+            &open_bytes(raw.into_bytes()).unwrap(),
+            r#"[
+          {"command":"add","parent":"/body","type":"p","props":{"text":"Bullet","listStyle":"bullet"}},
+          {"command":"add","parent":"/body","type":"p","props":{"text":"Restart","listStyle":"ordered","start":3}}
+        ]"#,
+        );
+        assert_eq!(prop(&file, 4, "numId").as_deref(), Some("2"));
+        assert_eq!(prop(&file, 5, "numId").as_deref(), Some("3"));
+        assert_eq!(prop(&file, 5, "start").as_deref(), Some("3"));
+    }
 }
