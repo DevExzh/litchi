@@ -155,10 +155,10 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
     let facts = commit.diagnostics();
     let boxes: Vec<_> = boxes.into_iter().map(|b| b.0.len()).collect();
     let commits = facts.commits();
-    // Each patch may name the slide and its relationships, and hold a target
-    // for each jump, before and after the edit.
-    let jumps = all.iter().filter_map(jump).map(str::len).sum::<usize>();
-    let place = 8 * (digits(i as i64 + 1) - 1) + 2 * jumps;
+    // Each patch may name the slide and its relationships, and holds the
+    // target of the shared jump before and after the edit.
+    let target = all.iter().find_map(jump).map_or(0, str::len);
+    let place = 8 * (digits(i as i64 + 1) - 1) + 2 * target;
     Some(Exact {
         rest: xml.len() - boxes.iter().sum::<usize>() + longer,
         boxes,

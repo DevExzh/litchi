@@ -407,7 +407,7 @@ fn a_slide_with_jumps_is_measured_on_a_deck_of_one_slide() {
             out.add(&slide, ElementKind::Shape, props(&shape));
         }
     }
-    let costs: Vec<_> = (0..12)
+    let mut costs: Vec<_> = (0..12)
         .map(|i| {
             let items = &out.items[range(&out, &slides, i)];
             let commit = measure::replay(&out, items, &vec![true; items.len()]).unwrap();
@@ -429,4 +429,25 @@ fn a_slide_with_jumps_is_measured_on_a_deck_of_one_slide() {
     let before = [&xml[..last.start], &xml[last.end..]].concat();
     let read = litchi_pptx::media_parts::strings::slide(&before).unwrap();
     assert!((read..read + 100).contains(&costs[11].strings), "{read}");
+
+    // The patch of each table holds all relationships of its slide.
+    for _ in 0..40 {
+        let mut table = props(&[("data", "x")]);
+        for flag in ["firstRow", "bandedRows"] {
+            table.push(crate::Key::wire(flag), crate::PropValue::Bool(false));
+        }
+        out.add("/slide[12]", ElementKind::Table, table);
+    }
+    let exact = measure::slide(&out, &slides, 11).unwrap();
+    costs[11] = Charge::read(&out, &slides, 11, Some(&exact));
+    let blank = crate::create(FileFormat::Pptx).unwrap();
+    let commit = blank
+        .batch(out.items.clone(), crate::BatchMode::Atomic)
+        .unwrap();
+    let actual = commit.diagnostics().snapshot_bytes();
+    let plan = admit(&out, &costs, 0).history;
+    assert!(
+        plan >= actual && plan - actual < actual / 20,
+        "{plan} {actual}"
+    );
 }

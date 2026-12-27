@@ -18,7 +18,7 @@ const SLIDE: usize = 1400;
 /// added, and what each slide before it contributes to them.
 const PRESENTATION: usize = 17_300;
 const LISTED: usize = 1120;
-/// What the patch of a commit holds beside the changed parts.
+/// What the patch of a commit holds beside the slide and its links.
 const PATCH: usize = 520;
 /// The time nodes of a usual effect.
 const EFFECT: usize = 1500;
@@ -171,6 +171,13 @@ struct Exact {
     history: usize,
 }
 
+// A patch retains each relationship and, when the part changes, its XML.
+// Account for percent-encoded address bytes and XML entities.
+fn relationship(target: &str) -> (usize, usize) {
+    let encoded = target.len() + 2 * target.bytes().filter(|b| !b.is_ascii_graphic()).count();
+    (100 + encoded, 192 + attribute_bytes(target).max(encoded))
+}
+
 impl Charge {
     fn read(out: &Out, slides: &[Slide], i: usize, exact: Option<&Exact>) -> Self {
         let slide = &slides[i];
@@ -199,11 +206,14 @@ impl Charge {
             cost.bytes += own.bytes;
             cost.strings += own.strings;
         }
-        let mut previous_link = None;
-        let mut links = 400usize;
+        // Every patch of the slide holds all of its relationships twice.
         // The measured replay gives all jumps one target, so it lacks the
-        // relationships of the others in this and each later link commit.
-        let (mut jump, mut absent, mut retargeted) = (None, 0usize, 0usize);
+        // relationships of the others.
+        let mut targets = std::collections::HashSet::new();
+        let (mut links, mut absent, mut retargeted) = (0usize, 0usize, 0usize);
+        // A patch that adds a relationship also holds their part twice.
+        let (mut part, mut absent_part) = (400usize, 0usize);
+        let mut jumped = false;
         let mut adding = false;
         let mut run_end = 0;
         let mut separate = false;
@@ -213,12 +223,10 @@ impl Charge {
         let (mut parts, mut parted_history) = (0, 0usize);
         for (index, item) in items.iter().enumerate().skip(1) {
             if item.kind.as_deref() == Some("table") {
-                cost.grids.push(Grid::read(
-                    &items[index..],
-                    slide.first + index,
-                    &cost,
-                    index < last,
-                ));
+                let mut grid =
+                    Grid::read(&items[index..], slide.first + index, &cost, index < last);
+                grid.before = grid.before.saturating_add(links);
+                cost.grids.push(grid);
                 parted |= adding;
                 adding = false;
                 continue;
@@ -247,6 +255,10 @@ impl Charge {
             if let Some(src) = property(item, "src") {
                 // Encoded picture data is stored once outside the slide.
                 cost.history = cost.history.saturating_add(src.len() + 1024);
+                // A reused part may still need a slide-local relationship.
+                links += 144;
+                part += 192;
+                cost.history = cost.history.saturating_add(2 * part);
             }
             let join = shape && !separate && !moved;
             let added = match &mut boxes {
@@ -259,11 +271,29 @@ impl Charge {
                         cost.strings = cost.strings.saturating_add(added.strings);
                     }
                     added.bytes
-                },
+                }
             };
+            if let Some(target) = link
+                && targets.insert(target)
+            {
+                let (own, markup) = relationship(target);
+                links += own;
+                part += markup;
+                cost.history = cost.history.saturating_add(2 * part);
+                if jumped && measure::jump(item).is_some() {
+                    absent += own;
+                    absent_part += markup;
+                    retargeted = retargeted.saturating_add(2 * part);
+                } else {
+                    retargeted = retargeted.saturating_add(2 * absent_part);
+                }
+                jumped |= measure::jump(item).is_some();
+            }
             if !(adding && join) {
                 cost.commits += 1;
-                let before = cost.bytes.saturating_mul(2).saturating_add(PATCH);
+                let before = cost.bytes.saturating_add(links);
+                let before = before.saturating_mul(2).saturating_add(PATCH);
+                retargeted = retargeted.saturating_add(2 * absent);
                 cost.history = cost.history.saturating_add(before);
                 if parted && join {
                     parts += 1;
@@ -277,25 +307,8 @@ impl Charge {
                 cost.commits += 1;
                 cost.history = cost
                     .history
-                    .saturating_add(cost.bytes.saturating_mul(2))
+                    .saturating_add(cost.bytes.saturating_add(links).saturating_mul(2))
                     .saturating_add(PATCH);
-            }
-            if let Some(url) = link
-                && previous_link != link
-            {
-                // The commit also retains the relationships of the slide.
-                let own = 192 + attribute_bytes(url);
-                links = links.saturating_add(own);
-                cost.history = cost.history.saturating_add(links.saturating_mul(2));
-                previous_link = link;
-                if let Some(target) = measure::jump(item)
-                    && *jump.get_or_insert(target) != target
-                {
-                    absent += own;
-                    retargeted = retargeted.saturating_add(links.saturating_mul(2));
-                } else {
-                    retargeted = retargeted.saturating_add(absent.saturating_mul(2));
-                }
             }
             adding = join;
         }
@@ -313,9 +326,11 @@ impl Charge {
         for (item, runs) in &slide.links {
             let url = property(item, "link").unwrap_or_default();
             let escaped = attribute_bytes(url);
-            if previous_link != Some(url) {
-                links = links.saturating_add(192 + escaped);
-                previous_link = Some(url);
+            if targets.insert(url) {
+                let (own, markup) = relationship(url);
+                links += own;
+                part += markup;
+                cost.history = cost.history.saturating_add(2 * part);
             }
             let added = 200 + escaped + property(item, "tooltip").map_or(0, attribute_bytes);
             cost.commits += 1;
@@ -334,7 +349,7 @@ impl Charge {
             cost.history = cost
                 .history
                 .saturating_add(cost.bytes.saturating_mul(2))
-                .saturating_add(timing + PATCH);
+                .saturating_add(timing + PATCH + 2 * links);
             cost.bytes = cost.bytes.saturating_add(timing);
         }
         cost.history = cost.history.saturating_add(PRESENTATION + LISTED * (i + 1));
