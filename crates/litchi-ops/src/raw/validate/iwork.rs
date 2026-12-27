@@ -6,11 +6,34 @@ use crate::format::iwork::{LeafError, leaf_error};
 use crate::{Code, Result};
 use litchi_core::FileFormat;
 use litchi_core::{
-    CheckCapabilityId, CheckStatus, CompatibilityImpact, IssueSeverity, RepairAvailability,
-    ValidateReport, ValidationCheck, ValidationIssue, ValidationLimits,
+    CheckCapabilityId, CheckStatus, CompatibilityImpact, IssueLocation, IssueSeverity,
+    RepairAvailability, ValidateReport, ValidationCheck, ValidationIssue, ValidationLimits,
 };
 
 impl Validation {
+    /// Recover the failing member of a recognizable iWork package when
+    /// the normal opener could not build a complete archive catalog.
+    ///
+    /// # Errors
+    /// Unrecognized inputs and non-structural failures keep their original errors.
+    pub fn from_iwork_path_error(path: &std::path::Path, error: crate::Error) -> Result<Self> {
+        if error.format().is_none()
+            && matches!(error.code(), Code::UnsupportedFormat | Code::CorruptFile)
+            && let Some((application, member)) = litchi_iwa_detect::damaged_package(path)
+        {
+            let format = crate::format::iwork::iwork_format(application);
+            return Ok(Self {
+                format,
+                report: at(
+                    Some("The iWork package contains a damaged archive."),
+                    &member,
+                    "/",
+                )?,
+            });
+        }
+        Self::from_iwork_open_error(error)
+    }
+
     /// Turn a recognized iWork package rejected during open into a structural finding.
     /// Other failures retain their normal command error and exit status.
     ///
@@ -36,16 +59,25 @@ impl Validation {
 }
 
 fn report(message: Option<&'static str>) -> Result<ValidateReport> {
+    at(message, "Index/Document.iwa", "/")
+}
+
+fn at(message: Option<&'static str>, member: &str, path: &str) -> Result<ValidateReport> {
     let limits = ValidationLimits::default();
     let check = CheckCapabilityId::try_new("iwork.package", limits).map_err(Error::Report)?;
     let issue = message
         .map(|message| {
+            let part = (!member.is_empty()
+                && member.len() <= limits.max_location_text_bytes()
+                && !member.chars().any(char::is_control))
+            .then_some(member);
+            let location = IssueLocation::try_new(part, Some(path), None, None, None, limits)?;
             ValidationIssue::try_new(
                 check.clone(),
                 "iwork.package.invalid",
                 IssueSeverity::Error,
                 message,
-                [],
+                [location],
                 [],
                 None,
                 CompatibilityImpact::Interoperability,

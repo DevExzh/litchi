@@ -9,6 +9,10 @@
     reason = "Detection classifiers stay beside the ingress routines they support."
 )]
 
+mod diagnostics;
+#[doc(hidden)]
+pub use diagnostics::damaged_package;
+
 use litchi_iwa_archive::{
     self, ComponentCatalog, DetectionRoot, DirectoryMarkers, DirectoryMetadataSidecars,
     FrozenDirectoryBundle, LogicalEntryLimits, LogicalSourceCatalog, SemanticMetadataSidecars,

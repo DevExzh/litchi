@@ -131,3 +131,48 @@ fn large_views_stream_without_a_writable_temp_directory() {
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
     }
 }
+
+#[test]
+fn damaged_archives_identify_the_component_without_relying_on_extensions() {
+    use soapberry_zip::{ZipArchiveWriter, office::ArchiveReader};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.bin");
+    for name in [
+        "keynote/slide-table-read-native.key",
+        "numbers/cell-value-native.numbers",
+        "pages/body-table-cells-native.pages",
+    ] {
+        let bytes = std::fs::read(fixture(name)).unwrap();
+        let zip = ArchiveReader::new(&bytes, Default::default()).unwrap();
+        let tile = zip
+            .file_names()
+            .find(|n| n.starts_with("Index/Tables/Tile"))
+            .unwrap();
+        for duplicate in [true, false] {
+            let mut writer = ZipArchiveWriter::new(std::fs::File::create(&path).unwrap());
+            for member in zip.file_names() {
+                let mut data = zip.read(member).unwrap();
+                if member == tile {
+                    if duplicate {
+                        data.extend_from_within(..);
+                    } else {
+                        data.truncate(data.len() - 4);
+                    }
+                }
+                writer.write_stored_file(member, &data).unwrap();
+            }
+            writer.finish().unwrap();
+            let report = cli("validate", &path, &["--json"], 1);
+            let json: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+            assert_eq!(json["issues"][0]["locations"][0]["part"], tile);
+        }
+        std::fs::write(&path, &bytes[..bytes.len() - 14]).unwrap();
+        let report = cli("validate", &path, &["--json"], 1);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&report.stdout).unwrap()["valid"],
+            false
+        );
+    }
+    std::fs::write(&path, b"unrecognized").unwrap();
+    cli("validate", &path, &["--json"], 5);
+}

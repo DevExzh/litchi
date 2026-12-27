@@ -1034,7 +1034,7 @@ fn leaf_source_limits_set(options: &OpenOptions) -> bool {
 }
 
 /// The unified format of an iWork detection result.
-const fn iwork_format(format: litchi_iwa_detect::Format) -> FileFormat {
+pub(crate) const fn iwork_format(format: litchi_iwa_detect::Format) -> FileFormat {
     match format {
         litchi_iwa_detect::Format::Pages => FileFormat::Pages,
         litchi_iwa_detect::Format::Keynote => FileFormat::Keynote,
