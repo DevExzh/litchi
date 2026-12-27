@@ -77,6 +77,7 @@ mod kind;
 mod limits;
 #[cfg(test)]
 mod limits_tests;
+mod location;
 pub use kind::LimitKind;
 pub use limits::Limits;
 
@@ -375,6 +376,8 @@ fn revision_scope(
 #[derive(Debug, Clone)]
 pub struct Revision {
     historical: bool,
+    native_path: Option<Box<str>>,
+    previous_formatting: bool,
     offset: Option<usize>,
     /// Author who made the change
     author: Option<String>,
@@ -417,6 +420,8 @@ impl Revision {
     ) -> Self {
         Self {
             historical: false,
+            native_path: None,
+            previous_formatting: false,
             offset: None,
             author: Some(author),
             original_numbering: None,
@@ -658,7 +663,8 @@ pub(crate) fn parse_revisions_tolerant(
     reader.config_mut().trim_text(false);
 
     // Use SmallVec for efficient storage of typically small revision collections
-    let mut revisions = SmallVec::new();
+    let mut revisions: SmallVec<[Revision; 4]> = SmallVec::new();
+    let mut locations = location::Locations::new(xml_bytes, limits.max_source_bytes);
 
     // State tracking for parsing
     // Each active annotation references its pre-order result slot. A nested
@@ -668,6 +674,7 @@ pub(crate) fn parse_revisions_tolerant(
     let mut scopes: SmallVec<[RevisionScope; 16]> = SmallVec::new();
     let mut element_depth = 0usize;
     let mut history_depth = None;
+    let mut history_owner = 0;
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut events = 0;
     let mut metadata_bytes = 0;
@@ -945,6 +952,8 @@ pub(crate) fn parse_revisions_tolerant(
         })?;
         Ok(Revision {
             historical: false,
+            native_path: None,
+            previous_formatting: false,
             offset: usize::try_from(offset).ok(),
             revision_type,
             author,
@@ -982,6 +991,13 @@ pub(crate) fn parse_revisions_tolerant(
             }
         }
         let is_word_element = is_fragment_word_namespace(&namespace, &fragment_prefix);
+        if let Event::Start(tag) | Event::Empty(tag) = &event {
+            locations.enter(element_depth, offset, tag, is_word_element);
+            // An empty previous property set restores inherited formatting.
+            if history_depth == Some(element_depth) {
+                revisions[history_owner].previous_formatting = true;
+            }
+        }
         let legacy_attribute_prefix = if is_wordprocessing_namespace(&namespace) {
             &None
         } else {
@@ -1046,13 +1062,20 @@ pub(crate) fn parse_revisions_tolerant(
                         offset,
                     )?;
                     revision.historical = history_depth.is_some();
+                    if !revision.historical {
+                        revision.native_path = locations.path(element_depth);
+                    }
                     revisions
                         .try_reserve(1)
                         .map_err(|_| Error::RevisionAllocation {
                             resource: "revision records",
                         })?;
-                    if local_name.ends_with(b"Change") && kind != RevisionType::NumberingChange {
-                        history_depth.get_or_insert(element_depth);
+                    if local_name.ends_with(b"Change")
+                        && kind != RevisionType::NumberingChange
+                        && history_depth.is_none()
+                    {
+                        history_owner = revisions.len();
+                        history_depth = Some(element_depth);
                     }
                     if is_inline_revision(kind) {
                         active
@@ -1146,6 +1169,9 @@ pub(crate) fn parse_revisions_tolerant(
                         offset,
                     )?;
                     revision.historical = history_depth.is_some();
+                    if !revision.historical {
+                        revision.native_path = locations.path(element_depth + 1);
+                    }
                     revisions
                         .try_reserve(1)
                         .map_err(|_| Error::RevisionAllocation {
