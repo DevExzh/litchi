@@ -2313,8 +2313,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if sorted {
             sorts::check_limit(out);
         }
-        extras.finish(out, workbook, tables, bars);
-        pivots.emit(out, file);
+        let recreated = pivots.emit(out, file);
+        extras.finish(out, workbook, &recreated, tables, bars);
     }
     Ok(())
 }
