@@ -6,7 +6,11 @@ use litchi_core::sheet::{CellValue, Result};
 
 use super::{CriteriaOperator as Op, split_operator, text_cmp, text_equal, wildcard_match};
 use crate::engine::{
-    EvalCtx, bin_op::numeric_text, evaluate_expression, info::error_type_code, is_blank, to_number,
+    EvalCtx,
+    bin_op::{decimal_equal, numeric_text},
+    evaluate_expression,
+    info::error_type_code,
+    is_blank, to_number,
 };
 use crate::parser::Expr;
 
@@ -61,11 +65,18 @@ impl Condition {
     pub(crate) fn matches(&self, value: &CellValue) -> bool {
         // Only equality converts text in the range to a number. In particular
         // both "=5" and "<>5" select a cell containing the string "05".
+        let number_order = |value: f64, target: &f64| {
+            if decimal_equal(value, *target) {
+                Some(Ordering::Equal)
+            } else {
+                value.partial_cmp(target)
+            }
+        };
         let order = match (&self.rhs, value) {
             (Operand::Number(n), CellValue::String(s)) if matches!(self.op, Op::Eq) => {
-                numeric_text(s, self.date1904).and_then(|v| v.partial_cmp(n))
+                numeric_text(s, self.date1904).and_then(|v| number_order(v, n))
             },
-            (Operand::Number(n), v) => to_number(v).and_then(|v| v.partial_cmp(n)),
+            (Operand::Number(n), v) => to_number(v).and_then(|v| number_order(v, n)),
             (Operand::Boolean(b), CellValue::Bool(v)) => Some(v.cmp(b)),
             (Operand::Error(code), CellValue::Error(e)) => error_type_code(e).map(|v| v.cmp(code)),
             (Operand::Blank, CellValue::Empty) if matches!(self.op, Op::Eq | Op::Ne) => {

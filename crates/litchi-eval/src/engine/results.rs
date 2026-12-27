@@ -337,3 +337,33 @@ async fn type_distinguishes_array_ranges_and_scalar_intersections() {
         );
     }
 }
+
+#[test]
+fn conditional_aggregates_compare_fifteen_significant_digits() {
+    let book = mixed();
+    book.add_range(
+        "Data",
+        1,
+        3,
+        4,
+        1,
+        vec![
+            Float(0.1 + 0.2),
+            Float(0.3),
+            Float(0.30000000000000004),
+            text("0.30000000000000004"),
+        ],
+    );
+    check(
+        &book,
+        &[
+            ("COUNTIF(C1:C3,0.3)", Int(3)),
+            ("COUNTIF(C1:C4,0.3)", Int(4)),
+            (r#"COUNTIF(C1:C3,">0.3")"#, Int(0)),
+            (r#"COUNTIF(C1:C3,"<>0.3")"#, Int(0)),
+            (r#"COUNTIFS(C1:C3,"<=0.3")"#, Int(3)),
+            ("SUMIF(C1:C3,0.3,B1:B3)", Float(6.0)),
+            ("MATCH(0.3,C1:C3,0)", Int(2)),
+        ],
+    );
+}
