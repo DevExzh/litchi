@@ -132,6 +132,7 @@ fn replay(cf: &CfData) -> Option<Props<'static>> {
                 ValueKind::Number | ValueKind::Percent | ValueKind::Percentile | ValueKind::Formula
             ) || value.trim() != value
                 || value.len() > 1024
+                || super::super::write::dump::external(value)
             {
                 return None;
             }
