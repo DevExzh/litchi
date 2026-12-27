@@ -10,4 +10,5 @@ mod model;
 #[cfg(test)]
 mod tests;
 
+pub use codec::{MAX_AGGREGATE_SOUND_BYTES, MAX_SOUND_BYTES};
 pub use model::{BuiltinId, Collection, Sound};

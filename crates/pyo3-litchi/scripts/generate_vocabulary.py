@@ -160,6 +160,15 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                             if name in ("highlight", "underline"):
                                 continue
                         prop = props.setdefault(name, PropertyType())
+                        if kind == "cell" and name == "type" and schema["format"] in ("xls", "xlsx", "xlsb", "ods"):
+                            # A cell also reports storage kinds. The range entry
+                            # lists the accepted input tokens and short spellings.
+                            ranges = next(e for e in schema["elements"] if e["element"] == "range")
+                            prop.add(ranges["properties"]["type"])
+                            # Keep the published Excel literals. ODS has additional
+                            # read-only types such as Currency and Percentage.
+                            if schema["format"] == "ods":
+                                continue
                         prop.add(spec)
                         # A plain DOC run fill still takes RGBColor alongside
                         # the string form for a pattern and its two colors.
