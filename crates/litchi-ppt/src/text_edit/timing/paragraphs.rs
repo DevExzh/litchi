@@ -180,7 +180,7 @@ impl Matches<'_> {
             }
         }
         for i in start..n {
-            let text = old[i].text;
+            let text = self.old[i].text;
             if self.to[i].is_some() || text.is_empty() {
                 continue;
             }
