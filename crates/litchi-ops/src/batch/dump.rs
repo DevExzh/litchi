@@ -1455,6 +1455,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             #[cfg(feature = "rtf")]
             ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
+            #[cfg(feature = "doc")]
+            ElementKind::Table if let Node::Doc(node) = &child => {
+                out.doc_marks.tables.queue(node, paragraphs)
+            },
             ElementKind::Table => {
                 let before = out.items.len();
                 table(out, &child, path, tables + 1, doc)?;

@@ -1,0 +1,176 @@
+//! DOC table creation, positional insertion and replay.
+use super::{Props, read};
+use litchi_core::FileFormat;
+use litchi_ops::{
+    BatchItem, BatchMode, Code, ItemResult,
+    batch::{Options, Unsupported},
+    create, open_bytes,
+};
+const TABLE: &str = "/body/tbl[1]";
+
+fn table<'a>(props: Props<'a>) -> BatchItem<'a> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("table".into());
+    item.props = Some(props);
+    item
+}
+
+#[test]
+fn grid_and_layout_survive_replay_and_undo() {
+    let original = create(FileFormat::Doc)
+        .unwrap()
+        .set("/body/p[1]", Props::from_wire([("text", "After")]))
+        .unwrap();
+    let mut item = table(Props::from_wire([
+        ("layout", "autofit"),
+        ("width", "6000"),
+        ("align", "center"),
+        ("indent", "120"),
+        ("cellSpacing", "30"),
+        ("padding", "80"),
+        ("colWidths", "2400,3600"),
+        ("data", "One,Two;Three,四"),
+    ]));
+    item.index = Some(0);
+    let edit = original.batch(&[item], BatchMode::Atomic).unwrap();
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original.to_bytes().unwrap()
+    );
+    let saved = open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+    let check = |file: &litchi_ops::File| {
+        for (key, value) in [
+            ("colWidths", "2400dxa,3600dxa"),
+            ("layout", "autofit"),
+            ("width", "6000dxa"),
+            ("align", "center"),
+            ("indent", "120dxa"),
+            ("cellSpacing", "30"),
+            ("rows", "2"),
+            ("cols", "2"),
+        ] {
+            assert_eq!(read(file, TABLE, key).as_deref(), Some(value), "{key}");
+        }
+        for (path, key, value) in [
+            ("/body/tbl[1]/tr[1]/tc[1]", "width", "2400dxa"),
+            ("/body/tbl[1]/tr[2]/tc[2]", "padding.left", "80"),
+            ("/body/tbl[1]/tr[2]/tc[2]", "width", "3600dxa"),
+        ] {
+            assert_eq!(read(file, path, key).as_deref(), Some(value), "{key}");
+        }
+        assert_eq!(
+            file.get("/body/tbl[1]/tr[2]/tc[2]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("四")
+        );
+        assert_eq!(
+            file.get("/body/p[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("After")
+        );
+    };
+    check(&saved);
+    let dump = saved.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        check(replay.file());
+    }
+}
+
+#[test]
+fn an_equal_follow_up_keeps_the_table_and_warn_skips_only_the_named_key() {
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for (key, value) in [
+            ("wIDth", "80%"),
+            ("DiRecTion", "rtl"),
+            ("DaTa", "one,two,three"),
+            ("CoLwidths", "1200"),
+        ] {
+            let mut set = BatchItem::new("set");
+            set.path = Some(TABLE.into());
+            set.props = Some(Props::from_wire([("align", "right")]));
+            let add = table(Props::from_wire([
+                ("rows", "2"),
+                ("cols", "2"),
+                (key, value),
+                ("align", "right"),
+            ]));
+            let result = create(FileFormat::Doc)
+                .unwrap()
+                .batch_with(
+                    &[add, set],
+                    &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                )
+                .unwrap();
+            let ItemResult::Applied(item) = &result.value()[0] else {
+                panic!("{key}")
+            };
+            assert_eq!(item.warnings[0].property_wire(), Some(key));
+            assert_eq!(
+                read(result.file(), TABLE, "align").as_deref(),
+                Some("right")
+            );
+        }
+    }
+    for (key, value) in [("cols", "0"), ("align", "garbage"), ("width", "bogus")] {
+        let add = table(Props::from_wire([("data", "a,b"), (key, value)]));
+        let err = create(FileFormat::Doc)
+            .unwrap()
+            .batch_with(&[add], &Options::new().unsupported(Unsupported::Warn))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+    }
+}
+
+#[test]
+fn layout_and_widths_are_idempotent_and_follow_staged_changes() {
+    let file = open_bytes(super::document(2)).unwrap();
+    let old = read(&file, TABLE, "colWidths").unwrap();
+    let change = |widths, layout, reverse| {
+        let mut pairs = [("colWidths", widths), ("layout", layout)];
+        if reverse {
+            pairs.reverse();
+        }
+        let mut item = BatchItem::new("set");
+        item.path = Some(TABLE.into());
+        item.props = Some(Props::from_wire(pairs));
+        item
+    };
+    for rev in [true, false] {
+        let initial = change(old.as_str(), "fixed", rev);
+        let modified = change("2400,4600", "autofit", rev);
+        assert_eq!(
+            file.apply(initial.clone())
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let result = file
+            .batch(&[modified.clone(), modified, initial], BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(read(result.file(), TABLE, "colWidths"), Some(old.clone()));
+        assert_eq!(
+            read(result.file(), TABLE, "layout").as_deref(),
+            Some("fixed")
+        );
+    }
+}

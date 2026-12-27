@@ -132,7 +132,7 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
 }
 
 /// Whether no limit of a replay can refuse the items in either mode.
-fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
+pub(super) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
     let limits = SemanticLimits::default();
     // One command can address many paragraphs, for each of its settings.
     let assigned = |item: &BatchItem<'_>| targets(item) * item.props.as_ref().map_or(1, Props::len);
@@ -168,6 +168,19 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             } else {
                 6_000 + 40 * paragraphs + 500 * targets(item)
             };
+        if item.kind.as_deref() == Some("table") {
+            // A delimiter for every cell after the first and one row mark
+            // per row. Reserve a whole formatting page per mark.
+            let data = item
+                .props
+                .as_ref()
+                .and_then(|p| p.get(crate::Key::wire("data")))
+                .and_then(PropValue::as_text)
+                .unwrap_or_default();
+            let marks = 2 + data.matches([',', ';']).count() + data.matches(';').count();
+            paragraphs += marks;
+            grown = grown.saturating_add(marks.saturating_mul(512));
+        }
         for name in font_names(item) {
             if names.insert(name) {
                 fonts = fonts.saturating_add(42 + 2 * name.len());
