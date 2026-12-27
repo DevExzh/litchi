@@ -11,8 +11,10 @@ fn grouped(alias: bool) -> File {
         let frame = &xml[start..end];
         let nested = frame.replace("First", "Grouped");
         let second = frame.replace("First", "Second");
-        let group=format!(r#"<draw:g xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">{nested}</draw:g>"#);
-        let mut result=xml.replace(frame,&format!("{group}{frame}{second}"));
+        let group = format!(
+            r#"<draw:g xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">{nested}</draw:g>"#
+        );
+        let mut result = xml.replace(frame, &format!("{group}{frame}{second}"));
         if alias {
             result = result
                 .replace(
@@ -55,5 +57,41 @@ fn unusual_bindings_keep_only_main_direct_pictures() {
             .items()
             .iter()
             .any(|i| i.kind.as_deref() == Some("picture"))
+    );
+}
+
+#[test]
+fn grouped_frames_follow_all_direct_pictures() {
+    let book = grouped(false);
+    check_direct(&book);
+    assert_eq!(book.query("picture").must().count(), 3);
+    assert_eq!(
+        prop(&book, "/Sheet1/picture[3]", "name").as_deref(),
+        Some("Grouped")
+    );
+    let replay = workbook()
+        .batch(book.dump().must().items(), super::BatchMode::Atomic)
+        .must()
+        .into_file();
+    for i in 1..=3 {
+        let path = format!("/Sheet1/picture[{i}]");
+        assert_eq!(prop(&replay, &path, "name"), prop(&book, &path, "name"));
+    }
+    let added = book
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("name"), "Added")
+                .prop(Key::wire("brightness"), 15),
+        )
+        .must();
+    assert_eq!(added.path.to_string(), "/sheet[1]/picture[3]");
+    assert_eq!(
+        prop(&added.file, "/Sheet1/picture[3]", "brightness").as_deref(),
+        Some("15")
+    );
+    assert_eq!(
+        prop(&added.file, "/Sheet1/picture[4]", "name").as_deref(),
+        Some("Grouped")
     );
 }

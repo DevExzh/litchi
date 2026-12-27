@@ -64,7 +64,7 @@ pub type Rect = (u32, u32, u32, u32);
 /// The features of one sheet.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Features {
-    /// Pictures and shapes, in document order.
+    /// Direct drawings followed by nested pictures, each in document order.
     pub drawings: Vec<Drawing>,
     /// `calcext:conditional-format` elements, in document order.
     pub formats: Vec<Format>,
@@ -2623,7 +2623,7 @@ fn drawing_cm(value: f64, standard: bool) -> String {
     }
 }
 
-/// The sheet's drawings of `kind`, in document order.
+/// The sheet's drawings of `kind`, in path order.
 fn drawing_spans(xml: &str, spans: &[Span], sheet: &str, kind: DrawingKind) -> Result<Vec<usize>> {
     let table = select_sheet(xml, spans, sheet)?;
     let positions = cell_positions(xml, spans, table)?;
@@ -2797,10 +2797,11 @@ pub(crate) fn add_drawing(
         Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element, None)?,
         None => drawing::insert_drawing(&xml, &spans, table, element)?,
     };
-    let position = positions.partition_point(|&i| spans[i].start < insertion.0.start);
+    let position = positions
+        .partition_point(|&i| !drawing::nested(&spans, i) && spans[i].start < insertion.0.start);
     let split = positions
         .get(position)
-        .is_some_and(|&i| spans[i].start < insertion.0.end);
+        .is_some_and(|&i| !drawing::nested(&spans, i) && spans[i].start < insertion.0.end);
     edits.push(insertion);
     let bytes = splice_sheet(source, edits, max_output)?;
     let position = if split {

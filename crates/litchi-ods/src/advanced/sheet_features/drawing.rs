@@ -147,9 +147,14 @@ pub(super) fn picture_frame(spans: &[Span], index: usize) -> bool {
     image
 }
 
-/// Keep navigation and splice targets in the same document order. A group
-/// or hyperlink inherits its enclosing anchor. Object preview images are
-/// not additional worksheet pictures.
+pub(super) fn nested(spans: &[Span], i: usize) -> bool {
+    spans[i]
+        .parent
+        .is_some_and(|p| spans[p].namespace.as_deref() == Some(DRAW))
+}
+
+/// Direct pictures keep their original positions. Append nested pictures
+/// in document order after all direct drawings for both reads and edits.
 pub(super) fn locations<'a>(
     xml: &'a str,
     spans: &'a [Span],
@@ -157,7 +162,7 @@ pub(super) fn locations<'a>(
     positions: &'a BTreeMap<usize, (u32, u32)>,
 ) -> impl Iterator<Item = (usize, DrawingKind, Option<(u32, u32)>)> + 'a {
     let mut standard = None;
-    descendants(spans, table).filter_map(move |(index, span)| {
+    let mut frames = descendants(spans, table).filter_map(move |(index, span)| {
         if span.namespace.as_deref() != Some(DRAW) {
             return None;
         }
@@ -193,6 +198,16 @@ pub(super) fn locations<'a>(
             }
             parent = owner.parent?;
         }
+    });
+    let mut deferred = std::collections::VecDeque::new();
+    std::iter::from_fn(move || {
+        for frame in frames.by_ref() {
+            if !nested(spans, frame.0) {
+                return Some(frame);
+            }
+            deferred.push_back(frame);
+        }
+        deferred.pop_front()
     })
 }
 
