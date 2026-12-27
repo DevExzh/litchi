@@ -67,10 +67,14 @@ pub(super) fn repeating_sections(
 pub(crate) struct SheetStorage {
     /// The first blank stays in the grid. Longer runs also record their last column.
     pub(crate) blanks: Vec<(usize, u32)>,
-    /// Icon sets interleaved with classic rules by worksheet priority.
-    pub(crate) icons: Vec<litchi_xlsb::conditional_formatting::Formatting>,
-    /// The priority of each source rule on a sheet with icon sets.
+    /// Color scales, data bars and icon sets interleaved with classic rules
+    /// by worksheet priority.
+    pub(crate) visuals: Vec<litchi_xlsb::conditional_formatting::Formatting>,
+    /// The priority of each source rule on a sheet with visual rules.
     pub(crate) priorities: Vec<u32>,
+    /// Whether the reader reported what the model lacks of each differential
+    /// format.
+    pub(crate) styles_checked: bool,
     /// Already rendered scalar formulas for the XLSB compiler.
     pub(crate) binary_formulas: Vec<(usize, String)>,
     #[cfg(feature = "ods")]
@@ -120,4 +124,19 @@ pub(crate) fn spans<'a>(
             .map_or(cell.column, |&(_, last)| last);
         (cell, last)
     })
+}
+
+/// Shows and places the notes of a sheet as their source boxes say.
+pub(crate) fn place_notes(
+    sheet: &mut Sheet,
+    index: usize,
+    boxes: litchi_xlsx::authoring::NoteBoxes,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+) {
+    for comment in &mut sheet.comments {
+        if let Some(note) = boxes.get(&(comment.row, comment.column)) {
+            comment.visible = note.visible;
+        }
+    }
+    objects.set_note_boxes(index, boxes);
 }

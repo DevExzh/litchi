@@ -20,7 +20,7 @@ impl Edit {
         self.stage(1, |edit| edit.connect(target, ends, axes, flips))
     }
 
-    /// Remove a direct line, connector or text shape and its solver rules.
+    /// Remove a direct line, connector, text shape or external object frame and its solver rules.
     ///
     /// # Errors
     ///

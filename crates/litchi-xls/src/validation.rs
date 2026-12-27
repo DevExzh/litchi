@@ -67,7 +67,7 @@ const WORKBOOK_BOF_TYPE: u16 = 0x0005;
 const WORKSHEET_BOF_TYPE: u16 = 0x0010;
 const CHART_BOF_TYPE: u16 = 0x0020;
 const MACRO_SHEET_BOF_TYPE: u16 = 0x0040;
-const VB_MODULE_BOF_TYPE: u16 = 0x0100;
+const VB_MODULE_BOF_TYPE: u16 = 0x0006;
 const MAX_RETAINED_ISSUES: usize = 12;
 
 /// Finite input, BIFF, directory, semantic, and report bounds for one XLS
@@ -756,6 +756,9 @@ struct SheetObservation {
 
 struct ActiveSheet {
     index: usize,
+    /// Whether the substream of a chart on the sheet is open. The records in
+    /// it, protection included, belong to the chart.
+    embedded_chart: bool,
     protection: SheetProtectionState,
 }
 
@@ -1879,13 +1882,12 @@ fn locate_workbook_stream(shared: &SharedOleFile) -> Result<WorkbookLocation, Er
     // `directory_entries` is a flattened SID index and does not carry the
     // parent storage path. Resolve only the two root-level logical paths so a
     // nested `Workbook`/`Book` member cannot shadow the workbook stream.
+    // A file saved for Excel 97 and Excel 95 together has both streams; the
+    // readers take `Workbook`, as Excel does.
     let workbook = logical_stream_len(shared, "Workbook")?;
     let book = logical_stream_len(shared, "Book")?;
 
-    if matches!(workbook, LogicalEntry::NonStream)
-        || matches!(book, LogicalEntry::NonStream)
-        || matches!(workbook, LogicalEntry::Stream(_)) && matches!(book, LogicalEntry::Stream(_))
-    {
+    if matches!(workbook, LogicalEntry::NonStream) || matches!(book, LogicalEntry::NonStream) {
         return Ok(WorkbookLocation::Invalid);
     }
     if let LogicalEntry::Stream(size) = workbook {
@@ -2014,7 +2016,15 @@ impl<'a> StreamingRecordReader<'a> {
             None => return Ok(StreamingRecordStep::Invalid { kind: None }),
         };
         if header_end > length {
-            return Ok(StreamingRecordStep::Invalid { kind: None });
+            let rest = usize::try_from(length - offset).unwrap_or(0);
+            let rest = &mut self.header[..rest];
+            self.cursor.read_exact(rest).map_err(Error::Ingress)?;
+            // The end of the zeros that fill the stream up.
+            return Ok(if rest.iter().all(|byte| *byte == 0) {
+                StreamingRecordStep::End
+            } else {
+                StreamingRecordStep::Invalid { kind: None }
+            });
         }
         self.cursor
             .read_exact(&mut self.header)
@@ -2088,6 +2098,7 @@ fn analyze_workbook(
     let mut active_sheet: Option<ActiveSheet> = None;
     let mut scan_interrupted = false;
 
+    let mut padding = false;
     let mut window_open = false;
     loop {
         // A FILEPASS can only follow the global BOF and its WRITEPROTECT
@@ -2285,14 +2296,34 @@ fn analyze_workbook(
                     }
                     active_sheet = Some(ActiveSheet {
                         index,
+                        embedded_chart: false,
                         protection: SheetProtectionState::default(),
                     });
                 }
+            } else if kind == 0 && record.payload().is_empty() {
+                // Excel fills a short Workbook stream up with zeros.
+                padding = true;
+                continue;
             } else if !output.worksheet_limit {
                 output.biff_invalid = true;
             }
+            output.biff_invalid |= padding;
         } else if let Some(active) = active_sheet.as_mut() {
-            if kind == EOF {
+            if active.embedded_chart {
+                if kind == EOF {
+                    active.embedded_chart = false;
+                }
+                if kind == BOF || kind == EOF && !record.payload().is_empty() {
+                    output.biff_invalid = true;
+                    output.worksheet_invalid = true;
+                }
+            } else if kind == BOF
+                && let Some(bof) = parse_bof(record.payload())
+                && bof.dt == CHART_BOF_TYPE
+                && global_bof.is_some_and(|global| global.version == bof.version)
+            {
+                active.embedded_chart = true;
+            } else if kind == EOF {
                 if !record.payload().is_empty() {
                     output.biff_invalid = true;
                     output.worksheet_invalid = true;

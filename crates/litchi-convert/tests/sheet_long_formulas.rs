@@ -2,7 +2,7 @@
 
 #![cfg(feature = "sheet")]
 
-use litchi_convert::{FileFormat, Options, Reason, convert};
+use litchi_convert::{Category, FileFormat, Options, Reason, convert};
 
 /// A workbook with `formula` in a cell, a name, a conditional format and a
 /// validation.
@@ -54,6 +54,11 @@ fn workbook(formula: &str) -> Vec<u8> {
 
 /// Convert, read what was written, and return whether every formula was kept.
 fn keeps_formulas(input: &[u8], format: FileFormat) -> bool {
+    lost(input, format).is_empty()
+}
+
+/// Convert, read what was written, and return where formulas were lost.
+fn lost(input: &[u8], format: FileFormat) -> Vec<Category> {
     // Unoptimized, 256 groups alone need more than 512 KiB in the parser.
     let stack = if cfg!(debug_assertions) {
         2 << 20
@@ -69,14 +74,18 @@ fn keeps_formulas(input: &[u8], format: FileFormat) -> bool {
                 if format != FileFormat::Ods {
                     convert(&converted.output, FileFormat::Xlsx, &Options::new()).unwrap();
                 }
-                !converted.report.findings().iter().any(|finding| {
-                    matches!(
-                        finding.reason,
-                        Reason::CachedValueOnly
-                            | Reason::FormulaNotTranslatable
-                            | Reason::NotRepresentable
-                    )
-                })
+                let findings = converted.report.findings().iter();
+                findings
+                    .filter(|finding| {
+                        matches!(
+                            finding.reason,
+                            Reason::CachedValueOnly
+                                | Reason::FormulaNotTranslatable
+                                | Reason::NotRepresentable
+                        )
+                    })
+                    .map(|finding| finding.category)
+                    .collect()
             })
             .unwrap()
             .join()
@@ -98,7 +107,17 @@ fn long_chains_convert_on_a_small_stack() {
         (" A1", 80, 1500, 2730),
     ] {
         let input = |count| workbook(&format!("A1{}", repeated.repeat(count)));
-        assert!(keeps_formulas(&input(xls), FileFormat::Xls), "{repeated:?}");
+        let mut missing = lost(&input(xls), FileFormat::Xls);
+        if repeated.ends_with("A1") {
+            // Excel opens no XLS rule with a union or an intersection.
+            missing.retain(|category| {
+                !matches!(
+                    category,
+                    Category::ConditionalFormatting | Category::DataValidation
+                )
+            });
+        }
+        assert!(missing.is_empty(), "{repeated:?}: {missing:?}");
         assert!(
             keeps_formulas(&input(xlsb), FileFormat::Xlsb),
             "{repeated:?}"

@@ -426,6 +426,15 @@ impl Readings {
                     let mut map = v
                         .map(|p| (p.key().to_string(), p.to_string()))
                         .collect::<BTreeMap<_, _>>();
+                    // The frozen reader reported the formula of a series name
+                    // that refers to a cell. The name is now the cached text,
+                    // and `nameRef` the formula.
+                    if kind == "series"
+                        && let Some(reference) = map.get("nameRef").cloned()
+                    {
+                        let text = map.insert("name".into(), reference.clone());
+                        assert_ne!(text, Some(reference), "{path}");
+                    }
                     fields.project(&mut map);
                     map
                 })
