@@ -5,7 +5,10 @@ use super::{CellWrite, Code, Props, Result, cached_value, formula_expression, re
 /// Parse the one cached-formula assignment in a property list before any
 /// cell changes are staged. Apply the pair at the later key, preserving
 /// the relative order of unrelated assignments.
-pub(super) fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, CellWrite)>> {
+pub(super) fn cached_formula_write(
+    props: &Props<'_>,
+    targets: &super::Targets<'_>,
+) -> Result<Option<(usize, CellWrite)>> {
     if !props
         .iter()
         .any(|(key, _)| key.eq_ignore_ascii_case("cachedValue"))
@@ -21,13 +24,23 @@ pub(super) fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, C
         .map(|(index, _)| index)
         .fold(None, |_, index| Some(index))
         .expect("cachedValue key found while building cached formula");
-    let Some(formula) = props.get(crate::Key::wire("formula")) else {
+    let Some(formula) = props
+        .get(crate::Key::wire("formula"))
+        .filter(|v| !v.is_null())
+    else {
         return Err(refusal(
             Code::InvalidArgument,
             "`cachedValue` requires a non-null `formula` in the same cell assignment",
         )
         .with_property_wire("cachedValue".to_owned()));
     };
+    if let super::Targets::Nodes(nodes) = targets
+        && nodes
+            .iter()
+            .all(|node| node.item().type_name() != "cell" || same_assignment(node, props))
+    {
+        return Ok(None);
+    }
     let Some(expression) = formula_expression(formula)? else {
         return Err(refusal(
             Code::InvalidArgument,

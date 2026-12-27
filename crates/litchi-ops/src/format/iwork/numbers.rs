@@ -1335,13 +1335,9 @@ pub(crate) fn set(
         limits.max_operations(),
     )?;
     let cached_formula = match &targets {
-        Targets::EmptyCell(_) => cached_formula_write(props)?,
-        Targets::Nodes(nodes)
-            if nodes.iter().any(|node| {
-                node.item().type_name() == "cell" && !assignment::same_assignment(node, props)
-            }) =>
-        {
-            cached_formula_write(props)?
+        Targets::EmptyCell(_) => cached_formula_write(props, &targets)?,
+        Targets::Nodes(nodes) if nodes.iter().any(|node| node.item().type_name() == "cell") => {
+            cached_formula_write(props, &targets)?
         },
         Targets::Nodes(_) => None,
     };

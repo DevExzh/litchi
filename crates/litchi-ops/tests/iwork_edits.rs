@@ -328,3 +328,16 @@ fn pages_formula_display_and_explicit_value_are_distinct() {
     assert_eq!(property(&literal, path, "type").as_deref(), Some("text"));
     assert_eq!(property(&literal, path, "formula"), None);
 }
+
+#[test]
+fn a_matching_cache_still_requires_the_formula() {
+    let file = fixture("numbers/cell-value-native.numbers");
+    let path = "/sheet[1]/table[1]/B6";
+    let cache = ("cachedValue", PropValue::from(43.5));
+    let comment = ("comment", PropValue::from("other"));
+    for pair in [[cache.clone(), comment.clone()], [comment, cache]] {
+        let err = file.set(path, Props::from_wire(pair)).unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::InvalidArgument);
+        assert_eq!(err.property_wire(), Some("cachedValue"));
+    }
+}
