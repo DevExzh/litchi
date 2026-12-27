@@ -19,9 +19,7 @@ pub(crate) fn eval_count(
                     && match v {
                         CellValue::Bool(_) => true,
                         // COUNT only needs to know whether the text is numeric.
-                        CellValue::String(s) => {
-                            !matches!(parse_number(s, ctx.is_1904_date_system()), Ok(None))
-                        },
+                        CellValue::String(s) => !matches!(parse_number(s, ctx.into()), Ok(None)),
                         _ => false,
                     })
             {

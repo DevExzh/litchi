@@ -134,7 +134,7 @@ pub(super) fn mode_argument(
     };
     let mode = match evaluate_expression(ctx, current_sheet, expr)? {
         error @ CellValue::Error(_) => return Ok(Mode::Invalid(error)),
-        value => match arithmetic(&value, ctx.is_1904_date_system())? {
+        value => match arithmetic(&value, ctx.into())? {
             Some(n) if n.is_finite() => n.trunc() as i64,
             _ => return Ok(Mode::Invalid(value_error())),
         },

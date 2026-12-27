@@ -8,7 +8,7 @@ use litchi_core::sheet::{CellValue, Result};
 use super::{CriteriaOperator as Op, split_operator, text_cmp, text_equal, wildcard_match};
 use crate::engine::{
     EvalCtx,
-    bin_op::{decimal_equal, parse_number},
+    bin_op::{NumberContext, decimal_equal, parse_number},
     evaluate_expression,
     info::error_type_code,
     is_blank, to_number,
@@ -28,13 +28,13 @@ enum Operand {
 pub(crate) struct Condition {
     op: Op,
     rhs: Operand,
-    date1904: bool,
+    numbers: NumberContext,
     calendar: OnceCell<Option<(i64, i64, i64)>>,
 }
 
 impl Condition {
     pub(crate) fn evaluate(ctx: EvalCtx<'_>, sheet: &str, expr: &Expr) -> Result<Self> {
-        let date1904 = ctx.is_1904_date_system();
+        let numbers = ctx.into();
         let value = evaluate_expression(ctx, sheet, expr)?;
         let mut op = Op::Eq;
         let rhs = match value {
@@ -57,7 +57,7 @@ impl Condition {
                     // as literal text when supplied as the criterion.
                     Operand::Text(rest.to_owned())
                 } else {
-                    match parse_number(rest, date1904) {
+                    match parse_number(rest, numbers) {
                         Ok(Some(n)) => Operand::Number(n),
                         Err(date) => Operand::Date(date),
                         Ok(None) if matches!(op, Op::Eq | Op::Ne) && rest.contains(['*', '?']) => {
@@ -72,7 +72,7 @@ impl Condition {
         Ok(Self {
             op,
             rhs,
-            date1904,
+            numbers,
             calendar: OnceCell::new(),
         })
     }
@@ -88,7 +88,7 @@ impl Condition {
             return false;
         };
         let Some((_, month, day)) = self.calendar.get_or_init(|| {
-            crate::engine::date_time::helpers::calendar_parts(target, self.date1904)
+            crate::engine::date_time::helpers::calendar_parts(target, self.numbers.date1904)
         }) else {
             return false;
         };
@@ -111,20 +111,22 @@ impl Condition {
                 if self.different_date(s, *n) {
                     return Ok(false);
                 }
-                match parse_number(s, self.date1904) {
+                match parse_number(s, self.numbers) {
                     Ok(number) => number.and_then(|v| number_order(v, n)),
-                    Err(date) => date.compare(*n, self.date1904, true)?,
+                    Err(date) => date.compare(*n, self.numbers.date1904, true)?,
                 }
             },
             (Operand::Date(date), CellValue::String(s)) if matches!(self.op, Op::Eq) => {
-                match parse_number(s, self.date1904) {
-                    Ok(Some(n)) => date.compare(n, self.date1904, true)?,
+                match parse_number(s, self.numbers) {
+                    Ok(Some(n)) => date.compare(n, self.numbers.date1904, true)?,
                     Ok(None) => None,
                     Err(other) => (other == *date).then_some(Ordering::Equal),
                 }
             },
             (Operand::Date(date), v) => match to_number(v) {
-                Some(n) => date.compare(n, self.date1904, matches!(self.op, Op::Eq | Op::Ne))?,
+                Some(n) => {
+                    date.compare(n, self.numbers.date1904, matches!(self.op, Op::Eq | Op::Ne))?
+                },
                 None => None,
             },
             (Operand::Number(n), v) => to_number(v).and_then(|v| number_order(v, n)),

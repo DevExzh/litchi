@@ -3,11 +3,33 @@ use litchi_core::sheet::{CellValue, Result};
 use super::super::parser::BinaryOp;
 use super::{to_number, to_text};
 
+/// Numeric conversion uses the same regional currency as DOLLAR.
+#[derive(Clone, Copy, Default)]
+pub(super) struct NumberContext {
+    pub(super) date1904: bool,
+    pounds: bool,
+}
+
+impl From<super::EvalCtx<'_>> for NumberContext {
+    fn from(ctx: super::EvalCtx<'_>) -> Self {
+        Self {
+            date1904: ctx.is_1904_date_system(),
+            pounds: ctx.current_country_code() == Some(44),
+        }
+    }
+}
+
+impl NumberContext {
+    pub(super) fn currency(self) -> &'static str {
+        if self.pounds { "£" } else { "$" }
+    }
+}
+
 pub(crate) fn eval_binary_op(
     op: BinaryOp,
     left: CellValue,
     right: CellValue,
-    date1904: bool,
+    context: NumberContext,
 ) -> Result<CellValue> {
     // A spreadsheet error operand propagates, the left one first.
     if let CellValue::Error(error) = &left {
@@ -18,8 +40,7 @@ pub(crate) fn eval_binary_op(
     }
     Ok(match op {
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
-            let (Some(ln), Some(rn)) =
-                (arithmetic(&left, date1904)?, arithmetic(&right, date1904)?)
+            let (Some(ln), Some(rn)) = (arithmetic(&left, context)?, arithmetic(&right, context)?)
             else {
                 return Ok(CellValue::Error("#VALUE!".to_string()));
             };
@@ -52,22 +73,22 @@ pub(crate) fn eval_binary_op(
 
 /// An arithmetic operand as Excel coerces it: a blank is 0, a boolean 1 or
 /// 0, and recognized numeric, time and date text become numbers.
-pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Result<Option<f64>> {
+pub(super) fn arithmetic(value: &CellValue, context: NumberContext) -> Result<Option<f64>> {
     Ok(match value {
         CellValue::Empty => Some(0.0),
         CellValue::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-        CellValue::String(text) => numeric_text(text, date1904)?,
+        CellValue::String(text) => numeric_text(text, context)?,
         other => to_number(other),
     })
 }
 
-pub(super) fn numeric_text(text: &str, date1904: bool) -> Result<Option<f64>> {
-    parse_number(text, date1904).map_err(|_| crate::UNSUPPORTED_FORMULA)
+pub(super) fn numeric_text(text: &str, context: NumberContext) -> Result<Option<f64>> {
+    parse_number(text, context).map_err(|_| crate::UNSUPPORTED_FORMULA)
 }
 
 pub(super) fn parse_number(
     text: &str,
-    date1904: bool,
+    context: NumberContext,
 ) -> std::result::Result<Option<f64>, super::date_time::MonthDay> {
     let text = text.trim_start();
     // Numeric criteria can scan the same text column thousands of times.
@@ -82,7 +103,7 @@ pub(super) fn parse_number(
     {
         return Ok(None);
     }
-    if let Some(n) = known_number(text, date1904) {
+    if let Some(n) = known_number(text, context) {
         return Ok(Some(n));
     }
     if let Some(date) = super::date_time::MonthDay::parse(text.trim()) {
@@ -91,15 +112,15 @@ pub(super) fn parse_number(
     Ok(None)
 }
 
-fn known_number(text: &str, date1904: bool) -> Option<f64> {
+fn known_number(text: &str, context: NumberContext) -> Option<f64> {
     match text.as_bytes().first()? {
-        b'0'..=b'9' | b'.' | b'+' | b'-' | b'(' | b'$' | b'%' => {},
-        _ if text.starts_with('€') => {},
+        b'0'..=b'9' | b'.' | b'+' | b'-' | b'(' | b'%' => {},
+        _ if text.starts_with(context.currency()) || text.starts_with('€') => {},
         b if b.is_ascii_alphabetic()
             && text.len() <= 14
             && text.ends_with(|c: char| c.is_ascii_digit()) =>
         {
-            return super::date_time::serial_from_text(text, date1904);
+            return super::date_time::serial_from_text(text, context.date1904);
         },
         _ => return None,
     }
@@ -108,14 +129,14 @@ fn known_number(text: &str, date1904: bool) -> Option<f64> {
         return n.is_finite().then_some(n);
     }
     if text.contains(['/', ':', '-', ' '])
-        && let Some(serial) = super::date_time::serial_from_text(text, date1904)
+        && let Some(serial) = super::date_time::serial_from_text(text, context.date1904)
     {
         return Some(serial);
     }
-    formatted_number(text).filter(|n| n.is_finite())
+    formatted_number(text, context).filter(|n| n.is_finite())
 }
 
-fn formatted_number(mut text: &str) -> Option<f64> {
+fn formatted_number(mut text: &str, context: NumberContext) -> Option<f64> {
     // A single sign (including accounting parentheses) can go on either
     // side of the currency symbol. Percent and currency are exclusive.
     let mut negative = false;
@@ -141,9 +162,15 @@ fn formatted_number(mut text: &str) -> Option<f64> {
                 percent = true;
                 text = text[1..].trim_start();
             },
-            _ if !currency && !percent && text.starts_with(['$', '€']) => {
+            _ if !currency && !percent => {
+                let Some(rest) = text
+                    .strip_prefix(context.currency())
+                    .or_else(|| text.strip_prefix('€'))
+                else {
+                    break;
+                };
                 currency = true;
-                text = text.strip_prefix(['$', '€'])?.trim_start();
+                text = rest.trim_start();
             },
             _ => break,
         }
@@ -260,7 +287,7 @@ mod tests {
     use litchi_core::sheet::CellValue;
 
     fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue {
-        super::eval_binary_op(op, left, right, false).unwrap()
+        super::eval_binary_op(op, left, right, Default::default()).unwrap()
     }
 
     #[test]

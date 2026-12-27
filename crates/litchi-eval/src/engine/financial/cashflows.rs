@@ -843,8 +843,7 @@ pub(crate) fn eval_mirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         if matches!(value, CellValue::Error(_)) {
             return Ok(value);
         }
-        let Some(rate) = crate::engine::bin_op::arithmetic(&value, ctx.is_1904_date_system())?
-        else {
+        let Some(rate) = crate::engine::bin_op::arithmetic(&value, ctx.into())? else {
             return Ok(CellValue::Error("#VALUE!".into()));
         };
         *slot = rate;

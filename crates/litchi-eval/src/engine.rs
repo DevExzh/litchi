@@ -65,6 +65,7 @@ pub(crate) mod test_helpers {
         current_pos: Arc<RwLock<Option<(String, u32, u32)>>>,
         sheet_count: usize,
         date1904: bool,
+        pub(crate) country: Option<u16>,
         #[cfg(feature = "web_functions")]
         fetch: Option<Arc<dyn Fetch>>,
     }
@@ -76,6 +77,7 @@ pub(crate) mod test_helpers {
                 current_pos: Arc::new(RwLock::new(None)),
                 sheet_count: 1,
                 date1904: false,
+                country: None,
                 #[cfg(feature = "web_functions")]
                 fetch: None,
             }
@@ -152,6 +154,10 @@ pub(crate) mod test_helpers {
 
         fn raw_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
             self.get_cell_value(sheet_name, row, col)
+        }
+
+        fn current_country_code(&self) -> Option<u16> {
+            self.country
         }
 
         fn is_1904_date_system(&self) -> bool {
@@ -240,7 +246,7 @@ fn fill_numeric_inputs(
         if !allow_logical && matches!(value, CellValue::Bool(_)) {
             return Ok(Some(CellValue::Error("#VALUE!".into())));
         }
-        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system())? else {
+        let Some(n) = bin_op::arithmetic(&value, ctx.into())? else {
             return Ok(Some(CellValue::Error("#VALUE!".into())));
         };
         *slot = n;
@@ -320,10 +326,13 @@ pub(crate) fn evaluate_expression(
     for operator in innermost.into_iter().chain(operators.into_iter().rev()) {
         if let Expr::Binary { op, right, .. } = operator {
             let right = evaluate_expression(ctx, current_sheet, right)?;
-            let date1904 = (matches!(value, CellValue::String(_))
-                || matches!(right, CellValue::String(_)))
-                && ctx.is_1904_date_system();
-            value = bin_op::eval_binary_op(*op, value, right, date1904)?;
+            let numbers =
+                if matches!(value, CellValue::String(_)) || matches!(right, CellValue::String(_)) {
+                    ctx.into()
+                } else {
+                    Default::default()
+                };
+            value = bin_op::eval_binary_op(*op, value, right, numbers)?;
         } else {
             value = match value {
                 CellValue::Int(i) => CellValue::Int(-i),

@@ -628,3 +628,29 @@ fn text_converts_numeric_strings_before_the_text_placeholder() {
         ],
     );
 }
+
+#[test]
+fn currency_input_uses_the_workbooks_current_region() {
+    let mut uk = mixed();
+    uk.country = Some(44);
+    uk.set_cell("Data", 1, 3, text("£5"));
+    uk.set_cell("Data", 2, 3, text("$5"));
+    check(
+        &uk,
+        &[
+            (r#"VALUE("$1,000")"#, error("#VALUE!")),
+            (r#"VALUE("£1,000")"#, Float(1000.0)),
+            (r#"COUNTIF(C1:C2,"£5")"#, Int(1)),
+            ("C1+1", Float(6.0)),
+            ("C2+1", error("#VALUE!")),
+            (r#"TEXT("£5","0.00")"#, text("5.00")),
+        ],
+    );
+    check(
+        &mixed(),
+        &[
+            (r#"VALUE("$1,000")"#, Float(1000.0)),
+            (r#"VALUE("£1,000")"#, error("#VALUE!")),
+        ],
+    );
+}

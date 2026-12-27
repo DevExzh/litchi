@@ -60,7 +60,7 @@ fn table_lookup(
     }
     let (index, referenced) =
         super::super::origin::evaluate_with_origin(ctx, current_sheet, &args[2])?;
-    let index = match arithmetic(&index, ctx.is_1904_date_system())? {
+    let index = match arithmetic(&index, ctx.into())? {
         Some(n) if n.is_finite() => n as usize,
         // An error in an index cell is an invalid reference. An error
         // raised by the index expression itself propagates immediately.
@@ -71,7 +71,7 @@ fn table_lookup(
 
     let approximate = if let Some(mode) = args.get(3) {
         let mode = evaluate_expression(ctx, current_sheet, mode)?;
-        match arithmetic(&mode, ctx.is_1904_date_system())? {
+        match arithmetic(&mode, ctx.into())? {
             Some(n) => n != 0.0,
             None => match logical(mode) {
                 Ok(flag) => flag,

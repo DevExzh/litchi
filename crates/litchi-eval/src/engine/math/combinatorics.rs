@@ -62,7 +62,7 @@ pub(crate) fn eval_lcm(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
     let mut result = None;
     let mut invalid = None;
     let mut domain_error = false;
-    let date1904 = ctx.is_1904_date_system();
+    let numbers = ctx.into();
     const LIMIT: u128 = 1 << 53;
     for arg in args {
         let mut cells = 0;
@@ -77,7 +77,7 @@ pub(crate) fn eval_lcm(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
                     blank = true;
                     return Ok(());
                 },
-                CellValue::String(s) => crate::engine::bin_op::numeric_text(s, date1904)?,
+                CellValue::String(s) => crate::engine::bin_op::numeric_text(s, numbers)?,
                 _ => to_number(value),
             };
             let Some(n) = n else {

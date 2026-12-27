@@ -29,7 +29,7 @@ pub(crate) fn aggregate_numbers(
     include_text_and_logical: bool,
     mut visit: impl FnMut(f64),
 ) -> Result<Option<CellValue>> {
-    let date1904 = ctx.is_1904_date_system();
+    let numbers = ctx.into();
     for arg in args {
         let mut error = None;
         for_each_argument_value(ctx, current_sheet, arg, |v, from_reference| {
@@ -48,7 +48,7 @@ pub(crate) fn aggregate_numbers(
                     CellValue::Bool(value) if direct || include_text_and_logical => {
                         visit(f64::from(*value))
                     },
-                    CellValue::String(_) if direct => match arithmetic(value, date1904)? {
+                    CellValue::String(_) if direct => match arithmetic(value, numbers)? {
                         Some(n) => visit(n),
                         None => error = Some(CellValue::Error("#VALUE!".to_owned())),
                     },
@@ -99,7 +99,7 @@ pub(crate) fn series_numbers(
     if error.is_none()
         && let Some(value) = text
     {
-        match arithmetic(&value, ctx.is_1904_date_system())? {
+        match arithmetic(&value, ctx.into())? {
             Some(n) => visit(n),
             None => error = Some(CellValue::Error("#VALUE!".into())),
         }
