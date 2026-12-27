@@ -6,6 +6,7 @@
 //! reference ([MS-PPT] 2.9.78), placeholders from the client data.
 
 mod inheritance;
+mod sounds;
 use inheritance::{BulletLosses, BulletStyle, Level, MasterText, nondefault_wrap};
 
 use std::collections::HashMap;
@@ -292,6 +293,9 @@ struct Reader<'p, 'r, 'o> {
     deck_images: Vec<Image>,
     slide_ids: Vec<u32>,
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
+    media: super::model::MediaAssets,
+    objects_by_id: Option<litchi_ppt::external_media::Collection>,
+    sounds: Option<litchi_ppt::sound_collection::Collection<'p>>,
     retained_media_bytes: usize,
     compact_paths: bool,
     drawing_fields: super::headers::Fields,
@@ -345,6 +349,9 @@ pub(crate) fn read(
         deck_images: Vec::new(),
         slide_ids,
         objects: HashMap::new(),
+        media: Default::default(),
+        objects_by_id: None,
+        sounds: None,
         retained_media_bytes: 0,
         compact_paths: false,
         drawing_fields: Default::default(),
@@ -357,6 +364,7 @@ pub(crate) fn read(
     deck.metadata = Some(metadata);
     Ok(super::model::SourceDeck {
         deck,
+        media: reader.media,
         document_summary,
         thumbnail,
     })
@@ -916,6 +924,7 @@ impl Reader<'_, '_, '_> {
             if notes.is_some() {
                 self.recorder.converted(Category::SpeakerNotes, 1);
             }
+            self.slide_sounds(slide, index)?;
             let timing = slide.timing();
             let transition = slide
                 .transition()
@@ -1344,7 +1353,7 @@ impl Reader<'_, '_, '_> {
         });
         let name = odraw_name(shape);
         let description = None;
-        let hidden = props.get_bool(Id::from(0x03BEu16)).unwrap_or(false);
+        let mut hidden = props.get_bool(Id::from(0x03BEu16)).unwrap_or(false);
         let placeholder = shape
             .placeholder()
             .ok()
@@ -1361,9 +1370,21 @@ impl Reader<'_, '_, '_> {
                 })
             })
             .map(|kind| Placeholder { kind, index: 0 });
-        let click = self.click(shape);
+        let actions = shape.interactions().unwrap_or_default();
+        self.shape_sounds(&actions, host, shape.id(), location)?;
+        let click = self.click(&actions);
 
-        let kind = shape.kind();
+        // On save PowerPoint can replace a picture without a poster by a
+        // rectangle, retaining its play action and external-object reference.
+        let kind = if actions
+            .iter()
+            .any(|a| a.action == litchi_ppt::InteractionAction::Media)
+            && shape.external_object_id().ok().flatten().is_some()
+        {
+            Kind::Picture
+        } else {
+            shape.kind()
+        };
         let mut converted = match kind {
             Kind::Group | Kind::Table => {
                 let bounds = shape.group_bounds().copied();
@@ -1420,17 +1441,31 @@ impl Reader<'_, '_, '_> {
                     },
                     (odraw::FrameKind::Object, image) => self.object(shape, image, location)?,
                     (odraw::FrameKind::Media, image) => {
-                        let payload = shape
-                            .external_object_id()
-                            .ok()
-                            .flatten()
-                            .and_then(|id| self.media_payload(id));
+                        if let Some(flags) = props.get_int(Id::from(0x03bfu16))
+                            && flags & 0x20000 != 0
+                        {
+                            hidden = flags & 2 != 0;
+                        }
+                        let id = shape.external_object_id().ok().flatten();
+                        let payload = self.media_payload(id, location)?;
                         if payload.is_none() {
-                            self.recorder.degraded(
-                                Category::Media,
-                                location,
-                                Reason::ReplacedByPicture,
-                            )?;
+                            let sound = id
+                                .and_then(|id| self.objects_by_id.as_ref()?.get(id))
+                                .and_then(|o| match o {
+                                    litchi_ppt::external_media::Object::EmbeddedWav(wave) => {
+                                        wave.sound_id
+                                    },
+                                    _ => None,
+                                });
+                            if let Some(id) = sound {
+                                self.unsupported_sound(id, location)?;
+                            } else {
+                                self.recorder.unmapped(
+                                    Category::Media,
+                                    location,
+                                    name.as_deref().unwrap_or("media"),
+                                )?;
+                            }
                         }
                         Shape::new(
                             shape.id(),
@@ -1652,10 +1687,43 @@ impl Reader<'_, '_, '_> {
         Ok(())
     }
 
-    fn media_payload(&self, id: u32) -> Option<OpaquePayload> {
-        let media = self.presentation.external_media().ok().flatten()?;
-        let object = media.get(id)?;
-        match object {
+    fn wave_part(&mut self, id: u32, location: Location) -> Result<Option<String>> {
+        let target = format!("/ppt/media/sound{id}.wav");
+        if !self.media.parts.contains_key(&target) {
+            if self.sounds.is_none() {
+                self.sounds = self.presentation.embedded_sounds().ok().flatten();
+            }
+            let Some(sound) = self.sounds.as_ref().and_then(|sounds| sounds.get(id)) else {
+                return Ok(None);
+            };
+            let Some(wave) = super::wave::inspect(sound.data) else {
+                return Ok(None);
+            };
+            wave.report(&sound.name, location, self.recorder)?;
+            self.media
+                .parts
+                .insert(target.clone(), sound.data.to_vec().into());
+        }
+        Ok(Some(target))
+    }
+
+    fn media_payload(
+        &mut self,
+        id: Option<u32>,
+        location: Location,
+    ) -> Result<Option<OpaquePayload>> {
+        let Some(id) = id else { return Ok(None) };
+        if self.objects_by_id.is_none() {
+            self.objects_by_id = self.presentation.external_media().ok().flatten();
+        }
+        let Some(object) = self
+            .objects_by_id
+            .as_ref()
+            .and_then(|objects| objects.get(id))
+        else {
+            return Ok(None);
+        };
+        Ok(match object {
             litchi_ppt::external_media::Object::LinkedAudio(value) => Some(OpaquePayload {
                 content_type: match value.kind {
                     litchi_ppt::external_media::LinkedAudioKind::Midi => "audio/midi",
@@ -1677,22 +1745,37 @@ impl Reader<'_, '_, '_> {
                 target: value.video.path.clone(),
             }),
             litchi_ppt::external_media::Object::EmbeddedWav(value) => {
-                let sound_id = value.sound_id?;
-                let sounds = self.presentation.embedded_sounds().ok().flatten()?;
-                let sound = sounds.get(sound_id)?;
+                let Some(sound_id) = value.sound_id else {
+                    return Ok(None);
+                };
+                let flags = &value.media;
+                if flags.loop_playback || flags.rewind_after_playing || flags.narration {
+                    let settings = format!(
+                        "loop={}, rewind={}, narration={}",
+                        flags.loop_playback, flags.rewind_after_playing, flags.narration
+                    );
+                    let name = self.sound_name(sound_id);
+                    self.recorder.unmapped(
+                        Category::Media,
+                        location,
+                        &format!("{name} ({settings})"),
+                    )?;
+                }
+                let Some(target) = self.wave_part(sound_id, location)? else {
+                    return Ok(None);
+                };
                 Some(OpaquePayload {
                     content_type: "audio/wav".into(),
-                    bytes: sound.data.to_vec(),
+                    bytes: Vec::new(),
                     media_kind: Some(MediaKind::Audio),
-                    target: None,
+                    target: Some(target),
                 })
             },
             litchi_ppt::external_media::Object::CdAudio(_) => None,
-        }
+        })
     }
 
-    fn click(&mut self, shape: &odraw::Shape<'_>) -> Option<Link> {
-        let interactions = shape.interactions().ok()?;
+    fn click(&mut self, interactions: &[litchi_ppt::Interaction]) -> Option<Link> {
         let interaction = interactions
             .iter()
             .find(|interaction| interaction.trigger == litchi_ppt::InteractionTrigger::Click)?;
@@ -1994,7 +2077,7 @@ impl Reader<'_, '_, '_> {
                     .unmapped(Category::CharacterFormatting, location, field)?;
             }
         }
-        let interactions = text_links(self, shape);
+        let interactions = text_links(self, shape, location)?;
         let mut fields = HashMap::new();
         match litchi_ppt::text_metachar::metachars_from_records(&records) {
             Ok(marks) => {
@@ -2537,12 +2620,18 @@ impl Reader<'_, '_, '_> {
 fn text_links(
     reader: &mut Reader<'_, '_, '_>,
     shape: &odraw::Shape<'_>,
-) -> Vec<(usize, usize, Link)> {
+    location: Location,
+) -> Result<Vec<(usize, usize, Link)>> {
     let Ok(interactions) = shape.text_interactions() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    for text in &interactions {
+        if text.interaction.sound_id != 0 {
+            reader.unsupported_sound(text.interaction.sound_id, location)?;
+        }
+    }
     let Some(hyperlinks) = reader.hyperlinks.as_ref() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut links = Vec::new();
     for interaction in interactions {
@@ -2575,7 +2664,7 @@ fn text_links(
         links.push((start, end, link));
         reader.recorder.converted(Category::Hyperlinks, 1);
     }
-    links
+    Ok(links)
 }
 
 fn text_run(text: String, props: RunProps) -> Run {
@@ -2861,3 +2950,6 @@ mod tests {
         assert_eq!(spacing(-96), Some(Spacing::Points(1200)));
     }
 }
+
+#[cfg(test)]
+mod shared_sound_tests;
