@@ -14,6 +14,7 @@ use std::{
     sync::Arc,
 };
 
+pub(super) mod selection;
 mod structural;
 fn unsupported(message: &'static str) -> Error {
     super::element::refusal(message)
@@ -29,19 +30,26 @@ impl Docx {
     ) -> Result<Commit> {
         let mut accept = None;
         for (key, value) in props.iter() {
-            let (_, entry) = super::objects::REVISION_REGISTRY.resolve(
-                key.as_str()
-                    .strip_prefix("revision.")
-                    .unwrap_or(key.as_str()),
-            )?;
-            accept = entry.prepare(Operation::Set, value, |_, scalar| match scalar {
-                Some(Scalar::Token("accept")) => Ok(Some(true)),
-                Some(Scalar::Token("reject")) => Ok(Some(false)),
-                _ => Err(Error::new(
-                    Code::InvalidValue,
-                    "a revision action is accept or reject",
-                )),
-            })?;
+            let name = key.as_str();
+            let (_, entry) = super::objects::REVISION_REGISTRY
+                .resolve(name.strip_prefix("revision.").unwrap_or(name))
+                .map_err(|e| e.with_property_wire(name))?;
+            let action = entry
+                .prepare(Operation::Set, value, |_, scalar| match scalar {
+                    Some(Scalar::Token("accept")) => Ok(true),
+                    Some(Scalar::Token("reject")) => Ok(false),
+                    _ => Err(Error::new(
+                        Code::InvalidValue,
+                        "a revision action is accept or reject",
+                    )),
+                })
+                .map_err(|e| e.with_property_wire(name))?;
+            if accept.replace(action).is_some() {
+                return Err(
+                    Error::new(Code::InvalidValue, "only one revision action is allowed")
+                        .with_property_wire(name),
+                );
+            }
         }
         let review = accept.is_some() && !nodes.is_empty();
         self.publish_main(
