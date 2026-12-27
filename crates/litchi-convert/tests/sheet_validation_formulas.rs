@@ -63,3 +63,89 @@ fn a_validation_converted_to_xls_calculates_like_a_cell() {
         assert_eq!(found, 1 + usize::from(second.is_some()), "{kind:?}");
     }
 }
+
+#[test]
+fn binary_conversion_omits_only_the_rules_with_unencodable_operands() {
+    use litchi_convert::{Category, OnLoss, Reason};
+    // A source file from another producer can contain an invalid rule.
+    let mut book = x::Workbook::default();
+    book.sheets.push(x::Sheet::new("Data"));
+    let source = x::write(&book, &x::Options::default()).unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&source, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let xml = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+    let xml = xml.replace("</worksheet>", r#"
+        <conditionalFormatting sqref="C1:C5">
+          <cfRule type="cellIs" operator="between" priority="1"><formula>1</formula><formula>(A1,B1)</formula></cfRule>
+          <cfRule type="expression" priority="2"><formula>SUM(A1,B1)&gt;0</formula></cfRule>
+        </conditionalFormatting>
+        <dataValidations count="2">
+          <dataValidation type="whole" sqref="D1"><formula1>1</formula1><formula2>A1:B2 B1:B3</formula2></dataValidation>
+          <dataValidation type="list" sqref="D2"><formula1>"A1,B1"</formula1></dataValidation>
+        </dataValidations></worksheet>"#);
+    package
+        .replace_part_payloads(vec![(uri, xml.into_bytes())])
+        .unwrap();
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let converted = convert(&input, target, &Options::new()).unwrap();
+        for category in [Category::DataValidation, Category::ConditionalFormatting] {
+            assert!(
+                converted
+                    .report
+                    .findings_in(category)
+                    .any(|finding| finding.reason == Reason::FormulaNotTranslatable)
+            );
+        }
+        let back = convert(&converted.output, FileFormat::Xlsx, &Options::new()).unwrap();
+        let xlsx = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+        let formats = xlsx.edit_conditional_formats().unwrap().formats(0).unwrap();
+        assert_eq!(formats.len(), 1);
+        assert_eq!(formats[0].rules.len(), 1);
+        assert!(formats[0].rules[0].formulas[0].contains("SUM("));
+        let validations = xlsx
+            .edit_data_validations()
+            .unwrap()
+            .validations(0)
+            .unwrap();
+        assert_eq!(validations.len(), 1);
+        assert_eq!(validations[0].validations().len(), 1);
+        assert_eq!(
+            validations[0].validations()[0].validation_type(),
+            litchi_xlsx::data_validation::ValidationType::List
+        );
+        assert!(convert(&input, target, &Options::new().on_loss(OnLoss::Fail)).is_err());
+    }
+}
+
+#[test]
+fn a_reference_argument_valid_in_xlsb_is_a_named_loss_in_xlsx() {
+    use litchi_convert::{Category, Location, Reason};
+    use litchi_xlsb::data_validation::Validation;
+
+    let mut edit = litchi_xlsb::Package::new()
+        .unwrap()
+        .edit_data_validations()
+        .unwrap();
+    let mut test = Validation::new(7, "C1".to_owned());
+    test.formula1 = Some("SUM((A1,B1))>0".to_owned());
+    edit.add(0, test).unwrap();
+    let input = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let result = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings_in(Category::DataValidation)
+            .any(|finding| finding.reason == Reason::FormulaNotTranslatable
+                && finding.location == Location::SheetObject { sheet: 0, index: 0 })
+    );
+    let book = litchi_xlsx::Package::from_bytes(&result.output).unwrap();
+    assert!(
+        book.edit_data_validations()
+            .unwrap()
+            .validations(0)
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -382,6 +382,7 @@ impl Edit {
     }
 
     /// Update the date system and calculation settings without rewriting the sheet catalog.
+    #[inline(never)]
     pub fn set_workbook_settings(
         &mut self,
         date_1904: Option<bool>,

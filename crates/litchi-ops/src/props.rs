@@ -302,7 +302,9 @@ pub enum PropValue<'a> {
     Color(Color),
     /// A list of text items (a JSON array of strings or a Python list).
     /// Metadata keywords also accept delimited text. A DOC dump can use
-    /// a five-item list to preserve direct run font assignments.
+    /// a five-item list to preserve direct run font assignments. ODT dumps
+    /// use three positions for independent Western, Asian and complex-script
+    /// declarations of size, weight or posture. An empty position is unset.
     List(Cow<'a, [String]>),
 }
 

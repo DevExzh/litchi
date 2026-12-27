@@ -93,7 +93,7 @@ pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
 /// `autoFilter` (string): sheet in ods, xls, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
-/// `autoHyphenation` (bool): document in doc, docx.
+/// `autoHyphenation` (bool): document in doc, docx, odm, odt, oth.
 pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
 /// `autoPlay` (bool): audio, media, video in pptx.
@@ -567,7 +567,7 @@ pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 /// `defaultSubtotal` (bool): pivottable in xlsb, xlsx.
 pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
-/// `defaultTabStop` (string): document in doc, docx.
+/// `defaultTabStop` (string): document in doc, docx, odm, odt, oth.
 pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
 /// `delay` (int): animation in ppt, pptx.
@@ -747,7 +747,7 @@ pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
 pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
 
-/// `firstLineChars` (int): paragraph, style in docx.
+/// `firstLineChars` (int): paragraph, style in doc, docx.
 pub const FIRST_LINE_CHARS: PropKey<i64> = PropKey::new("firstLineChars");
 
 /// `firstLineIndent` (length): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -885,7 +885,7 @@ pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
 /// `hanging` (int): level in doc, docx, odm, odt, oth.
 pub const HANGING: PropKey<i64> = PropKey::new("hanging");
 
-/// `hangingChars` (int): paragraph, style in docx.
+/// `hangingChars` (int): paragraph, style in doc, docx.
 pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 
 /// `hangingIndent` (length): paragraph, style in doc, docx, rtf.
@@ -1008,7 +1008,7 @@ pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 /// `keywords` (list | string): document, metadata, presentation, workbook in doc, docx, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
-/// `kinsoku` (bool): document, paragraph, style in doc, docx.
+/// `kinsoku` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
 pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
 /// `label` (string): series in odc.
@@ -1065,7 +1065,7 @@ pub const LAYOUT_TYPE: PropKey<Text> = PropKey::new("layoutType");
 /// `leaderlines` (bool): chart in docx, pptx, xlsb, xlsx.
 pub const LEADERLINES: PropKey<bool> = PropKey::new("leaderlines");
 
-/// `leftChars` (int): paragraph, style in docx.
+/// `leftChars` (int): paragraph, style in doc, docx.
 pub const LEFT_CHARS: PropKey<i64> = PropKey::new("leftChars");
 
 /// `leftIndent` (length): style in doc, docx.
@@ -1176,7 +1176,7 @@ pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 /// `marginFooter` (length): document, section in doc, docx, rtf.
 pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
-/// `marginGutter` (length): document, section in doc, docx, rtf.
+/// `marginGutter` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
 /// `marginHeader` (length): document, section in doc, docx, rtf.
@@ -1278,7 +1278,7 @@ pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 /// `mirrorIndents` (bool): paragraph in doc, docx.
 pub const MIRROR_INDENTS: PropKey<bool> = PropKey::new("mirrorIndents");
 
-/// `mirrorMargins` (bool): document in doc, docx.
+/// `mirrorMargins` (bool): document in doc, docx, odm, odt, oth.
 pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
 /// `miterLimit` (int | number): connector, placeholder, shape in ppt, pptx.
@@ -1386,7 +1386,7 @@ pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 /// `overflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const OVERFLOW_BIN: PropKey<f64> = PropKey::new("overflowBin");
 
-/// `overflowPunct` (bool): document, paragraph, style in doc, docx.
+/// `overflowPunct` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
 pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
 /// `overlap` (int): chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -1629,7 +1629,7 @@ pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
 /// `richtext` (bool, read only): cell in xlsb, xlsx.
 pub const RICHTEXT: PropKey<bool> = PropKey::new("richtext");
 
-/// `rightChars` (int): paragraph, style in docx.
+/// `rightChars` (int): paragraph, style in doc, docx.
 pub const RIGHT_CHARS: PropKey<i64> = PropKey::new("rightChars");
 
 /// `rightIndent` (length): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -1926,7 +1926,7 @@ pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
 /// `spaceAfterAuto` (bool): paragraph, style in doc, docx, rtf.
 pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
 
-/// `spaceAfterLines` (int): paragraph, style in docx.
+/// `spaceAfterLines` (int): paragraph, style in doc, docx.
 pub const SPACE_AFTER_LINES: PropKey<i64> = PropKey::new("spaceAfterLines");
 
 /// `spaceBefore` (length | string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
@@ -1935,7 +1935,7 @@ pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
 /// `spaceBeforeAuto` (bool): paragraph, style in doc, docx, rtf.
 pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
 
-/// `spaceBeforeLines` (int): paragraph, style in docx.
+/// `spaceBeforeLines` (int): paragraph, style in doc, docx.
 pub const SPACE_BEFORE_LINES: PropKey<i64> = PropKey::new("spaceBeforeLines");
 
 /// `spacing` (number): placeholder, run, shape in odp, pptx.
@@ -4488,41 +4488,41 @@ pub mod detectedtable {
 pub mod doc_defaults {
     use super::*;
 
-    /// `docDefaults.bold` (bool): document in doc, docx.
+    /// `docDefaults.bold` (bool): document in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
 
-    /// `docDefaults.color` (color): document in doc, docx.
+    /// `docDefaults.color` (color): document in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
 
-    /// `docDefaults.font` (string): document in doc, docx.
+    /// `docDefaults.font` (string): document in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
 
-    /// `docDefaults.fontSize` (font-size): document in doc, docx.
+    /// `docDefaults.fontSize` (font-size): document in doc, docx, odm, odt, oth.
     pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
 
-    /// `docDefaults.italic` (bool): document in doc, docx.
+    /// `docDefaults.italic` (bool): document in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
 
-    /// `docDefaults.lineSpacing` (string): document in doc, docx.
+    /// `docDefaults.lineSpacing` (string): document in doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
 
-    /// `docDefaults.rtl` (bool): document in doc, docx.
+    /// `docDefaults.rtl` (bool): document in doc, docx, odm, odt, oth.
     pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
 
-    /// `docDefaults.spaceAfter` (length): document in doc, docx.
+    /// `docDefaults.spaceAfter` (length): document in doc, docx, odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
 
-    /// `docDefaults.spaceBefore` (length): document in doc, docx.
+    /// `docDefaults.spaceBefore` (length): document in doc, docx, odm, odt, oth.
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
 
     /// The `docDefaults.font.*` properties.
     pub mod font {
         use super::*;
 
-        /// `docDefaults.font.complexScript` (string): document in doc, docx.
+        /// `docDefaults.font.complexScript` (string): document in doc, docx, odm, odt, oth.
         pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
 
-        /// `docDefaults.font.eastAsia` (string): document in doc, docx.
+        /// `docDefaults.font.eastAsia` (string): document in doc, docx, odm, odt, oth.
         pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
 
         /// `docDefaults.font.hAnsi` (string): document in doc, docx.
@@ -4550,7 +4550,7 @@ pub mod document {
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `autoHyphenation` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
     /// `autoSpaceDE` (bool), scoped to the `document` element.
@@ -4594,7 +4594,7 @@ pub mod document {
     pub const CREATED: PropKey<Text> = PropKey::new("created");
 
     /// `defaultTabStop` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
     /// `description` (string), scoped to the `document` element.
@@ -4634,7 +4634,7 @@ pub mod document {
     pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
     /// `kinsoku` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `lastModifiedBy` (string), scoped to the `document` element.
@@ -4650,7 +4650,7 @@ pub mod document {
     pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
     /// `marginGutter` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
     /// `marginHeader` (length), scoped to the `document` element.
@@ -4670,7 +4670,7 @@ pub mod document {
     pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
     /// `mirrorMargins` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
     /// `modified` (string), scoped to the `document` element.
@@ -4682,7 +4682,7 @@ pub mod document {
     pub const ORIENTATION: PropKey<tokens::document::Orientation> = PropKey::new("orientation");
 
     /// `overflowPunct` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
     /// `pageHeight` (length), scoped to the `document` element.
@@ -4774,27 +4774,27 @@ pub mod document {
     pub const MODE: PropKey<Text> = PropKey::new("compatibility.mode");
 
     /// `docDefaults.alignment` (enum), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ALIGNMENT: PropKey<tokens::document::Alignment> = PropKey::new("docDefaults.alignment");
 
     /// `docDefaults.bold` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
 
     /// `docDefaults.color` (color), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
 
     /// `docDefaults.font` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
 
     /// `docDefaults.font.complexScript` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
 
     /// `docDefaults.font.eastAsia` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
 
     /// `docDefaults.font.hAnsi` (string), scoped to the `document` element.
@@ -4802,27 +4802,27 @@ pub mod document {
     pub const H_ANSI: PropKey<Text> = PropKey::new("docDefaults.font.hAnsi");
 
     /// `docDefaults.fontSize` (font-size), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
 
     /// `docDefaults.italic` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
 
     /// `docDefaults.lineSpacing` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
 
     /// `docDefaults.rtl` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
 
     /// `docDefaults.spaceAfter` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
 
     /// `docDefaults.spaceBefore` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
 
     /// `docGrid.charSpace` (int), scoped to the `document` element.
@@ -6834,44 +6834,44 @@ pub mod margin {
 pub mod mark_rpr {
     use super::*;
 
-    /// `markRPr.bold` (bool): paragraph in docx.
+    /// `markRPr.bold` (bool): paragraph in doc, docx.
     pub const BOLD: PropKey<bool> = PropKey::new("markRPr.bold");
 
-    /// `markRPr.charSpacing` (length): paragraph in docx.
+    /// `markRPr.charSpacing` (length): paragraph in doc, docx.
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("markRPr.charSpacing");
 
-    /// `markRPr.color` (color): paragraph in docx.
+    /// `markRPr.color` (color): paragraph in doc, docx.
     pub const COLOR: PropKey<Color> = PropKey::new("markRPr.color");
 
-    /// `markRPr.highlight` (enum): paragraph in docx.
+    /// `markRPr.highlight` (enum): paragraph in doc, docx.
     pub const HIGHLIGHT: PropKey<tokens::Highlight> = PropKey::new("markRPr.highlight");
 
-    /// `markRPr.italic` (bool): paragraph in docx.
+    /// `markRPr.italic` (bool): paragraph in doc, docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("markRPr.italic");
 
-    /// `markRPr.kern` (int): paragraph in docx.
+    /// `markRPr.kern` (int): paragraph in doc, docx.
     pub const KERN: PropKey<i64> = PropKey::new("markRPr.kern");
 
-    /// `markRPr.rStyle` (string): paragraph in docx.
+    /// `markRPr.rStyle` (string): paragraph in doc, docx.
     pub const R_STYLE: PropKey<Text> = PropKey::new("markRPr.rStyle");
 
-    /// `markRPr.rtl` (bool): paragraph in docx.
+    /// `markRPr.rtl` (bool): paragraph in doc, docx.
     pub const RTL: PropKey<bool> = PropKey::new("markRPr.rtl");
 
-    /// `markRPr.size` (font-size): paragraph in docx.
+    /// `markRPr.size` (font-size): paragraph in doc, docx.
     pub const SIZE: PropKey<Length> = PropKey::new("markRPr.size");
 
-    /// `markRPr.strike` (bool): paragraph in docx.
+    /// `markRPr.strike` (bool): paragraph in doc, docx.
     pub const STRIKE: PropKey<bool> = PropKey::new("markRPr.strike");
 
-    /// `markRPr.underline` (enum): paragraph in docx.
+    /// `markRPr.underline` (enum): paragraph in doc, docx.
     pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("markRPr.underline");
 
     /// The `markRPr.bold.*` properties.
     pub mod bold {
         use super::*;
 
-        /// `markRPr.bold.cs` (bool): paragraph in docx.
+        /// `markRPr.bold.cs` (bool): paragraph in doc, docx.
         pub const CS: PropKey<bool> = PropKey::new("markRPr.bold.cs");
     }
 
@@ -6879,19 +6879,19 @@ pub mod mark_rpr {
     pub mod font {
         use super::*;
 
-        /// `markRPr.font.ascii` (string): paragraph in docx.
+        /// `markRPr.font.ascii` (string): paragraph in doc, docx.
         pub const ASCII: PropKey<Text> = PropKey::new("markRPr.font.ascii");
 
-        /// `markRPr.font.cs` (string): paragraph in docx.
+        /// `markRPr.font.cs` (string): paragraph in doc, docx.
         pub const CS: PropKey<Text> = PropKey::new("markRPr.font.cs");
 
-        /// `markRPr.font.ea` (string): paragraph in docx.
+        /// `markRPr.font.ea` (string): paragraph in doc, docx.
         pub const EA: PropKey<Text> = PropKey::new("markRPr.font.ea");
 
-        /// `markRPr.font.hAnsi` (string): paragraph in docx.
+        /// `markRPr.font.hAnsi` (string): paragraph in doc, docx.
         pub const H_ANSI: PropKey<Text> = PropKey::new("markRPr.font.hAnsi");
 
-        /// `markRPr.font.latin` (string): paragraph in docx.
+        /// `markRPr.font.latin` (string): paragraph in doc, docx.
         pub const LATIN: PropKey<Text> = PropKey::new("markRPr.font.latin");
     }
 
@@ -6899,7 +6899,7 @@ pub mod mark_rpr {
     pub mod italic {
         use super::*;
 
-        /// `markRPr.italic.cs` (bool): paragraph in docx.
+        /// `markRPr.italic.cs` (bool): paragraph in doc, docx.
         pub const CS: PropKey<bool> = PropKey::new("markRPr.italic.cs");
     }
 
@@ -6907,13 +6907,13 @@ pub mod mark_rpr {
     pub mod lang {
         use super::*;
 
-        /// `markRPr.lang.cs` (string): paragraph in docx.
+        /// `markRPr.lang.cs` (string): paragraph in doc, docx.
         pub const CS: PropKey<Text> = PropKey::new("markRPr.lang.cs");
 
-        /// `markRPr.lang.ea` (string): paragraph in docx.
+        /// `markRPr.lang.ea` (string): paragraph in doc, docx.
         pub const EA: PropKey<Text> = PropKey::new("markRPr.lang.ea");
 
-        /// `markRPr.lang.latin` (string): paragraph in docx.
+        /// `markRPr.lang.latin` (string): paragraph in doc, docx.
         pub const LATIN: PropKey<Text> = PropKey::new("markRPr.lang.latin");
     }
 
@@ -6921,7 +6921,7 @@ pub mod mark_rpr {
     pub mod size {
         use super::*;
 
-        /// `markRPr.size.cs` (font-size): paragraph in docx.
+        /// `markRPr.size.cs` (font-size): paragraph in doc, docx.
         pub const CS: PropKey<Length> = PropKey::new("markRPr.size.cs");
     }
 }
@@ -7554,7 +7554,7 @@ pub mod paragraph {
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `firstLineChars` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const FIRST_LINE_CHARS: PropKey<i64> = PropKey::new("firstLineChars");
 
     /// `firstLineIndent` (length), scoped to the `paragraph` element.
@@ -7566,7 +7566,7 @@ pub mod paragraph {
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `hangingChars` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 
     /// `hangingIndent` (length), scoped to the `paragraph` element.
@@ -7614,7 +7614,7 @@ pub mod paragraph {
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `leftChars` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LEFT_CHARS: PropKey<i64> = PropKey::new("leftChars");
 
     /// `level` (int), scoped to the `paragraph` element.
@@ -7694,11 +7694,11 @@ pub mod paragraph {
     pub const POSITION: PropKey<Length> = PropKey::new("position");
 
     /// `rStyle` (string), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 
     /// `rightChars` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const RIGHT_CHARS: PropKey<i64> = PropKey::new("rightChars");
 
     /// `rightIndent` (length), scoped to the `paragraph` element.
@@ -7746,7 +7746,7 @@ pub mod paragraph {
     pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
 
     /// `spaceAfterLines` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SPACE_AFTER_LINES: PropKey<i64> = PropKey::new("spaceAfterLines");
 
     /// `spaceBefore` (length | string), scoped to the `paragraph` element.
@@ -7758,7 +7758,7 @@ pub mod paragraph {
     pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
 
     /// `spaceBeforeLines` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SPACE_BEFORE_LINES: PropKey<i64> = PropKey::new("spaceBeforeLines");
 
     /// `start` (int), scoped to the `paragraph` element.
@@ -7810,7 +7810,7 @@ pub mod paragraph {
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `textAlignment` (enum), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const TEXT_ALIGNMENT: PropKey<tokens::paragraph::TextAlignment> = PropKey::new("textAlignment");
 
     /// `textDirection` (enum), scoped to the `paragraph` element.
@@ -7826,7 +7826,7 @@ pub mod paragraph {
     pub const TEXT_OUTLINE: PropKey<Text> = PropKey::new("textOutline");
 
     /// `textboxTightWrap` (enum), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const TEXTBOX_TIGHT_WRAP: PropKey<tokens::paragraph::TextboxTightWrap> = PropKey::new("textboxTightWrap");
 
     /// `topLinePunct` (bool), scoped to the `paragraph` element.
@@ -7934,11 +7934,11 @@ pub mod paragraph {
     pub const NAME: PropKey<Text> = PropKey::new("font.name");
 
     /// `markRPr.kern` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const KERN: PropKey<i64> = PropKey::new("markRPr.kern");
 
     /// `markRPr.rtl` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const RTL: PropKey<bool> = PropKey::new("markRPr.rtl");
 
     /// `padding.bottom` (length), scoped to the `paragraph` element.
