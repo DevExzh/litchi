@@ -8,6 +8,7 @@ fn rewrite(body: &str, rows: bool, insert: bool, start: u32) -> String {
         count: 1,
         insert,
         live: &[],
+        first_cut: 0,
     };
     let row = [NewRow::default()];
     let change = match (insert, rows) {
@@ -154,6 +155,7 @@ fn earlier_deletions_can_destroy_a_relative_operand_before_its_anchor_moves() {
         count: 2,
         insert: false,
         live: &live,
+        first_cut: cuts[0],
     };
     let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><conditionalFormatting sqref="A2:A10"><cfRule><formula>A3</formula></cfRule></conditionalFormatting></worksheet>"#;
     let after = xml::rewrite(
@@ -227,6 +229,7 @@ fn unmodeled_worksheet_references_and_extensions_block_edits() {
             count: 1,
             insert: true,
             live: &[],
+            first_cut: 0,
         };
         assert!(
             xml::rewrite(xml.as_bytes(), shift, None, "Sheet1", 0, false).is_err(),
@@ -270,6 +273,7 @@ fn delete_group(body: &str, rows: bool, positions: &[u32]) -> crate::Result<Stri
         count: positions.len() as u32,
         insert: false,
         live: &live,
+        first_cut: positions[0],
     };
     apply(body, shift, Change::DeleteLines { rows, positions })
 }
@@ -500,6 +504,7 @@ fn edge_references_keep_their_last_line_and_filters_follow_the_cells() {
                     count: 1,
                     insert,
                     live: &[],
+                    first_cut: 0,
                 };
                 let row = [NewRow::default()];
                 let change = if rows {
@@ -548,6 +553,7 @@ fn whole_axes_and_print_areas_survive_the_first_line() {
             count: 1,
             insert: false,
             live: &[],
+            first_cut: 0,
         };
         let result = xml::rewrite(input.as_bytes(), shift, None, "Data", 0, true)
             .unwrap()
@@ -596,6 +602,22 @@ fn merged_edge_keeps_interior_cuts_until_it_moves() {
                     .unwrap()
                     .contains("mergeCell")
             );
+        }
+    }
+}
+
+#[test]
+fn first_cut_decides_whether_a_last_line_formula_area_survives() {
+    for (rows, last, original, shifted) in [
+        (true, 1_048_575, "B1048576:C1048576", "B1048575:C1048576"),
+        (false, 16_383, "XFD2:XFD3", "XFC2:XFD3"),
+    ] {
+        let body = format!(
+            r#"<sheetData><row r="1"><c r="A1"><f>SUM({original})</f></c></row></sheetData>"#
+        );
+        for (cuts, expected) in [([3, last - 1], shifted), ([last, 3], "#REF!")] {
+            let result = delete_group(&body, rows, &cuts).unwrap();
+            assert!(result.contains(&format!("SUM({expected})")), "{result}");
         }
     }
 }

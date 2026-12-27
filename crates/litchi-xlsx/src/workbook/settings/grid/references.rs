@@ -63,7 +63,10 @@ impl Shift<'_> {
             if a == 0 {
                 return Some((a, b));
             }
-            if !self.live.is_empty() && a < b {
+            // A one-line area on the last line disappears only if the
+            // first cut removes that line. An earlier cut expands it to
+            // two lines, so it survives even if no original cells do.
+            if !self.live.is_empty() && (a < b || self.first_cut < b) {
                 return Some((self.boundary(a), b));
             }
             return self.interval(a, b).map(|(first, _)| (first, b));
@@ -99,7 +102,7 @@ impl Shift<'_> {
                         minima.push(low);
                     }
                 }
-                if narrow && end - first == 2 && positions[0] >= first {
+                if narrow && end - first == 2 && self.first_cut >= first {
                     return Ok(None);
                 }
                 minima.partition_point(|&at| at >= first) as u32
