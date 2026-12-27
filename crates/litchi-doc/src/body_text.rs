@@ -2921,17 +2921,11 @@ impl Edit {
     /// paragraph, and [`Refusal::ParagraphNotFound`] for a destination past
     /// the end.
     pub(crate) fn move_paragraph(&mut self, from: Position, to: Position) -> Result<()> {
-        self.move_paragraph_to(from, to, false)
-    }
-
-    /// With `after_break`, a paragraph moved to the start of a section lands
-    /// behind the break, not in the section before it.
-    fn move_paragraph_to(&mut self, from: Position, to: Position, after_break: bool) -> Result<()> {
         let paragraphs = source_paragraphs(&self.editor)?;
         if from.get() >= paragraphs.len() || to.get() >= paragraphs.len() {
             return Err(Error::Refused(Refusal::ParagraphNotFound));
         }
-        if from == to && !after_break {
+        if from == to {
             return Ok(());
         }
         self.ensure_structural_capacity()?;
@@ -2944,20 +2938,7 @@ impl Edit {
             });
             let copy = self.detach_paragraph(&paragraphs, from)?;
             let remaining = source_paragraphs(&self.editor)?;
-            let mut vacant = false;
             let at = match remaining.get(to.get()) {
-                Some(paragraph) if after_break => {
-                    let at = self
-                        .editor
-                        .after_section_breaks(paragraph.start_cp, paragraph.end_cp)
-                        .map_err(Error::Invalid)?;
-                    self.auxiliary_changed |= at != paragraph.start_cp;
-                    // The final section kept an empty paragraph for this one.
-                    vacant = at != paragraph.start_cp
-                        && at == paragraph.end_cp
-                        && at + 1 == self.editor.main_story_cp_len();
-                    at
-                },
                 Some(paragraph) => paragraph.start_cp,
                 None => remaining
                     .last()
@@ -2969,12 +2950,6 @@ impl Edit {
             self.editor
                 .insert_paragraph_copy(at, &copy)
                 .map_err(Error::Invalid)?;
-            if vacant {
-                let end = self.editor.main_story_cp_len();
-                self.editor
-                    .delete_paragraph_range(end - 1, end)
-                    .map_err(Error::Invalid)?;
-            }
             self.editor.pending_effects.attach(moved, at)
         })();
         if let Err(error) = result {

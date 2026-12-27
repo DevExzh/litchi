@@ -1072,7 +1072,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
-    /// Exchange two ordinary main-story paragraphs, `first` before `second`.
+    /// Exchange two ordinary main-story paragraphs, in either order. Equal
+    /// positions change nothing, and a refused exchange stages nothing.
     ///
     /// # Errors
     ///
