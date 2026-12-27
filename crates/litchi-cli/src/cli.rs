@@ -342,7 +342,7 @@ pub(crate) struct Remove {
     /// revision attributes here); repeat for several.
     #[arg(long = "prop", value_name = "KEY=VALUE")]
     pub(crate) props: Vec<String>,
-    /// Shift neighboring XLSX cells left or up after deletion.
+    /// Shift neighboring XLS and XLSX cells left or up after deletion.
     #[arg(long)]
     pub(crate) shift: Option<String>,
     #[command(flatten)]

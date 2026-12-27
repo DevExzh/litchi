@@ -92,6 +92,13 @@ pub(crate) fn add_cell(
             "use ref or a cell path to place an XLS cell",
         ));
     }
+    if node
+        .props()
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("shift"))
+    {
+        return super::shift::insert(file, parent, node, limits);
+    }
     let parent = crate::path::resolve::get(&Nav::coordinates(file), parent)?;
     let sheet = parent.sheet_position();
     let mut address = None;

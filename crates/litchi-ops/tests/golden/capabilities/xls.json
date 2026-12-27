@@ -1012,6 +1012,12 @@
           "set": false,
           "get": false
         },
+        "shift": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "border": {
           "type": "enum",
           "values": [

@@ -220,6 +220,7 @@ pub(crate) enum CellSetter {
     Value,
     Clear,
     Reference,
+    Shift,
     QuotePrefix,
     Merge,
     Formula,
@@ -281,7 +282,7 @@ const fn aggregate(name: &'static str, setter: CellSetter) -> Entry<CellSetter> 
     }
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 46, 7> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 47, 7> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -304,6 +305,12 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 46, 7> = Table::new(
         Entry {
             spec: write_only("ref", ValueType::Text),
             access: Access::Add(CellSetter::Reference),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: write_only("shift", ValueType::Text),
+            access: Access::Add(CellSetter::Shift),
             constraint: Constraint::None,
             clear: false,
         },
@@ -390,23 +397,23 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 46, 7> = Table::new(
         },
         Alias {
             name: "rotation",
-            entry: 36,
+            entry: 37,
         },
         Alias {
             name: "textrotation",
-            entry: 36,
+            entry: 37,
         },
         Alias {
             name: "alignment.rotation",
-            entry: 36,
+            entry: 37,
         },
         Alias {
             name: "readingorder",
-            entry: 37,
+            entry: 38,
         },
         Alias {
             name: "dir",
-            entry: 37,
+            entry: 38,
         },
     ],
 );
@@ -420,9 +427,9 @@ pub(crate) static CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 /// the write-only assignment and placement keys. Keeping this separate from
 /// [`CELL_PROPS`] prevents a write-only key from becoming queryable or being
 /// emitted by the read node view.
-const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 8] {
-    // The first eight entries are write-only.
-    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 8];
+const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 9] {
+    // The first nine entries are write-only.
+    let mut props = [PropSpec::new("", ValueType::Text); CELL_PROPS.len() + 9];
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
@@ -445,7 +452,7 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 8] {
     props
         .split_at_mut(CELL_PROPS.len())
         .1
-        .copy_from_slice(CELL_WRITE_PROPS.split_at(8).0);
+        .copy_from_slice(CELL_WRITE_PROPS.split_at(9).0);
     props
 }
 

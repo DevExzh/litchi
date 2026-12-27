@@ -154,6 +154,14 @@ In XLSX, `remove book.xlsx /Sheet1/B2:C4` erases the stored values,
 formulas and cell formatting. Use `--shift left` or `--shift up` to close
 the gap within those rows or columns. Cell shifts leave formulas, hyperlinks, conditional formatting and validation ranges unchanged.
 
+In XLS, `add book.xls /Sheet1/B2:C4 --type cell --prop shift=down`
+opens a gap in columns B and C. Use `shift=right` to move cells in rows
+2 through 4 instead. For a single cell you can include a value or formatting
+in the same command. Use `remove book.xls /Sheet1/B2:C4 --shift up` or
+`--shift left` to close a gap. Excel recalculates formulas when it opens
+the edited workbook. A shift that would push a stored cell off the sheet
+or split a formula group fails without changing the file.
+
 To set a whole band in XLSX, use `set book.xlsx /Sheet1/B:D --prop width=15`
 or `set book.xlsx /Sheet1/2:5 --prop height=24pt`. Both ranges include their
 endpoints, even on an empty sheet.

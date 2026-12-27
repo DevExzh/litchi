@@ -430,7 +430,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
             .prepare(Operation::Set, value, |setter, value| match setter {
                 CellSetter::Merge => unreachable!("merge is staged separately"),
                 CellSetter::Runs => unreachable!("runs are parsed separately"),
-                CellSetter::Reference => unreachable!("ref is add-only"),
+                CellSetter::Reference | CellSetter::Shift => unreachable!("placement is add-only"),
                 CellSetter::Value => {
                     let native = match value {
                         Some(value) => native_scalar(value)?,
