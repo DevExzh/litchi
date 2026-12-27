@@ -305,8 +305,8 @@ impl<'a> Graph<'a> {
                 return None;
             }
             if !capture && uri == WORD {
-                // A standalone boundary needs its partner, which may be
-                // inside a paragraph. Block keys can arrive in any order.
+                // Either end can be inside a paragraph or between blocks.
+                // Block keys can arrive in any order.
                 if kind == "block"
                     && let Some(id) = record
                     && name.starts_with("move")
@@ -320,9 +320,7 @@ impl<'a> Graph<'a> {
                     };
                     if let Some(partner) = partner {
                         self.mark(key, format!("move/{name}/{id}"), DEFINED | USED)?;
-                        if move_marker {
-                            self.mark(key, format!("move/{partner}/{id}"), USED)?;
-                        }
+                        self.mark(key, format!("move/{partner}/{id}"), USED)?;
                     }
                 }
                 if name == "bookmarkStart" {
