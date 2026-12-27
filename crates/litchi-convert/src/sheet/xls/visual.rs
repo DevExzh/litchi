@@ -47,6 +47,11 @@ fn threshold(t: &src::Threshold) -> Result<cf::Value, Reason> {
             Reason::UnreadableSource
         });
     }
+    if let Some(value) = &t.value
+        && litchi_sheet::formula::rule::text_refusal(litchi_core::FileFormat::Xlsx, value).is_some()
+    {
+        return Err(Reason::FormulaNotTranslatable);
+    }
     Ok(cf::Value {
         kind,
         value: t.value.clone(),

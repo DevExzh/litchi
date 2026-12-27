@@ -41,7 +41,7 @@ mod omissions;
 mod pivots;
 #[cfg(feature = "xlsx")]
 mod sorts;
-#[cfg(any(feature = "doc", feature = "docx", feature = "xlsx"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "odt", feature = "xlsx"))]
 mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -1219,7 +1219,6 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     if format == FileFormat::Odt {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
-        odt::definitions(out, root, &blank)?;
     }
     Ok(())
 }
