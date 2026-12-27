@@ -911,9 +911,9 @@ impl<'p> Reader<'p, '_> {
             })
             .unwrap_or_default();
         let row_nodes = row_nodes(node);
-        let mut rows = Vec::with_capacity(row_nodes.len());
+        let count = row_nodes.len();
+        let mut rows = Vec::with_capacity(count);
         for row in row_nodes {
-            let row_props = self.row_properties(row, &props);
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
@@ -923,7 +923,13 @@ impl<'p> Reader<'p, '_> {
                 });
             }
             rows.push(Row {
-                props: row_props,
+                props: self.row_properties(
+                    row,
+                    &props,
+                    &cells,
+                    rows.is_empty(),
+                    rows.len() + 1 == count,
+                ),
                 cells,
             });
         }

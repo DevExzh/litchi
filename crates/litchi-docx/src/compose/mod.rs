@@ -36,6 +36,7 @@ use litchi_core::language as lang;
 mod model;
 mod notice;
 mod read;
+mod table;
 mod vocab;
 mod write;
 

@@ -4,23 +4,43 @@ use super::dom::Node;
 use super::props::{self, enabled};
 use super::{Aspect, Reader};
 use crate::compose::model::{
-    Border, BorderStyle, RowProps, TableAlignment, TableBorders, TableProps,
+    BorderStyle, Cell, RowProps, TableAlignment, TableBorders, TableProps,
 };
 
-fn edges(b: TableBorders) -> [Option<Border>; 6] {
-    [
-        b.top,
-        b.bottom,
-        b.left,
-        b.right,
-        b.inside_horizontal,
-        b.inside_vertical,
-    ]
+fn visible(b: TableBorders) -> TableBorders {
+    let mut b = b;
+    for edge in [&mut b.top, &mut b.left, &mut b.bottom, &mut b.right] {
+        edge.take_if(|line| line.style == BorderStyle::None);
+    }
+    b
+}
+
+/// Only an edge visible after cell overrides can be lost.
+fn changes_lines(
+    base: TableBorders,
+    row: TableBorders,
+    cells: &[Cell],
+    first: bool,
+    last: bool,
+) -> bool {
+    let changed = row.over(base);
+    cells.iter().enumerate().any(|(i, cell)| {
+        let edges = [first, i == 0, last, i + 1 == cells.len()];
+        let direct = cell.props.borders;
+        visible(changed.for_cell(direct, edges)) != visible(base.for_cell(direct, edges))
+    })
 }
 
 impl Reader<'_, '_> {
     /// Word often repeats table properties on every row. Count only overrides.
-    pub(super) fn row_properties(&self, row: Node<'_>, table: &TableProps) -> RowProps {
+    pub(super) fn row_properties(
+        &self,
+        row: Node<'_>,
+        table: &TableProps,
+        cells: &[Cell],
+        first: bool,
+        last: bool,
+    ) -> RowProps {
         let properties = row.child("trPr");
         let spacing = properties.and_then(|p| props::twips_width(p.child("tblCellSpacing")));
         let alignment = properties
@@ -34,7 +54,7 @@ impl Reader<'_, '_> {
         if spacing.is_some() || alignment.is_some() || exceptions.is_some() {
             let mut space = table.cell_spacing;
             let mut align = table.alignment;
-            let mut borders = edges(table.borders);
+            let mut borders = table.borders;
             let mut style = table.style.or(self.default_table_style);
             for _ in 0..64 {
                 let Some(parent) = style.and_then(|i| self.model.styles.get(i)) else {
@@ -43,9 +63,7 @@ impl Reader<'_, '_> {
                 if let Some(t) = &parent.table {
                     space = space.or(t.cell_spacing);
                     align = align.or(t.alignment);
-                    for (line, inherited) in borders.iter_mut().zip(edges(t.borders)) {
-                        *line = line.or(inherited);
-                    }
+                    borders = borders.over(t.borders);
                 }
                 style = parent.based_on;
             }
@@ -57,11 +75,7 @@ impl Reader<'_, '_> {
             }
             if let Some(exceptions) = exceptions {
                 let own = props::table_borders(Some(exceptions));
-                if edges(own).into_iter().zip(borders).any(|(line, base)| {
-                    line.is_some_and(|l| {
-                        Some(l) != base && (base.is_some() || l.style != BorderStyle::None)
-                    })
-                }) {
+                if changes_lines(borders, own, cells, first, last) {
                     self.ids.unread.note(Aspect::Tables, "row table borders");
                 }
             }

@@ -281,9 +281,8 @@ fn a_list_keeps_levels_of_its_own_and_those_of_a_linked_style() {
     }
 }
 
-#[test]
-fn table_properties_outside_the_cells_report_their_loss() {
-    let document = Document {
+fn default_table() -> Document {
+    Document {
         styles: vec![Style {
             is_default: true,
             table: Some(TableProps::default()),
@@ -304,7 +303,12 @@ fn table_properties_outside_the_cells_report_their_loss() {
             ..Default::default()
         })],
         ..Default::default()
-    };
+    }
+}
+
+#[test]
+fn table_properties_outside_the_cells_report_their_loss() {
+    let document = default_table();
     let row = |properties: &str| {
         docx(
             &document,
@@ -412,5 +416,39 @@ fn rtf_paragraph_styles_state_the_size_new_text_inherits() {
         let (before, _) = rtf.split_once(&format!(" {name};")).unwrap();
         let (_, style) = before.rsplit_once('{').unwrap();
         assert!(style.contains(&format!("\\fs{size}")), "{name}: {style}");
+    }
+}
+
+#[test]
+fn row_line_hidden_by_a_cell_border_is_not_lost() {
+    let mut doc = default_table();
+    let Block::Table(t) = &mut doc.body[0] else {
+        unreachable!()
+    };
+    t.rows[0].cells[0].props.borders.top = Some(compose::Border {
+        style: compose::BorderStyle::Single,
+        width: 8,
+        space: 0,
+        color: Some(litchi_core::RGBColor::new(255, 0, 0)),
+        shadow: false,
+    });
+    for color in ["FF0000", "0000FF"] {
+        let xml = format!(
+            r#"<w:tr><w:tblPrEx><w:tblBorders><w:top w:val="single" w:sz="8" w:color="{color}"/></w:tblBorders></w:tblPrEx>"#
+        );
+        let input = docx(&doc, "/word/document.xml", "<w:tr>", &xml);
+        for target in TARGETS {
+            let result = convert(&input, target, &Options::new()).unwrap();
+            assert!(
+                !result.report.findings().iter().any(|f| matches!(
+                    f.reason,
+                    Reason::FormattingProperty {
+                        name: "row table borders",
+                        ..
+                    }
+                )),
+                "{target:?}: {color}"
+            );
+        }
     }
 }
