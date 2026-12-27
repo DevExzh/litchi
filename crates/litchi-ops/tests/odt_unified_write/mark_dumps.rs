@@ -497,3 +497,35 @@ fn heading_omissions_name_comments_and_breaks() {
     let dump = file.dump().unwrap();
     assert!(warned(&dump, "comment") && warned(&dump, "break"));
 }
+
+#[test]
+fn comment_dump_counts_chunks_at_both_ends_of_a_range() {
+    let long = "x".repeat(600_000);
+    let note = r#"<office:annotation office:name="a"><text:p>c</text:p></office:annotation>"#;
+    let end = r#"<office:annotation-end office:name="a"/>"#;
+    let file = super::regressions::document(
+        "",
+        &format!("<text:p>{long}{note}a</text:p><text:p>{long}{end}z</text:p>"),
+    );
+    let dump = file.dump().unwrap();
+    let copy = replay(&dump);
+    check(
+        &copy,
+        "/body/p[1]/comment[1]",
+        &[("runStart", "2"), ("endParagraph", "2"), ("runEnd", "2")],
+    );
+}
+
+#[test]
+fn comment_dump_counts_a_link_replayed_as_plain_text() {
+    let file = super::regressions::document(
+        "",
+        r#"<text:p><text:a>x</text:a><office:annotation office:name="a"><text:p>c</text:p></office:annotation>y<office:annotation-end office:name="a"/></text:p>"#,
+    );
+    let copy = replay(&file.dump().unwrap());
+    check(
+        &copy,
+        "/body/p[1]/comment[1]",
+        &[("runStart", "1"), ("runEnd", "2")],
+    );
+}

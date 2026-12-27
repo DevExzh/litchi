@@ -291,17 +291,21 @@ impl<'a> Node<'a> {
         offset >= map.runs.get(count).map_or(map.end, |run| run.1)
     }
 
-    /// Whether the start and end can be replayed before the next run.
-    /// A negative start result can still use the paragraph start.
+    /// Whether the start can be replayed before the next run, and the
+    /// source prefix preceding a replayable end in its paragraph.
     #[doc(hidden)]
     #[must_use]
-    pub fn replay_boundaries(self, start: usize, end: Option<usize>) -> (bool, bool) {
+    pub fn replay_boundaries(
+        self,
+        start: usize,
+        end: Option<usize>,
+    ) -> (bool, Option<Range<usize>>) {
         let aligned = self
             .parent()
             .is_some_and(|p| p.at_boundary(start, self.range().start));
-        let closes = end.is_none_or(|n| {
-            self.comment_end()
-                .is_some_and(|(p, r)| p.at_boundary(n, r.start))
+        let closes = end.and_then(|n| {
+            let (p, r) = self.comment_end()?;
+            p.at_boundary(n, r.start).then(|| p.range().start..r.start)
         });
         (aligned, closes)
     }

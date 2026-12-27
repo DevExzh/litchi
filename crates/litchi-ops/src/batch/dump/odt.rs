@@ -380,6 +380,7 @@ pub(super) fn split_run(
     add: &Props<'static>,
     rest: &Props<'static>,
     runs: &mut usize,
+    run_end: usize,
 ) {
     while !text.is_empty() {
         let (part, tail) = text.split_at(text.floor_char_boundary(RUN_CHUNK));
@@ -390,6 +391,9 @@ pub(super) fn split_run(
         *runs += 1;
         if !rest.is_empty() {
             out.set(&format!("{path}/r[{runs}]"), rest.clone());
+        }
+        if !tail.is_empty() {
+            out.marks.extra_runs.push(run_end);
         }
         text = tail;
     }
@@ -431,6 +435,9 @@ pub(super) fn plain_link(
             .with_property_wire("url")
             .with_format(FileFormat::Odt),
         );
+    }
+    if let Some(leaf) = link.as_odt().and_then(|node| node.leaf()) {
+        out.marks.extra_runs.push(leaf.range().end);
     }
     out.add(
         path,

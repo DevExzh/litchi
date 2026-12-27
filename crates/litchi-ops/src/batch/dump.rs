@@ -1875,7 +1875,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     && kind == ElementKind::Run
                     && text.len() > odt::RUN_CHUNK
                 {
-                    odt::split_run(out, path, &text, &add, &rest, &mut runs);
+                    odt::split_run(out, path, &text, &add, &rest, &mut runs, run_end);
                     continue;
                 }
                 if !text.is_empty() {
