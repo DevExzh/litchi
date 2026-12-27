@@ -1,4 +1,6 @@
 //! Strict command admission over the shared immutable coordinator.
+#[cfg(feature = "pptx")]
+mod buffer;
 #[cfg(feature = "ods")]
 mod ods;
 
