@@ -5,6 +5,8 @@
 
 #[path = "pptx_coalesced_format/failures.rs"]
 mod failures;
+#[path = "pptx_coalesced_format/replay.rs"]
+mod replay;
 
 use litchi_ops::{BatchItem, BatchMode, File, ItemResult, OpenOptions, Props, SourceMode};
 

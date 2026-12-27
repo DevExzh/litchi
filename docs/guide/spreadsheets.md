@@ -240,10 +240,16 @@ An XLSB dump skips row and column layout and reports one warning per
 affected sheet. It restores non-default date and calculation settings
 together in one workbook command when the batch has room.
 
-A dump does not write notes, conditional formats, data validation or page
-breaks, nor, in XLSX and XLSB, panes, merged cells and page settings. It
-names each kind it leaves out once per sheet in `Dump::warnings`. XLSX data
-bars are written.
+An XLSB or XLS dump does not write notes, conditional formats, data
+validation or page breaks, nor, in XLSB, panes and page settings. An XLSX
+dump writes these except conditional formats, of which it writes data bars.
+A dump names each kind it leaves out once per sheet in `Dump::warnings`.
+
+An XLSX dump that comes near the batch limits is replayed in memory first.
+If the replay fails, the dump leaves out notes, page breaks, column widths
+and other optional content, the least important first. Each warning gives
+the number of omitted items and the path of the first one. If the dump could
+not count all of them, it says "at least" and gives the path of one.
 
 In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a

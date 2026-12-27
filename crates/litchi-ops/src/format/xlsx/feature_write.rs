@@ -792,7 +792,7 @@ fn note_size(key: &'static str, arg: &Arg) -> Result<f64> {
 /// `bold`, `italic`, `strike`, `superscript`, `subscript`, `underline`,
 /// `size`, `color` and `font`; every run gets Excel's note size, color and
 /// typeface unless it names others.
-fn note_runs(key: &'static str, value: &str) -> Result<Vec<TextRun>> {
+pub(super) fn note_runs(key: &'static str, value: &str) -> Result<Vec<TextRun>> {
     let parsed: serde_json::Value =
         serde_json::from_str(value).map_err(|_| invalid(key, "runs is not JSON"))?;
     let serde_json::Value::Array(items) = parsed else {
@@ -2499,7 +2499,7 @@ fn locate(collections: &[xlsx::data_validation::Collection], index: u32) -> Resu
 }
 
 /// The rectangles of a validation's cells, for the overlap check.
-fn rects(sqref: &xlsx::data_validation::Sqref) -> Vec<xlsx::Rect> {
+pub(super) fn rects(sqref: &xlsx::data_validation::Sqref) -> Vec<xlsx::Rect> {
     sqref
         .ranges()
         .iter()
@@ -2514,7 +2514,7 @@ fn rects(sqref: &xlsx::data_validation::Sqref) -> Vec<xlsx::Rect> {
         .collect()
 }
 
-fn overlaps(left: &[xlsx::Rect], right: &[xlsx::Rect]) -> bool {
+pub(super) fn overlaps(left: &[xlsx::Rect], right: &[xlsx::Rect]) -> bool {
     left.iter().any(|a| {
         right.iter().any(|b| {
             let (a_rows, a_cols) = a.end();
@@ -2576,7 +2576,7 @@ fn check_dropdown(source: &xlsx::Package, sheet: usize, props: &Props<'_>) -> Re
     Ok(())
 }
 
-fn apply_validation(
+pub(super) fn apply_validation(
     validation: &mut xlsx::data_validation::Validation,
     props: &Props<'_>,
     operation: Operation,
