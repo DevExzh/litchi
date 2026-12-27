@@ -162,3 +162,32 @@ fn linked_box_leaves_both_neighbouring_groups_joined() {
             .is_ok()
     );
 }
+
+#[test]
+fn a_late_native_history_failure_names_the_first_item_over_budget() {
+    let source = deck(40);
+    let items = (1..=40).map(|i| set(i, "changed")).collect::<Vec<_>>();
+    let before = source.to_bytes().unwrap();
+    let bytes = source
+        .batch(&items, BatchMode::Atomic)
+        .unwrap()
+        .diagnostics()
+        .snapshot_bytes();
+    let run = |max| {
+        let limits = litchi_ops::transaction::SemanticLimits::builder()
+            .max_snapshot_bytes(max)
+            .unwrap()
+            .build()
+            .unwrap();
+        source.batch_with_options(
+            &items,
+            BatchMode::Atomic,
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+        )
+    };
+    run(bytes).unwrap();
+    let error = run(bytes - 1).unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
+    assert_eq!(error.item(), Some(39));
+    assert_eq!(source.to_bytes().unwrap(), before);
+}
