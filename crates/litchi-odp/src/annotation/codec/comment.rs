@@ -5,7 +5,6 @@ use crate::scene::Fragment;
 use litchi_odf_common::{
     XmlStreamLimits,
     annotation::{Annotation, Element},
-    drawing::style::StartTag,
 };
 use std::ops::Range;
 
@@ -82,6 +81,11 @@ impl Info {
                 .map(str::to_owned)
         })
     }
+    /// The value of a drawing coordinate in the ODF SVG-compatible namespace.
+    #[must_use]
+    pub fn coordinate(&self, name: &str) -> Option<&str> {
+        self.attribute(SVG, name)
+    }
     /// Author initials in ODF or Impress metadata.
     #[must_use]
     pub fn initials(&self) -> Option<String> {
@@ -97,24 +101,6 @@ impl Record {
         limits: &XmlStreamLimits,
     ) -> Result<Vec<(Range<usize>, Fragment)>> {
         let mut edits = Vec::new();
-        let mut changes = Vec::new();
-        for (key, v) in fields.attributes() {
-            let local = key.split_once(':').map_or(key.as_str(), |(_, local)| local);
-            let original = self.annotation.attributes().keys().find(|name| {
-                name.split_once(':').is_some_and(|(p, n)| {
-                    n == local
-                        && self
-                            .annotation
-                            .namespaces()
-                            .get(p)
-                            .is_some_and(|u| u == SVG)
-                })
-            });
-            if original.is_none() && !changes.iter().any(|(key, _)| key == "xmlns:svg") {
-                changes.push(("xmlns:svg".to_owned(), Some(SVG.to_owned())));
-            }
-            changes.push((original.unwrap_or(key).clone(), Some(v.clone())));
-        }
         let mut replacement: [String; 4] = Default::default();
         let mut paragraphs = Vec::new();
         for child in fields.children() {
@@ -156,21 +142,35 @@ impl Record {
         }
         replacement[BODY].extend(paragraphs);
         let start = self.span.start..self.open_end;
-        if self.span.close_start.is_none() || !changes.is_empty() {
-            let tag = StartTag::parse(&xml[start.clone()])?;
-            let mut open = tag.write(&changes, false, false);
-            let fragment = if self.span.close_start.is_none() {
+        if self.span.close_start.is_none() || !fields.attributes().is_empty() {
+            let raw = &xml[start.clone()];
+            let mut open = raw.to_owned();
+            for (key, value) in fields.attributes() {
+                let local = key.split_once(':').map_or(key.as_str(), |(_, local)| local);
+                let mut scope = Bindings::from_map(self.annotation.namespaces());
+                let current = open.clone();
+                scope.enter(&current);
+                scope.set(&mut open, SVG, "svg", local, Some(value));
+            }
+            if self.span.close_start.is_none() && replacement.iter().any(|s| !s.is_empty()) {
+                open.truncate(open.trim_end_matches("/>").trim_end().len());
+                open.push('>');
                 for child in &replacement {
                     open.push_str(child);
                 }
-                open.push_str(&format!("</{}>", tag.name));
-                Fragment::Markup(open)
-            } else {
-                Fragment::StartTag(open)
-            };
-            edits.push((start, fragment));
-            if self.span.close_start.is_none() {
+                open.push_str(&format!("</{}>", self.span.qname));
+                edits.push((start, Fragment::Markup(open)));
                 return Ok(edits);
+            }
+            if open != raw {
+                // Only the escaped attribute text changed. Retain the producer's
+                // spacing and quoting, including on an empty annotation.
+                let from = 1 + self.span.qname.len();
+                let suffix = if raw.ends_with("/>") { 2 } else { 1 };
+                edits.push((
+                    start.start + from..start.end - suffix,
+                    Fragment::Text(open[from..open.len() - suffix].to_owned()),
+                ));
             }
         }
         for (i, body) in replacement.into_iter().enumerate() {

@@ -53,14 +53,14 @@ pub(super) fn write(
     if date.is_some() && current.and_then(|i| i.date()) != date {
         next.set_date(date.as_deref());
     }
-    for (i, key) in ["svg:x", "svg:y"].iter().enumerate() {
+    for (i, (key, local)) in [("svg:x", "x"), ("svg:y", "y")].into_iter().enumerate() {
         if let Some(v) = &values.geometry[i]
             && current
-                .and_then(|i| i.annotation.attribute(key))
+                .and_then(|i| i.coordinate(local))
                 .and_then(|s| crate::value::Length::parse(s).ok())
                 != crate::value::Length::parse(v).ok()
         {
-            next.set_attribute(*key, v).map_err(super::core_error)?;
+            next.set_attribute(key, v).map_err(super::core_error)?;
         }
     }
     let change = (!next.children().is_empty() || !next.attributes().is_empty()).then(|| {
