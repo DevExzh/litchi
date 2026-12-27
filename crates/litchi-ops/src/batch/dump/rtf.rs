@@ -13,6 +13,7 @@ pub(super) struct Tables {
     pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
     bytes: usize,
     warned: bool,
+    warned_indent: bool,
     lists: std::collections::HashMap<i32, (&'static str, u8, i32)>,
     warned_numbering: bool,
 }
@@ -149,6 +150,17 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     let last_row = table.row_count() - 1;
     for (r, row) in table.rows().iter().enumerate() {
         let geometry = row.geometry();
+        if let Some(unit) = geometry.unknown_indent_unit() {
+            if !out.rtf_tables.warned_indent {
+                out.rtf_tables.warned_indent = true;
+                out.warnings.push(Error::new(Code::UnsupportedProperty,
+                    format!(r"dump omitted the indent of RTF tables with an unrecognized unit such as \tblindtype{unit}"))
+                    .with_format(FileFormat::Rtf).with_property_wire("indent"));
+            }
+        } else {
+            exact &= !geometry.has_unresolved_indent()
+                && geometry.left_edge_twips().unwrap_or(0) == replay_left;
+        }
         exact &= row.cell_count() == cols
             && row.borders() == borders
             && row.table_style().is_none()
@@ -156,8 +168,6 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
             && *row.spacing() == Default::default()
             && row.direction().is_none()
             && geometry.height() == TableRowHeight::Automatic
-            && geometry.left_edge_twips().unwrap_or(0) == replay_left
-            && !geometry.has_unresolved_indent()
             && geometry.indent() == indent
             && geometry.half_gap_twips() == Some(ADDED_HALF_GAP)
             && row.positioning().is_empty()

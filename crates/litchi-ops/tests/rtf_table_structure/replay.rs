@@ -431,3 +431,19 @@ fn implicit_zero_indent_keeps_a_consistent_grid() {
     assert_eq!(row.cells()[0].right_boundary(), Some(1332));
     assert_eq!(edited.set(TABLE, set()).unwrap().to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn dump_names_the_unknown_indent_unit_once() {
+    let row = r"\trowd\trgaph108\trleft0\tblind720\tblindtype42\cellx1440\pard\intbl x\cell\row";
+    let source = format!(r"{{\rtf1\ansi{row}{row}\pard gap\par{row}\pard end}}");
+    let file = open_bytes(source.as_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.property_wire() == Some("indent") && w.message().contains("42"))
+            .count(),
+        1
+    );
+    assert_eq!(cells(&replay(source.as_bytes())), ["x", "x", "x"]);
+}

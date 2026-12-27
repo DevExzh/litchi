@@ -73,6 +73,15 @@ impl TableRowGeometry {
         }
     }
 
+    /// The numeric `\tblindtype` code if its unit is not recognized.
+    #[must_use]
+    pub const fn unknown_indent_unit(self) -> Option<i32> {
+        match self.indent {
+            Some(Indent::Source(Some(unit), _)) if unit < 0 || unit > 3 => Some(unit),
+            _ => None,
+        }
+    }
+
     /// The row has a source indent that cannot be represented in twips.
     #[must_use]
     pub const fn has_unresolved_indent(self) -> bool {
