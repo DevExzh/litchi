@@ -210,3 +210,21 @@ fn aligned_appends_and_list_changes_join_in_either_direction() {
     changes.reverse();
     matches_separate(&numbered(), &changes);
 }
+#[test]
+fn repeated_removals_follow_survivors() {
+    let paragraphs =
+        [3, 3, 2, 1, 1].map(|i| format!(r#"{{"command":"remove","path":"/body/p[{i}]"}}"#));
+    matches_separate(&numbered(), &paragraphs);
+    let original = open_bytes(br"{\rtf1\ansi\pard Text\par}".as_slice()).unwrap();
+    for (kind, path) in [
+        ("comment", "/comments/comment"),
+        ("footnote", "/footnote"),
+        ("endnote", "/endnote"),
+    ] {
+        let adds:Vec<_>=(1..=8).map(|i|format!(r#"{{"command":"add","type":"{kind}","parent":"/body/p[1]","props":{{"text":"Note{i}"}}}}"#)).collect();
+        let file = apply(&original, &adds, 1);
+        let removes =
+            [3, 3, 2, 1, 1].map(|i| format!(r#"{{"command":"remove","path":"{path}[{i}]"}}"#));
+        matches_separate(&file, &removes);
+    }
+}
