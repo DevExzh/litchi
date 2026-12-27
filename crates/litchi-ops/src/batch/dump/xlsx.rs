@@ -623,7 +623,6 @@ impl Sheets {
         let rows = labels.len() - (out.items.len() - required);
         if out.xlsx_core {
             core::project(&mut self, out, book, required, rows, &labels);
-            self.skipped.emit(out);
             return;
         }
         let crowded = out.items.len() > SemanticLimits::default().max_operations();
@@ -645,7 +644,15 @@ impl Sheets {
                 used
             };
             if let Some(core) = project().and_then(core::verified) {
-                core::extend(&mut self, out, core, &labels, &tags, &used);
+                core::extend(
+                    &mut self,
+                    out,
+                    core,
+                    &labels,
+                    &tags,
+                    &used,
+                    &referenced_tables,
+                );
             } else {
                 if compact {
                     blocks::separate_styles(out, &mut tags, &mut labels);

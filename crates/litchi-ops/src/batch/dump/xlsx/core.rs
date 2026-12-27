@@ -1,9 +1,8 @@
 //! The scalar worksheet projection. Keep this plan independent of
 //! additional content, including empty strings and hidden names.
 use super::{
-    AREA, BatchItem, CELLS, EXTENSION, FORMATTING, Key, LINKED, Label, NAMES, Out, PREFIX, RULES,
-    SemanticLimits, Sheets, TABLES, TITLES, blocks, extent, fallback, order, place, sheet_number,
-    trial,
+    BatchItem, CELLS, EXTENSION, Key, LINKED, Label, NAMES, Out, PREFIX, RULES, SemanticLimits,
+    Sheets, TABLES, blocks, extent, fallback, order, place, sheet_number, trial,
 };
 use litchi_sheet::Cell;
 use std::collections::HashSet;
@@ -19,7 +18,6 @@ pub(super) fn project(
     let (tags, _) = order::arrange(&mut out.items, required, rows, labels, &[], true);
     let near = order::core_near(&out.items);
     let skipped = &mut sheets.skipped;
-    let unnamed = &mut sheets.unnamed;
     if near || out.items.len() > SemanticLimits::default().max_operations() {
         let used = book.dump_name_uses(true, &out.items, None);
         let (mut ranks, by_rank) = super::number(tags, labels, &used);
@@ -31,15 +29,11 @@ pub(super) fn project(
             &order::core_history,
             &mut |items, rank, item| {
                 let label = &labels[by_rank[rank as usize - 1]];
-                unnamed.extend(label.name);
                 let list = item.props.as_ref().and_then(|p| p.get(Key::wire("merge")));
                 if let Some(list) = list.and_then(crate::PropValue::as_text) {
                     // A populated anchor has a command that can take its
                     // merge, though a list for the sheet does not fit.
                     fallback(items, label.sheet, list, skipped);
-                } else {
-                    let (count, first) = (extent(&item), &|| place(&item));
-                    skipped.count_ranked(rank, label.sheet, label.what, count, first);
                 }
             },
         );
@@ -75,7 +69,11 @@ fn key(item: &Item) -> (&str, &str, &str, &str) {
     (
         path,
         kind,
-        field(item, "scope").unwrap_or(first),
+        if kind == "namedrange" {
+            field(item, "scope").unwrap_or_default()
+        } else {
+            first
+        },
         field(item, "name")
             .or_else(|| field(item, "ref"))
             .unwrap_or_default(),
@@ -139,6 +137,7 @@ pub(super) fn extend(
     labels: &[Label],
     tags: &[u32],
     used: &[bool],
+    tables: &HashSet<String>,
 ) {
     let mut additions = Additions { sheets, labels };
     let mut dependencies = Vec::new();
@@ -147,7 +146,6 @@ pub(super) fn extend(
     let mut rules = Vec::new();
     let mut cells = Vec::new();
     let mut empty = Vec::new();
-    let mut styles = Vec::new();
     let kept: HashSet<_> = core.items.iter().filter_map(cell).collect();
     let other: HashSet<_> = core
         .items
@@ -214,11 +212,7 @@ pub(super) fn extend(
             if props.is_empty() {
                 continue;
             }
-            if what == Some(FORMATTING) {
-                &mut styles
-            } else {
-                &mut cells
-            }
+            &mut cells
         } else if let Some(at) = cell(&item) {
             if kept.contains(&at) {
                 continue;
@@ -227,7 +221,9 @@ pub(super) fn extend(
         } else if other.contains(&key(&item)) {
             continue;
         } else if let Some(label) = label {
-            if label.name.is_some_and(|n| used[n]) || matches!(label.what, TABLES | AREA | TITLES) {
+            let referenced_table = label.what == TABLES
+                && field(&item, "name").is_some_and(|n| tables.contains(&n.to_uppercase()));
+            if label.name.is_some_and(|n| used[n]) || referenced_table {
                 &mut dependencies
             } else if label.what == NAMES {
                 &mut names
@@ -241,55 +237,37 @@ pub(super) fn extend(
     }
     // Keep all fields of the scalar prefix together. Packing can reclaim
     // slots for additional values, but only if that encoding replays.
-    if core.items.len()
+    let crowded = core.items.len()
         + names.len()
         + dependencies.len()
         + rules.len()
         + settings.len()
         + cells.len()
         + empty.len()
-        > SemanticLimits::default().max_operations()
-    {
-        crate::format::xlsx::write::dump::remove_default_rename(&mut core.items, 1);
-    }
-    if packed && !kept.is_empty() {
+        > SemanticLimits::default().max_operations();
+    if packed && !kept.is_empty() && (crowded || !cells.is_empty() || !empty.is_empty()) {
         let original = core.items.clone();
+        if crowded {
+            crate::format::xlsx::write::dump::remove_default_rename(&mut core.items, 1);
+        }
         blocks::pack(&mut core);
         if !trial::accepts(core.format, &core.items) {
             core.items = original;
         }
     }
-    additions.try_group(&mut core, dependencies, true);
+    let repaired = additions.try_group(&mut core, dependencies, true);
     additions.try_group(&mut core, settings, false);
-    // The name reader returns dependencies before their aliases. A
-    // bounded first step keeps that closure even for a large catalog.
-    if names.len() > 1 {
-        let rest = names.split_off(names.len().div_ceil(2));
-        if additions.try_group(&mut core, names, true) {
-            names = rest;
-        } else {
-            additions.omit(rest);
-            names = Vec::new();
-        }
+    // The reader orders declarations by dependency. A later group can
+    // reference the first, so never install it after a rejected prefix.
+    if repaired {
+        let split = names.len().div_ceil(2);
+        additions.in_order(&mut core, names, split, true);
+    } else {
+        additions.omit(names);
     }
-    additions.try_group(&mut core, names, true);
     additions.rules(&mut core, rules);
     additions.try_group(&mut core, empty, false);
-    if !cells.is_empty() {
-        let rest = cells.split_off(1);
-        if !additions.try_group(&mut core, cells, false) {
-            additions.omit(rest);
-            additions.omit(styles);
-            out.items = core.items;
-            return;
-        }
-        if !additions.try_group(&mut core, rest, false) {
-            additions.omit(styles);
-            out.items = core.items;
-            return;
-        }
-    }
-    additions.try_group(&mut core, styles, false);
+    additions.in_order(&mut core, cells, 1, false);
     out.items = core.items;
 }
 
@@ -324,6 +302,15 @@ impl Additions<'_> {
         }
     }
 
+    fn in_order(&mut self, core: &mut Out, mut group: Group, split: usize, names: bool) {
+        let tail = group.split_off(split.min(group.len()));
+        if self.try_group(core, group, names) {
+            self.try_group(core, tail, names);
+        } else {
+            self.omit(tail);
+        }
+    }
+
     fn try_group(&mut self, core: &mut Out, group: Group, names: bool) -> bool {
         if group.is_empty() {
             return true;
@@ -333,13 +320,27 @@ impl Additions<'_> {
             return false;
         }
         let at = if names {
-            core.items
+            // Put global definitions before their first possible use.
+            // Scoped definitions also need their owning sheet.
+            let sheet = group
                 .iter()
-                .rposition(|i| {
-                    matches!(i.kind.as_deref(), Some("sheet" | "namedrange"))
-                        || i.path.as_deref() == Some("/sheet[1]") && field(i, "name").is_some()
-                })
-                .map_or(1, |i| i + 1)
+                .map(|(tag, _)| self.labels[*tag - 1].sheet)
+                .max()
+                .unwrap_or(0);
+            let mut tab = 1;
+            let mut position = 1;
+            for (i, item) in core.items.iter().enumerate() {
+                if item.kind.as_deref() == Some("sheet") {
+                    tab += 1;
+                }
+                if (tab <= sheet && item.kind.as_deref() == Some("sheet"))
+                    || item.kind.as_deref() == Some("namedrange")
+                    || (item.path.as_deref() == Some("/sheet[1]") && field(item, "name").is_some())
+                {
+                    position = i + 1;
+                }
+            }
+            position
         } else {
             core.items
                 .iter()

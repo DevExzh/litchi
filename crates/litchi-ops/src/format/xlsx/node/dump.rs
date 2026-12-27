@@ -21,16 +21,29 @@ impl Bindings<'_> {
             .map(|binding| binding.ordinal)
     }
 
-    /// Visit the names in the cell formulas of `items`, with the sheet
-    /// number and the path of each cell.
+    /// Visit dependencies of scalar and block formulas, and of rule
+    /// operands when planning additions to the scalar projection.
     fn each_use(
         &self,
         items: &[crate::BatchItem<'_>],
+        rules: bool,
         mut tables: Option<&mut std::collections::HashSet<String>>,
         visit: &mut dyn FnMut(usize, &str, usize),
     ) {
         for item in items {
-            let Some(path) = item.path.as_deref() else {
+            let path = item.path.as_deref().or_else(|| {
+                if rules
+                    && matches!(
+                        item.kind.as_deref(),
+                        Some("dataValidation" | "conditionalFormatting")
+                    )
+                {
+                    item.parent.as_deref()
+                } else {
+                    None
+                }
+            });
+            let Some(path) = path else {
                 continue;
             };
             let Some(sheet) = path
@@ -41,10 +54,23 @@ impl Bindings<'_> {
             };
             let Some(props) = &item.props else { continue };
             for (key, value) in props.iter() {
-                if key.as_str() != "formula" && !key.as_str().ends_with(".formula") {
-                    continue;
-                }
-                if let Some(Ok(expr)) = value.as_text().map(text::parse) {
+                let Some(raw) = value.as_text() else { continue };
+                let formula = match (item.kind.as_deref(), key.as_str()) {
+                    (_, "formula") => raw,
+                    (Some("cells"), field) if field.ends_with(".formula") => raw,
+                    (Some("dataValidation"), "formula1" | "formula2") => {
+                        raw.strip_prefix('=').unwrap_or(raw)
+                    },
+                    (Some("conditionalFormatting"), "value" | "value2") => raw,
+                    (Some("conditionalFormatting"), "min" | "midpoint" | "max") => {
+                        let Some(f) = raw.strip_prefix("formula:") else {
+                            continue;
+                        };
+                        f
+                    },
+                    _ => continue,
+                };
+                if let Ok(expr) = text::parse(formula) {
                     expr.walk(&mut |node| {
                         // SUM(Table[Column]) and ROWS(Table) both use the table.
                         if let Some(used) = tables.as_deref_mut() {
@@ -479,10 +505,13 @@ impl super::Node<'_> {
                     entry.builtin
             {
                 let key = (id as usize + 1, builtin == BuiltinName::PrintArea);
-                done[i] = Some(managed.get_mut(&key).is_some_and(|x| {
-                    *x = Some(i);
-                    true
-                }));
+                done[i] = Some(
+                    !core
+                        && managed.get_mut(&key).is_some_and(|x| {
+                            *x = Some(i);
+                            true
+                        }),
+                );
             }
         }
         for mut i in 0..names.len() {
@@ -595,7 +624,7 @@ impl super::Node<'_> {
                 name = next;
             }
         };
-        bindings.each_use(items, tables, &mut |_, _, name| retain(name));
+        bindings.each_use(items, !core, tables, &mut |_, _, name| retain(name));
         if core {
             return used;
         }
@@ -633,7 +662,7 @@ impl super::Node<'_> {
                 ));
             }
         };
-        self.name_bindings().each_use(items, None, &mut warn);
+        self.name_bindings().each_use(items, true, None, &mut warn);
     }
 
     pub(crate) fn dump_titles(
