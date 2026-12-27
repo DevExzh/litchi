@@ -912,7 +912,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Word opens converted DOC files with text boxes. DOCX conversions to DOC and RTF preserve automatic note reference sizes and keep DOC paragraph marks separate. ODT tables with some column widths missing share the space left after indentation in DOCX. Conversion reports flag replaced custom note marks and lost cell formatting.
+- Word opens converted DOC files with text boxes. DOCX conversions to DOC and RTF preserve automatic note reference sizes. Paragraph marks keep their own formatting after DOC note and comment references. ODT tables share the space left after indentation among columns without widths. Conversion reports flag moved references, replaced custom note marks and lost table formatting.
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
