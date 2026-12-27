@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings. Near replay limits, they check both batch modes, prioritize formulas, cell formatting and validation dependencies, and identify the first omitted cell.
+- XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings. Near replay limits, they check both batch modes, prioritize formulas, cell formatting and validation dependencies, and identify the first omitted cell or note.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
