@@ -1150,7 +1150,7 @@ pub(super) fn rule_type(format: &ConditionalFormat) -> &'static str {
     }
 }
 
-fn cf_value(cf: &ConditionalFormat, key: CfKey) -> Option<Value<'_>> {
+pub(super) fn cf_value(cf: &ConditionalFormat, key: CfKey) -> Option<Value<'_>> {
     let rule = cf.rule.as_ref()?;
     let style = &rule.style;
     let flag = |value: bool| value.then_some(Value::Bool(true));

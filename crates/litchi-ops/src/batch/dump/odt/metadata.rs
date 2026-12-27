@@ -1,7 +1,9 @@
-//! ODT document properties are a single final edit. Putting them before
-//! the body would charge their bytes to every replay snapshot.
+//! Publish document properties after the body, so earlier snapshots
+//! do not retain their bytes.
 
+mod limits;
 use super::super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, PropValue, Result};
+use super::{BatchItem, Props};
 use crate::transaction::SemanticLimits;
 
 #[inline(never)]
@@ -22,34 +24,49 @@ pub(in crate::batch::dump) fn document_properties(
         return Ok(());
     };
     let xml = odt.metadata_xml()?.unwrap_or_default();
-    let (page, skipped) = odt.page_dump()?;
+    let (page, optional, skipped) = odt.page_dump()?;
     if skipped {
         warn(
             out,
-            "dump skipped additional ODT page layouts, explicit column widths or unsupported page values",
+            "dump skipped additional ODT page layouts, explicit column widths, header or footer geometry, or unsupported page values",
             Some("pageLayout"),
         );
     }
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
-    if writable || page {
+    let mut settings = Props::new();
+    let mut root_set = false;
+    if writable || page || optional {
         let limits = SemanticLimits::default();
         // One value is limited to 1 MiB. Keep the entire source part
         // within that bound, including repeated keywords and XML syntax.
         if xml.len() > 1024 * 1024 {
             warning = Some("dump skipped ODT metadata above the 1 MiB replay limit");
-        } else if out.items.len() >= limits.max_operations() {
-            warning = Some("dump skipped ODT metadata to stay within the batch operation limit");
-        } else if !super::history::fits(
-            out,
-            blank,
-            xml.len() + if page { 1024 } else { 0 },
-            limits.max_snapshot_bytes(),
-        )? {
-            warning = Some("dump skipped ODT metadata to stay within the replay history limit");
         } else {
-            let mut props = out.props(root, ElementKind::Document, Command::Set, &[])?;
-            if props.is_empty() {
+            let mut project = |extra| {
+                out.props_from(
+                    root,
+                    ElementKind::Document,
+                    Command::Set,
+                    &[],
+                    Some(odt.document_dump_format(extra)?),
+                )
+            };
+            let mut props = if writable || page {
+                project(false)?
+            } else {
+                Props::new()
+            };
+            if optional {
+                settings = project(true)?;
+            }
+            if odt.dump_default_scripts(&mut settings)? {
+                warn(
+                    out,
+                    "dump skipped unsupported ODT defaults for script languages, relative sizes or font formatting",
+                    Some("docDefaults"),
+                );
+            } else if props.is_empty() && settings.is_empty() {
                 warning = Some("dump skipped unreadable ODT document properties");
             }
             if matches!(props.get(crate::keys::KEYWORDS), Some(PropValue::List(words)) if words.iter().any(String::is_empty))
@@ -57,7 +74,23 @@ pub(in crate::batch::dump) fn document_properties(
                 warning = Some("dump skipped ODT keywords containing an empty entry");
                 props.retain(&mut |key, _| key != "keywords");
             }
-            out.set("/", props);
+            if !props.is_empty() {
+                if out.items.len() >= limits.max_operations() {
+                    warning =
+                        Some("dump skipped ODT metadata to stay within the batch operation limit");
+                } else if !super::history::fits(
+                    out,
+                    blank,
+                    xml.len() + if page { 1024 } else { 0 },
+                    limits.max_snapshot_bytes(),
+                )? {
+                    warning =
+                        Some("dump skipped ODT metadata to stay within the replay history limit");
+                } else {
+                    out.set("/", props);
+                    root_set = true;
+                }
+            }
         }
     }
     if let Some(message) = warning {
@@ -94,6 +127,12 @@ pub(in crate::batch::dump) fn document_properties(
             "dump keeps the text of the first master page's headers and footers and the formatting that all of it shares, without named styles, lists, tables, links, pictures, fields inside the text and other content",
             None,
         );
+    }
+    // A settings-only edit must not consume a slot or snapshot needed by
+    // an existing definition, header or footer. Reuse the root set if present.
+    super::definitions(out, root, blank)?;
+    if !settings.is_empty() {
+        limits::append_settings(out, settings, root_set);
     }
     Ok(())
 }

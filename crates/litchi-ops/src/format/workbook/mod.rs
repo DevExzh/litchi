@@ -32,6 +32,8 @@ pub(crate) mod objects;
 pub(crate) mod pivot;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod rule_cell;
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
+pub(crate) mod rule_formula;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods", feature = "xls"))]
 pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]

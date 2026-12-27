@@ -575,6 +575,36 @@ An XLSB dump replays the charts that `add` can build with exactly the same
 content. It warns once per sheet about others, such as charts from another
 program or with values from formulas. An XLSX dump omits charts.
 
+## Excel rule formulas
+
+Use a formula without a leading `=` for a conditional format. For a list
+validation, use `formula1=Red,Green` for literal choices or
+`formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
+also be a condition. In XLSX, a `time` validation accepts clock bounds such
+as `09:00:00` and returns the fraction of a day Excel stores, here `0.375`.
+
+Excel cannot open some formulas in conditional formats, their thresholds
+and data validations. Litchi checks both operands of a comparison.
+
+- Use `SUM(A1,B1)` to add two cells. XLS and XLSX reject the union
+  `(A1,B1)` and the intersection `A1:B2 B1:B3`, even inside a function.
+  XLSB can pass these references to `SUM` but rejects either as the
+  entire formula.
+- Avoid array constants and macro functions in all three formats.
+  In XLSX, put a structured reference such as `Sales[Total]` or a range
+  expression such as `A1:INDEX(A1:A5,3)` in a defined name and use the
+  name in the rule.
+- In XLSX, use A1 notation and put the sheet name on the first endpoint
+  only, as in `Sheet2!A1:A5`. A workbook reference such as
+  `[1]Sheet1!A1` needs an existing external link at that index.
+  Write a function name immediately before its opening parenthesis,
+  as in `AND(A1>1)`.
+
+Conversion omits a rule the destination cannot store and reports a
+conditional formatting or data validation loss. You can still read existing
+rules, edit another operand or move the cells they refer to. Litchi checks
+new and changed rule operands. Cell formulas have separate rules.
+
 ## XLSX and XLSB data bars
 
 Add a `databar` under a worksheet or range, or add `conditionalFormatting`
