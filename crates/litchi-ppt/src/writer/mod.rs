@@ -14,7 +14,7 @@
 
 /// Drawing counts at an insertion point for a deferred media frame.
 #[derive(Debug, Clone, Copy)]
-pub struct MediaPosition(pub(crate) [usize;5]);
+pub struct MediaPosition(pub(crate) [usize; 5]);
 
 /// Core PPT writer implementation
 mod core;
