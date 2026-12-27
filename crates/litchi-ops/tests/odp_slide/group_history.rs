@@ -190,3 +190,46 @@ fn a_group_limit_on_another_slide_preserves_order_and_forward_targets() {
             .any(|w| w.message().contains("groups") && w.message().contains("/slide[2]"))
     );
 }
+
+#[test]
+fn forward_moves_do_not_push_retained_drawings_over_the_limit() {
+    let target = BOX.replace("<d:frame ", r#"<d:frame d:id="a" "#);
+    let arrow = LINE.replace(
+        "<d:connector ",
+        r#"<d:connector d:start-shape="a" d:start-glue-point="3" "#,
+    );
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    // Meta, two slide commands and five drawings, followed by the last story.
+    let body = format!("{arrow}{BOX}{arrow}{target}{BOX}");
+    let padding = r#"<d:frame svg:width="3cm" svg:height="2cm"/>"#.repeat(limit - 9);
+    let file = two_slides(&body, &format!("{padding}{}", BOX.replace(">x<", ">Last<")));
+    let dump = file.dump().unwrap();
+    assert_eq!(dump.items().len(), limit);
+    assert_eq!(
+        dump.items()
+            .last()
+            .unwrap()
+            .props
+            .as_ref()
+            .unwrap()
+            .get(litchi_ops::Key::wire("text"))
+            .and_then(|v| v.as_text()),
+        Some("Last")
+    );
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = blank.batch(dump.items(), mode).unwrap();
+        let raw = super::xml(commit.file());
+        let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+        let objects = scene.pages()[0].objects();
+        let names: Vec<_> = objects.iter().map(|o| o.name().unwrap()).collect();
+        assert_eq!(names, ["Arrow", "Box", "Arrow", "Box", "Box"]);
+        let target = objects[3].id().unwrap();
+        for i in [0, 2] {
+            assert_eq!(
+                scene.connector_routing(&raw, &objects[i]).targets[0].as_deref(),
+                Some(target)
+            );
+        }
+    }
+}

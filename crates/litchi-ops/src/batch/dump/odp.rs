@@ -177,13 +177,14 @@ fn project(
         let len = stack.leaves.len();
         let mut prefix = vec![0usize; len + 1];
         let mut late = Vec::new();
+        let mut inserted = Vec::new();
         let mut number = 0;
         let mut connectors = 0;
         let mut moves = Vec::new();
         for step in 0..len * 2 {
             let i = if step < len {
                 step
-            } else if let Some(&slot) = late.get(step - len) {
+            } else if let Some(&(slot, _)) = late.get(step - len) {
                 slot
             } else {
                 break;
@@ -231,7 +232,7 @@ fn project(
                         .flatten()
                         .any(|id| !targets.ids.contains_key(id.as_str()))
                 {
-                    late.push(i);
+                    late.push((i, number));
                     continue;
                 }
                 lost[4] |= route.kind.as_deref() == Some("lines");
@@ -406,7 +407,8 @@ fn project(
                 }
                 for (i, end) in ends.into_iter().enumerate() {
                     if let Some((n, site)) = end {
-                        put_end(&mut props, i, n, site);
+                        let shift = inserted.partition_point(|&slot| slot < n);
+                        put_end(&mut props, i, n + shift, site);
                     }
                 }
             }
@@ -418,7 +420,16 @@ fn project(
             if line {
                 connectors += 1;
                 if step >= len {
-                    moves.push((i, connectors));
+                    if layer == Layer::Base {
+                        // No room for a separate move. Insert forward lines
+                        // from left to right. Earlier insertions win ties, so
+                        // each rank counts only preceding nondeferred objects.
+                        let slot = late[step - len].1;
+                        put(&mut props, "zorder", PropValue::Int(slot as i64));
+                        inserted.push(slot);
+                    } else {
+                        moves.push((i, connectors));
+                    }
                 }
                 out.add(&path, ElementKind::Connector, props);
             } else {
