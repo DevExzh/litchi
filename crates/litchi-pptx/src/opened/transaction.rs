@@ -1790,8 +1790,8 @@ impl Edit {
             let relationship = source_owner.rels().get(&relationship_id).ok_or_else(|| {
                 invalid("opened-presentation transferred shape relationship is missing")
             })?;
-            if !relationship.is_external()
-                && !(duplicate && super::copy_plan::duplicate::shared(relationship.reltype()))
+            if !(relationship.is_external()
+                || duplicate && super::copy_plan::duplicate::shared(relationship.reltype()))
             {
                 roots.push(relationship.target_partname()?);
             }
