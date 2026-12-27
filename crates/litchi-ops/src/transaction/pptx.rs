@@ -1,5 +1,7 @@
 //! Publish direct shape commands together up to the first refusal.
-use super::{Edit, File, Path, Result, SemanticLimits, wrap_pptx};
+use super::{
+    Edit, Error, File, LimitKind, Path, Result, RunState, SemanticLimits, pending, wrap_pptx,
+};
 use crate::batch::BatchItem;
 
 impl Edit {
@@ -37,5 +39,70 @@ impl Edit {
         self.admit_published(step, Vec::new())?;
         self.operations += paths.len();
         Ok(Some(paths))
+    }
+
+    pub(super) fn stage_pptx(
+        &mut self,
+        _target: &crate::TargetArg<'_>,
+        _props: &crate::Props<'_>,
+        _index: usize,
+    ) -> Result<Option<bool>> {
+        let File::Pptx(handle) = &self.current else {
+            return Err(pending());
+        };
+        let planned = match &mut self.pending {
+            RunState::PptxShapes(run) => run.shape_plan(_target, _props, &self.limits),
+            _ => handle.shape_plan(_target, _props, &self.limits),
+        };
+        if planned.is_err() {
+            // Preserve an earlier deferred native failure's wire index.
+            self.flush_pending()?;
+        }
+        let Some(mut plan) = planned? else {
+            return Ok(None);
+        };
+        if self.operations >= self.limits.max_operations() {
+            return Err(Error::Limit {
+                kind: LimitKind::Operations,
+                observed: self.operations.checked_add(1).unwrap_or(usize::MAX),
+                maximum: self.limits.max_operations(),
+            }
+            .into());
+        }
+        if matches!(
+            &self.pending,
+            RunState::PptxShapes(run) if run.requires_barrier(&plan, &self.limits)
+        ) {
+            self.flush_pending()?;
+            // A repeated shape may merge partial geometry with earlier
+            // assignments. Resolve it again against the published run.
+            let File::Pptx(handle) = &self.current else {
+                return Err(pending());
+            };
+            let Some(replanned) = handle.shape_plan(_target, _props, &self.limits)? else {
+                return Ok(None);
+            };
+            plan = replanned;
+        }
+        let changed = match &mut self.pending {
+            RunState::PptxShapes(run) => run.stage(plan, _index)?,
+            _ => {
+                let File::Pptx(handle) = &self.current else {
+                    return Err(pending());
+                };
+                let mut run = crate::format::pptx::write::coalesce::Run::new(
+                    handle,
+                    &self.limits,
+                    self.limits
+                        .max_snapshot_bytes()
+                        .saturating_sub(self.snapshot_bytes),
+                )?;
+                let staged = run.stage(plan, _index);
+                self.begin(RunState::PptxShapes(run))?;
+                staged?
+            },
+        };
+        self.operations += 1;
+        Ok(Some(changed))
     }
 }
