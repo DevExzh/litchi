@@ -346,3 +346,24 @@ fn a_refused_text_is_reported_for_its_own_command() {
         ["A", "|", "#", "One", "Three"]
     );
 }
+
+#[test]
+fn a_text_that_holds_a_note_is_refused_for_its_own_command() {
+    let file = build(&["A", "|", "B", "C", "D"]);
+    let note =
+        r#"[{"command":"add","parent":"/body/p[4]","type":"footnote","props":{"text":"N"}}]"#;
+    let file = run(&file, note).unwrap();
+    for (texts, refused) in [
+        (["2", "4", "3"], 1),
+        (["4", "3", "2"], 0),
+        (["3", "2", "4"], 2),
+    ] {
+        let commands = texts.map(|at| {
+            format!(r#"{{"command":"set","path":"/body/p[{at}]","props":{{"text":"New"}}}}"#)
+        });
+        let single = format!("[{}]", commands[refused]);
+        assert_eq!(run(&file, &single).unwrap_err().item(), Some(0));
+        let json = format!("[{}]", commands.join(","));
+        assert_eq!(run(&file, &json).unwrap_err().item(), Some(refused));
+    }
+}

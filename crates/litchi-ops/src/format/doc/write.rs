@@ -66,7 +66,7 @@ pub(crate) struct Run {
     /// in descending paragraph order avoids moving later piece-table offsets
     /// for every replacement while preserving each operation's authored
     /// value and item index.
-    deferred_text: Vec<(Slot, String)>,
+    deferred_text: Vec<(Slot, String, usize)>,
     defer_text: bool,
 }
 
@@ -236,11 +236,18 @@ impl Run {
             return Ok(());
         }
         self.deferred_text
-            .sort_by_key(|(slot, _)| std::cmp::Reverse(*slot));
-        for (slot, text) in std::mem::take(&mut self.deferred_text) {
-            self.edit.replace_displayed_paragraph(slot, &text)?;
+            .sort_by_key(|(slot, ..)| std::cmp::Reverse(*slot));
+        // Of several refusals, the one of the first item is reported.
+        let mut refusal: Option<(usize, Error)> = None;
+        for (slot, text, index) in std::mem::take(&mut self.deferred_text) {
+            if refusal.as_ref().is_some_and(|(first, _)| *first < index) {
+                continue;
+            }
+            if let Err(error) = self.edit.replace_displayed_paragraph(slot, &text) {
+                refusal = Some((index, error.into()));
+            }
         }
-        Ok(())
+        refusal.map_or(Ok(()), |(index, error)| Err(error.with_item(index)))
     }
 
     /// Resolve another direct path against the immutable base. Paragraph
@@ -375,7 +382,7 @@ impl Run {
                 // A place that takes no text is refused here, by its own item.
                 let slot = self.base.slot(plan.position)?;
                 if self.defer_text {
-                    self.deferred_text.push((slot, text.clone()));
+                    self.deferred_text.push((slot, text.clone(), index));
                 } else {
                     self.edit.replace_displayed_paragraph(slot, text)?;
                 }
