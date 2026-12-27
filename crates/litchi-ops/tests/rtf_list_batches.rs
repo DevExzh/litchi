@@ -254,3 +254,29 @@ fn deferred_failures_name_the_original_command_and_key() {
         Some(1)
     );
 }
+
+#[test]
+fn retried_assignments_do_not_publish_speculative_list_definitions() {
+    let commands = r#"[{"command":"set","path":"/body/p[2]","props":{"listStyle":"bullet"}},{"command":"set","path":"/body/p[1]","props":{"listStyle":"bullet"}}]"#;
+    let items = batch::from_bytes(commands.as_bytes(), &batch::SourceLimits::default()).unwrap();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_staged_bytes(4096)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options =
+        batch::Options::new().edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+    let file = apply(
+        &create(FileFormat::Rtf).unwrap(),
+        &[
+            add(0, r#","listStyle":"ordered""#),
+            add(1, r#","listStyle":"ordered""#),
+        ],
+        1,
+    );
+    let result = file.batch_with(&items, &options).unwrap();
+    let doc = litchi_rtf::Package::from_bytes(&result.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(doc.lists().len(), 3);
+    let separate = file.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(result.file().to_bytes().unwrap() == separate.file().to_bytes().unwrap());
+}

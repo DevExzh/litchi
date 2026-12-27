@@ -6,6 +6,8 @@ use crate::list::{List, ListLevel, ListLevelType, ListOverride, ListOverrideTabl
 use crate::write::Writer;
 use std::ops::Range;
 
+const LIST_BYTES: usize = 2048;
+
 #[derive(Default)]
 pub(super) struct Lists {
     definitions: ListTable<'static>,
@@ -40,6 +42,27 @@ impl RunTables {
                 .ok_or(Error::unsupported_source("no free RTF list override"))?;
         }
         Ok(layout.next_override)
+    }
+
+    /// Upper bound on staged bytes after the next list, including any
+    /// empty override slots needed to keep unresolved references unbound.
+    ///
+    /// # Errors
+    /// Refuses unreadable header tables.
+    pub fn staged_bytes_with_list(&mut self) -> Result<usize, Error> {
+        let mut projected = self.staged_bytes().saturating_add(LIST_BYTES);
+        let mut ordinal = self.source.list_overrides().len()
+            + self
+                .lists
+                .as_ref()
+                .map_or(0, |lists| lists.overrides.overrides().len())
+            + 1;
+        let refs = &self.layout()?.list_refs;
+        while refs.contains(&(ordinal as i32)) {
+            projected = projected.saturating_add(LIST_BYTES);
+            ordinal += 1;
+        }
+        Ok(projected)
     }
 
     /// Stage a nine-level list and its override. The override number is
@@ -144,7 +167,7 @@ impl RunTables {
 
 impl Lists {
     pub(super) fn staged_bytes(&self) -> usize {
-        self.definitions.lists().len().saturating_mul(2048)
+        self.definitions.lists().len().saturating_mul(LIST_BYTES)
     }
 
     pub(super) fn splice(
