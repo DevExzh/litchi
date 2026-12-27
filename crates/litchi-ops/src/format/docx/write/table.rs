@@ -26,6 +26,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         let overlaps = match (kind, entry.spec.name) {
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },
             (Kind::Table, "tblLook") => 0b11_1111 << const { index_of(TABLE_PROPS, "firstRow") },
+            (Kind::Cell, "shd") => 1 << const { index_of(CELL_PROPS, "fill") },
             (Kind::Cell, "colspan") => {
                 1 << const { index_of(CELL_PROPS, "width") }
                     | 1 << const { index_of(CELL_PROPS, "vmerge") }
@@ -52,7 +53,10 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
                 ) | (
                     Kind::Row,
                     "gridBefore" | "gridAfter" | "wBefore" | "wAfter" | "cellSpacing" | "cnfStyle"
-                ) | (Kind::Cell, "cnfStyle" | "hmerge" | "vmerge" | "width")
+                ) | (
+                    Kind::Cell,
+                    "cnfStyle" | "hmerge" | "vmerge" | "width" | "shd"
+                )
             )
         {
             continue;
@@ -189,6 +193,10 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
             "tblHeader" => a.setter() == Setter::RowHeader,
             "tblCellSpacing" => a.setter() == Setter::RowCellSpacing,
             "gridSpan" => a.setter() == Setter::CellSpan,
+            "shd" => matches!(
+                a.setter(),
+                Setter::ParagraphShading | Setter::ParagraphShadingFill
+            ),
             _ => local.eq_ignore_ascii_case(a.entry.spec.name),
         }) {
             return error.with_property_wire(a.key.as_str());

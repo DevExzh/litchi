@@ -198,8 +198,13 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return &crate::format::field_code::instruction::FIELD_ALIASES;
     }
     #[cfg(feature = "docx")]
-    if adapter == Adapter::Docx && canonical == "tbl" {
-        return crate::format::docx::TABLE_ALIASES;
+    if adapter == Adapter::Docx {
+        match canonical {
+            "tbl" => return crate::format::docx::TABLE_ALIASES,
+            "tc" => return crate::format::docx::CELL_ALIASES,
+            "r" => return crate::format::docx::RUN_ALIASES,
+            _ => {},
+        }
     }
     #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "p" {

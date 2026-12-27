@@ -313,3 +313,41 @@ fn shading_conflicts_and_invalid_values_do_not_partially_apply() {
         }
     }
 }
+
+#[test]
+fn unsupported_shading_preserves_extensions_and_applies_other_properties() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{Code, Key};
+    let tag = r#"<w:shd w:val="clear" w:themeFill="accent1" xmlns:q="urn:extra" q:keep="here"/>"#;
+    let file = cell_with_content(&format!("<w:tcPr>{tag}</w:tcPr><w:p/>"));
+    let same = file
+        .set(CELL_PATH, props! {Key::wire("fill")=>"accent1"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    for value in ["transparent", "#11223380", "gradient;red;blue;90"] {
+        let mut commands = items(
+            r#"[{"command":"set","path":"/body/p[1]","props":{"bold":true}},{"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]"}]"#,
+        );
+        commands[1].props = Some(props! { Key::wire("sHaDiNg")=>value,Key::wire("nowrap")=>true });
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let one = file.apply_with(&commands[1], &opts).unwrap();
+            let batch = file.batch_with(&commands, &opts).unwrap();
+            let warnings = &super::applied(&batch.value()[1]).warnings;
+            assert_eq!(warnings[0].item(), Some(1));
+            for (file, warn) in [
+                (one.file(), &one.value().warnings),
+                (batch.file(), warnings),
+            ] {
+                assert_eq!(warn.len(), 1);
+                assert_eq!(warn[0].code(), Code::UnsupportedProperty);
+                assert_eq!(warn[0].property_wire(), Some("sHaDiNg"));
+                assert_eq!(
+                    layout_value(file, CELL_PATH, "nowrap").as_deref(),
+                    Some("true")
+                );
+                assert!(main_document_xml(file).contains(tag));
+            }
+        }
+    }
+}

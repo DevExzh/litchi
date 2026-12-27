@@ -27,7 +27,7 @@ use litchi_docx::{InlineHyperlink, RunUnderlineColor};
 use super::control::SDT_PROPS;
 use super::nav::Nav;
 use super::node::{Node, Value};
-use super::setters::character::Character;
+use super::setters::character::{self, Character};
 use super::spec::{
     CELL_PROPS, DOCUMENT_PROPS, HYPERLINK_PROPS, Kind, PARAGRAPH_PROPS, ROW_PROPS, RUN_PROPS,
     TABLE_PROPS, index_of,
@@ -1679,6 +1679,7 @@ pub(super) fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
 }
 
 const C_FILL: usize = index_of(CELL_PROPS, "fill");
+const C_SHD: usize = index_of(CELL_PROPS, "shd");
 const C_TOP: usize = index_of(CELL_PROPS, "border.top");
 const C_LEFT: usize = index_of(CELL_PROPS, "border.left");
 const C_BOTTOM: usize = index_of(CELL_PROPS, "border.bottom");
@@ -1787,6 +1788,10 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
         C_HIDE_MARK => on(props.hide_mark),
         C_FIT_TEXT => on(props.fit_text),
         C_FILL => shading_fill(props.shading?),
+        C_SHD => props
+            .shading
+            .filter(|s| !character::plain(*s))
+            .map(character::shading),
         C_TOP => props.borders?.top.map(border_value),
         C_BOTTOM => props.borders?.bottom.map(border_value),
         C_LEFT => props
@@ -1971,8 +1976,12 @@ impl Node<'_> {
             .width
             .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
         *markers += usize::from(has_merge);
-        *pending +=
-            usize::from(has_merge || direct.conditional_style.is_some() || changed_width.is_some());
+        *pending += usize::from(
+            has_merge
+                || direct.conditional_style.is_some()
+                || changed_width.is_some()
+                || direct.shading.is_some(),
+        );
         for &index in &CELL_LAYOUT {
             let key = crate::Key::wire(CELL_PROPS[index].name);
             match cell(&direct, index) {
@@ -2002,6 +2011,12 @@ impl Node<'_> {
                     props.push(crate::Key::wire(key), m.as_str());
                 }
             }
+        }
+        if let Some(shading) = direct.shading {
+            props.push(
+                crate::Key::wire("shd"),
+                character::shading(shading).to_string(),
+            );
         }
         if let Some(style) = direct.conditional_style {
             props.push(
