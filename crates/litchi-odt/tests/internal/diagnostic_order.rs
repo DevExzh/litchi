@@ -1,7 +1,11 @@
 //! A fresh hash seed must not change which invalid XML name is reported.
 use crate::variable_declaration::Part;
 
-fn check(error: litchi_core::Error) {
+#[track_caller]
+fn check<T>(result: litchi_core::Result<T>) {
+    let Err(error) = result else {
+        panic!("expected an invalid name")
+    };
     let message = error.to_string();
     assert!(
         message.contains("aaa") && !message.contains("zzz"),
@@ -23,9 +27,9 @@ fn unclosed_ranges_name_the_smallest_id() {
             <t:change-start t:change-id="zzz"/><t:change-start t:change-id="aaa"/>
         </t:p></o:text>"#;
     for _ in 0..24 {
-        check(crate::index_mark::parse_text_index_marks(xml).unwrap_err());
-        check(crate::reference_mark::parse_reference_marks(xml).unwrap_err());
-        check(crate::parser::Parser::parse_track_changes(xml).unwrap_err());
+        check(crate::index_mark::parse_text_index_marks(xml));
+        check(crate::reference_mark::parse_reference_marks(xml));
+        check(crate::parser::Parser::parse_track_changes(xml));
     }
 }
 
@@ -50,20 +54,17 @@ fn unsupported_attributes_name_the_smallest_key() {
         </o:text></o:body>
     </o:document>"#;
     for _ in 0..24 {
-        check(
-            crate::bibliography_configuration::parse_bibliography_configuration(xml).unwrap_err(),
-        );
+        check(crate::bibliography_configuration::parse_bibliography_configuration(xml));
         check(
             crate::dde_connection::parse_dde_connection_parts_with_budget(
                 &[(xml, Part::Content)],
                 None,
-            )
-            .unwrap_err(),
+            ),
         );
-        check(crate::footnote_separator::parse(xml).unwrap_err());
-        check(crate::style::columns::parse(xml).unwrap_err());
-        check(crate::style::paragraph::tab_stop::parse(xml).unwrap_err());
-        check(crate::content_validation::parse_content_validations(xml).unwrap_err());
+        check(crate::footnote_separator::parse(xml));
+        check(crate::style::columns::parse(xml));
+        check(crate::style::paragraph::tab_stop::parse(xml));
+        check(crate::content_validation::parse_content_validations(xml));
     }
 }
 
@@ -82,9 +83,9 @@ fn field_and_declaration_attributes_use_the_smallest_name() {
         </o:text></o:body></o:document-content>"#;
     for _ in 0..24 {
         let parts = [(xml, Part::Content)];
-        check(crate::variable_declaration::parse_parts(&parts).unwrap_err());
-        check(crate::auto_mark_file::parse_auto_mark_file_parts(&parts).unwrap_err());
-        check(FieldParser::parse_database_fields(xml).unwrap_err());
-        check(FieldParser::parse_dynamic_text_fields(xml).unwrap_err());
+        check(crate::variable_declaration::parse_parts(&parts));
+        check(crate::auto_mark_file::parse_auto_mark_file_parts(&parts));
+        check(FieldParser::parse_database_fields(xml));
+        check(FieldParser::parse_dynamic_text_fields(xml));
     }
 }

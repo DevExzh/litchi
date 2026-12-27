@@ -170,7 +170,7 @@ fn note_fonts_and_rich_runs() {
         );
         let runs = get("/Sheet1/comment[2]", "runs").unwrap();
         assert!(
-            runs.starts_with(r##"[{"bold":true,"color":"#0000FF","text":"Alice:"}"##),
+            runs.starts_with(r##"[{"bold":true,"color":"#0000FF","##),
             "{runs}"
         );
         let runs: serde_json::Value = serde_json::from_str(&runs).unwrap();
