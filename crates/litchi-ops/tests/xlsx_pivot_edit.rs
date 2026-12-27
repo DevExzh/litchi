@@ -7,6 +7,8 @@ use litchi_ops::{BatchMode, Code, File, ItemResult, Key, batch, props};
 
 #[path = "xlsx_pivot_edit/markup.rs"]
 mod markup;
+#[path = "xlsx_pivot_edit/options.rs"]
+mod options;
 #[path = "xlsx_pivot_edit/remove.rs"]
 mod remove;
 #[path = "xlsx_pivot_edit/set.rs"]

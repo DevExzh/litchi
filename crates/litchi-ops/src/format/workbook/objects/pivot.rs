@@ -8,7 +8,7 @@ use crate::value::{
     ValueType::{self, Bool, Int, Text, Token},
 };
 use litchi_sheet::pivot::{
-    Layout, PivotFieldRole, PivotValueFunction as Function, Report, SortType,
+    Display, Layout, Order, PivotFieldRole, PivotValueFunction as Function, Report, SortType,
 };
 
 static LAYOUT: Tokens = Tokens::new("layout", &["compact", "outline", "tabular", "classic"], &[]);
@@ -74,11 +74,7 @@ pub(crate) static PROPS: &[PropSpec] = &[
     set("grandTotalCaption", Text),
     set("layout", Token(&LAYOUT)),
     set("subtotals", Token(&SUBTOTALS)),
-    {
-        let mut spec = set("blankRows", Bool);
-        spec.access.add = false;
-        spec
-    },
+    set("blankRows", Bool),
     set("grandTotals", Token(&TOTALS)),
     PropSpec::new("cacheId", Int),
     PropSpec::new("ref", Text),
@@ -93,11 +89,7 @@ pub(crate) static PROPS: &[PropSpec] = &[
     PropSpec::new("refreshOnLoad", Bool),
     PropSpec::new("dataOnRows", Bool),
     PropSpec::new("dataCaption", Text),
-    {
-        let mut spec = set("repeatLabels", Bool);
-        spec.access.add = false;
-        spec
-    },
+    set("repeatLabels", Bool),
     PropSpec::new("axisAsDataField", Bool),
     PropSpec::new("sortByField", Text),
     PropSpec::new("collapsedFields", Text),
@@ -110,6 +102,21 @@ pub(crate) static PROPS: &[PropSpec] = &[
     write("position", Text, true),
     write("aggregate", Text, true),
     write("showDrill", Bool, false),
+    set("sort", Text),
+    set("topN", Text),
+    set("labelFilter", Text),
+    set("showDataAs", Text),
+    set("mergeLabels", Bool),
+];
+
+pub(crate) static ORDERS: &[(&str, Order)] = &[
+    ("none", Order::Manual),
+    ("asc", Order::Ascending),
+    ("desc", Order::Descending),
+    ("locale", Order::CustomAscending),
+    ("locale-desc", Order::CustomDescending),
+    ("value-asc", Order::ValueAscending),
+    ("value-desc", Order::ValueDescending),
 ];
 
 // BIFF8 exposes the read-only report keys followed by the original
@@ -226,6 +233,12 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
             s.push_str(&f.field_name);
             s.push(':');
             s.push_str(aggregate(f.function));
+            if let Some(mode) = r.displays.get(i)
+                && *mode != Display::Normal
+            {
+                s.push(':');
+                s.push_str(display_name(*mode));
+            }
         }),
         22 => Value::Int(t.field_names.len() as i64),
         23 => Value::Int(t.data_fields.len() as i64),
@@ -251,6 +264,31 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
                 }
             })
         },
+        36 if r.uniform_sort() => Value::Text(
+            ORDERS
+                .iter()
+                .find(|(_, o)| *o == r.selection.order.unwrap_or_default())?
+                .0
+                .into(),
+        ),
+        37 => Value::Text(r.selection.top_n?.to_string().into()),
+        38 => Value::Text(r.selection.label_filter.as_deref()?.into()),
+        39 if r.displays_known => {
+            let mode = *r.displays.first()?;
+            if !r.displays.iter().all(|v| *v == mode) {
+                return None;
+            }
+            Value::Text(display_name(mode).into())
+        },
+        40 => Value::Bool(s.merge_labels.unwrap_or(false)),
         _ => return None,
     })
+}
+
+pub(crate) fn display_name(mode: Display) -> &'static str {
+    match mode {
+        Display::RunningTotal => "runningTotal",
+        Display::PercentDifference => "percentDifference",
+        _ => mode.xml(),
+    }
 }

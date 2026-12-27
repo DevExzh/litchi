@@ -1,6 +1,7 @@
 //! Change and remove the PivotTables of a worksheet with their saved results.
 
 mod read;
+pub(super) use read::replayable;
 mod rebuild;
 mod remove;
 mod tree;
@@ -14,6 +15,7 @@ use litchi_core::edit::RefusalKind;
 use litchi_opc::PackURI;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use tree::Element;
+pub(super) use tree::mark;
 
 /// One report of a worksheet as it is stored.
 struct Existing {
