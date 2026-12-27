@@ -17,6 +17,8 @@ use super::validation::{
 };
 use super::wire::{read_f64_le_at, read_u16_le_at};
 
+mod branches;
+
 /// Formula parser
 ///
 /// Parses binary formula bytes into a sequence of tokens.
@@ -28,6 +30,7 @@ pub struct Parser<'a> {
     validate_extra: bool,
     memory_expression_ends: Vec<usize>,
     control_flow_targets: Vec<usize>,
+    pub(crate) legacy_jumps: bool,
     base_cell: Option<(u32, u32)>,
     limits: crate::raw::Limits,
 }
@@ -47,6 +50,7 @@ impl<'a> Parser<'a> {
             validate_extra: false,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: None,
             limits,
         }
@@ -63,6 +67,7 @@ impl<'a> Parser<'a> {
             validate_extra: true,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: None,
             limits,
         }
@@ -84,6 +89,7 @@ impl<'a> Parser<'a> {
             validate_extra: false,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: Some((row, col)),
             limits,
         }
@@ -106,6 +112,7 @@ impl<'a> Parser<'a> {
             validate_extra: true,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: Some((row, col)),
             limits,
         }
@@ -168,6 +175,10 @@ impl<'a> Parser<'a> {
             return Err(Error::InvalidFormula(
                 "control-flow target byte is not a token boundary",
             ));
+        }
+
+        if !self.control_flow_targets.is_empty() {
+            self.legacy_jumps = branches::validate(self.data, &tokens)?;
         }
 
         if self.validate_extra && self.extra_offset != self.extra.len() {
@@ -353,14 +364,6 @@ impl<'a> Parser<'a> {
         Ok(Token::Error(error_code))
     }
 
-    pub(crate) fn excel_choose(table: &[u8], byte_len: usize) -> bool {
-        let last = usize::from(u16::from_le_bytes([
-            table[byte_len - 2],
-            table[byte_len - 1],
-        ]));
-        matches!(table.get(last..last+4), Some([0x22 | 0x42 | 0x62, argc, 100, 0]) if usize::from(*argc)*2 == byte_len)
-    }
-
     /// Parse the selector-specific payload of the `PtgAttr` token family.
     fn parse_attr(&mut self) -> Result<Token> {
         self.require(1, "PtgAttr selector")?;
@@ -377,37 +380,12 @@ impl<'a> Parser<'a> {
                 .checked_mul(2)
                 .ok_or(Error::InvalidFormula("PtgAttrChoose offset count overflow"))?;
             self.require(byte_len, "PtgAttrChoose offsets")?;
-            let offsets = self.data[self.offset..self.offset + byte_len]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|bytes| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
-                .collect::<Vec<_>>();
-            self.offset += byte_len;
-            if offsets[0] != byte_len {
+            if usize::from(read_u16_le_at(self.data, self.offset)?) != byte_len {
                 return Err(Error::InvalidFormula("PtgAttrChoose first offset"));
             }
-            // Excel counts from the start of the offset table. Older
-            // writers counted all but the first entry from its end.
-            // The last offset points at the four-byte CHOOSE call.
-            let table = self.offset - byte_len;
-            let origin = if Self::excel_choose(&self.data[table..], byte_len) {
-                table
-            } else {
-                self.offset
-            };
+            self.offset += byte_len;
+            // The remaining entries need the token boundaries of all branches.
             self.control_flow_targets.push(self.offset);
-            for offset in &offsets[1..] {
-                let target = origin
-                    .checked_add(*offset)
-                    .ok_or(Error::InvalidFormula("PtgAttrChoose target overflow"))?;
-                if target > self.data.len() {
-                    return Err(Error::InvalidFormula(
-                        "PtgAttrChoose target byte exceeds formula length",
-                    ));
-                }
-                self.control_flow_targets.push(target);
-            }
             return Ok(Token::Attribute(selector));
         }
 

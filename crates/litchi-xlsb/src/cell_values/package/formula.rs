@@ -11,34 +11,17 @@ pub(super) fn matches_display(
 ) -> bool {
     // The renderer adds grouping to binary operations. Preserve the original
     // spelling on disk unless it has incorrect operand classes or jumps.
-    let Ok(tokens) =
-        Parser::with_extra(stored.tokens(), stored.ancillary(), limits).parse_spanned()
-    else {
+    let mut parser = Parser::with_extra(stored.tokens(), stored.ancillary(), limits);
+    let Ok(tokens) = parser.parse_spanned() else {
         return false;
     };
+    if parser.legacy_jumps {
+        return false;
+    }
     let mut classes = Vec::new();
     let mut display = Vec::with_capacity(tokens.len());
     for (token, span) in tokens {
-        let bytes = &stored.tokens()[span.clone()];
-        if let Token::Attribute(selector) = token {
-            // Older writers pointed IFERROR past the GoTo and counted
-            // CHOOSE offsets from the end of the jump table.
-            let tail = &stored.tokens()[span.start + 4..];
-            match selector {
-                0x80 => {
-                    let offset = usize::from(u16::from_le_bytes([bytes[2], bytes[3]]));
-                    if !tail
-                        .get(offset..)
-                        .is_some_and(|rest| rest.starts_with(&[0x19, 0x08]))
-                    {
-                        return false;
-                    }
-                },
-                0x04 if !Parser::excel_choose(tail, bytes.len() - 4) => return false,
-                _ => {},
-            }
-        }
-        if let Some(class) = operand_class(&token, bytes[0]) {
+        if let Some(class) = operand_class(&token, stored.tokens()[span.start]) {
             classes.push(class);
         }
         display.push(token);
@@ -70,4 +53,86 @@ fn operand_class(token: &Token, byte: u8) -> Option<u8> {
         return None;
     }
     (byte >= 0x20).then_some(byte & 0x60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builder::{Builder, Worksheet};
+    use crate::cell_values::Reference;
+    use crate::package::formula::text::Compiler as Encode;
+    use crate::raw::Limits;
+
+    // Change just the jump offsets so class differences cannot mask a
+    // missed repair. IF already used Excel's convention.
+    fn legacy(bytes: &mut [u8]) {
+        for (token, span) in Parser::new(bytes, Limits::DEFAULT).parse_spanned().unwrap() {
+            match token {
+                Token::Attribute(4) => {
+                    let table = &mut bytes[span.start + 4..span.end];
+                    let size = u16::try_from(table.len()).unwrap();
+                    for entry in table[2..].as_chunks_mut::<2>().0 {
+                        *entry = (u16::from_le_bytes(*entry) - size).to_le_bytes();
+                    }
+                },
+                Token::Attribute(0x80) => bytes[span.start + 2] += 4,
+                _ => {},
+            }
+        }
+    }
+
+    #[test]
+    fn nested_branch_offsets_are_read_and_repaired_per_call() {
+        let formulas = [
+            "CHOOSE(1,1,2,CHOOSE(1,3,4,5))",
+            "CHOOSE(1,1,2,CHOOSE(1,3,4,CHOOSE(1,5,6,7)))",
+            "CHOOSE(1,CHOOSE(1,3,4,5),2,CHOOSE(1,3,4,5))",
+            "IF(1,2,IF(1,3,IF(1,4,5)))",
+            "IFERROR(1,IFERROR(2,IFERROR(3,4)))",
+            "IFERROR(1,CHOOSE(2,3,IF(1,4,5)))",
+        ];
+        for old in [false, true] {
+            let mut sheet = Worksheet::new("Sheet1");
+            for (row, text) in (0..).zip(formulas) {
+                let mut formula = Encode::compile(text).unwrap();
+                if old {
+                    legacy(&mut formula.rgce);
+                }
+                let tokens = Parser::new(&formula.rgce, Limits::DEFAULT).parse().unwrap();
+                assert_eq!(Compiler::try_tokens_to_string(&tokens).unwrap(), text);
+                sheet.set_cell_formula_binary(row, 0, 1.0.into(), formula, false, 0);
+            }
+            let mut builder = Builder::new();
+            builder.add_worksheet(sheet);
+            let package = builder.build().unwrap();
+            let mut edit = package
+                .edit_cell_values(0)
+                .unwrap()
+                .resolve()
+                .unwrap()
+                .unwrap();
+            for (row, text) in (0..).zip(formulas) {
+                let cell = Reference::new(row, 0).unwrap();
+                let repair = old && !text.starts_with("IF(");
+                assert_eq!(edit.set_formula_text(cell, text).unwrap(), repair, "{text}");
+                assert!(!edit.set_formula_text(cell, text).unwrap());
+            }
+            assert_eq!(edit.commit().unwrap().patch().is_noop(), !old);
+        }
+    }
+
+    #[test]
+    fn choose_must_target_its_own_branches() {
+        let mut bytes = Encode::compile("CHOOSE(1,1,2,3)").unwrap().rgce;
+        // The next choice starts immediately after the GoTo.
+        bytes[9] = 11;
+        assert!(Parser::new(&bytes, Limits::DEFAULT).parse().is_err());
+        bytes[9] = 15;
+        bytes[11] -= 8; // only this entry uses the old origin
+        assert!(Parser::new(&bytes, Limits::DEFAULT).parse().is_err());
+        bytes[11] += 8;
+        let index = bytes.len() - 2;
+        bytes[index] = 4; // SUM with the same argument count
+        assert!(Parser::new(&bytes, Limits::DEFAULT).parse().is_err());
+    }
 }
