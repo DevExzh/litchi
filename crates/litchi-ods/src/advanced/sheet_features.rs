@@ -1090,12 +1090,23 @@ fn part_xml(source: &[u8], path: &str) -> Result<Option<String>> {
         .map(|part| String::from_utf8_lossy(part.bytes()).into_owned()))
 }
 
-/// Whether the content root binds `prefix`.
+/// Read declarations on the first element only. This also works on a
+/// single style opening tag, independently of the document preamble.
 fn root_namespace_declared(xml: &str, prefix: &str) -> bool {
-    let root_end = xml
-        .find("<office:document-content")
-        .and_then(|start| xml[start..].find('>').map(|end| start + end));
-    root_end.is_some_and(|end| xml[..end].contains(&format!("xmlns:{prefix}=")))
+    let mut reader = quick_xml::Reader::from_str(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag)) => {
+                return tag
+                    .attributes()
+                    .with_checks(false)
+                    .flatten()
+                    .any(|a| a.key.as_ref().strip_prefix(b"xmlns:") == Some(prefix.as_bytes()));
+            },
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {},
+        }
+    }
 }
 
 /// Bind `prefix` on the first element of `markup` when the content root

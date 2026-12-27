@@ -136,3 +136,51 @@ fn fallback_does_not_expand_or_replace_a_foreign_catalog() {
     assert!(content.contains(&catalog));
     assert!(!content.contains("<style:map"));
 }
+
+#[test]
+fn promotion_uses_the_root_binding_not_the_preamble() {
+    let pair = mapped("a", &format!("{MAP}{}", MAP.replace("&gt;1", "&lt;5")));
+    let source = input(&pair, "", ROWS, "", "");
+    let xml_text = xml(&source).replace(&format!(r#" xmlns:calcext="{CALC}""#), "");
+    for header in [
+        r#"<!-- xmlns:calcext="something" -->"#,
+        &format!(r#"<!-- xmlns:calcext="{CALC}" -->"#),
+        r#"<?producer xmlns:calcext="something"?>"#,
+    ] {
+        let file = raw_parts(&format!("{header}{xml_text}"), &part(&source, "styles.xml"));
+        let next = file
+            .set("/S/B2", props! {Key::wire("font.bold")=>true})
+            .must();
+        assert!(xml(&next).contains(&format!(
+            r#"<calcext:conditional-formats xmlns:calcext="{CALC}""#
+        )));
+        assert_eq!(next.query("cf").must().count(), 2);
+    }
+}
+
+// Hand-written producer XML can contain a preamble and whitespace that
+// the compact authoring API deliberately doesn't generate.
+fn raw_parts(content: &str, styles: &str) -> super::File {
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let source = input("", "", "", "", "");
+    for (name, text) in [
+        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+        ("content.xml", content),
+        ("styles.xml", styles),
+        (
+            "META-INF/manifest.xml",
+            &part(&source, "META-INF/manifest.xml"),
+        ),
+    ] {
+        writer
+            .start_file(
+                name,
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+        writer.write_all(text.as_bytes()).unwrap();
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).must()
+}
