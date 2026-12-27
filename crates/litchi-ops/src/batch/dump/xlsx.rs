@@ -205,6 +205,7 @@ impl Sheets {
         child: &Node<'_>,
         index: usize,
         bars: &mut super::data_bars::Bars,
+        has_rules: bool,
     ) {
         let Some(node) = child.as_xlsx() else { return };
         if node.dump_omits_defaults() {
@@ -219,11 +220,9 @@ impl Sheets {
         {
             self.skipped.insert((index, "data validations"));
         }
-        bars.collect(node, index, other.contains(&"conditional formatting"));
+        bars.collect(node, index, has_rules);
         for kind in other {
-            if kind != "conditional formatting" {
-                self.skipped.insert((index, kind));
-            }
+            self.skipped.insert((index, kind));
         }
         match node.dump_comments() {
             Ok(Some(notes)) => {

@@ -111,6 +111,26 @@ fn columns_precede_expanding_rows_and_fit_the_history() {
 }
 
 #[test]
+fn row_heights_between_cells_leave_room_for_the_layout() {
+    let mut xml = String::from(r#"<cols><col min="1" max="1" width="31"/></cols><sheetData>"#);
+    for i in 1..=3000 {
+        write!(
+            xml,
+            r#"<row r="{i}" ht="{}" customHeight="1"><c r="A{i}"><v>{i}</v></c></row>"#,
+            17 + i % 2
+        )
+        .unwrap();
+    }
+    xml.push_str(r#"</sheetData><mergeCells count="1"><mergeCell ref="C1:D1"/></mergeCells><pageMargins left="0.55" right="0.55" top="1" bottom="1" header="0.25" footer="0.25"/>"#);
+    let book = source(&xml);
+    assert!(book.dump().unwrap().warnings().is_empty());
+    let sheet = replay(&book);
+    for kept in ["width=\"31\"", "C1:D1", "left=\"0.55\""] {
+        assert!(sheet.contains(kept), "{kept}");
+    }
+}
+
+#[test]
 fn many_short_sheets_keep_their_layout() {
     let file = create(FileFormat::Xlsx).unwrap();
     let bytes = settings::modify(&file.to_bytes().unwrap(), |parts| {

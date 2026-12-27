@@ -369,21 +369,21 @@ impl Patch {
     /// Convert this patch to the shared durable patch envelope
     /// (`litchi_core::patch`), replayed by [`Package::apply_durable`].
     ///
-    /// The operations carry semantic zero-based positions, the SHA-256 of
-    /// the exact artifacts they bind and a content-free order fingerprint;
-    /// native slide and persist identifiers are never serialized. Every
-    /// primary-edit verb has a durable form; master reorders, custom
-    /// table-style edits and `fNonOutlineData` are the
-    /// `document-structure.*` operations, bound like slide moves, with the
-    /// custom table-style atoms as blobs.
+    /// Structural operations bind zero-based positions to the exact source
+    /// artifact and slide order. The inverse also carries the original
+    /// contents of every record the edit changed, under its native persist
+    /// identifier. On a presentation that still has all of those records as
+    /// the edit left them, the undo restores the originals together.
+    /// Otherwise it replays the operations one by one. The undo of a text
+    /// change in a file that also holds a PowerPoint 95 presentation restores
+    /// the text, but not the streams of that older presentation.
     ///
     /// # Errors
     ///
-    /// [`Error::Durable`] when `limits` cannot hold the operations (a
-    /// custom table-style atom needs a blob), and
-    /// [`slide_order::Refusal::UnsupportedPatch`] for a changed patch that a
-    /// durable replay produced (it keeps the exact bytes, not the
-    /// operations; convert the durable patch that was replayed instead).
+    /// Returns [`Error::Durable`] if the patch exceeds `limits` or cannot
+    /// represent a structural restoration. A changed patch produced by a
+    /// durable replay and a patch adding a notes object require in-memory
+    /// undo and return [`slide_order::Refusal::UnsupportedPatch`].
     pub fn to_durable(
         &self,
         limits: litchi_core::patch::PatchLimits,
@@ -868,7 +868,8 @@ impl Edit {
     }
 
     /// Replace an existing run range and style its resulting characters.
-    /// Positions are UTF-16 code units. A rejected style discards the text
+    /// An empty range inserts a new run there. Positions count UTF-16
+    /// units. A rejected style discards the text
     /// replacement as part of the same staged operation.
     ///
     /// # Errors
@@ -1351,6 +1352,7 @@ impl Edit {
             ))
         })?;
         inner.drop_slide_grids()?;
+        inner.release_objects()?;
         let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();
         let native_commit = native(inner);

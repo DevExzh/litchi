@@ -300,8 +300,8 @@ fn capture(xml: &[u8]) -> Result<Option<Vec<u8>>> {
                 | Event::Decl(_)
                 | Event::PI(_)
                 | Event::DocType(_)
-                | Event::GeneralRef(_)
-                | Event::Eof => {},
+                | Event::GeneralRef(_) => {},
+                Event::Eof => return Err(invalid("unterminated autoFilter")),
             }
             if *depth == 0 {
                 let (_, writer) = capture.take().unwrap_or_else(|| {

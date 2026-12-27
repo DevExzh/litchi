@@ -34,6 +34,19 @@ impl super::Node<'_> {
         .unwrap_or(false)
     }
 
+    /// The kinds of content the sheet stores besides its cells.
+    pub(crate) fn dump_content_kinds(&self) -> Option<litchi_sheet::content::Content> {
+        use super::{Item, SheetHandle};
+        match self.item() {
+            Item::Sheet(sheet) if sheet.handle.is_grid() => match &sheet.handle {
+                SheetHandle::Source { sheet } => sheet.content(),
+                SheetHandle::Eager { sheet, .. } => sheet.content(),
+            }
+            .ok(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn dump_has_tables(&self) -> bool {
         use super::{Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {

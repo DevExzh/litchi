@@ -42,11 +42,11 @@
 use litchi_opc::PackURI;
 use litchi_opc::constants::relationship_type;
 
-use super::{Formatting, RecordKind, write_conditional_formattings};
+use super::{Formatting, RecordKind};
 use crate::package::Package;
 use crate::package::error::{Error as PackageError, Result};
 use crate::part_edit::{Rank, SheetLayout, Staged, family, invalid, snapshot_options, splice};
-use crate::raw::{Encoder, Records, kind};
+use crate::raw::{Records, kind};
 
 mod bars;
 
@@ -390,21 +390,53 @@ pub(crate) fn editable_styles(staged: &mut Staged) -> Result<PackURI> {
     Ok(uri)
 }
 
-/// The differential formats of a styles stream.
+/// The differential formats of a styles stream, with the positions of those
+/// that [`DifferentialStyle::parse`] reads only in part.
 pub(crate) fn read_differentials(
     styles: &[u8],
     limits: crate::raw::Limits,
-) -> Result<Vec<DifferentialStyle>> {
-    crate::cell_values::resources::collection(
+) -> Result<(Vec<DifferentialStyle>, Vec<usize>)> {
+    let payloads = crate::cell_values::resources::collection(
         styles,
         kind::BEGIN_DXFS,
         kind::END_DXFS,
         kind::DXF,
         limits,
-    )?
-    .iter()
-    .map(|payload| DifferentialStyle::parse(payload, limits))
-    .collect()
+    )?;
+    let mut formats = Vec::with_capacity(payloads.len());
+    let mut partial = Vec::new();
+    for payload in &payloads {
+        if is_partial(payload) {
+            partial.push(formats.len());
+        }
+        formats.push(DifferentialStyle::parse(payload, limits)?);
+    }
+    Ok((formats, partial))
+}
+
+/// Whether a differential format has a property that [`DifferentialStyle`]
+/// does not hold.
+fn is_partial(payload: &[u8]) -> bool {
+    let mut rest = payload.get(6..).unwrap_or_default();
+    while let [k0, k1, s0, s1, ..] = rest {
+        let size = usize::from(u16::from_le_bytes([*s0, *s1]));
+        let Some(data) = rest.get(4..size) else {
+            return true;
+        };
+        let known = match u16::from_le_bytes([*k0, *k1]) {
+            FOREGROUND | BACKGROUND | FONT_COLOR => data.first().is_some_and(|t| t >> 1 == 2),
+            FILL_PATTERN => data.first() == Some(&1),
+            FONT_NAME | FONT_BOLD | FONT_UNDERLINE | FONT_ITALIC | FONT_STRIKE | FONT_HEIGHT => {
+                true
+            },
+            _ => false,
+        };
+        if !known {
+            return true;
+        }
+        rest = &rest[size..];
+    }
+    false
 }
 
 /// The classic conditional formats of a worksheet, in stream order.
@@ -443,7 +475,7 @@ impl Edit {
     pub fn differential_formats(&self) -> Result<Vec<DifferentialStyle>> {
         match styles_part(self.staged.opc())? {
             Some(styles) => {
-                read_differentials(self.staged.blob(&styles)?, self.staged.raw_limits())
+                Ok(read_differentials(self.staged.blob(&styles)?, self.staged.raw_limits())?.0)
             },
             None => Ok(Vec::new()),
         }
@@ -565,13 +597,9 @@ impl Edit {
                 }
             }
         }
-        let mut out = Vec::new();
-        write_conditional_formattings(
-            &mut Encoder::new(&mut out, self.staged.raw_limits()),
-            std::slice::from_ref(&format),
-        )
-        .map_err(map_authoring_error)?;
-        Ok(out)
+        format
+            .to_bytes(self.staged.raw_limits())
+            .map_err(map_authoring_error)
     }
 
     fn splice(&mut self, sheet: usize, index: Option<usize>, mut encoded: Vec<u8>) -> Result<bool> {

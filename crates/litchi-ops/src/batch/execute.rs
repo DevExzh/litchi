@@ -21,6 +21,8 @@ mod xlsb;
 #[cfg(feature = "xlsx")]
 mod xlsx;
 use warnings::{apply_item, style_warning};
+#[cfg(feature = "xlsx")]
+pub(super) use xlsx::ROW_LOOKAHEAD;
 
 use super::Command as BatchCommand;
 use super::{BatchItem, BatchMode, Options, Unsupported};

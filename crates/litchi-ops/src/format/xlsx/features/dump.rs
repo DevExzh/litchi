@@ -25,7 +25,6 @@ impl Node<'_> {
         }
         .ok()?;
         for (present, key) in [
-            (hints.other_formats, "conditional formatting"),
             (hints.print_options, "print options"),
             (hints.page_setup, "page setup"),
             (hints.restrictions, "protection options"),

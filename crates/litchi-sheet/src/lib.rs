@@ -7,6 +7,7 @@
 //! token streams into.
 
 #![forbid(unsafe_code)]
+pub mod content;
 /// Edits to worksheet drawing properties.
 pub mod drawing;
 

@@ -208,7 +208,9 @@ changing a system colour replaces it with a fixed RGB value. Assigning its
 stored RGB value keeps the system reference. The workbook must already
 have a theme.
 
-Use `add --type pivottable` on an XLSX sheet to [create a pivot table](guide/editing.md#creating-an-xlsx-pivot-table).
+Use `add --type pivottable` on an XLSX or XLSB sheet to
+[create a pivot table](guide/editing.md#creating-a-pivot-table-in-xlsx-or-xlsb).
+Changing or removing an existing pivot table requires XLSX.
 For example, to group a sales range by region and year, run
 
 ```sh
@@ -216,10 +218,10 @@ litchi add sales.xlsx /Report --type pivottable --prop 'source=Orders!A1:C101' \
   --prop position=B3 --prop rows=Region --prop cols=Year --prop values=Sales:sum
 ```
 
-For an existing XLSX pivot such as `/Sheet2/pivottable[1]`, `get` lists the
+For an existing XLSX or XLSB pivot such as `/Sheet2/pivottable[1]`, `get` lists the
 source, row and column fields, page filters and `Field:aggregate` values.
 `dataFieldNumberFormats` lists stored number format IDs in value order,
-with an empty entry for an unspecified format. Use `set` to change the name,
+with an empty entry for an unspecified format. In XLSX, use `set` to change the name,
 style, headers, stripes, totals, grand total caption, blank rows or layout.
 Renaming requires a workbook without charts, slicers or timelines.
 `blankRows=true` requires a row axis and applies to its outermost field.

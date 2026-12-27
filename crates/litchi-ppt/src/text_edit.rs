@@ -4917,7 +4917,8 @@ fn rewrite_changed_records<'a>(
         } else if count > 0
             && record_type == RecordType::InteractiveInfo as u16
             && let Some(Ok(anchor)) = records.peek()
-            && change.deletes_interaction(child, anchor)?
+            && (change.deletes_interaction(child, anchor)?
+                || change.separate_run(child, anchor, &mut data)?)
         {
             records.next();
         } else if count > 0

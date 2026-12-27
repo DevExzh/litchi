@@ -1,0 +1,242 @@
+//! Saved worksheet results and reversible XLSB report edits.
+#![cfg(feature = "xlsb")]
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, OpenOptions, SourceMode, batch, props};
+
+fn source() -> File {
+    let file = litchi_ops::create(FileFormat::Xlsb).unwrap();
+    file.edit(|tx| {
+        for (at, value) in [
+            ("A1", "Region"),
+            ("B1", "Year"),
+            ("C1", "Amount"),
+            ("D1", "Channel"),
+            ("A2", "West"),
+            ("A3", "East"),
+            ("A4", "WEST"),
+            ("D2", "Web"),
+            ("D3", "Store"),
+        ] {
+            tx.set(
+                format!("/Sheet1/{at}").as_str(),
+                props! {Key::wire("value")=>value},
+            )?;
+        }
+        for (at, value) in [
+            ("B2", 2020),
+            ("B3", 2021),
+            ("B4", 2021),
+            ("C2", 10),
+            ("C3", 40),
+            ("C4", 20),
+        ] {
+            tx.set(
+                format!("/Sheet1/{at}").as_str(),
+                props! {Key::wire("value")=>value},
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap()
+    .into_file()
+}
+
+fn pivot() -> NewNode<'static> {
+    NewNode::wire("pivottable")
+        .prop(Key::wire("src"), "A1:D4")
+        .prop(Key::wire("rowFields"), "Region")
+        .prop(Key::wire("values"), "Amount")
+}
+fn prop(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap_or_else(|| panic!("missing {key} at {path}"))
+        .value()
+        .to_string()
+}
+const FIRST: &str = "/Sheet1/pivottable[1]";
+const SECOND: &str = "/Sheet1/pivottable[2]";
+fn reports() -> File {
+    let file = source();
+    let edit = file
+        .edit(|tx| {
+            tx.add(
+                "/Sheet1",
+                pivot()
+                    .prop(Key::wire("col"), "Year")
+                    .prop(Key::wire("filter"), "Channel"),
+            )?;
+            tx.add(
+                "/Sheet1",
+                pivot()
+                    .prop(Key::wire("pos"), "F10")
+                    .prop(Key::wire("aggregate"), "avg"),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    edit.into_file()
+}
+
+#[test]
+fn saved_output_shares_cache_and_preserves_source() {
+    let bytes = reports().to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let f = litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+            .unwrap();
+        assert_eq!(prop(&f, FIRST, "cacheId"), prop(&f, SECOND, "cacheId"));
+        assert_eq!(prop(&f, FIRST, "location"), "F3:I7");
+        assert_eq!(prop(&f, FIRST, "filters"), "Channel");
+        assert_eq!(prop(&f, SECOND, "values"), "Amount:avg");
+        for (at, value) in [
+            ("A4", "WEST"),
+            ("F1", "Channel"),
+            ("G1", "(All)"),
+            ("F5", "East"),
+            ("I6", "30"),
+            ("I7", "70"),
+            ("G12", "15"),
+        ] {
+            assert_eq!(prop(&f, &format!("/Sheet1/{at}"), "display"), value, "{at}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_grouping_is_skippable_but_invalid_fields_fail() {
+    let file = source();
+    for options in [
+        r#""values":"Amount,Amount:max","aggregate":"avg""#,
+        r#""aggregate":"avg","values":"Amount,Amount:max""#,
+    ] {
+        let json = format!(
+            r#"[{{"command":"add","parent":"/Sheet1","type":"pivot","props":{{"source":"A1:D4","row":"Region","CoLs":"Year:quarter",{options}}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let err = file.apply(&items[0]).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("CoLs"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = batch::Options::new()
+                .mode(mode)
+                .unsupported(batch::Unsupported::Warn);
+            let commit = file.batch_with(&items, &options).unwrap();
+            let litchi_ops::ItemResult::Applied(result) = &commit.value()[0] else {
+                panic!("pivot failed")
+            };
+            assert_eq!(result.warnings[0].property_wire(), Some("CoLs"));
+            assert_eq!(
+                prop(commit.file(), FIRST, "values"),
+                "Amount:avg,Amount:max"
+            );
+        }
+    }
+    for (key, value) in [("col", "Region"), ("pos", "A2"), ("col", "Missing")] {
+        let e = file
+            .add("/Sheet1", pivot().prop(Key::wire(key), value))
+            .err()
+            .unwrap();
+        assert_eq!(e.code(), Code::InvalidValue);
+        assert_eq!(e.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn named_and_table_sources_keep_integral_values_and_date_styles() {
+    for (parent, kind, reference) in [
+        ("/", "namedrange", "Sheet1!$A$1:$D$4"),
+        ("/Sheet1", "table", "A1:D4"),
+    ] {
+        let file = source()
+            .set("/Sheet1/C3", props! {Key::wire("value")=>4_294_967_296_i64})
+            .unwrap()
+            .set(
+                "/Sheet1/B2",
+                props! {Key::wire("value")=>45_200,Key::wire("numberformat")=>"yyyy-mm-dd"},
+            )
+            .unwrap()
+            .add(
+                parent,
+                NewNode::wire(kind)
+                    .prop(Key::wire("name"), "SalesData")
+                    .prop(Key::wire("ref"), reference),
+            )
+            .unwrap()
+            .file;
+        let added = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("pivot")
+                    .prop(Key::wire("source"), "salesdata")
+                    .prop(Key::wire("rows"), "Year")
+                    .prop(Key::wire("values"), "Amount"),
+            )
+            .unwrap();
+        let reopened = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        assert_eq!(prop(&reopened, FIRST, "source"), "SalesData");
+        assert_eq!(prop(&reopened, "/Sheet1/G4", "display"), "4294967326");
+        let book = litchi_xlsb::Package::from_bytes(&added.file.to_bytes().unwrap()).unwrap();
+        let grid = book.workbook().unwrap().grid(0usize).unwrap().unwrap();
+        assert_ne!(grid.cell_at("F3").unwrap().unwrap().style_id(), 0);
+    }
+}
+
+#[test]
+fn empty_column_axis_has_no_member_index() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let bytes = source()
+        .add("/Sheet1", pivot())
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/pivotTables/pivotTable1.bin".to_string()).unwrap();
+    let data = package.get_part(&uri).unwrap().blob();
+    let mut axis = Records::new(data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .skip_while(|r| r.kind() != kind::BEGIN_SXLI_COLS);
+    assert_eq!(axis.next().unwrap().kind(), kind::BEGIN_SXLI_COLS);
+    let line = axis.next().unwrap();
+    assert_eq!(line.kind(), kind::BEGIN_SXLI);
+    assert_eq!(line.payload(), [0; 12]);
+    assert_eq!(axis.next().unwrap().kind(), kind::END_SXLI);
+}
+
+#[test]
+fn renaming_the_source_updates_both_views_of_a_shared_cache() {
+    let before = reports();
+    let edit = before
+        .edit(|tx| {
+            tx.set("/Sheet1", props! {Key::wire("name")=>"New one's data"})?;
+            Ok(())
+        })
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+    for index in [1, 2] {
+        let path = format!("/sheet[1]/pivottable[{index}]");
+        assert_eq!(prop(&reopened, &path, "source"), "'New one''s data'!A1:D4");
+    }
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before.to_bytes().unwrap()
+    );
+}

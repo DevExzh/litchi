@@ -47,7 +47,7 @@ pub(super) struct Cost {
 
 pub(super) struct Budget {
     pub slots: usize,
-    room: usize,
+    pub(super) room: usize,
     limits: SemanticLimits,
     pub part_limit: Xml,
 }
