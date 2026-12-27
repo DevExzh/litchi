@@ -44,16 +44,16 @@ pub(crate) fn eval_match(
         let Some(n) = super::super::bin_op::arithmetic(&value, ctx.into())? else {
             return Ok(value_error());
         };
-        (n as i64).signum()
+        n
     } else {
-        1
+        1.0
     };
 
     let values = &lookup_array.values;
-    let position = if match_type == 0 {
+    let position = if match_type == 0.0 {
         values.iter().position(exact_matcher(&lookup_val, true))
     } else {
-        approximate_match(&lookup_val, values, 1, match_type == -1)
+        approximate_match(&lookup_val, values, 1, match_type < 0.0)
     };
     if let Some(idx) = position {
         Ok(CellValue::Int((idx + 1) as i64))

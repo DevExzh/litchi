@@ -62,10 +62,10 @@ fn table_lookup(
         super::super::origin::evaluate_with_origin(ctx, current_sheet, &args[2])?;
     let index = match arithmetic(&index, ctx.into())? {
         Some(n) if n.is_finite() => n as usize,
-        // An error in an index cell is an invalid reference. An error
+        // An unusable index cell is an invalid reference. An error
         // raised by the index expression itself propagates immediately.
         _ if matches!(index, CellValue::Error(_)) && !referenced => return Ok(index),
-        _ if matches!(index, CellValue::Error(_)) => usize::MAX,
+        _ if referenced => usize::MAX,
         _ => return Ok(value_error()),
     };
 

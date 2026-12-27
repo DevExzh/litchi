@@ -654,3 +654,19 @@ fn currency_input_uses_the_workbooks_current_region() {
         ],
     );
 }
+
+#[test]
+fn legacy_lookup_modes_and_referenced_text_indexes() {
+    let book = mixed();
+    book.add_range("Data", 1, 3, 3, 1, vec![Int(1), Int(1), Int(2)]);
+    check(
+        &book,
+        &[
+            ("MATCH(1,C1:C3,0.5)", Int(2)),
+            ("MATCH(2,C1:C3,-0.5)", error("#N/A")),
+            ("VLOOKUP(5,A1:B10,A2,0)", error("#REF!")),
+            ("HLOOKUP(5,A1:B10,A2,0)", error("#REF!")),
+            (r#"VLOOKUP(5,A1:B10,"x",0)"#, error("#VALUE!")),
+        ],
+    );
+}
