@@ -34,8 +34,7 @@ impl Validation {
         #[cfg(feature = "numbers")]
         if error.format() == Some(FileFormat::Numbers)
             && error.code() == Code::CorruptFile
-            && let Ok(Some(source)) =
-                litchi_iwa_detect::PreparedSource::from_path(path, Default::default())
+            && let Some(source) = litchi_iwa_detect::packaged_source(path)
             && let Some(member) = litchi_numbers::Package::missing_member(source)
         {
             return Ok(Self {

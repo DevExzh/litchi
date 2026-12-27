@@ -11,7 +11,7 @@
 
 mod diagnostics;
 #[doc(hidden)]
-pub use diagnostics::damaged_package;
+pub use diagnostics::{damaged_package, packaged_source};
 
 use litchi_iwa_archive::{
     self, ComponentCatalog, DetectionRoot, DirectoryMarkers, DirectoryMetadataSidecars,
@@ -3363,10 +3363,10 @@ mod tests {
         let temp = Temp::new()?;
         let numbers = temp.0.join("profile.numbers");
         fs::create_dir(&numbers)?;
-        fs::write(
-            numbers.join("Index.zip"),
-            document_package(Format::Numbers, &[]),
-        )?;
+        let index = numbers.join("Index.zip");
+        fs::write(&index, document_package(Format::Numbers, &[]))?;
+        assert!(packaged_source(&numbers).is_none());
+        assert!(packaged_source(&index).is_some());
         fs::create_dir(numbers.join("Metadata"))?;
         fs::write(numbers.join("Metadata/Properties.plist"), b"properties")?;
         fs::write(
