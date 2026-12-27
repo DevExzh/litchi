@@ -1,0 +1,332 @@
+//! Rectangular shifts through the same command channel as worksheet edits.
+use super::*;
+use litchi_ops::{
+    ItemResult, Key, Props,
+    batch::{Options, Unsupported},
+};
+
+fn shift(path: &'static str, direction: &'static str) -> BatchItem<'static> {
+    let add = matches!(direction, "down" | "right");
+    let mut item = BatchItem::new(if add { "add" } else { "remove" });
+    if add {
+        item.kind = Some("cell".into());
+        item.parent = Some(path.into());
+    } else {
+        item.path = Some(path.into());
+    }
+    item.props = Some(Props::new().with(Key::wire("Shift"), direction));
+    item
+}
+
+fn property(file: &File, path: &str, key: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.value().to_string())
+}
+
+#[test]
+fn only_selected_cells_and_references_move() {
+    let file = open_owner(&fixture(), true)
+        .set("/Data/B2", props! {Key::wire("font.bold")=>true})
+        .unwrap()
+        .set("/Data/C2", props! {Key::wire("value")=>7})
+        .unwrap()
+        .set("/Data/B4", props! {Key::wire("formula")=>"$B$2+C2"})
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "Point")
+                .prop(Key::wire("ref"), "Data!$B$2"),
+        )
+        .unwrap()
+        .file;
+    let bytes = file.to_bytes().unwrap();
+    for eager in [true, false] {
+        for (dir, cell, formula, expr) in [
+            ("down", "/Data/B3", "/Data/B5", "$B$3+C2"),
+            ("right", "/Data/C2", "/Data/B4", "$C$2+D2"),
+        ] {
+            let commit = open_owner(&bytes, eager)
+                .apply(shift("/Data/B2", dir))
+                .unwrap();
+            let book = reopen(commit.file());
+            assert_eq!(property(&book, cell, "font.bold").as_deref(), Some("true"));
+            assert_eq!(text(&book, cell), "2.5");
+            assert_eq!(property(&book, formula, "formula").as_deref(), Some(expr));
+            assert_eq!(
+                property(&book, "/namedrange[Point]", "ref").unwrap(),
+                format!("'Data'!{}", &expr[..4])
+            );
+            assert_eq!(text(&book, "/Notes/C3"), "note");
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn excel_trims_whole_edges_of_partially_deleted_references() {
+    let source = open_owner(&fixture(), true);
+    for (dir, expected) in [
+        ("down", "SUM(A3:C4)+SUM(B2:C7)+SUM(A2:B5)"),
+        ("up", "SUM(A3:A4)+SUM(B2:C3)+SUM(A2:B5)"),
+        ("left", "SUM(A3:A4)+SUM(B2:C5)+SUM(A2:B5)"),
+        ("right", "SUM(A3:E4)+SUM(B2:C5)+SUM(A2:B5)"),
+    ] {
+        let file = source
+            .set(
+                "/Data/J1",
+                props! {Key::wire("formula")=>"SUM(A3:C4)+SUM(B2:C5)+SUM(A2:B5)"},
+            )
+            .unwrap();
+        let commit = file.apply(shift("/Data/B3:C4", dir)).unwrap();
+        assert_eq!(
+            property(&reopen(commit.file()), "/Data/J1", "formula").as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn shifted_add_and_delete_are_one_reversible_batch_in_both_modes() {
+    let source = open_owner(&fixture(), true);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut add = shift("/Data", "right");
+        add.props.as_mut().unwrap().push(Key::wire("ref"), "A1");
+        add.props.as_mut().unwrap().push(Key::wire("value"), "new");
+        let staged = source.apply(add.clone()).unwrap();
+        assert_eq!(text(staged.file(), "/Data/A1"), "new");
+        assert_eq!(text(staged.file(), "/Data/B1"), "seed");
+        let commit = source
+            .batch([add, shift("/Data/A1", "left")], mode)
+            .unwrap();
+        assert!(
+            commit
+                .value()
+                .iter()
+                .all(|item| matches!(item,ItemResult::Applied(a) if a.changed))
+        );
+        assert_eq!(text(&reopen(commit.file()), "/Data/A1"), "seed");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            fixture()
+        );
+    }
+}
+
+#[test]
+fn shift_refusals_keep_the_key_and_never_overwrite_a_neighbor() {
+    let source = open_owner(&fixture(), true)
+        .set("/Data/IV4", props! {Key::wire("value")=>3})
+        .unwrap();
+    let bytes = source.to_bytes().unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for reverse in [true, false] {
+        let mut add = shift("/Data/B4", "right");
+        if reverse {
+            add.props = Some(
+                Props::new()
+                    .with(Key::wire("value"), "kept")
+                    .with(Key::wire("Shift"), "right"),
+            );
+        } else {
+            add.props.as_mut().unwrap().push(Key::wire("value"), "kept");
+        }
+        let err = source.apply(add.clone()).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("Shift"));
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+        let applied = source.apply_with(add.clone(), &warn).unwrap();
+        assert_eq!(applied.value().warnings[0].property_wire(), Some("Shift"));
+        assert_eq!(text(applied.file(), "/Data/B4"), "kept");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = source.batch_with([add.clone()], &warn.mode(mode)).unwrap();
+            assert_eq!(text(commit.file(), "/Data/IV4"), "3");
+            assert_eq!(text(commit.file(), "/Data/B4"), "kept");
+        }
+    }
+    let mut bad = shift("/Data/B4", "right");
+    bad.props = Some(
+        Props::new()
+            .with(Key::wire("sHiFt"), "up")
+            .with(Key::wire("value"), "bad"),
+    );
+    let err = source.apply_with(bad, &warn).unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert_eq!(err.property_wire(), Some("sHiFt"));
+}
+
+#[test]
+fn deleted_references_and_dependent_cached_results_on_other_sheets() {
+    use litchi_xls::writer::book::{self, Book, Cell, Formula, RichText, Sheet, Value};
+    let mut archive = Sheet::new("Archive");
+    for (row, expr, value) in [
+        (0, "Data!B2", Value::Number(1.0)),
+        (1, "A1&\"x\"", Value::Text(RichText::plain("1x"))),
+    ] {
+        archive.cells.push(Cell {
+            row,
+            column: 0,
+            xf: 0,
+            value,
+            formula: Some(Box::new(Formula::parse(expr).unwrap())),
+        });
+    }
+    let mut data = Sheet::new("Data");
+    data.cells.push(Cell {
+        row: 1,
+        column: 1,
+        xf: 0,
+        value: Value::Number(1.0),
+        formula: None,
+    });
+    let mut independent = Sheet::new("Independent");
+    independent.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 0,
+        value: Value::Text(RichText::plain("kept")),
+        formula: Some(Box::new(Formula::parse("\"kept\"").unwrap())),
+    });
+    let written = book::write(&Book {
+        sheets: vec![data, archive, independent],
+        ..Book::default()
+    })
+    .unwrap();
+    assert!(written.findings.is_empty(), "{:?}", written.findings);
+    let bytes = written.package.to_bytes().unwrap();
+    let file = open_owner(&bytes, true);
+    let commit = file.apply(shift("/Data/B2", "left")).unwrap();
+    let reopened = reopen(commit.file());
+    assert_eq!(
+        property(&reopened, "/Independent/A1", "cachedValue").as_deref(),
+        Some("kept")
+    );
+    assert!(
+        property(&reopened, "/Archive/A1", "formula")
+            .unwrap()
+            .contains("#REF!")
+    );
+    assert_ne!(
+        property(&reopened, "/Archive/A1", "cachedValue").as_deref(),
+        Some("1")
+    );
+    assert_ne!(
+        property(&reopened, "/Archive/A2", "cachedValue").as_deref(),
+        Some("1x")
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn worksheet_features_and_a_split_rule_follow_their_cells() {
+    let mut file = litchi_ops::open_bytes(fixture()).unwrap();
+    for node in [
+        NewNode::wire("comment")
+            .prop(Key::wire("ref"), "B2")
+            .prop(Key::wire("text"), "Check"),
+        NewNode::wire("hyperlink")
+            .prop(Key::wire("ref"), "B3")
+            .prop(Key::wire("url"), "https://example.com/")
+            .prop(Key::wire("tooltip"), "Open"),
+        NewNode::wire("validation")
+            .prop(Key::wire("ref"), "B2:B3")
+            .prop(Key::wire("type"), "list")
+            .prop(Key::wire("formula1"), "Tea,Coffee"),
+        NewNode::wire("conditionalformatting")
+            .prop(Key::wire("ref"), "B2:C4")
+            .prop(Key::wire("type"), "duplicateValues")
+            .prop(Key::wire("fill"), "FF0000"),
+    ] {
+        file = file.add("/Data", node).unwrap().file;
+    }
+    let file = file
+        .set("/Data/B6:C6", props! {Key::wire("merge")=>true})
+        .unwrap();
+    let commit = file.apply(shift("/Data/B2:C2", "down")).unwrap();
+    let book = reopen(commit.file());
+    for (path, want) in [
+        ("/Data/comment[1]", "B3"),
+        ("/Data/hyperlink[1]", "B4"),
+        ("/Data/validation[1]", "B3:B4"),
+        ("/Data/cf[1]", "B3:C5"),
+    ] {
+        assert_eq!(
+            property(&book, path, "ref").as_deref(),
+            Some(want),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        property(&book, "/Data/C7", "merge").as_deref(),
+        Some("B7:C7")
+    );
+    let dropped = book.apply(shift("/Data/B3:C4", "up")).unwrap();
+    let deleted = reopen(dropped.file());
+    for feature in ["comment", "hyperlink", "validation"] {
+        assert_eq!(deleted.query(feature).unwrap().count(), 0);
+    }
+    assert_eq!(
+        property(&deleted, "/Data/cf[1]", "ref").as_deref(),
+        Some("B3:C3")
+    );
+}
+
+#[test]
+fn cut_array_is_named_at_the_failing_item() {
+    let mut writer = litchi_xls::Builder::new();
+    let sheet = writer.add_worksheet("Data").unwrap();
+    writer
+        .write_array_formula(
+            sheet,
+            litchi_xls::formula_metadata::Range::try_new(6, 1, 7, 2).unwrap(),
+            "A1+7",
+        )
+        .unwrap();
+    let bytes = writer.build().unwrap().to_bytes().unwrap();
+    let source = open_owner(&bytes, false);
+    let first = shift("/Data/B4:C4", "down");
+    let second = shift("/Data/B6", "down");
+    let error = source
+        .batch([first.clone(), second.clone()], BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert!(error.message().contains("array formula"), "{error}");
+    assert_eq!(source.to_bytes().unwrap(), bytes);
+    let partial = source
+        .batch([first, second], BatchMode::BestEffort)
+        .unwrap();
+    assert!(matches!(partial.value()[1], ItemResult::Failed(_)));
+    assert_eq!(
+        property(partial.file(), "/Data/B8", "arrayref").as_deref(),
+        Some("B8:C9")
+    );
+}
