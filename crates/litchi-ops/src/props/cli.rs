@@ -13,8 +13,10 @@ impl<'a> Props<'a> {
         let mut props = Self::with_capacity(assignments.len());
         for arg in assignments {
             let (name, value) = split_entry(arg).ok_or_else(invalid_entry)?;
-            let key = if name.eq_ignore_ascii_case("value") {
-                Key(KeyRepr::CliValue(name))
+            let key = if name.eq_ignore_ascii_case("value")
+                && let Ok(bytes) = name.as_bytes().try_into()
+            {
+                Key(KeyRepr::CliValue(bytes))
             } else {
                 Key::new(name)
             };
@@ -35,7 +37,7 @@ impl<'a> Props<'a> {
     pub(crate) fn cell_decimal(&self) -> Option<&str> {
         let (_, value) = self
             .iter()
-            .find(|(key, _)| matches!(key.0, KeyRepr::CliValue(_) | KeyRepr::OwnedCliValue(_)))?;
+            .find(|(key, _)| matches!(key.0, KeyRepr::CliValue(_)))?;
         let text = value.as_text()?;
         crate::import::number_syntax(text).then_some(text)
     }
