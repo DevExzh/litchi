@@ -3704,13 +3704,40 @@ pub(super) fn lexical_reference_max(xml: &[u8]) -> Result<Option<u32>> {
     scan_shape_ids(xml, false, |_| {}, |_| {})
 }
 
+pub(super) fn shape_id_attribute(namespace: &[u8], local: &[u8]) -> Option<&'static [u8]> {
+    const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
+    Some(match (namespace, local) {
+        (
+            crate::namespace::PRESENTATIONML_NAMESPACE
+            | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+            b"cNvPr",
+        ) => b"id".as_slice(),
+        (
+            crate::namespace::PRESENTATIONML_NAMESPACE
+            | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+            b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control",
+        )
+        | (P14, b"bmkTgt") => b"spid".as_slice(),
+        (
+            P14,
+            b"triggerEvt" | b"playEvt" | b"stopEvt" | b"pauseEvt" | b"resumeEvt" | b"seekEvt"
+            | b"nullEvt",
+        ) => b"objId".as_slice(),
+        (
+            litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
+            | litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE,
+            b"stCxn" | b"endCxn",
+        ) => b"id".as_slice(),
+        _ => return None,
+    })
+}
+
 fn scan_shape_ids(
     xml: &[u8],
     decoded: bool,
     mut non_visual: impl FnMut(u32),
     mut reference: impl FnMut(u32),
 ) -> Result<Option<u32>> {
-    const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut maximum = None;
@@ -3732,29 +3759,8 @@ fn scan_shape_ids(
             ResolveResult::Bound(Namespace(value)) => value,
             _ => continue,
         };
-        let attribute_name = match (namespace, local.as_ref()) {
-            (
-                crate::namespace::PRESENTATIONML_NAMESPACE
-                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
-                b"cNvPr",
-            ) => b"id".as_slice(),
-            (
-                crate::namespace::PRESENTATIONML_NAMESPACE
-                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
-                b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control",
-            )
-            | (P14, b"bmkTgt") => b"spid".as_slice(),
-            (
-                P14,
-                b"triggerEvt" | b"playEvt" | b"stopEvt" | b"pauseEvt" | b"resumeEvt" | b"seekEvt"
-                | b"nullEvt",
-            ) => b"objId".as_slice(),
-            (
-                litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
-                | litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE,
-                b"stCxn" | b"endCxn",
-            ) => b"id".as_slice(),
-            _ => continue,
+        let Some(attribute_name) = shape_id_attribute(namespace, local.as_ref()) else {
+            continue;
         };
         for attribute in element.checked_attributes() {
             let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
