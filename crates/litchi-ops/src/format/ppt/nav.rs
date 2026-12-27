@@ -23,11 +23,31 @@ use crate::path::navigate::{Available, KindSet, Lookup, Navigate, Resolved, Sele
 use crate::path::vocabulary::{Case, Identity};
 use crate::query::inspect::Inspect;
 
+/// A selector sees the same links as a read, plus those it can still
+/// resolve by their physical identity in this unfinished batch.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Links<'f> {
+    Resolved,
+    Explicit,
+    Pending(&'f litchi_ppt::package::edit::SlideRemovals),
+}
+impl Links<'_> {
+    pub(super) fn includes(self, click: &litchi_ppt::hyperlink::ClickAction) -> bool {
+        click.target.is_some()
+            || match self {
+                Self::Resolved => false,
+                Self::Explicit => true,
+                Self::Pending(removals) => removals.pending(click.hyperlink_id),
+            }
+    }
+}
+
 /// The legacy PPT adapter over one opened handle.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Nav<'f> {
     pub(super) charts: super::chart::Domain,
     file: &'f Ppt,
+    links: Links<'f>,
 }
 
 impl<'f> Nav<'f> {
@@ -35,6 +55,22 @@ impl<'f> Nav<'f> {
         Self {
             file,
             charts: super::chart::Domain::Strict,
+            links: Links::Resolved,
+        }
+    }
+
+    pub(super) fn for_edit(
+        file: &'f Ppt,
+        explicit: bool,
+        pending: Option<&'f litchi_ppt::package::edit::SlideRemovals>,
+    ) -> Self {
+        Self {
+            links: if explicit {
+                Links::Explicit
+            } else {
+                pending.map_or(Links::Resolved, Links::Pending)
+            },
+            ..Self::new(file)
         }
     }
 
@@ -201,13 +237,16 @@ impl<'f> Nav<'f> {
             (Item::Shape(shape), Kind::Row | Kind::Col) if shape.kind == Kind::Table => {
                 self.table_band(parent, shape, kind, step.select)
             },
-            (Item::Shape(shape), Kind::Hyperlink) => {
-                let count = usize::from(super::elements::shape_click(parent)?.is_some());
-                Ok(match ordinal(step.select, count) {
-                    Some(Some(_)) => match super::elements::shape_click(parent)? {
-                        Some(click) => Lookup::Found(hyperlink_node(parent, shape, None, click)),
-                        None => Lookup::Missing,
-                    },
+            (_, Kind::Hyperlink)
+                if matches!(parent.item(), Item::Shape(_))
+                    || matches!(
+                        parent.element_item(),
+                        Some(super::elements::Element::Run { .. })
+                    ) =>
+            {
+                let found = hyperlink_node(parent, self.links)?;
+                Ok(match ordinal(step.select, usize::from(found.is_some())) {
+                    Some(Some(_)) => found.map_or(Lookup::Missing, Lookup::Found),
                     Some(None) => Lookup::Missing,
                     None => Lookup::NotApplicable,
                 })
@@ -247,22 +286,6 @@ impl<'f> Nav<'f> {
                     Some(None) => Lookup::Missing,
                     None => Lookup::NotApplicable,
                 })
-            },
-            (Item::Element(element), Kind::Hyperlink) => match element.as_ref() {
-                super::elements::Element::Run { shape, .. } => {
-                    let found = super::elements::run_click(parent)?;
-                    Ok(match ordinal(step.select, usize::from(found.is_some())) {
-                        Some(Some(_)) => match found {
-                            Some((range, click)) => {
-                                Lookup::Found(hyperlink_node(parent, shape, Some(range), click))
-                            },
-                            None => Lookup::Missing,
-                        },
-                        Some(None) => Lookup::Missing,
-                        None => Lookup::NotApplicable,
-                    })
-                },
-                _ => Ok(Lookup::NotApplicable),
             },
             (Item::Element(element), Kind::Cell) => match element.as_ref() {
                 super::elements::Element::Row { shape, row } => {
@@ -670,7 +693,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self::Children> {
-        self.finish(|| Ok(Children::walk(parent, kinds, self.charts)))
+        self.finish(|| Ok(Children::walk(parent, kinds, self.charts, self.links)))
     }
 
     fn available(
@@ -818,23 +841,33 @@ fn ordinal(select: Select<'_>, count: usize) -> Option<Option<usize>> {
     })
 }
 
-/// The hyperlink node of a shape (`run: None`) or of one of its runs.
-pub(crate) fn hyperlink_node<'f>(
-    parent: &Node<'f>,
-    shape: &ShapeItem,
-    run: Option<(usize, usize)>,
-    click: litchi_ppt::hyperlink::Click,
-) -> Node<'f> {
-    Node::element_node(
+/// A physical click remains a write target after a provisional deletion.
+/// Public reads still require a resolved destination.
+pub(super) fn hyperlink_node<'f>(parent: &Node<'f>, links: Links<'_>) -> Result<Option<Node<'f>>> {
+    use super::elements::{Element, run_action, shape_action};
+    let Some(shape) = parent.shape_item() else {
+        return Ok(None);
+    };
+    let action = if matches!(parent.item(), Item::Shape(_)) {
+        shape_action(parent)?
+            .filter(|c| links.includes(c))
+            .map(|click| (None, click))
+    } else {
+        run_action(parent, links)?.map(|(range, click)| (Some(range), click))
+    };
+    let Some((run, click)) = action else {
+        return Ok(None);
+    };
+    Ok(Some(Node::element_node(
         parent.file(),
         parent.steps(),
         PathStep::new(Kind::Hyperlink.name()),
-        super::elements::Element::Hyperlink {
+        Element::Hyperlink {
             shape: shape.clone(),
             run,
             click: std::sync::Arc::new(click),
         },
-    )
+    )))
 }
 
 /// The node of one run piece of a paragraph.
