@@ -263,6 +263,15 @@ impl<P: Clone> Edit<P> {
     }
 
     fn inner_ref<R>(&self, read: impl FnOnce(&transaction::Edit) -> R) -> Result<R> {
+        let state = self.borrow_inner()?;
+        let inner = state
+            .as_ref()
+            .ok_or_else(|| deferred_error("document.edit"))?;
+        Ok(read(inner))
+    }
+
+    #[inline(never)]
+    fn borrow_inner(&self) -> Result<std::sync::MutexGuard<'_, Option<transaction::Edit>>> {
         let mut state = match self.inner.try_lock() {
             Ok(state) => state,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -271,10 +280,7 @@ impl<P: Clone> Edit<P> {
         if state.is_none() {
             *state = Some(self.build_inner()?);
         }
-        let inner = state
-            .as_ref()
-            .ok_or_else(|| deferred_error("document.edit"))?;
-        Ok(read(inner))
+        Ok(state)
     }
 
     pub(crate) fn is_strict(&self) -> Result<bool> {

@@ -264,6 +264,14 @@ impl SourceWorksheet {
         )
     }
 
+    /// Inspect rule markup outside the cell grid without loading rules or styles.
+    pub fn rule_markup(&self) -> Result<crate::workbook::worksheet::RuleMarkup> {
+        self.finish_result(
+            self.blocks()
+                .map(|b| crate::workbook::worksheet::RuleMarkup::probe(b.xml())),
+        )
+    }
+
     /// Check for classic and extended data bars without loading styles.
     pub fn data_bar_markup(&self) -> Result<crate::workbook::worksheet::DataBarMarkup> {
         self.finish_result(
@@ -418,6 +426,17 @@ impl SourceWorksheet {
         self.finish_result(
             self.blocks()
                 .and_then(|blocks| crate::sheet::properties::parse_sheet_properties(blocks.xml())),
+        )
+    }
+
+    /// Read the view switches, margins and protection options outside the cell grid.
+    ///
+    /// # Errors
+    /// Returns an error if the layout is ambiguous or unavailable.
+    pub fn sheet_layout(&self) -> Result<crate::workbook::settings::SheetLayout> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|b| crate::workbook::settings::SheetLayout::read(b.xml())),
         )
     }
 

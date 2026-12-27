@@ -291,6 +291,18 @@ fn apply_skipping(
         } else {
             error
         };
+        // Row and column layout names the key that a protected sheet refuses.
+        // The rest of the batch does not depend on it.
+        #[cfg(feature = "xlsx")]
+        let error = if verb == Verb::Set
+            && format == Some(litchi_core::FileFormat::Xlsx)
+            && error.code() == Code::DocumentProtected
+            && error.property_wire().is_some()
+        {
+            error.caused_by_argument(Code::UnsupportedProperty)
+        } else {
+            error
+        };
         #[cfg(any(feature = "xls", feature = "xlsb"))]
         let error = formula_warning(format, attempt, error);
         // Registry validation may report a canonical spelling. A warning

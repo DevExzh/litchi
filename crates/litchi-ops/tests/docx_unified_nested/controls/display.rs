@@ -359,7 +359,7 @@ fn word_control_values_are_noops_even_when_editing_the_wrapper_is_unsafe() {
 }
 
 #[test]
-fn dump_warns_once_for_controls_in_hyperlinks_but_ignores_plain_letters() {
+fn dump_replays_controls_in_hyperlinks_but_ignores_plain_letters() {
     let paragraph = |body: &str| {
         open(
             false,
@@ -368,22 +368,16 @@ fn dump_warns_once_for_controls_in_hyperlinks_but_ignores_plain_letters() {
             )),
         )
     };
-    let count = |file: File| {
-        file.dump()
-            .unwrap()
-            .warnings()
-            .iter()
-            .filter(|w| w.message().contains("inline content controls"))
-            .count()
-    };
-    assert_eq!(
-        count(paragraph(
-            "<w:r><w:t>the word sdt and w:sdt here</w:t></w:r>"
-        )),
-        0
-    );
+    let plain = paragraph("<w:r><w:t>the word sdt and w:sdt here</w:t></w:r>");
+    assert!(plain.dump().unwrap().warnings().is_empty());
     let link = r#"<w:hyperlink w:anchor="x"><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>link</w:t></w:r></w:sdtContent></w:sdt></w:hyperlink>"#;
-    assert_eq!(count(paragraph(&link.repeat(2))), 1);
+    let dump = paragraph(&link.repeat(2)).dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+    let copy = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let xml = document_xml(copy.file());
+    assert_eq!(xml.matches("<w:sdt>").count(), 2);
+    assert_eq!(xml.matches(r#"<w:hyperlink w:anchor="x">"#).count(), 2);
 }
 
 #[test]

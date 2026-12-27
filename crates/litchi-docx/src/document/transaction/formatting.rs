@@ -46,6 +46,7 @@ mod append_bound;
 mod element;
 mod tail_runs;
 pub(crate) use append_bound::AppendBound;
+pub use append_bound::AppendSize;
 #[cfg(feature = "equation")]
 pub(crate) use element::ObjectRewrite;
 pub(crate) use element::{

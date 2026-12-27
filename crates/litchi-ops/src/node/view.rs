@@ -478,6 +478,39 @@ impl<'a> Format<'a> {
     }
 
     #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_filter(&self) -> Option<&litchi_xlsx::auto_filter::Definition> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => {
+                settings.filter.as_ref()
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_verifier(&self) -> bool {
+        matches!(&self.source,Source::Xlsx(crate::format::xlsx::Props::Sheet{settings,..}) if settings.protection.password_hash.is_some() || settings.protection.hash.is_some())
+    }
+
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_pane(&self) -> Option<litchi_sheet::view::Pane> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => settings.pane,
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn xlsx_breaks(&self) -> Option<&litchi_xlsx::page_breaks::PageBreaks> {
+        match &self.source {
+            Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) => {
+                Some(&settings.breaks)
+            },
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
     pub(crate) fn active_xlsx_fit(&self) -> bool {
         matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.active_fit().is_some())
     }
