@@ -1514,7 +1514,7 @@ impl AddProps {
                 series.color = entry.color;
             }
         }
-        let mut data = self.data.ok_or_else(|| {
+        let mut data = self.data.take().ok_or_else(|| {
             Error::new(Code::MissingProperty, "a chart needs data")
                 .with_property_wire("data")
                 .with_suggestion("pass data=Name:1,2,3;Other:4,5,6")
@@ -1535,12 +1535,7 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
-        // Preset colors are per series, even on single-series pies and ChartEx.
-        if self.requested.contains(&FormatKey::Preset)
-            && !self.requested.contains(&FormatKey::Colors)
-        {
-            self.appearance.colors.truncate(data.len());
-        }
+        self.finish_preset(variant.kind, &data);
         let mut spec = Spec::new(variant);
         if let Some(title) = self.title {
             spec = spec.with_title(title);

@@ -2,7 +2,7 @@
 //! been admitted. Only the resulting formatting is stored in the file.
 use super::formatting::Field;
 use super::{
-    AddProps, ChartEdit, FormatKey as Key, Kind, LegendPosition, Result, Scalar, Summary,
+    AddProps, Argb, ChartEdit, FormatKey as Key, Kind, LegendPosition, Result, Scalar, Summary,
     admission, argb, axis, invalid,
 };
 use crate::value::{Color, ColorContext};
@@ -149,21 +149,43 @@ impl Preset {
         Ok(fields)
     }
 
-    fn colors(&self, explicit: &[Key]) -> impl Iterator<Item = &'static str> + use<> {
+    fn colors(&self, explicit: &[Key]) -> Result<Vec<Argb>> {
         let overridden = explicit.iter().any(|key| {
             matches!(
                 key,
                 Key::Colors | Key::Formatting(Field::AreaFill | Field::Gradient | Field::Gradients)
             )
         });
-        (!overridden)
-            .then_some(self.palette)
-            .into_iter()
-            .flat_map(|colors| colors.split(','))
+        if overridden {
+            return Ok(Vec::new());
+        }
+        self.palette
+            .split(',')
+            .map(|color| argb(color, "preset"))
+            .collect()
     }
 }
 
 impl AddProps {
+    // A single-series pie uses a multi-color palette for its points.
+    // Explicit series paint must also win over those individual fills.
+    pub(super) fn finish_preset(&mut self, kind: Kind, data: &[super::Series]) {
+        if !self.requested.contains(&Key::Preset) || self.requested.contains(&Key::Colors) {
+            return;
+        }
+        if kind.is_extended() {
+            self.appearance.colors.truncate(data.len());
+        } else if matches!(kind, Kind::Pie | Kind::Doughnut)
+            && let [series] = data
+        {
+            if let Some(color) = series.color {
+                self.appearance.colors.fill(color);
+            } else if self.appearance.vary_colors == Some(false) {
+                self.appearance.colors.truncate(1);
+            }
+        }
+    }
+
     pub(super) fn preset(&mut self, value: Option<Scalar<'_>>) -> Result<()> {
         let preset = parse(value)?;
         let kind = self.variant.map_or(Kind::Column, |v| v.kind);
@@ -175,8 +197,8 @@ impl AddProps {
         )? {
             self.format(key, Some(value))?;
         }
-        for color in preset.colors(&self.requested) {
-            self.appearance.colors.push(argb(color, "preset")?);
+        if self.appearance.colors.is_empty() {
+            self.appearance.colors = preset.colors(&self.requested)?;
         }
         Ok(())
     }
@@ -200,23 +222,96 @@ impl ChartEdit {
         for (key, value) in preset.fields(kind, title, &mut self.legend, &self.requested)? {
             self.format(summary, key, admission::property(key), Some(value))?;
         }
-        let colors = preset.colors(&self.requested);
+        let mut colors = self.preset_palette(summary, preset)?;
+        if colors.is_empty() {
+            return Ok(());
+        }
+        let pie = matches!(kind, Kind::Pie | Kind::Doughnut)
+            && self
+                .rebuild
+                .as_ref()
+                .map_or(summary.series.len(), |spec| spec.series().len())
+                == 1;
+        if pie && !self.requested.contains(&Key::Colors) {
+            if let [(_, Some(color))] = self.series_colors.as_slice() {
+                colors.fill(*color);
+            } else if self.requested.contains(&Key::VaryColors)
+                && let Some(spec) = &mut self.rebuild
+                && spec.appearance().vary_colors == Some(false)
+            {
+                spec.appearance_mut().colors.clear();
+                colors.truncate(1);
+            }
+        }
+        let slices = colors.len() > 1 && pie;
         if let Some(spec) = &mut self.rebuild {
+            if slices {
+                spec.appearance_mut().colors = colors;
+                return Ok(());
+            }
             for (series, color) in spec.series_mut().iter_mut().zip(colors) {
-                series.color = Some(argb(color, "preset")?);
+                series.color = Some(color);
+            }
+        } else if slices && let [series] = summary.series.as_slice() {
+            let count = self
+                .series_values
+                .last()
+                .map_or(series.values.len(), |(_, v)| v.len());
+            for (i, color) in colors.into_iter().take(count).enumerate() {
+                let change = super::SeriesFormat::SliceColor(i as u32, color);
+                self.formats.push((None, "preset", change));
             }
         } else {
             for (series, color) in summary.series.iter().zip(colors) {
-                if !self
+                let explicit = self
                     .series_colors
                     .iter()
-                    .any(|(index, _)| *index == series.index)
-                {
-                    self.series_colors
-                        .push((series.index, Some(argb(color, "preset")?)));
+                    .position(|(i, _)| *i == series.index);
+                if kind == Kind::Stock {
+                    // A stock palette paints series fills. The ordinary
+                    // series color setter paints their lines.
+                    let color = explicit
+                        .and_then(|at| self.series_colors.remove(at).1)
+                        .unwrap_or(color);
+                    self.formats.push((
+                        Some(series.index),
+                        "preset",
+                        super::SeriesFormat::AreaColor(color),
+                    ));
+                } else if explicit.is_none() {
+                    self.series_colors.push((series.index, Some(color)));
                 }
             }
         }
         Ok(())
+    }
+
+    // An explicit palette has already been validated by the colors setter.
+    // When it was the only reason to rebuild a classic chart, apply it through
+    // the same series edits as the preset. Rebuilding would lose prior styling.
+    fn preset_palette(&mut self, summary: &Summary, preset: &Preset) -> Result<Vec<Argb>> {
+        if !summary.extended
+            && self.requested.contains(&Key::Colors)
+            && let Some(spec) = &mut self.rebuild
+            && let Some(source) = summary.spec()
+        {
+            let colors = std::mem::take(&mut spec.appearance_mut().colors);
+            // Only a preset-sized palette can use individual series edits.
+            // Longer explicit lists stay on the one-pass authoring path.
+            if self.rebuild_format == Some(Key::Colors)
+                && !self.data_replaced
+                && colors.len() <= preset.palette.split(',').count()
+            {
+                spec.appearance_mut()
+                    .colors
+                    .clone_from(&source.appearance().colors);
+                if spec == source {
+                    self.rebuild = None;
+                    self.rebuild_format = None;
+                }
+            }
+            return Ok(colors);
+        }
+        preset.colors(&self.requested)
     }
 }

@@ -53,6 +53,23 @@ static PARAGRAPH_GLYPHS: [&str; 5] = [
     "subscript",
 ];
 pub(super) const REPLACEMENT_RULES: &[Rules] = &[
+    // A matching value is still an explicit override of the new preset.
+    Rules {
+        kinds: &[Kind::Chart],
+        rules: &[
+            Rule::Retain("preset", "legend"),
+            Rule::Retain("preset", "legendFont"),
+            Rule::Retain("preset", "axisFont"),
+            Rule::Retain("preset", "gridlines"),
+            Rule::Retain("preset", "title.font"),
+            Rule::Retain("preset", "title.color"),
+            Rule::Retain("preset", "colors"),
+            Rule::Retain("preset", "varyColors"),
+            Rule::Retain("preset", "gradient"),
+            Rule::Retain("preset", "chartFill"),
+            Rule::Retain("preset", "plotFill"),
+        ],
+    },
     Rules {
         kinds: &[Kind::Paragraph],
         rules: &[
