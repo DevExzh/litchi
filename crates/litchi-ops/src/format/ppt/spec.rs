@@ -1859,6 +1859,7 @@ const fn body_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [Pr
         while j < RUN_PROPS.len() {
             if same_name(properties[i].name, run[j].name) {
                 properties[i] = run[j];
+                properties[i].access.add = false;
             }
             j += 1;
         }
@@ -2300,7 +2301,7 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
         entries[index] = match setter {
             Some(setter) => Entry {
                 spec,
-                access: WriteAccess::Set(setter),
+                access: WriteAccess::SetAndAdd(setter),
                 constraint: if matches!(setter, RunSetter::Size) {
                     Constraint::Length {
                         min: crate::value::Length::from_points(1),
@@ -2319,7 +2320,7 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
     text.access.get = false;
     entries[RUN_PROPS.len()] = Entry {
         spec: text,
-        access: WriteAccess::Set(RunSetter::Text),
+        access: WriteAccess::SetAndAdd(RunSetter::Text),
         constraint: Constraint::None,
         clear: true,
     };

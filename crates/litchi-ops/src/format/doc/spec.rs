@@ -425,7 +425,14 @@ pub(crate) static SECTION_TYPE: Tokens = Tokens::new(
         "evenPage",
         "oddPage",
     ],
-    &[],
+    &[
+        ("column", 1),
+        ("even", 3),
+        ("newpage", 2),
+        ("next", 2),
+        ("odd", 4),
+        ("page", 2),
+    ],
 );
 
 /// Page orientation (`sprmSBOrientation`).
@@ -596,7 +603,13 @@ const BODY: ElementSpec<Kind> = ElementSpec {
     element: crate::vocab::kind_of("body"),
     aliases: &["body"],
     parents: &[Kind::Document],
-    children: &[Kind::Paragraph, Kind::Table, Kind::TextBox, Kind::Shape],
+    children: &[
+        Kind::Paragraph,
+        Kind::Table,
+        Kind::TextBox,
+        Kind::Shape,
+        Kind::Section,
+    ],
     identities: &[],
     paths: &["/body"],
     props: &[],
@@ -971,11 +984,11 @@ const TOC: ElementSpec<Kind> = element(
 const SECTION: ElementSpec<Kind> = element(
     Kind::Section,
     "section",
-    &["section"],
-    &[Kind::Document],
+    &["section", "sectionbreak", "sectpr"],
+    &[Kind::Document, Kind::Body],
     &[],
     &[],
-    &["/section[N]"],
+    &["/section[N]", "/body/section[N]"],
     SECTION_PROPS,
 );
 
@@ -1176,6 +1189,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "section",
     "footnote",
     "endnote",
     "toc",

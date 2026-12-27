@@ -1,6 +1,6 @@
 //! Workbook view choices of the builder.
 
-use super::model::Builder;
+use super::model::{Builder, SheetSlot};
 
 impl Builder {
     /// Set the leftmost tab independently of the active tab. Positions count
@@ -22,6 +22,20 @@ impl Builder {
     pub fn set_active_tab(&mut self, position: usize) -> &mut Self {
         self.active_tab = Some(position);
         self
+    }
+
+    /// The tab that is active in the built workbook. The public workbook API
+    /// exposes worksheets, so without a choice it is the first worksheet,
+    /// also when a chart sheet was inserted before it.
+    pub(super) fn active_position(&self) -> usize {
+        self.active_tab
+            .filter(|position| *position < self.sheet_order.len())
+            .or_else(|| {
+                self.sheet_order
+                    .iter()
+                    .position(|slot| matches!(slot, SheetSlot::Worksheet(_)))
+            })
+            .unwrap_or(0)
     }
 
     /// The chosen active tab, if any.
@@ -47,5 +61,24 @@ mod tests {
             package.workbook().unwrap().active_catalog_position(),
             Some(1)
         );
+    }
+
+    #[test]
+    fn only_the_active_tab_is_selected() {
+        for active in [None, Some(1)] {
+            let mut builder = Builder::new();
+            for name in ["First", "Second", "Third"] {
+                builder.add_worksheet(Worksheet::new(name));
+            }
+            if let Some(active) = active {
+                builder.set_active_tab(active);
+            }
+            let package = builder.build().unwrap();
+            let workbook = package.workbook().unwrap();
+            for index in 0..3 {
+                let selected = workbook.worksheet(index).unwrap().views()[0].tab_selected;
+                assert_eq!(selected, index == active.unwrap_or(0), "{active:?} {index}");
+            }
+        }
     }
 }

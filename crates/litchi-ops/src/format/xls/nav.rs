@@ -21,8 +21,9 @@ use crate::path::navigate::{Available, ElementKind, KindSet, Lookup, Navigate, R
 use crate::path::resolve;
 use crate::query::inspect::{HeaderBinding, HeaderKey, Inspect};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Nav<'f> {
+    labels: litchi_sheet::pivot::read::LabelBudget,
     file: &'f Xls,
     // The owner is immutable. Cache its storage mode, never a source
     // version, so a memory-only walk need not follow the package pointer
@@ -35,6 +36,7 @@ impl<'f> Nav<'f> {
     pub(crate) fn new(file: &'f Xls) -> Self {
         Self {
             file,
+            labels: Default::default(),
             positional: file.owner().source().is_some(),
             coordinates_only: false,
         }
@@ -56,7 +58,7 @@ impl<'f> Nav<'f> {
         Lookup::Found(node)
     }
 
-    fn sheet(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+    fn sheet(&self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
         let handle = match select {
             Select::Name { name, case } => SheetHandle::named(self.file, name, case)?,
             Select::Ordinal(position) => SheetHandle::at(self.file, position.get())?,
@@ -77,7 +79,7 @@ impl<'f> Nav<'f> {
     }
 
     /// A defined name: the Nth in workbook order, or by unique name.
-    fn named_range(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+    fn named_range(&self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
         let select = if let Select::Identity(ids) = select {
             let mut keys = ids.iter();
             let Some((identity, name)) = keys.next() else {
@@ -122,7 +124,7 @@ impl<'f> Nav<'f> {
         })
     }
 
-    fn workbook_table(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+    fn workbook_table(&self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
         let mut tables = Vec::new();
         for position in 0..tab_count(self.file)? {
             if let Some(handle) = SheetHandle::at(self.file, position)? {
@@ -137,12 +139,15 @@ impl<'f> Nav<'f> {
     }
 
     fn in_sheet(
-        self,
+        &self,
         sheet: &Sheet<'f>,
         kind: Kind,
         select: Select<'_>,
     ) -> Result<Lookup<Node<'f>, GapSpec>> {
         let position = sheet.position;
+        if kind == Kind::PivotTable {
+            return super::features::pivots::lookup(self.file, sheet, select, &self.labels);
+        }
         if super::features::is_feature(kind) {
             return super::features::lookup(self.file, sheet, kind, select);
         }
@@ -307,7 +312,7 @@ pub(crate) fn get<'f>(file: &'f Xls, path: &PathArg<'_>) -> Result<Node<'f>> {
     let cell = cell_path(path);
     if let Some((step, at)) = cell
         && let Some(position) = file.sheet_step().position(step)
-        && let Some(node) = cached_get(nav, path, position, at)
+        && let Some(node) = cached_get(&nav, path, position, at)
     {
         return Ok(node);
     }
@@ -341,7 +346,7 @@ fn cell_path<'a>(path: &'a PathArg<'_>) -> Option<(&'a Step<'a>, CellRef)> {
 /// the cell inside one fence, then the closing source check. `None` for
 /// anything but a found cell and a current source.
 fn cached_get<'f>(
-    nav: Nav<'f>,
+    nav: &Nav<'f>,
     path: &PathArg<'_>,
     position: usize,
     at: CellRef,
@@ -355,7 +360,7 @@ fn cached_get<'f>(
     found.ok().flatten()
 }
 
-fn cached_steps<'f>(nav: Nav<'f>, position: usize, at: CellRef) -> Result<Option<Node<'f>>> {
+fn cached_steps<'f>(nav: &Nav<'f>, position: usize, at: CellRef) -> Result<Option<Node<'f>>> {
     let root = nav.root()?;
     let sheet = Resolved {
         kind: Kind::Sheet,
@@ -458,7 +463,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Children<'f>> {
-        finish(self.file, || Children::walk(parent, kinds))
+        finish(self.file, || Children::walk(parent, kinds, &self.labels))
     }
 
     fn available(
@@ -500,6 +505,10 @@ impl<'f> Navigate<'f> for Nav<'f> {
                         .sum();
                     out.kind("col", count);
                 },
+                (Item::Sheet(sheet), Kind::PivotTable) => out.kind(
+                    "pivottable",
+                    super::features::pivots::reports(&sheet.handle, &self.labels)?.len(),
+                ),
                 (Item::Sheet(sheet), kind) if super::features::is_feature(kind) => {
                     out.kind(
                         super::features::step_name(kind),
@@ -527,7 +536,9 @@ impl<'f> Inspect<'f> for Nav<'f> {
     }
 
     fn early_children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Children<'f>> {
-        finish(self.file, || Children::walk_early(parent, kinds))
+        finish(self.file, || {
+            Children::walk_early(parent, kinds, &self.labels)
+        })
     }
 
     fn text<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {

@@ -96,6 +96,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// PPT elements the unified `add` verb creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "run",
     "connector",
     "slide",
     "shape",
@@ -111,6 +112,11 @@ pub(crate) const ADDABLE: &[&str] = &[
 /// PPT elements the unified `remove` verb deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
     "connector",
+    "ole",
+    "chart",
+    "audio",
+    "video",
+    "media",
     "shape",
     "slide",
     "comment",
@@ -336,16 +342,6 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         code: Code::UnsupportedCapability,
         follow_up: "PPT chart series and axes",
         reason: "Only standalone Microsoft Graph chart settings can change. The slide preview stays unchanged until the object is refreshed. Excel and package charts, shared objects and series data cannot be edited.",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "add",
-            element: "run",
-            context: "text-positions",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPT run and line-break insertion and removal",
-        reason: "inserting or removing a run or line break changes the text length, which every position-dependent record (style, special-information and interaction runs, fields) of the body would have to follow; runs are formatted and their text replaced in place",
     },
     GapSpec {
         subject: Subject::OperationWire {

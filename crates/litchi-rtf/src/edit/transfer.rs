@@ -1674,6 +1674,7 @@ fn owned_list(list: &crate::list::List<'_>) -> crate::list::List<'static> {
                 include_previous: level.include_previous,
                 include_previous_space: level.include_previous_space,
                 template_id: level.template_id,
+                formatting: level.formatting.clone(),
             })
             .collect(),
     }

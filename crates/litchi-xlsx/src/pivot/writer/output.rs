@@ -7,6 +7,18 @@ use quick_xml::{Reader, events::Event};
 
 use crate::{Error, LimitKind, Result};
 
+use super::AxisField;
+
+pub(super) fn xml_index(field: &AxisField) -> Result<i32> {
+    if field.x == AxisField::DATA_LAYOUT.x {
+        Ok(-2)
+    } else {
+        i32::try_from(field.x).map_err(|_| {
+            crate::error::invalid("PivotTable axis field exceeds the signed field index range")
+        })
+    }
+}
+
 pub(super) struct PivotXml {
     buffer: String,
     count: Option<Result<usize>>,

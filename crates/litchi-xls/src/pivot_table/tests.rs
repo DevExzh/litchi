@@ -83,6 +83,67 @@ mod worksheet_view_record_tests {
     }
 
     #[test]
+    fn damaged_headers_retain_the_readable_name_or_location() {
+        for field in [0, 40] {
+            let mut bytes = view_payload();
+            bytes[field..field + 2].fill(255);
+            let mut views = PivotTableCollector::new();
+            assert!(views.feed_record(SXVIEW_TYPE, &bytes).is_err());
+            let [ViewSlot::Binding(view)] = views.order.as_slice() else {
+                panic!("expected the readable part of the view");
+            };
+            if field == 0 {
+                assert_eq!(view.name, "P");
+            } else {
+                assert_eq!((view.first_row, view.last_row), (0, 1));
+                assert!(view.name.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn the_item_limit_abandons_one_view_and_the_next_is_collected() {
+        let mut collector = PivotTableCollector::new();
+        let mut header = view_payload();
+        header[22..24].copy_from_slice(&17u16.to_le_bytes());
+        collector.feed_record(SXVIEW_TYPE, &header).unwrap();
+        // Sixteen fields of 65,535 items leave room for sixteen more items.
+        for index in 0..17 {
+            let count = if index == 16 { 17 } else { u16::MAX };
+            let [low, high] = count.to_le_bytes();
+            let field = [0, 0, 0, 0, 0, 0, low, high, 255, 255];
+            collector.feed_record(SXVD_TYPE, &field).unwrap();
+            for item in 0..count {
+                let result = collector.feed_record(SXVI_TYPE, &[0, 0, 0, 0, 0, 0, 255, 255]);
+                if index == 16 && item == 16 {
+                    assert!(matches!(
+                        result,
+                        Err(crate::Error::ReaderLimit {
+                            limit: 1_048_576,
+                            ..
+                        })
+                    ));
+                    collector.abandon();
+                } else {
+                    assert!(result.unwrap());
+                }
+            }
+            if index < 16 {
+                let extension = [0x1e, 0x14, 0, 0x0a, 255, 255, 255, 255, 0, 0];
+                collector.feed_record(SXVDEX_TYPE, &extension).unwrap();
+            }
+        }
+        assert!(matches!(
+            collector.order.as_slice(),
+            [ViewSlot::Binding(view)] if view.name == "P" && view.last_row == 1
+        ));
+        collector.feed_record(SXVIEW_TYPE, &view_payload()).unwrap();
+        collector.feed_record(SXEX_TYPE, &sxex_payload()).unwrap();
+        collector.push_current().unwrap();
+        assert_eq!(collector.completed.len(), 1);
+    }
+
+    #[test]
     fn a_query_tables_sxaddl_is_not_a_pivottable_record() {
         let mut collector = PivotTableCollector::new();
         for class in [0x05, 0x06] {
@@ -113,7 +174,8 @@ mod worksheet_view_record_tests {
         collector.feed_record(SXEX_TYPE, &sxex_payload()).unwrap();
         let payload = [0x64, 0x08, 0, 0, 0, 2, 0xAA, 0xBB, 0xCC];
         collector.feed_record(SXADDL_TYPE, &payload).unwrap();
-        let tables = collector.finish().unwrap();
+        collector.push_current().unwrap();
+        let tables = collector.completed;
         assert_eq!(
             tables[0].additional_extensions[0].payload,
             [0xAA, 0xBB, 0xCC]

@@ -539,6 +539,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 /// Elements the unified XLS writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
     "cell",
+    "pivottable",
     "sheet",
     "row",
     "col",

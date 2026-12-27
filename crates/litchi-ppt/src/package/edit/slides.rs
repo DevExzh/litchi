@@ -63,6 +63,7 @@ impl Edit {
     }
 
     /// Replace embedded pictures on top-level slide frames in one edit.
+    /// Replacing an object or media frame with a picture detaches its object.
     /// Each source is a PNG, JPEG, BMP or TIFF file in memory.
     /// Matching images reuse their picture slots. Replacing the last live
     /// reference leaves the previous bytes in the Pictures stream because

@@ -417,10 +417,14 @@ pub(super) fn remove(
         let target = node
             .native_shape_target()
             .ok_or_else(|| super::unsupported_target("remove a direct slide drawing"))?;
-        let shape = node
-            .shape()
-            .ok_or_else(|| super::unsupported_target("missing drawing"))?;
-        selected.push((target.slide(), shape.id()));
+        let id = match node.element_item() {
+            Some(super::super::elements::Element::Chart { chart, .. }) => chart.shape_id,
+            _ => node
+                .shape()
+                .ok_or_else(|| super::unsupported_target("missing drawing"))?
+                .id(),
+        };
+        selected.push((target.slide(), id));
     }
     selected.sort_unstable();
     selected.dedup();

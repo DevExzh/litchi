@@ -1196,3 +1196,6 @@ fn inline_text_run_refusal_identifies_the_storage() {
 
 #[path = "xls_features/picture.rs"]
 mod picture;
+
+#[path = "xls_features/rule_formula.rs"]
+mod rule_formula;

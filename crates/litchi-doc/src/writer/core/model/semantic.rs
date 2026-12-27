@@ -3,12 +3,13 @@ use super::{
     DocumentAssociatedStrings, EncryptionProfile, FloatingAnchorKind, FootnoteEntry,
     FormattingRevision, GlossaryMetadata, HEADER_SLOT_BASE, HeaderAnchor, HeaderFooterBlock,
     HeaderFooterBlockData, HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell,
-    HeaderKind, ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable,
-    NumberingWriter, ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables,
-    SavedByTable, SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry,
-    SmartTagRecognizerRange, TableCell, TableRow, TextRun, WritableParagraph, WritableTable,
-    WriteError, WriterEncryption, WriterPicture, WriterShape, Zeroizing,
-    validate_header_footer_blocks, validate_writer_password, writable_paragraph_from_runs,
+    HeaderKind, ListFormatOverride, ListLevelFormatting, ListNamesTable, ListStructure,
+    ListStructureMetadata, ListTemplateTable, NumberingWriter, ParagraphFormatting,
+    ProofingFeature, ProofingStateTable, ProofingTables, SavedByTable, SectionHeaderFooter,
+    SectionHeaderFooterKind, SmartTagEntry, SmartTagRecognizerRange, TableCell, TableRow, TextRun,
+    WritableParagraph, WritableTable, WriteError, WriterEncryption, WriterPicture, WriterShape,
+    Zeroizing, validate_header_footer_blocks, validate_writer_password,
+    writable_paragraph_from_runs,
 };
 
 /// Append one textbox story (main or header) to the text stream.
@@ -1301,6 +1302,17 @@ impl Builder {
     /// Add a list structure definition.
     pub fn add_list(&mut self, list: ListStructure) {
         self.numbering.add_list(list);
+    }
+
+    /// Add a list structure definition whose levels carry their formatting,
+    /// in level order. A bullet level keeps its single number-text character.
+    pub fn add_formatted_list(
+        &mut self,
+        list: ListStructure,
+        definition: ListStructureMetadata,
+        levels: Vec<ListLevelFormatting>,
+    ) {
+        self.numbering.add_formatted_list(list, definition, levels);
     }
 
     /// Add a list format override.

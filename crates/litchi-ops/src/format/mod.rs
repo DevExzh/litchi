@@ -116,6 +116,10 @@ pub(crate) mod signature;
 mod slide_transition;
 #[cfg(any(feature = "doc", feature = "docx"))]
 pub(crate) mod word;
+#[cfg(all(feature = "odt", not(any(feature = "doc", feature = "docx"))))]
+pub(crate) mod word {
+    pub(crate) mod numbering;
+}
 #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
 pub(crate) mod workbook;
 #[cfg(feature = "xls")]
