@@ -335,7 +335,7 @@ impl Tables {
         &mut self,
         start: u32,
         doc: &Doc,
-        edit: &mut litchi_doc::Edit<'static>,
+        edit: &mut crate::format::doc::edit::slot::BodyEdit,
         dirty: bool,
     ) -> Result<()> {
         let Some(source) = &self.source else {
@@ -345,7 +345,7 @@ impl Tables {
         let mut bookmarks = std::mem::take(&mut self.bookmarks);
         for table in &mut self.changed {
             for (paragraph, name) in table.plan.bookmarks.drain(..) {
-                bookmarks.push((doc.edit_position(Position::new(paragraph))?, name));
+                bookmarks.push(doc.slot(Position::new(paragraph))?.bookmark(name));
             }
         }
         while let Some(table) = self.changed.pop_if(|table| table.start >= start) {

@@ -1426,6 +1426,7 @@ fn break_value(
 /// The canonical names of the feature elements: settable, addable and
 /// removable through the unified verbs (`capabilities()`).
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
+    "pivottable",
     "sparkline",
     "comment",
     "hyperlink",

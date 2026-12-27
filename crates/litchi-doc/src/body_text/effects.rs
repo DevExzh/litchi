@@ -616,7 +616,7 @@ impl Edit {
         {
             let (_, _, papx) = self.untracked_paragraph(paragraph)?;
             let source = &index.paragraphs[paragraph.get()];
-            if self.editor.crosses_section(source.start_cp, source.end_cp) {
+            if self.editor.crosses_section(start, source.end_cp + 1) {
                 return Err(dependency());
             }
             return Ok(papx);
@@ -647,10 +647,10 @@ impl Edit {
         if depth != 0 || markers.next().is_some() {
             return Err(Error::Refused(Refusal::ComplexField));
         }
-        let (paragraph_start, mark, papx) = self.untracked_paragraph(paragraph)?;
-        // The transaction numbers CR-terminated paragraphs. A section
-        // break can put another PAPX inside one.
-        if self.editor.crosses_section(paragraph_start, mark) {
+        let (_, mark, papx) = self.untracked_paragraph(paragraph)?;
+        // A CR-terminated edit slot can include a section mark. Only the
+        // text after its last break shares the final paragraph's PAPX.
+        if self.editor.crosses_section(start, mark + 1) {
             return Err(dependency());
         }
         if self
@@ -726,7 +726,7 @@ impl Edit {
             if range.is_empty()
                 || range.start < paragraph.start_cp
                 || range.end > paragraph.end_cp
-                || saved.crosses_section(paragraph.start_cp, paragraph.end_cp)
+                || saved.crosses_section(range.start, paragraph.end_cp + 1)
             {
                 return Err(dependency());
             }

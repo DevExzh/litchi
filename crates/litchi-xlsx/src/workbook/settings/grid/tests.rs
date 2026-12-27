@@ -8,6 +8,7 @@ fn rewrite(body: &str, rows: bool, insert: bool, start: u32) -> String {
         count: 1,
         insert,
         live: &[],
+        first_cut: 0,
     };
     let row = [NewRow::default()];
     let change = match (insert, rows) {
@@ -190,6 +191,7 @@ fn earlier_deletions_can_destroy_a_relative_operand_before_its_anchor_moves() {
         count: 2,
         insert: false,
         live: &live,
+        first_cut: cuts[0],
     };
     let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><conditionalFormatting sqref="A2:A10"><cfRule><formula>A3</formula></cfRule></conditionalFormatting></worksheet>"#;
     let after = xml::rewrite(
@@ -263,6 +265,7 @@ fn unmodeled_worksheet_references_and_extensions_block_edits() {
             count: 1,
             insert: true,
             live: &[],
+            first_cut: 0,
         };
         assert!(
             xml::rewrite(xml.as_bytes(), shift, None, "Sheet1", 0, false).is_err(),
@@ -298,13 +301,15 @@ fn excel_rule_uses_the_corner_outside_both_areas() {
 }
 
 fn delete_group(body: &str, rows: bool, positions: &[u32]) -> crate::Result<String> {
-    let live = super::deletions::plan(positions, 100).unwrap();
+    let live =
+        super::deletions::plan(positions, if rows { super::ROWS } else { super::COLUMNS }).unwrap();
     let shift = Shift {
         rows,
         at: *positions.iter().min().unwrap(),
         count: positions.len() as u32,
         insert: false,
         live: &live,
+        first_cut: positions[0],
     };
     apply(body, shift, Change::DeleteLines { rows, positions })
 }
@@ -467,6 +472,188 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
             } else {
                 result.unwrap();
             }
+        }
+    }
+}
+
+#[test]
+fn edge_references_keep_their_last_line_and_filters_follow_the_cells() {
+    for (rows, end, area, whole, earlier, later, shorter, moved) in [
+        (
+            true,
+            1_048_575,
+            "A1048574:B1048576",
+            "A1:B1048576",
+            "A1048573:B1048576",
+            "A1048575:B1048576",
+            "A1048574:B1048575",
+            "A1048573:B1048575",
+        ),
+        (
+            false,
+            16_383,
+            "XFB1:XFD2",
+            "A1:XFD2",
+            "XFA1:XFD2",
+            "XFC1:XFD2",
+            "XFB1:XFC2",
+            "XFA1:XFC2",
+        ),
+    ] {
+        for (at, insert, want, filter) in [
+            (end - 4, false, earlier, moved),
+            (end - 1, false, area, shorter),
+            (end, false, area, shorter),
+            (end - 4, true, later, later),
+            (end - 1, true, area, area),
+        ] {
+            let body = format!(
+                r#"<sheetData><row r="4"><c r="D4"><f>SUM({area})+SUM({whole})</f></c></row></sheetData><autoFilter ref="{area}"/><conditionalFormatting sqref="{area}"><cfRule><formula>1</formula></cfRule></conditionalFormatting><dataValidations count="2"><dataValidation sqref="{area}"/><dataValidation sqref="{whole}"/></dataValidations><hyperlinks><hyperlink ref="{area}" location="Sheet1!D4"/></hyperlinks>"#
+            );
+            let after = rewrite(&body, rows, insert, at);
+            assert_eq!(
+                after.matches(&format!("sqref=\"{want}\"")).count(),
+                2,
+                "{after}"
+            );
+            assert!(after.contains(&format!("sqref=\"{whole}\"")), "{after}");
+            assert!(
+                after.contains(&format!("hyperlink ref=\"{want}\"")),
+                "{after}"
+            );
+            assert!(
+                after.contains(&format!("autoFilter ref=\"{filter}\"")),
+                "{after}"
+            );
+            assert!(
+                after.contains(&format!("SUM({want})+SUM({whole})")),
+                "{after}"
+            );
+
+            let merges = format!(
+                r#"<sheetData/><mergeCells count="1"><mergeCell ref="{area}"/></mergeCells>"#
+            );
+            if insert {
+                let shift = Shift {
+                    rows,
+                    at,
+                    count: 1,
+                    insert,
+                    live: &[],
+                    first_cut: 0,
+                };
+                let row = [NewRow::default()];
+                let change = if rows {
+                    Change::Rows(at, &row)
+                } else {
+                    Change::Column(at, None, false)
+                };
+                let error = apply(&merges, shift, change).unwrap_err();
+                assert!(error.to_string().contains("merged range"), "{error}");
+            } else {
+                let merged = rewrite(&merges, rows, false, at);
+                let expected = if at == end - 4 { moved } else { area };
+                assert!(
+                    merged.contains(&format!("mergeCell ref=\"{expected}\"")),
+                    "{merged}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn whole_axes_and_print_areas_survive_the_first_line() {
+    for (rows, whole, finite, expected) in [
+        (
+            true,
+            "A1:B1048576",
+            "A1048574:B1048576",
+            "A1048573:B1048576",
+        ),
+        (false, "A1:XFD2", "XFB1:XFD2", "XFA1:XFD2"),
+    ] {
+        for insert in [false, true] {
+            let body = format!(
+                r#"<sheetData/><dataValidations count="1"><dataValidation sqref="{whole}"/></dataValidations>"#
+            );
+            let result = rewrite(&body, rows, insert, 0);
+            assert!(result.contains(&format!("sqref=\"{whole}\"")), "{result}");
+        }
+        let input = format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Data!{finite}</definedName><definedName name="Area">Data!{whole}</definedName></definedNames></workbook>"#
+        );
+        let shift = Shift {
+            rows,
+            at: 0,
+            count: 1,
+            insert: false,
+            live: &[],
+            first_cut: 0,
+        };
+        let result = xml::rewrite(input.as_bytes(), shift, None, "Data", 0, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(result).unwrap(),
+            input.replace(finite, expected)
+        );
+    }
+}
+
+#[test]
+fn merged_edge_keeps_interior_cuts_until_it_moves() {
+    for (rows, last, source, inside_first, before_first, pair) in [
+        (
+            true,
+            1_048_575,
+            "A1048574:B1048576",
+            "A1048573:B1048575",
+            "A1048573:B1048574",
+            "A1048575:A1048576",
+        ),
+        (
+            false,
+            16_383,
+            "XFB1:XFD2",
+            "XFA1:XFC2",
+            "XFA1:XFB2",
+            "XFC1:XFD1",
+        ),
+    ] {
+        let xml = |area: &str| {
+            format!(r#"<sheetData/><mergeCells count="1"><mergeCell ref="{area}"/></mergeCells>"#)
+        };
+        for (positions, expected) in [([last - 1, 3], inside_first), ([3, last - 1], before_first)]
+        {
+            let output = delete_group(&xml(source), rows, &positions).unwrap();
+            assert!(output.contains(expected), "{output}");
+        }
+        for at in [last - 1, last] {
+            assert!(!rewrite(&xml(pair), rows, false, at).contains("mergeCell"));
+        }
+        for cuts in [[3, last - 1], [last - 1, 3]] {
+            assert!(
+                !delete_group(&xml(pair), rows, &cuts)
+                    .unwrap()
+                    .contains("mergeCell")
+            );
+        }
+    }
+}
+
+#[test]
+fn first_cut_decides_whether_a_last_line_formula_area_survives() {
+    for (rows, last, original, shifted) in [
+        (true, 1_048_575, "B1048576:C1048576", "B1048575:C1048576"),
+        (false, 16_383, "XFD2:XFD3", "XFC2:XFD3"),
+    ] {
+        let body = format!(
+            r#"<sheetData><row r="1"><c r="A1"><f>SUM({original})</f></c></row></sheetData>"#
+        );
+        for (cuts, expected) in [([3, last - 1], shifted), ([last, 3], "#REF!")] {
+            let result = delete_group(&body, rows, &cuts).unwrap();
+            assert!(result.contains(&format!("SUM({expected})")), "{result}");
         }
     }
 }
