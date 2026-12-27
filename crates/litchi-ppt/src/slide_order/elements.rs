@@ -584,7 +584,7 @@ impl Transaction {
     fn shape_click(
         &self,
         target: crate::text_edit::Target,
-    ) -> Result<(u32, Option<crate::hyperlink::Click>)> {
+    ) -> Result<(u32, Option<crate::hyperlink::ClickAction>)> {
         let presentation = self.working_presentation()?;
         let projected = self.document.slides()?;
         let persist_id = projected
@@ -623,7 +623,7 @@ impl Transaction {
             .find(|entry| entry.shape_id == shape_id)
             .and_then(|entry| {
                 entry.interactions.iter().find_map(|interaction| {
-                    crate::hyperlink::Click::resolve(interaction, &hyperlinks, &slide_ids)
+                    crate::hyperlink::ClickAction::resolve(interaction, &hyperlinks, &slide_ids)
                 })
             });
         Ok((shape_id, current))
@@ -656,7 +656,7 @@ impl Transaction {
 
         self.require_position(target.slide())?;
         let (shape_id, current) = self.shape_click(target)?;
-        if current.as_ref() == click {
+        if crate::hyperlink::ClickAction::matches(current.as_ref(), click) {
             return Ok(());
         }
         let invalid = |reason| {
@@ -741,7 +741,7 @@ impl Transaction {
                 document,
             })
         })?;
-        if self.shape_click(target)?.1.as_ref() != click {
+        if !crate::hyperlink::ClickAction::matches(self.shape_click(target)?.1.as_ref(), click) {
             return Err(PackageError::Corrupted(
                 "published PPT shape hyperlink did not read back".into(),
             )
@@ -1025,9 +1025,9 @@ impl Transaction {
             .links()
             .iter()
             .filter(|link| link.start == start && link.end == end)
-            .find_map(|link| presentation.resolve_click(&link.interaction).transpose())
+            .find_map(|link| presentation.click_action(&link.interaction).transpose())
             .transpose()?;
-        if current.as_ref() == click {
+        if crate::hyperlink::ClickAction::matches(current.as_ref(), click) {
             return Ok(());
         }
         let invalid = |reason| {
@@ -1135,9 +1135,9 @@ impl Transaction {
             .links()
             .iter()
             .filter(|link| link.start == start && link.end == end)
-            .find_map(|link| presentation.resolve_click(&link.interaction).transpose())
+            .find_map(|link| presentation.click_action(&link.interaction).transpose())
             .transpose()?;
-        if published.as_ref() != click {
+        if !crate::hyperlink::ClickAction::matches(published.as_ref(), click) {
             return Err(PackageError::Corrupted(
                 "published PPT text hyperlink did not read back".into(),
             )

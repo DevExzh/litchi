@@ -14,4 +14,6 @@ pub use model::{
 };
 
 pub(crate) use codec::{encode_record, interaction_source_limits};
+#[doc(hidden)]
+pub use edit::ClickAction;
 pub use edit::{Click, Target};

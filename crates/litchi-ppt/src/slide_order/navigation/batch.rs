@@ -33,9 +33,17 @@ impl SlideRemovals {
 
     pub(in crate::slide_order) fn defer(&mut self, navigation: &mut Navigation, item: usize) {
         navigation.links.retain(|&id, change| match change {
-            Change::Removed(position) => {
+            Change::Removed(position, ordinal_id) => {
                 self.links.entry(id).or_insert((item, *position));
-                false
+                // Bind a live ordinal to the old ID while the deletion is
+                // provisional. Its former position can already mean another
+                // slide when the next item retargets or clears the link.
+                if let Some(id) = *ordinal_id {
+                    *change = Change::Moved(id, position.get() + 1);
+                    true
+                } else {
+                    false
+                }
             },
             Change::Moved(..) | Change::Reactivated(_) => true,
         });
@@ -69,7 +77,7 @@ impl SlideRemovals {
         };
         let mut navigation = Navigation::default();
         for (&id, &(_, position)) in &self.links {
-            navigation.links.insert(id, Change::Removed(position));
+            navigation.links.insert(id, Change::Removed(position, None));
         }
         let live = super::super::objects::surviving_actions(view, navigation)
             .map_err(|e| (first, e.into()))?;

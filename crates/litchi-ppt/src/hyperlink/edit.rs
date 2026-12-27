@@ -11,7 +11,7 @@
 use litchi_core::Position;
 
 use super::model::{
-    Hyperlink, Hyperlinks, Interaction, InteractionAction, InteractionJump, InteractionLinkTarget,
+    Hyperlinks, Interaction, InteractionAction, InteractionJump, InteractionLinkTarget,
     InteractionTrigger, InteractiveInfoAtom,
 };
 use crate::binary_tag_edit;
@@ -118,33 +118,75 @@ impl Click {
         hyperlinks: &Hyperlinks,
         slide_ids: &[u32],
     ) -> Option<Self> {
+        ClickAction::resolve(interaction, hyperlinks, slide_ids)?.resolved()
+    }
+}
+
+/// A physical click can outlive its destination until a later batch item.
+/// Keep the screen tip for a retarget, but never project a missing slide.
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct ClickAction {
+    pub target: Option<Target>,
+    pub tooltip: Option<String>,
+}
+
+impl ClickAction {
+    #[must_use]
+    pub fn resolved(self) -> Option<Click> {
+        Some(Click {
+            target: self.target?,
+            tooltip: self.tooltip,
+        })
+    }
+
+    pub(crate) fn matches(current: Option<&Self>, requested: Option<&Click>) -> bool {
+        match (current, requested) {
+            (None, None) => true,
+            (Some(action), Some(click)) => {
+                action.target.as_ref() == Some(&click.target) && action.tooltip == click.tooltip
+            },
+            _ => false,
+        }
+    }
+
+    pub(crate) fn resolve(
+        interaction: &Interaction,
+        hyperlinks: &Hyperlinks,
+        slide_ids: &[u32],
+    ) -> Option<Self> {
         if interaction.trigger != InteractionTrigger::Click {
             return None;
         }
-        let jump = |jump: InteractionJump| {
-            (!matches!(jump, InteractionJump::None)).then_some(Target::Jump(jump))
-        };
         let (target, definition) = match interaction.action {
-            InteractionAction::Jump => (jump(interaction.jump)?, None),
+            InteractionAction::Jump if interaction.jump != InteractionJump::None => {
+                (Some(Target::Jump(interaction.jump)), None)
+            },
             InteractionAction::Hyperlink => {
                 let definition = interaction.hyperlink(hyperlinks);
                 let target = match interaction.link_target {
-                    InteractionLinkTarget::NextSlide => Target::Jump(InteractionJump::NextSlide),
-                    InteractionLinkTarget::PreviousSlide => {
-                        Target::Jump(InteractionJump::PreviousSlide)
+                    InteractionLinkTarget::NextSlide => {
+                        Some(Target::Jump(InteractionJump::NextSlide))
                     },
-                    InteractionLinkTarget::FirstSlide => Target::Jump(InteractionJump::FirstSlide),
-                    InteractionLinkTarget::LastSlide => Target::Jump(InteractionJump::LastSlide),
+                    InteractionLinkTarget::PreviousSlide => {
+                        Some(Target::Jump(InteractionJump::PreviousSlide))
+                    },
+                    InteractionLinkTarget::FirstSlide => {
+                        Some(Target::Jump(InteractionJump::FirstSlide))
+                    },
+                    InteractionLinkTarget::LastSlide => {
+                        Some(Target::Jump(InteractionJump::LastSlide))
+                    },
                     InteractionLinkTarget::SlideNumber => {
-                        Target::Slide(slide_of(definition?, slide_ids)?)
+                        slide_of(definition?.slide_address()?, slide_ids).map(Target::Slide)
                     },
                     InteractionLinkTarget::Url
                     | InteractionLinkTarget::OtherFile
                     | InteractionLinkTarget::OtherPresentation
                     | InteractionLinkTarget::Nil
-                    | InteractionLinkTarget::CustomShow => {
-                        Target::Url(definition?.target.clone().filter(|url| !url.is_empty())?)
-                    },
+                    | InteractionLinkTarget::CustomShow => Some(Target::Url(
+                        definition?.target.clone().filter(|url| !url.is_empty())?,
+                    )),
                 };
                 (target, definition)
             },
@@ -160,9 +202,9 @@ impl Click {
 }
 
 /// The slide a slide link's location (`slideId,slideNumber,title`) names.
-fn slide_of(definition: &Hyperlink, slide_ids: &[u32]) -> Option<Position> {
+fn slide_of(address: super::SlideAddress, slide_ids: &[u32]) -> Option<Position> {
     use super::SlideAddress;
-    let index = match definition.slide_address()? {
+    let index = match address {
         SlideAddress::Id(id) => slide_ids.iter().position(|&slide| slide == id)?,
         SlideAddress::Ordinal(index) if index < slide_ids.len() => index,
         SlideAddress::Ordinal(_) => return None,

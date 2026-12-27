@@ -271,7 +271,10 @@ impl Transaction {
             let Some(old) = old else { continue };
             let target = doc.slides()[old.get()].slide_id();
             let change = match order.get(&target) {
-                None => Change::Removed(old),
+                None => Change::Removed(
+                    old,
+                    matches!(address, SlideAddress::Ordinal(_)).then_some(target),
+                ),
                 Some(&new)
                     if matches!(address, SlideAddress::Ordinal(_)) && old.get() + 1 != new =>
                 {
@@ -311,7 +314,7 @@ impl Transaction {
 
 enum Change {
     Reactivated(Position),
-    Removed(Position),
+    Removed(Position, Option<u32>),
     Moved(u32, usize),
 }
 
@@ -353,7 +356,7 @@ impl Navigation {
                 continue;
             };
             match change {
-                Change::Reactivated(target) | Change::Removed(target) => {
+                Change::Reactivated(target) | Change::Removed(target, _) => {
                     let link = (id, target, owner, matches!(change, Change::Reactivated(_)));
                     if blocked.is_none_or(|prior| link < prior) {
                         blocked = Some(link);

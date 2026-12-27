@@ -1068,7 +1068,7 @@ fn resolve_nodes<'f>(
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     let mut seen = HashSet::new();
-    let nav = Nav::new(file);
+    let nav = Nav::for_edit(file);
     if let Some(path) = target.path() {
         let node = crate::path::resolve::get(&nav, path)?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
@@ -1104,7 +1104,7 @@ fn resolve_remove_nodes<'f>(
     limits: &SemanticLimits,
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
-    let nav = Nav::new(file);
+    let nav = Nav::for_edit(file);
     let mut push = |node: Node<'f>| -> Result<()> {
         let count = nodes
             .len()

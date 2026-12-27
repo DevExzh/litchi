@@ -659,7 +659,8 @@ fn plan_hyperlinks(
         let current = match node.element_item() {
             Some(Element::Hyperlink { click, .. }) => Some(click.as_ref().clone()),
             Some(Element::Run { piece, body, .. }) => {
-                if let Some(((start, end), click)) = super::super::elements::run_click(node)? {
+                if let Some(((start, end), click)) = super::super::elements::run_action(node, true)?
+                {
                     if !piece.owns_link(body, start, end) {
                         return Err(unsupported_target(
                             "the text hyperlink spans a different run range",
@@ -671,7 +672,7 @@ fn plan_hyperlinks(
                     None
                 }
             },
-            _ => super::super::elements::shape_click(node)?,
+            _ => super::super::elements::shape_action(node)?,
         };
         let click = match &assignment.link {
             Some(None) if matches!(assignment.tooltip, Some(Some(_))) => {
@@ -686,8 +687,9 @@ fn plan_hyperlinks(
                     .unwrap_or_else(|| current.and_then(|c| c.tooltip)),
             }),
             None => {
-                let mut click =
-                    current.ok_or_else(|| invalid("a tooltip requires an existing hyperlink"))?;
+                let mut click = current
+                    .and_then(litchi_ppt::hyperlink::ClickAction::resolved)
+                    .ok_or_else(|| invalid("a tooltip requires an existing hyperlink"))?;
                 if let Some(tip) = &assignment.tooltip {
                     click.tooltip = tip.clone();
                 }

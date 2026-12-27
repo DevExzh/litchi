@@ -149,6 +149,7 @@ impl<'f> Children<'f> {
         parent: &Node<'f>,
         kinds: KindSet<Kind>,
         charts: super::chart::Domain,
+        editing: bool,
     ) -> Self {
         let mut children = Self::of(parent, kinds);
         if parent.file().powerpoint95().is_some() {
@@ -319,13 +320,9 @@ impl<'f> Children<'f> {
                 Err(error) => failed = Some(error),
             }
         }
-        if let Item::Shape(shape) = parent.item()
-            && kinds.contains(Kind::Hyperlink)
-        {
-            match super::elements::shape_click(parent) {
-                Ok(Some(click)) => {
-                    extra.push(super::nav::hyperlink_node(parent, shape, None, click))
-                },
+        if kinds.contains(Kind::Hyperlink) {
+            match super::nav::hyperlink_node(parent, editing) {
+                Ok(Some(node)) => extra.push(node),
                 Ok(None) => {},
                 Err(error) => failed = Some(error),
             }
@@ -411,23 +408,6 @@ impl<'f> Children<'f> {
                     Ok(None) => {},
                     Err(error) => failed = Some(error),
                 }
-            }
-        }
-        if let Item::Element(element) = parent.item()
-            && kinds.contains(Kind::Hyperlink)
-            && let super::elements::Element::Run { shape, .. } = element.as_ref()
-        {
-            match super::elements::run_click(parent) {
-                Ok(Some((range, click))) => {
-                    extra.push(super::nav::hyperlink_node(
-                        parent,
-                        shape,
-                        Some(range),
-                        click,
-                    ));
-                },
-                Ok(None) => {},
-                Err(error) => failed = Some(error),
             }
         }
         if !extra.is_empty() || failed.is_some() {
