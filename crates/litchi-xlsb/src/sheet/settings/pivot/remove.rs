@@ -158,7 +158,7 @@ impl Package {
         let ordinal = book
             .worksheet_for_catalog_position(sheet)
             .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
-        let data = super::cells(&book, ordinal, &areas, None)?;
+        let data = super::cells(&book, ordinal, &[], &areas, Vec::new())?;
         stage.replace_worksheet(&old.owner, data)?;
         stage
             .opc_mut()?

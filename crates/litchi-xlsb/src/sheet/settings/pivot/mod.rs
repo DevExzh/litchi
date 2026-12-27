@@ -1,6 +1,8 @@
 //! Worksheet PivotTables, their saved cells and workbook cache bindings.
+mod change;
 mod parts;
 mod remove;
+mod settings;
 mod source;
 mod view;
 
@@ -77,7 +79,7 @@ impl Package {
             target.worksheet(),
             None,
         )?;
-        let data = cells(&book, ordinal, &grid.areas, Some(grid.cells))?;
+        let data = cells(&book, ordinal, &grid.areas, &[], grid.cells)?;
         stage.replace_worksheet(&uri, data)?;
         let (id, cache) = parts::cache(&mut stage, &source)?;
         let table = view::encode(
@@ -157,19 +159,18 @@ fn cells(
     book: &Workbook,
     ordinal: usize,
     areas: &[Rect],
-    output: Option<Vec<pivot::OutputCell>>,
+    old: &[Rect],
+    output: Vec<pivot::OutputCell>,
 ) -> Result<Vec<u8>> {
     let before = book.cell_values(ordinal)?;
     let mut clear = Vec::new();
     for cell in before.cells() {
         let r = cell.reference();
         let at = Cell::at(r.row(), r.column())?;
-        if areas.iter().any(|a| a.contains(at)) {
-            if output.is_none() {
-                clear.push(r)
-            } else if !matches!(cell.value(), Value::Blank) {
-                return Err(pivot::Error::Occupied(at).into());
-            }
+        if old.iter().any(|a| a.contains(at)) {
+            clear.push(r);
+        } else if areas.iter().any(|a| a.contains(at)) && !matches!(cell.value(), Value::Blank) {
+            return Err(pivot::Error::Occupied(at).into());
         }
     }
     let mut draft = before.into_draft();
@@ -177,7 +178,7 @@ fn cells(
         draft.scalar_assignment_guard(r)?;
         draft.remove(r)?;
     }
-    for (at, value, style) in output.unwrap_or_default() {
+    for (at, value, style) in output {
         let r = Reference::new(at.row().get(), at.column().get())?;
         draft.scalar_assignment_guard(r)?;
         let mut format = 0;

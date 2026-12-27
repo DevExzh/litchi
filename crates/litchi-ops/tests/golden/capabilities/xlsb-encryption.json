@@ -3747,7 +3747,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -3761,61 +3761,61 @@
         "name": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "style": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "showRowHeaders": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "showColHeaders": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "showRowStripes": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "showColStripes": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "showLastColumn": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rowGrandTotals": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "colGrandTotals": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "grandTotalCaption": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "layout": {
@@ -3827,7 +3827,7 @@
             "classic"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "subtotals": {
@@ -3837,13 +3837,13 @@
             "off"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "blankRows": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "grandTotals": {
@@ -3855,7 +3855,7 @@
             "cols"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "cacheId": {
@@ -3879,31 +3879,31 @@
         "source": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rows": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "cols": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "filters": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "values": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "fieldCount": {
@@ -3939,7 +3939,7 @@
         "repeatLabels": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "axisAsDataField": {
@@ -3969,19 +3969,19 @@
         "defaultSubtotal": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "position": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "aggregate": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "showDrill": {

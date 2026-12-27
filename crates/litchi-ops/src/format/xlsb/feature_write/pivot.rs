@@ -2,12 +2,15 @@
 use super::{
     Code, Commit, FileFormat, Path, Props, Result, Xlsb, authored, error, feature_path, xlsb,
 };
-use crate::format::workbook::objects::pivot::request::{parse, spelled};
+use crate::format::workbook::objects::{
+    Object,
+    pivot::request::{index, parse, spelled},
+};
 use litchi_core::edit::RefusalKind;
 use litchi_sheet::pivot::Error as PivotError;
 use xlsb::package::PackageError;
 
-fn refusal(e: PackageError, props: &Props<'_>) -> crate::Error {
+fn refusal(e: PackageError, props: &Props<'_>, first: Option<&str>) -> crate::Error {
     let (key, code, message) = match &e {
         PackageError::Refused(r) => (
             r.operation(),
@@ -26,7 +29,17 @@ fn refusal(e: PackageError, props: &Props<'_>) -> crate::Error {
         },
         _ => return authored(e),
     };
-    error(code, message).with_property_wire(spelled(key, props).unwrap_or(key))
+    let direct = spelled(key, props).or_else(|| {
+        matches!(key, "colGrandTotals" | "rowGrandTotals")
+            .then(|| spelled("grandTotals", props))
+            .flatten()
+    });
+    let code = if first.is_some() && direct.is_none() {
+        Code::UnsupportedProperty
+    } else {
+        code
+    };
+    error(code, message).with_property_wire(direct.or(first).unwrap_or(key))
 }
 
 impl Xlsb {
@@ -59,6 +72,35 @@ impl Xlsb {
             .map_err(authored)?;
         self.publish_pivot(commit, maximum)
     }
+
+    pub(super) fn set_pivot(
+        &self,
+        sheet: usize,
+        feature: &super::Feature,
+        props: &Props<'_>,
+        maximum: usize,
+    ) -> Result<Commit> {
+        let super::Data::Object(Object::Pivot(report)) = &feature.data else {
+            unreachable!("pivot path resolved to a different feature")
+        };
+        let request = parse(FileFormat::Xlsb, props, false, Some(report))?;
+        let mut keys = props.iter().map(|(key, _)| key.as_str());
+        let first = keys
+            .clone()
+            .find(|k| matches!(index(k, false), Some(11 | 17..=21 | 32..=34)))
+            .or_else(|| keys.next());
+        let commit = self
+            .editor_for_write()?
+            .change_pivot(
+                sheet,
+                feature.index as usize,
+                request,
+                xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
+            )
+            .map_err(|e| refusal(e, props, first))?;
+        self.publish_pivot(commit, maximum)
+    }
+
     pub(super) fn add_pivot(
         &self,
         sheet: usize,
@@ -73,7 +115,7 @@ impl Xlsb {
                 &request,
                 xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
             )
-            .map_err(|e| refusal(e, props))?;
+            .map_err(|e| refusal(e, props, None))?;
         Ok((
             self.publish_pivot(commit, maximum)?,
             feature_path(sheet, "pivottable", Some(i)),

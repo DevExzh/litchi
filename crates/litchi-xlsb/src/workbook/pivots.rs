@@ -103,7 +103,7 @@ pub(super) fn binding(view: &View, sheet: &str) -> Report {
     report
 }
 
-pub(super) fn read(
+pub(crate) fn read(
     bytes: &[u8],
     cache: Option<&[u8]>,
     sheet: &str,

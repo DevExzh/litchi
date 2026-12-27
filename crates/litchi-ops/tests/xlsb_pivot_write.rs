@@ -294,3 +294,99 @@ fn renaming_the_source_updates_both_views_of_a_shared_cache() {
         before.to_bytes().unwrap()
     );
 }
+#[test]
+fn set_recalculates_one_view_and_round_trips_every_key() {
+    let file = reports();
+    let before = file.to_bytes().unwrap();
+    for key in [
+        "name",
+        "style",
+        "showRowHeaders",
+        "showColHeaders",
+        "showRowStripes",
+        "showColStripes",
+        "showLastColumn",
+        "rowGrandTotals",
+        "colGrandTotals",
+        "grandTotals",
+        "grandTotalCaption",
+        "layout",
+        "subtotals",
+        "blankRows",
+        "repeatLabels",
+        "source",
+        "rows",
+        "cols",
+        "filters",
+        "values",
+    ] {
+        let value = prop(&file, FIRST, key);
+        let next = file
+            .set(FIRST, props! {Key::wire(key)=>value.as_str()})
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+        assert!(next.to_bytes().unwrap() == before, "{key}={value}");
+    }
+    for args in [
+        props! {Key::wire("pos")=>"L1",Key::wire("rows")=>"Year",Key::wire("cols")=>"",Key::wire("valueFields")=>"Amount:avg",Key::wire("layout")=>"tabular"},
+        props! {Key::wire("layout")=>"tabular",Key::wire("valueFields")=>"Amount:avg",Key::wire("cols")=>"",Key::wire("rows")=>"Year",Key::wire("pos")=>"L1"},
+    ] {
+        let edit = file.edit(|tx| tx.set(FIRST, args)).unwrap();
+        let next = edit.file();
+        assert_eq!(prop(next, FIRST, "rows"), "Year");
+        assert_eq!(prop(next, FIRST, "layout"), "tabular");
+        assert_eq!(prop(next, "/Sheet1/M5", "display"), "30");
+        assert_eq!(prop(next, "/Sheet1/G12", "display"), "15");
+        assert_eq!(prop(next, FIRST, "cacheId"), prop(next, SECOND, "cacheId"));
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(next)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == before
+        );
+    }
+}
+
+#[test]
+fn source_replacement_and_presentation_are_staged_per_report() {
+    let file = reports();
+    let first = prop(&file, FIRST, "cacheId");
+    let changed = file
+        .set(SECOND, props! {Key::wire("src")=>"A1:C3"})
+        .unwrap();
+    assert_ne!(prop(&changed, SECOND, "cacheId"), first);
+    assert_eq!(prop(&changed, FIRST, "cacheId"), first);
+    let back = changed
+        .set(SECOND, props! {Key::wire("src")=>"A1:D4"})
+        .unwrap();
+    assert_eq!(prop(&back, SECOND, "cacheId"), first);
+    let set = || props! {Key::wire("name")=>"Sales",Key::wire("style")=>"PivotStyleMedium9",Key::wire("bandedRows")=>true,Key::wire("repeatLabels")=>true,Key::wire("blankRows")=>true,Key::wire("subtotals")=>"off",Key::wire("grandTotals")=>"cols",Key::wire("grandTotalCaption")=>"Overall"};
+    let changed = back.set(FIRST, set()).unwrap();
+    let bytes = changed.to_bytes().unwrap();
+    let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    for (key, value) in [
+        ("name", "Sales"),
+        ("style", "PivotStyleMedium9"),
+        ("showRowStripes", "true"),
+        ("repeatLabels", "true"),
+        ("blankRows", "true"),
+        ("subtotals", "off"),
+        ("grandTotals", "cols"),
+        ("grandTotalCaption", "Overall"),
+        ("refreshOnLoad", "true"),
+    ] {
+        assert_eq!(prop(&reopened, FIRST, key), value, "{key}");
+    }
+    assert_eq!(prop(&reopened, SECOND, "grandTotals"), "both");
+    assert!(reopened.set(FIRST, set()).unwrap().to_bytes().unwrap() == bytes);
+    let next = reopened
+        .set(
+            FIRST,
+            props! {Key::wire("repeatLabels")=>false,Key::wire("subtotals")=>"on"},
+        )
+        .unwrap();
+    assert_eq!(prop(&next, FIRST, "repeatLabels"), "false");
+    assert_eq!(prop(&next, FIRST, "subtotals"), "on");
+}
