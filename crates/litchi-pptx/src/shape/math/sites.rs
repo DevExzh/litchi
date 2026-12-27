@@ -32,57 +32,83 @@ pub(crate) struct Block {
     pub(crate) range: Range<usize>,
     /// Whether either branch contains other drawings, including non-shapes.
     pub(crate) shared: bool,
-    /// The equations in the Choice branch's shape.
-    pub(crate) equations: usize,
-    /// Whether the Choice branch's shape holds text other than whitespace
-    /// besides its equations.
-    pub(crate) other_content: bool,
     /// Whether the Choice branch's shape holds markup-compatibility content
     /// of its own.
     pub(crate) nested: bool,
     /// The `mc:Choice` branches of the block.
     pub(crate) choices: usize,
     /// Direct text shapes in each branch, in document order.
-    pub(crate) choice_shapes: Vec<Range<usize>>,
-    pub(crate) fallback_shapes: Vec<Range<usize>>,
+    pub(crate) choice_shapes: Vec<Drawing>,
+    pub(crate) fallback_shapes: Vec<Drawing>,
     /// The `mc:Fallback` element, and whether it is empty (`<mc:Fallback/>`).
     pub(crate) fallback: Option<(Range<usize>, bool)>,
     /// The start tag of the `mc:Fallback` element.
     pub(crate) fallback_tag: Option<Range<usize>>,
-    /// The Choice shape's text anchor (`a:bodyPr@anchor`).
+}
+
+/// A direct shape in a compatibility branch. Only the matching fallback
+/// drawing can supply the preview, even when branch order differs.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Drawing {
+    pub(crate) range: Range<usize>,
+    pub(crate) id: Option<u32>,
+    pub(crate) body: Option<Range<usize>>,
+    /// The equations in the Choice branch's shape.
+    pub(crate) equations: usize,
+    /// Whether the Choice branch's shape holds text other than whitespace
+    /// besides its equations.
+    pub(crate) other_content: bool,
     pub(crate) anchor: Option<String>,
-    /// The `a:ext` start tag of the Choice shape's frame.
-    pub(crate) choice_extent: Option<Range<usize>>,
-    /// The `a:ext` start tag of the Fallback shape's frame.
-    pub(crate) fallback_extent: Option<Range<usize>>,
-    /// Whether the Choice shape resizes to its text (`a:spAutoFit`).
+    pub(crate) extent: Option<Range<usize>>,
     pub(crate) autofit: bool,
-    /// The Choice shape's text insets in EMU: left, top, right, bottom.
     pub(crate) insets: [i64; 4],
-    /// The `a:blip` start tag of the Fallback shape's picture fill.
     pub(crate) blip: Option<Range<usize>>,
-    /// A picture on the native shape belongs to that drawing.
-    pub(crate) choice_picture: bool,
-    /// The edit and placement locks PowerPoint puts on rendered previews.
-    pub(crate) preview_locks: bool,
-    /// Text bodies used to refresh a fallback without changing its fill.
-    pub(crate) bodies: Vec<Range<usize>>,
-    /// The whole `a:stretch` element of the Fallback shape's picture fill.
+    pub(crate) picture: bool,
+    preview_locks: bool,
     pub(crate) stretch: Option<Range<usize>>,
 }
 
-impl Block {
-    pub(crate) const fn preview(&self) -> bool {
-        self.blip.is_some() && self.preview_locks && !self.choice_picture
+impl Drawing {
+    pub(crate) const fn preview_of(&self, choice: &Self) -> bool {
+        self.blip.is_some() && self.preview_locks && !choice.picture && !self.other_content
     }
 
-    /// The drawing enclosing this equation, even in a shared Choice.
-    pub(crate) fn drawing(&self, at: usize) -> Result<Range<usize>> {
+    pub(crate) fn shape_id(&self) -> Result<u32> {
+        self.id
+            .ok_or_else(|| invalid("the equation shape has no ID"))
+    }
+}
+
+impl Block {
+    fn current(&mut self, choice: bool) -> Result<&mut Drawing> {
+        let shapes = if choice {
+            &mut self.choice_shapes
+        } else {
+            &mut self.fallback_shapes
+        };
+        shapes
+            .last_mut()
+            .ok_or_else(|| invalid("missing equation shape"))
+    }
+
+    pub(crate) fn drawing(&self, at: usize) -> Result<&Drawing> {
         self.choice_shapes
             .iter()
-            .find(|shape| shape.contains(&at))
-            .cloned()
+            .find(|shape| shape.range.contains(&at))
             .ok_or_else(|| invalid("the equation has no enclosing shape"))
+    }
+
+    pub(crate) fn choice_by_id(&self, id: u32) -> Result<&Drawing> {
+        self.choice_shapes
+            .iter()
+            .find(|shape| shape.id == Some(id))
+            .ok_or_else(|| invalid("the equation block has no matching Choice shape"))
+    }
+
+    pub(crate) fn fallback_by_id(&self, id: u32) -> Option<&Drawing> {
+        self.fallback_shapes
+            .iter()
+            .find(|shape| shape.id == Some(id))
     }
 }
 
@@ -248,10 +274,7 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                 match tag {
                     Tag::Block => {
                         block_index = blocks.len();
-                        blocks.push(Block {
-                            insets: DEFAULT_INSETS,
-                            ..Block::default()
-                        });
+                        blocks.push(Block::default());
                         owner = None;
                     },
                     Tag::Choice | Tag::Fallback => {
@@ -268,6 +291,20 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     Tag::Paragraph => paragraph_align = None,
                     Tag::Shape => {
                         owner = parent.map(|branch| (branch.block, branch.tag == Tag::Choice));
+                        if let Some((block, choice)) = owner {
+                            let block = &mut blocks[block];
+                            let shapes = if choice {
+                                &mut block.choice_shapes
+                            } else {
+                                &mut block.fallback_shapes
+                            };
+                            block.shared |= !shapes.is_empty();
+                            shapes.push(Drawing {
+                                range: start..end,
+                                insets: DEFAULT_INSETS,
+                                ..Drawing::default()
+                            });
+                        }
                     },
                     _ => {},
                 }
@@ -276,17 +313,16 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                         && stack[stack.len() - depth_from_shape].tag == Tag::Shape
                 };
                 if let Some((block, choice)) = owner {
-                    let record = &mut blocks[block];
+                    let record = blocks[block].current(choice)?;
                     match (space, local, parent_tag) {
-                        (Space::Dml, b"ext", Tag::Transform) if in_shape(3) => {
-                            let slot = if choice {
-                                &mut record.choice_extent
-                            } else {
-                                &mut record.fallback_extent
-                            };
-                            if slot.is_none() {
-                                *slot = Some(start..end);
-                            }
+                        (Space::Pml, b"cNvPr", _) if in_shape(2) && record.id.is_none() => {
+                            record.id = integer_attribute(element, b"id")
+                                .and_then(|id| u32::try_from(id).ok());
+                        },
+                        (Space::Dml, b"ext", Tag::Transform)
+                            if in_shape(3) && record.extent.is_none() =>
+                        {
+                            record.extent = Some(start..end);
                         },
                         (Space::Dml, b"spAutoFit", Tag::BodyProperties) if choice => {
                             record.autofit = true;
@@ -297,8 +333,8 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                                     .iter()
                                     .all(|key| integer_attribute(element, key) == Some(1));
                         },
-                        (Space::Dml, b"blipFill", Tag::ShapeProperties) if choice => {
-                            record.choice_picture = true;
+                        (Space::Dml, b"blipFill", Tag::ShapeProperties) => {
+                            record.picture = true;
                         },
                         (Space::Dml, b"blip", Tag::BlipFill)
                             if !choice && record.blip.is_none() =>
@@ -360,30 +396,34 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     if stack.len() > MAX_DEPTH {
                         return Err(invalid("the slide is nested too deeply"));
                     }
+                } else if tag == Tag::TextBody
+                    && let Some((index, choice)) = owner
+                {
+                    blocks[index].current(choice)?.body = Some(start..end);
                 } else if tag == Tag::Stretch
                     && let Some((block, false)) = owner
-                    && blocks[block].stretch.is_none()
+                    && blocks[block].current(false)?.stretch.is_none()
                 {
-                    blocks[block].stretch = Some(start..end);
+                    blocks[block].current(false)?.stretch = Some(start..end);
                 }
             },
             Event::Text(ref text) => {
                 if let Some(frame) = stack.last()
                     && frame.tag == Tag::Text
                     && math.is_none()
-                    && let Some((block, true)) = frame.owner
-                    && text.iter().any(|byte| !byte.is_ascii_whitespace())
+                    && let Some((block, choice)) = frame.owner
+                    && std::str::from_utf8(text).is_ok_and(|text| !text.trim().is_empty())
                 {
-                    blocks[block].other_content = true;
+                    blocks[block].current(choice)?.other_content = true;
                 }
             },
             Event::GeneralRef(_) | Event::CData(_) => {
                 if let Some(frame) = stack.last()
                     && frame.tag == Tag::Text
                     && math.is_none()
-                    && let Some((block, true)) = frame.owner
+                    && let Some((block, choice)) = frame.owner
                 {
-                    blocks[block].other_content = true;
+                    blocks[block].current(choice)?.other_content = true;
                 }
             },
             Event::End(_) => {
@@ -402,19 +442,12 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     Tag::Block => blocks[frame.block].range = frame.start..end,
                     Tag::Shape => {
                         if let Some((index, choice)) = frame.owner {
-                            let block = &mut blocks[index];
-                            let shapes = if choice {
-                                &mut block.choice_shapes
-                            } else {
-                                &mut block.fallback_shapes
-                            };
-                            block.shared |= !shapes.is_empty();
-                            shapes.push(frame.start..end);
+                            blocks[index].current(choice)?.range.end = end;
                         }
                     },
                     Tag::TextBody => {
-                        if let Some((block, _)) = frame.owner {
-                            blocks[block].bodies.push(frame.start..end);
+                        if let Some((index, choice)) = frame.owner {
+                            blocks[index].current(choice)?.body = Some(frame.start..end);
                         }
                     },
                     Tag::Fallback => {
@@ -424,9 +457,9 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                     },
                     Tag::Stretch => {
                         if let Some((block, false)) = frame.owner
-                            && blocks[block].stretch.is_none()
+                            && blocks[block].current(false)?.stretch.is_none()
                         {
-                            blocks[block].stretch = Some(frame.start..end);
+                            blocks[block].current(false)?.stretch = Some(frame.start..end);
                         }
                     },
                     _ => {},
@@ -639,23 +672,25 @@ mod tests {
         assert_eq!(&xml[site.element.clone()], MATH);
         assert!(xml[site.content.clone()].starts_with("<m:oMath "));
         let block = &blocks[site.block.unwrap()];
-        assert!(!block.shared && block.autofit && !block.other_content);
-        assert_eq!(block.equations, 1);
-        assert_eq!(block.insets, [10, 45_720, 91_440, 20]);
+        let native = &block.choice_shapes[0];
+        let fallback = &block.fallback_shapes[0];
+        assert!(!block.shared && native.autofit && !native.other_content);
+        assert_eq!(native.equations, 1);
+        assert_eq!(native.insets, [10, 45_720, 91_440, 20]);
         assert_eq!(
-            &xml[block.choice_extent.clone().unwrap()],
+            &xml[native.extent.clone().unwrap()],
             r#"<a:ext cx="3" cy="4"/>"#
         );
         assert_eq!(
-            &xml[block.fallback_extent.clone().unwrap()],
+            &xml[fallback.extent.clone().unwrap()],
             r#"<a:ext cx="3" cy="4"/>"#
         );
         assert_eq!(
-            &xml[block.blip.clone().unwrap()],
+            &xml[fallback.blip.clone().unwrap()],
             r#"<a:blip r:embed="rId9"/>"#
         );
         assert_eq!(
-            &xml[block.stretch.clone().unwrap()],
+            &xml[fallback.stretch.clone().unwrap()],
             "<a:stretch><a:fillRect/></a:stretch>"
         );
         assert!(xml[block.range.clone()].starts_with("<mc:AlternateContent>"));
@@ -685,7 +720,10 @@ mod tests {
             let (sites, blocks) = scan(xml.as_bytes()).unwrap();
             let site = sites.last().unwrap();
             let block = &blocks[site.block.unwrap()];
-            assert!(block.other_content || block.nested, "{extra}");
+            assert!(
+                block.choice_shapes[0].other_content || block.nested,
+                "{extra}"
+            );
             assert_eq!(block.nested, extra.contains("AlternateContent"), "{extra}");
         }
         assert!(scan(b"<p:sld><a14:m>").is_err());

@@ -946,4 +946,5 @@ fn picture_fills_are_not_equation_previews() -> Result<()> {
     Ok(())
 }
 
+mod previews;
 mod run_sizes;

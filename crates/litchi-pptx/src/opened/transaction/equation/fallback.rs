@@ -4,18 +4,7 @@ use std::ops::Range;
 
 use litchi_drawingml::math::{linear_run, tag_name};
 
-use super::{Block, Error, Result, Splice, cnvpr_id, invalid, sites};
-
-impl Block {
-    pub(super) fn choice_by_id(&self, xml: &[u8], id: u32) -> Result<Range<usize>> {
-        for shape in &self.choice_shapes {
-            if cnvpr_id(&xml[shape.clone()])? == Some(id) {
-                return Ok(shape.clone());
-            }
-        }
-        Err(invalid("the equation block has no matching Choice shape"))
-    }
-}
+use super::{Error, Result, Splice, invalid, sites};
 
 /// The edit that gives block `index` of `xml` a text Fallback: a copy of
 /// its Choice shape in which every equation is a run of its linear form,
@@ -26,26 +15,22 @@ pub(super) fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<
     let block = blocks
         .get(index)
         .ok_or_else(|| invalid("the equation block disappeared"))?;
-    let mut shape = block.choice_by_id(xml, id)?;
-    // A background picture is user content. Preserve its whole shape,
-    // refreshing only the linear text from the corresponding Choice.
+    let choice = block.choice_by_id(id)?;
+    let target = block.fallback_by_id(id);
+    let mut shape = choice.range.clone();
     let mut body = None;
-    if block.blip.is_some() && !block.preview() {
-        let text = |range: &Range<usize>| block.bodies.iter().find(|b| range.contains(&b.start));
-        for target in &block.fallback_shapes {
-            if cnvpr_id(&xml[target.clone()])? == Some(id)
-                && let Some(from) = text(&shape)
-            {
-                shape = from.clone();
-                body = text(target).cloned().or_else(|| {
-                    // A background-only shape may not have a text body yet.
-                    let end =
-                        target.start + xml[target.clone()].iter().rposition(|b| *b == b'<')?;
-                    Some(end..end)
-                });
-                break;
-            }
-        }
+    if let Some(other) = target
+        && other.picture
+        && !other.preview_of(choice)
+        && let Some(from) = &choice.body
+    {
+        // A background picture belongs to the shape. Refresh only its text.
+        shape = from.clone();
+        body = other.body.clone().or_else(|| {
+            let end =
+                other.range.start + xml[other.range.clone()].iter().rposition(|b| *b == b'<')?;
+            Some(end..end)
+        });
     }
     let mut copy = Splice::default();
     for site in sites
@@ -64,14 +49,11 @@ pub(super) fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<
     if let Some(target) = body {
         return Ok((target, copy));
     }
-    if block.shared {
-        // Only a corresponding fallback shape belongs to this equation.
-        // Never create or discard another drawing to make the branches match.
-        for target in &block.fallback_shapes {
-            if cnvpr_id(&xml[target.clone()])? == Some(id) {
-                return Ok((target.clone(), copy));
-            }
-        }
+    if let Some(other) = target {
+        return Ok((other.range.clone(), copy));
+    }
+    if block.shared || !block.fallback_shapes.is_empty() {
+        // No corresponding shape in this fallback.
         return Ok((0..0, String::new()));
     }
     let block_name = tag_name(&xml[block.range.clone()])?;

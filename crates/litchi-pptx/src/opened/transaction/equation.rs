@@ -24,8 +24,8 @@ use fallback::text_fallback;
 
 use litchi_drawingml::math::{
     A14, Bindings, FALLBACK_FILL, FALLBACK_LOCKS, Form, HostRun, MCE, Prepared, carry_declarations,
-    cnvpr_id, fallback_picture, fitted, horizontal, max_raw_shape_id, render,
-    require_declared_prefixes, root_bindings, tag_name, vertical,
+    fallback_picture, fitted, horizontal, max_raw_shape_id, render, require_declared_prefixes,
+    root_bindings, tag_name, vertical,
 };
 use litchi_equation::Justification;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -244,9 +244,9 @@ fn editable_block(block: &Block, operation: &'static str) -> Result<()> {
     Ok(())
 }
 
-/// Whether the block's shape holds this one equation and no other text.
-const fn equation_only(block: &Block) -> bool {
-    !block.shared && block.equations == 1 && !block.other_content
+/// Whether this shape holds only the addressed equation.
+const fn equation_only(drawing: &sites::Drawing) -> bool {
+    drawing.equations == 1 && !drawing.other_content
 }
 
 impl Edit {
@@ -561,9 +561,9 @@ impl Edit {
         let mut held = None;
         'search: for (index, block) in blocks.iter().enumerate() {
             for shape in &block.choice_shapes {
-                if cnvpr_id(&xml[shape.clone()])? == Some(shape_id) {
+                if shape.id == Some(shape_id) {
                     editable_block(block, OPERATION)?;
-                    held = Some((index, shape.clone()));
+                    held = Some((index, shape.range.clone()));
                     break 'search;
                 }
             }
@@ -636,10 +636,12 @@ impl Edit {
         let choice = after_blocks
             .get(block)
             .ok_or_else(|| invalid("the equation block disappeared"))?
-            .choice_by_id(&next, shape_id)?;
+            .choice_by_id(shape_id)?;
         let index = after
             .iter()
-            .rposition(|site| choice.start <= site.element.start && site.element.end <= choice.end)
+            .rposition(|site| {
+                choice.range.start <= site.element.start && site.element.end <= choice.range.end
+            })
             .ok_or_else(|| invalid("the added equation did not round-trip"))?;
         let candidate = self.working.clone();
         self.publish_equation_edit(
@@ -709,17 +711,20 @@ impl Edit {
             && !block.shared
             && xml[block.range.clone()]
                 .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
-            && let Some(size) = sites::text_end(&xml[drawing.clone()])?.and_then(|end| end.size)
+            && let Some(size) =
+                sites::text_end(&xml[drawing.range.clone()])?.and_then(|end| end.size)
         {
             size::size_runs(&mut prepared.omml, size, dml, &bindings, max_patch_bytes)?;
         }
         if prepared.omml == old.trim() {
             return Ok(None);
         }
-        let shape_id =
-            cnvpr_id(&xml[drawing])?.ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let shape_id = drawing.shape_id()?;
         let mut splice = Splice::default();
-        let candidate = if equation_only(block) && block.preview() {
+        let preview = block
+            .fallback_by_id(shape_id)
+            .filter(|other| equation_only(drawing) && other.preview_of(drawing));
+        let candidate = if let Some(other) = preview {
             let inherited = self.placeholder_inheritance(&selected.part_name, &xml, shape_id)?;
             let picture = render(
                 &prepared.omml,
@@ -727,7 +732,7 @@ impl Edit {
                     .or(inherited.text_size_pt)
                     .unwrap_or(DEFAULT_FONT_SIZE_PT),
             )?;
-            let blip = block
+            let blip = other
                 .blip
                 .clone()
                 .ok_or_else(|| invalid("the equation fallback has no picture"))?;
@@ -738,9 +743,9 @@ impl Edit {
             // the shape fits its text, otherwise its own or its
             // placeholder's; a placeholder frame that cannot be found is
             // taken as the picture's.
-            let frame = match (&block.choice_extent, &block.fallback_extent) {
-                (Some(choice), Some(fallback)) if block.autofit => {
-                    let size = fitted(&picture, block.insets)?;
+            let frame = match (&drawing.extent, &other.extent) {
+                (Some(choice), Some(fallback)) if drawing.autofit => {
+                    let size = fitted(&picture, drawing.insets)?;
                     resize(&mut splice, &xml, choice, size)?;
                     resize(&mut splice, &xml, fallback, size)?;
                     Some(size)
@@ -750,9 +755,9 @@ impl Edit {
             };
             let frame = match frame {
                 Some(frame) => frame,
-                None => fitted(&picture, block.insets)?,
+                None => fitted(&picture, drawing.insets)?,
             };
-            if let Some(stretch) = block.stretch.clone() {
+            if let Some(stretch) = other.stretch.clone() {
                 splice.replace(stretch, FALLBACK_FILL);
             }
             let place = (
@@ -760,9 +765,14 @@ impl Edit {
                     &prepared.omml,
                     site.align.as_deref().and_then(|token| token.parse().ok()),
                 )?,
-                vertical(block.anchor.as_deref().and_then(|token| token.parse().ok())),
+                vertical(
+                    drawing
+                        .anchor
+                        .as_deref()
+                        .and_then(|token| token.parse().ok()),
+                ),
             );
-            let png = fallback_picture(&picture, frame, block.insets, place)?;
+            let png = fallback_picture(&picture, frame, drawing.insets, place)?;
             let part_name = free_part_name(&self.working, "/ppt/media/image", ".png")?;
             let mut candidate = self.working.clone();
             candidate.try_add_part(Box::new(BlobPart::new(
@@ -782,7 +792,7 @@ impl Edit {
             self.working.clone()
         };
         let mut next = splice.apply(&xml, shape_limits.output_bytes())?;
-        if !(equation_only(block) && block.preview()) {
+        if preview.is_none() {
             let (range, fallback) = text_fallback(&next, index, shape_id)?;
             let mut splice = Splice::default();
             splice.replace(range, fallback);
@@ -831,12 +841,16 @@ impl Edit {
         let (sites, blocks) = sites::scan(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, "remove_equation")?;
         let block = &blocks[index];
-        let shape_id = cnvpr_id(&xml[block.drawing(site.element.start)?])?
-            .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let drawing = block.drawing(site.element.start)?;
+        let shape_id = drawing.shape_id()?;
+        let unwrap = !block.shared
+            && block.fallback_shapes.iter().all(|other| {
+                other.id == Some(shape_id) && (!other.picture || other.preview_of(drawing))
+            });
         let mut splice = Splice::default();
-        if equation_only(block)
-            && !block.choice_picture
-            && (block.blip.is_none() || block.preview())
+        if unwrap
+            && equation_only(drawing)
+            && !drawing.picture
             && xml[block.range.clone()]
                 .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
         {
@@ -861,11 +875,9 @@ impl Edit {
             .get(index)
             .ok_or_else(|| invalid("the equation block disappeared"))?;
         let mut splice = Splice::default();
-        if !staged_block.shared
-            && staged_block.equations == 0
-            && (block.blip.is_none() || block.preview() || block.choice_picture)
-        {
-            let choice_shape = staged_block.drawing(site.element.start)?;
+        let remaining = staged_block.choice_by_id(shape_id)?;
+        if unwrap && remaining.equations == 0 {
+            let choice_shape = remaining.range.clone();
             // No equation is left: the shape stands without the block, with
             // the block's declarations it relies on.
             let shape = carry_declarations(
