@@ -34,11 +34,29 @@ pub(super) fn part_limit() -> Xml {
     )
 }
 
+// Large plain strings need no per-character expansion. Check the XML
+// delimiters and the SpreadsheetML escape introducer in bulk. Leave
+// control characters and non-ASCII input to the writer's encoder.
+#[inline(never)]
+pub(super) fn text_size(text: &str) -> usize {
+    let b = text.as_bytes();
+    if b.len() >= 128
+        && b.is_ascii()
+        && memchr::memchr3(b'&', b'<', b'>', b).is_none()
+        && memchr::memchr3(b'"', b'\'', b'_', b).is_none()
+        && b.iter().copied().min() >= Some(b' ')
+    {
+        b.len()
+    } else {
+        Patch::inline_string_xml_len(text)
+    }
+}
+
 pub(in crate::batch::dump) fn payload(props: &Props<'_>) -> usize {
     props
         .iter()
         .filter_map(|(_, v)| v.as_text())
-        .map(Patch::inline_string_xml_len)
+        .map(text_size)
         .sum()
 }
 
@@ -519,5 +537,15 @@ fn short_tabs_do_not_break_the_scalar_run_at_the_history_limit() {
         assert_eq!(out.warnings.is_empty(), count == 350);
         assert_eq!(out.items[kept - 1].kind.as_deref(), Some("sheet"));
         assert_eq!(out.items[kept].path.as_deref(), Some("/sheet[1]/A1"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn plain_string_sizing_agrees_with_the_native_encoder() {
+    for suffix in ["", "&", "<", ">", "'", "\"", "_x000D_", "\r", "\u{7}", "ä"] {
+        let mut text = "x".repeat(256);
+        text.push_str(suffix);
+        assert_eq!(text_size(&text), Patch::inline_string_xml_len(&text));
     }
 }

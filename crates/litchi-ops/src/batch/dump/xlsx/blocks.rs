@@ -46,11 +46,8 @@ pub(in crate::batch::dump) fn compact(out: &mut Out, sheets: usize, reserve: usi
             .saturating_mul(bytes - scalar_bytes)
             .saturating_mul(2)
             .saturating_add(scalar_history);
-        if history < limits.max_snapshot_bytes()
-            && bytes.saturating_mul(7) < limit.bytes
-            && rows.saturating_mul(8) < limit.attributes
-        {
-            if bytes < limit.events {
+        if history < limits.max_snapshot_bytes() && rows.saturating_mul(8) < limit.attributes {
+            if bytes < limit.events && bytes.saturating_mul(7) < limit.bytes {
                 return Vec::new();
             }
             // Check the actual XML when entity references could exhaust
@@ -162,9 +159,7 @@ fn fit_grid(out: &mut Out, sheets: usize) -> Vec<Xml> {
             .get(Key::wire("formula"))
             .and_then(crate::PropValue::as_text);
         let inline = text.is_some() && p.get(Key::wire("type")).is_none();
-        let payload = text
-            .or(formula)
-            .map_or(24, litchi_xlsx::workbook::Patch::inline_string_xml_len);
+        let payload = text.or(formula).map_or(24, super::history::text_size);
         let mut xml = if inline {
             Xml::new(
                 r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len(),
@@ -281,16 +276,16 @@ fn references_in_a_shared_string_each_consume_an_xml_event() {
 #[test]
 fn plain_text_bytes_are_not_xml_events() {
     let mut out = Out::new(litchi_core::FileFormat::Xlsx);
-    for row in 1..=32 {
+    for row in 1..=200 {
         out.set(
             &format!("/sheet[1]/A{row}"),
-            Props::new().with(Key::wire("value"), "x".repeat(32_000)),
+            Props::new().with(Key::wire("value"), "x".repeat(25_000)),
         );
     }
     compact(&mut out, 1, 0);
     assert!(out.warnings.is_empty());
-    assert_eq!(out.items.len(), 32);
-    assert_eq!(out.items[31].path.as_deref(), Some("/sheet[1]/A32"));
+    assert_eq!(out.items.len(), 200);
+    assert_eq!(out.items[199].path.as_deref(), Some("/sheet[1]/A200"));
 }
 
 #[cfg(test)]
