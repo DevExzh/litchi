@@ -54,12 +54,30 @@ fn compressed_history_bounds_both_replay_modes() {
         }
         rows.push(json!({"command":"add","parent":"/body","type":"table","props":{"rows":1+pick(6),"cols":1+pick(4)}}));
         rows.push(json!({"command":"set","path":"/","props":{"title":"Guide","docDefaults.fontSize":"14pt","marginGutter":"12pt","pageWidth":"21cm"}}));
+        for n in 0..=pick(6) {
+            let mut props = json!({"text": "A & B's <note> ".repeat(pick(20)), "author":"Ed",
+                                   "initials":"EA", "date":"2026-01-01", "done":pick(2) == 1});
+            if n == 0 {
+                props["range"] = json!(true);
+                props["endParagraph"] = json!(count);
+            } else {
+                props["parentId"] = json!(1 + pick(n));
+            }
+            rows.push(
+                json!({"command":"add", "parent":"/body/p[1]", "type":"comment","props":props}),
+            );
+        }
         let wire = serde_json::to_vec(&rows).unwrap();
         let source = from_bytes(&wire, &SourceLimits::default()).unwrap();
         let file = blank.batch(&source, BatchMode::Atomic).unwrap().into_file();
         let dump = file.dump().unwrap();
         let items = dump.items();
         commands += items.len();
+        assert!(
+            items
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("comment"))
+        );
         assert!(certainly_fits(items));
         for end in [items.len() / 2, items.len()] {
             let items = &items[..end];
@@ -119,6 +137,10 @@ fn ordinary_guides_fit_without_a_trial() {
             }
             push("run", props);
         }
+        push(
+            "comment",
+            Props::from_wire([("text", "check"), ("author", "Ed")]),
+        );
         let mut set = BatchItem::new("set");
         set.props = Some(Props::from_wire([
             ("title", "Guide"),
@@ -126,5 +148,16 @@ fn ordinary_guides_fit_without_a_trial() {
         ]));
         items.push(set);
         assert!(certainly_fits(&items));
+    }
+}
+
+#[test]
+fn a_comment_with_many_xml_events_needs_a_trial() {
+    use crate::{BatchItem, Props};
+    for field in ["text", "author", "initials"] {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("comment".into());
+        item.props = Some(Props::from_wire([(field, "&".repeat(1_000_000))]));
+        assert!(!certainly_fits(&[item]), "{field}");
     }
 }

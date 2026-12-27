@@ -176,22 +176,18 @@ fn extra(runs: &[usize], prefix: std::ops::Range<usize>) -> usize {
         - runs.partition_point(|&offset| offset <= prefix.start)
 }
 
-/// Comments form a separate append run. Do not retain that run if replay
-/// would lose another object or exceed a transaction limit.
-pub(in crate::batch::dump) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
+/// Append comments after all commands that reconstruct the document.
+/// Every reply depends only on an earlier comment, so any prefix is valid.
+pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() {
-        return Ok(());
+        return;
     }
     // A flattened native list inserts paragraphs in the replay. Shift
     // absolute range endpoints past all list paragraphs preceding them.
     let lists = std::mem::take(&mut out.marks.lists);
     let before = out.items.len();
-    // Reserve only the room left by the body, regions and metadata.
-    // Reply links refer to earlier entries, so any prefix is replayable.
-    let limits = crate::transaction::SemanticLimits::default();
-    let mut pending = std::mem::take(&mut out.marks.comments);
+    let pending = std::mem::take(&mut out.marks.comments);
     let count = pending.len();
-    pending.truncate(limits.max_operations().saturating_sub(before));
     out.items.reserve_exact(pending.len());
     for (path, mut props, prefix) in pending {
         let shift = extra(&out.marks.extra_runs, prefix);
@@ -212,11 +208,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, blank: &crate::File) -> Resu
         }
         out.add(&path, ElementKind::Comment, props);
     }
-    if out.items.len() > before
-        && !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?
-    {
-        out.items.truncate(before);
-    }
+    super::metadata::limits::settle_tail(out, before);
     if out.items.len() - before < count {
         warn(
             out,
@@ -224,7 +216,6 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, blank: &crate::File) -> Resu
             "dump skipped ODT comments to stay within the replay limits",
         );
     }
-    Ok(())
 }
 
 #[inline(never)]
@@ -241,29 +232,12 @@ fn comment(
         warn(out, 128, "dump skipped oversized ODT comments");
         return Ok(());
     }
-    // Include every escaped field in the same conservative XML event
-    // budget used by the coalesced writer. Do this before adding any item.
-    let mut charge = 0usize;
     let fields = [
         ("text", Some(std::borrow::Cow::Owned(text))),
         ("author", leaf.author()),
         ("date", leaf.date()),
         ("initials", leaf.initials()),
     ];
-    for (_, value) in &fields {
-        if let Some(value) = value {
-            charge = charge.saturating_add(litchi_odt::body::authored_size(
-                leaf.body(),
-                value,
-                &Default::default(),
-                &Default::default(),
-            ));
-        }
-    }
-    if charge > crate::format::odt::write::coalesce::MAX_RUN_AUTHORED - 1024 {
-        warn(out, 128, "dump skipped oversized ODT comments");
-        return Ok(());
-    }
     for (key, value) in fields {
         if let Some(value) = value {
             if key == "text" {

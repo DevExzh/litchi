@@ -532,3 +532,22 @@ fn comment_dump_counts_a_link_replayed_as_plain_text() {
         &[("runStart", "1"), ("runEnd", "2")],
     );
 }
+
+#[test]
+fn escaped_comment_that_fits_real_replay_is_retained() {
+    let message = "&".repeat(375_000);
+    let file = super::regressions::document(
+        "",
+        &format!(
+            "<text:p>body<office:annotation><text:p><![CDATA[{message}]]></text:p></office:annotation></text:p>"
+        ),
+    );
+    let dump = file.dump().unwrap();
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(copy.file().query("comment").unwrap().count(), 1);
+        assert!(text(copy.file(), "/body/p[1]/comment[1]") == message);
+    }
+    assert!(!warned(&dump, "comment"));
+}

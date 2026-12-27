@@ -1,4 +1,4 @@
-//! Only the new document settings may be omitted to make replay fit.
+//! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
 use crate::batch::dump::trial;
 
@@ -54,6 +54,25 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
     }
 }
 
+/// Earlier commands, including any document settings that fit, are required.
+/// The new suffix is in dependency order. Keep a replayable prefix
+/// under the same trial policy as other optional dump content.
+pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
+    if certainly_fits(&out.items) {
+        return;
+    }
+    let mut ranks = vec![0; required];
+    ranks.extend(1..=(out.items.len() - required) as u32);
+    trial::settle(
+        out.format,
+        &mut out.items,
+        &mut ranks,
+        true,
+        &retained,
+        &mut |_, _, _| {},
+    );
+}
+
 /// The wire item limit counts the declaration. Staging applies within an
 /// edit, so charging all the payloads together also covers grouped appends.
 fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
@@ -102,6 +121,11 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             Some("paragraph") => 96 + 64 * count,
             // A run carries its text and may name a shared automatic style.
             Some("run") => 32 + 48 * count.saturating_sub(1),
+            // Both markers and their name, metadata and paragraph. A large
+            // field may also hit the XML event or patch limit after escaping.
+            // Only a trial can clear it, even in an otherwise tiny document.
+            Some("comment") if payload > 64 * 1024 => return usize::MAX,
+            Some("comment") => 160 + 48 * count,
             // The wire payload already includes the base64 expansion.
             Some("picture") => 1024 + 96 * count,
             Some("table") => rows

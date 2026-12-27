@@ -226,13 +226,10 @@ pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
 }
 
 fn body_inline(item: &BatchItem<'_>) -> bool {
-    // Comments are emitted after all runs, including those in tables.
-    item.kind.as_deref() == Some("comment")
-        || item
-            .parent
-            .as_deref()
-            .or(item.path.as_deref())
-            .is_some_and(|path| path.starts_with("/body/p["))
+    item.parent
+        .as_deref()
+        .or(item.path.as_deref())
+        .is_some_and(|path| path.starts_with("/body/p["))
 }
 
 /// One literal space between words needs no expansion. Encoded references,
