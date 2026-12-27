@@ -128,10 +128,24 @@ fn compatibility_names_use_the_native_worksheet_call() {
 }
 
 #[test]
-fn the_volatile_marker_counts_towards_the_formula_limit() {
+fn omit_only_the_volatile_marker_at_the_token_limit() {
     let expression = "A1+".repeat(2047) + "RAND()";
     let encoded = Compiler::compile(&expression).unwrap();
     assert!(encoded.rgce.starts_with(&[0x19, 1, 0, 0]));
     assert_eq!(encoded.rgce.len(), 16_383);
-    assert!(Compiler::compile(&(expression + "+1")).is_err());
+    // Excel recalculates the unmarked expression and preserves its tokens.
+    let long = expression + "*0";
+    let unmarked = Compiler::compile(&long).unwrap();
+    assert_eq!(unmarked.rgce.len(), 16_383);
+    assert!(!unmarked.rgce.starts_with(&[0x19, 1]));
+    let tokens = Parser::new(&unmarked.rgce, Limits::DEFAULT)
+        .parse()
+        .unwrap();
+    let displayed = crate::formula::Compiler::try_tokens_to_string(&tokens).unwrap();
+    assert_eq!(Compiler::compile(&displayed).unwrap(), unmarked);
+    assert_eq!(
+        Compiler::compile(&(long.clone() + "%")).unwrap().rgce.len(),
+        16_384
+    );
+    assert!(Compiler::compile(&(long + "%%")).is_err());
 }
