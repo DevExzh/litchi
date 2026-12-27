@@ -215,6 +215,15 @@ impl<'f> Node<'f> {
                 "view depth exceeds the supported recursion limit",
             ));
         }
+        // Reading section children switches Pages to its complete tree.
+        // Select it before visiting body tables so the renderer can reuse them.
+        #[cfg(feature = "pages")]
+        if options.depth > 1
+            && self.at == At::ROOT
+            && self.file.pages().is_some_and(|p| !p.sections().is_empty())
+        {
+            self.file.expand_all();
+        }
         self.preflight(
             options.depth,
             &mut (options.max_nodes as usize),
