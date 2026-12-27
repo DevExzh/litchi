@@ -447,3 +447,28 @@ fn dangling_story_reference_is_not_used_as_a_new_definition_id() {
     assert!(doc.list_overrides().iter().all(|l| l.index != 2));
     assert_eq!(prop(&after, 3, "numId").as_deref(), Some("3"));
 }
+
+#[test]
+fn missing_override_ordinals_cannot_show_a_different_lists_marker_in_word() {
+    let base=open_bytes(br"{\rtf1\ansi\sectd{\header\pard\ls2\ilvl0 H\par}{\footer\pard\ls3\ilvl0 F\par}\pard Body\par}".as_slice()).unwrap();
+    let first = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Explicit","listStyle":"ordered","numId":1}}"#;
+    let next = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Auto","listStyle":"bullet"}}"#;
+    let combined = edit(&base, &format!("[{first},{next}]"));
+    let separate = edit(&edit(&base, &format!("[{first}]")), &format!("[{next}]"));
+    for result in [combined, separate] {
+        let doc = litchi_rtf::Package::from_bytes(&result.to_bytes().unwrap()).unwrap();
+        let overrides = doc.list_overrides();
+        assert_eq!(overrides.len(), 4);
+        for entry in &overrides[1..3] {
+            let level = &doc.raw().list_table().get(entry.list_id).unwrap().levels[0];
+            assert_eq!(level.level_type, litchi_rtf::ListLevelType::None);
+            assert!(level.number_text.is_empty());
+        }
+        assert_eq!(prop(&result, 3, "numId").as_deref(), Some("4"));
+        assert!(
+            doc.list_overrides()
+                .iter()
+                .all(|x| !matches!(x.index, 2 | 3))
+        );
+    }
+}

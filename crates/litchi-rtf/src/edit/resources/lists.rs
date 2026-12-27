@@ -11,6 +11,7 @@ pub(super) struct Lists {
     definitions: ListTable<'static>,
     overrides: ListOverrideTable,
     next: i32,
+    unused: i32,
     unresolved: std::collections::HashSet<i32>,
 }
 
@@ -44,16 +45,19 @@ impl RunTables {
                 .max()
                 .unwrap_or(0)
                 .max(0);
-            // Word can fall back to a definition when an override is
-            // missing. Keep those numbers free in both tables.
+            // Keep unbound references free in both tables. Negative IDs
+            // are reserved separately for unnumbered slots.
             let mut unresolved = self
                 .layout
                 .as_ref()
                 .map(|l| l.list_refs.clone())
                 .unwrap_or_default();
             for entry in self.source.list_overrides() {
-                unresolved.remove(&entry.index);
+                if entry.index > 0 {
+                    unresolved.remove(&entry.index);
+                }
             }
+            unresolved.extend(self.source.lists().iter().map(|l| l.id).filter(|&n| n < 0));
             Box::new(Lists {
                 next,
                 unresolved,
@@ -68,6 +72,27 @@ impl RunTables {
             if !lists.unresolved.contains(&lists.next) {
                 break;
             }
+        }
+        // When there is no matching override Word also tries the one-based
+        // position. An empty marker at that position keeps the original
+        // paragraph unnumbered, without claiming its missing ID.
+        let mut ordinal =
+            self.source.list_overrides().len() + lists.overrides.overrides().len() + 1;
+        while lists.unresolved.contains(&(ordinal as i32)) {
+            loop {
+                lists.unused -= 1;
+                if !lists.unresolved.contains(&lists.unused) {
+                    break;
+                }
+            }
+            let mut empty = List::new(lists.unused);
+            let mut marker = ListLevel::new(0);
+            marker.level_type = ListLevelType::None;
+            marker.follow = crate::ListFollow::Nothing;
+            empty.add_level(marker);
+            lists.overrides.add(ListOverride::new(empty.id, empty.id));
+            lists.definitions.add(empty);
+            ordinal += 1;
         }
         let mut list = List::new(lists.next);
         list.simple = false;

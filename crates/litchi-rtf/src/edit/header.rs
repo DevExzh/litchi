@@ -285,9 +285,13 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 // Even unresolved references in styles and starred destinations
                 // must keep their meaning when a table grows.
                 if matches!(name, b"ls" | b"listid")
-                    && bytes.get(word.1) != Some(&b'-')
                     && let Some(id) = index.and_then(|n| i32::try_from(n).ok())
                 {
+                    let id = if bytes.get(word.1) == Some(&b'-') {
+                        -id
+                    } else {
+                        id
+                    };
                     highest_list = highest_list.max(id);
                     if name == b"ls" {
                         list_refs.insert(id);
