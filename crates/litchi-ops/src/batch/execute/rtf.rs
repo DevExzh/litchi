@@ -95,18 +95,20 @@ pub(super) fn apply(
 
 /// Body commands written by the RTF dump. A paragraph carries its own
 /// alignment and runs or, for a compact dump, the text and list properties.
+/// Anchored additions follow the body and share its published run map.
 fn body_add(item: &BatchItem<'_>) -> bool {
     Verb::of(item) == Verb::Add
-        && item.index.is_none()
         && match item.kind.as_deref() {
             Some("paragraph") => {
-                item.parent.as_deref() == Some("/body")
+                item.index.is_none()
+                    && item.parent.as_deref() == Some("/body")
                     && item.props.as_ref().is_some_and(|p| {
                         p.get(crate::Key::wire("align")).is_some()
                             || p.get(crate::Key::wire("listStyle")).is_some()
                     })
             },
-            Some("run") => item
+            Some("run") if item.index.is_some() => false,
+            Some("run" | "comment" | "footnote" | "endnote" | "break") => item
                 .parent
                 .as_deref()
                 .is_some_and(|s| s.starts_with("/body/p[")),

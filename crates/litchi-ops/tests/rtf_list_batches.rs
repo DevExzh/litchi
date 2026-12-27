@@ -343,3 +343,21 @@ fn best_effort_replay_shares_history_and_isolates_a_bad_addition() {
         blank.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn best_effort_notes_share_the_replayed_body_snapshot() {
+    let source = open_bytes(br"{\rtf1\ansi\pard Body\par}".as_slice()).unwrap();
+    let additions: Vec<_> = (1..=8)
+        .map(|i| format!(r#"{{"command":"add","type":"footnote","parent":"/body/p[1]","props":{{"text":"Note{i}"}}}}"#))
+        .collect();
+    let file = apply(&source, &additions, 1);
+    let dump = file.dump().unwrap();
+    let blank = create(FileFormat::Rtf).unwrap();
+    let best = blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
+    assert_eq!(best.diagnostics().commits(), 2);
+    let atomic = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(
+        best.file().to_bytes().unwrap(),
+        atomic.file().to_bytes().unwrap()
+    );
+}
