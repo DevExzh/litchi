@@ -886,7 +886,7 @@ impl Writer<'_, '_, '_> {
                         }
                         let reference_cp = paragraph_reference_start + reference_ordinal;
                         reference_ordinal += 1;
-                        self.comment(*index, location, at_end, reference_cp)?;
+                        self.comment(*index, location, at_end, reference_cp, paragraph)?;
                     }
                     continue;
                 },
@@ -1064,6 +1064,7 @@ impl Writer<'_, '_, '_> {
         location: Location,
         at_end: bool,
         reference_cp: u32,
+        paragraph: &Paragraph,
     ) -> Result<()> {
         let Some(comment) = self.model.comments.get(index).cloned() else {
             return Ok(());
@@ -1086,7 +1087,13 @@ impl Writer<'_, '_, '_> {
             .comment_ranges
             .get(&index)
             .and_then(|(start, end)| (*end > *start).then_some((*start, *end)));
-        self.builder.add_comment(entry);
+        let end = self.note_format(
+            notes::Mark::Paragraph,
+            paragraph.props.style,
+            &paragraph.mark,
+            location,
+        )?;
+        self.builder.add_comment_with_mark(entry, end);
         self.cp += 1;
         self.recorder.converted(Category::Comments, 1);
         self.loss_once(Category::Comments, location, Reason::FlattenedToText)?;

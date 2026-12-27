@@ -14,7 +14,7 @@ use std::collections::HashMap;
 impl Builder {
     /// Append the comment subdocument and build its owner, reference, and text tables.
     pub(in crate::writer::core::package) fn build_comment_story(
-        entries: &[CommentEntry],
+        entries: &[(CommentEntry, Option<std::sync::Arc<CharacterFormatting>>)],
         actual_ref_cps: &[u32],
         ccp_text: u32,
         text_fc_start: u32,
@@ -34,7 +34,10 @@ impl Builder {
             ));
         }
 
-        let ranged_count = entries.iter().filter(|entry| entry.range.is_some()).count();
+        let ranged_count = entries
+            .iter()
+            .filter(|(entry, _)| entry.range.is_some())
+            .count();
         if ranged_count > MAX_ENTRIES {
             return Err(WriteError::InvalidData(format!(
                 "DOC annotation bookmark table exceeds {MAX_ENTRIES:#X} entries"
@@ -43,6 +46,7 @@ impl Builder {
 
         let mut ordered = entries
             .iter()
+            .map(|(entry, _)| entry)
             .zip(actual_ref_cps.iter().copied())
             .collect::<Vec<_>>();
         ordered.sort_by_key(|(_, cp)| *cp);

@@ -340,3 +340,52 @@ fn a_reference_before_a_break_or_hyphen_reports_displacement() {
         );
     }
 }
+
+#[test]
+fn a_comment_alone_keeps_the_host_paragraph_end() {
+    use litchi_docx::compose::{self, Block, Comment, Document, Inline, Paragraph, RunProps};
+    let red = Some(Some(litchi_core::RGBColor::new(170, 0, 0)));
+    let text = |s: &str| Inline::Text {
+        text: s.into(),
+        props: RunProps::default(),
+    };
+    let source = Document {
+        body: vec![Block::Paragraph(Paragraph {
+            mark: RunProps {
+                color: red,
+                size: Some(20),
+                italic: Some(true),
+                ..Default::default()
+            },
+            inlines: vec![
+                text("Host"),
+                Inline::CommentReference {
+                    index: 0,
+                    props: RunProps::default(),
+                },
+            ],
+            ..Default::default()
+        })],
+        comments: vec![Comment {
+            author: "Author".into(),
+            blocks: vec![Block::Paragraph(Paragraph {
+                inlines: vec![text("Body")],
+                ..Default::default()
+            })],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let bytes = compose::write(&source).unwrap().package.to_bytes().unwrap();
+    let binary = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
+    let output = convert(&binary.output, FileFormat::Docx, &Options::new()).unwrap();
+    let back = compose::read(&litchi_docx::Package::from_bytes(&output.output).unwrap())
+        .unwrap()
+        .0;
+    let Block::Paragraph(host) = &back.body[0] else {
+        panic!()
+    };
+    assert_eq!(host.mark.italic, Some(true));
+    assert_eq!(host.mark.size, Some(20));
+    assert_eq!(host.mark.color, red);
+}

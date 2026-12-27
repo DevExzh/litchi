@@ -1278,7 +1278,16 @@ impl Builder {
 
     /// Add a point or ranged comment to the document.
     pub fn add_comment(&mut self, entry: CommentEntry) {
-        self.comments.push(entry);
+        self.comments.push((entry, None));
+    }
+
+    /// Add a comment and keep the host paragraph mark independent of its reference.
+    pub fn add_comment_with_mark(
+        &mut self,
+        entry: CommentEntry,
+        end: std::sync::Arc<CharacterFormatting>,
+    ) {
+        self.comments.push((entry, Some(end)));
     }
 
     /// Add a standard bookmark to the document.

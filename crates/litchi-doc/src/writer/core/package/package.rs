@@ -255,7 +255,11 @@ impl Builder {
             .iter()
             .chain(&self.endnotes)
             .map(|note| note.entry.text.as_str())
-            .chain(self.comments.iter().map(|comment| comment.text.as_str()))
+            .chain(
+                self.comments
+                    .iter()
+                    .map(|(comment, _)| comment.text.as_str()),
+            )
             .chain(
                 self.shapes
                     .iter()
@@ -355,7 +359,7 @@ impl Builder {
         for (idx, note) in self.endnotes.iter().enumerate() {
             main_refs.push((note.entry.ref_position, MainReferenceKind::Endnote, idx));
         }
-        for (idx, entry) in self.comments.iter().enumerate() {
+        for (idx, (entry, _)) in self.comments.iter().enumerate() {
             main_refs.push((entry.ref_position, MainReferenceKind::Comment, idx));
         }
         main_refs.sort_by_key(|reference| reference.0);
@@ -491,9 +495,12 @@ impl Builder {
                             note_end = Some(self.endnotes[entry_idx].paragraph_end.as_ref());
                             &self.endnotes[entry_idx].reference
                         },
-                        MainReferenceKind::Comment => &CharacterFormatting {
-                            special: Some(true),
-                            ..Default::default()
+                        MainReferenceKind::Comment => {
+                            note_end = note_end.or(self.comments[entry_idx].1.as_deref());
+                            &CharacterFormatting {
+                                special: Some(true),
+                                ..Default::default()
+                            }
                         },
                     };
                     let ref_grpprl = codec::build_chpx_grpprl(format, &mut font_builder)?;
