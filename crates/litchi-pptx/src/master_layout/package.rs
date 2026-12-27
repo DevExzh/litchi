@@ -10,6 +10,9 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use std::collections::HashSet;
 
+#[cfg(test)]
+mod relationship_order;
+
 use super::codec::{
     IdListAnchor, MAX_NAME_CHARS, MAX_PLACEHOLDERS_PER_OPERATION, MAX_SCAN_DEPTH, MAX_SCAN_NODES,
     P_NS, R_NS, STRICT_SLIDE_LAYOUT_REL, STRICT_SLIDE_MASTER_REL, check_size, escape_xml,
@@ -959,11 +962,16 @@ fn next_part_index(package: &OpcPackage, prefix: &str, suffix: &str) -> Result<u
 }
 
 fn layout_relationship_id(master_part: &dyn Part, target: &str) -> String {
-    if let Some(existing) = master_part.rels().iter().find(|relationship| {
-        relationship.reltype() == rt::SLIDE_LAYOUT
-            && relationship.target_ref() == target
-            && !relationship.is_external()
-    }) {
+    if let Some(existing) = master_part
+        .rels()
+        .iter()
+        .filter(|relationship| {
+            relationship.reltype() == rt::SLIDE_LAYOUT
+                && relationship.target_ref() == target
+                && !relationship.is_external()
+        })
+        .min_by_key(|r| r.r_id())
+    {
         return existing.r_id().to_owned();
     }
     let mut used: Vec<u32> = master_part
@@ -992,7 +1000,9 @@ fn theme_target_for_new_master(
     package: &OpcPackage,
     master_dir: &str,
 ) -> Result<(String, Option<(PackURI, String)>)> {
-    // Prefer the theme used by an existing slide master.
+    // Prefer a master theme. Break ties by the target part name, including
+    // on Strict decks whose relationship type falls through to the fallback.
+    let mut theme: Option<PackURI> = None;
     for part in package.iter_parts() {
         if part.content_type() != ct::PML_SLIDE_MASTER {
             continue;
@@ -1004,24 +1014,27 @@ fn theme_target_for_new_master(
             let Ok(target) = relationship.target_partname() else {
                 continue;
             };
-            match package.get_part(&target) {
-                Ok(_) => return Ok((relative_target(master_dir, target.as_str())?, None)),
-                Err(litchi_opc::OpcError::PartNotFound(_)) => {},
-                Err(error) => return Err(error.into()),
+            if package.part_metadata(&target).is_some()
+                && theme
+                    .as_ref()
+                    .is_none_or(|best| target.as_str() < best.as_str())
+            {
+                theme = Some(target);
             }
         }
     }
-    // Otherwise reuse any existing theme part.
-    for part in package.iter_parts() {
-        if part.content_type() == ct::OFC_THEME {
-            // Metadata iteration deliberately has no payload route. Force an
-            // orphan theme before linking a new master to it; otherwise a
-            // deferred ZIP/CRC refusal would be discovered only after the
-            // presentation graph had been mutated.
-            let theme_uri = part.partname().clone();
-            package.get_part(&theme_uri)?;
-            return Ok((relative_target(master_dir, theme_uri.as_str())?, None));
-        }
+    let theme = theme.or_else(|| {
+        package
+            .iter_parts()
+            .filter(|part| part.content_type() == ct::OFC_THEME)
+            .map(|part| part.partname())
+            .min_by_key(|name| name.as_str())
+            .cloned()
+    });
+    if let Some(name) = theme {
+        // Force only the selected theme before linking it to the new master.
+        package.get_part(&name)?;
+        return Ok((relative_target(master_dir, name.as_str())?, None));
     }
     // Otherwise author a fresh theme part from the default template.
     let index = next_part_index(package, "/ppt/theme/theme", ".xml")?;

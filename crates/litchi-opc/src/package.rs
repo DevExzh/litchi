@@ -1573,6 +1573,7 @@ impl OpcPackage {
             cmp_ascii_case_insensitive(left.as_str(), right.as_str())
         });
 
+        let mut original = None;
         for (partname, content_type) in source.overrides() {
             if current_names
                 .binary_search_by(|current| {
@@ -1586,6 +1587,9 @@ impl OpcPackage {
                 .as_str()
                 .eq_ignore_ascii_case(crate::constants::content_type::OPC_RELATIONSHIPS)
             {
+                if *original.get_or_insert_with(|| self.has_original_manifest_and_parts()) {
+                    continue;
+                }
                 return Ok(false);
             }
             if partname.as_str().eq_ignore_ascii_case("/_rels/.rels") {

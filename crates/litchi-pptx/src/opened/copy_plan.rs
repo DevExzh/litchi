@@ -504,6 +504,20 @@ pub(super) fn collect_owned_closure(
     slide: &PackURI,
     limits: super::Limits,
 ) -> Result<Closure> {
+    // Relationship lookup order has no bearing on a successful closure.
+    // Only a refusal needs a traversal in ID order to select its cause.
+    match walk_closure(package, slide, limits, false) {
+        success @ Ok(_) | success @ Err(Error::Allocation { .. }) => success,
+        Err(_) => walk_closure(package, slide, limits, true),
+    }
+}
+
+fn walk_closure(
+    package: &OpcPackage,
+    slide: &PackURI,
+    limits: super::Limits,
+    ordered: bool,
+) -> Result<Closure> {
     let mut queue = VecDeque::new();
     queue
         .try_reserve(limits.max_parts().min(package.part_count()).max(1))
@@ -562,7 +576,19 @@ pub(super) fn collect_owned_closure(
                 resource: "slide-copy outgoing dependency edges",
                 source,
             })?;
-        for relationship in part.rels().iter() {
+        let mut relationships = part.rels().iter();
+        let mut by_id = Vec::new();
+        if ordered && part.rels().len() > 1 {
+            by_id
+                .try_reserve_exact(part.rels().len())
+                .map_err(|source| Error::Allocation {
+                    resource: "slide-copy relationship diagnostics",
+                    source,
+                })?;
+            by_id.extend(&mut relationships);
+            by_id.sort_unstable_by_key(|r| r.r_id());
+        }
+        for relationship in relationships.chain(by_id) {
             traversed_relationships = traversed_relationships
                 .checked_add(1)
                 .ok_or_else(|| invalid("slide-copy relationship count overflow"))?;
