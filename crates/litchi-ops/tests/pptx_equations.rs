@@ -792,3 +792,79 @@ fn unspecified_axes_keep_the_replacement_geometry() {
         }
     }
 }
+
+#[cfg(feature = "equation")]
+fn inline_math_slide() -> File {
+    litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("text"), "item ")
+                .prop(litchi_ops::Key::wire("width"), "4cm")
+                .prop(litchi_ops::Key::wire("height"), "2cm"),
+        )
+        .unwrap()
+        .file
+        .add("/slide[1]/shape[1]", props_node(&[("latex", "x")]))
+        .unwrap()
+        .file
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn inline_math_dump_warns_about_a_fallback_larger_than_a_slide_string() {
+    let bytes = edit_slide(&inline_math_slide(), |xml| {
+        let chunk = "x".repeat(1024 * 1024);
+        xml.replace("item ", &[chunk.as_str(); 5].join("</a:t></a:r><a:r><a:t>"))
+    });
+    let dump = litchi_ops::open_bytes(bytes).unwrap().dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("text") && w.message().contains("limit"))
+    );
+    litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .batch(dump.into_items(), BatchMode::Atomic)
+        .unwrap();
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn inline_math_dump_keeps_the_text_box_in_one_edit_on_a_crowded_slide() {
+    use std::fmt::Write as _;
+    let bytes = edit_slide(&inline_math_slide(), |xml| {
+        let block = &xml[xml.find("<mc:AlternateContent").unwrap()
+            ..xml.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len()];
+        let mut copies = String::new();
+        for i in 2..1202 {
+            write!(
+                copies,
+                "{}",
+                block.replace(" id=\"2\"", &format!(" id=\"{i}\""))
+            )
+            .unwrap();
+        }
+        xml.replace(block, &copies)
+    });
+    let dump = litchi_ops::open_bytes(bytes).unwrap().dump().unwrap();
+    let mut shapes = dump
+        .items()
+        .iter()
+        .filter(|item| item.kind.as_deref() == Some("shape"));
+    assert_eq!(shapes.clone().count(), 1200);
+    assert!(shapes.all(|item| {
+        item.props
+            .as_ref()
+            .unwrap()
+            .get(litchi_ops::Key::wire("text"))
+            .is_some()
+    }));
+}
