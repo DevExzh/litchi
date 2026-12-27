@@ -646,19 +646,19 @@ pub(super) fn number_format(file: &Xls, xf: u16) -> Option<crate::node::Value<'s
 impl super::Node<'_> {
     /// Send each item with a flag for layout outside populated rows. These
     /// items can be omitted when the complete batch would exceed its budget.
-    /// Report omitted empty heights and column layout separately.
+    /// Report omitted empty heights, column layout, array ranges and pivot views.
     pub(crate) fn dump_layout(
         &self,
         index: usize,
         set: &mut dyn FnMut(&str, crate::Props<'static>, bool),
-    ) -> Result<[bool; 5]> {
+    ) -> Result<[bool; 4]> {
         use crate::value::{Length, LengthStyle};
         use crate::{Key, Props};
         let super::node::Item::Sheet(sheet) = self.item() else {
-            return Ok([false; 5]);
+            return Ok([false; 4]);
         };
         if !sheet.handle.is_grid() {
-            return Ok([false; 5]);
+            return Ok([false; 4]);
         }
         let flags = |hidden: bool, level: u8, collapsed: bool| {
             let mut props = Props::new();
@@ -679,9 +679,8 @@ impl super::Node<'_> {
                 [
                     heights,
                     columns,
-                    !worksheet.hyperlinks().is_empty(),
-                    !worksheet.data_validations().is_empty(),
                     worksheet.array_formulas().len() != 0,
+                    worksheet.source_pivot_table_count() != 0,
                 ]
             };
             let default_height = worksheet.layout().default_row_height_twips();

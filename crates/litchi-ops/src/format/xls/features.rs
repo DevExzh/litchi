@@ -18,7 +18,9 @@
 #[path = "summaries.rs"]
 mod summaries;
 pub(super) use super::series::PROPS as SERIES;
-pub(super) use summaries::{MERGE, PIVOT, TABLE};
+pub(super) use summaries::{MERGE, TABLE};
+pub(super) mod pivots;
+pub(super) use crate::format::workbook::pivot::XLS as PIVOT;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -79,6 +81,7 @@ pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Run(Box<super::runs::Run>),
     Summary(Box<summaries::Summary>),
+    Pivot(Arc<pivots::View>),
     Series(Arc<super::series::Rows>),
     Comment(Note),
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
@@ -160,6 +163,7 @@ impl Feature {
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Series(rows) => Cow::Borrowed(rows.name(self.index)?),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
+            Data::Pivot(view) => Cow::Borrowed(&view.report.table.name),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display_name()
@@ -187,6 +191,7 @@ impl Feature {
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Series(rows) => Cow::Borrowed(rows.name(self.index)?),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
+            Data::Pivot(view) => Cow::Borrowed(&view.report.table.name),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
@@ -226,12 +231,18 @@ impl Feature {
 
     /// The value at `index` of the feature's property table; `sheet` is the
     /// name of the feature's worksheet.
-    pub(super) fn value(&self, index: usize, sheet: &str) -> Option<Value<'_>> {
+    pub(super) fn value<'a>(
+        &'a self,
+        index: usize,
+        sheet: &str,
+        file: &'a Xls,
+    ) -> Option<Value<'a>> {
         match &self.data {
             Data::Detected(block) => block.value(index),
             Data::Run(run) => run.value(index),
             Data::Series(rows) => rows.value(self.index, index).cloned(),
             Data::Summary(summary) => summary.values.get(index)?.clone(),
+            Data::Pivot(view) => view.value(index, file),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
                     Some(owned(format!("/{sheet}/{}", note.reference.as_str())))
@@ -376,10 +387,7 @@ pub(super) fn list_handle(
     handle: &SheetHandle<'_>,
     kind: Kind,
 ) -> Result<Vec<Feature>> {
-    if matches!(
-        kind,
-        Kind::Chart | Kind::MergeCell | Kind::Table | Kind::PivotTable
-    ) {
+    if matches!(kind, Kind::Chart | Kind::MergeCell | Kind::Table) {
         return summaries::list(file, handle, kind);
     }
     if !handle.is_grid() {
@@ -544,7 +552,7 @@ pub(super) fn lookup_scoped<'f>(
                 item.table()
                     .iter()
                     .position(|prop| prop.name.eq_ignore_ascii_case(identity.key))
-                    .and_then(|index| item.value(index, ""))
+                    .and_then(|index| item.value(index, "", file))
                     .is_some_and(|value| match value {
                         Value::Text(text) => text.eq_ignore_ascii_case(expected),
                         Value::Token(text) => text.eq_ignore_ascii_case(expected),

@@ -75,7 +75,7 @@ impl XlsLayout {
         node: &crate::format::xls::Node<'_>,
         sheet: usize,
     ) -> Result<()> {
-        let [heights, columns, links, validation, arrays] =
+        let [heights, columns, arrays, pivots] =
             node.dump_layout(sheet, &mut |path, props, extra| {
                 if props.get(crate::Key::wire("numberformat")).is_some() {
                     let mut rest = crate::Props::new();
@@ -105,11 +105,15 @@ impl XlsLayout {
                 }
                 out.set(path, props);
             })?;
+        if pivots {
+            out.warnings.push(super::Error::new(
+                super::Code::UnsupportedElement,
+                format!("dump skipped XLS pivot tables on /sheet[{sheet}]"),
+            ));
+        }
         for (omitted, what) in [
             (heights, "XLS empty-row heights at the batch item limit"),
             (columns, "XLS column widths or visibility"),
-            (links, "XLS hyperlinks"),
-            (validation, "XLS data validation"),
             (arrays, "XLS array formula ranges"),
         ] {
             if omitted {

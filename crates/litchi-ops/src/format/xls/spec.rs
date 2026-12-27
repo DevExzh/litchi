@@ -508,6 +508,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 pub(crate) const REMOVABLE: &[&str] = &[
     "namedrange",
     "cell",
+    "pivottable",
     "sheet",
     "row",
     "col",

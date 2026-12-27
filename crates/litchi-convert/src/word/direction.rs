@@ -1,4 +1,6 @@
 //! Resolve source coordinates after the paragraph's direction is known.
+#[cfg(feature = "rtf")]
+use super::model::RunProps;
 use super::model::{Alignment, ParaProps};
 
 pub(super) enum Source {
@@ -43,4 +45,21 @@ pub(super) fn resolve(p: &mut ParaProps, rtl: bool, physical: Option<Alignment>,
             }
         },
     }
+}
+
+/// Whether Word shows a run by its complex script formatting.
+#[cfg(feature = "rtf")]
+pub(super) fn is_complex(run: &RunProps) -> bool {
+    run.right_to_left == Some(true) || run.complex_script == Some(true)
+}
+
+/// Exchanges the formatting of Latin and complex text. The own controls of a
+/// complex RTF run give that of the complex text.
+#[cfg(feature = "rtf")]
+pub(super) fn exchange_scripts(run: &mut RunProps) {
+    std::mem::swap(&mut run.bold, &mut run.bold_cs);
+    std::mem::swap(&mut run.italic, &mut run.italic_cs);
+    std::mem::swap(&mut run.size, &mut run.size_cs);
+    std::mem::swap(&mut run.fonts.ascii, &mut run.fonts.complex_script);
+    std::mem::swap(&mut run.language.latin, &mut run.language.bidi);
 }

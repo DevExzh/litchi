@@ -2,6 +2,22 @@
 
 use super::{Error, Ptg};
 
+/// Refuse a number that no BIFF8 number holds, which other readers of
+/// formula text round to zero.
+pub(super) fn check(formula: &str) -> Result<(), Error> {
+    if !formula.contains("E-") && !formula.contains("e-") {
+        return Ok(());
+    }
+    match super::FormulaTokenizer::new().parse(formula) {
+        Err(Error::InvalidFormula(message)) if message == OUT_OF_RANGE => {
+            Err(Error::InvalidFormula(message))
+        },
+        _ => Ok(()),
+    }
+}
+
+const OUT_OF_RANGE: &str = "Number is out of range";
+
 pub(super) fn read(chars: &[char], pos: &mut usize) -> Result<Ptg, Error> {
     let start = *pos;
     while chars
@@ -30,7 +46,7 @@ pub(super) fn read(chars: &[char], pos: &mut usize) -> Result<Ptg, Error> {
     if (!value.is_finite() && (*pos != end || !literal.contains('.')))
         || (value == 0.0 && *pos != end && chars[start..end].iter().any(|c| matches!(c, '1'..='9')))
     {
-        return Err(Error::InvalidFormula("Number is out of range".into()));
+        return Err(Error::InvalidFormula(OUT_OF_RANGE.into()));
     }
     Ok(Ptg::Num(value))
 }

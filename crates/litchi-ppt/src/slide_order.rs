@@ -692,11 +692,13 @@ mod grids;
 mod insert;
 mod layout;
 mod notes;
+mod objects;
 mod order;
 mod photo_album;
 mod scheme;
 mod stacking;
 mod table;
+mod undo;
 pub use insert::NewSlide;
 pub use layout::SlideLayout;
 pub use table::TableChange;
@@ -1241,6 +1243,7 @@ impl Snapshot {
             dual_text_only,
             edit_report: Default::default(),
             source: self.clone(),
+            allocation_base: self.clone(),
             working: self.clone(),
             document: self.document.edit(),
             changes: Vec::new(),
@@ -1344,7 +1347,12 @@ impl Snapshot {
             return Ok(self.clone());
         }
         let mut current = self.clone();
-        let operations = patch.operations();
+        let plain = match undo::restore(self, patch)? {
+            Some((_, Some(restored))) => return Ok(restored),
+            Some((plain, None)) => Some(plain),
+            None => None,
+        };
+        let operations = plain.as_deref().unwrap_or(patch.operations());
         let mut index = 0usize;
         while index < operations.len() {
             if is_formatting_operation(&operations[index].op) {
@@ -1387,6 +1395,7 @@ impl Snapshot {
             // inner commit computes none.
             let structural_artifact = current.artifact_digest().to_owned();
             let mut transaction = current.edit()?;
+            transaction.allocation_base = self.clone();
             while index < operations.len() && !is_formatting_operation(&operations[index].op) {
                 apply_durable_structural(
                     &mut transaction,
@@ -1974,6 +1983,10 @@ pub(crate) struct Transaction {
     pub(crate) dual_text_only: bool,
     pub(crate) edit_report: crate::leniency::ToleranceReport,
     source: Snapshot,
+    /// New persist identifiers follow those of this presentation, also after
+    /// the edit released records. A stored patch replays in several
+    /// transactions, which all name the presentation it started from.
+    allocation_base: Snapshot,
     working: Snapshot,
     document: document_structure::Transaction,
     changes: Vec<Change>,
@@ -4127,14 +4140,20 @@ impl Patch {
     }
 
     pub(crate) fn changes_persist_membership(&self) -> bool {
-        self.formatting.iter().any(|change| matches!(change,FormattingChange::Element(element) if element.rewrites.iter().any(|r|matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty()))))
+        self.formatting.iter().any(|change| {
+            matches!(change, FormattingChange::Element(element) if element.rewrites.iter().any(|r| {
+                matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty())
+                    && crate::record_wire::record_type(if r.before.is_empty() { &r.after } else { &r.before }).ok() != Some(crate::RecordType::ExternalOleObjectStg.as_u16())
+            }))
+        })
     }
 
     /// Converts this patch to the common bounded deterministic-JSON envelope.
     ///
-    /// Operations use only semantic zero-based positions, exact artifact
-    /// SHA-256, and a content-free order fingerprint; native slide and persist
-    /// identifiers are never serialized.
+    /// Structural operations use zero-based positions and exact artifact
+    /// and order fingerprints. The first undo operation also names the
+    /// records and streams the edit changed, with their original contents,
+    /// so that an undo restores them exactly.
     ///
     /// Structural operations bind the SHA-256 of the exact artifacts they
     /// start from and end at. Commit does not compute those digests: the
@@ -4155,6 +4174,14 @@ impl Patch {
     > {
         use litchi_core::patch::{BlobBundle, ReversibleOperation};
 
+        // Always encode from the publication direction: only its undo has
+        // earlier record states to restore.
+        if !self.formatting_first {
+            return self
+                .inverse()
+                .to_durable(limits)
+                .map(|patch| patch.inverse());
+        }
         let mut forward_blobs = BlobBundle::new(limits.blobs());
         let mut reverse_blobs = BlobBundle::new(limits.blobs());
         let mut formatting_operations = Vec::new();
@@ -4373,20 +4400,9 @@ impl Patch {
                 .len()
                 .saturating_add(structural_operations.len()),
         );
-        if self.formatting_first {
-            operations.extend(formatting_operations);
-            operations.extend(structural_operations);
-        } else {
-            operations.extend(structural_operations);
-            operations.extend(formatting_operations);
-        }
-        litchi_core::patch::Patch::<litchi_core::patch::Reversible>::new(
-            limits,
-            "litchi-ppt",
-            operations,
-            forward_blobs,
-            reverse_blobs,
-        )
+        operations.extend(formatting_operations);
+        operations.extend(structural_operations);
+        undo::store(self, limits, operations, forward_blobs, reverse_blobs)
     }
 }
 
@@ -5031,7 +5047,16 @@ fn apply_durable_text(
             .ok_or(crate::text_edit::Error::Refused(
                 crate::text_edit::Refusal::ShapeNotFound,
             ))?;
-    if artifact_hash(shape.text()?.as_bytes()) != expected {
+    // The shown text drops the spaces around the stored text, which most
+    // patches record as the text before.
+    if artifact_hash(shape.text()?.as_bytes()) != expected
+        && !crate::text_edit::inspect_shape_text_readonly(
+            snapshot.bytes(),
+            target,
+            snapshot.open_options(),
+        )
+        .is_ok_and(|text| artifact_hash(text.as_bytes()) == expected)
+    {
         return Err(PackageError::InvalidFormat(
             "PPT durable shape-text semantic precondition does not match".into(),
         )
@@ -5443,7 +5468,7 @@ fn apply_durable_structural(
         .ok_or_else(|| invalid_durable_patch("missing slide-order precondition"))?;
     if expected_order != transaction.order_fingerprint()? {
         return Err(PackageError::InvalidFormat(
-            "PPT durable slide-order semantic precondition does not match".into(),
+            "PPT durable slide-order semantic precondition does not match. Recreate the patch from the original presentation".into(),
         )
         .into());
     }
@@ -6307,15 +6332,18 @@ fn require_master_closure(target: &Snapshot, donor: &Snapshot, master_id: u32) -
     }
 }
 
-fn next_persist_id(source: &Snapshot, inserted: &BTreeMap<u32, Vec<u8>>) -> Result<u32> {
-    let editor = crate::embedded::object::Editor::open_records_arc_with_limit(
-        source.shared_bytes(),
-        source.limits.max_package_bytes,
-        source.limits,
-    )?;
-    editor
-        .persist_ids()
-        .into_iter()
+/// The first persist identifier above those of both presentations and of the
+/// staged records.
+fn next_persist_id(
+    base: &Snapshot,
+    working: &Snapshot,
+    inserted: &BTreeMap<u32, Vec<u8>>,
+) -> Result<u32> {
+    let mut used = records_of(working)?.persist_ids();
+    if !base.artifact.same_allocation(&working.artifact) {
+        used.extend(records_of(base)?.persist_ids());
+    }
+    used.into_iter()
         .chain(inserted.keys().copied())
         .max()
         .unwrap_or(0)
@@ -6597,6 +6625,11 @@ fn scan_slide_relationships(root: &crate::Record) -> Result<SlideRelationships> 
 }
 
 fn scan_ppt_record(record: &crate::Record, output: &mut SlideRelationships) -> Result<()> {
+    if record.record_type == crate::RecordType::ProgBinaryTag
+        && objects::tag_version(&record.data).is_none()
+    {
+        return Ok(());
+    }
     if record.record_type == crate::RecordType::InteractiveInfoAtom {
         scan_interactive_atom(&record.data, output)?;
     } else if record.record_type == crate::RecordType::ExternalObjectRefAtom {
@@ -7534,6 +7567,11 @@ fn rewrite_slide_relationships(
     pictures: &BTreeMap<u32, u32>,
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
+    if root.record_type == crate::RecordType::ProgBinaryTag
+        && objects::tag_version(&root.data).is_none()
+    {
+        return Ok(());
+    }
     if root.record_type == crate::RecordType::InteractiveInfoAtom {
         rewrite_interactive_atom(&mut root.data, hyperlinks, sounds)?;
     } else if root.record_type == crate::RecordType::ExternalObjectRefAtom {
@@ -8052,13 +8090,13 @@ fn inverse_structural(structural_change: &StructuralChange) -> StructuralChange 
             position: list_change.position,
             before_order: list_change.after_order,
             after_order: list_change.before_order,
-            payload: normalized_payload(&list_change.payload),
+            payload: list_change.payload.clone(),
         }),
         StructuralChange::Insert(list_change) => StructuralChange::Remove(ListChange {
             position: list_change.position,
             before_order: list_change.after_order,
             after_order: list_change.before_order,
-            payload: normalized_payload(&list_change.payload),
+            payload: list_change.payload.clone(),
         }),
         StructuralChange::Document(change, order) => {
             StructuralChange::Document(change.inverse(), *order)
@@ -10341,9 +10379,27 @@ mod tests {
         inverse: (&str, usize),
     ) {
         let digest = |bytes: &[u8]| (exact_digest(bytes), bytes.len());
+        // Room for the slide payload alone keeps the record states out.
+        let payload = commit.patch().structural.iter().map(|change| match change {
+            StructuralChange::Remove(list) | StructuralChange::Insert(list) => {
+                encode_payload(&normalized_payload(&list.payload))
+                    .unwrap()
+                    .len()
+            },
+            _ => 0,
+        });
+        let room = payload.max().unwrap_or(0);
+        let limits = litchi_core::patch::PatchLimits::new(
+            litchi_core::patch::BlobLimits::new(usize::from(room > 0), room, room),
+            20 * 1024 * 1024,
+            64,
+            8,
+            4096,
+            18 * 1024 * 1024,
+        );
         let wire = |patch: &Patch| {
             patch
-                .to_durable(transfer_patch_limits())
+                .to_durable(limits)
                 .unwrap()
                 .to_deterministic_json()
                 .unwrap()
@@ -10366,9 +10422,9 @@ mod tests {
         );
     }
 
-    /// The expected values were produced over the same fixtures, edits and
-    /// limits. Computing the structural artifact digests late must leave every
-    /// durable byte unchanged.
+    /// The expected values were produced over the same fixtures and edits.
+    /// Computing the structural artifact digests late must leave every
+    /// durable byte of the operations unchanged.
     #[test]
     fn durable_wire_bytes_match_the_eager_digest_implementation() {
         let deck = || Snapshot::from_bytes(fixture("45543.ppt")).unwrap();
@@ -10647,9 +10703,9 @@ mod tests {
             inverse.structural_after,
             StructuralArtifact::Intermediate(intermediate_digest.clone())
         );
-        // Removal payloads are normalized by inversion, so compare the
-        // artifact bindings rather than the whole double inverse.
+        // Inversion keeps the original slide groups and artifact bindings.
         let double = inverse.inverse();
+        assert_eq!(double.structural, patch.structural);
         assert_eq!(double.structural_before, patch.structural_before);
         assert_eq!(double.structural_after, patch.structural_after);
         let inverse_durable = inverse.to_durable(transfer_patch_limits()).unwrap();

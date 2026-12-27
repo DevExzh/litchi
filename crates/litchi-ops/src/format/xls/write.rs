@@ -303,7 +303,15 @@ pub(crate) fn remove_with_limits(
     if let Some(commit) = super::layout::remove_axis(file, &target, limits)? {
         return Ok(commit);
     }
-    let targets = resolve_removal_targets(file, &target, limits)?;
+    remove_cells(file, &target, limits)
+}
+
+pub(super) fn remove_cells(
+    file: &Xls,
+    target: &TargetArg<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let targets = resolve_removal_targets(file, target, limits)?;
     let staged = targets
         .len()
         .checked_mul(WRITE_ENTRY_OVERHEAD)
@@ -952,10 +960,11 @@ fn append_cell_node(
                 );
             };
             let reference = Reference::new(row, column).map_err(native_value_error)?;
-            // Recompiling the same formula can change token classes and discard its cache.
+            // Compiling the same formula again discards its cache.
             let state = node.cell_state()?;
             if let (Some(text), CellState::Stored(cell)) = (expression, state)
                 && cell.formula_text == Some(text)
+                && !formula_needs_repair(node.file(), node.sheet_position(), (row, column))?
             {
                 return Ok(());
             }
@@ -996,6 +1005,7 @@ fn append_cell_node(
                     let cell = range.grid.record((row, column));
                     if let (Some(text), Some(cell)) = (expression, cell)
                         && cell.formula_text.as_deref() == Some(text)
+                        && !formula_needs_repair(node.file(), node.sheet_position(), (row, column))?
                     {
                         continue;
                     }
@@ -1019,6 +1029,19 @@ fn append_cell_node(
             Ok(())
         },
     }
+}
+
+/// Whether writing the formula of the cell again makes Excel calculate it.
+fn formula_needs_repair(file: &Xls, sheet: usize, at: (u32, u32)) -> Result<bool> {
+    Ok(super::owner::SheetHandle::at(file, sheet)?
+        .map(|handle| {
+            handle
+                .eager_worksheet()
+                .map(|sheet| sheet.get_cell(at.0, at.1))
+        })
+        .transpose()?
+        .flatten()
+        .is_some_and(litchi_xls::Cell::formula_needs_repair))
 }
 
 fn append_cell_target(

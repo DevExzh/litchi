@@ -370,6 +370,16 @@ impl Cell {
         self.rendered_formula().map(Rendered::display_arc)
     }
 
+    /// Whether an earlier version of this library wrote the formula with
+    /// operand classes that make Excel calculate `#VALUE!`. Writing the same
+    /// formula again repairs the cell.
+    #[must_use]
+    pub fn formula_needs_repair(&self) -> bool {
+        self.formula_bytes()
+            .zip(self.display_formula())
+            .is_some_and(|(tokens, text)| crate::writer::formula::needs_repair(text, tokens))
+    }
+
     fn formula_text(&self) -> Option<&Arc<str>> {
         self.rendered_formula().map(Rendered::native)
     }

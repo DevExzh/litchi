@@ -555,7 +555,7 @@ impl<'f> Node<'f> {
                 let sheet = SheetHandle::at(self.file, self.sheet)?
                     .map(|handle| handle.name().to_owned())
                     .unwrap_or_default();
-                (feature.table(), Props::Feature(feature, sheet))
+                (feature.table(), Props::Feature(feature, sheet, self.file))
             },
         };
         Ok(Format::new(table, Source::Xls(props)))
@@ -623,7 +623,7 @@ pub(crate) enum Props<'a> {
         scope: Option<Cow<'a, str>>,
     },
     /// A worksheet feature and its worksheet's name.
-    Feature(&'a super::features::Feature, String),
+    Feature(&'a super::features::Feature, String, &'a Xls),
 }
 
 /// The formatting tables of a file's cells.
@@ -743,7 +743,7 @@ impl<'a> Props<'a> {
             },
             Self::Cell(cell) => cell.get(CellKey::at(index)?),
             Self::Range(exact) => Some(Value::Bool(*exact)),
-            Self::Feature(feature, sheet) => feature.value(index, sheet),
+            Self::Feature(feature, sheet, file) => feature.value(index, sheet, file),
             Self::Row(row) => row.and_then(|layout| row_value(layout, RowKey::at(index)?)),
             Self::Column(_, code) if index == 5 => code.clone(),
             Self::Column(column, _) => {
