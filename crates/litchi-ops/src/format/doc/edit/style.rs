@@ -8,7 +8,7 @@ use crate::props::{Key, Props};
 use crate::transaction::{DocReport as Report, LimitKind, SemanticLimits};
 use crate::{NewNode, TargetArg};
 use litchi_core::selector::{Path, Step};
-use litchi_doc::body_text::{CharacterValue, StyleEdits, StyleUpdate};
+use litchi_doc::body_text::{CharacterValue, StyleEdits, StyleSetting, StyleUpdate};
 use litchi_doc::parts::styles::{StyleKind, StyleSheet};
 
 fn unsupported(props: &Props<'_>, key: &str) -> Error {
@@ -127,6 +127,7 @@ fn assign(
     }
     let id = props.get(Key::wire("id")).and_then(|v| v.as_text());
     let mut formatting = Props::new();
+    let mut settings = Vec::new();
     let mut seen = 0u128;
     for (key, value) in props.iter() {
         let name = key.as_str();
@@ -135,8 +136,34 @@ fn assign(
             .enumerate()
             .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
         else {
+            if [
+                "font.asciiTheme",
+                "font.hAnsiTheme",
+                "font.eaTheme",
+                "font.csTheme",
+            ]
+            .iter()
+            .any(|k| name.eq_ignore_ascii_case(k))
+            {
+                return Err(run::unsupported(
+                    name,
+                    "DOC styles store font names without theme references",
+                ));
+            }
+            if name.eq_ignore_ascii_case("rtl") {
+                return Err(run::unsupported(
+                    name,
+                    "Word excludes run direction from DOC styles. Use bidi for paragraph direction",
+                ));
+            }
             return Err(unsupported(props, name));
         };
+        if spec.name == "highlight" {
+            return Err(run::unsupported(
+                name,
+                "Word excludes highlighting from DOC styles",
+            ));
+        }
         if !(if adding {
             spec.access.add
         } else {
@@ -157,6 +184,33 @@ fn assign(
         };
         match spec.name {
             "type" => {},
+            "qFormat" | "semiHidden" | "unhideWhenUsed" | "locked" => {
+                let on = !value.is_null()
+                    && super::boolean(value, spec.name).map_err(|e| e.with_property_wire(name))?;
+                settings.push(match spec.name {
+                    "qFormat" => StyleSetting::QuickFormat(on),
+                    "semiHidden" => StyleSetting::SemiHidden(on),
+                    "unhideWhenUsed" => StyleSetting::UnhideWhenUsed(on),
+                    _ => StyleSetting::Locked(on),
+                });
+            },
+            "uiPriority" => {
+                // Word assigns 99 to styles without a priority. The extended
+                // prefix always contains a value once present on a sheet.
+                let n = if value.is_null() {
+                    if sheet.header().stdf_size == 10 {
+                        continue;
+                    }
+                    99
+                } else {
+                    marks_write::int(value, name)?
+                };
+                let n = u16::try_from(n).ok().filter(|&n| n <= 99).ok_or_else(|| {
+                    invalid("uiPriority must be between 0 and 99", spec.name)
+                        .with_property_wire(name)
+                })?;
+                settings.push(StyleSetting::Priority(n));
+            },
             "name" | "id" => {
                 let new = text()?;
                 if spec.name == "id" && !new.chars().all(|c| c.is_alphanumeric() || c == '_') {
@@ -269,13 +323,15 @@ fn assign(
     }
     update.character = &values;
     update.paragraph = &assignment.layout;
-    group.stage(index, &update).map_err(|error| {
-        if let Some(key) = group.property() {
-            unsupported(props, wire(props, key))
-        } else {
-            Error::from(error)
-        }
-    })
+    group
+        .stage_with_settings(index, &update, &settings)
+        .map_err(|error| {
+            if let Some(key) = group.property() {
+                unsupported(props, wire(props, key))
+            } else {
+                Error::from(error)
+            }
+        })
 }
 
 #[inline(never)]

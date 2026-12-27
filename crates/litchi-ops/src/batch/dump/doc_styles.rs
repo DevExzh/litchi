@@ -58,9 +58,13 @@ pub(super) fn emit(
             && s.paragraph_sprms().is_none_or(<[u8]>::is_empty)
             && s.base_style.is_none()
             && s.next_style == s.index
+            && !s.flags.quick_format
+            && !s.flags.semi_hidden
+            && !s.flags.unhide_when_used
+            && !s.flags.locked
             && s.post_2000
                 .as_ref()
-                .is_none_or(|p| p.linked_style.is_none())
+                .is_none_or(|p| p.linked_style.is_none() && p.priority == 0)
         {
             continue;
         }
@@ -191,11 +195,6 @@ fn lost(s: &StyleDefinition) -> Option<&'static str> {
     let f = &s.flags;
     Some(match () {
         () if s.invariant_id != 0xffe => "customStyle",
-        () if s.post_2000.as_ref().is_some_and(|p| p.priority != 0) => "uiPriority",
-        () if f.quick_format => "qFormat",
-        () if f.semi_hidden => "semiHidden",
-        () if f.unhide_when_used => "unhideWhenUsed",
-        () if f.locked => "locked",
         () if f.hidden => "hidden",
         () if f.auto_redefine => "autoRedefine",
         () => return None,

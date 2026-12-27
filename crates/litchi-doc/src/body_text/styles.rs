@@ -34,6 +34,22 @@ pub struct StyleUpdate<'a> {
     pub paragraph: &'a [ParagraphValue],
 }
 
+/// Additional direct settings for [`StyleEdits::stage_with_settings`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StyleSetting {
+    /// Include the style in the quick style gallery.
+    QuickFormat(bool),
+    /// Hide the style in the simplified style list.
+    SemiHidden(bool),
+    /// Reveal a hidden style when it is used.
+    UnhideWhenUsed(bool),
+    /// Restrict application of the style in Word.
+    Locked(bool),
+    /// Ordering in the styles UI, from 0 to 99.
+    Priority(u16),
+}
+
 fn word(data: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([data[offset], data[offset + 1]])
 }
@@ -204,7 +220,20 @@ impl StyleEdits<'_> {
     /// # Errors
     /// Rejects invalid relationships, conflicting formatting and overflows.
     pub fn stage(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<bool> {
-        self.stage_style(index, change, None, false)
+        self.stage_with_settings(index, change, &[])
+    }
+
+    /// Stage formatting and display settings together against the current slot.
+    ///
+    /// # Errors
+    /// Refuses invalid style changes or a priority outside 0 through 99.
+    pub fn stage_with_settings(
+        &mut self,
+        index: u16,
+        change: &StyleUpdate<'_>,
+        settings: &[StyleSetting],
+    ) -> Result<bool> {
+        self.stage_style(index, change, None, false, settings)
     }
 
     /// Whether the stylesheet ASCII face already matches the supplied default.
@@ -287,6 +316,7 @@ impl StyleEdits<'_> {
         change: &StyleUpdate<'_>,
         line: Option<i16>,
         defaults: bool,
+        settings: &[StyleSetting],
     ) -> Result<bool> {
         self.property = None;
         let sheet = &self.sheet;
@@ -315,6 +345,30 @@ impl StyleEdits<'_> {
             }
             stylesheet::serialize_style(&style, index, base, None).map_err(|_error| INVALID)?
         };
+        let mut priority = None;
+        for &setting in settings {
+            // [MS-DOC] 2.9.112 GRFSTD. Preserve all unrelated and reserved bits.
+            let (mask, on) = match setting {
+                StyleSetting::QuickFormat(on) => (0x1000, on),
+                StyleSetting::SemiHidden(on) => (0x0100, on),
+                StyleSetting::UnhideWhenUsed(on) => (0x0800, on),
+                StyleSetting::Locked(on) => (0x0200, on),
+                StyleSetting::Priority(n) => {
+                    if n > 99 {
+                        self.property = Some("uiPriority");
+                        return Err(INVALID);
+                    }
+                    priority = Some(n);
+                    continue;
+                },
+            };
+            let flags = word(&record, 8);
+            put(
+                &mut record,
+                8,
+                if on { flags | mask } else { flags & !mask },
+            );
+        }
         if let Some(parent) = change.based_on {
             let info = word(&record, 2);
             put(&mut record, 2, (parent << 4) | (info & 15));
@@ -435,22 +489,25 @@ impl StyleEdits<'_> {
             rewrite_set(&mut record, &mut offset, Some(&chp))?;
         }
         let old_link = original.and_then(link);
-        if original.is_some_and(|s| record == s.raw_std)
-            && change.linked.is_none_or(|i| {
-                if i == 0 {
-                    old_link.is_none()
-                } else {
-                    Some(i) == old_link && sheet.get(i).and_then(link) == Some(index)
-                }
-            })
-        {
+        if original.is_some_and(|s| {
+            record == s.raw_std
+                && priority.is_none_or(|n| s.post_2000.as_ref().is_some_and(|p| p.priority == n))
+        }) && change.linked.is_none_or(|i| {
+            if i == 0 {
+                old_link.is_none()
+            } else {
+                Some(i) == old_link && sheet.get(i).and_then(link) == Some(index)
+            }
+        }) {
             return Ok(false);
         }
         self.property = None;
         self.admit()?;
+        self.property = priority.map(|_| "uiPriority");
         self.sheet
-            .stage_record(index, record, change.linked)
+            .stage_record(index, record, change.linked, priority)
             .map_err(Error::Invalid)?;
+        self.property = None;
         if change.alias.is_some() {
             self.sheet.mark_identified(index);
         }
