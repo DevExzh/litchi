@@ -53,6 +53,14 @@ fn excel_pivot_properties() {
                 "1"
             };
             assert_eq!(twin.remove("cacheId").as_deref(), Some(id));
+            // Only XLSX reports these settings.
+            for (key, value) in [
+                ("sort", "none"),
+                ("showDataAs", "normal"),
+                ("mergeLabels", "false"),
+            ] {
+                assert!(props.insert(key.into(), value.into()).is_none());
+            }
             assert_eq!(props, twin, "{stem} {mode:?}");
         }
     }

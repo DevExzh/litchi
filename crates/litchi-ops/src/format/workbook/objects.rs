@@ -22,12 +22,15 @@ pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
 pub(crate) static PIVOT: &[PropSpec] = &{
     // XLSB creation uses the XLSX property table. Existing reports remain read-only.
-    let mut props = [pivot::PROPS[0]; pivot::PROPS.len()];
+    // The properties from 36 on order, select, display and merge in XLSX only.
+    let mut props = [pivot::PROPS[0]; 36];
     let mut i = 0;
     while i < props.len() {
         let p = &pivot::PROPS[i];
         props[i] = *p;
         props[i].access.set = false;
+        // Blank rows and repeated labels are only read.
+        props[i].access.add &= !matches!(i, 12 | 27);
         i += 1;
     }
     props
