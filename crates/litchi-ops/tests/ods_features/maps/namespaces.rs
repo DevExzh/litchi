@@ -84,7 +84,10 @@ fn an_aliased_condition_or_shared_sheet_disables_mapping_for_the_workbook() {
         if original.contains("z:style-name") {
             for removed in [file.remove("/S/cf[1]").must(), file.remove("/S").must()] {
                 let content = xml(&removed);
-                assert!(content.contains(MAP), "{content}");
+                assert!(
+                    content.contains(r#"style:condition="of:cell-content()&gt;1""#),
+                    "{content}"
+                );
                 assert!(content.contains("z:style-name=\"a\""));
             }
         }

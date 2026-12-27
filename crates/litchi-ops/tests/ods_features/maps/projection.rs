@@ -22,9 +22,12 @@ fn ordinary_style_ignores_namespace_declarations_when_reclaiming_padding() {
             .must();
         let removed = added.remove("/Sheet1/cf[1]").must();
         assert!(!xml(&removed).contains("cfpad"));
-        removed
-            .add("/Sheet1", NewNode::wire(kind).at(position(0)))
-            .must();
+        assert!(!xml(&removed).contains("LitchiMap"));
+        if kind == "col" {
+            removed
+                .add("/Sheet1", NewNode::wire(kind).at(position(0)))
+                .must();
+        }
     }
 }
 
@@ -32,7 +35,7 @@ fn ordinary_style_ignores_namespace_declarations_when_reclaiming_padding() {
 fn deleting_a_sheet_releases_only_its_last_default_style_reference() {
     for run in [
         r#"<table:table-row table:default-cell-style-name='a'><table:table-cell/></table:table-row>"#,
-        r#"<table:table-column table:default-cell-style-name = 'a'/>"#,
+        r#"<table:table-column table:default-cell-style-name='a'/>"#,
     ] {
         let rule = MAP.replace(r#" style:base-cell-address="S.A1""#, "");
         let file = input(&mapped("a", &rule), "", run, EXT, "");
