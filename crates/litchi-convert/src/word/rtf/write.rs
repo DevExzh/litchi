@@ -515,6 +515,11 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             self.raw("}")?;
         }
         self.raw("}")?;
+        // Without an explicit placement Word treats footnotes as endnotes
+        // and reverses the meaning of the alternate note flag.
+        if !doc.footnotes.is_empty() || !doc.endnotes.is_empty() {
+            self.raw("\\ftnbj")?;
+        }
         if doc.settings.even_and_odd_headers {
             self.raw("\\facingp")?;
         }

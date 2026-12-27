@@ -1021,7 +1021,10 @@ pub(super) fn lower(
                     {
                         resolved.color = Some(Some(litchi_core::RGBColor::new(0, 0, 0)));
                     }
-                    (r.text(), resolved.minus(&doc.defaults.run))
+                    (
+                        r.text(),
+                        super::format::direct_run(resolved, paragraph.props.style, &doc),
+                    )
                 },
             );
             let end = position + s.len();

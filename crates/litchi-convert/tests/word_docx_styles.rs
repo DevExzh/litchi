@@ -363,3 +363,39 @@ fn table_properties_outside_the_cells_report_their_loss() {
         }
     }
 }
+
+#[test]
+fn rtf_paragraph_styles_state_the_size_new_text_inherits() {
+    let mut doc = Document::default();
+    doc.defaults.run.size = Some(22);
+    doc.styles = vec![
+        Style {
+            is_default: true,
+            ..style("Normal", StyleKind::Paragraph)
+        },
+        Style {
+            run: RunProps {
+                size: Some(36),
+                ..Default::default()
+            },
+            ..style("Large", StyleKind::Paragraph)
+        },
+        Style {
+            based_on: Some(1),
+            ..style("Child", StyleKind::Paragraph)
+        },
+    ];
+    doc.body.push(text("body", ParaProps::default()));
+    let source = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+    let rtf = String::from_utf8(
+        convert(&source, FileFormat::Rtf, &Options::new())
+            .unwrap()
+            .output,
+    )
+    .unwrap();
+    for (name, size) in [("Normal", 22), ("Large", 36), ("Child", 36)] {
+        let (before, _) = rtf.split_once(&format!(" {name};")).unwrap();
+        let (_, style) = before.rsplit_once('{').unwrap();
+        assert!(style.contains(&format!("\\fs{size}")), "{name}: {style}");
+    }
+}

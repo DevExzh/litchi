@@ -31,3 +31,26 @@ fn doc_note_marks_take_their_own_styles_and_sizes() {
         }
     }
 }
+
+#[test]
+#[cfg(feature = "rtf")]
+fn rtf_uses_footnotes_by_default_and_marks_endnotes_as_alternate() {
+    for (source, alternate) in [
+        ("word-layout-extensions", false),
+        ("word-tables-layout", true),
+    ] {
+        let input = std::fs::read(format!(
+            "../../test-data/microsoft-office/word/{source}.docx"
+        ))
+        .unwrap();
+        let rtf = String::from_utf8(
+            convert(&input, FileFormat::Rtf, &Options::new())
+                .unwrap()
+                .output,
+        )
+        .unwrap();
+        let (before, after) = rtf.split_once(r"\chftn{\footnote").unwrap();
+        assert!(before.contains(r"\ftnbj"));
+        assert_eq!(after.starts_with(r"\ftnalt"), alternate);
+    }
+}

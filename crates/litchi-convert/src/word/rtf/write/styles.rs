@@ -19,6 +19,11 @@ impl Writer<'_, '_, '_> {
                 },
             };
             put!(self, "{{\\{control}{}", i + 1);
+            if s.kind == StyleKind::Character {
+                // Keep the paragraph's size when a character style sets only
+                // the vertical position of a note reference.
+                self.raw("\\additive")?;
+            }
             if let Some(base) = s.based_on {
                 put!(self, "\\sbasedon{}", base + 1);
             }
@@ -50,7 +55,13 @@ impl Writer<'_, '_, '_> {
             // would switch its bold and the like off again.
             if s.kind != StyleKind::Table {
                 self.para_props(&s.paragraph)?;
-                self.run_props(&s.run)?;
+                if s.kind == StyleKind::Paragraph && s.run.size.is_none() {
+                    let mut run = s.run.clone();
+                    run.size = self.sized(Some(i), &s.run).size;
+                    self.run_props(&run)?;
+                } else {
+                    self.run_props(&s.run)?;
+                }
             }
             self.raw(" ")?;
             self.name(&s.name)?;
