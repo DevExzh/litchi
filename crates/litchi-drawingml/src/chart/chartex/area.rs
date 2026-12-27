@@ -29,6 +29,17 @@ impl Spec {
     }
 }
 
+// Excel preserves spPr on plotArea, but displays the paint on the
+// plotSurface that precedes the series in plotAreaRegion.
+pub(super) fn write_plot(xml: &mut BoundedXml, plot: &Area) -> Result<()> {
+    if *plot != Area::default() {
+        xml.push_str("<cx:plotSurface>");
+        write(xml, plot)?;
+        xml.push_str("</cx:plotSurface>");
+    }
+    Ok(())
+}
+
 pub(super) fn write(xml: &mut BoundedXml, area: &Area) -> Result<()> {
     if area.fill.is_none() && area.border.is_none() {
         return Ok(());
@@ -106,19 +117,15 @@ fn border(line: &Node) -> Option<Option<Border>> {
     (width <= 20_116_800).then_some(Some(Border { color, width, dash }))
 }
 
-pub(super) fn read(spec: &mut Spec, root: &Node, plot: &Node) {
-    for node in [root, plot] {
-        if let Some(shape) = node.child("spPr") {
-            let area = Area {
-                fill: fill(shape),
-                border: shape.drawing_child("ln").and_then(border),
-            };
-            let settings = spec.extended_settings_mut();
-            if node.name == "chartSpace" {
-                settings.chart = area;
-            } else {
-                settings.plot = area;
-            }
-        }
+pub(super) fn read(spec: &mut Spec, root: &Node, region: &Node) {
+    let paint = |shape: &Node| Area {
+        fill: fill(shape),
+        border: shape.drawing_child("ln").and_then(border),
+    };
+    if let Some(shape) = root.child("spPr") {
+        spec.extended_settings_mut().chart = paint(shape);
+    }
+    if let Some(shape) = region.child("plotSurface").and_then(|s| s.child("spPr")) {
+        spec.extended_settings_mut().plot = paint(shape);
     }
 }

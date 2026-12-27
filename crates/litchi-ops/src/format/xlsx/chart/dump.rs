@@ -47,9 +47,7 @@ fn rebuild(
     (anchor.to_col_offset, anchor.to_row_offset) = (to.col_offset, to.row_offset);
     // Every series the author writes has a deterministic uniqueId. Skip
     // external parts before reading their caches or allocating a summary.
-    if memchr::memmem::find(xml, b"{4C495443-4849-4000-8000-").is_none() {
-        return None;
-    }
+    memchr::memmem::find(xml, b"{4C495443-4849-4000-8000-")?;
     let summary = Summary::read(xml).ok()?;
     let spec = summary.spec()?;
     if !summary.extended || spec.series().len() > chart::NUMBERED_SERIES.len() {

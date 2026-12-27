@@ -320,7 +320,7 @@ fn editing_a_mixed_title_and_plot_keeps_other_markup() {
     let xml = String::from_utf8(sample(Kind::Funnel).to_xml(None).unwrap()).unwrap()
         .replace("<a:r>", r#"<a:r><a:rPr sz="1200"/>"#)
         .replace("</a:r>", r#"</a:r><a:r><a:rPr sz="1600"/><a:t>Tail</a:t></a:r>"#)
-        .replace("</cx:plotArea>", r#"<cx:spPr><a:effectLst/><a:extLst><a:ext uri="keep"/></a:extLst></cx:spPr></cx:plotArea>"#);
+        .replace("<cx:plotAreaRegion>", r#"<cx:plotAreaRegion><cx:plotSurface><cx:spPr><a:effectLst/><a:extLst><a:ext uri="keep"/></a:extLst></cx:spPr></cx:plotSurface>"#);
     let original = read(xml.as_bytes(), &Limits::DEFAULT).unwrap();
     assert_eq!(original.spec.extended_text().unwrap().title.size, None);
     let title = Font {
@@ -338,4 +338,5 @@ fn editing_a_mixed_title_and_plot_keeps_other_markup() {
     assert_eq!(edited.matches(r#"sz="1200""#).count(), 3);
     let parsed = read(edited.as_bytes(), &Limits::DEFAULT).unwrap();
     assert_eq!(parsed.spec.extended_text().unwrap().title, title);
+    assert_eq!(parsed.spec.extended_settings().unwrap().plot, plot);
 }

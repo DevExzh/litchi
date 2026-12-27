@@ -29,7 +29,14 @@ impl Settings {
             worksheet: false,
         };
         patch.area(patch.doc.root, chart)?;
-        patch.area(patch.doc.plot_area()?, plot)?;
+        if *plot != Area::default() {
+            let region = patch
+                .doc
+                .child(patch.doc.plot_area()?, b"plotAreaRegion", Chart)?
+                .ok_or_else(|| Error::Invalid("chart has no plot region".into()))?;
+            let surface = patch.child(region, "plotSurface")?;
+            patch.area(surface, plot)?;
+        }
         if *title != Font::default() {
             let parent = patch.doc.chart()?;
             let id = patch

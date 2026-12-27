@@ -511,6 +511,9 @@ pub(crate) fn write_with_limits(
         formatting::title(&mut xml, spec, true, title);
     }
     xml.push_str("<cx:plotArea><cx:plotAreaRegion>");
+    if let Some(settings) = spec.extended_settings() {
+        area::write_plot(&mut xml, &settings.plot)?;
+    }
     for (index, series) in spec.series().iter().enumerate() {
         write_series(&mut xml, spec, index, series);
     }
@@ -522,9 +525,6 @@ pub(crate) fn write_with_limits(
     }
     xml.push_str("</cx:plotAreaRegion>");
     write_axes(&mut xml, spec);
-    if let Some(settings) = spec.extended_settings() {
-        area::write(&mut xml, &settings.plot)?;
-    }
     xml.push_str("</cx:plotArea>");
     if let Some(position) = spec.legend() {
         let (pos, align) = match position {
@@ -1364,7 +1364,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
         spec = spec.with_title(title);
     }
     formatting::read(&mut spec, chart, plot_area);
-    area::read(&mut spec, &root, plot_area);
+    area::read(&mut spec, &root, region);
     let data_of = |node: &Node| {
         let id = node
             .child("dataId")

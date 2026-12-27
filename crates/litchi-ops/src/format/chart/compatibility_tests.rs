@@ -45,10 +45,12 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
     assert!(xml.contains(r#"sz="2000""#));
     assert!(xml.contains(r#"typeface="Cambria" panose="#));
     let before = std::str::from_utf8(&original).unwrap();
-    for tag in ["chartData", "plotAreaRegion"] {
-        let start = format!("<cx:{tag}>");
-        let end = format!("</cx:{tag}>");
-        assert!(xml.contains(&before[before.find(&start).unwrap()..before.find(&end).unwrap()]));
+    assert!(xml.contains("<cx:plotAreaRegion><cx:plotSurface><cx:spPr>"));
+    for (start, end) in [
+        ("<cx:chartData>", "</cx:chartData>"),
+        ("<cx:series ", "</cx:plotAreaRegion>"),
+    ] {
+        assert!(xml.contains(&before[before.find(start).unwrap()..before.find(end).unwrap()]));
     }
     let reopened = crate::open_bytes(saved.clone()).unwrap();
     assert_eq!(

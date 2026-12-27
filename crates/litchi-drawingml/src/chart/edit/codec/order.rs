@@ -16,6 +16,8 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
         b"title" => "tx layout overlay spPr txPr extLst",
         b"legend" => "legendPos legendEntry layout overlay spPr txPr extLst",
         b"plotArea" => "dTable spPr extLst",
+        b"plotAreaRegion" => "plotSurface series extLst",
+        b"plotSurface" => "spPr extLst",
         b"upDownBars" => "gapWidth upBars downBars extLst",
         b"dLbls" => {
             "dLbl delete numFmt spPr txPr dLblPos showLegendKey showVal showCatName showSerName showPercent showBubbleSize separator showLeaderLines leaderLines extLst"
