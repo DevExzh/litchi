@@ -496,6 +496,23 @@ impl File {
                     lists.rename(&mut item);
                 }
                 #[cfg(feature = "rtf")]
+                if !coalesce
+                    && edit.rtf_replay
+                    && verb == Verb::Add
+                    && items
+                        .peek()
+                        .is_some_and(|(_, next)| Verb::of(next) == Verb::Add)
+                {
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations() && Verb::of(next) == Verb::Add
+                    }) {
+                        group.push(next);
+                    }
+                    rtf::replay_adds(edit, &group, unsupported, results)?;
+                    continue;
+                }
+                #[cfg(feature = "rtf")]
                 if coalesce
                     && unsupported == Unsupported::Warn
                     && matches!(self, File::Rtf(_))

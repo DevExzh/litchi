@@ -85,3 +85,52 @@ pub(super) fn apply(
         Err(e) => Err(e),
     }
 }
+
+/// A dump builds paragraphs before filling their runs. Share the same
+/// publication as atomic replay so history does not retain every prefix.
+/// On refusal, roll back the group and use normal per-item recovery.
+pub(super) fn replay_adds(
+    edit: &mut Edit,
+    group: &[BatchItem<'_>],
+    policy: Unsupported,
+    results: &mut Vec<ItemResult>,
+) -> Result<()> {
+    let format = Some(FileFormat::Rtf);
+    let first = results.len();
+    results
+        .try_reserve(group.len())
+        .map_err(|source| super::TransactionError::Allocation { source })?;
+    let attempt = edit.isolated(|edit| {
+        for item in group {
+            let i = results.len();
+            let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, item, format)?
+            else {
+                unreachable!("add admission returned a different command");
+            };
+            let applied = if let Some(path) = edit.coalesce_add(parent, node, i)? {
+                Applied {
+                    path: Some(Box::new(path)),
+                    changed: true,
+                    warnings: Box::default(),
+                    found: 0,
+                }
+            } else {
+                apply_item(format, edit, Verb::Add, item, policy, i)?
+            };
+            results.push(ItemResult::Applied(applied));
+        }
+        Ok(())
+    });
+    if attempt.is_err() {
+        results.truncate(first);
+        for item in group {
+            let i = results.len();
+            results.push(match apply_item(format, edit, Verb::Add, item, policy, i) {
+                Ok(applied) => ItemResult::Applied(applied),
+                Err(e) if super::fatal(&e) => return Err(e.with_item(i)),
+                Err(e) => ItemResult::Failed(e.with_item(i)),
+            });
+        }
+    }
+    Ok(())
+}

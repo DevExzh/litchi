@@ -413,3 +413,39 @@ fn large_replayable_stories_keep_their_formatting() {
         );
     }
 }
+
+#[test]
+fn best_effort_replays_numbered_paragraphs_and_tables_as_one_body() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    for source in [
+        run(&open(br"{\rtf1\ansi\pard A\par\pard B\par}"),r#"[{"command":"set","path":"/body/p[1]","props":{"listStyle":"ordered","keepNext":true}}]"#),
+        open(br"{\rtf1\ansi\trowd\trgaph108\trleft200\tblind-180\tblindtype3\cellx3080\pard\intbl abc\cell\row\pard end}"),
+    ] {
+        let dump=source.dump().unwrap();
+        let atomic=blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let best=blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
+        assert!(best.value().iter().all(|r| matches!(r,litchi_ops::ItemResult::Applied(_))));
+        assert!(bytes(best.file())==bytes(atomic.file()));
+        assert_eq!(bytes(&best.patch().inverse().apply(best.file()).unwrap()),bytes(&blank));
+    }
+}
+
+#[test]
+fn best_effort_replay_recovers_a_bad_add_without_duplicating_its_neighbors() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let items = commands(
+        r#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"first"}},
+        {"command":"add","parent":"/body","type":"p","props":{"unknown":"bad"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"last"}}
+    ]"#,
+    );
+    let best = blank.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(matches!(&best.value()[2],litchi_ops::ItemResult::Failed(e) if e.item()==Some(2)));
+    assert_eq!(best.file().text().unwrap().trim_end(), "first\nlast");
+    assert_eq!(
+        bytes(&best.patch().inverse().apply(best.file()).unwrap()),
+        bytes(&blank)
+    );
+}
