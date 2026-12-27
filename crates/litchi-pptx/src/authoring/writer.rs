@@ -681,6 +681,12 @@ impl Writer<'_> {
         let name = shape.name.clone().unwrap_or_else(|| format!("Shape {id}"));
         let click = match &shape.click {
             Some(link) => link_xml("a:hlinkClick", link, part),
+            None if matches!(&shape.kind, ShapeKind::Opaque {
+                what: super::model::Opaque::Media, payload: Some(payload), ..
+            } if payload.media_kind == Some(MediaKind::Audio)) =>
+            {
+                r#"<a:hlinkClick r:id="" action="ppaction://media"/>"#.to_owned()
+            },
             None => String::new(),
         };
         let mut c_nv_pr = format!(

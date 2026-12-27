@@ -217,3 +217,16 @@ fn invalid_and_external_audio_are_individual_media_losses() {
         ));
     }
 }
+
+fn slide_xml(input: &[u8], index: usize) -> String {
+    let opc = litchi_opc::OpcPackage::from_bytes(input, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new(format!("/ppt/slides/slide{index}.xml")).unwrap();
+    String::from_utf8(opc.get_part(&uri).unwrap().blob().to_vec()).unwrap()
+}
+
+#[test]
+fn media_frames_keep_the_native_play_action() {
+    let ppt = fixture("powerpoint-modern-media.ppt");
+    let back = convert_ok(&ppt, FileFormat::Pptx, "native media");
+    assert!(slide_xml(&back.output, 3).contains(r#"action="ppaction://media""#));
+}
