@@ -17,7 +17,35 @@
 /// the umbrella's `detection_smart` module; this facade also exposes them
 /// under `common::detection` beside the core detection vocabulary.
 pub mod common {
-    pub use litchi_core::*;
+    // Re-export the common vocabulary without the format crates' private helpers.
+    pub use litchi_core::{
+        AffinityPolicy, BlobBundle, BlobId, BlobLimits, BomKind, BoundedU32, BoundsError, Budget,
+        CancellationSource, CancellationToken, CheckCapabilityId, CheckStatus, CompatibilityImpact,
+        CompositionError, CompositionLimitKind, CompositionLimits, ConflictSet,
+        DEFAULT_MAX_TEXT_OUTPUT_BYTES, DEFAULT_MAX_TEXT_OUTPUT_CELLS,
+        DEFAULT_MAX_TEXT_OUTPUT_OBJECTS, DEFAULT_VALIDATION_LIMITS, DiagnosticFingerprint,
+        Durability, EffectAccess, EffectConflict, EffectSet, Error, EvidenceDigest, EvidenceValue,
+        ExecutionContext, ExecutionError, ExecutionLease, ExecutionLimits, FileFormat, ForwardOnly,
+        History, HistoryLimits, IssueEvidence, IssueId, IssueLocation, IssueSeverity,
+        JoinedSubEdits, JsonLimitKind, Lease, Length, LengthUnit, Limits, MergeChoice, Metadata,
+        OwnedSource, Patch, PatchError, PatchLimits, PatchOperation, PlaceholderType, Position,
+        Profile, RGBColor, ReadAt, RepairAvailability, Reservation, Resource, ResourceLimit,
+        Result, Reversible, ReversibleOperation, ScopedReservation, ScopedWorkers, Selector,
+        SequentialTextWriter, ShapeType, SheetTextLayout, SliceSource, SourceVersion, SpecCitation,
+        SubEdit, SubEditConflict, SubEditJoinError, SubEditJoinFailure, TextObjectKind,
+        TextOutputError, TextOutputLimit, TextOutputLimitKind, TextOutputOptions, TextOutputReport,
+        ThreeWayMergeError, ThreeWayMergeFailure, ThreeWayMergePlan, UTF8_BOM, UTF16_BE_BOM,
+        UTF16_LE_BOM, UTF32_BE_BOM, UTF32_LE_BOM, ValidateReport, ValidationCheck, ValidationIssue,
+        ValidationLimitKind, ValidationLimits, ValidationReportError, VerticalPosition, atomic,
+        binary, bom, bounded, budget, canonical_json, durability, edit, error, execution, hex,
+        hex_fmt, hex_fmt_lower, id, language, metadata, mso_crc32, patch, producer, selector,
+        shapes, sheet, simd, source, strip_bom, style, text_output, unit, validation, write_bom,
+        xml, xml_slice,
+    };
+    #[cfg(any(unix, windows))]
+    pub use litchi_core::{FileSource, FileVersionPolicy};
+    #[doc(hidden)]
+    pub use litchi_core::{XmlArenaBuilder, XmlSlice};
 
     // Re-export the smart-detection entry points beside the core vocabulary.
     #[cfg(litchi_unified)]

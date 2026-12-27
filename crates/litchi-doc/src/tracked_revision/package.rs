@@ -4207,7 +4207,7 @@ impl RevisionEditor {
         self.package = package.edit()?;
         // A newly created field PLCF was appended to the edit's list. A fresh
         // editor visits the FIB slots in index order when appending the next CLX.
-        self.cp_tables.sort_by_key(|table| table.index);
+        litchi_core::private::sort_by_key(&mut self.cp_tables, |table| table.index);
         // FKP serialization fills physical gaps and pads PAPX records. Use the
         // serialized run boundaries if another object insertion rewrites them.
         self.chpx = parse_chpx(&self.word, &self.table)?;
