@@ -21,10 +21,10 @@ impl Writer<'_> {
             let id = part.relate(rel_type, target.clone(), true);
             return format!(r#"<a:{tag} r:link="{id}"/>"#);
         }
-        let shared = payload.target.as_ref().filter(|name| {
-            payload.bytes.is_empty()
-                && (self.shared.parts.contains_key(*name) || self.waves.contains_key(*name))
-        });
+        let shared = payload
+            .target
+            .as_ref()
+            .filter(|name| payload.bytes.is_empty() && self.shared.parts.contains_key(*name));
         let wave = kind == MediaKind::Audio
             && (shared.is_some() || !payload.bytes.is_empty())
             && matches!(payload.content_type.as_str(), "audio/wav" | "audio/x-wav");
@@ -51,13 +51,9 @@ impl Writer<'_> {
                 return format!("../media/{}", file_name(&self.media_parts[index].0));
             }
             self.waves.insert(key.clone(), self.media_parts.len());
-            self.shared
-                .parts
-                .remove(key)
-                .map(|d| d.try_into_vec().unwrap_or_else(|d| d.to_vec()))
-                .unwrap_or_default()
+            self.shared.parts[key].clone()
         } else {
-            payload.bytes.clone()
+            payload.bytes.clone().into()
         };
         let extension = payload
             .content_type
@@ -83,7 +79,7 @@ impl Writer<'_> {
 
 impl Writer<'_> {
     pub(super) fn write_cues(&mut self, shape: u32, xml: &mut String, part: &mut PartDraft) {
-        use crate::authoring::{OpaquePayload, SoundTrigger};
+        use crate::authoring::SoundTrigger;
         use std::fmt::Write as _;
         if self.shared.cues.is_empty() {
             return;
@@ -93,13 +89,20 @@ impl Writer<'_> {
         };
         for cue in cues {
             let Some(key) = cue.target else { continue };
-            let payload = OpaquePayload {
-                content_type: "audio/wav".into(),
-                bytes: Vec::new(),
-                target: None,
-                media_kind: Some(MediaKind::Audio),
+            // PowerPoint rejects a part used for both p14:media and a
+            // slide or click sound. Each role gets one package part, backed
+            // by the same immutable bytes.
+            let Some(data) = self.shared.parts.get(&key) else {
+                continue;
             };
-            let target = self.media_target(&payload, Some(&key));
+            let index = *self.action_audio.entry(key).or_insert_with(|| {
+                let name = format!("/ppt/media/audio{}.wav", self.next_media);
+                self.next_media += 1;
+                self.media_parts
+                    .push((name, "audio/wav".into(), data.clone()));
+                self.media_parts.len() - 1
+            });
+            let target = format!("../media/{}", file_name(&self.media_parts[index].0));
             let id = part.relate(rt::AUDIO, target, false);
             let name = super::escape(&cue.name);
             match cue.trigger {

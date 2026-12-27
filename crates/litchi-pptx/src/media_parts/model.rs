@@ -59,7 +59,7 @@ impl Data {
         Self(data)
     }
 
-    pub(super) fn into_shared(self) -> Arc<Vec<u8>> {
+    pub(crate) fn into_shared(self) -> Arc<Vec<u8>> {
         self.0
     }
 

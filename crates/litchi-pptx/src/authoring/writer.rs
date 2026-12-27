@@ -186,6 +186,7 @@ fn assemble_parts<'a>(
         shared,
         current_slide: usize::MAX,
         waves: HashMap::new(),
+        action_audio: HashMap::new(),
         embedded_parts: Vec::new(),
         next_media: 1,
         next_embedded: 1,
@@ -204,8 +205,12 @@ fn assemble_parts<'a>(
             .map_err(|error| write_error(error.to_string()))?;
     }
     for (name, content_type, bytes) in std::mem::take(&mut writer.media_parts) {
-        opc.try_add_part(Box::new(BlobPart::new(uri(&name)?, content_type, bytes)))
-            .map_err(|error| write_error(error.to_string()))?;
+        opc.try_add_part(Box::new(BlobPart::new_shared(
+            uri(&name)?,
+            content_type,
+            bytes.into_shared(),
+        )))
+        .map_err(|error| write_error(error.to_string()))?;
     }
     for (name, content_type, bytes) in std::mem::take(&mut writer.embedded_parts) {
         opc.try_add_part(Box::new(BlobPart::new(uri(&name)?, content_type, bytes)))
@@ -244,10 +249,11 @@ struct Writer<'d> {
     images: Images<'d>,
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
-    media_parts: Vec<(String, String, Vec<u8>)>,
+    media_parts: Vec<(String, String, crate::media_parts::Data)>,
     shared: super::MediaAssets,
     current_slide: usize,
     waves: HashMap<String, usize>,
+    action_audio: HashMap<String, usize>,
     embedded_parts: Vec<(String, String, Vec<u8>)>,
     next_media: usize,
     next_embedded: usize,
@@ -656,7 +662,7 @@ impl Writer<'_> {
                 let name = format!("/ppt/media/image{}.{extension}", self.next_media);
                 self.next_media += 1;
                 self.media_parts
-                    .push((name.clone(), content_type.to_owned(), bytes));
+                    .push((name.clone(), content_type.to_owned(), bytes.into()));
                 name
             });
         self.media.insert(image, name.clone());

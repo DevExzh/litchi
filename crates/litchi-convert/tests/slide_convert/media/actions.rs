@@ -33,7 +33,7 @@ fn a_frame_click_hover_and_transition_share_one_sound() {
     assert!(xml.contains("<a:hlinkClick") && xml.contains("<a:hlinkHover"));
     assert_eq!(xml.matches("<a:snd ").count(), 2);
     assert!(xml.contains("<p:sndAc>"));
-    assert_eq!(wave_parts(&back.output), [WAV]);
+    assert_eq!(wave_parts(&back.output), [WAV, WAV]);
 }
 
 #[test]
@@ -89,5 +89,22 @@ fn grouped_button_retains_its_click_and_hover_sounds() {
     let ppt = convert_ok(&input, FileFormat::Ppt, "grouped button");
     let back = convert_ok(&ppt.output, FileFormat::Pptx, "read button");
     assert_eq!(slide_xml(&back.output, 1).matches("<a:snd ").count(), 2);
-    assert_eq!(wave_parts(&back.output), [WAV]);
+    assert_eq!(wave_parts(&back.output), [WAV, WAV]);
+}
+
+#[test]
+fn a_sound_used_by_both_office_roles_has_distinct_internal_targets() {
+    let ppt = convert_ok(&with_cues(), FileFormat::Ppt, "actions");
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "office roles");
+    let package = litchi_opc::OpcPackage::from_bytes(&back.output, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let slide = package.get_part(&uri).unwrap();
+    let xml = slide_xml(&back.output, 1);
+    let target = |tag: &str| {
+        let id = xml.split_once(tag).unwrap().1.split('"').next().unwrap();
+        slide.rels().get(id).unwrap().target_partname().unwrap()
+    };
+    let cue = target("<a:snd r:embed=\"");
+    assert_eq!(cue, target("<p:snd r:embed=\""));
+    assert_ne!(cue, target("<a:audioFile r:link=\""));
 }
