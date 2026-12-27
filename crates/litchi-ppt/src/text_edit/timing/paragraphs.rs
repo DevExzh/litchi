@@ -72,12 +72,8 @@ pub(super) fn follow_matches(
             timed[k] = true;
         }
     }
-    let mut matches = Matches {
-        old: &old,
-        to: vec![None; old.len()],
-        free: vec![true; new.len()],
-    };
-    matches.find(&new);
+    let mut budget = MAX_CELLS;
+    let matches = Matches::align(&old, &new, &mut budget, true);
     let mut places = matches.to.clone();
     for i in 0..old.len() {
         if timed[i] && places[i].is_none() {
@@ -99,14 +95,14 @@ pub(super) fn follow_matches(
     }
     // Build at most one word alignment for each paragraph with effects.
     let aligned: Vec<OnceCell<Positions>> = (0..old.len()).map(|_| OnceCell::new()).collect();
-    let inside = |i: usize, a, b| {
+    let mut inside = |i: usize, a, b| {
         let from = &old[i];
         let to = &new[places[i]?];
         let whole = (to.start, to.end());
         if from.text != to.text && a == from.start && b + 1 >= from.end() {
             return Some(whole);
         }
-        let map = aligned[i].get_or_init(|| Positions::align(from, to));
+        let map = aligned[i].get_or_init(|| Positions::align(from, to, &mut budget));
         Some(map.project(a, b).unwrap_or(whole))
     };
     let place = |&(a, b): &(usize, usize)| {
@@ -129,13 +125,23 @@ struct Matches<'a> {
     free: Vec<bool>,
 }
 
-impl Matches<'_> {
+impl<'a> Matches<'a> {
+    fn align(old: &'a [Part<'a>], new: &[Part<'_>], budget: &mut usize, moves: bool) -> Self {
+        let mut matches = Self {
+            old,
+            to: vec![None; old.len()],
+            free: vec![true; new.len()],
+        };
+        matches.find(new, budget, moves);
+        matches
+    }
+
     fn pair(&mut self, i: usize, j: usize) {
         self.to[i] = Some(j);
         self.free[j] = false;
     }
 
-    fn find(&mut self, new: &[Part<'_>]) {
+    fn find(&mut self, new: &[Part<'_>], budget: &mut usize, moves: bool) {
         let old = self.old;
         // A cleared body keeps one blank line for every effect. No old blank
         // line may claim it.
@@ -157,7 +163,10 @@ impl Matches<'_> {
         if start == n || start == m {
             return;
         }
-        self.common(&old[start..n], &new[start..m], start);
+        self.common(&old[start..n], &new[start..m], start, budget, !moves);
+        if !moves {
+            return;
+        }
         // The others with an equal text moved. Each list holds the free new
         // paragraphs of one hash in their sequence, so repeated texts are
         // taken in that sequence too. The heads of the lists follow the
@@ -177,7 +186,7 @@ impl Matches<'_> {
         }
         // Keep matching bounded even when many different words hash
         // to the same slot.
-        let mut probes = MAX_CELLS.saturating_add(slots);
+        let mut probes = old.len().saturating_add(slots);
         for i in start..n {
             let text = self.old[i].text;
             if self.to[i].is_some() || text.is_empty() {
@@ -202,12 +211,20 @@ impl Matches<'_> {
 
     /// The longest common subsequence. Of several, take the one that leaves
     /// the most changed paragraphs with a counterpart between two matches.
-    fn common(&mut self, old: &[Part<'_>], new: &[Part<'_>], at: usize) {
+    fn common(
+        &mut self,
+        old: &[Part<'_>],
+        new: &[Part<'_>],
+        at: usize,
+        budget: &mut usize,
+        centre: bool,
+    ) {
         let width = new.len() + 1;
         let cells = (old.len() + 1).saturating_mul(width);
-        if cells > MAX_CELLS {
+        if cells > *budget {
             return;
         }
+        *budget -= cells;
         let equal = old.len() as u32 + 1;
         let mut score = vec![0u32; cells];
         let step = |i: usize, j: usize| {
@@ -225,7 +242,11 @@ impl Matches<'_> {
         while i < old.len() && j < new.len() {
             let cell = i * width + j;
             let gain = step(i, j);
-            if score[cell] == score[cell + width + 1] + gain {
+            // Within a changed word, break equal alignments toward
+            // the centre of the gap, including repeated substrings.
+            if centre && j * 2 + old.len() < i * 2 + new.len() && score[cell] == score[cell + 1] {
+                j += 1;
+            } else if score[cell] == score[cell + width + 1] + gain {
                 if gain == equal {
                     self.pair(at + i, at + j);
                 }

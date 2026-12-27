@@ -256,7 +256,7 @@ fn a_direct_paragraph_edit_keeps_an_interior_effect() {
     let source = word_effect();
     for (value, expected) in [
         ("text=First! bullet: plum", (7, 13)),
-        ("text=A sentence", (0, 11)),
+        ("text=A sentence", (3, 6)), // The e and t of bullet survive.
     ] {
         assert_eq!(ranges(&set(&source, FIRST, &[value]))[0], expected);
     }
@@ -346,5 +346,14 @@ fn shared_letters_at_both_edges_do_not_split_an_animated_word() {
     for path in [FIRST, BODY] {
         let changed = set(&source, path, &["text=First big bullet: plum"]);
         assert_eq!(ranges(&changed)[0], (10, 16));
+    }
+}
+
+#[test]
+fn a_chinese_range_keeps_its_characters_beside_an_unchanged_word() {
+    let source = targeted("今天很开心 结束", [(3, 5); 3]);
+    for path in [BODY, FIRST, "/slide[2]/shape[2]/paragraph[1]/run[1]"] {
+        let result = set(&source, path, &["text=明天很开心 结束"]);
+        assert_eq!(ranges(&result), [(3, 5); 3], "{path}");
     }
 }

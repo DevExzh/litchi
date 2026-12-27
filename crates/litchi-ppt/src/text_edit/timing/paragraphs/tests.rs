@@ -137,7 +137,7 @@ fn a_part_of_a_paragraph_keeps_its_place_or_takes_the_whole() {
         ("one two four", (6, 9)),
         ("the one two three", (10, 13)),
         ("one 2 three", (2, 14)),
-        ("other", (2, 8)),
+        ("other", (3, 4)), // The t from two remains.
     ] {
         let text = units(&["x", new]);
         assert_eq!(follow(&old, &text, &[(6, 9)]), [Some(expected)], "{new}");
@@ -414,5 +414,26 @@ fn inserted_words_preserve_the_marks_on_every_original_word() {
         new.push_str("\t\t");
         let mapped = follow(&units(&[&old]), &units(&[&new]), &spans);
         assert_eq!(mapped, expected, "{old:?} -> {new:?}");
+    }
+}
+
+#[test]
+fn changes_inside_words_align_each_gap_in_unicode_characters() {
+    for (old, new, span, expected) in [
+        ("今天很开心 结束", "明天很开心 结束", (3, 5), (3, 5)),
+        ("xbulletx test", "bulletbulletbullet test", (1, 7), (6, 12)),
+        (
+            "开始 今天真好 完",
+            "新的开始 现在今天真好 完",
+            (3, 5),
+            (7, 9),
+        ),
+        ("一二三四五六", "七二八四九六", (1, 4), (1, 4)),
+    ] {
+        assert_eq!(
+            follow(&units(&[old]), &units(&[new]), &[span]),
+            [Some(expected)],
+            "{old}"
+        );
     }
 }
