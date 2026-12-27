@@ -873,6 +873,9 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 }
             }
+            if self.target == FileFormat::Docx {
+                formatting::table_widths(&mut self.doc.body[start.at..s.end], &s.props);
+            }
             self.charge(s.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
             self.budget.reserve(&mut self.doc.sections, 1)?;
             self.doc.sections.push(s);

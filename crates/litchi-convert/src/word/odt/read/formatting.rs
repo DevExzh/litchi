@@ -112,3 +112,52 @@ pub(super) fn first_page_number(style: Element<'_>) -> Option<u32> {
         .parse()
         .ok()
 }
+
+/// An unmeasured column shares the space left by the measured columns.
+/// Resolve it only once the section's master page has supplied its margins.
+pub(super) fn table_widths(blocks: &mut [Block], page: &SectionProps) {
+    let area = page
+        .page_width
+        .saturating_sub(page.margin_left)
+        .saturating_sub(page.margin_right)
+        .saturating_sub(page.gutter);
+    let columns = u32::from(page.columns.count.max(1));
+    let area = area.saturating_sub(page.columns.space.saturating_mul(columns - 1)) / columns;
+    for block in blocks {
+        let Block::Table(table) = block else { continue };
+        let missing = table.grid.iter().filter(|&&w| w == 0).count();
+        if missing == 0 || missing == table.grid.len() || table.grid.iter().any(|&w| w < 0) {
+            continue;
+        }
+        let width = match table.props.width {
+            Some(Width::Twips(w)) => i64::from(w),
+            Some(Width::Percent(percent)) => i64::from(area) * i64::from(percent) / 5000,
+            _ => i64::from(area),
+        };
+        let used: i64 = table.grid.iter().map(|&w| i64::from(w)).sum();
+        let mut left = width - used;
+        let mut count = missing as i64;
+        if left < count || width > i64::from(i32::MAX) {
+            continue;
+        }
+        for slot in &mut table.grid {
+            if *slot == 0 {
+                *slot = (left / count) as i32;
+                left -= i64::from(*slot);
+                count -= 1;
+            }
+        }
+        table.props.fixed_layout = true;
+        for row in &mut table.rows {
+            let mut start = 0usize;
+            for cell in &mut row.cells {
+                let end = start + usize::from(cell.props.grid_span);
+                cell.props.width = table
+                    .grid
+                    .get(start..end)
+                    .and_then(|v| v.iter().copied().try_fold(0, i32::checked_add));
+                start = end;
+            }
+        }
+    }
+}
