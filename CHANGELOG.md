@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
+- XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
+- Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
 - XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.
 - XLSX, XLSB and XLS dumps warn once per sheet about each kind of content they leave out: notes, conditional formats, data validation, hyperlinks, merged cells, panes, page settings and breaks, protection and drawings. They also name defined names they leave out.
