@@ -5,11 +5,11 @@ use litchi_core::selector::{CellRef, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xls::sheet_features::edit::MergeChange;
 
-use super::super::{feature_write, structure};
+use super::super::structure;
 use super::{
     CELL_WRITE_TABLE, CellAssignment, CellSetter, Item, NativeValue, Nav, Node, Reference,
     SemanticLimits, WriteCommit, Xls, admit_cell_property, duplicate_cell_property, finish_commit,
-    formula_error, native_edit_error, snapshot_limit,
+    formula_error, native_edit_error,
 };
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::{Label, merge::MergeWord};
@@ -125,7 +125,11 @@ pub(crate) fn add_cell(
                 });
             },
             Access::SetAndAdd(
-                CellSetter::Runs | CellSetter::Value | CellSetter::Formula | CellSetter::Clear,
+                CellSetter::Runs
+                | CellSetter::Value
+                | CellSetter::Type
+                | CellSetter::Formula
+                | CellSetter::Clear,
             ) => {
                 payload.push(key.reborrow(), value.reborrow());
             },
@@ -155,6 +159,7 @@ pub(crate) fn add_cell(
             "add a value, formula or formatting to the cell",
         ));
     }
+    let inferred = payload.cell_number().map(|(number, _)| number);
     let payload = admit_cell_property(&payload, limits)?;
     let format = admit_cell_property(&format, limits)?;
     let staged = payload
@@ -178,9 +183,18 @@ pub(crate) fn add_cell(
         CellAssignment::Formula(expression) => edit
             .insert_formula(sheet, at, &expression)
             .map_err(formula_error)?,
-        CellAssignment::Value(value) => edit
-            .insert_cell(sheet, at, value)
-            .map_err(native_edit_error)?,
+        CellAssignment::Value(value) => {
+            let text = matches!(&format.assignment, CellAssignment::Format(f) if f.number_format.as_deref() == Some("@"));
+            let value = inferred
+                .filter(|_| !text)
+                .map_or(value, NativeValue::Number);
+            edit.insert_cell(sheet, at, value)
+                .map_err(native_edit_error)?
+        },
+        CellAssignment::Retype(_) => {
+            return Err(invalid(Code::MissingProperty, "a cell type needs a value")
+                .with_property_wire("value"));
+        },
         CellAssignment::Clear | CellAssignment::Noop => edit
             .insert_cell(sheet, at, NativeValue::Blank)
             .map_err(native_edit_error)?,
@@ -200,14 +214,7 @@ pub(crate) fn add_cell(
         };
         super::super::runs::publish(file, native, &[target], change, &runs.key, limits)?
     } else if let CellAssignment::Format(change) = format.assignment {
-        let charge = native.patch().retained_bytes();
-        if charge > limits.max_snapshot_bytes() {
-            return Err(snapshot_limit(charge, limits.max_snapshot_bytes()));
-        }
-        let styled = native
-            .with_cell_appearance(&[(sheet, at)], &change)
-            .map_err(feature_write::native)?;
-        file.publish_features(styled, limits)?
+        super::typed::publish(file, native, &[(sheet, at)], &change, limits)?
     } else {
         finish_commit(file, native, 1, limits)?
     };

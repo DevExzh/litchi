@@ -30,6 +30,7 @@ mod cell_format;
 mod cells;
 mod merges;
 mod prefix;
+mod typed;
 pub(super) use cell_format::{border_palette_error, fill_palette_error, stage_format};
 use cells::{admit_cell_property, set_cells_with_limits};
 
@@ -90,6 +91,7 @@ pub(crate) struct WriteCommit {
 #[derive(Debug, Clone)]
 enum CellAssignment {
     Value(NativeValue),
+    Retype(crate::format::workbook::cell_type::CellType),
     Runs(super::runs::Runs),
     Clear,
     /// A formula expression without its leading `=`.

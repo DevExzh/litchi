@@ -216,12 +216,22 @@ impl Xls {
             {
                 return Ok(None);
             }
+            if props.cell_decimal().is_some()
+                || props.iter().any(|(k, _)| {
+                    k.eq_ignore_ascii_case("type") || k.eq_ignore_ascii_case("numberformat")
+                })
+            {
+                return Ok(None);
+            }
             let admitted = admit_cell_property(props, limits)?;
             // Formula writes keep the ordinary handler: each one is a
             // removal and an authored Formula, not a scalar staging.
             if matches!(
                 admitted.assignment,
-                CellAssignment::Noop | CellAssignment::Formula(_) | CellAssignment::Format(_)
+                CellAssignment::Noop
+                    | CellAssignment::Retype(_)
+                    | CellAssignment::Formula(_)
+                    | CellAssignment::Format(_)
             ) {
                 return Ok(None);
             }
@@ -283,15 +293,19 @@ impl Xls {
                 CellAssignment::Clear => {
                     target.present && current.as_ref() != Some(&NativeValue::Blank)
                 },
-                CellAssignment::Formula(_) | CellAssignment::Format(_) | CellAssignment::Noop => {
-                    false
-                },
+                CellAssignment::Retype(_)
+                | CellAssignment::Formula(_)
+                | CellAssignment::Format(_)
+                | CellAssignment::Noop => false,
             };
             let action = match admitted.assignment {
                 CellAssignment::Value(value) => Action::Set(value),
                 CellAssignment::Runs(runs) => Action::Rich(runs),
                 CellAssignment::Clear => Action::Clear,
-                CellAssignment::Formula(_) | CellAssignment::Format(_) | CellAssignment::Noop => {
+                CellAssignment::Retype(_)
+                | CellAssignment::Formula(_)
+                | CellAssignment::Format(_)
+                | CellAssignment::Noop => {
                     return Ok(None);
                 },
             };

@@ -167,7 +167,7 @@ pub(super) static RANGE_PROPS: &[PropSpec] = &[Entry {
 }
 .readable()];
 
-/// A range broadcasts these format assignments to its cells. Only merge
+/// A range broadcasts these assignments to its cells. Only merge
 /// has a single value to read for the entire rectangle.
 const fn range_format(name: &'static str) -> PropSpec {
     let mut i = 0;
@@ -189,6 +189,11 @@ static RANGE_CAPABILITIES: &[PropSpec] = &[
     range_format("fill"),
     range_format("numberformat"),
     range_format("alignment.horizontal"),
+    range_format("value"),
+    PropSpec {
+        ty: ValueType::Token(&crate::format::workbook::cell_type::XLS_TYPES),
+        ..range_format("type")
+    },
 ];
 
 /// Sheet read properties with their corresponding mutation flags.
