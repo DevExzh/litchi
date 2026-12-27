@@ -150,13 +150,13 @@ impl Sheets {
             self.skipped.note(index, kind);
         }
         match node.dump_comments() {
-            Ok(Some(notes)) => {
+            Ok(notes) => {
                 // Each note is an edit that keeps the notes before it twice.
                 // Beyond the history limit they cannot replay, so do not
                 // even prepare them.
                 let limit = SemanticLimits::default().max_snapshot_bytes();
                 let (mut text, mut history) = (0_usize, 0_usize);
-                for (_, note) in notes.comments {
+                for note in notes {
                     let at = || format!("/sheet[{index}]/{}", note.cell_ref);
                     text += note.text.len();
                     history = history.saturating_add(2 * text);
@@ -171,7 +171,6 @@ impl Sheets {
                 }
             },
             Err(_) => self.skipped.note(index, "notes"),
-            _ => {},
         }
         let Some((cols, merges)) = node.dump_grid() else {
             return;
@@ -495,7 +494,8 @@ impl Sheets {
                         // merge, though a list for the sheet does not fit.
                         fallback(items, label.sheet, list, skipped);
                     } else {
-                        skipped.count(label.sheet, label.what, extent(&item), &|| place(&item));
+                        let (count, first) = (extent(&item), &|| place(&item));
+                        skipped.count_ranked(rank, label.sheet, label.what, count, first);
                     }
                 },
             );

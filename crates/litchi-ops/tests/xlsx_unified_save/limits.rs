@@ -71,6 +71,109 @@ fn notes_with_many_text_runs_are_left_out_as_far_as_needed() {
 }
 
 #[test]
+fn wide_column_bands_count_by_their_columns() {
+    // Each full width of columns takes about 4.9 MB of the history. The first
+    // number of sheets replays completely, and one more does not.
+    for (fits, columns) in [
+        (
+            51,
+            &[
+                (1, 1, 30),
+                (2, 2, 12),
+                (3, 3, 14),
+                (4, 4, 9),
+                (5, 16_384, 0),
+            ][..],
+        ),
+        (54, &[(1, 2, 12), (3, 16_384, 20)]),
+        (55, &[(1, 16_384, 20)]),
+    ] {
+        let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><cols>"#);
+        for (min, max, width) in columns {
+            let hidden = if *width == 0 { r#" hidden="1""# } else { "" };
+            write!(
+                xml,
+                r#"<col min="{min}" max="{max}" width="{width}"{hidden} customWidth="1"/>"#
+            )
+            .unwrap();
+        }
+        xml.push_str(
+            r#"</cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+        );
+        for sheets in [fits, fits + 1] {
+            let blank = create(FileFormat::Xlsx).unwrap();
+            let more = (1..sheets).map(|_| {
+                let mut item = litchi_ops::BatchItem::new("add");
+                item.parent = Some("/".into());
+                item.kind = Some("sheet".into());
+                item
+            });
+            let book = blank.batch(more, BatchMode::Atomic).unwrap();
+            let bytes = settings::modify(&book.file().to_bytes().unwrap(), |parts| {
+                let sheets = parts.iter_mut();
+                for (_, part) in sheets.filter(|(name, _)| name.starts_with("xl/worksheets/")) {
+                    part.clone_from(&xml);
+                }
+            });
+            let dump = open_bytes_owner(bytes, false).dump().unwrap();
+            let props = dump.items().iter().filter_map(|item| item.props.as_ref());
+            let widths = props.filter(|props| props.get(Key::wire("width")).is_some());
+            let kept = widths.count();
+            let all = sheets * columns.len();
+            if sheets == fits {
+                assert_eq!((kept, dump.warnings().len()), (all, 0), "{sheets}");
+            } else {
+                assert!((all * 4 / 5..all).contains(&kept), "{sheets}: {kept}");
+                let warnings = dump.warnings().iter();
+                let text = |w: &litchi_ops::Error| w.message().contains("column layout on /sheet[");
+                assert!(warnings.clone().count() > 0 && warnings.clone().all(text));
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = blank.batch(dump.items(), mode).unwrap();
+                let failed =
+                    |r: &litchi_ops::ItemResult| matches!(r, litchi_ops::ItemResult::Failed(_));
+                assert!(!result.value().iter().any(failed), "{sheets} {mode:?}");
+                result.file().to_bytes().unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn notes_that_do_not_fit_are_the_last_by_row() {
+    let text = "n".repeat(32_000);
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let note = NewNode::wire("comment")
+        .prop(Key::wire("ref"), "A1")
+        .prop(Key::wire("author"), "A")
+        .prop(Key::wire("text"), text);
+    let bytes = blank.add("/Sheet1", note).unwrap().file.to_bytes().unwrap();
+    let bytes = settings::modify(&bytes, |parts| {
+        let is_notes = |part: &&mut String| part.contains("<commentList>");
+        let part = parts.values_mut().find(is_notes).unwrap();
+        let start = part.find("<comment ").unwrap();
+        let end = part.find("</commentList>").unwrap();
+        let note = part[start..end].to_owned();
+        let more = (2..=121).map(|row| note.replace("\"A1\"", &format!("\"A{row}\"")));
+        part.insert_str(end, &more.collect::<String>());
+    });
+    let dump = open_bytes_owner(bytes, false).dump().unwrap();
+    let refs = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("comment"));
+    let refs = refs.filter_map(|i| i.props.as_ref()?.get(Key::wire("ref"))?.as_text());
+    let refs: Vec<_> = refs.map(str::to_owned).collect();
+    assert!((30..121).contains(&refs.len()), "{}", refs.len());
+    assert!((1..).zip(&refs).all(|(row, at)| *at == format!("A{row}")));
+    let first = format!("first at /sheet[1]/A{})", refs.len() + 1);
+    let mut warnings = dump.warnings().iter();
+    assert!(
+        warnings.any(|w| w.message().contains("XLSX notes on") && w.message().contains(&first))
+    );
+}
+
+#[test]
 fn row_bands_keep_what_can_be_published() {
     const ROWS: usize = 83_335;
     let mut xml = String::from(
