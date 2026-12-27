@@ -8,19 +8,24 @@
 //! with locked text, filled with a picture of the equation, for readers
 //! without Office Math. [`Edit::add_equation`] writes that form for a new
 //! text box, [`Edit::set_equation`] replaces the OMML and the picture of an
-//! existing one, and [`Edit::remove_equation`] removes the whole block.
+//! existing one, and [`Edit::remove_equation`] preserves existing shapes.
 //! Every other byte of the slide stays as it was.
 //!
 //! Only a shape whose text is exactly one equation is rewritten: the
 //! fallback picture shows the whole text body, which the picture renderer
 //! cannot draw when it mixes equations with other text.
 
+mod fallback;
+mod size;
+
 use std::ops::Range;
+
+use fallback::text_fallback;
 
 use litchi_drawingml::math::{
     A14, Bindings, FALLBACK_FILL, FALLBACK_LOCKS, Form, HostRun, MCE, Prepared, carry_declarations,
-    cnvpr_id, fallback_picture, fitted, horizontal, linear_run, max_raw_shape_id, render,
-    require_declared_prefixes, root_bindings, tag_name, vertical,
+    fallback_picture, fitted, horizontal, max_raw_shape_id, render, require_declared_prefixes,
+    root_bindings, tag_name, vertical,
 };
 use litchi_equation::Justification;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -67,9 +72,20 @@ fn prepare(
             maximum: max_bytes,
         });
     }
-    Ok(litchi_drawingml::math::prepare(
-        source, form, run, dml, bound,
-    )?)
+    use litchi_drawingml::math::Error as Math;
+    // Only this fragment came from the caller. XML errors from reading
+    // the slide or resolving its namespace bindings remain file errors.
+    litchi_drawingml::math::prepare(source, form, run, dml, bound).map_err(|err| match err {
+        Math::Xml(_) | Math::Invalid(_) | Math::RelationshipReference
+            if matches!(source, EquationSource::Omml(_)) =>
+        {
+            Error::Equation(litchi_equation::Error::Malformed {
+                format: litchi_equation::Format::Omml,
+                message: err.to_string(),
+            })
+        },
+        _ => Error::from(err),
+    })
 }
 
 /// What a placeholder inherits; see [`Edit::placeholder_inheritance`].
@@ -208,21 +224,18 @@ fn located(
         index,
         len: sites.len(),
     })?;
-    let block = site
-        .block
-        .filter(|block| blocks.get(*block).is_some_and(|block| block.shape_level))
-        .ok_or_else(|| {
-            refused(
-                operation,
-                "only an equation in the text of a shape-level markup-compatibility block is edited",
-            )
-        })?;
+    let block = site.block.ok_or_else(|| {
+        refused(
+            operation,
+            "only an equation in the text of a shape-level markup-compatibility block is edited",
+        )
+    })?;
     editable_block(&blocks[block], operation)?;
     Ok((site.clone(), block))
 }
 
 fn editable_block(block: &Block, operation: &'static str) -> Result<()> {
-    if block.nested || block.choices != 1 || block.choice_shape.is_none() {
+    if block.nested || block.choices != 1 {
         return Err(refused(
             operation,
             "the equation's shape holds markup-compatibility content of its own",
@@ -231,71 +244,9 @@ fn editable_block(block: &Block, operation: &'static str) -> Result<()> {
     Ok(())
 }
 
-/// Whether the block's shape holds this one equation and no other text.
-const fn equation_only(block: &Block) -> bool {
-    block.equations == 1 && !block.other_content
-}
-
-/// The edit that gives block `index` of `xml` a text Fallback: a copy of
-/// its Choice shape in which every equation is a run of its linear form,
-/// with no picture fill. Office ignores the Fallback; other readers show
-/// the text.
-fn text_fallback(xml: &[u8], index: usize) -> Result<(Range<usize>, String)> {
-    let (sites, blocks) = sites::scan(xml)?;
-    let block = blocks
-        .get(index)
-        .ok_or_else(|| invalid("the equation block disappeared"))?;
-    let shape = block
-        .choice_shape
-        .clone()
-        .ok_or_else(|| invalid("the equation block has no Choice shape"))?;
-    let mut copy = Splice::default();
-    for site in sites
-        .iter()
-        .filter(|site| shape.start <= site.element.start && site.element.end <= shape.end)
-    {
-        let omml = std::str::from_utf8(&xml[site.content.clone()])
-            .map_err(|error| Error::Xml(error.to_string()))?;
-        copy.replace(
-            site.element.start - shape.start..site.element.end - shape.start,
-            linear_run(omml),
-        );
-    }
-    let copy = String::from_utf8(copy.apply(&xml[shape], usize::MAX)?)
-        .map_err(|error| Error::Xml(error.to_string()))?;
-    let block_name = tag_name(&xml[block.range.clone()])?;
-    match (&block.fallback, &block.fallback_tag) {
-        (Some((range, empty)), Some(tag)) => {
-            let name = tag_name(&xml[tag.clone()])?;
-            let open = std::str::from_utf8(&xml[tag.clone()])
-                .map_err(|error| Error::Xml(error.to_string()))?;
-            let open = if *empty {
-                let trimmed = open.trim_end_matches('>').trim_end().trim_end_matches('/');
-                format!("{trimmed}>")
-            } else {
-                open.to_owned()
-            };
-            Ok((range.clone(), format!("{open}{copy}</{name}>")))
-        },
-        _ => {
-            // No Fallback yet: one goes before the block's end tag, under
-            // the block's own prefix.
-            let prefix = block_name
-                .split_once(':')
-                .map_or(String::new(), |(prefix, _)| format!("{prefix}:"));
-            let close = format!("</{block_name}>");
-            let at = block
-                .range
-                .end
-                .checked_sub(close.len())
-                .filter(|at| xml[*at..block.range.end] == *close.as_bytes())
-                .ok_or_else(|| invalid("the equation block is malformed"))?;
-            Ok((
-                at..at,
-                format!("<{prefix}Fallback>{copy}</{prefix}Fallback>"),
-            ))
-        },
-    }
+/// Whether this shape holds only the addressed equation.
+const fn equation_only(drawing: &sites::Drawing) -> bool {
+    drawing.equations == 1 && !drawing.other_content
 }
 
 impl Edit {
@@ -493,15 +444,24 @@ impl Edit {
             None => None,
         };
         let run = HostRun::native(size);
-        let prepared = prepare(
+        let bindings = root_bindings(xml)?;
+        let mut prepared = prepare(
             source,
             Form::Display(Some(Justification::CenterGroup)),
             &run,
             dml,
-            &root_bindings(xml)?,
+            &bindings,
             max_patch_bytes,
         )?;
-        let picture = render(&prepared.omml, font_size_pt.unwrap_or(DEFAULT_FONT_SIZE_PT))?;
+        let points = size::apply(
+            &mut prepared.omml,
+            source,
+            size,
+            dml,
+            &bindings,
+            max_patch_bytes,
+        )?;
+        let picture = render(&prepared.omml, points.unwrap_or(DEFAULT_FONT_SIZE_PT))?;
         let (width, height) = fitted(&picture, DEFAULT_INSETS)?;
         let png = fallback_picture(&picture, (width, height), DEFAULT_INSETS, (0.5, 0.0))?;
         let (x, y) = origin;
@@ -539,8 +499,9 @@ impl Edit {
                 r#"<p:txBody><a:bodyPr wrap="none" rtlCol="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p><a14:m>{omml}</a14:m><a:endParaRPr lang="en-US"{end_size} dirty="0"/></a:p></p:txBody></p:sp></mc:Choice>"#,
                 r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/><p:cNvSpPr txBox="1">{locks}</p:cNvSpPr><p:nvPr/></p:nvSpPr>"#,
                 r#"<p:spPr>{geometry}<a:blipFill rotWithShape="1"><a:blip r:embed="{relationship}"/>{fill}</a:blipFill></p:spPr>"#,
-                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"><a:noFill/></a:rPr><a:t>\u{a0}</a:t></a:r></a:p></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>",
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"><a:noFill/></a:rPr><a:t>\u{a0}</a:t></a:r></a:p></p:txBody></p:sp></mc:Fallback>{end}",
             ),
+            end = litchi_drawingml::math::EQUATION_FRAME_END,
             mce = MCE,
             a14 = A14,
             pml = pml,
@@ -603,13 +564,13 @@ impl Edit {
         let (_, dml, _) = conformance_namespaces(self.drawing_namespace(&xml)?);
         let (sites, blocks) = sites::scan(&xml)?;
         let mut held = None;
-        for (index, block) in blocks.iter().enumerate() {
-            if let Some(shape) = &block.choice_shape
-                && cnvpr_id(&xml[shape.clone()])? == Some(shape_id)
-            {
-                editable_block(block, OPERATION)?;
-                held = Some((index, shape.clone()));
-                break;
+        'search: for (index, block) in blocks.iter().enumerate() {
+            for shape in &block.choice_shapes {
+                if shape.id == Some(shape_id) {
+                    editable_block(block, OPERATION)?;
+                    held = Some((index, shape.range.clone()));
+                    break 'search;
+                }
             }
         }
         let (shape, wrapped) = match held {
@@ -672,18 +633,20 @@ impl Edit {
             held.as_ref().map(|(index, _)| *index)
         }
         .ok_or_else(|| invalid("the equation block disappeared"))?;
-        let (range, fallback) = text_fallback(&staged, block)?;
+        let (range, fallback) = text_fallback(&staged, block, shape_id)?;
         let mut splice = Splice::default();
         splice.replace(range, fallback);
         let next = splice.apply(&staged, shape_limits.output_bytes())?;
         let (after, after_blocks) = sites::scan(&next)?;
         let choice = after_blocks
             .get(block)
-            .and_then(|block| block.choice_shape.clone())
-            .ok_or_else(|| invalid("the equation block disappeared"))?;
+            .ok_or_else(|| invalid("the equation block disappeared"))?
+            .choice_by_id(shape_id)?;
         let index = after
             .iter()
-            .rposition(|site| choice.start <= site.element.start && site.element.end <= choice.end)
+            .rposition(|site| {
+                choice.range.start <= site.element.start && site.element.end <= choice.range.end
+            })
             .ok_or_else(|| invalid("the added equation did not round-trip"))?;
         let candidate = self.working.clone();
         self.publish_equation_edit(
@@ -733,35 +696,59 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob().to_vec();
         let (sites, blocks) = sites::scan(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, "set_equation")?;
-        let block = blocks[index].clone();
+        let block = &blocks[index];
         let conformance = self.drawing_namespace(&xml)?;
         let (_, dml, _) = conformance_namespaces(conformance);
         let old = std::str::from_utf8(&xml[site.content.clone()])
             .map_err(|error| Error::Xml(error.to_string()))?;
-        let run = HostRun::of(old)?.unwrap_or_else(|| HostRun::native(None));
-        let prepared = prepare(
+        let drawing = block.drawing(site.element.start)?;
+        // The frame size survives an explicit size on just the first run.
+        let default = if xml[block.range.clone()]
+            .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        {
+            sites::text_end(&xml[drawing.range.clone()])?.and_then(|end| end.size)
+        } else {
+            None
+        };
+        let run = match default {
+            Some(_) => HostRun::native(default),
+            None => HostRun::of(old)?.unwrap_or_else(|| HostRun::native(None)),
+        };
+        let bindings = root_bindings(&xml)?;
+        let mut prepared = prepare(
             source,
             Form::of(old)?,
             &run,
             dml,
-            &root_bindings(&xml)?,
+            &bindings,
+            max_patch_bytes,
+        )?;
+        let points = size::apply(
+            &mut prepared.omml,
+            source,
+            default,
+            dml,
+            &bindings,
             max_patch_bytes,
         )?;
         if prepared.omml == old.trim() {
             return Ok(None);
         }
-        let shape_id = cnvpr_id(&xml[block.range.clone()])?
-            .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let shape_id = drawing.shape_id()?;
         let mut splice = Splice::default();
-        let candidate = if equation_only(&block) && block.blip.is_some() {
+        let preview = block
+            .fallback_by_id(shape_id)
+            .filter(|other| equation_only(drawing) && other.preview_of(drawing));
+        let candidate = if let Some(other) = preview {
             let inherited = self.placeholder_inheritance(&selected.part_name, &xml, shape_id)?;
             let picture = render(
                 &prepared.omml,
-                run.font_size_pt()
+                points
+                    .or_else(|| run.font_size_pt())
                     .or(inherited.text_size_pt)
                     .unwrap_or(DEFAULT_FONT_SIZE_PT),
             )?;
-            let blip = block
+            let blip = other
                 .blip
                 .clone()
                 .ok_or_else(|| invalid("the equation fallback has no picture"))?;
@@ -772,9 +759,9 @@ impl Edit {
             // the shape fits its text, otherwise its own or its
             // placeholder's; a placeholder frame that cannot be found is
             // taken as the picture's.
-            let frame = match (&block.choice_extent, &block.fallback_extent) {
-                (Some(choice), Some(fallback)) if block.autofit => {
-                    let size = fitted(&picture, block.insets)?;
+            let frame = match (&drawing.extent, &other.extent) {
+                (Some(choice), Some(fallback)) if drawing.autofit => {
+                    let size = fitted(&picture, drawing.insets)?;
                     resize(&mut splice, &xml, choice, size)?;
                     resize(&mut splice, &xml, fallback, size)?;
                     Some(size)
@@ -784,9 +771,9 @@ impl Edit {
             };
             let frame = match frame {
                 Some(frame) => frame,
-                None => fitted(&picture, block.insets)?,
+                None => fitted(&picture, drawing.insets)?,
             };
-            if let Some(stretch) = block.stretch.clone() {
+            if let Some(stretch) = other.stretch.clone() {
                 splice.replace(stretch, FALLBACK_FILL);
             }
             let place = (
@@ -794,9 +781,14 @@ impl Edit {
                     &prepared.omml,
                     site.align.as_deref().and_then(|token| token.parse().ok()),
                 )?,
-                vertical(block.anchor.as_deref().and_then(|token| token.parse().ok())),
+                vertical(
+                    drawing
+                        .anchor
+                        .as_deref()
+                        .and_then(|token| token.parse().ok()),
+                ),
             );
-            let png = fallback_picture(&picture, frame, block.insets, place)?;
+            let png = fallback_picture(&picture, frame, drawing.insets, place)?;
             let part_name = free_part_name(&self.working, "/ppt/media/image", ".png")?;
             let mut candidate = self.working.clone();
             candidate.try_add_part(Box::new(BlobPart::new(
@@ -816,8 +808,8 @@ impl Edit {
             self.working.clone()
         };
         let mut next = splice.apply(&xml, shape_limits.output_bytes())?;
-        if !(equation_only(&block) && block.blip.is_some()) {
-            let (range, fallback) = text_fallback(&next, index)?;
+        if preview.is_none() {
+            let (range, fallback) = text_fallback(&next, index, shape_id)?;
             let mut splice = Splice::default();
             splice.replace(range, fallback);
             next = splice.apply(&next, shape_limits.output_bytes())?;
@@ -839,10 +831,9 @@ impl Edit {
     }
 
     /// Remove the slide's equation at `equation` (its position among
-    /// [`Slide::equations`](crate::slide::Slide::equations)). A shape whose
-    /// text is only this equation leaves with it: the whole
-    /// markup-compatibility block, with or without a picture Fallback. In a
-    /// shape whose text holds more, only the equation leaves: the Fallback
+    /// [`Slide::equations`](crate::slide::Slide::equations)).
+    /// Only a dedicated frame created by [`Self::add_equation`] can
+    /// leave with its last equation. For an existing drawing, the Fallback
     /// becomes a copy of the shape with every remaining equation as a run of
     /// its linear form, and a shape left without equations is unwrapped to
     /// its plain Choice shape. Pictures and relationships nothing else uses
@@ -866,10 +857,19 @@ impl Edit {
         let (sites, blocks) = sites::scan(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, "remove_equation")?;
         let block = &blocks[index];
-        let shape_id = cnvpr_id(&xml[block.range.clone()])?
-            .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let drawing = block.drawing(site.element.start)?;
+        let shape_id = drawing.shape_id()?;
+        let unwrap = !block.shared
+            && block.fallback_shapes.iter().all(|other| {
+                other.id == Some(shape_id) && (!other.picture || other.preview_of(drawing))
+            });
         let mut splice = Splice::default();
-        if equation_only(block) {
+        if unwrap
+            && equation_only(drawing)
+            && !drawing.picture
+            && xml[block.range.clone()]
+                .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        {
             splice.replace(block.range.clone(), String::new());
             let next = splice.apply(&xml, shape_limits.output_bytes())?;
             let candidate = self.working.clone();
@@ -890,12 +890,10 @@ impl Edit {
         let staged_block = staged_blocks
             .get(index)
             .ok_or_else(|| invalid("the equation block disappeared"))?;
-        let choice_shape = staged_block
-            .choice_shape
-            .clone()
-            .ok_or_else(|| invalid("the equation block has no Choice shape"))?;
         let mut splice = Splice::default();
-        if staged_block.equations == 0 {
+        let remaining = staged_block.choice_by_id(shape_id)?;
+        if unwrap && remaining.equations == 0 {
+            let choice_shape = remaining.range.clone();
             // No equation is left: the shape stands without the block, with
             // the block's declarations it relies on.
             let shape = carry_declarations(
@@ -904,7 +902,7 @@ impl Edit {
             )?;
             splice.replace(staged_block.range.clone(), shape);
         } else {
-            let (range, fallback) = text_fallback(&staged, index)?;
+            let (range, fallback) = text_fallback(&staged, index, shape_id)?;
             splice.replace(range, fallback);
         }
         let next = splice.apply(&staged, shape_limits.output_bytes())?;

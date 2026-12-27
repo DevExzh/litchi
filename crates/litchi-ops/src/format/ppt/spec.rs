@@ -2403,7 +2403,11 @@ pub(super) const EQUATION_WRITE_TABLE: crate::registry::Table<
     EQUATION_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(equation_write_entries(), []);
-pub(crate) const EQUATION_CAPABILITY_PROPS: &[PropSpec] = &EQUATION_WRITE_TABLE.readable();
+pub(crate) const EQUATION_CAPABILITY_PROPS: &[PropSpec] =
+    &crate::format::equation::projection::<EQUATION_WRITE_COUNT>(
+        litchi_core::FileFormat::Ppt,
+        &EQUATION_WRITE_TABLE.readable(),
+    );
 
 /// Readable subsets for a pre-97 file. These reuse the canonical property
 /// types while leaving the native format's edit tables untouched.

@@ -9,6 +9,10 @@
 //! As with the capability goldens, a build with `encryption` writes the DOCX,
 //! XLSX and XLSB snapshots as `<format>-encryption.json`: that feature adds
 //! operation gaps to those formats.
+#[cfg(not(feature = "equation"))]
+#[path = "support/equations.rs"]
+mod equations;
+
 use litchi_core::FileFormat;
 
 #[test]
@@ -56,6 +60,24 @@ fn registry_goldens_follow_enabled_formats() {
         let expected = std::fs::read_to_string(&path).unwrap_or_else(|error| {
             panic!("{}: {error}; bless with LITCHI_BLESS=1", path.display())
         });
+        #[cfg(not(feature = "equation"))]
+        if matches!(
+            format,
+            FileFormat::Doc
+                | FileFormat::Docx
+                | FileFormat::Xls
+                | FileFormat::Xlsx
+                | FileFormat::Ppt
+                | FileFormat::Pptx
+        ) {
+            let mut expected = serde_json::from_str(&expected).unwrap();
+            equations::project(&mut expected, format);
+            assert_eq!(
+                expected,
+                serde_json::from_str::<serde_json::Value>(&actual).unwrap()
+            );
+            continue;
+        }
         assert_eq!(expected, actual, "{golden_name}");
     }
 }

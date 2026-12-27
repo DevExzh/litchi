@@ -20,9 +20,8 @@
 //! An equation is edited when its text box is the whole Choice branch of a
 //! block around an anchor (`xdr:wsDr/mc:AlternateContent`) or around an
 //! anchor's object (`xdr:*Anchor/mc:AlternateContent`), and the equation
-//! sits directly in a paragraph of the text box. Other placements (a block
-//! inside a paragraph, a Choice with several objects) are read but refused
-//! for edits.
+//! sits directly in a paragraph of the text box. A block inside a
+//! paragraph is read but refused for edits.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -612,12 +611,7 @@ fn located(
         )
     })?;
     let record = &blocks[block];
-    if record.nested
-        || record.choices != 1
-        || record.choice_shape.is_none()
-        || record.choice_children != 1
-        || record.level == Level::Inner
-    {
+    if record.nested || record.choices != 1 || record.level == Level::Inner {
         return Err(refused(
             operation,
             "the equation's block holds more than its text box",
@@ -627,23 +621,57 @@ fn located(
 }
 
 /// Whether the block's text box holds this one equation and no other text.
-const fn equation_only(block: &Block) -> bool {
-    block.equations == 1 && !block.other_content
+const fn equation_only(shape: &math::TextBox) -> bool {
+    shape.equations == 1 && !shape.other_content
+}
+
+/// A shared fallback stays in place. Restore only the fill replaced by
+/// this equation's preview when switching it back to linear text.
+fn clear_preview(
+    splice: &mut Splice,
+    xml: &[u8],
+    native: &math::TextBox,
+    preview: Option<&math::TextBox>,
+) -> Result<()> {
+    if let (Some(target), Some(original)) = (preview.and_then(|p| p.fill.clone()), &native.no_fill)
+    {
+        let fill =
+            std::str::from_utf8(&xml[original.clone()]).map_err(|e| invalid(e.to_string()))?;
+        splice.replace(target, fill.to_owned());
+    }
+    Ok(())
 }
 
 /// The edit that gives block `index` of `xml` a text Fallback: a copy of
 /// its Choice branch in which every equation is a run of its linear form,
 /// with no picture fill. Office ignores the Fallback; other readers show
 /// the text.
-fn text_fallback(xml: &[u8], index: usize) -> Result<(Range<usize>, String)> {
+fn text_fallback(xml: &[u8], index: usize, id: u32) -> Result<(Range<usize>, String)> {
     let (sites, blocks) = math::scan(xml)?;
     let block = blocks
         .get(index)
         .ok_or_else(|| invalid("the equation block disappeared"))?;
-    let content = block
-        .choice_content
-        .clone()
-        .ok_or_else(|| invalid("the equation block has no Choice branch"))?;
+    let native = block.native(id)?;
+    let fallback = block.shape(false, id);
+    let (content, target) = if block.shared(id)
+        || fallback.is_some_and(|f| f.fill.is_some() && !f.preview_of(native))
+    {
+        // Edit just the corresponding text body. A different drawing, its
+        // anchor and any picture behind the text are independent content.
+        let (Some(from), Some(to)) = (native.body.clone(), fallback.and_then(|f| f.body.clone()))
+        else {
+            return Ok((0..0, String::new()));
+        };
+        (from, Some(to))
+    } else {
+        (
+            block
+                .choice_content
+                .clone()
+                .ok_or_else(|| invalid("the equation block has no Choice branch"))?,
+            None,
+        )
+    };
     let mut copy = Splice::default();
     for site in sites
         .iter()
@@ -657,6 +685,12 @@ fn text_fallback(xml: &[u8], index: usize) -> Result<(Range<usize>, String)> {
         );
     }
     let copy = copy.apply(&xml[content.clone()], usize::MAX)?;
+    if let Some(target) = target {
+        return Ok((
+            target,
+            String::from_utf8(copy).map_err(|e| invalid(e.to_string()))?,
+        ));
+    }
     // The branch's object keeps the declarations of the block and Choice
     // start tags, which do not enclose the Fallback.
     let copy = carry_declarations(&xml[block.range.start..content.start], trimmed(&copy))?;
@@ -708,24 +742,19 @@ fn trimmed(bytes: &[u8]) -> &[u8] {
     &bytes[start..end]
 }
 
-/// The anchors a block's frame is written in: the anchors inside a
-/// root-level block, or the anchor around an anchor-level one. `None` when
-/// one of them has no extent or `to` marker to rewrite.
-fn frame_anchors<'a>(block: &Block, anchors: &'a [math::Anchor]) -> Option<Vec<&'a math::Anchor>> {
-    let involved: Vec<&math::Anchor> = match block.level {
-        Level::Root => anchors
-            .iter()
-            .filter(|anchor| {
-                block.range.start <= anchor.range.start && anchor.range.end <= block.range.end
-            })
-            .collect(),
-        Level::Anchor => block
-            .outer_anchor
-            .and_then(|index| anchors.get(index))
-            .into_iter()
-            .collect(),
-        Level::Inner => Vec::new(),
-    };
+/// Only the anchors of this shape and its counterpart can change. When
+/// the block is inside an anchor, the branches share that one anchor.
+fn frame_anchors<'a>(
+    native: &math::TextBox,
+    fallback: Option<&math::TextBox>,
+    anchors: &'a [math::Anchor],
+) -> Option<Vec<&'a math::Anchor>> {
+    let mut involved = vec![anchors.get(native.anchor?)?];
+    if let Some(other) = fallback
+        && other.anchor != native.anchor
+    {
+        involved.push(anchors.get(other.anchor?)?);
+    }
     let rewritable = |anchor: &&math::Anchor| {
         if anchor.two_cell() {
             anchor.to_marker.is_some()
@@ -733,7 +762,7 @@ fn frame_anchors<'a>(block: &Block, anchors: &'a [math::Anchor]) -> Option<Vec<&
             anchor.extent_tag.is_some()
         }
     };
-    (!involved.is_empty() && involved.iter().all(rewritable)).then_some(involved)
+    involved.iter().all(rewritable).then_some(involved)
 }
 
 /// Give a block's frame `size` (EMU): both branches' text box extents, and
@@ -742,15 +771,12 @@ fn frame_anchors<'a>(block: &Block, anchors: &'a [math::Anchor]) -> Option<Vec<&
 fn resize_frame(
     splice: &mut Splice,
     xml: &[u8],
-    block: &Block,
+    extents: [Option<&Range<usize>>; 2],
     anchors: &[&math::Anchor],
     grid: &Grid,
     size: (i64, i64),
 ) -> Result<()> {
-    for tag in [&block.choice_extent, &block.fallback_extent]
-        .into_iter()
-        .flatten()
-    {
+    for tag in extents.into_iter().flatten() {
         resize(splice, xml, tag, size)?;
     }
     for anchor in anchors {
@@ -1003,7 +1029,7 @@ impl Edit {
                 r#"<xdr:twoCellAnchor xmlns:xdr="{xdr}" xmlns:a="{dml}">"#,
                 "<xdr:from><xdr:col>{from_col}</xdr:col><xdr:colOff>{from_col_offset}</xdr:colOff><xdr:row>{from_row}</xdr:row><xdr:rowOff>{from_row_offset}</xdr:rowOff></xdr:from>",
                 "<xdr:to><xdr:col>{to_col}</xdr:col><xdr:colOff>{to_col_offset}</xdr:colOff><xdr:row>{to_row}</xdr:row><xdr:rowOff>{to_row_offset}</xdr:rowOff></xdr:to>",
-                r#"<mc:AlternateContent xmlns:mc="{mce}"><mc:Choice xmlns:a14="{a14}" Requires="a14">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#,
+                r#"<mc:AlternateContent xmlns:mc="{mce}"><mc:Choice xmlns:a14="{a14}" Requires="a14">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback>{end}"#,
                 "<xdr:clientData/></xdr:twoCellAnchor>",
             ),
             xdr = spaces.xdr,
@@ -1016,6 +1042,7 @@ impl Edit {
             to_col_offset = to.col_offset,
             to_row = to.row,
             to_row_offset = to.row_offset,
+            end = litchi_drawingml::math::EQUATION_FRAME_END,
             mce = MCE,
             a14 = A14,
             choice = choice,
@@ -1071,7 +1098,7 @@ impl Edit {
         let xml = self.staged.blob(&drawing)?.to_vec();
         let (sites, blocks, anchors) = math::scan_all(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, OPERATION)?;
-        let block = blocks[index].clone();
+        let block = &blocks[index];
         let bound = root_bindings(&xml)?;
         let spaces = Namespaces::of(&bound);
         let old = std::str::from_utf8(&xml[site.content.clone()])
@@ -1088,31 +1115,34 @@ impl Edit {
         if prepared.omml == old.trim() {
             return Ok(None);
         }
-        let shape_id = litchi_drawingml::math::cnvpr_id(
-            &xml[block
-                .choice_shape
-                .clone()
-                .ok_or_else(|| invalid("the equation block has no text box"))?],
-        )?
-        .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let shape_id = site
+            .shape_id
+            .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
         let worksheet = self.staged.worksheet(sheet)?;
-        let framed = frame_anchors(&block, &anchors);
-        let picture_fallback = equation_only(&block) && block.blip.is_some();
-        if !picture_fallback
-            && equation_only(&block)
-            && block.autofit
-            && block.choice_extent.is_some()
+        let native = block.native(shape_id)?;
+        let fallback = block.shape(false, shape_id);
+        let framed = frame_anchors(native, fallback, &anchors);
+        let extents = [
+            native.extent.as_ref(),
+            fallback.and_then(|f| f.extent.as_ref()),
+        ];
+        let preview = fallback.filter(|other| other.preview_of(native));
+        let picture_fallback = preview.filter(|_| equation_only(native));
+        if fallback.is_none_or(|f| f.fill.is_none())
+            && equation_only(native)
+            && native.autofit
+            && native.extent.is_some()
             && let Some(framed) = &framed
         {
             // A self-sizing text box that shows only this equation takes
             // its new size, as on add.
             let points = run.font_size_pt().unwrap_or(DEFAULT_FONT_SIZE_PT);
-            let size = text_frame(&prepared.omml, points, block.insets)?;
+            let size = text_frame(&prepared.omml, points, native.insets)?;
             resize_frame(
                 &mut splice,
                 &xml,
-                &block,
+                extents,
                 framed,
                 &self.grid(&worksheet)?,
                 size,
@@ -1120,12 +1150,12 @@ impl Edit {
         }
         // The fallback picture and the span of its relationship ID.
         let mut picture_edit = None;
-        if picture_fallback {
+        if let Some(other) = picture_fallback {
             let picture = render(
                 &prepared.omml,
                 run.font_size_pt().unwrap_or(DEFAULT_FONT_SIZE_PT),
             )?;
-            let blip = block
+            let blip = other
                 .blip
                 .clone()
                 .ok_or_else(|| invalid("the equation fallback has no picture"))?;
@@ -1137,13 +1167,13 @@ impl Edit {
             // The frame the picture covers: resized to the new picture when
             // the text box fits its text and its anchors have an extent of
             // their own, otherwise the text box's own.
-            let frame = match (&block.choice_extent, &block.fallback_extent, &framed) {
-                (Some(_), Some(_), Some(framed)) if block.autofit => {
-                    let size = fitted(&picture, block.insets)?;
+            let frame = match (&native.extent, &other.extent, &framed) {
+                (Some(_), Some(_), Some(framed)) if native.autofit => {
+                    let size = fitted(&picture, native.insets)?;
                     resize_frame(
                         &mut splice,
                         &xml,
-                        &block,
+                        extents,
                         framed,
                         &self.grid(&worksheet)?,
                         size,
@@ -1155,9 +1185,9 @@ impl Edit {
             };
             let frame = match frame {
                 Some(frame) => frame,
-                None => fitted(&picture, block.insets)?,
+                None => fitted(&picture, native.insets)?,
             };
-            if let Some(stretch) = block.stretch.clone() {
+            if let Some(stretch) = other.stretch.clone() {
                 splice.replace(stretch, FALLBACK_FILL);
             }
             let place = (
@@ -1166,14 +1196,16 @@ impl Edit {
                     site.align.as_deref().and_then(|token| token.parse().ok()),
                 )?,
                 vertical(
-                    block
+                    native
                         .text_anchor
                         .as_deref()
                         .and_then(|token| token.parse().ok()),
                 ),
             );
-            let png = fallback_picture(&picture, frame, block.insets, place)?;
+            let png = fallback_picture(&picture, frame, native.insets, place)?;
             picture_edit = Some((png, embed));
+        } else if block.shared(shape_id) {
+            clear_preview(&mut splice, &xml, native, preview)?;
         }
         splice.replace(site.content.clone(), prepared.omml);
         let next = match picture_edit {
@@ -1189,7 +1221,7 @@ impl Edit {
             },
             None => {
                 let next = splice.apply(&xml, limits.max_drawing_bytes)?;
-                let (range, fallback) = text_fallback(&next, index)?;
+                let (range, fallback) = text_fallback(&next, index, shape_id)?;
                 let mut splice = Splice::default();
                 splice.replace(range, fallback);
                 splice.apply(&next, limits.max_drawing_bytes)?
@@ -1204,10 +1236,9 @@ impl Edit {
     }
 
     /// Remove the worksheet's equation at `equation` (its position among
-    /// [`crate::Package::equations`]). A text box whose text is only this
-    /// equation leaves with it: the whole block, or for a block inside an
-    /// anchor the whole anchor. In a text box whose text holds more, only the
-    /// equation leaves: the Fallback becomes a copy of the Choice branch
+    /// [`crate::Package::equations`]).
+    /// Only a dedicated frame created by [`Self::add_equation`] can
+    /// leave with its last equation. For an existing drawing, the Fallback becomes a copy of the Choice branch
     /// with every remaining equation as a run of its linear form, and a
     /// block left without equations is unwrapped to its Choice branch.
     /// Pictures and relationships nothing else uses are removed; the drawing
@@ -1226,15 +1257,20 @@ impl Edit {
         let (sites, blocks, anchors) = math::scan_all(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, OPERATION)?;
         let block = &blocks[index];
-        let shape_id = litchi_drawingml::math::cnvpr_id(
-            &xml[block
-                .choice_shape
-                .clone()
-                .ok_or_else(|| invalid("the equation block has no text box"))?],
-        )?
-        .ok_or_else(|| invalid("the equation shape has no ID"))?;
+        let shape_id = site
+            .shape_id
+            .ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
-        if equation_only(block) {
+        let native = block.native(shape_id)?;
+        let fallback = block.shape(false, shape_id);
+        let unwrap = !block.shared(shape_id)
+            && fallback.is_none_or(|f| f.fill.is_none() || f.preview_of(native));
+        if unwrap
+            && equation_only(native)
+            && native.fill.is_none()
+            && xml[block.range.clone()]
+                .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        {
             let range = match block.level {
                 Level::Anchor => block
                     .outer_anchor
@@ -1248,6 +1284,14 @@ impl Edit {
             self.publish_equation_edit(&drawing, &xml, next, sites.len() - 1, &limits)?;
             return Ok(shape_id);
         }
+        if block.shared(shape_id) {
+            clear_preview(
+                &mut splice,
+                &xml,
+                native,
+                fallback.filter(|f| f.preview_of(native)),
+            )?;
+        }
         splice.replace(site.element.clone(), String::new());
         let staged = splice.apply(&xml, limits.max_drawing_bytes)?;
         let (_, staged_blocks) = math::scan(&staged)?;
@@ -1255,7 +1299,7 @@ impl Edit {
             .get(index)
             .ok_or_else(|| invalid("the equation block disappeared"))?;
         let mut splice = Splice::default();
-        if staged_block.equations == 0 {
+        if unwrap && staged_block.native(shape_id)?.equations == 0 {
             // No equation is left: the Choice branch stands without the
             // block, with the block's declarations it relies on.
             let content = staged_block
@@ -1268,7 +1312,7 @@ impl Edit {
             )?;
             splice.replace(staged_block.range.clone(), object);
         } else {
-            let (range, fallback) = text_fallback(&staged, index)?;
+            let (range, fallback) = text_fallback(&staged, index, shape_id)?;
             splice.replace(range, fallback);
         }
         let next = splice.apply(&staged, limits.max_drawing_bytes)?;

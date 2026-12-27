@@ -10,6 +10,7 @@ mod history;
 struct Omissions {
     paint: bool,
     paragraphs: bool,
+    oversized_text: bool,
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
@@ -17,6 +18,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
     let mut slides = 0_usize;
+    #[cfg(feature = "pptx")]
+    let mut equations = false;
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
@@ -121,6 +124,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         props.push(crate::Key::wire("layout"), layout);
         #[cfg(feature = "pptx")]
         if let Some(slide) = child.as_pptx() {
+            if slide.has_equation_markup() {
+                equations = true;
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedElement,
+                        format!("dump omitted equations on {}", child.positional_path()),
+                    )
+                    .with_format(FileFormat::Pptx),
+                );
+            }
             let (content, timing) = slide.replay_sizes().unwrap_or_default();
             sizes.push(history::Slide {
                 first: out.items.len(),
@@ -249,7 +262,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                             ),
                         ).with_property_wire("x"));
                     }
-                    let text = shape_text(&shape)?;
+                    let text = shape_text(&shape, &mut omitted)?;
                     #[cfg(feature = "pptx")]
                     if let Some(targets) = &mut targets
                         && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
@@ -293,7 +306,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             )?;
             out.add(&path, ElementKind::Shape, props);
             count += 1;
-            let text = shape_text(&shape)?;
+            let text = shape_text(&shape, &mut omitted)?;
             #[cfg(feature = "pptx")]
             if let Some(targets) = &mut targets
                 && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
@@ -354,6 +367,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 .with_format(FileFormat::Pptx),
             );
         }
+        if omitted.oversized_text {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("dump omitted text on {path} exceeding the slide string limit"),
+                )
+                .with_format(format)
+                .with_property_wire("text"),
+            );
+        }
         if omitted.paragraphs {
             out.warnings.push(
                 Error::new(
@@ -390,11 +413,41 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             .with_property_wire("animation"),
         );
     }
+    // Alternating adds and sets retain two slide snapshots per edit.
+    // Single-line fallbacks can share their shape add, so consecutive
+    // text boxes go through a single native edit.
+    #[cfg(feature = "pptx")]
+    if equations && history::needs_compaction(out, &sizes) {
+        out.items.dedup_by(|set, add| {
+            if add.kind.as_deref() == Some("shape")
+                && set.command == "set"
+                && let Some(props) = &set.props
+                && props.len() == 1
+                && let Some(text) = props
+                    .get(crate::Key::wire("text"))
+                    .and_then(|v| v.as_text())
+                && !text.contains(['\n', '\r', '\u{b}'])
+            {
+                add.props
+                    .get_or_insert_default()
+                    .extend(set.props.take().unwrap_or_default());
+                return true;
+            }
+            false
+        });
+    }
     Ok(())
 }
 
-fn shape_text(shape: &Node<'_>) -> Result<String> {
+fn shape_text(shape: &Node<'_>, _omitted: &mut Omissions) -> Result<String> {
     let flat = text(shape)?;
+    // A slide string cannot be split into runs to evade the aggregate
+    // limit. Keep the shape and warn once even for several such strings.
+    #[cfg(feature = "pptx")]
+    if flat.len() > 4 * 1024 * 1024 && shape.as_pptx().is_some() {
+        _omitted.oversized_text = true;
+        return Ok(String::new());
+    }
     #[cfg(feature = "pptx")]
     if flat.contains('\n')
         && let Some(node) = shape.as_pptx()
