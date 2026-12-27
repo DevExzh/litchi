@@ -48,12 +48,29 @@ impl W3c {
     /// The stored form of a UTC instant, including a leap second or a year
     /// that needs a sign. A zone-less value must be valid XML date text.
     pub(crate) fn from_timestamp(value: Timestamp) -> Result<Self> {
+        let text = stored(value);
         if value.is_utc() && value.clock().unzoned().is_some() {
-            Ok(Self(value.to_string()))
+            Ok(Self(text))
         } else {
-            Self::new(value.to_string())
+            Self::new(text)
         }
     }
+}
+
+/// The text of `value` with at most seven decimals of a second. Office calls
+/// a file with more of them corrupted.
+fn stored(value: Timestamp) -> String {
+    let mut text = value.to_string();
+    if let Some(dot) = text.find('.') {
+        let decimals = text[dot + 1..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        if decimals > 7 {
+            text.replace_range(dot + 8..=dot + decimals, "");
+        }
+    }
+    text
 }
 
 impl AsRef<str> for W3c {
@@ -129,10 +146,11 @@ impl DateTime {
     /// The stored form of a UTC instant, including a leap second or a year
     /// that needs a sign. A zone-less value must be valid XML date text.
     pub(crate) fn from_timestamp(value: Timestamp) -> Result<Self> {
+        let text = stored(value);
         if value.is_utc() && value.clock().unzoned().is_some() {
-            Ok(Self(value.to_string()))
+            Ok(Self(text))
         } else {
-            Self::new(value.to_string())
+            Self::new(text)
         }
     }
 }
@@ -466,6 +484,10 @@ mod tests {
             ("2016-12-31T23:59:60Z", "2016-12-31T23:59:60Z"),
             ("9999-12-31T23:59:59Z", "9999-12-31T23:59:59Z"),
             ("9999-12-31T23:59:59-10:00", "+10000-01-01T09:59:59Z"),
+            (
+                "2021-01-06T18:36:37.261102125Z",
+                "2021-01-06T18:36:37.2611021Z",
+            ),
         ] {
             let stamp = Timestamp::parse(text).unwrap();
             assert_eq!(W3c::from_timestamp(stamp).unwrap().as_str(), stored);

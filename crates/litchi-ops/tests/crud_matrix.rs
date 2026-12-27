@@ -586,6 +586,15 @@ const RECIPES: &[Recipe] = &[
         props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
         start: false,
     },
+    // Create the first list in a master document without existing styles.
+    Recipe {
+        format: "odm",
+        element: "abstractNum",
+        fixture: "create()",
+        parent: "/numbering",
+        props: &[("format", "upperRoman"), ("text", "(%1)")],
+        start: false,
+    },
     Recipe {
         format: "doc",
         element: "level",
@@ -689,6 +698,19 @@ const RECIPES: &[Recipe] = &[
         format: "xlsx",
         element: "pivottable",
         fixture: "microsoft-office/excel/excel-pivot-controls.xlsx",
+        parent: "/sheet[2]",
+        props: &[
+            ("source", "Table1"),
+            ("position", "G3"),
+            ("rows", "Region"),
+            ("values", "Revenue"),
+        ],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
+        element: "pivottable",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsb",
         parent: "/sheet[2]",
         props: &[
             ("source", "Table1"),
@@ -960,6 +982,17 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "ole",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[
+            ("src", "data:text/plain;base64,TGl0Y2hp"),
+            ("embedExt", "txt"),
+        ],
         start: false,
     },
     // An equation takes its content from one of `latex` and `omml`.

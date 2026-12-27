@@ -337,18 +337,54 @@ impl BodyEdits {
                 });
             }
         } else {
-            let mut tag = String::from("<");
-            p.push_name(&mut tag, Ns::Style, "style");
-            tag.push('>');
-            super::layout::declare(&mut tag, p);
-            if body.tree.common_insert.is_none() {
-                return Err(invalid("missing ODT styles part"));
-            }
-            self.named_inserts.push_str(&rewrite_tag(&tag, p, &root));
-            self.named_inserts.push_str(&insert);
-            self.named_inserts.push_str(&end_tag(&tag));
+            self.insert_common(body, &root, &insert)?;
         }
         self.named_splices.extend(edits);
+        Ok(())
+    }
+    #[inline(never)]
+    pub(super) fn add_label_style(
+        &mut self,
+        body: Body<'_>,
+        name: &str,
+        parent: Option<&str>,
+        attrs: &[(Ns, &'static str, String)],
+    ) -> Result<()> {
+        let mut text = String::new();
+        push_property(
+            &mut text,
+            &body.tree.style_prefixes,
+            "text-properties",
+            attrs,
+        );
+        self.insert_common(
+            body,
+            &[
+                (Ns::Style, "name", Some(name.to_owned())),
+                (Ns::Style, "family", Some("text".to_owned())),
+                (Ns::Style, "parent-style-name", parent.map(str::to_owned)),
+            ],
+            &text,
+        )
+    }
+
+    fn insert_common(
+        &mut self,
+        body: Body<'_>,
+        root: &[(Ns, &str, Option<String>)],
+        insert: &str,
+    ) -> Result<()> {
+        let p = &body.tree.style_prefixes;
+        let mut tag = String::from("<");
+        p.push_name(&mut tag, Ns::Style, "style");
+        tag.push('>');
+        super::layout::declare(&mut tag, p);
+        if body.tree.common_insert.is_none() {
+            return Err(invalid("missing ODT styles part"));
+        }
+        self.named_inserts.push_str(&rewrite_tag(&tag, p, root));
+        self.named_inserts.push_str(insert);
+        self.named_inserts.push_str(&end_tag(&tag));
         Ok(())
     }
 }
