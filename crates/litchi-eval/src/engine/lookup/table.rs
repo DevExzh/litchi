@@ -79,9 +79,6 @@ fn table_lookup(
         Direction::Vertical => (&table.values[..], table.cols, table.cols, 1),
         Direction::Horizontal => (&table.values[..table.cols], 1, table.rows, table.cols),
     };
-    if index > limit {
-        return Ok(CellValue::Error("#REF!".into()));
-    }
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
@@ -93,9 +90,12 @@ fn table_lookup(
             .step_by(stride)
             .position(exact_matcher(&lookup_val, true))
     };
-    Ok(position
-        .map(|pos| table.values[pos * stride + (index - 1) * result_stride].clone())
-        .unwrap_or_else(not_available))
+    // Excel looks for the value before it checks the index.
+    Ok(match position {
+        None => not_available(),
+        Some(_) if index > limit => CellValue::Error("#REF!".into()),
+        Some(pos) => table.values[pos * stride + (index - 1) * result_stride].clone(),
+    })
 }
 
 #[cfg(test)]
@@ -222,6 +222,13 @@ mod tests {
         ];
         let result = eval_vlookup(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Error("#REF!".into()));
+        let missing = [
+            num_expr(0.0),
+            range_expr("Sheet1", 1, 1, 1, 2),
+            num_expr(5.0),
+        ];
+        let result = eval_vlookup(ctx, "Sheet1", &missing).unwrap();
+        assert_eq!(result, CellValue::Error("#N/A".into()));
     }
 
     #[test]

@@ -2,6 +2,10 @@
 //!
 //! A formula that still reads the same cells in the same order keeps its
 //! result. The others, and everything that reads them, need a new one.
+#![allow(
+    clippy::wildcard_enum_match_arm,
+    reason = "only the tokens that name cells matter here; the shift refuses unknown ones"
+)]
 
 use super::formulas::{Place, Use};
 use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};

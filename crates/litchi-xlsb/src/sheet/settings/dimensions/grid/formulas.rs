@@ -228,11 +228,11 @@ impl Shift<'_> {
             let at_edit = (k != kind::NAME).then_some(local);
             affected.changed |= self.affects(&parsed, &uses, names, at_edit);
             for ((token, _), usage) in parsed.iter().zip(&uses) {
-                affected.area = affected.area.or(match token {
-                    Token::AreaRef { .. } | Token::AreaRef3d { .. } => Some(usage.applies),
-                    Token::Name(_) => token.name_ordinal().and_then(|n| names.get(n)?.area),
-                    _ => None,
-                });
+                if matches!(token, Token::AreaRef { .. } | Token::AreaRef3d { .. }) {
+                    affected.area = affected.area.or(Some(usage.applies));
+                } else if let Some(n) = token.name_ordinal() {
+                    affected.area = affected.area.or(names.get(n).and_then(|n| n.area));
+                }
             }
         }
         Ok(affected)

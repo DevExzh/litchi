@@ -906,6 +906,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large.
 - XLSX row and column edits are refused when a shape or picture links to a cell of the same workbook, instead of leaving that link at the old cell.
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
