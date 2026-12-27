@@ -412,11 +412,27 @@ fn left_edge(alignment: Option<Align>, indent: Option<i32>, gap: u16) -> Option<
 }
 
 impl TableFormat {
+    // A fallback indent depends on the padding that will be written, even
+    // on centered and right-aligned rows whose grid does not move.
+    fn padded_geometry(&self, row: &Row<'_>) -> crate::table::TableRowGeometry {
+        let mut padding = row.padding().clone();
+        for (edge, distance) in [
+            (&mut padding.left, self.padding[2]),
+            (&mut padding.right, self.padding[3]),
+        ] {
+            if let Some(n) = distance {
+                edge.unit = Some(crate::table::TableDistanceUnit::Twips);
+                edge.value = Some(n);
+            }
+        }
+        row.geometry().with_row_padding(&padding)
+    }
+
     /// Grid origin required by this indent, including any simultaneous
     /// change to the left padding or alignment.
     #[must_use]
     pub fn row_left_edge(&self, row: &Row<'_>) -> Option<i32> {
-        let padding = self.padding[2].unwrap_or_else(|| row.geometry().effective_left_padding());
+        let padding = self.padded_geometry(row).effective_left_padding();
         left_edge(
             self.alignment.or(row.layout().alignment),
             self.indent,
@@ -473,7 +489,11 @@ impl Rewrite<'_> {
         }
         let mut row_edit = Controls::default();
         if selected.is_empty() {
-            row_edit.row(words, patch, row.geometry().indent().map(|i| i.value()))?;
+            row_edit.row(
+                words,
+                patch,
+                patch.padded_geometry(row).indent().map(|i| i.value()),
+            )?;
         }
         let original = number(words, "trleft").unwrap_or(0);
         let left = patch.row_left_edge(row).unwrap_or(original);

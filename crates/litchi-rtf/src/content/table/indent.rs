@@ -15,7 +15,7 @@ impl TableRowGeometry {
 
     // Word uses the half-gap only when neither horizontal padding
     // declares twips. Right padding alone leaves the left side at zero.
-    pub(super) fn with_row_padding(mut self, padding: &super::TableEdgeDistances) -> Self {
+    pub(crate) fn with_row_padding(mut self, padding: &super::TableEdgeDistances) -> Self {
         use super::TableDistanceUnit::Twips;
         self.indent_padding = match (padding.left.unit, padding.right.unit) {
             (Some(Twips), _) => Some(padding.left.value.unwrap_or(0)),

@@ -447,3 +447,37 @@ fn dump_names_the_unknown_indent_unit_once() {
     );
     assert_eq!(cells(&replay(source.as_bytes())), ["x", "x", "x"]);
 }
+
+#[test]
+fn padding_cannot_override_an_explicit_indent_on_a_fixed_grid() {
+    for alignment in [r"\trqc", r"\trqr"] {
+        for unit in ["", r"\tblindtype0", r"\tblindtype1", r"\tblindtype2"] {
+            let raw = format!(
+                r"{{\rtf1\ansi\trowd{alignment}\trgaph108\trleft200\tblind-180{unit}\cellx3080\pard\intbl abc\cell\row\pard end}}"
+            );
+            let file = open_bytes(raw.as_bytes()).unwrap();
+            for order in [
+                [("indent", 308), ("padding", 360)],
+                [("padding", 360), ("indent", 308)],
+            ] {
+                let props = || {
+                    order
+                        .into_iter()
+                        .map(|(key, n)| (Key::wire(key), n))
+                        .collect::<Props<'_>>()
+                };
+                let edited = file.set(TABLE, props()).unwrap();
+                let bytes = edited.to_bytes().unwrap();
+                let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+                let row = &doc.tables()[0].rows()[0];
+                assert_eq!(row.geometry().indent().unwrap().value(), 308, "{raw}");
+                assert_eq!(row.geometry().left_edge_twips(), Some(200));
+                assert_eq!(row.cells()[0].right_boundary(), Some(3080));
+                assert_eq!(
+                    edited.set(TABLE, props()).unwrap().to_bytes().unwrap(),
+                    bytes
+                );
+            }
+        }
+    }
+}
