@@ -1,0 +1,233 @@
+//! Pivot tables at the edge of the grid, with named or with unreadable sources.
+
+use super::moves::{at, grouped, insert, place};
+use litchi_ops::{Code, File, Key, NewNode, Props};
+use litchi_xls::{Package, cell_values::SemanticPatch};
+
+/// The start of the stored view of the report `E8:F13`.
+const VIEW: [u16; 7] = [7, 12, 4, 5, 9, 9, 5];
+/// The stored source `Sheet1!B4:C18`.
+const SOURCE: &[u8] = b"\x03\x00\x11\x00\x01\x02\x07\x00\x00\x02Sheet1";
+
+fn wire(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn patched(file: &File, old: &[u8], new: &[u8]) -> File {
+    assert_eq!(old.len(), new.len());
+    let mut bytes = file.to_bytes().unwrap();
+    let start = bytes.windows(old.len()).position(|b| b == old).unwrap();
+    bytes[start..start + new.len()].copy_from_slice(new);
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+/// The report and the source of `grouped`, each moved to a new first cell.
+fn placed(report: (u16, u16), source: (u16, u8)) -> File {
+    let (row, column) = report;
+    let view = [
+        row,
+        row + 5,
+        column,
+        column + 1,
+        row + 2,
+        row + 2,
+        column + 1,
+    ];
+    let file = patched(&grouped(), &wire(&VIEW), &wire(&view));
+    let mut data = wire(&[source.0, source.0 + 14]);
+    data.extend([source.1, source.1 + 1]);
+    data.extend(&SOURCE[6..]);
+    patched(&file, SOURCE, &data)
+}
+
+fn assert_refused(result: litchi_ops::Result<File>, name: &str) {
+    let error = result.unwrap_err();
+    assert!(error.message().contains("pivot"), "{error}");
+    assert!(error.message().contains(name), "{error}");
+}
+
+#[test]
+fn ranges_leave_the_last_row_and_column_with_both_ends() {
+    let file = placed((65530, 4), (65521, 1));
+    assert_eq!(
+        place(&file),
+        ("Sheet1!B65522:C65536".into(), "E65531:F65536".into())
+    );
+    let after = file.remove("/sheet[1]/row[100]").unwrap();
+    assert_eq!(
+        place(&after),
+        ("Sheet1!B65521:C65535".into(), "E65530:F65535".into())
+    );
+    assert_refused(insert(&file, "row", 0), "Sheet1");
+
+    let file = placed((7, 254), (3, 254));
+    assert_eq!(place(&file), ("Sheet1!IU4:IV18".into(), "IU8:IV13".into()));
+    let after = file.remove("/sheet[1]/col[100]").unwrap();
+    assert_eq!(place(&after), ("Sheet1!IT4:IU18".into(), "IT8:IU13".into()));
+    assert_refused(insert(&file, "column", 0), "Sheet1");
+}
+
+#[test]
+fn stored_inverses_are_exact_at_the_last_row_and_column() {
+    let stored = |patch: &SemanticPatch| {
+        SemanticPatch::from_deterministic_json(&patch.to_deterministic_json().unwrap()).unwrap()
+    };
+    for gap in 0..3_u16 {
+        let near = placed((65530 - gap, 4), (65521 - gap, 1));
+        let side = placed((7, 254 - gap), (3, 254 - gap as u8));
+        for (file, rows) in [(near, true), (side, false)] {
+            let source = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+            let mut edit = source.edit().unwrap();
+            let added = if rows {
+                edit.insert_rows(0, 0, 1)
+            } else {
+                edit.insert_columns(0, 0, 1)
+            };
+            let result = added.and_then(|()| edit.commit());
+            if gap == 0 {
+                assert!(result.is_err());
+                continue;
+            }
+            let result = result.unwrap();
+            let undone = result
+                .package()
+                .apply_semantic(&stored(result.patch().inverse().semantic()))
+                .unwrap();
+            assert!(
+                undone.package().cell_values().unwrap().workbook_stream()
+                    == source.cell_values().unwrap().workbook_stream(),
+                "{gap} {rows}"
+            );
+        }
+    }
+}
+
+/// The pivot of the first sheet reads `Sheet1!C1:D4` of the second sheet by
+/// the name `SourceTable`.
+fn named(definition: &str) -> File {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls"
+    ))
+    .unwrap();
+    let name = NewNode::wire("namedrange")
+        .prop(Key::wire("name"), "SourceTable")
+        .prop(Key::wire("ref"), definition);
+    let file = file.add("/", name).unwrap().file;
+    patched(
+        &file,
+        b"\x51\x00\x10\x00\x00\x00\x03\x00\x02\x03\x07\x00\x00\x02Sheet1",
+        b"\x52\x00\x10\x00\x0b\x00\x00SourceTable\x00\x00",
+    )
+}
+
+fn insert_on(
+    file: &File,
+    sheet: usize,
+    axis: &'static str,
+    index: usize,
+) -> litchi_ops::Result<File> {
+    file.add(
+        format!("/sheet[{sheet}]").as_str(),
+        at(NewNode::wire(axis), index),
+    )
+    .map(|added| added.file)
+}
+
+#[test]
+fn a_named_source_keeps_its_fields() {
+    let file = named("Sheet1!$C$1:$D$4");
+    assert_refused(insert_on(&file, 2, "column", 3), "SourceTable");
+    for (sheet, axis, index, expected) in [
+        (2, "column", 0, "'Sheet1'!$D$1:$E$4"),
+        (2, "row", 0, "'Sheet1'!$C$2:$D$5"),
+        (2, "row", 2, "'Sheet1'!$C$1:$D$5"),
+        (1, "row", 0, "'Sheet1'!$C$1:$D$4"),
+        (1, "column", 0, "'Sheet1'!$C$1:$D$4"),
+    ] {
+        let after = insert_on(&file, sheet, axis, index).unwrap();
+        let node = after.get("/namedrange[1]").unwrap();
+        let text = node.view().text().unwrap().unwrap().into_owned();
+        assert_eq!(text, expected, "{sheet} {axis} {index}");
+    }
+}
+
+#[test]
+fn a_name_at_the_edge_of_the_grid_cannot_move_with_its_pivot() {
+    let file = named("Sheet1!$C$65533:$D$65536");
+    assert_refused(file.remove("/sheet[2]/row[100]"), "SourceTable");
+    insert_on(&file, 2, "column", 0).unwrap();
+    // The opposite edit could not restore a range that ends at the edge.
+    let file = named("Sheet1!$C$65532:$D$65535");
+    assert_refused(insert_on(&file, 2, "row", 0), "SourceTable");
+    let file = named("Sheet1!$IU$1:$IV$4");
+    assert_refused(file.remove("/sheet[2]/col[100]"), "SourceTable");
+    // Whole columns keep their ends.
+    let file = named("Sheet1!$C$1:$D$65536");
+    insert_on(&file, 2, "row", 2).unwrap();
+    assert_refused(insert_on(&file, 2, "column", 3), "SourceTable");
+}
+
+#[test]
+fn a_name_that_is_not_one_range_blocks_the_sheets_it_can_reach() {
+    for definition in [
+        "Sheet1!$C$1:$D$4,Sheet1!$F$1:$G$4",
+        "OFFSET(Sheet1!$C$1,0,0,4,2)",
+    ] {
+        let file = named(definition);
+        assert_refused(insert_on(&file, 2, "row", 0), "SourceTable");
+        assert_refused(insert_on(&file, 2, "column", 5), "SourceTable");
+        insert_on(&file, 1, "row", 0).unwrap();
+    }
+    let file = named("INDIRECT(\"Sheet1!C1:D4\")");
+    assert_refused(insert_on(&file, 1, "row", 0), "SourceTable");
+    assert_refused(insert_on(&file, 2, "row", 0), "SourceTable");
+}
+
+#[test]
+fn edits_that_an_unreadable_source_may_depend_on_are_refused() {
+    let mut data = SOURCE.to_vec();
+    data[8] = 2;
+    let file = patched(&grouped(), SOURCE, &data);
+    let before = file.to_bytes().unwrap();
+    assert_refused(insert(&file, "row", 0), "Sheet1");
+    assert_refused(insert(&file, "column", 0), "Sheet1");
+    let rename = |file: &File| file.set("/sheet[1]", Props::from_wire([("name", "Sales")]));
+    assert_refused(rename(&file), "");
+    assert!(file.to_bytes().unwrap() == before);
+
+    let file = named("Sheet1!$C$1:$D$4");
+    let file = patched(
+        &file,
+        b"\x0b\x00\x00SourceTable",
+        b"\x0b\x00\x02SourceTable",
+    );
+    assert_refused(insert_on(&file, 1, "row", 0), "Sheet2");
+    assert_refused(insert_on(&file, 2, "row", 0), "Sheet1");
+    assert_refused(rename(&file), "");
+    assert_refused(file.remove("/namedrange[1]"), "");
+    for (key, value) in [("NaMe", "Other"), ("ScOpE", "Sheet1")] {
+        let error = file
+            .set("/namedrange[1]", Props::from_wire([(key, value)]))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("pivot"), "{error}");
+    }
+    file.set("/namedrange[1]", Props::from_wire([("comment", "kept")]))
+        .unwrap();
+}
+
+#[test]
+fn damaged_report_cells_do_not_wrap() {
+    for (field, value, axis) in [
+        (4, u16::MAX, "row"),
+        (5, u16::MAX, "row"),
+        (6, 255, "column"),
+    ] {
+        let mut view = VIEW;
+        view[field] = value;
+        let file = patched(&grouped(), &wire(&VIEW), &wire(&view));
+        assert_refused(insert(&file, axis, 0), "PivotTable3");
+    }
+}

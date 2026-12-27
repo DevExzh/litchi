@@ -3,7 +3,7 @@ use super::{
     StructuralChange, StyleIndex, Value,
 };
 use crate::SourceLimits;
-use crate::consolidation::{DCON_NAME_RECORD_TYPE as DCON_NAME, DCON_REF_RECORD_TYPE as DCON_REF};
+use crate::consolidation::DCON_REF_RECORD_TYPE as DCON_REF;
 use crate::pivot_table::SXVIEW_TYPE as SX_VIEW;
 use crate::writer::row_blocks::{RowBlockLayoutPlan, RowBlockLayoutRow};
 use litchi_biff::Records;
@@ -2231,10 +2231,16 @@ fn patch_workbook_dependencies(
         .map(|b| b.position as usize)
         .min()
         .unwrap_or(0);
-    let mut named = false;
+    let globals = records.partition_point(|r| r.start < first_sheet);
+    let named = pivots::check_sources(
+        workbook,
+        &records[..globals],
+        &sheets,
+        tab,
+        &target_name,
+        shift,
+    )?;
     for (position, record) in records.iter().enumerate() {
-        let global = record.start < first_sheet;
-        named |= global && record.kind == DCON_NAME;
         let continued = records
             .get(position + 1)
             .is_some_and(|next| next.kind == CONTINUE);
@@ -2331,7 +2337,7 @@ fn patch_workbook_dependencies(
                     &target_name,
                 )?;
             },
-            DCON_REF if !global => {},
+            DCON_REF if position >= globals => {},
             kind @ (SX_VIEW | DCON_REF | pivots::TABLE_11 | pivots::TABLE_12) => {
                 let on_tab = target.contains(&record.start);
                 let payload = &mut workbook[payload_start..record.end];

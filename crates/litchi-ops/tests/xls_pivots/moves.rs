@@ -14,7 +14,7 @@ fn open(name: &str) -> File {
 }
 
 /// The source is Sheet1!B4:C18 and the report E8:F13 of the same sheet.
-fn grouped() -> File {
+pub(super) fn grouped() -> File {
     open("libreoffice-core/sc/qa/unit/data/xls/pivottable_number_grouping.xls")
 }
 
@@ -27,18 +27,18 @@ fn property(file: &File, path: &str, key: &str) -> String {
         .unwrap()
 }
 
-fn place(file: &File) -> (String, String) {
+pub(super) fn place(file: &File) -> (String, String) {
     (
         property(file, REPORT, "source"),
         property(file, REPORT, "ref"),
     )
 }
 
-fn at(node: NewNode<'static>, index: usize) -> NewNode<'static> {
+pub(super) fn at(node: NewNode<'static>, index: usize) -> NewNode<'static> {
     node.at(Placement::Position(Position::new(index)))
 }
 
-fn insert(file: &File, axis: &'static str, index: usize) -> litchi_ops::Result<File> {
+pub(super) fn insert(file: &File, axis: &'static str, index: usize) -> litchi_ops::Result<File> {
     file.add("/sheet[1]", at(NewNode::wire(axis), index))
         .map(|added| added.file)
 }

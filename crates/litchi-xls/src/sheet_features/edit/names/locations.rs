@@ -76,7 +76,13 @@ pub(super) fn update(
         return Ok(());
     }
 
-    rewrite(bytes, globals, limits, &mut |holder, location| {
+    // A source that cannot be read may use the name.
+    let doubtful: &[u16] = if old.is_some() && (changed || new.is_none()) {
+        &[DCON_NAME_RECORD_TYPE]
+    } else {
+        &[]
+    };
+    rewrite(bytes, globals, limits, doubtful, &mut |holder, location| {
         let (prefix, name) = location.split_at(location.rfind('!').map_or(0, |i| i + 1));
         let sheet = prefix.strip_suffix('!').map(unquote);
         // Without a qualifier, the names of the link's own sheet come first.
@@ -180,7 +186,12 @@ pub(crate) fn sheet_links(
         }
     }
     let mut forms = links.restore.split_terminator('\0');
-    rewrite(bytes, &globals, limits, &mut |_, location| {
+    let doubtful = &[
+        DCON_REF_RECORD_TYPE,
+        DCON_NAME_RECORD_TYPE,
+        DCON_BIN_RECORD_TYPE,
+    ];
+    rewrite(bytes, &globals, limits, doubtful, &mut |_, location| {
         let Some((qualifier, target)) = location.rsplit_once('!') else {
             return Ok(None);
         };
@@ -235,16 +246,10 @@ pub(crate) fn sheet_links(
     Ok(())
 }
 
-/// The text of a pivot source as a location, and the offset of its sheet. The
+/// The text of a readable pivot source as a location, and the offset of its sheet. The
 /// offset is zero for a source that is a defined name.
-fn source_location(kind: u16, payload: &[u8]) -> Option<(usize, String)> {
-    if !matches!(
-        kind,
-        DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
-    ) {
-        return None;
-    }
-    let (at, name, file) = match parse_source(kind, payload).ok()? {
+fn source_location(source: ConsolidationSource) -> Option<(usize, String)> {
+    let (at, name, file) = match source {
         ConsolidationSource::CellRange { file, .. } => (6, String::new(), Some(file)),
         ConsolidationSource::BuiltInName { file, .. } => (4, String::new(), Some(file?)),
         ConsolidationSource::DefinedName { name, file } => (0, name, file),
@@ -276,6 +281,7 @@ fn rewrite(
     bytes: &mut Vec<u8>,
     globals: &Globals,
     limits: &crate::SourceLimits,
+    doubtful: &[u16],
     replacement: Replacement<'_>,
 ) -> Result<()> {
     // Rebuild all matching records together so every INDEX and BoundSheet
@@ -289,7 +295,20 @@ fn rewrite(
         {
             formula_link(None, tokens, extra, replacement)?;
         }
-        if let Some((at, location)) = source_location(record.kind, p)
+        if !matches!(
+            record.kind,
+            DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
+        ) {
+            continue;
+        }
+        let source = parse_source(record.kind, p);
+        if source.is_err() && doubtful.contains(&record.kind) {
+            return Err(crate::Error::UnsupportedFeature(
+                "a pivot table has a source that cannot be read and may depend on this name. Make this change in Excel".into(),
+            )
+            .into());
+        }
+        if let Some((at, location)) = source.ok().and_then(source_location)
             && let Some(new) = replacement(None, &location)?
         {
             if at == 0 && unicode_name_eq(&location, &new) {
@@ -556,7 +575,7 @@ mod tests {
             globals
                 .records
                 .iter()
-                .filter_map(|r| source_location(r.kind, r.payload(bytes)))
+                .filter_map(|r| source_location(parse_source(r.kind, r.payload(bytes)).ok()?))
                 .map(|(_, name)| name)
                 .collect::<Vec<_>>()
         };
