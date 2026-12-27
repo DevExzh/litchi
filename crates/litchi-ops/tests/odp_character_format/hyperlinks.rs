@@ -851,3 +851,18 @@ fn new_space_controls_keep_the_text_namespace_under_a_shadowing_span() {
         assert_eq!(displayed(&reopen(&repeated)), "Read new   words", "{body}");
     }
 }
+
+#[test]
+fn relocated_link_and_span_end_tags_retain_legal_spacing() {
+    let close = "</text:a  >";
+    let outer = "</text:span\n >";
+    for body in [
+        format!(r#"<text:span><text:a xlink:href="{URL}">Read docs{close}{outer}"#),
+        format!(r#"<text:a xlink:href="{URL}"><text:span>Read docs{outer}{close}"#),
+    ] {
+        let changed = replace(&deck(&body), "Read", "Show");
+        let xml = markup(&changed);
+        assert!(xml.contains(close) && xml.contains(outer), "{xml}");
+        assert_eq!(displayed(&changed), "Show docs");
+    }
+}

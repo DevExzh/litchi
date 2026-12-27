@@ -123,6 +123,13 @@ impl<'a> Planner<'a> {
             };
             if direct {
                 writer.begin(&mut target, &scope, raw)?;
+                if let Some(end) = self
+                    .xml
+                    .get(run.content.end..run.range.end)
+                    .filter(|s| target.href.is_some() && s.starts_with("</"))
+                {
+                    writer.close = end.to_owned();
+                }
             } else if run.kind != RunKind::Link {
                 let fresh = format!(r#"<{text}:a xmlns:xlink="{XLINKNS}" xlink:type="simple">"#);
                 let mut local = Bindings(vec![(text, TEXTNS)]);
@@ -137,14 +144,22 @@ impl<'a> Planner<'a> {
                 edit.inner_styles.iter()
             };
             let mut body = &self.xml[run.content.clone()];
-            let (span_raw, span_style) = if run.kind == RunKind::Span || outer_link {
-                (&self.xml[run.start_tag.clone()], run.style_name())
+            let (span_raw, span_style, span_end) = if run.kind == RunKind::Span || outer_link {
+                (
+                    &self.xml[run.start_tag.clone()],
+                    run.style_name(),
+                    &self.xml[run.content.end..run.range.end],
+                )
             } else if let Some((span, style)) = &run.inner_span {
                 let rest = &self.xml[span.end..run.content.end];
                 body = &rest[..rest.rfind("</").unwrap_or(0)];
-                (&self.xml[span.clone()], style.as_deref())
+                (
+                    &self.xml[span.clone()],
+                    style.as_deref(),
+                    &rest[body.len()..],
+                )
             } else {
-                ("", None)
+                ("", None, "")
             };
             if !span_raw.is_empty() {
                 scope.enter(span_raw);
@@ -199,7 +214,11 @@ impl<'a> Planner<'a> {
                 continue;
             }
             if wrap {
-                out.push_str(&format!("</{span_name}>"));
+                if span_end.starts_with("</") {
+                    out.push_str(span_end);
+                } else {
+                    out.push_str(&format!("</{span_name}>"));
+                }
             }
             let fragment = if out.is_empty() {
                 Fragment::Delete
@@ -257,6 +276,7 @@ struct Pieces<'a> {
     more: String,
     close: String,
     first: bool,
+    last_end: usize,
     inherited: Vec<(String, String)>,
     styles: std::slice::Iter<'a, String>,
 }
@@ -308,6 +328,7 @@ impl Pieces<'_> {
         }
         self.first = false;
         out.push_str(text);
+        self.last_end = out.len();
         out.push_str(&self.close);
         Ok(())
     }
@@ -414,6 +435,14 @@ impl Pieces<'_> {
                 Event::End(e) => {
                     scope.0.truncate(marks.pop().unwrap_or(0));
                     if e.local_name().as_ref() == b"a" {
+                        // Only the final emitted piece owns the original end tag.
+                        if !self.first && target.href.is_some() && self.close != body[start..cursor]
+                        {
+                            out.replace_range(
+                                self.last_end..self.last_end + self.close.len(),
+                                &body[start..cursor],
+                            );
+                        }
                         if let Some(name) = wrapped.take() {
                             out.push_str(&format!("</{name}>"));
                         }
