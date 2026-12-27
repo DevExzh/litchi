@@ -837,6 +837,7 @@ impl Builder {
             height: pt_to_emu_i32(height),
             object,
             position: None,
+            hidden: false,
             preview: None,
         });
         Ok(())

@@ -61,6 +61,20 @@ impl Reader<'_, '_, '_> {
             if action.sound_id == 0 {
                 continue;
             }
+            if action.stop_sound
+                || (action.trigger == InteractionTrigger::MouseOver
+                    && action.action != litchi_ppt::InteractionAction::NoAction)
+            {
+                let name = self.sound_name(action.sound_id);
+                self.recorder.unmapped(
+                    Category::Media,
+                    location,
+                    &format!(
+                        "{name} ({:?} {:?}, stop sound={})",
+                        action.trigger, action.action, action.stop_sound
+                    ),
+                )?;
+            }
             let trigger = match action.trigger {
                 InteractionTrigger::Click => SoundTrigger::Click,
                 InteractionTrigger::MouseOver => SoundTrigger::Hover,

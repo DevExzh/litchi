@@ -568,6 +568,7 @@ impl Builder {
                     frame.media = true;
                     frame.position = object.position;
                     frame.preview = object.preview;
+                    frame.hidden = object.hidden;
                     object_frames.push(frame);
                 }
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {

@@ -400,6 +400,7 @@ pub(super) struct PositionedMedia {
     pub(super) object: ExternalMediaObject,
     pub(super) position: Option<crate::writer::MediaPosition>,
     pub(super) preview: Option<PictureId>,
+    pub(super) hidden: bool,
 }
 
 fn group_shape_count(group: &WritableGroup) -> u32 {

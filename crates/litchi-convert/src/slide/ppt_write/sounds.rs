@@ -32,6 +32,7 @@ pub(super) struct Frame {
     pub slide: usize,
     pub rect: Xfrm,
     pub preview: Option<PictureId>,
+    pub hidden: bool,
     pub position: litchi_ppt::writer::MediaPosition,
 }
 
@@ -224,7 +225,7 @@ impl<'a> Sounds<'a> {
                 )
                 .map_err(write_error)?;
             builder
-                .place_last_media(frame.slide, frame.position, frame.preview)
+                .place_last_media(frame.slide, frame.position, frame.preview, frame.hidden)
                 .map_err(write_error)?;
             recorder.converted(Category::Media, 1);
         }

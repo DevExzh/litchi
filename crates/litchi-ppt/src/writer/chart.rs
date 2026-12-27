@@ -490,6 +490,7 @@ pub(crate) struct ChartFrame {
     ex_obj_id: u32,
     pub(super) preview: Option<super::PictureId>,
     pub(super) media: bool,
+    pub(super) hidden: bool,
     pub(super) ole: bool,
     pub(super) position: Option<super::MediaPosition>,
 }
@@ -529,6 +530,7 @@ impl ChartFrame {
             ex_obj_id,
             preview: None,
             media: false,
+            hidden: false,
             ole: false,
             position: None,
         })
@@ -641,9 +643,17 @@ pub(crate) fn build_chart_sp_container(
     );
     container.add_data(&sp.build()?);
 
-    if let Some(blip) = frame.preview {
-        let mut opt = EscherBuilder::new(header_version::OPT, 1, record_type::OPT);
-        opt.add_data(litchi_odraw::write::Property::new(0x4104, u32::from(blip)).as_bytes());
+    if frame.preview.is_some() || frame.hidden {
+        use litchi_odraw::write::Property;
+        let count = u16::from(frame.preview.is_some()) + u16::from(frame.hidden);
+        let mut opt = EscherBuilder::new(header_version::OPT, count, record_type::OPT);
+        if let Some(blip) = frame.preview {
+            opt.add_data(Property::new(0x4104, u32::from(blip)).as_bytes());
+        }
+        if frame.hidden {
+            // fHidden and its use bit in the group shape flags.
+            opt.add_data(Property::new(0x03bf, 0x0002_0002).as_bytes());
+        }
         container.add_data(&opt.build()?);
     }
 

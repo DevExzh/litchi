@@ -31,7 +31,7 @@ impl Builder {
         ]))
     }
 
-    /// Place the last media frame at the captured drawing position with an optional poster.
+    /// Place the last media frame at the captured drawing position with its poster and visibility.
     ///
     /// # Errors
     ///
@@ -41,6 +41,7 @@ impl Builder {
         slide: usize,
         position: crate::writer::MediaPosition,
         preview: Option<crate::writer::PictureId>,
+        hidden: bool,
     ) -> Result<(), WriteError> {
         let end = self.media_position(slide)?;
         if preview.is_some_and(|picture| u32::from(picture) as usize > self.blip_store.len())
@@ -55,6 +56,7 @@ impl Builder {
             .last_mut()
             .ok_or_else(|| WriteError::InvalidData("missing media frame".into()))?;
         frame.preview = preview;
+        frame.hidden = hidden;
         frame.position = Some(position);
         Ok(())
     }

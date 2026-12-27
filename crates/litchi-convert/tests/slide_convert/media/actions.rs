@@ -258,3 +258,99 @@ fn a_dropped_picture_reports_its_own_click_sound() {
             .any(|loss| loss.to_string().contains("ClipSound"))
     );
 }
+
+#[test]
+fn hidden_frame_keeps_its_visibility() {
+    let mut frame = audio(2, WAV, None);
+    frame.hidden = true;
+    let ppt = convert_ok(&authored(vec![frame]), FileFormat::Ppt, "hidden");
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "hidden");
+    let xml = slide_xml(&back.output, 1);
+    assert!(
+        xml.split_once("<p:pic>")
+            .unwrap()
+            .1
+            .contains(r#"hidden="1""#)
+    );
+    assert_eq!(wave_parts(&back.output), [WAV]);
+}
+
+#[test]
+fn displaced_actions_and_playback_flags_are_named() {
+    let mut frame = audio(2, WAV, None);
+    frame.name = Some("Bell".into());
+    frame.click = Some(authoring::Link::NextSlide);
+    let button = with_cues();
+    for (src, name, action) in [
+        (authored(vec![frame]), "Bell", "click"),
+        (
+            rewrite_slide(&button, |xml| {
+                xml.replace(
+                    "<a:hlinkHover ",
+                    r#"<a:hlinkHover action="ppaction://hlinkshowjump?jump=nextslide" "#,
+                )
+            }),
+            "Hover",
+            "nextslide",
+        ),
+        (
+            rewrite_slide(&button, |xml| {
+                xml.replacen("<a:hlinkClick ", r#"<a:hlinkClick endSnd="1" "#, 1)
+            }),
+            "Click",
+            "endSnd",
+        ),
+    ] {
+        let ppt = convert_ok(&src, FileFormat::Ppt, action);
+        assert!(
+            ppt.report.findings_in(Category::Media).any(|loss| {
+                let description = loss.to_string();
+                description.contains(name) && description.contains(action)
+            }),
+            "{name} {action}"
+        );
+        assert!(matches!(
+            convert(&src, FileFormat::Ppt, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+        let back = convert_ok(&ppt.output, FileFormat::Pptx, action);
+        assert!(wave_parts(&back.output).iter().any(|part| part == WAV));
+    }
+}
+
+#[test]
+fn unrepresented_binary_playback_flags_are_named() {
+    use litchi_ppt::external_media::{EmbeddedWav, Media, Object};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let sound = writer.add_embedded_sound("Bell", WAV.to_vec()).unwrap();
+    writer
+        .add_external_media(
+            slide,
+            12,
+            12,
+            48,
+            48,
+            Object::EmbeddedWav(EmbeddedWav {
+                media: Media {
+                    id: 1,
+                    loop_playback: true,
+                    rewind_after_playing: true,
+                    narration: false,
+                    unused: [0, 0],
+                },
+                sound_id: Some(sound.get()),
+                duration_ms: 1,
+            }),
+        )
+        .unwrap();
+    let ppt = writer.build().unwrap().to_bytes().unwrap();
+    let back = convert_ok(&ppt, FileFormat::Pptx, "playback");
+    assert_eq!(wave_parts(&back.output), [WAV]);
+    assert!(back.report.findings_in(Category::Media).any(|loss| {
+        let description = loss.to_string();
+        description.contains("Bell")
+            && description.contains("loop=true")
+            && description.contains("rewind=true")
+    }));
+}

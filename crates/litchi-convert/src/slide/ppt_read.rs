@@ -1353,7 +1353,7 @@ impl Reader<'_, '_, '_> {
         });
         let name = odraw_name(shape);
         let description = None;
-        let hidden = props.get_bool(Id::from(0x03BEu16)).unwrap_or(false);
+        let mut hidden = props.get_bool(Id::from(0x03BEu16)).unwrap_or(false);
         let placeholder = shape
             .placeholder()
             .ok()
@@ -1441,6 +1441,11 @@ impl Reader<'_, '_, '_> {
                     },
                     (odraw::FrameKind::Object, image) => self.object(shape, image, location)?,
                     (odraw::FrameKind::Media, image) => {
+                        if let Some(flags) = props.get_int(Id::from(0x03bfu16))
+                            && flags & 0x20000 != 0
+                        {
+                            hidden = flags & 2 != 0;
+                        }
                         let id = shape.external_object_id().ok().flatten();
                         let payload = self.media_payload(id, location)?;
                         if payload.is_none() {
@@ -1743,6 +1748,19 @@ impl Reader<'_, '_, '_> {
                 let Some(sound_id) = value.sound_id else {
                     return Ok(None);
                 };
+                let flags = &value.media;
+                if flags.loop_playback || flags.rewind_after_playing || flags.narration {
+                    let settings = format!(
+                        "loop={}, rewind={}, narration={}",
+                        flags.loop_playback, flags.rewind_after_playing, flags.narration
+                    );
+                    let name = self.sound_name(sound_id);
+                    self.recorder.unmapped(
+                        Category::Media,
+                        location,
+                        &format!("{name} ({settings})"),
+                    )?;
+                }
                 let Some(target) = self.wave_part(sound_id, location)? else {
                     return Ok(None);
                 };

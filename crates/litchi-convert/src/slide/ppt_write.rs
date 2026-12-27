@@ -1171,11 +1171,20 @@ impl Writer<'_, '_, '_> {
                         Some(image) => self.picture(image.0, location)?,
                         None => None,
                     };
+                    if let Some(link) = &shape.click {
+                        // The PPT frame needs the media action to play on click.
+                        self.recorder.unmapped(
+                            Category::Media,
+                            location,
+                            &format!("{name} (click action {link:?})"),
+                        )?;
+                    }
                     self.sounds.frame(
                         index,
                         sounds::Frame {
                             slide,
                             rect: frame,
+                            hidden: shape.hidden,
                             position: self.builder.media_position(slide).map_err(write_error)?,
                             preview,
                         },

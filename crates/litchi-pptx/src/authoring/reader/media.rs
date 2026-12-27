@@ -150,7 +150,28 @@ impl crate::authoring::MediaAssets {
                 .or_else(|| relationship(child, "embed"))
                 .unwrap_or("sound")
                 .to_owned();
-            self.cues.entry((slide, shape)).or_default().push(SoundCue {
+            let cues = self.cues.entry((slide, shape)).or_default();
+            // The drawing model carries a click link but no hover link or
+            // stop-sound setting. Keep the sound and identify each lost action.
+            let mut unsupported = |action: &str| {
+                cues.push(SoundCue {
+                    trigger: SoundTrigger::Unsupported,
+                    name: format!("{name} ({} {action})", node.name),
+                    target: None,
+                })
+            };
+            if trigger == SoundTrigger::Hover
+                && let Some(action) = node
+                    .attr("action")
+                    .filter(|a| !a.is_empty())
+                    .or_else(|| relationship(node, "id").filter(|id| !id.is_empty()))
+            {
+                unsupported(action);
+            }
+            if node.attr_bool("endSnd") == Some(true) {
+                unsupported("endSnd");
+            }
+            cues.push(SoundCue {
                 trigger,
                 name,
                 target,
