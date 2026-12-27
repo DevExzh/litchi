@@ -299,7 +299,11 @@ impl Objects {
                     return refusal(
                         Code::UnsupportedCapability,
                         "the RTF paragraph has no run at that place, or its boundary cannot be located",
-                    ).with_property_wire(if node.placement().is_some() {"index"} else {"parent"});
+                    ).with_property_wire(if matches!(node.placement(), Some(Placement::Position(_))) {
+                        "index"
+                    } else {
+                        "parent"
+                    });
                 },
                 _ => {},
             }

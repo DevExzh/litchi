@@ -4,7 +4,7 @@ use super::{
     Bump, Error, InlineKind, Package, SCOPE, Scope, Source, control_name, field, holds_no_text,
     picture, refused, source_text,
 };
-use crate::edit::{header, scan_run_sources};
+use crate::edit::{destination_splice::is_character_format_control, header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
@@ -36,9 +36,17 @@ pub struct InlinePlaces {
     /// Where the switch for footnotes goes, if the document has none.
     pub(super) switch: Option<usize>,
     /// Existing closing marks and earlier insertions at a run boundary.
-    peers: Vec<(Range<usize>, bool)>,
+    peers: Vec<(Range<usize>, Peer)>,
     /// Source boundaries following each run, located only when needed.
     runs: Option<Vec<((usize, usize), InlinePlace)>>,
+}
+
+#[derive(Debug)]
+enum Peer {
+    RangeEnd,
+    Inserted,
+    Line,
+    Opaque,
 }
 
 /// A place beside the text of a body paragraph.
@@ -59,6 +67,44 @@ impl InlinePlace {
 
 fn before(ends: &[usize], at: usize) -> usize {
     ends.partition_point(|end| *end <= at)
+}
+
+/// A closing range or an earlier insertion can itself be inside the
+/// formatting of the run. Physical line endings separate tokens only.
+fn after_closes(bytes: &[u8], at: usize) -> usize {
+    at + bytes
+        .get(at..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|&&b| matches!(b, b'}' | b'\r' | b'\n'))
+        .count()
+}
+
+/// Include formatting wrappers and resets adjacent to an end mark. The
+/// forward scan already consumes closing braces and physical line endings.
+/// Use tokens here so escaped braces remain ordinary text.
+fn range_start(source: &Source<'_>, open: usize) -> Option<usize> {
+    let mut at = source.spans.get(open)?.start;
+    for (token, span) in source
+        .tokens
+        .get(..open)?
+        .iter()
+        .zip(source.spans.get(..open)?)
+        .rev()
+    {
+        match token {
+            Token::CloseBrace => {},
+            Token::Text(t) if t.is_empty() => {},
+            Token::OpenBrace => at = span.start,
+            Token::Control(_)
+                if is_character_format_control(control_name(source.bytes().get(span.clone())?)) =>
+            {
+                at = span.start
+            },
+            _ => break,
+        }
+    }
+    Some(at)
 }
 
 impl InlinePlaces {
@@ -115,6 +161,7 @@ impl InlinePlaces {
             .filter(|g| matches!(g.word.as_slice(), b"annotation" | b"atn"))
             .map(|g| g.range.end)
             .collect();
+        let has_ranges = held != 0 || !package.annotations().is_empty();
         let peers = source
             .groups
             .iter()
@@ -125,21 +172,11 @@ impl InlinePlaces {
                     // Leave a range ending on this run closed. Opening marks
                     // and following fields still belong to the next position.
                     b"bkmkend" | b"atrfend" => {
-                        // A physical line ending is trivia, even when Word
-                        // wraps the source between the text and its end mark.
-                        let start = g.range.start
-                            - source
-                                .bytes()
-                                .get(..g.range.start)?
-                                .iter()
-                                .rev()
-                                .take_while(|b| matches!(b, b'\r' | b'\n'))
-                                .count();
-                        return Some((start..g.range.end, false));
+                        return Some((range_start(&source, g.open)?..g.range.end, Peer::RangeEnd));
                     },
-                    b"line" if raw == br"{\line}" => return Some((g.range.clone(), true)),
+                    b"line" if raw == br"{\line}" => return Some((g.range.clone(), Peer::Line)),
                     b"page" | b"column" if matches!(raw, br"{\page}" | br"{\column}") => {
-                        return Some((g.range.clone(), false));
+                        return Some((g.range.clone(), Peer::Inserted));
                     },
                     b"cs"
                         if source
@@ -150,6 +187,10 @@ impl InlinePlaces {
                         i + 1
                     },
                     b"uc" if raw.starts_with(br"{\uc1{\*\atnid ") => i + 3,
+                    b"bkmkstart" | b"atrfstart" => return None,
+                    _ if has_ranges && raw.starts_with(br"{\*") => {
+                        return Some((g.range.clone(), Peer::Opaque));
+                    },
                     _ => return None,
                 };
                 // Never skip an enclosing group with another destination after
@@ -157,8 +198,9 @@ impl InlinePlaces {
                 let last = source.groups.get(child)?;
                 (last.close + 1 == g.close
                     && matches!(last.word.as_slice(), b"footnote" | b"annotation"))
-                .then_some((g.range.clone(), false))
+                .then_some((g.range.clone(), Peer::Inserted))
             })
+            .map(|(range, kind)| (range.start..after_closes(source.bytes(), range.end), kind))
             .collect();
         Ok(Self {
             peers,
@@ -206,7 +248,7 @@ impl InlinePlaces {
             for (i, p) in self.package.body().paragraphs().enumerate() {
                 let mut position = p.text_range().start;
                 let mut index = 0;
-                for inline in p.inlines() {
+                'runs: for inline in p.inlines() {
                     use crate::text::{Break, Inline};
                     let r = match inline {
                         Inline::Text(r) => r,
@@ -236,17 +278,29 @@ impl InlinePlaces {
                             .count();
                         previous = end;
                     }
-                    let closed = bytes.get(end..)?.iter().take_while(|&&b| b == b'}').count();
                     let limit = self.paragraphs.get(i)?.end;
-                    let mut at = (end + extra + closed).min(limit);
+                    let mut at = (after_closes(bytes, end) + extra).min(limit);
                     let mut position = position;
-                    while let Ok(n) = self.peers.binary_search_by_key(&at, |g| g.0.start) {
-                        let (peer, line) = self.peers.get(n)?;
-                        at = peer.end;
-                        // Only a line break occupies a byte in the body text.
-                        position += usize::from(*line);
+                    let mut opaque = None;
+                    while at < limit
+                        && let Ok(n) = self.peers.binary_search_by_key(&at, |g| g.0.start)
+                    {
+                        let (peer, kind) = self.peers.get(n)?;
+                        match kind {
+                            // Never move through an opaque destination. If it
+                            // separates the text from a closing mark, neither
+                            // side is a proven anchor for this run.
+                            Peer::Opaque => {
+                                opaque.get_or_insert((at, position));
+                            },
+                            Peer::RangeEnd if opaque.is_some() => continue 'runs,
+                            Peer::Line => position += 1,
+                            _ => {},
+                        }
+                        at = peer.end.min(limit);
                     }
-                    if at <= limit && end + extra <= limit {
+                    let (at, position) = opaque.unwrap_or((at, position));
+                    if end + extra <= limit {
                         places.push(((i, j + 1), InlinePlace { at, position }));
                     }
                 }

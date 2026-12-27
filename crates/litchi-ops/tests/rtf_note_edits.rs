@@ -347,3 +347,100 @@ fn unicode_fallback_escapes_end_before_the_next_run() {
         assert!(source(&next).contains(&format!(r"{fallback}{{\cs")));
     }
 }
+
+#[test]
+fn nested_range_ends_and_formatting_close_before_inline_additions() {
+    // Enumerate all nonempty sequences of up to four closing groups.
+    // Start the corresponding ranges in the opposite order.
+    for depth in 1..=4 {
+        for mut pattern in 0..3usize.pow(depth) {
+            let mut start = String::new();
+            let mut ends = String::new();
+            let mut comments = String::new();
+            for id in 1..=depth {
+                let (open, close) = match pattern % 3 {
+                    0 => (r"{\b ".to_owned(), "}".to_owned()),
+                    1 => (
+                        format!(r"{{\*\bkmkstart M{id}}}"),
+                        format!(r"{{\*\bkmkend M{id}}}"),
+                    ),
+                    _ => {
+                        comments.push_str(&format!(
+                            r"{{\*\atnid AM}}\chatn{{\*\annotation{{\*\atnref {id}}}Old{id}}}"
+                        ));
+                        (
+                            format!(r"{{\*\atrfstart {id}}}"),
+                            format!(r"{{\*\atrfend {id}}}"),
+                        )
+                    },
+                };
+                pattern /= 3;
+                start.insert_str(0, &open);
+                ends.push_str(&close);
+                if id < depth {
+                    ends.push_str("\r\n");
+                }
+            }
+            let field = r"{\field{\*\fldinst PAGE}{\fldrslt 1}}";
+            let input =
+                format!(r"{{\rtf1\ansi\sectd\pard {start}Finish{ends}{field} Tail{comments}\par}}");
+            let file = open(input.as_bytes());
+            for (kind, props, marker) in [
+                ("footnote", r#""text":"New""#, r"\chftn"),
+                ("comment", r#""text":"New""#, r"\chatn"),
+                ("pagebreak", r#""type":"column""#, r"\column"),
+            ] {
+                let json = format!(
+                    r#"[{{"command":"add","parent":"/body/p[1]/r[1]","type":"{kind}","props":{{{props}}}}}]"#
+                );
+                let edited = run(&file, &json);
+                let raw = source(&edited);
+                let (_, after) = raw.split_once("Finish").unwrap();
+                let (between, _) = after.split_once(field).unwrap();
+                assert!(
+                    between.starts_with(&ends) && between.contains(marker),
+                    "{kind} {input} -> {raw}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_end_marks_stop_at_the_next_range_or_refuse_an_opaque_boundary() {
+    let prefix = r"{\rtf1\ansi\sectd\pard {\*\bkmkstart Outer}Start\par\pard {\*\bkmkstart Inner}{\b Finish{\*\bkmkend Inner}}";
+    let close = r"{\*\bkmkend Outer}";
+    let tail = r"{\*\bkmkstart Next}{\i Next}{\*\bkmkend Next}\par}";
+    for target in [
+        r#""parent":"/body/p[2]/r[1]""#,
+        r#""parent":"/body/p[2]","index":1"#,
+    ] {
+        let json = format!(
+            r#"[{{"command":"add",{target},"type":"footnote","props":{{"text":"Check"}}}}]"#
+        );
+        let reset = prefix.replace("Inner}}", r"Inner}\b0}");
+        for (before, end) in [
+            (prefix, close.to_owned()),
+            (prefix, format!("{{{close}}}")),
+            (prefix, format!(r"{{\i {close}}}")),
+            (reset.as_str(), close.to_owned()),
+        ] {
+            let input = format!("{before}\r\n{end}{tail}");
+            let next = run(&open(input.as_bytes()), &json);
+            let written = source(&next);
+            let (_, after) = written.split_once("Finish").unwrap();
+            assert!(after.contains(&format!(r"{end}{{\cs")), "{after}");
+            assert!(after.ends_with(tail));
+        }
+        let input = format!(r"{prefix}{{\*\unrecognized Reserved}}{close}{tail}");
+        let file = open(input.as_bytes());
+        let refusal = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+        let key = if target.contains("index") {
+            "index"
+        } else {
+            "parent"
+        };
+        assert_eq!(refusal.property_wire(), Some(key));
+        assert_eq!(source(&file), input);
+    }
+}
