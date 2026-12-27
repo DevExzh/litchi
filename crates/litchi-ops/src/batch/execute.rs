@@ -425,6 +425,8 @@ impl File {
                 #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
                 let next = items.next();
                 let Some((index, item)) = next else { break };
+                #[cfg(feature = "ppt")]
+                edit.advance_ppt_removals(&mut slide_removals)?;
                 #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
                 let mut item = item;
                 if index >= limits.max_operations() {

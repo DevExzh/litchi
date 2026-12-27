@@ -33,6 +33,20 @@ impl SlideRemovals {
         self.links.is_empty()
     }
 
+    /// Link numbering restarts when the last external object leaves.
+    /// No pending link belongs to a subsequently created object list.
+    pub fn advance(&mut self, view: &crate::Presentation) -> Result<()> {
+        if !view
+            .live_document_ref()?
+            .children
+            .iter()
+            .any(|r| r.record_type == crate::RecordType::ExObjList)
+        {
+            self.links.clear();
+        }
+        Ok(())
+    }
+
     /// Validate the final set of live actions, attributing a refusal to the
     /// first deletion whose destination is still needed.
     pub fn check(self, view: &crate::Presentation) -> std::result::Result<(), (usize, Error)> {

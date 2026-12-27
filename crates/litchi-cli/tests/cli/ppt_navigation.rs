@@ -73,3 +73,25 @@ fn only_surviving_inbound_links_block_atomic_removals() {
         5
     );
 }
+
+#[test]
+fn a_new_link_can_reuse_a_released_definition_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(
+        dir.path(),
+        "links.ppt",
+        Some("microsoft-office/powerpoint/powerpoint-text-table.ppt"),
+    );
+    let link = json!({"command":"set","path":"/slide[1]/shape[1]","props":{"link":"slide[2]"}});
+    let commands = json!([
+        link,
+        {"command":"remove","path":"/slide[2]"},
+        {"command":"remove","path":"/slide[1]"},
+        {"command":"add","parent":"/","type":"slide"},
+        link
+    ])
+    .to_string();
+    expect(0, ["batch", arg(&path), "--commands", &commands, "--json"]);
+    let result = expect(0, ["query", arg(&path), "hyperlink", "--json"]).json();
+    assert_eq!(result["results"][0]["format"]["link"], "slide[2]");
+}

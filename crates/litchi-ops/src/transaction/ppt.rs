@@ -73,6 +73,18 @@ impl Edit {
         Ok(changed)
     }
 
+    pub(crate) fn advance_ppt_removals(
+        &self,
+        removals: &mut litchi_ppt::package::edit::SlideRemovals,
+    ) -> Result<()> {
+        if !removals.is_empty()
+            && let File::Ppt(file) = &self.current
+        {
+            removals.advance(file.reader()?)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_ppt_removals(
         &self,
         removals: litchi_ppt::package::edit::SlideRemovals,
