@@ -33,3 +33,27 @@ impl Edit {
         Ok(Some((added.paths, added.renamed)))
     }
 }
+
+impl Edit {
+    /// Publish a group of inserted DOCX parts as one reversible change.
+    pub(crate) fn docx_stories(
+        &mut self,
+        props: &crate::Props<'_>,
+        lists: &HashMap<i64, i64>,
+    ) -> Result<()> {
+        self.admit_docx_operation()?;
+        let File::Docx(base) = &self.current else {
+            return Err(super::pending());
+        };
+        let commit = base.import_stories(props, lists)?;
+        let mut step = docx_step(base, commit, false);
+        for (key, value) in props.iter() {
+            step.snapshot_bytes = step
+                .snapshot_bytes
+                .saturating_add(key.as_str().len() + value.as_text().map_or(0, str::len));
+        }
+        self.admit_published(step, Vec::new())?;
+        self.operations += 1;
+        Ok(())
+    }
+}
