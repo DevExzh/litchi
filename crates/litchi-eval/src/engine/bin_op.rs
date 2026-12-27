@@ -86,7 +86,10 @@ fn formatted_number(mut text: &str) -> Option<f64> {
     let mut negative = false;
     let mut signed = false;
     let mut currency = false;
-    let mut percent = false;
+    let mut percent = text.ends_with('%');
+    if percent {
+        text = text[..text.len() - 1].trim_end();
+    }
     loop {
         match text.as_bytes().first()? {
             b'+' | b'-' if !signed => {

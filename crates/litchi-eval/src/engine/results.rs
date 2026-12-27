@@ -472,3 +472,18 @@ fn percentrank_uses_the_first_duplicate_but_interpolates_from_the_last() {
         ],
     );
 }
+
+#[test]
+fn currency_and_percent_in_cells_and_criteria() {
+    let book = mixed();
+    book.set_cell("Data", 1, 3, text("€5"));
+    book.set_cell("Data", 2, 3, Int(5));
+    check(
+        &book,
+        &[
+            (r#"VALUE("(5)%")"#, Float(-0.05)),
+            (r#"COUNTIF(C1:C2,"€5")"#, Int(1)),
+            ("COUNTIF(C1:C2,5)", Int(2)),
+        ],
+    );
+}

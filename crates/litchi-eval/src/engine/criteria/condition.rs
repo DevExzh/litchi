@@ -49,6 +49,10 @@ impl Condition {
                     Operand::Boolean(rest.eq_ignore_ascii_case("TRUE"))
                 } else if let Some(code) = error_type_code(rest) {
                     Operand::Error(code)
+                } else if rest.trim_start().starts_with('€') {
+                    // Excel accepts a euro amount in a cell but treats it
+                    // as literal text when supplied as the criterion.
+                    Operand::Text(rest.to_owned())
                 } else if let Some(n) = numeric_text(rest, date1904) {
                     Operand::Number(n)
                 } else if matches!(op, Op::Eq | Op::Ne) && rest.contains(['*', '?']) {
