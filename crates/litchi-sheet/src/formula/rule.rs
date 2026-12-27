@@ -159,10 +159,10 @@ fn relative_r1c1(text: &str) -> bool {
                     .rsplit(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '\\' | '?'))
                     .next()
                     .unwrap_or_default();
-                let offset = text[i + 1..].split_once(']').map(|(offset, _)| offset);
                 if depth == 0
                     && r1c1(name)
-                    && offset.is_some_and(|offset| offset.trim().parse::<i32>().is_ok())
+                    && let Some((offset, _)) = text[i + 1..].split_once(']')
+                    && offset.trim().parse::<i32>().is_ok()
                 {
                     return true;
                 }
@@ -282,6 +282,8 @@ fn rule_names_cannot_be_r1c1_references() {
             "{formula}: {reason:?}"
         );
     }
+    // Each bracket is looked at once.
+    assert!(!relative_r1c1(&"[".repeat(1_000_000)));
     for formula in [
         "[1]Sheet1!A1",
         "[Book2.xlsx]Sheet1!A1>1",
