@@ -37,6 +37,8 @@ mod data_bars;
 mod omissions;
 #[cfg(feature = "xlsx")]
 mod sorts;
+#[cfg(feature = "xlsx")]
+mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -553,7 +555,7 @@ impl Out {
         ));
     }
 
-    #[cfg(any(feature = "xls", feature = "ods", feature = "xlsx"))]
+    #[cfg(any(feature = "xls", feature = "ods"))]
     fn skip_sheet_format(&mut self, index: usize, what: &str) {
         self.warnings.push(Error::new(
             Code::UnsupportedProperty,
@@ -2129,7 +2131,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         #[cfg(feature = "xlsx")]
         {
-            extras.grid(&child, sheets);
+            extras.grid(&child, sheets, out);
             bars.collect(&child, sheets);
             tables.collect(&child, sheets, out);
         }
@@ -2184,7 +2186,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                         .and_then(|s| s.strip_suffix(']'))
                         .and_then(|s| s.parse().ok())
                     {
-                        extras.omit_links(index);
+                        extras.omit_link(index, &path);
                     }
                     continue;
                 }
@@ -2298,10 +2300,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", settings);
         bars.emit(out);
         tables.emit(out);
-        extras.finish(out, sheets);
         if sorted {
             sorts::check_limit(out);
         }
+        extras.finish(out, workbook);
     }
     Ok(())
 }
@@ -2415,12 +2417,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         Node::Xlsb(node) => node.dump_omissions()?,
         _ => (false, false),
     };
-    #[cfg(feature = "xlsx")]
-    if let Node::Xlsx(node) = sheet
-        && let Some(content) = node.dump_content_kinds()
-    {
-        omissions::xlsx(out, &format!("/sheet[{index}]"), &content);
-    }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
         #[cfg(feature = "xlsx")]
@@ -2648,8 +2644,11 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
     } else if !text.is_empty() {
-        #[cfg(feature = "xlsb")]
-        if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {
+        // Without its formula, a cached error would read as text.
+        #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+        if matches!(out.format, FileFormat::Xlsx | FileFormat::Xlsb)
+            && kind.as_deref() == Some("Error")
+        {
             content.push(crate::Key::wire("type"), "error");
         }
         let value = match kind.as_deref() {

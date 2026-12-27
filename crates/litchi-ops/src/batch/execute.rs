@@ -21,8 +21,6 @@ mod xlsb;
 #[cfg(feature = "xlsx")]
 mod xlsx;
 use warnings::{apply_item, style_warning};
-#[cfg(feature = "xlsx")]
-pub(super) use xlsx::ROW_LOOKAHEAD;
 
 use super::Command as BatchCommand;
 use super::{BatchItem, BatchMode, Options, Unsupported};
@@ -446,6 +444,7 @@ impl File {
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)
+                        || mode == BatchMode::BestEffort
                         || item
                             .path
                             .as_deref()

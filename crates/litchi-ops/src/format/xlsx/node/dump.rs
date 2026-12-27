@@ -1,5 +1,52 @@
 //! Report omitted workbook and worksheet content during batch export.
 
+use litchi_sheet::formula::{Expr, text};
+use litchi_sheet::names::{NameScope, NameTable};
+
+/// The defined names of a workbook, as its formulas find them.
+struct Bindings<'a> {
+    sheets: &'a [String],
+    table: NameTable,
+}
+
+impl Bindings<'_> {
+    fn of(&self, expr: &Expr, scope: NameScope) -> Option<usize> {
+        let sheet = |name: &str| {
+            self.sheets
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(name))
+        };
+        self.table
+            .node_binding(expr, scope, sheet)
+            .map(|binding| binding.ordinal)
+    }
+
+    /// Visit the names in the cell formulas of `items`, with the sheet
+    /// number and the path of each cell.
+    fn each_use(&self, items: &[crate::BatchItem<'_>], visit: &mut dyn FnMut(usize, &str, usize)) {
+        for item in items {
+            let Some(path) = item.path.as_deref() else {
+                continue;
+            };
+            let formula = item
+                .props
+                .as_ref()
+                .and_then(|props| props.get(crate::Key::wire("formula")))
+                .and_then(crate::PropValue::as_text);
+            let sheet = path
+                .strip_prefix("/sheet[")
+                .and_then(|rest| rest.split_once(']')?.0.parse::<usize>().ok());
+            if let (Some(sheet), Some(Ok(expr))) = (sheet, formula.map(text::parse)) {
+                expr.walk(&mut |node| {
+                    if let Some(name) = self.of(node, NameScope::Sheet(sheet - 1)) {
+                        visit(sheet, path, name);
+                    }
+                });
+            }
+        }
+    }
+}
+
 impl super::Node<'_> {
     /// Merges and hyperlinks have their own commands. Project only local
     /// cell formatting, without scanning the merge list on each record.
@@ -233,33 +280,22 @@ impl super::Node<'_> {
         Some(totals)
     }
 
+    /// The names a new workbook can take, each after those it refers to.
+    /// Returns the others, by their position in the workbook.
     pub(crate) fn dump_names(
         &self,
-        items: &[crate::BatchItem<'_>],
         warnings: &mut Vec<crate::Error>,
-        add: &mut dyn FnMut(usize, crate::Props<'static>),
-    ) {
+        add: &mut dyn FnMut(usize, usize, crate::Props<'static>),
+    ) -> Vec<usize> {
         use crate::{Code, Error, Key, Props};
-        use litchi_sheet::{
-            formula::{Expr, SheetScope, text},
-            names::{NameScope, NameTable},
-        };
+        use litchi_sheet::formula::SheetScope;
         let names = super::defined_names(self.file());
+        let mut unnamed = Vec::new();
         if names.is_empty() {
-            return;
+            return unnamed;
         }
-        let sheets = self.file().names();
-        let mut table = NameTable::default();
-        for (i, n) in names.iter().enumerate() {
-            table.push_binding(n.binding(i));
-        }
-        let binding = |expr: &Expr, scope: NameScope| {
-            table
-                .node_binding(expr, scope, |sheet| {
-                    sheets.iter().position(|s| s.eq_ignore_ascii_case(sheet))
-                })
-                .map(|b| b.ordinal)
-        };
+        let bindings = self.name_bindings();
+        let Bindings { sheets, table } = &bindings;
         // A simple alias has at most one outgoing edge. Walk chains
         // iteratively, publishing each dependency before its users.
         let mut done = vec![None; names.len()];
@@ -300,7 +336,7 @@ impl super::Node<'_> {
                     },
                     Expr::Name(_) => {
                         let Some(target) =
-                            binding(&expr, NameScope::Sheet(b.scope.formula_sheet()))
+                            bindings.of(&expr, NameScope::Sheet(b.scope.formula_sheet()))
                         else {
                             break false;
                         };
@@ -313,6 +349,7 @@ impl super::Node<'_> {
                 let n = &names[i];
                 done[i] = Some(valid);
                 if !valid {
+                    unnamed.push(i);
                     if omitted.insert(n.local_sheet_id) {
                         warnings.push(Error::new(Code::UnsupportedProperty,format!("dump skipped cyclic or unsupported named ranges starting at /namedrange[{}] ({})",i+1,n.name)));
                     }
@@ -328,51 +365,70 @@ impl super::Node<'_> {
                 if let Some(comment) = &n.comment {
                     props.push(Key::wire("comment"), comment.clone());
                 }
-                add(n.local_sheet_id.map_or(0, |i| i as usize + 1), props);
+                add(n.local_sheet_id.map_or(0, |i| i as usize + 1), i, props);
             }
         }
-        if !omitted.is_empty() {
-            let mut warned = 0;
-            for item in items {
-                let Some(path) = item.path.as_deref() else {
-                    continue;
-                };
-                let Some(formula) = item
-                    .props
-                    .as_ref()
-                    .and_then(|p| p.get(Key::wire("formula")))
-                    .and_then(crate::PropValue::as_text)
-                else {
-                    continue;
-                };
-                let Some(sheet) = path
-                    .strip_prefix("/sheet[")
-                    .and_then(|s| s.split_once(']'))
-                    .and_then(|(s, _)| s.parse::<usize>().ok())
-                else {
-                    continue;
-                };
-                if warned != sheet
-                    && let Ok(expr) = text::parse(formula)
-                {
-                    expr.walk(&mut |e| {
-                        if warned != sheet
-                            && let Some(i) = binding(e, NameScope::Sheet(sheet - 1))
-                            && done[i] == Some(false)
-                        {
-                            warnings.push(Error::new(
-                                Code::UnsupportedProperty,
-                                format!(
-                                    "formula at {path} depends on omitted name {}",
-                                    names[i].name
-                                ),
-                            ));
-                            warned = sheet;
-                        }
-                    });
-                }
-            }
+        unnamed
+    }
+
+    fn name_bindings(&self) -> Bindings<'_> {
+        let mut table = NameTable::default();
+        for (i, name) in super::defined_names(self.file()).iter().enumerate() {
+            table.push_binding(name.binding(i));
         }
+        Bindings {
+            sheets: self.file().names(),
+            table,
+        }
+    }
+
+    /// Which defined names the formulas of `items` need, also through others.
+    #[cold]
+    pub(crate) fn dump_name_uses(&self, items: &[crate::BatchItem<'_>]) -> Vec<bool> {
+        let names = super::defined_names(self.file());
+        let mut used = vec![false; names.len()];
+        if names.is_empty() {
+            return used;
+        }
+        let bindings = self.name_bindings();
+        bindings.each_use(items, &mut |_, _, mut name| {
+            // A name that a dump writes refers to at most one other.
+            while !std::mem::replace(&mut used[name], true) {
+                let scope = bindings.table.entries()[name].scope.formula_sheet();
+                let next = text::parse(&names[name].reference)
+                    .ok()
+                    .and_then(|expr| bindings.of(&expr, NameScope::Sheet(scope)));
+                let Some(next) = next else { break };
+                name = next;
+            }
+        });
+        used
+    }
+
+    /// Warn about the first formula of each sheet that needs an omitted name.
+    pub(crate) fn dump_name_gaps(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        omitted: &[usize],
+        warnings: &mut Vec<crate::Error>,
+    ) {
+        if omitted.is_empty() {
+            return;
+        }
+        let names = super::defined_names(self.file());
+        let mut warned = std::collections::HashSet::new();
+        let mut warn = |sheet: usize, path: &str, name: usize| {
+            if omitted.contains(&name) && warned.insert(sheet) {
+                warnings.push(crate::Error::new(
+                    crate::Code::UnsupportedProperty,
+                    format!(
+                        "formula at {path} depends on omitted name {}",
+                        names[name].name
+                    ),
+                ));
+            }
+        };
+        self.name_bindings().each_use(items, &mut warn);
     }
 
     pub(crate) fn dump_titles(

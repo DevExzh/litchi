@@ -75,7 +75,7 @@ pub(crate) fn plan_calculation(
 /// Sheet1 already exists on a blank workbook. Reclaim this command at
 /// the limit, including when a skipped setting is absent on the next dump.
 #[cold]
-fn remove_default_rename(items: &mut Vec<Item>, start: usize) -> Option<Item> {
+pub(crate) fn remove_default_rename(items: &mut Vec<Item>, start: usize) -> Option<Item> {
     let item = items.get(start)?;
     let props = item.props.as_ref()?;
     (item.path.as_deref() == Some("/sheet[1]")
