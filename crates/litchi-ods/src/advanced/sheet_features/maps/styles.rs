@@ -9,6 +9,7 @@ struct Binding {
     span: usize,
     maps: String,
     plain_parent: Option<String>,
+    rebuild: bool,
     touched: bool,
     used: bool,
 }
@@ -125,6 +126,7 @@ impl Styles {
                     } else {
                         None
                     },
+                    rebuild: false,
                     touched: false,
                     used: false,
                 });
@@ -234,7 +236,9 @@ impl Styles {
                     name.push('_');
                     name.push_str(original);
                 }
-                if lookup(&self.bases, &name).is_none() {
+                if lookup(&self.bases, &name).is_none()
+                    || lookup(&self.mapped, &name).is_some_and(|&i| self.bindings[i].rebuild)
+                {
                     break name;
                 }
             };
@@ -262,19 +266,64 @@ impl Styles {
             self.names.insert(base, name.clone());
             name
         };
-        if let Some(&i) = lookup(&self.mapped, &selected) {
+        if let Some(&i) = lookup(&self.mapped, &selected)
+            && !self.bindings[i].rebuild
+        {
             self.bindings[i].used = true;
         }
         Ok(selected)
     }
 
+    // Number the final combinations in grid order. Temporary styles from
+    // earlier rule additions must not affect the numbering or XML order.
+    // Reserve producer styles and every name still used on another sheet.
+    #[cold]
+    pub(super) fn prepare_sheet(
+        &mut self,
+        xml: &str,
+        spans: &[Span],
+        tables: &[usize],
+        sheet: &str,
+        common: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        if self.mapped.is_empty() {
+            return Ok(());
+        }
+        for &i in tables {
+            let other = attribute(xml, &spans[i], b"table:name")?.as_deref() != Some(sheet);
+            self.sheet_references(xml, spans, i, other)?;
+        }
+        for (name, &i) in &self.mapped {
+            let binding = &mut self.bindings[i];
+            binding.rebuild = binding.touched
+                && !binding.used
+                && !common.contains_key(name)
+                && name.strip_prefix("LitchiMap").is_some_and(|suffix| {
+                    suffix
+                        .split('_')
+                        .next()
+                        .is_some_and(|n| n.parse::<usize>().is_ok())
+                });
+        }
+        self.names.retain(|_, name| {
+            !lookup(&self.mapped, name).is_some_and(|&i| self.bindings[i].rebuild)
+        });
+        Ok(())
+    }
+
     // The first physical occurrence is enough for repeated rows and cells.
     // Read defaults as well as direct assignments, including single quotes
     // and escaped names. A surviving sheet can share the source style.
-    pub(super) fn retain(&mut self, xml: &str, spans: &[Span], table: usize) -> Result<()> {
+    pub(super) fn sheet_references(
+        &mut self,
+        xml: &str,
+        spans: &[Span],
+        table: usize,
+        surviving: bool,
+    ) -> Result<()> {
         let children = &spans[table + 1..];
         let end = children.partition_point(|s| s.start < spans[table].end);
-        self.references(xml, &children[..end], true)
+        self.references(xml, &children[..end], surviving)
     }
 
     #[cold]

@@ -49,3 +49,43 @@ fn only_the_unprojected_rule_gets_a_warning() {
         }
     }
 }
+
+#[test]
+fn grouped_comparisons_match_sequential_style_names_and_package_bytes() {
+    use super::comparison;
+    let seed = workbook();
+    let existing = seed
+        .add(
+            "/Sheet1",
+            comparison("A1:A3", "greaterThan", "8", "#FF0000"),
+        )
+        .must()
+        .file;
+    for file in [&seed, &existing] {
+        for refs in [
+            &["A1", "A1"][..],
+            &["B1", "A1"],
+            &["A1:B2", "B1:C3", "A2:B3"],
+            &["D6:E8", "F6:G8", "A5:D9"],
+        ] {
+            let mut seq = file.clone();
+            let mut items = Vec::new();
+            for (i, area) in refs.iter().enumerate() {
+                let mut item = BatchItem::new("add");
+                item.kind = Some("cellIs".into());
+                item.parent = Some("/Sheet1".into());
+                item.props=Some(Props::from_props(props!{Key::wire("ref")=>*area,Key::wire("operator")=>"gt",Key::wire("value")=>(i+1).to_string(),Key::wire("fill")=>"#0000FF"}).must());
+                seq = seq.apply(&item).must().file().clone();
+                items.push(item);
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch(&items, mode).must();
+                assert_eq!(xml(batch.file()), xml(&seq), "{refs:?}");
+                assert!(
+                    batch.file().to_bytes().must() == seq.to_bytes().must(),
+                    "{refs:?}"
+                );
+            }
+        }
+    }
+}

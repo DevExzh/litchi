@@ -426,6 +426,9 @@ pub(crate) fn refresh(
     let mut styles = styles::Styles::read(xml, &spans, &names)?;
     let mut edits = Vec::new();
     let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
+    if let Update::Sheet(sheet, _) = &update {
+        styles.prepare_sheet(xml, &spans, &tables, sheet, &names)?;
+    }
     let mut originals = BTreeMap::new();
     let previous = if matches!(update, Update::Changed(_))
         && (tables.len() > 1 || old.contains(":map") && !old.contains(":conditional-format "))
@@ -455,7 +458,9 @@ pub(crate) fn refresh(
             }),
         };
         if ignore {
-            styles.retain(xml, &spans, table)?;
+            if !matches!(update, Update::Sheet(..)) {
+                styles.sheet_references(xml, &spans, table, true)?;
+            }
             continue;
         }
         let mut rules = Rules::default();
@@ -483,7 +488,7 @@ pub(crate) fn refresh(
         }
         if declared == 0 && affected.is_none() {
             let Some((prev, index)) = existing else {
-                styles.retain(xml, &spans, table)?;
+                styles.sheet_references(xml, &spans, table, true)?;
                 continue;
             };
             if super::drawing::direct(prev, index, CALCEXT, "conditional-formats")
@@ -492,7 +497,7 @@ pub(crate) fn refresh(
             {
                 let formats = imported(old, prev, index, &sheet)?;
                 if formats.is_empty() {
-                    styles.retain(xml, &spans, table)?;
+                    styles.sheet_references(xml, &spans, table, true)?;
                     continue;
                 }
                 edits.push(promote(
