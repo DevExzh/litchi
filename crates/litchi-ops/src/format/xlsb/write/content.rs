@@ -223,3 +223,26 @@ pub(super) fn spelled(error: Error, props: &Props<'_>) -> Error {
         None => error,
     }
 }
+
+/// A format given alongside the value overrides the cell's stored format.
+pub(super) fn text_format(
+    assignments: &CellAssignments,
+    formats: Option<&(&litchi_xlsb::Workbook, litchi_xlsb::sheet::Grid)>,
+    at: Reference,
+) -> bool {
+    if let Some(code) = &assignments.format.number_format {
+        return code == "@";
+    }
+    let Some((book, grid)) = formats else {
+        return false;
+    };
+    let Some(xf) = grid
+        .worksheet()
+        .get_cell(at.row(), at.column())
+        .and_then(|cell| book.style_for_cell(cell))
+    else {
+        return false;
+    };
+    crate::view::sheet::display::xlsb(xf.num_fmt_id, book.styles().get_num_fmt(xf.num_fmt_id))
+        == "@"
+}

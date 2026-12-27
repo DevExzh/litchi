@@ -1392,6 +1392,7 @@ fn set_cells_with_limits(
     let mut patches = Vec::new();
     let mut renamed = Vec::new();
     let key = cell::value_key(props);
+    let inferred = props.cell_number().map(|(number, _)| number);
     patches
         .try_reserve(grouped.len())
         .map_err(|_| allocation("XLSB cell write patches"))?;
@@ -1420,6 +1421,12 @@ fn set_cells_with_limits(
             Some(_) => Headers::read(file, sheet)?,
             None => None,
         };
+        let formats = if inferred.is_some() && assignments.format.number_format.is_none() {
+            let book = super::projection(&package)?;
+            book.grid(sheet)?.map(|grid| (book, grid))
+        } else {
+            None
+        };
         for target in targets {
             let mut value = match assignments.retype {
                 Some(cell_type) => {
@@ -1436,6 +1443,11 @@ fn set_cells_with_limits(
                             continue;
                         },
                     }
+                },
+                None if let Some(number) = inferred
+                    && !content::text_format(&assignments, formats.as_ref(), target.reference) =>
+                {
+                    Some(NativeScalar::Number(number))
                 },
                 None => assignments.value.clone(),
             };
