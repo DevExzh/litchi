@@ -584,7 +584,7 @@ impl Transaction {
     fn shape_click(
         &self,
         target: crate::text_edit::Target,
-    ) -> Result<(u32, Option<crate::hyperlink::Click>)> {
+    ) -> Result<(u32, Option<crate::hyperlink::ClickAction>)> {
         let presentation = self.working_presentation()?;
         let projected = self.document.slides()?;
         let persist_id = projected
@@ -593,10 +593,6 @@ impl Transaction {
                 position: target.slide(),
             }))?
             .persist_id();
-        let slide_ids = projected
-            .iter()
-            .map(|slide| slide.slide_id())
-            .collect::<Vec<_>>();
         let slide = presentation
             .slides()?
             .into_iter()
@@ -623,7 +619,8 @@ impl Transaction {
             .find(|entry| entry.shape_id == shape_id)
             .and_then(|entry| {
                 entry.interactions.iter().find_map(|interaction| {
-                    crate::hyperlink::Click::resolve(interaction, &hyperlinks, &slide_ids)
+                    self.destinations
+                        .click(interaction, &hyperlinks, &projected)
                 })
             });
         Ok((shape_id, current))
@@ -649,99 +646,27 @@ impl Transaction {
         target: crate::text_edit::Target,
         click: Option<&crate::hyperlink::Click>,
     ) -> Result<()> {
-        use crate::hyperlink::Target as LinkTarget;
-        use crate::hyperlink::edit::{
-            Definition, add_definition, click_atom, click_container, set_shape_click,
-        };
-
+        use crate::hyperlink::edit::set_shape_click;
         self.require_position(target.slide())?;
         let (shape_id, current) = self.shape_click(target)?;
-        if current.as_ref() == click {
+        if crate::hyperlink::ClickAction::matches(current.as_ref(), click) {
             return Ok(());
         }
-        let invalid = |reason| {
-            Error::Refused(Refusal::InvalidElementValue {
-                element: "hyperlink",
-                reason,
-            })
-        };
-        let slide_location = match click.map(|click| &click.target) {
-            Some(LinkTarget::Url(url)) if url.is_empty() || url.contains('\0') => {
-                return Err(invalid("the URL is empty or holds a NUL character"));
-            },
-            Some(LinkTarget::Slide(position)) => {
-                let slide_id = self
-                    .document
-                    .slides()?
-                    .get(position.get())
-                    .ok_or(invalid("the target slide is outside the presentation"))?
-                    .slide_id();
-                let number = position.get() + 1;
-                Some((
-                    format!("Slide {number}"),
-                    format!("{slide_id},{number},Slide {number}"),
-                ))
-            },
-            Some(LinkTarget::Jump(
-                crate::hyperlink::InteractionJump::None
-                | crate::hyperlink::InteractionJump::LastSlideViewed,
-            )) => return Err(invalid("the jump is not a hyperlink target")),
-            _ => None,
-        };
-        let needs_definition = matches!(
-            click.map(|click| &click.target),
-            Some(LinkTarget::Url(_) | LinkTarget::Slide(_))
-        );
-        if click.is_some_and(|click| click.tooltip.is_some()) && !needs_definition {
-            return Err(invalid("a slide-show jump has no screen tip"));
-        }
+        let encoded = self.encode_click(click)?;
         let source_limits = self.source.limits();
-        self.stage_records(Some(target.slide()), needs_definition, |view| {
+        self.stage_records(Some(target.slide()), encoded.document.is_some(), |view| {
             let slide = view.slide.ok_or_else(missing_record)?;
-            let Some(click) = click else {
-                return Ok(Replacement {
-                    slide: set_shape_click(slide.bytes, shape_id, None, &source_limits)?,
-                    document: None,
-                });
-            };
-            let (document, id) = match (&click.target, view.document) {
-                (LinkTarget::Url(url), Some(document)) => {
-                    let (record, id) = add_definition(
-                        document,
-                        &Definition {
-                            friendly_name: url,
-                            target: Some(url),
-                            location: None,
-                            tooltip: click.tooltip.as_deref(),
-                        },
-                        &source_limits,
-                    )?;
-                    (Some(record), id)
-                },
-                (LinkTarget::Slide(_), Some(document)) => {
-                    let (friendly, location) =
-                        slide_location.as_ref().ok_or_else(missing_record)?;
-                    let (record, id) = add_definition(
-                        document,
-                        &Definition {
-                            friendly_name: friendly,
-                            target: None,
-                            location: Some(location),
-                            tooltip: click.tooltip.as_deref(),
-                        },
-                        &source_limits,
-                    )?;
-                    (Some(record), id)
-                },
-                _ => (None, 0),
-            };
-            let container = click_container(&click_atom(&click.target, id), &source_limits)?;
             Ok(Replacement {
-                slide: set_shape_click(slide.bytes, shape_id, Some(&container), &source_limits)?,
-                document,
+                slide: set_shape_click(
+                    slide.bytes,
+                    shape_id,
+                    encoded.container.as_deref(),
+                    &source_limits,
+                )?,
+                document: encoded.document,
             })
         })?;
-        if self.shape_click(target)?.1.as_ref() != click {
+        if !crate::hyperlink::ClickAction::matches(self.shape_click(target)?.1.as_ref(), click) {
             return Err(PackageError::Corrupted(
                 "published PPT shape hyperlink did not read back".into(),
             )
@@ -1008,9 +933,6 @@ impl Transaction {
         length: usize,
         click: Option<&crate::hyperlink::Click>,
     ) -> Result<()> {
-        use crate::hyperlink::Target as LinkTarget;
-        use crate::hyperlink::edit::{Definition, add_definition, click_atom, click_container};
-
         self.require_position(target.slide())?;
         let (persist_id, shape_id, runs, presentation) = self.shape_runs(target)?;
         let runs = runs.ok_or(Error::Refused(Refusal::ElementNotFound { element: "run" }))?;
@@ -1021,96 +943,42 @@ impl Transaction {
                 element: "hyperlink",
                 reason: "the range is outside the shape's text",
             }))?;
-        let current = runs
-            .links()
-            .iter()
-            .filter(|link| link.start == start && link.end == end)
-            .find_map(|link| presentation.resolve_click(&link.interaction).transpose())
-            .transpose()?;
-        if current.as_ref() == click {
+        let order = self.document.slides()?;
+        let resolve = |transaction: &Self,
+                       runs: &crate::text_edit::TextRuns,
+                       presentation: &crate::Presentation|
+         -> Result<_> {
+            for link in runs
+                .links()
+                .iter()
+                .filter(|link| link.start == start && link.end == end)
+            {
+                if let Some(action) = transaction.destinations.click(
+                    &link.interaction,
+                    &presentation.hyperlinks()?,
+                    &order,
+                ) {
+                    return Ok(Some(action));
+                }
+            }
+            Ok(None)
+        };
+        let current = resolve(self, &runs, &presentation)?;
+        if crate::hyperlink::ClickAction::matches(current.as_ref(), click) {
             return Ok(());
         }
-        let invalid = |reason| {
-            Error::Refused(Refusal::InvalidElementValue {
-                element: "hyperlink",
-                reason,
-            })
-        };
-        let slide_location = match click.map(|click| &click.target) {
-            Some(LinkTarget::Url(url)) if url.is_empty() || url.contains('\0') => {
-                return Err(invalid("the URL is empty or holds a NUL character"));
-            },
-            Some(LinkTarget::Slide(position)) => {
-                let slide_id = self
-                    .document
-                    .slides()?
-                    .get(position.get())
-                    .ok_or(invalid("the target slide is outside the presentation"))?
-                    .slide_id();
-                let number = position.get() + 1;
-                Some((
-                    format!("Slide {number}"),
-                    format!("{slide_id},{number},Slide {number}"),
-                ))
-            },
-            Some(LinkTarget::Jump(
-                crate::hyperlink::InteractionJump::None
-                | crate::hyperlink::InteractionJump::LastSlideViewed,
-            )) => return Err(invalid("the jump is not a hyperlink target")),
-            _ => None,
-        };
-        if click.is_some_and(|click| {
-            click.tooltip.is_some()
-                && !matches!(click.target, LinkTarget::Url(_) | LinkTarget::Slide(_))
-        }) {
-            return Err(invalid("a slide-show jump has no screen tip"));
-        }
+        let encoded = self.encode_click(click)?;
         let source_limits = self.source.limits();
         self.stage_records(Some(target.slide()), true, |view| {
             let slide = view.slide.ok_or_else(missing_record)?;
-            let mut document = view.document.ok_or_else(missing_record)?.to_vec();
-            let mut document_changed = false;
-            let container = match click {
-                None => None,
-                Some(click) => {
-                    let definition = match &click.target {
-                        LinkTarget::Url(url) => Some(Definition {
-                            friendly_name: url,
-                            target: Some(url),
-                            location: None,
-                            tooltip: click.tooltip.as_deref(),
-                        }),
-                        LinkTarget::Slide(_) => {
-                            let (friendly, location) =
-                                slide_location.as_ref().ok_or_else(missing_record)?;
-                            Some(Definition {
-                                friendly_name: friendly,
-                                target: None,
-                                location: Some(location),
-                                tooltip: click.tooltip.as_deref(),
-                            })
-                        },
-                        LinkTarget::Jump(_) => None,
-                    };
-                    let id = match definition {
-                        Some(definition) => {
-                            let (record, id) =
-                                add_definition(&document, &definition, &source_limits)?;
-                            document = record;
-                            document_changed = true;
-                            id
-                        },
-                        None => 0,
-                    };
-                    Some(click_container(
-                        &click_atom(&click.target, id),
-                        &source_limits,
-                    )?)
-                },
-            };
+            let document = encoded
+                .document
+                .as_deref()
+                .or(view.document)
+                .ok_or_else(missing_record)?;
             let (slide, outline) = crate::text_edit::runs::rewrite(
                 slide.bytes,
-                &document,
+                document,
                 persist_id,
                 shape_id,
                 &|records| {
@@ -1118,26 +986,19 @@ impl Transaction {
                         records,
                         start,
                         end,
-                        container.as_deref(),
+                        encoded.container.as_deref(),
                         &source_limits,
                     )
                 },
             )?;
-            let document = match outline {
-                Some(outline) => Some(outline),
-                None => document_changed.then_some(document),
-            };
-            Ok(Replacement { slide, document })
+            Ok(Replacement {
+                slide,
+                document: outline.or(encoded.document),
+            })
         })?;
         let (_, _, runs, presentation) = self.shape_runs(target)?;
-        let published = runs
-            .ok_or_else(missing_record)?
-            .links()
-            .iter()
-            .filter(|link| link.start == start && link.end == end)
-            .find_map(|link| presentation.resolve_click(&link.interaction).transpose())
-            .transpose()?;
-        if published.as_ref() != click {
+        let published = resolve(self, &runs.ok_or_else(missing_record)?, &presentation)?;
+        if !crate::hyperlink::ClickAction::matches(published.as_ref(), click) {
             return Err(PackageError::Corrupted(
                 "published PPT text hyperlink did not read back".into(),
             )
