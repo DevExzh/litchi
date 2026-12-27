@@ -155,6 +155,60 @@ fn unsupported_grouping_is_skippable_but_invalid_fields_fail() {
 }
 
 #[test]
+fn remove_releases_only_the_last_cache_and_keeps_nearby_cells() {
+    let file = reports()
+        .set("/Sheet1/F2", props! {Key::wire("value")=>"keep"})
+        .unwrap();
+    let bytes = file.to_bytes().unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.remove(FIRST)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    let left = commit.file();
+    assert_eq!(prop(left, FIRST, "values"), "Amount:avg");
+    assert_eq!(prop(left, "/Sheet1/G12", "display"), "15");
+    let after = left.remove(FIRST).unwrap().to_bytes().unwrap();
+    let pkg = litchi_opc::OpcPackage::from_bytes(&after, Default::default()).unwrap();
+    assert!(
+        !pkg.iter_parts()
+            .any(|p| p.partname().as_str().contains("/pivot"))
+    );
+    let clear = litchi_ops::open_bytes(after).unwrap();
+    assert_eq!(prop(&clear, "/Sheet1/C3", "display"), "40");
+    assert_eq!(prop(&clear, "/Sheet1/F2", "display"), "keep");
+    assert!(clear.query("pivot").unwrap().next().is_none());
+    clear
+        .add("/Sheet1", pivot().prop(Key::wire("pos"), "F10"))
+        .unwrap();
+}
+
+#[test]
+fn a_formula_depending_on_the_report_prevents_removal() {
+    let file = reports()
+        .set(
+            "/Sheet1/M1",
+            props! {Key::wire("formula")=>r#"GETPIVOTDATA("Amount",F3)"#},
+        )
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    let error = file.remove(FIRST).err().unwrap();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn named_and_table_sources_keep_integral_values_and_date_styles() {
     for (parent, kind, reference) in [
         ("/", "namedrange", "Sheet1!$A$1:$D$4"),
