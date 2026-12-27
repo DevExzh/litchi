@@ -43,7 +43,7 @@ mod links;
 mod merges;
 pub use merges::{MergeChange, MergeIndex};
 mod names;
-pub(crate) use names::sheet_links;
+pub(crate) use names::{defined_name, sheet_links};
 mod page;
 pub use page::{PageChange, PrintSettings};
 mod pivot;

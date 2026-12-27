@@ -2116,13 +2116,14 @@ fn target_3d(sheets: &ExternSheets, extern_sheet: u16, tab: usize) -> Result<Tar
 /// Shifts the 3-D references of `tokens` that name the shifted worksheet.
 /// `name_formula` marks a `NameParsedFormula`, whose relative references are
 /// offsets (`RgceLocRel`), which a shift cannot move: they are refused.
+/// Returns whether any reference names the worksheet.
 fn patch_3d_references(
     tokens: &mut [u8],
     sheets: &ExternSheets,
     tab: usize,
     shift: AxisShift,
     name_formula: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let references = crate::formula::formula_reference_spans(tokens).ok_or_else(|| {
         Error::refused(
             RefusalKind::UnsupportedOperation,
@@ -2137,6 +2138,7 @@ fn patch_3d_references(
             "row/column movement cannot close a defined name with a sheet-less reference",
         ));
     }
+    let mut touched = false;
     for reference in references.three_d {
         if matches!(
             target_3d(sheets, reference.extern_sheet, tab)?,
@@ -2144,6 +2146,7 @@ fn patch_3d_references(
         ) {
             continue;
         }
+        touched = true;
         let Some(span) = reference.reference else {
             continue;
         };
@@ -2171,7 +2174,7 @@ fn patch_3d_references(
         }
         patch_reference_span(tokens, span, shift)?;
     }
-    Ok(())
+    Ok(touched)
 }
 
 /// Shifts the workbook-wide dependencies of one worksheet's row or column
@@ -2232,14 +2235,7 @@ fn patch_workbook_dependencies(
         .min()
         .unwrap_or(0);
     let globals = records.partition_point(|r| r.start < first_sheet);
-    let named = pivots::check_sources(
-        workbook,
-        &records[..globals],
-        &sheets,
-        tab,
-        &target_name,
-        shift,
-    )?;
+    let names = pivots::source_names(workbook, &records[..globals], &target_name)?;
     for (position, record) in records.iter().enumerate() {
         let continued = records
             .get(position + 1)
@@ -2281,10 +2277,19 @@ fn patch_workbook_dependencies(
                 if name_length == 0 || formula_length == 0 {
                     continue;
                 }
-                let tokens = payload
-                    .get_mut(start..start + formula_length)
+                let (name, tokens) = payload
+                    .get_mut(..start + formula_length)
+                    .and_then(|payload| payload.split_at_mut_checked(start))
                     .ok_or_else(|| Error::InvalidData("Lbl formula is truncated".into()))?;
-                patch_3d_references(tokens, &sheets, tab, shift, true)?;
+                let before = if names.is_empty() {
+                    Vec::new()
+                } else {
+                    tokens.to_vec()
+                };
+                let touched = patch_3d_references(tokens, &sheets, tab, shift, true)?;
+                if !names.is_empty() {
+                    pivots::check_name(&names, name, &before, tokens, touched, shift)?;
+                }
             },
             BRAI => {
                 let payload = workbook
@@ -2341,7 +2346,14 @@ fn patch_workbook_dependencies(
             kind @ (SX_VIEW | DCON_REF | pivots::TABLE_11 | pivots::TABLE_12) => {
                 let on_tab = target.contains(&record.start);
                 let payload = &mut workbook[payload_start..record.end];
-                pivots::shift_record(kind, payload, &target_name, on_tab, named, shift)?;
+                pivots::shift_record(
+                    kind,
+                    payload,
+                    &target_name,
+                    on_tab,
+                    !names.is_empty(),
+                    shift,
+                )?;
             },
             // Shared, array, conditional-format and validation formulas of
             // any worksheet keep their 3-D references into the shifted one;

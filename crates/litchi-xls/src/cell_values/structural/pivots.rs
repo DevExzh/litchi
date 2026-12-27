@@ -1,14 +1,12 @@
 //! Pivot tables hold the ranges and sheet names of their data outside formulas.
-use super::{
-    AxisShift, Error, ExternSheets, LBL, RawRecord, Result, Target3d, binary, patch_ref8, target_3d,
-};
+use super::{AxisShift, Error, RawRecord, Result, binary};
 use crate::consolidation::{
     ConsolidationSource, DCON_BIN_RECORD_TYPE, DCON_NAME_RECORD_TYPE, DCON_REF_RECORD_TYPE,
     parse_source,
 };
 use crate::pivot_table::{SXVIEW_TYPE, view_header};
 use crate::sheet_name::equivalent;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// Both records hold the range of a worksheet table.
 pub(super) use crate::list_object::{
@@ -67,129 +65,82 @@ fn moved(area: Area, shift: AxisShift, whole: bool) -> (bool, Option<Area>) {
     (true, area)
 }
 
-fn ref8(area: Area) -> [u8; 8] {
-    let mut bytes = [0; 8];
-    for (to, value) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(area) {
-        *to = value.to_le_bytes();
-    }
-    bytes
-}
-
-/// Check the sources of the pivot caches before anything moves. Returns
-/// whether a source can be the name of a worksheet table.
-pub(super) fn check_sources(
+/// The names that the pivot caches use as sources, in lower case. A built-in
+/// name is its code. Fails if a source cannot be read.
+#[inline(never)]
+pub(super) fn source_names(
     workbook: &[u8],
     globals: &[RawRecord],
-    sheets: &ExternSheets,
-    tab: usize,
-    tab_name: &str,
-    shift: AxisShift,
-) -> Result<bool> {
-    // The value says whether a definition was found.
-    let mut names = BTreeMap::new();
-    for record in globals.iter().filter(|r| {
-        matches!(
-            r.kind,
+    tab: &str,
+) -> Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    for record in globals {
+        if !matches!(
+            record.kind,
             DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
-        )
-    }) {
-        let source = parse_source(record.kind, &workbook[record.start + 4..record.end])
-            .map_err(|_| blocked("an unreadable pivot source, possibly on sheet", tab_name))?;
+        ) {
+            continue;
+        }
+        let Ok(source) = parse_source(record.kind, &workbook[record.start + 4..record.end]) else {
+            return Err(blocked(
+                "an unreadable pivot source, possibly on sheet",
+                tab,
+            ));
+        };
         let (name, file) = match source {
             ConsolidationSource::CellRange { .. } => continue,
             ConsolidationSource::DefinedName { name, file } => (name.to_lowercase(), file),
             ConsolidationSource::BuiltInName { name, file } => {
-                (char::from(name.code()).to_string(), file)
+                (char::from(name.code()).into(), file)
             },
         };
         if file.is_none_or(|f| f.is_self_reference()) {
-            names.insert(name, false);
+            names.insert(name);
         }
     }
-    if names.is_empty() {
-        return Ok(false);
-    }
-    for record in globals.iter().filter(|r| r.kind == LBL) {
-        // A malformed definition is reported when its references are moved.
-        let payload = &workbook[record.start + 4..record.end];
-        let Some((name, tokens)) = definition(payload) else {
-            continue;
-        };
-        let Some(found) = names.get_mut(&name.to_lowercase()) else {
-            continue;
-        };
-        *found = true;
-        if !keeps_area(tokens, sheets, tab, shift)? {
-            return Err(blocked("the pivot source", &name));
-        }
-    }
-    Ok(names.values().any(|found| !found))
+    Ok(names)
 }
 
-/// The name and the formula of an `Lbl` record.
-fn definition(payload: &[u8]) -> Option<(String, &[u8])> {
-    let count = usize::from(*payload.get(3)?);
-    let length = usize::from(binary::read_u16_le_at(payload, 4).ok()?);
-    let wide = payload.get(14)? & 1 != 0;
-    let (text, rest) = payload
-        .get(15..)?
-        .split_at_checked(count * (1 + usize::from(wide)))?;
-    let units: Vec<u16> = if wide {
-        let units = text.as_chunks::<2>().0.iter();
-        units.map(|unit| u16::from_le_bytes(*unit)).collect()
+/// Check the definition of a pivot source after its references have moved.
+/// `touched` says whether it refers to the changed sheet.
+#[inline(never)]
+pub(super) fn check_name(
+    names: &BTreeSet<String>,
+    lbl: &[u8],
+    before: &[u8],
+    after: &[u8],
+    touched: bool,
+    shift: AxisShift,
+) -> Result<()> {
+    let name = crate::sheet_features::edit::defined_name(lbl).unwrap_or_default();
+    // A name that cannot be read may be the source.
+    if !name.is_empty() && !names.contains(&name.to_lowercase()) {
+        return Ok(());
+    }
+    let kept = if before.len() == 11 && matches!(before[0], 0x3b | 0x5b | 0x7b) {
+        // One range. The other references of the workbook keep an end at the
+        // last row or column, which would add a row or a field here.
+        let (at, max) = match shift {
+            AxisShift::Rows { .. } => (3, u16::MAX),
+            AxisShift::Columns { .. } => (7, 255),
+        };
+        let end = |tokens: &[u8], at| u16::from_le_bytes([tokens[at], tokens[at + 1]]);
+        let [first, last] = [at, at + 2].map(|at| end(after, at).wrapping_sub(end(before, at)));
+        before == after
+            || end(before, at + 2) != max && end(after, at + 2) != max && (at == 3 || first == last)
     } else {
-        text.iter().map(|byte| u16::from(*byte)).collect()
+        // A formula can also reach the sheet through another name or
+        // `INDIRECT` (function 148).
+        !touched
+            && !before
+                .iter()
+                .any(|b| matches!(b, 0x23 | 0x43 | 0x63 | 0x39 | 0x59 | 0x79))
+            && !before.windows(2).any(|w| w == [148, 0])
     };
-    Some((String::from_utf16_lossy(&units), rest.get(..length)?))
-}
-
-/// Whether the name still selects the fields of its pivot after the shift.
-/// Its references move like those of every formula, so the result must agree.
-fn keeps_area(tokens: &[u8], sheets: &ExternSheets, tab: usize, shift: AxisShift) -> Result<bool> {
-    let shifted = |index| target_3d(sheets, index, tab).map(|t| matches!(t, Target3d::Shifted));
-    if let [0x3b | 0x5b | 0x7b, sheet @ .., _, _, _, _, _, _, _, _] = tokens
-        && let [low, high] = *sheet
-    {
-        if !shifted(u16::from_le_bytes([low, high]))? {
-            return Ok(true);
-        }
-        let mut area = [0; 4];
-        for (value, bytes) in area.iter_mut().zip(tokens[3..].as_chunks::<2>().0) {
-            *value = u16::from_le_bytes(*bytes);
-        }
-        let columns = matches!(shift, AxisShift::Columns { .. });
-        let (_, after) = moved(area, shift, columns);
-        let Some(after) = after else {
-            return Ok(false);
-        };
-        let mut patched = ref8(area);
-        let same = patch_ref8(&mut patched, shift).is_ok() && patched == ref8(after);
-        // At the last row or column the opposite edit would not restore it.
-        let edge = if columns {
-            after[3] == 255
-        } else {
-            after[1] == u16::MAX
-        };
-        return Ok(same && (after == area || !edge));
+    if kept {
+        return Ok(());
     }
-    // A formula can reach the sheet through a reference, another name or
-    // `INDIRECT` (function 148).
-    if tokens
-        .iter()
-        .any(|b| matches!(b, 0x23 | 0x43 | 0x63 | 0x39 | 0x59 | 0x79))
-        || tokens.windows(2).any(|w| w == [148, 0])
-    {
-        return Ok(false);
-    }
-    let Some(references) = crate::formula::formula_reference_spans(tokens) else {
-        return Ok(false);
-    };
-    for reference in references.three_d {
-        if shifted(reference.extern_sheet)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Err(blocked("the pivot source", &name))
 }
 
 /// Move a view or a cache source with the cells of the sheet `tab`. `on_tab`
@@ -279,9 +230,9 @@ fn shift_source(payload: &mut [u8], tab: &str, shift: AxisShift) -> Result<()> {
     let after = moved(area, shift, columns)
         .1
         .ok_or_else(|| blocked("the source range of a pivot table on sheet", tab))?;
-    let after = ref8(after);
-    payload[..4].copy_from_slice(&after[..4]);
-    payload[4] = after[4];
-    payload[5] = after[6];
+    payload[..2].copy_from_slice(&after[0].to_le_bytes());
+    payload[2..4].copy_from_slice(&after[1].to_le_bytes());
+    payload[4] = after[2] as u8;
+    payload[5] = after[3] as u8;
     Ok(())
 }

@@ -91,6 +91,11 @@ fn name_end(payload: &[u8], count: usize, start: usize) -> Result<usize> {
     Ok(end)
 }
 
+/// The text of an `Lbl` record, if it can be read.
+pub(crate) fn defined_name(payload: &[u8]) -> Option<String> {
+    user_name(payload).ok()
+}
+
 fn user_name(payload: &[u8]) -> Result<String> {
     let count = *payload
         .get(3)
