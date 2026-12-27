@@ -15,9 +15,10 @@ pub(super) mod table;
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{FieldPart, HyperlinkInsert, SectionValue, TextTarget};
+use litchi_doc::body_text::{FieldPart, HyperlinkInsert, SectionValue};
 use litchi_doc::parts::pap::{TabAlignment, TabLeader, TabStop};
 
+use super::edit::slot::TextTarget;
 use super::node::Item;
 use super::spec::Kind;
 use super::{Doc, Nav, Node, WriteCommit};
@@ -306,6 +307,12 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
         })
 }
 
+pub(super) fn section_index(node: &Node<'_>) -> Result<Position> {
+    node.own_position()
+        .filter(|index| index.get() + 1 < node.doc.parsed().sections().len())
+        .ok_or_else(|| unsupported("the final DOC section has no break to remove or move"))
+}
+
 pub(super) fn top_path(kind: &str, index: usize) -> Path<'static> {
     Path::from_steps([Step::new(kind.to_owned()).with(Predicate::Index(Position::new(index)))])
 }
@@ -452,10 +459,7 @@ impl Doc {
                                 limits.max_staged_bytes(),
                             )?;
                             edit.replace_text(
-                                TextTarget::Field {
-                                    start,
-                                    part: FieldPart::Instruction,
-                                },
+                                TextTarget::field(start, FieldPart::Instruction),
                                 &instruction,
                             )?;
                         },
@@ -467,10 +471,7 @@ impl Doc {
                                 limits.max_staged_bytes(),
                             )?;
                             edit.replace_text(
-                                TextTarget::Field {
-                                    start,
-                                    part: FieldPart::Result,
-                                },
+                                TextTarget::field(start, FieldPart::Result),
                                 replacement,
                             )?;
                         },
@@ -501,7 +502,8 @@ impl Doc {
                         "DOC tab stops are written on ordinary main-story paragraphs",
                     ));
                 };
-                let mut stops = edit.paragraph_tabs(paragraph)?;
+                let slot = self.slot(paragraph)?;
+                let mut stops = edit.paragraph_tabs(slot)?;
                 let current = stops
                     .iter_mut()
                     .find(|existing| existing.position == stop.position)
@@ -510,7 +512,7 @@ impl Doc {
                             .with_format(FileFormat::Doc)
                     })?;
                 tab_props(current, props)?;
-                edit.set_paragraph_tabs(paragraph, &stops)?;
+                edit.set_paragraph_tabs(slot, &stops)?;
                 operations += 1;
             },
             _ => return Ok(None),
@@ -534,10 +536,11 @@ impl Doc {
         if let Some(added) = self.add_toc(parent, node, limits)? {
             return Ok(Some(added));
         }
-        if matches!(parent.element_kind(), Kind::Document | Kind::Body)
+        if (matches!(parent.element_kind(), Kind::Document | Kind::Body)
+            || parent.paragraph_position().is_some())
             && section::section_name(kind)
         {
-            return section::add(self, node, limits).map(Some);
+            return section::add(self, parent.paragraph_position(), node, limits).map(Some);
         }
         if let Some(added) = self.add_field(parent, node, limits)? {
             return Ok(Some(added));
@@ -669,7 +672,8 @@ impl Doc {
             .count();
         let mut edit = self.native_edit(limits)?;
         if look.is_empty() {
-            edit.insert_hyperlink(position, offset, &HyperlinkInsert { instruction, text })?;
+            let link = HyperlinkInsert { instruction, text };
+            edit.insert_hyperlink(self.slot(position)?, offset, &link)?;
         } else {
             field::insert_link(self, &mut edit, at, &instruction, &text, &look)?;
         }
@@ -714,10 +718,11 @@ impl Doc {
                     text.len(),
                     limits.max_staged_bytes(),
                 )?;
-                let position = Position::new(self.body_paragraph_count()?);
-                edit.insert_paragraph(position, text)?;
+                let place = self.new_paragraph(None, text)?;
+                edit.insert_paragraph(place, text)?;
+                let end = edit.body_paragraph_range(place.slot)?.len();
                 let units = u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX);
-                edit.add_bookmark(name, position, 0, units)?;
+                edit.add_bookmark(name, place.slot, end.saturating_sub(units), end)?;
                 operations += 1;
             },
             // Under a paragraph: over the first occurrence of `text`, or an
@@ -739,7 +744,7 @@ impl Doc {
                 };
                 edit.add_bookmark(
                     name,
-                    position,
+                    self.slot(position)?,
                     u32::try_from(start).unwrap_or(u32::MAX),
                     u32::try_from(end).unwrap_or(u32::MAX),
                 )?;
@@ -789,7 +794,8 @@ impl Doc {
         };
         tab_props(&mut stop, props)?;
         let mut edit = self.native_edit(limits)?;
-        let mut stops = edit.paragraph_tabs(position)?;
+        let slot = self.slot(position)?;
+        let mut stops = edit.paragraph_tabs(slot)?;
         if stops
             .iter()
             .any(|existing| existing.position == stop.position)
@@ -806,7 +812,7 @@ impl Doc {
             .iter()
             .position(|existing| existing.position == stop.position)
             .unwrap_or(0);
-        edit.set_paragraph_tabs(position, &stops)?;
+        edit.set_paragraph_tabs(slot, &stops)?;
         Ok((
             self.publish(edit, 1, limits)?,
             paragraph_child_path(position.get(), "tab", index),
@@ -837,7 +843,8 @@ impl Doc {
             Kind::Footnote | Kind::Endnote => {
                 return super::edit::notes::remove(&node, limits).map(Some);
             },
-            Kind::Hyperlink
+            Kind::Section
+            | Kind::Hyperlink
             | Kind::Bookmark
             | Kind::Tab
             | Kind::Break
@@ -849,6 +856,7 @@ impl Doc {
         match node.item() {
             Item::Hyperlink(link) => edit.remove_field(link.field.field.start_cp)?,
             Item::Field(field) => edit.remove_field(field.field.start_cp)?,
+            Item::Section(_) => edit.remove_section_break(section_index(&node)?)?,
             Item::Break(_, at) => edit.remove_break(*at)?,
             Item::Toc(field) => edit.remove_contents(field.field.start_cp)?,
             Item::Bookmark(bookmark) => edit.remove_bookmark(&bookmark.name)?,
@@ -858,9 +866,10 @@ impl Doc {
                         "DOC tab stops are written on ordinary main-story paragraphs",
                     ));
                 };
-                let mut stops = edit.paragraph_tabs(paragraph)?;
+                let slot = self.slot(paragraph)?;
+                let mut stops = edit.paragraph_tabs(slot)?;
                 stops.retain(|existing| existing.position != stop.position);
-                edit.set_paragraph_tabs(paragraph, &stops)?;
+                edit.set_paragraph_tabs(slot, &stops)?;
             },
             _ => return Ok(None),
         }

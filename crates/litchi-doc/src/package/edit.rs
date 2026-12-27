@@ -423,6 +423,13 @@ impl Patch {
     }
 
     /// Convert the checked body patch to the shared durable patch envelope.
+    ///
+    /// # Errors
+    ///
+    /// Edits to DOC auxiliary tables, including section break moves and
+    /// removals, paragraph mark formatting and character-unit indents, return
+    /// [`litchi_core::patch::PatchError::InvalidText`]. Keep the in-memory
+    /// patch for exact undo with [`Self::inverse`] and [`Package::apply`].
     pub fn to_durable(
         &self,
         limits: litchi_core::patch::PatchLimits,
@@ -1062,6 +1069,37 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     pub fn move_paragraph(&mut self, from: Position, to: Position) -> Result<()> {
         self.inner_mut()?
             .move_paragraph(from, to)
+            .map_err(Error::from)
+    }
+
+    /// Move one ordinary main-story paragraph to the start of the one at
+    /// `anchor`, or with `behind` directly behind it, before a table or
+    /// section break that stands there. Both positions are those before the
+    /// move.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same refusals as [`Self::move_paragraph`].
+    pub fn move_paragraph_beside(
+        &mut self,
+        from: Position,
+        anchor: Position,
+        behind: bool,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .move_paragraph_beside(from, anchor, behind)
+            .map_err(Error::from)
+    }
+
+    /// Exchange two ordinary main-story paragraphs, in either order. Equal
+    /// positions change nothing, and a refused exchange stages nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same refusals as [`Self::move_paragraph`].
+    pub fn swap_paragraphs(&mut self, first: Position, second: Position) -> Result<()> {
+        self.inner_mut()?
+            .swap_paragraphs(first, second)
             .map_err(Error::from)
     }
 

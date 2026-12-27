@@ -44,7 +44,7 @@ const LOST: [(u8, &str); 6] = [
     ),
     (
         SECTION,
-        "dump skipped the DOC headers and footers of the sections after the first",
+        "dump skipped DOC section settings or stories that cannot be replayed",
     ),
     (
         CONTENTS,
@@ -66,15 +66,23 @@ struct Source {
     notes: Vec<Note>,
 }
 
+type Slots = Vec<(usize, &'static str)>;
+
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
     /// The replay of a first dump was too large.
     pub(in crate::batch::dump) skip: bool,
+    /// How many section breaks to write. Text runs on over the others.
+    pub(in crate::batch::dump) sections: usize,
     pub(in crate::batch::dump) lead: Option<Lead>,
     items: Vec<BatchItem<'static>>,
+    paragraphs: super::paragraphs::Paragraphs,
     /// Whether the source stores headers or footers for first and for even
     /// pages and does not show them.
     unused: [bool; 2],
+    breaks: usize,
+    hidden_titles: Vec<usize>,
+    slots: [Option<Slots>; 2],
     /// Read with the first paragraph that has marks.
     source: Option<Source>,
     /// The paragraph index and the instruction of each table of contents.
@@ -236,6 +244,18 @@ pub(in crate::batch::dump) fn covers(
     Ok(false)
 }
 
+pub(in crate::batch::dump) fn paragraph_end(
+    out: &mut Out,
+    path: &str,
+    props: Props<'static>,
+) -> Props<'static> {
+    if out.format == litchi_core::FileFormat::Doc && path.starts_with("/body/p[") {
+        out.doc_marks.paragraphs.collect(path, 0, props)
+    } else {
+        props
+    }
+}
+
 /// Format the first run of a paragraph, whose text the caller has written.
 pub(in crate::batch::dump) fn format(out: &mut Out, path: &str, lead: Lead) {
     if !lead.text.is_empty() {
@@ -357,7 +377,28 @@ fn pieces(
                 },
                 _ if nested.iter().any(|&instruction| instruction) => {},
                 '\u{b}' | '\u{c}' | '\u{e}' => {
-                    if c != '\u{c}' || !read::ends_section(paragraph.doc(), cp)? {
+                    if c == '\u{c}' && read::ends_section(paragraph.doc(), cp)? {
+                        let marks = &mut out.doc_marks;
+                        let doc = paragraph.doc();
+                        if marks.breaks < marks.sections
+                            && path.starts_with("/body/p[")
+                            && doc
+                                .parsed()
+                                .sections()
+                                .get(marks.breaks)
+                                .is_some_and(|s| s.end_cp == cp + 1)
+                        {
+                            let (props, lost) =
+                                crate::format::doc::replay_section(doc, marks.breaks);
+                            marks.breaks += 1;
+                            if lost {
+                                marks.lost |= SECTION;
+                            }
+                            pieces.push(Piece::Add("section", props));
+                        } else {
+                            marks.lost |= SECTION;
+                        }
+                    } else {
                         let kind = match c {
                             '\u{b}' => "line",
                             '\u{c}' => "page",
@@ -511,21 +552,34 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
             },
         }
     } else {
-        let slots = crate::format::doc::header_slots(story.doc(), kind == "header")?;
+        let cache = &mut out.doc_marks.slots[usize::from(kind == "header")];
+        let slots = match cache {
+            Some(slots) => slots,
+            None => cache.insert(crate::format::doc::header_slots(
+                story.doc(),
+                kind == "header",
+            )?),
+        };
         let Some((section, name)) = slots.get(index) else {
             return Ok(());
         };
-        if *section != 0 {
+        if *section > out.doc_marks.breaks {
             out.doc_marks.lost |= SECTION;
             return Ok(());
         }
         let props = Props::new().with(Key::wire("type"), *name);
         let item = out.doc_marks.items.len();
         let kind = if kind == "header" { "header" } else { "footer" };
-        add(&mut out.doc_marks.items, "/", kind, props);
-        let [first, even] = read::page_switches(story.doc());
+        let parent = if out.doc_marks.breaks == 0 {
+            "/".to_owned()
+        } else {
+            format!("/section[{}]", section + 1)
+        };
+        add(&mut out.doc_marks.items, &parent, kind, props);
+        let [first, even] = read::page_switches(story.doc(), *section);
         // Adding one makes its pages differ, which the source may not do.
         match *name {
+            "first" if !first && *section != 0 => out.doc_marks.hidden_titles.push(*section),
             "first" if !first => out.doc_marks.unused[0] = true,
             "even" if !even => out.doc_marks.unused[1] = true,
             _ => {},
@@ -587,6 +641,10 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
                 !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
             })
             .collect();
+        let layout = out
+            .doc_marks
+            .paragraphs
+            .collect(&place, out.doc_marks.items.len(), layout);
         set(&mut out.doc_marks.items, place.clone(), layout);
         // The number of a note is a run before its text.
         let run = if note && at == 0 { 2 } else { 1 };
@@ -600,43 +658,127 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
     Ok(())
 }
 
-/// Add the commands to the dump, and return whether they fit in its replay.
+pub(super) fn final_layout(out: &mut Out, doc: &crate::format::doc::Doc) {
+    let marks = &mut out.doc_marks;
+    if marks.breaks + 1 != doc.parsed().sections().len() {
+        marks.lost |= SECTION;
+        return;
+    }
+    // Word can retain dimensions independent of the orientation flag.
+    // Restore that flag with set when add would rotate the paper.
+    for (i, section) in doc.parsed().sections()[..marks.breaks].iter().enumerate() {
+        let page = &section.page;
+        let landscape = page.orientation == litchi_doc::section::PageOrientation::Landscape;
+        if page.width_twips != page.height_twips
+            && (page.width_twips > page.height_twips) != landscape
+        {
+            let props = Props::new().with(
+                Key::wire("orientation"),
+                if landscape { "landscape" } else { "portrait" },
+            );
+            set(&mut marks.items, format!("/section[{}]", i + 1), props);
+        }
+    }
+    let (props, skipped) = crate::format::doc::replay_section(doc, marks.breaks);
+    if skipped {
+        marks.lost |= SECTION;
+    }
+    set(
+        &mut marks.items,
+        format!("/section[{}]", marks.breaks + 1),
+        props,
+    );
+}
+
+// An appended break already creates the next empty paragraph. When the
+// document ends with those paragraphs, use the grouped body insertion so
+// replay keeps one pair of snapshots for the entire run of breaks.
+pub(in crate::batch::dump) fn group_trailing_breaks(out: &mut Out) {
+    let body = &mut out.items;
+    let marks = &mut out.doc_marks;
+    let count = marks.breaks;
+    if count < 2 || count >= body.len() || count > marks.items.len() {
+        return;
+    }
+    let keep = body.len() - count;
+    let paragraph = |item: &BatchItem<'_>| {
+        item.parent.as_deref() == Some("/body") && item.kind.as_deref() == Some("paragraph")
+    };
+    if !body[keep..]
+        .iter()
+        .all(|item| paragraph(item) && item.props.is_none())
+    {
+        return;
+    }
+    // A fresh DOC contains one paragraph before the first add.
+    let first = 2 + body[..keep].iter().filter(|item| paragraph(item)).count();
+    let breaks = &mut marks.items[..count];
+    for (i, item) in breaks.iter().enumerate() {
+        if item.kind.as_deref() != Some("section")
+            || item.parent.as_deref() != Some(&format!("/body/p[{}]", first + i))
+        {
+            return;
+        }
+    }
+    body.truncate(keep);
+    for item in breaks {
+        item.parent = Some("/body".into());
+    }
+}
+
+/// Add the commands to the dump. Without sections, return whether they fit in
+/// its replay. One with sections is tried by [`super::limits`] instead.
 pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
     let marks = std::mem::take(&mut out.doc_marks);
     if marks.skip {
         warn(
             out,
-            "dump skipped DOC fields, links, notes, page breaks, headers and footers, which cannot replay with this body",
+            "dump skipped DOC fields, links, notes, paragraph marks, breaks, headers and footers, which cannot replay with this body",
         );
         return true;
     }
-    let added = !marks.items.is_empty() || !marks.contents.is_empty();
-    out.items.extend(marks.items);
-    for (unused, path, key) in [
-        (marks.unused[0], "/section[1]", "titlePage"),
-        (marks.unused[1], "/", "evenAndOddHeaders"),
-    ] {
-        if unused {
-            out.set(path, Props::new().with(Key::wire(key), false));
-        }
+    let mut stories = marks.items;
+    let appended = stories
+        .iter()
+        .take_while(|item| {
+            item.parent.as_deref() == Some("/body") && item.kind.as_deref() == Some("section")
+        })
+        .count();
+    let off = |key| Props::new().with(Key::wire(key), false);
+    if marks.unused[0] {
+        set(&mut stories, "/section[1]".to_owned(), off("titlePage"));
+    }
+    if marks.unused[1] {
+        set(&mut stories, "/".to_owned(), off("evenAndOddHeaders"));
+    }
+    for id in marks.hidden_titles {
+        set(
+            &mut stories,
+            format!("/section[{}]", id + 1),
+            off("titlePage"),
+        );
     }
     // The last first, so that none moves a paragraph that is named later.
     for (index, instruction) in marks.contents.into_iter().rev() {
         let props = Props::new()
             .with(Key::wire("instruction"), instruction.trim().to_owned())
             .with(Key::wire("text"), crate::format::doc::CONTENTS_PLACEHOLDER);
-        add(&mut out.items, "/body", "field", props);
-        if let Some(item) = out.items.last_mut() {
+        add(&mut stories, "/body", "field", props);
+        if let Some(item) = stories.last_mut() {
             item.index = i32::try_from(index).ok();
         }
     }
+    let start = out.items.len();
+    let checked = marks.breaks == 0 && !stories.is_empty();
+    out.items.append(&mut stories);
     let limits = SemanticLimits::default();
-    if added
+    if checked
         && (out.items.len() > limits.max_operations()
             || super::estimated_history(out, &Props::new(), &limits) > limits.max_snapshot_bytes())
     {
         return false;
     }
+    marks.paragraphs.emit(out, start, appended);
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {
             warn(out, message);
