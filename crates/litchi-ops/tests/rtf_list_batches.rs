@@ -361,3 +361,39 @@ fn best_effort_notes_share_the_replayed_body_snapshot() {
         atomic.file().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn whitespace_paragraphs_before_formatted_items_match_single_additions() {
+    for prefix in [
+        vec![" "],
+        vec!["   "],
+        vec![" ", " "],
+        vec!["Text", "  "],
+        vec!["\u{2002}"],
+        vec!["\u{2003}"],
+        vec!["\u{00a0}"],
+        vec!["\t"],
+    ] {
+        let mut items: Vec<_> = prefix
+            .iter()
+            .map(|s| add(0, "").replace("Item 0", &s.replace('\t', r"\t")))
+            .collect();
+        items.extend([
+            add(1, r#","align":"center""#),
+            add(2, r#","listStyle":"ordered""#),
+            add(3, ""),
+        ]);
+        let blank = create(FileFormat::Rtf).unwrap();
+        matches_separate(&blank, &items);
+        let joined = apply(&blank, &items, 2);
+        let json = format!("[{}]", items.join(","));
+        let commands = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let best = blank.batch(&commands, BatchMode::BestEffort).unwrap();
+        assert_eq!(best.file().to_bytes().unwrap(), joined.to_bytes().unwrap());
+        let doc = litchi_rtf::Package::from_bytes(&joined.to_bytes().unwrap()).unwrap();
+        assert_eq!(doc.paragraph_count(), items.len());
+        for (p, text) in doc.body().paragraphs().zip(prefix) {
+            assert_eq!(p.to_text(), text);
+        }
+    }
+}
