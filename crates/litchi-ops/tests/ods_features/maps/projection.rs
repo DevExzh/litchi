@@ -117,13 +117,12 @@ fn moving_and_removing_rules_restores_direct_styles_over_random_defaults() {
             rows.push_str("</table:table-row>");
         }
         let seed = input(styles, "", &rows, "", "");
-        let file = with_parts(
-            &xml(&seed).replace(
-                r#"<table:table-column table:number-columns-repeated="4"/>"#,
-                &cols,
-            ),
-            &part(&seed, "styles.xml"),
+        let source = xml(&seed).replace(
+            r#"<table:table-column table:number-columns-repeated="4"/>"#,
+            &cols,
         );
+        let indented = source.replace("><", ">\n  <");
+        let spaced = indented.replace("=\"", " = \"");
         let check = |f: &super::File, restored: bool| {
             for (path, cell, effective) in &model {
                 for (key, name) in [("font.bold", "Bold"), ("font.italic", "Italic")] {
@@ -143,24 +142,75 @@ fn moving_and_removing_rules_restores_direct_styles_over_random_defaults() {
                 }
             }
         };
-        check(&file, true);
-        let first = file
-            .add("/S", comparison("A1:D4", "greaterThan", "99", "#FF0000"))
-            .must()
-            .file;
-        check(&first, false);
-        let next = first
-            .add("/S", comparison("A2:C4", "greaterThan", "100", "#FFFF00"))
-            .must()
-            .file;
-        check(&next, false);
-        let moved = next
-            .set("/S/cf[1]", props! {Key::wire("ref")=>"D1:D4"})
-            .must();
-        check(&moved, false);
-        let last = moved.remove("/S/cf[2]").must();
-        check(&last, false);
-        check(&last.remove("/S/cf[1]").must(), true);
+        use litchi_ops::{BatchItem, Props};
+        let add = |area: &'static str, value: &'static str| {
+            let mut item = BatchItem::new("add");
+            item.kind = Some("cellIs".into());
+            item.parent = Some("/S".into());
+            item.props = Some(
+                Props::from_props(props! {
+                    Key::wire("ref")=>area,Key::wire("value")=>value,
+                    Key::wire("operator")=>"gt",Key::wire("fill")=>"#FF0000"
+                })
+                .must(),
+            );
+            item
+        };
+        let mut change = BatchItem::new("set");
+        change.path = Some("/S/cf[1]".into());
+        change.props = Some(Props::from_props(props! {Key::wire("ref")=>"D1:D4"}).must());
+        let mut remove = BatchItem::new("remove");
+        remove.path = Some("/S/cf[2]".into());
+        let mut last = remove.clone();
+        last.path = change.path.clone();
+        let items = [
+            add("A1:C4", "99"),
+            add("A2:C4", "100"),
+            change,
+            remove,
+            last,
+        ];
+        let mut expected = None;
+        for spelling in [&source, &indented, &spaced] {
+            let mut file = super::namespaces::raw_parts(spelling, &part(&seed, "styles.xml"));
+            check(&file, true);
+            let mut steps = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                let result = file.apply(item).must();
+                assert!(result.value().warnings.is_empty());
+                file = result.file().clone();
+                check(&file, i + 1 == items.len());
+                let mut content = xml(&file);
+                let catalog = litchi_ods::advanced::sheet_features::read(&content, "S")
+                    .unwrap()
+                    .formats;
+                if let Some(start) = content.find("<calcext:conditional-formats") {
+                    let end = "</calcext:conditional-formats>";
+                    let stop = content.find(end).unwrap() + end.len();
+                    content.replace_range(start..stop, "");
+                }
+                let maps = litchi_ods::advanced::sheet_features::read(&content, "S")
+                    .unwrap()
+                    .formats;
+                let styles = model
+                    .iter()
+                    .map(|(path, _, _)| {
+                        file.get(path.as_str())
+                            .must()
+                            .view()
+                            .style()
+                            .must()
+                            .map(|s| s.to_string())
+                    })
+                    .collect::<Vec<_>>();
+                steps.push((catalog, maps, styles));
+            }
+            if let Some(reference) = &expected {
+                assert_eq!(&steps, reference);
+            } else {
+                expected = Some(steps);
+            }
+        }
     }
 }
 
@@ -200,4 +250,40 @@ fn generated_cells_with_column_defaults_do_not_retain_obsolete_padding() {
         .remove("/S/cf[1]")
         .must();
     assert!(!xml(&removed).contains("cfpad"));
+}
+
+#[test]
+fn moving_a_rule_restores_an_indented_style_after_attribute_reordering() {
+    let rows = r#"<table:table-row><table:table-cell table:style-name="Orig" office:value-type="float" office:value="5"/></table:table-row>"#;
+    let file = input(&mapped("Orig", ""), "", rows, "", "");
+    let child = r##"<style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:font-style="italic" fo:color="#123456"/>"##;
+    let source = xml(&file).replace("</style:style>", &format!("\n  {child}\n</style:style>"));
+    let file = super::namespaces::raw_parts(&source, &part(&file, "styles.xml"));
+    let added = file
+        .add("/S", comparison("A1:A2", "greaterThan", "99", "#FF0000"))
+        .must()
+        .file;
+    let content = xml(&added).replacen(
+        r##"fo:font-style="italic" fo:color="#123456""##,
+        r##"fo:color="#123456" fo:font-style="italic""##,
+        1,
+    );
+    let added = super::namespaces::raw_parts(&content, &part(&added, "styles.xml"));
+    for restored in [
+        added.remove("/S/cf[1]").must(),
+        added
+            .set("/S/cf[1]", props! {Key::wire("ref")=>"C1:C3"})
+            .must(),
+    ] {
+        assert_eq!(
+            restored
+                .get("/S/A1")
+                .must()
+                .view()
+                .style()
+                .must()
+                .as_deref(),
+            Some("Orig")
+        );
+    }
 }

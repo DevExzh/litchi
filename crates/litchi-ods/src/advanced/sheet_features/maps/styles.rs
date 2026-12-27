@@ -40,6 +40,13 @@ fn plain(parent: &str) -> Result<String> {
     Ok(tag)
 }
 
+fn append_gap(base: &mut String, gap: &str) {
+    // Only indentation directly inside style:style is insignificant.
+    if !gap.as_bytes().iter().all(u8::is_ascii_whitespace) {
+        base.push_str(gap);
+    }
+}
+
 // Declarations only give the attributes and map expressions their namespace.
 // Any other property, child, or unknown content keeps the style material.
 fn plain_parent(base: &str) -> Result<Option<String>> {
@@ -108,7 +115,7 @@ impl Styles {
                 if child.parent != Some(index) {
                     continue;
                 }
-                base.push_str(&xml[end..child.start]);
+                append_gap(&mut base, &xml[end..child.start]);
                 end = child.end;
                 if is_element(child, STYLE, "map")
                     && let Some(test) = rule(xml, child)?.and_then(|r| super::render(&r, names))
@@ -126,7 +133,7 @@ impl Styles {
                 }
             }
             if end < s.close_start {
-                base.push_str(&xml[end..s.close_start]);
+                append_gap(&mut base, &xml[end..s.close_start]);
             }
             if !maps.is_empty() {
                 styles.mapped.insert(name.clone(), styles.bindings.len());
@@ -219,7 +226,16 @@ impl Styles {
                 } else {
                     original
                 };
-                !self.mapped(base) && lookup(&self.bases, base) == lookup(&self.bases, current)
+                !self.mapped(base)
+                    && lookup(&self.bases, base)
+                        .zip(lookup(&self.bases, current))
+                        .is_some_and(|(a, b)| {
+                            a == b
+                                || super::super::content::normalized(a, true).is_some_and(|left| {
+                                    super::super::content::normalized(b, true).as_ref()
+                                        == Some(&left)
+                                })
+                        })
             })
         } else if !current.is_empty() || !default.is_empty() && !self.mapped(default) {
             Some(current)
