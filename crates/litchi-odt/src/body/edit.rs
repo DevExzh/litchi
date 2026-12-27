@@ -16,7 +16,9 @@ mod comment;
 mod defaults;
 pub(super) mod drawing;
 pub(super) mod edges;
+mod label_fonts;
 mod layout;
+pub(super) mod levels;
 pub(super) mod link;
 mod list_ids;
 pub(super) mod named;
@@ -327,6 +329,8 @@ pub(crate) struct BodyEdits {
     named_splices: Vec<Splice>,
     flat_page: Vec<Splice>,
     named_inserts: String,
+    label_names: HashSet<String>,
+    list_fonts: Option<Box<label_fonts::Staged>>,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
@@ -703,7 +707,7 @@ impl BodyEdits {
                 target.kind()
             )));
         }
-        let label = self.stage_numbering(target, properties.numbering)?;
+        let label = self.stage_numbering(target, properties.numbering, properties.list_index)?;
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
         self.edit_mut(id).merge_paragraph(properties, label);
         Ok(())
@@ -1489,6 +1493,13 @@ fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize, style: Opti
 /// Rebuild a start tag with single spaces and double quotes, so a tag from
 /// a pretty-printed producer is compact authored markup.
 fn normalize_tag(tag: &str) -> String {
+    compact_tag(tag, false)
+}
+
+// Only the separators of a producer tag must be compact. Level edits
+// can retain the original delimiters and entity spellings of each value.
+#[inline(never)]
+fn compact_tag(tag: &str, preserve_values: bool) -> String {
     let empty = tag.trim_end().ends_with("/>");
     let mut out = String::with_capacity(tag.len());
     out.push('<');
@@ -1496,6 +1507,12 @@ fn normalize_tag(tag: &str) -> String {
     for (name, value) in xml::attributes(tag) {
         out.push(' ');
         out.push_str(name);
+        if preserve_values {
+            let start = value.as_ptr() as usize - tag.as_ptr() as usize;
+            out.push('=');
+            out.push_str(&tag[start - 1..start + value.len() + 1]);
+            continue;
+        }
         out.push_str("=\"");
         if value.contains('"') {
             xml::escape_into(&mut out, &xml::unescape(value));
@@ -1510,39 +1527,45 @@ fn normalize_tag(tag: &str) -> String {
 
 /// Apply attribute changes to a normalized start tag.
 fn rewrite_tag(tag: &str, prefixes: &Prefixes, changes: &[(Ns, &str, Option<String>)]) -> String {
-    let mut out = normalize_tag(tag);
-    for (ns, local, value) in changes {
-        let found = xml::attributes(&out)
-            .find(|(name, _)| prefixes.is(name.as_bytes(), *ns, local))
-            .map(|(name, _)| name.to_owned());
-        match (found, value) {
-            (Some(name), Some(value)) => {
-                if let Some((_, value_range)) = xml::attribute_span(&out, &name) {
-                    let mut escaped = String::new();
-                    xml::escape_into(&mut escaped, value);
-                    out.replace_range(value_range, &escaped);
-                }
-            },
-            (Some(name), None) => {
-                if let Some((whole, _)) = xml::attribute_span(&out, &name) {
-                    // Remove the pair with the space before it.
-                    out.replace_range(whole.start - 1..whole.end, "");
-                }
-            },
-            (None, Some(value)) => {
-                let close = if out.ends_with("/>") {
-                    out.len() - 2
-                } else {
-                    out.len() - 1
-                };
-                let mut pair = String::new();
-                push_attribute(&mut pair, prefixes, *ns, local, value);
-                out.insert_str(close, &pair);
-            },
-            (None, None) => {},
-        }
+    apply_attributes(normalize_tag(tag), prefixes, changes)
+}
+
+fn apply_attributes(
+    mut out: String,
+    prefixes: &Prefixes,
+    changes: &[(Ns, &str, Option<String>)],
+) -> String {
+    for &(ns, local, ref value) in changes {
+        apply_attribute(&mut out, prefixes, ns, local, value.as_deref());
     }
     out
+}
+
+#[inline(never)]
+fn apply_attribute(
+    out: &mut String,
+    prefixes: &Prefixes,
+    ns: Ns,
+    local: &str,
+    value: Option<&str>,
+) {
+    let mut name = String::new();
+    prefixes.push_name(&mut name, ns, local);
+    match (xml::attribute_span(out, &name), value) {
+        (Some((_, range)), Some(value)) => {
+            let mut escaped = String::new();
+            xml::escape_into(&mut escaped, value);
+            out.replace_range(range, &escaped);
+        },
+        (Some((whole, _)), None) => out.replace_range(whole.start - 1..whole.end, ""),
+        (None, Some(value)) => {
+            let close = out.len() - if out.ends_with("/>") { 2 } else { 1 };
+            let mut pair = String::new();
+            push_attribute(&mut pair, prefixes, ns, local, value);
+            out.insert_str(close, &pair);
+        },
+        (None, None) => {},
+    }
 }
 
 /// The open form of a start tag (`<x a="b">` for `<x a="b"/>`).
@@ -1957,6 +1980,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let content = body.content();
     let mut edits = edits;
     edits.publish_regions(body)?;
+    edits.declare_list_fonts(body)?;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
     splices.append(&mut edits.flat_page);
@@ -2033,7 +2057,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 splice.bytes.clone(),
             ));
         }
-        splices.push(splice);
+        label_fonts::insert(&mut splices, splice);
     }
     splices.retain(|splice| content[splice.range.clone()] != splice.bytes);
     list_ids::link(body, &mut splices);
@@ -2092,9 +2116,10 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         publications.push(publication);
     }
     if !edits.named_inserts.is_empty() {
-        edits
-            .named_splices
-            .push(named::insert(body, edits.named_inserts)?);
+        label_fonts::insert(
+            &mut edits.named_splices,
+            named::insert(body, edits.named_inserts)?,
+        );
     }
     if !edits.regions.is_empty() || !edits.named_splices.is_empty() {
         let named_only =

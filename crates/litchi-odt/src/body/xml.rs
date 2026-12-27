@@ -8,6 +8,150 @@ use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
 
+pub(crate) static AFTER_FONTS: &[&[u8]] =
+    &[b"styles", b"automatic-styles", b"master-styles", b"body"];
+
+/// Locate a style container or its insertion point before the body.
+/// If font names are requested, scan through its closing tag as well.
+#[cold]
+pub(crate) fn style_container<'a>(
+    xml: &'a str,
+    prefixes: &Prefixes,
+    name: &str,
+    before: &[&[u8]],
+    mut faces: Option<&mut Faces>,
+) -> Result<(usize, Option<&'a str>)> {
+    use quick_xml::events::Event;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut depth = 0usize;
+    let mut header = None;
+    let mut root = "";
+    loop {
+        let at = offsets.position(reader.buffer_position())?;
+        let event = reader
+            .read_event()
+            .map_err(|_| Error::InvalidFormat("invalid flat ODT style container".into()))?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let empty = matches!(event, Event::Empty(_));
+                match (depth, prefixes.resolve(tag.name().as_ref())) {
+                    (1, resolved)
+                        if tag.local_name().as_ref() == name.as_bytes()
+                            && if name == "font-face-decls" {
+                                let start = &xml[at..offsets.position(reader.buffer_position())?];
+                                face_binding(tag_name(start), start, "", root, Ns::Office)
+                            } else {
+                                matches!(resolved, Some((Ns::Office, _)))
+                            } =>
+                    {
+                        let end = offsets.position(reader.buffer_position())?;
+                        header = Some(&xml[at..end]);
+                        if empty || faces.is_none() {
+                            return Ok((at, header));
+                        }
+                    },
+                    (1, Some((Ns::Office, local))) if before.contains(&local) => {
+                        return Ok((at, None));
+                    },
+                    (0, _) if name == "font-face-decls" => {
+                        root = &xml[at..offsets.position(reader.buffer_position())?]
+                    },
+                    (2, _) if tag.local_name().as_ref() == b"font-face" => {
+                        if let (Some(names), Some(catalog)) = (faces.as_mut(), header) {
+                            let end = offsets.position(reader.buffer_position())?;
+                            record_face(names, &xml[at..end], catalog, root);
+                        }
+                    },
+                    _ => {},
+                }
+                if !empty {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                if depth == 2 && header.is_some() {
+                    return Ok((at, header));
+                }
+                depth = depth.saturating_sub(1);
+            },
+            Event::Eof => return Err(Error::InvalidFormat("flat ODT has no office body".into())),
+            _ => {},
+        }
+    }
+}
+
+pub(super) type Faces = std::collections::HashMap<String, String>;
+
+#[inline(never)]
+pub(super) fn face_family<'a>(faces: &'a Faces, name: &str) -> Option<&'a str> {
+    faces.get(name).map(String::as_str)
+}
+
+#[inline(never)]
+pub(super) fn symbol_font(name: &str) -> bool {
+    "Symbol|Wingdings|Wingdings 2|Wingdings 3|Webdings"
+        .split('|')
+        .any(|f| name.eq_ignore_ascii_case(f))
+}
+
+/// Resolve a face name against its own declarations before those of the
+/// catalog and the part. Rebinding a prefix hides its outer meaning.
+#[inline(never)]
+pub(crate) fn face_binding(name: &str, tag: &str, catalog: &str, root: &str, ns: Ns) -> bool {
+    let Some((prefix, _)) = name.split_once(':') else {
+        return false;
+    };
+    for scope in [tag, catalog, root] {
+        if scope.contains("xmlns:")
+            && let Some((_, uri)) =
+                attributes(scope).find(|(k, _)| k.strip_prefix("xmlns:") == Some(prefix))
+        {
+            return unescape(uri) == ns.uri();
+        }
+    }
+    false
+}
+
+// XML normalizes literal whitespace before expanding character references.
+fn face_attribute(key: &str, raw: &str) -> String {
+    use quick_xml::{XmlVersion, events::attributes::Attribute};
+    Attribute::from((key.as_bytes(), raw.as_bytes()))
+        .normalized_value(XmlVersion::Implicit1_0)
+        .unwrap_or_else(|_| unescape(raw))
+        .into_owned()
+}
+
+#[inline(never)]
+fn record_face(faces: &mut Faces, tag: &str, catalog: &str, root: &str) {
+    let bound = |key, ns| face_binding(key, tag, catalog, root, ns);
+    if !bound(tag_name(tag), Ns::Style) {
+        return;
+    }
+    let mut id = None;
+    let mut family = String::new();
+    let mut symbol = None;
+    for (key, raw) in attributes(tag) {
+        if key.ends_with(":name") && bound(key, Ns::Style) {
+            id = Some(face_attribute(key, raw));
+        } else if key.ends_with(":font-family") && bound(key, Ns::Svg) {
+            family = face_attribute(key, raw);
+        } else if key.ends_with(":font-charset") && bound(key, Ns::Style) {
+            symbol = Some(unescape(raw).eq_ignore_ascii_case("x-symbol"));
+        }
+    }
+    if let Some(id) = id {
+        if id != family {
+            family = super::properties::scripts::unquote(&family).to_owned();
+        }
+        // Reserve the identifier even if its charset prevents reuse.
+        if symbol.is_some_and(|s| s != symbol_font(&family)) {
+            family.clear();
+        }
+        faces.insert(id, family);
+    }
+}
+
 /// The OpenDocument namespaces the body index distinguishes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ns {

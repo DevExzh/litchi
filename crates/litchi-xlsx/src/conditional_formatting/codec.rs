@@ -136,8 +136,8 @@ pub fn parse_differential_formats(xml: &[u8]) -> Result<Vec<Differential>> {
                 | Event::Decl(_)
                 | Event::PI(_)
                 | Event::DocType(_)
-                | Event::GeneralRef(_)
-                | Event::Eof => {},
+                | Event::GeneralRef(_) => {},
+                Event::Eof => return Err(invalid("unterminated dxfs XML")),
             }
             if *capture_depth == 0 {
                 let (_, _, writer) = capture
@@ -223,8 +223,8 @@ pub(crate) fn capture_conditional_formatting(xml: &[u8]) -> Result<Vec<Captured>
                 | Event::Decl(_)
                 | Event::PI(_)
                 | Event::DocType(_)
-                | Event::GeneralRef(_)
-                | Event::Eof => {},
+                | Event::GeneralRef(_) => {},
+                Event::Eof => return Err(invalid("unterminated conditionalFormatting")),
             }
             if *depth == 0 {
                 let (_, source, prefix, writer) = capture
@@ -368,8 +368,8 @@ fn parse_container(fragment: &Captured) -> Result<Formatting> {
                 | Event::Decl(_)
                 | Event::PI(_)
                 | Event::DocType(_)
-                | Event::GeneralRef(_)
-                | Event::Eof => {},
+                | Event::GeneralRef(_) => {},
+                Event::Eof => return Err(invalid("unterminated cfRule")),
             }
             if *capture_depth == 0 {
                 let (_, formulas, writer) = capture
@@ -1140,8 +1140,8 @@ fn capture_all(
                 | Event::Decl(_)
                 | Event::PI(_)
                 | Event::DocType(_)
-                | Event::GeneralRef(_)
-                | Event::Eof => {},
+                | Event::GeneralRef(_) => {},
+                Event::Eof => return Err(invalid("unterminated XML fragment")),
             }
             if *depth == 0 {
                 let (_, prefix, writer) = cap

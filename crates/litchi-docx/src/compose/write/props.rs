@@ -7,9 +7,9 @@ use super::xml::Xml;
 use crate::Result;
 use crate::compose::lang;
 use crate::compose::model::{
-    Border, CellMargins, CellProps, CellTextDirection, CellVerticalAlign, FontHint, LineSpacing,
-    ParaProps, RowHeight, RowProps, RunProps, Shading, Style, TableAlignment, TableBorders,
-    TableProps, VerticalAlign, VerticalMerge, Width,
+    Border, BorderStyle, CellMargins, CellProps, CellTextDirection, CellVerticalAlign, FontHint,
+    LineSpacing, ParaProps, RowHeight, RowProps, RunProps, Shading, Style, TableAlignment,
+    TableBorders, TableProps, VerticalAlign, VerticalMerge, Width,
 };
 use crate::compose::notice::{Aspect, Cause, Place, Recorder};
 use crate::compose::rgb_hex;
@@ -449,8 +449,13 @@ fn borders_element(xml: &mut Xml, name: &str, borders: &TableBorders) {
         ("w:insideH", borders.inside_horizontal),
         ("w:insideV", borders.inside_vertical),
     ] {
-        if let Some(border) = border {
-            border_element(xml, child, &border);
+        match border {
+            // In a cell Word only takes `nil` as a line that is switched off.
+            Some(border) if border.style == BorderStyle::None && name == "w:tcBorders" => {
+                xml.empty(child, &[("w:val", "nil")]);
+            },
+            Some(border) => border_element(xml, child, &border),
+            None => {},
         }
     }
     xml.close(name);

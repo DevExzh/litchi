@@ -18,18 +18,18 @@ pub(super) const PCD_FIELD14: crate::raw::Kind = rt::PCD_FIELD14;
 pub(super) const PCD_H14: crate::raw::Kind = rt::PCD_H14;
 
 // `BrtBeginPivotCacheDef` flags byte 1 (MS-XLSB 2.4.168).
-const DEF_SAVE_DATA: u8 = 1 << 0;
+pub(super) const DEF_SAVE_DATA: u8 = 1 << 0;
 const DEF_INVALID: u8 = 1 << 1;
 const DEF_REFRESH_ON_LOAD: u8 = 1 << 2;
 const DEF_OPTIMIZE_CACHE: u8 = 1 << 3;
-const DEF_ENABLE_REFRESH: u8 = 1 << 4;
+pub(super) const DEF_ENABLE_REFRESH: u8 = 1 << 4;
 const DEF_BACKGROUND_QUERY: u8 = 1 << 5;
 const DEF_UPGRADE_ON_REFRESH: u8 = 1 << 6;
 const DEF_CUBE_FUNCTIONS: u8 = 1 << 7;
 
 // `BrtBeginPivotCacheDef` flags byte 2.
 const DEF_LOAD_REFRESHED_WHO: u8 = 1 << 0;
-const DEF_LOAD_REL_ID_RECORDS: u8 = 1 << 1;
+pub(super) const DEF_LOAD_REL_ID_RECORDS: u8 = 1 << 1;
 const DEF_SUPPORT_SUBQUERY: u8 = 1 << 2;
 const DEF_SUPPORT_ATTRIB_DRILL: u8 = 1 << 3;
 
@@ -49,7 +49,7 @@ const CONSOL_SET_LOAD_SHEET: u8 = 1 << 1;
 // `BrtBeginPCDField` flags word (MS-XLSB 2.4.136).
 const FIELD_SERVER_BASED: u16 = 1 << 0;
 const FIELD_CANT_GET_UNIQUE_ITEMS: u16 = 1 << 1;
-const FIELD_SRC_FIELD: u16 = 1 << 2;
+pub(super) const FIELD_SRC_FIELD: u16 = 1 << 2;
 const FIELD_CAPTION: u16 = 1 << 3;
 const FIELD_OLAP_MEM_PROP: u16 = 1 << 4;
 const FIELD_LOAD_FMLA: u16 = 1 << 8;

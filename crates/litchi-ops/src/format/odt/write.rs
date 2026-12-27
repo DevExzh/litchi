@@ -50,8 +50,10 @@ pub(super) mod defaults;
 pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;
+mod definitions;
 pub(crate) mod find;
 mod formatting;
+mod levels;
 pub(crate) mod link;
 pub(super) mod lists;
 mod metadata;
@@ -77,7 +79,7 @@ pub(crate) struct Commit {
 
 #[cold]
 #[inline(never)]
-fn refusal(code: Code, message: &'static str) -> Error {
+pub(super) fn refusal(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Odt)
 }
 
@@ -397,7 +399,7 @@ fn translate(
         let supplied = key.as_str();
         let key = spec.name;
         if let Some(assignments) = &mut paragraph
-            && assignments.stage(&mut staged, node, index, value, props, supplied)?
+            && assignments.stage(&mut staged, node, index, (supplied, value), props, body)?
         {
             continue;
         }
@@ -868,10 +870,16 @@ fn set_parts(
             "an ODT set cannot combine part targets with body elements",
         ));
     }
-    let mut edit = file.body_edit()?;
+    let prepared = if nodes.iter().any(|n| n.kind == Kind::Level) {
+        levels::prepare(file, props)?
+    } else {
+        None
+    };
+    let source = prepared.as_ref().unwrap_or(file);
+    let mut edit = source.body_edit()?;
     let mut operations = 0usize;
     let mut lists: Vec<(NodeId, TabList, TabList)> = Vec::new();
-    let mut ruby_bytes = 0usize;
+    let mut staged_bytes = 0usize;
     for node in nodes {
         match (node.element_kind(), node.part()) {
             (Kind::Header | Kind::Footer, Some(Part::Region(index))) => {
@@ -881,15 +889,30 @@ fn set_parts(
                 regions::stage(&mut edit, node.element_kind(), Some(region), props)?;
                 operations += 1;
             },
-            (Kind::Ruby, Some(Part::Ruby(index))) => {
-                let update = ruby_update(props)?;
-                ruby_bytes = ruby_bytes.saturating_add(size_of_val(&update));
+            (Kind::Level, Some(Part::Level(list, at))) => {
+                staged_bytes =
+                    staged_bytes.saturating_add(size_of::<litchi_odt::body::ListLevelUpdate>());
                 for (_, value) in props.iter() {
-                    ruby_bytes = ruby_bytes.saturating_add(value.as_text().map_or(0, str::len));
+                    staged_bytes = staged_bytes
+                        .saturating_add(value.as_text().map_or(0, str::len).saturating_mul(6));
                 }
                 bound(
                     LimitKind::StagedBytes,
-                    ruby_bytes,
+                    staged_bytes,
+                    limits.max_staged_bytes(),
+                )?;
+                levels::stage(source, &mut edit, list, at, props)?;
+                operations += props.iter().len();
+            },
+            (Kind::Ruby, Some(Part::Ruby(index))) => {
+                let update = ruby_update(props)?;
+                staged_bytes = staged_bytes.saturating_add(size_of_val(&update));
+                for (_, value) in props.iter() {
+                    staged_bytes = staged_bytes.saturating_add(value.as_text().map_or(0, str::len));
+                }
+                bound(
+                    LimitKind::StagedBytes,
+                    staged_bytes,
                     limits.max_staged_bytes(),
                 )?;
                 edit.set_ruby(Position::new(index as usize), &update)
@@ -914,7 +937,14 @@ fn set_parts(
         bound(LimitKind::Operations, operations, limits.max_operations())?;
     }
     stage_tabs(&mut edit, lists)?;
-    finish(file, edit, operations, limits)
+    let mut result = finish(source, edit, operations, limits)?;
+    if prepared.is_some() {
+        result.before = file.clone();
+        if result.patch.is_noop() {
+            result.after = file.clone();
+        }
+    }
+    Ok(result)
 }
 
 /// Add one tab stop under a paragraph or heading, in position order.
@@ -1347,6 +1377,15 @@ pub(crate) fn add_with_limits<'p, 'n>(
             "the element type is not an ODT element",
         )
     })?;
+    if kind == Kind::AbstractNum {
+        let prepared = levels::prepare(file, node.props())?;
+        let source = prepared.as_ref().unwrap_or(file);
+        let mut edit = source.body_edit()?;
+        let path = definitions::append(source, &mut edit, &parent, &node, 0, limits)?;
+        let mut result = finish(source, edit, 1, limits)?;
+        result.before = file.clone();
+        return Ok((result, path));
+    }
     if matches!(kind, Kind::Header | Kind::Footer) {
         let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
         if parent.kind != Kind::Document || !matches!(node.placement(), None | Some(Placement::End))

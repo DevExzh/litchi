@@ -668,6 +668,7 @@ impl<'a> PropValue<'a> {
         feature = "ppt",
         feature = "pptx",
         feature = "xlsx",
+        feature = "xlsb",
         feature = "odp",
         feature = "ods",
         iwork_adapter,

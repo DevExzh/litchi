@@ -8,6 +8,7 @@ use crate::parts::numbering::{
     ListFormatOverrideMetadata, ListLevelMetadata, ListLevelOverrideMetadata, ListStructureMetadata,
 };
 use crate::parts::{list_names::ListNamesTable, list_templates::ListTemplateTable};
+use crate::writer::list_levels::{ListLevelFormatting, encode_level};
 use std::io::Write;
 
 /// List level definition
@@ -77,32 +78,7 @@ impl ListLevel {
                 self.start_at
             )));
         }
-        // Convert user-facing number_text to internal xst format.
-        // "%1" → char 0x0000 (level 0 placeholder), "%2" → 0x0001, etc.
-        let mut xst_chars: Vec<u16> = Vec::new();
-        // rgbxchNums: the 1-based xst positions of the placeholders, in
-        // ascending order and zero-terminated ([MS-DOC] 2.9.150 LVLF).
-        let mut rgbxch_nums = [0u8; 9];
-        let mut placeholder_count = 0usize;
-        let src: Vec<char> = self.number_text.chars().collect();
-        let mut i = 0;
-        while i < src.len() {
-            if src[i] == '%'
-                && i + 1 < src.len()
-                && ('1'..='9').contains(&src[i + 1])
-                && placeholder_count < rgbxch_nums.len()
-            {
-                let level_idx = (src[i + 1] as u8 - b'1') as usize; // 0-based
-                rgbxch_nums[placeholder_count] = (xst_chars.len() + 1) as u8;
-                placeholder_count += 1;
-                xst_chars.push(level_idx as u16); // placeholder char = 0-based level
-                i += 2;
-            } else {
-                let mut encoded = [0u16; 2];
-                xst_chars.extend_from_slice(src[i].encode_utf16(&mut encoded));
-                i += 1;
-            }
-        }
+        let (mut xst_chars, mut rgbxch_nums) = level_text(&self.number_text);
 
         // For bullet format, override with bullet character (no level placeholder)
         if self.number_format == NumberFormat::Bullet {
@@ -180,6 +156,37 @@ impl ListLevel {
 
         Ok(buf)
     }
+}
+
+/// The `xst` code units of a level text and `rgbxchNums`: the 1-based
+/// positions of its placeholders, in ascending order and zero-terminated
+/// ([MS-DOC] 2.9.150 LVLF).
+///
+/// "%1" becomes the character U+0000 (level 0 placeholder), "%2" U+0001, etc.
+pub(super) fn level_text(text: &str) -> (Vec<u16>, [u8; 9]) {
+    let mut xst_chars: Vec<u16> = Vec::new();
+    let mut positions = [0u8; 9];
+    let mut placeholder_count = 0usize;
+    let src: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < src.len() {
+        if src[i] == '%'
+            && i + 1 < src.len()
+            && ('1'..='9').contains(&src[i + 1])
+            && placeholder_count < positions.len()
+        {
+            let level_idx = (src[i + 1] as u8 - b'1') as usize; // 0-based
+            positions[placeholder_count] = (xst_chars.len() + 1) as u8;
+            placeholder_count += 1;
+            xst_chars.push(level_idx as u16); // placeholder char = 0-based level
+            i += 2;
+        } else {
+            let mut encoded = [0u16; 2];
+            xst_chars.extend_from_slice(src[i].encode_utf16(&mut encoded));
+            i += 1;
+        }
+    }
+    (xst_chars, positions)
 }
 
 /// List structure definition
@@ -424,6 +431,9 @@ impl ListFormatOverride {
 pub struct NumberingWriter {
     list_structures: Vec<ListStructure>,
     list_metadata: Vec<Option<ListDefinitionMetadata>>,
+    /// Level formatting with the position of its list, in list order; its
+    /// fonts resolve when the document is saved.
+    level_formatting: Vec<(usize, Vec<ListLevelFormatting>)>,
     list_overrides: Vec<ListFormatOverride>,
     override_headers: Vec<Option<Vec<u8>>>,
     override_data: Vec<Option<Vec<u8>>>,
@@ -438,6 +448,7 @@ impl NumberingWriter {
         Self {
             list_structures: Vec::new(),
             list_metadata: Vec::new(),
+            level_formatting: Vec::new(),
             list_overrides: Vec::new(),
             override_headers: Vec::new(),
             override_data: Vec::new(),
@@ -460,6 +471,24 @@ impl NumberingWriter {
     ) {
         self.list_structures.push(list);
         self.list_metadata.push(Some(metadata));
+    }
+
+    /// Add a list whose levels carry label and paragraph formatting.
+    pub(crate) fn add_formatted_list(
+        &mut self,
+        list: ListStructure,
+        definition: ListStructureMetadata,
+        levels: Vec<ListLevelFormatting>,
+    ) {
+        self.level_formatting
+            .push((self.list_structures.len(), levels));
+        self.add_list_with_metadata(
+            list,
+            ListDefinitionMetadata {
+                definition,
+                levels: Vec::new(),
+            },
+        );
     }
 
     /// Add a list format override
@@ -519,7 +548,7 @@ impl NumberingWriter {
     pub fn build_sttb_list_names(&self) -> Result<Option<Vec<u8>>, WriteError> {
         self.list_names
             .as_ref()
-            .map(ListNamesTable::to_bytes)
+            .map(|table| ListNamesTable::try_new(self.in_order(table.entries()))?.to_bytes())
             .transpose()
             .map_err(|error| WriteError::InvalidData(error.to_string()))
     }
@@ -527,9 +556,27 @@ impl NumberingWriter {
     pub fn build_sttb_rgtplc(&self) -> Result<Option<Vec<u8>>, WriteError> {
         self.list_templates
             .as_ref()
-            .map(ListTemplateTable::to_bytes)
+            .map(|table| ListTemplateTable::try_new(self.in_order(table.entries()))?.to_bytes())
             .transpose()
             .map_err(|error| WriteError::InvalidData(error.to_string()))
+    }
+
+    /// The indices of the lists by ascending identifier. Word searches the
+    /// list table by it, and repairs a document with another order.
+    fn order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.list_structures.len()).collect();
+        order.sort_by_key(|index| self.list_structures[*index].list_id as i32);
+        order
+    }
+
+    /// The entries of a table parallel to the lists, in the order of the list
+    /// table.
+    fn in_order<T: Clone>(&self, entries: &[T]) -> Vec<T> {
+        if entries.len() != self.list_structures.len() {
+            return entries.to_vec();
+        }
+        let order = self.order().into_iter();
+        order.map(|index| entries[index].clone()).collect()
     }
 
     /// Get number of list structures
@@ -546,6 +593,19 @@ impl NumberingWriter {
     /// - `lvl_data` = LVL array for all lists — appended immediately after but
     ///   NOT counted in `lcbPlfLst` per MS-DOC spec / Apache POI.
     pub fn build_plflst(&self) -> Result<(Vec<u8>, Vec<u8>), WriteError> {
+        self.build_plflst_with(&mut |formatting| {
+            Err(WriteError::InvalidData(format!(
+                "the formatting of a list level ({formatting:?}) needs the document's font table"
+            )))
+        })
+    }
+
+    /// [`Self::build_plflst`] with `properties` giving the paragraph and
+    /// number property groups of a formatted level.
+    pub(crate) fn build_plflst_with(
+        &self,
+        properties: &mut dyn FnMut(&ListLevelFormatting) -> Result<(Vec<u8>, Vec<u8>), WriteError>,
+    ) -> Result<(Vec<u8>, Vec<u8>), WriteError> {
         let mut header_buf = Vec::new();
         let mut lvl_buf = Vec::new();
 
@@ -555,7 +615,9 @@ impl NumberingWriter {
             .unwrap();
 
         // Each LSTF (fixed 28 bytes)
-        for (index, list) in self.list_structures.iter().enumerate() {
+        let order = self.order();
+        for &index in &order {
+            let list = &self.list_structures[index];
             header_buf.extend_from_slice(
                 &list.to_bytes_with_metadata(
                     self.list_metadata
@@ -567,7 +629,17 @@ impl NumberingWriter {
         }
 
         // LVL data for all lists
-        for (index, list) in self.list_structures.iter().enumerate() {
+        for index in order {
+            let list = &self.list_structures[index];
+            // The formatted levels are in the order in which lists were added.
+            let formatted = &self.level_formatting;
+            if let Ok(at) = formatted.binary_search_by_key(&index, |(list, _)| *list) {
+                let levels = &formatted[at].1;
+                for number in 0..if list.levels.len() <= 1 { 1 } else { 9 } {
+                    lvl_buf.extend(encode_level(list, levels, number, properties)?);
+                }
+                continue;
+            }
             lvl_buf.extend_from_slice(
                 &list.levels_to_bytes_with_metadata(
                     self.list_metadata
@@ -1056,5 +1128,22 @@ mod tests {
 
         let (header, _) = writer.build_plflst().unwrap();
         assert_eq!(header.len(), 2 + 2 * 28); // count + 2 LSTFs
+    }
+
+    /// Word looks lists up by a binary search over the signed identifiers.
+    #[test]
+    fn the_list_table_is_sorted_by_identifier() {
+        let mut writer = NumberingWriter::new();
+        for (id, start) in [(7, 1), (0x2000_0016, 2), (0xFFFF_FF89, 3), (9, 4)] {
+            let mut list = ListStructure::new(id);
+            list.add_level(ListLevel::new(start, NumberFormat::Decimal));
+            writer.add_list(list);
+        }
+        let (header, levels) = writer.build_plflst().unwrap();
+        let ids = header[2..].chunks(28).map(|lstf| lstf[..4].to_vec());
+        let expected = [0xFFFF_FF89u32, 7, 9, 0x2000_0016];
+        assert!(ids.eq(expected.map(|id| id.to_le_bytes().to_vec())));
+        let starts = levels.chunks(levels.len() / 4).map(|level| level[0]);
+        assert!(starts.eq([3, 1, 4, 2]));
     }
 }

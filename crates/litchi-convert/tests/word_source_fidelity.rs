@@ -1305,17 +1305,36 @@ fn binary_header_capacity_is_a_typed_publication_bound() {
 }
 
 #[test]
-fn binary_table_record_limits_are_measured_in_bytes() {
+fn a_wide_binary_table_keeps_its_cells_and_borders() {
+    use litchi_docx::compose::Block;
     use std::fmt::Write;
     let mut input = String::from(r"{\rtf1\ansi \trowd");
-    for i in 1..=20 {
-        write!(input, r"\cellx{}", i * 480).unwrap();
+    for i in 1..=40 {
+        write!(input, r"\clbrdrt\brdrs\brdrw10\cellx{}", i * 240).unwrap();
     }
     input.push_str(r"\intbl ");
-    input.push_str(&r"A\cell ".repeat(20));
+    input.push_str(&r"A\cell ".repeat(40));
     input.push_str(r"\row}");
     let out = convert(input.as_bytes(), F::Doc, &Options::new()).unwrap();
-    assert!(out.report.findings_in(Category::Tables).any(|r|matches!(r.reason,litchi_convert::Reason::ExceedsTargetLimit{value,maximum:400,..}if value>400)));
+    assert!(
+        out.report
+            .findings_in(Category::Tables)
+            .all(|f| f.reason == litchi_convert::Reason::UnverifiedRendering)
+    );
+    let docx = convert(&out.output, F::Docx, &Options::new())
+        .unwrap()
+        .output;
+    let (document, _) = litchi_docx::compose::read(&Package::from_bytes(&docx).unwrap()).unwrap();
+    let Block::Table(table) = &document.body[0] else {
+        panic!("the table was lost");
+    };
+    assert_eq!(table.rows[0].cells.len(), 40);
+    assert!(
+        table.rows[0]
+            .cells
+            .iter()
+            .all(|cell| cell.props.borders.top.is_some())
+    );
 }
 
 #[test]

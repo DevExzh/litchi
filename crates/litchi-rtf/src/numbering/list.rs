@@ -108,6 +108,8 @@ pub struct ListLevel<'a> {
     pub include_previous_space: bool,
     /// Level template identifier (`\leveltemplateid`).
     pub template_id: Option<i32>,
+    /// Character formatting of the number or bullet, when the level sets any.
+    pub formatting: Option<Box<super::types::Formatting>>,
 }
 
 impl ListLevel<'_> {
@@ -138,6 +140,7 @@ impl ListLevel<'_> {
             include_previous: false,
             include_previous_space: false,
             template_id: None,
+            formatting: None,
         }
     }
 

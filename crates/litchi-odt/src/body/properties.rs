@@ -204,6 +204,13 @@ impl<'a> TextProperties<'a> {
             .and_then(|color| parse_color(color).ok())
     }
 
+    pub(super) fn label_fonts(&self) -> (Option<&str>, Option<&str>) {
+        (
+            self.fields[6].as_deref(),
+            self.fields[7].as_deref().map(scripts::unquote),
+        )
+    }
+
     /// The font: `style:font-name`, else `fo:font-family` without quotes.
     #[must_use]
     pub fn font(&self) -> Option<&str> {
@@ -595,6 +602,9 @@ pub struct ParagraphPropertyUpdate {
     pub contextual_spacing: Option<bool>,
     /// List membership of a body paragraph.
     pub numbering: Option<super::Numbering>,
+    /// Explicit automatic list style for the paragraph's label.
+    #[doc(hidden)]
+    pub list_index: Option<u32>,
     pub(super) edges: Vec<(super::TableProperty, String)>,
     /// The paragraph's tab stops (`style:tab-stops`), replacing the ones
     /// its automatic style declares; an empty list declares none.
@@ -713,6 +723,7 @@ impl ParagraphPropertyUpdate {
             shading,
             contextual_spacing,
             numbering,
+            list_index,
             tab_stops
         );
         for (side, value) in &later.edges {
