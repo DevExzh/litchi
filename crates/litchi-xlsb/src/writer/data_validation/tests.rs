@@ -224,6 +224,7 @@ fn test_write_biff12_formula_empty() {
         None,
         false,
         false,
+        false,
     )
     .unwrap();
     assert_eq!(buf.len(), 8); // cb_ptg(4) + cb_adddata(4) both zeros
@@ -241,6 +242,7 @@ fn test_write_biff12_formula_with_equals() {
         Some("=A1+B1"),
         false,
         false,
+        false,
     )
     .unwrap();
     // Should strip leading '=' and write as string
@@ -255,6 +257,7 @@ fn test_write_biff12_formula_number() {
         CellRange::new(0, 0, 0, 0),
         None,
         Some("100"),
+        false,
         false,
         false,
     )

@@ -218,6 +218,7 @@ pub(crate) enum CellSetter {
     Locked,
     FormulaHidden,
     Value,
+    Type,
     Clear,
     Reference,
     QuotePrefix,
@@ -281,7 +282,7 @@ const fn aggregate(name: &'static str, setter: CellSetter) -> Entry<CellSetter> 
     }
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 46, 7> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 47, 7> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -372,6 +373,7 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 46, 7> = Table::new(
             constraint: Constraint::None,
             clear: false,
         },
+        crate::format::workbook::cell_type::assignment(CellSetter::Type),
         Entry {
             spec: PropSpec::new("merge", ValueType::Scalar),
             access: Access::SetAndAdd(CellSetter::Merge),
@@ -435,9 +437,6 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 8] {
                 prop.admission = write.admission;
             }
             write_index += 1;
-        }
-        if matches!(CELL_KEYS[index].0, CellKey::Type) {
-            prop.access.add = true;
         }
         props[index] = prop;
         index += 1;

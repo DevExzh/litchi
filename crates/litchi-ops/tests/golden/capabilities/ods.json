@@ -533,8 +533,8 @@
             "Percentage",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1247,6 +1247,18 @@
         },
         "border.color": {
           "type": "color",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date"
+          ],
           "add": false,
           "set": true,
           "get": false

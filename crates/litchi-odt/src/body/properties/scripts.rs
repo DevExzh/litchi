@@ -103,6 +103,62 @@ impl<'a> TextProperties<'a> {
         fields.push((slot, store(raw)));
     }
 
+    pub(crate) fn face_references(&self) -> [Option<&str>; 3] {
+        [self.fields[6].as_deref(), self.raw(0), self.raw(2)]
+    }
+
+    /// Slots with literal families or no local setting have no face to look up.
+    pub(crate) fn resolved_faces(&self) -> [bool; 3] {
+        self.face_references().map(|name| name.is_none())
+    }
+
+    /// Resolve the font-face identifier to its family before exposing a
+    /// default as a font assignment on a document with a different catalog.
+    pub(crate) fn resolve_default_face(
+        &mut self,
+        tag: &str,
+        bindings: &xml::Bindings,
+        resolved: &mut [bool; 3],
+    ) {
+        let names = self.face_references();
+        // Decode only possible matches. An entity can hide the spelling.
+        if !tag.as_bytes().contains(&b'&')
+            && !names.iter().flatten().any(|n| {
+                n.len() <= tag.len() && memchr::memmem::find(tag.as_bytes(), n.as_bytes()).is_some()
+            })
+        {
+            return;
+        }
+        let face = bindings.face(tag);
+        let Some(id) = face.face_name() else {
+            return;
+        };
+        if !names.contains(&Some(id.as_ref())) {
+            return;
+        }
+        let Some(raw) = face.font_family() else {
+            return;
+        };
+        let family = unquote(&raw);
+        if family.is_empty() {
+            return;
+        }
+        if !resolved[0] && self.fields[6].as_deref() == Some(id.as_ref()) {
+            resolved[0] = true;
+            if family != id {
+                self.fields.to_mut()[6] = Some(Field::Shared(family.into()));
+            }
+        }
+        for (slot, name) in self.extra.to_mut() {
+            if matches!(*slot, 0 | 2) && !resolved[1 + *slot / 2] && &**name == id.as_ref() {
+                resolved[1 + *slot / 2] = true;
+                if family != id {
+                    *name = Field::Shared(family.into());
+                }
+            }
+        }
+    }
+
     fn raw(&self, slot: usize) -> Option<&str> {
         self.extra
             .iter()
@@ -114,6 +170,30 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub fn script_fonts(&self) -> [Option<&str>; 2] {
         [0, 2].map(|i| self.raw(i).or_else(|| self.raw(i + 1).map(unquote)))
+    }
+
+    /// Language components and relative sizes have no document property in a dump.
+    #[doc(hidden)]
+    pub fn has_unmapped_script_defaults(&self) -> bool {
+        self.extra
+            .iter()
+            .any(|(slot, _)| matches!(slot, 11..=13 | 16..=27))
+    }
+
+    /// Explicit Western, Asian and complex-script values for default style replay.
+    #[doc(hidden)]
+    pub fn default_slots(&self, group: usize) -> [&str; 3] {
+        let (western, asian, complex) = match group {
+            0 => (4, 10, 6),
+            1 => (0, 8, 4),
+            _ => (1, 9, 5),
+        };
+        [
+            self.fields[western].as_deref(),
+            self.raw(asian),
+            self.raw(complex),
+        ]
+        .map(Option::unwrap_or_default)
     }
 
     /// Western, Asian or complex script language, in that order.
