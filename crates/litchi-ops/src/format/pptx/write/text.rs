@@ -576,8 +576,8 @@ impl TextValues {
             // and written through the hyperlink verbs.
             TextSetter::Click(_) => {
                 return Err(crate::Error::new(
-                    Code::InternalError,
-                    "a click action reached the text edit",
+                    Code::UnsupportedProperty,
+                    "click actions cannot be assigned to a text span",
                 ));
             },
             TextSetter::Text => {
