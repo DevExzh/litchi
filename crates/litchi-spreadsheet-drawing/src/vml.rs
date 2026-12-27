@@ -5,6 +5,10 @@
 //! bytewise; [`note_shape`] and [`new_drawing`] author the hidden note box
 //! Excel itself writes.
 
+mod notes;
+
+pub use notes::{NoteBox, NoteBoxes, note_boxes, notes_drawing};
+
 use std::ops::Range;
 
 use crate::{Error, LimitKind, Result};
@@ -97,11 +101,10 @@ pub struct Shape {
 /// Whether `needle` occurs in `haystack`.
 #[must_use]
 pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+    find(haystack, needle, 0).is_some()
 }
 
+#[inline(never)]
 fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     haystack
         .get(from..)?
@@ -118,16 +121,16 @@ pub fn rfind(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .rposition(|window| window == needle)
 }
 
-fn element_text(xml: &[u8], tag: &[u8]) -> Option<u32> {
+fn number(xml: &[u8], tag: &[u8]) -> Option<u32> {
+    element_text(xml, tag)?.trim().parse().ok()
+}
+
+fn element_text<'x>(xml: &'x [u8], tag: &[u8]) -> Option<&'x str> {
     let open = [b"<x:", tag, b">"].concat();
     let close = [b"</x:", tag, b">"].concat();
     let start = find(xml, &open, 0)? + open.len();
     let end = find(xml, &close, start)?;
-    std::str::from_utf8(&xml[start..end])
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+    std::str::from_utf8(&xml[start..end]).ok()
 }
 
 /// The `v:shape` elements of a VML drawing, scanned bytewise: VML parts
@@ -162,7 +165,7 @@ pub fn shapes(xml: &[u8], limits: &Limits) -> Result<Vec<Shape>> {
         };
         let body = &xml[start..end];
         let note = (contains(body, b"ObjectType=\"Note\"") || contains(body, b"ObjectType='Note'"))
-            .then(|| element_text(body, b"Row").zip(element_text(body, b"Column")))
+            .then(|| number(body, b"Row").zip(number(body, b"Column")))
             .flatten();
         let id = find(body, b"id=\"_x0000_s", 0).and_then(|at| {
             let digits = &body[at + 11..];

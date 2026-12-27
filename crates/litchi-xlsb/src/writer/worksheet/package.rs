@@ -117,9 +117,10 @@ impl Worksheet {
                 let rel_id = self.drawing_rel_id.as_deref().ok_or(Error::InvalidFormula(
                     "worksheet drawing objects lack a Drawings relationship ID",
                 ))?;
-                let mut payload = Vec::with_capacity(4 + rel_id.len() * 2);
-                Encoder::new(&mut payload, crate::raw::Limits::DEFAULT).write_wide_string(rel_id)?;
-                writer.write_record(kind::DRAWING, &payload)?;
+                write_relationship(writer, kind::DRAWING, rel_id)?;
+            },
+            LegacyDrawing => if let Some(rel_id) = &self.legacy_drawing_rel_id {
+                write_relationship(writer, kind::LEGACY_DRAWING, rel_id)?;
             },
             ListParts => if !self.tables.is_empty() {
                 if self.table_rel_ids.len() != self.tables.len() {
@@ -220,6 +221,17 @@ impl Worksheet {
 
         Ok(())
     }
+}
+
+fn write_relationship<W: Write>(
+    writer: &mut Encoder<W>,
+    record: crate::raw::Kind,
+    rel_id: &str,
+) -> Result<()> {
+    let mut payload = Vec::with_capacity(4 + rel_id.len() * 2);
+    Encoder::new(&mut payload, crate::raw::Limits::DEFAULT).write_wide_string(rel_id)?;
+    writer.write_record(record, &payload)?;
+    Ok(())
 }
 
 fn format_error(error: conditional_formatting::Error) -> Error {

@@ -100,7 +100,8 @@ impl Transaction {
         if payloads.is_empty() {
             return Ok(());
         }
-        let first_persist = next_persist_id(&self.working, &self.inserted_records)?;
+        let first_persist =
+            next_persist_id(&self.allocation_base, &self.working, &self.inserted_records)?;
         let first_slide = next_slide_id(&self.document)?;
         let last = u32::try_from(payloads.len() - 1).unwrap_or(u32::MAX);
         if first_persist.saturating_add(last) > 0x000f_ffff

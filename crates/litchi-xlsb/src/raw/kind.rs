@@ -138,6 +138,7 @@ pub const BUNDLE_SH: Kind = Kind(0x009C);
 pub(crate) const END_FN_GROUP: Kind = Kind(666);
 pub const CALC_PROP: Kind = Kind(0x009D);
 pub const BOOK_VIEW: Kind = Kind(0x009E);
+pub(crate) const USER_BOOK_VIEW: Kind = Kind(397);
 pub const BEGIN_SST: Kind = Kind(0x009F);
 pub const END_SST: Kind = Kind(0x00A0);
 

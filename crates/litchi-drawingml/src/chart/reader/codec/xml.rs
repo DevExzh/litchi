@@ -441,6 +441,9 @@ fn decode(input: &[u8], limits: Limits, mut header: Option<&mut Header>) -> Resu
     }
 
     limits.validate_chart(&chart)?;
+    if let Some(header) = header {
+        header.series_names = std::mem::take(&mut xml_reader.series_names);
+    }
     Ok(chart)
 }
 
