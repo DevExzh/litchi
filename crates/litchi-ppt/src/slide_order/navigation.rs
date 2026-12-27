@@ -259,6 +259,13 @@ impl Transaction {
             let old = match address {
                 SlideAddress::Id(id) => original.get(&id).copied(),
                 SlideAddress::Ordinal(at) if at < doc.slides().len() => Some(Position::new(at)),
+                SlideAddress::Ordinal(at) if at < order.len() => {
+                    // PowerPoint retains the ordinal even after its target
+                    // disappears. Insertion must not make it a valid jump.
+                    plan.links
+                        .insert(id, Change::Reactivated(Position::new(at)));
+                    continue;
+                },
                 SlideAddress::Ordinal(_) => None,
             };
             let Some(old) = old else { continue };
@@ -303,6 +310,7 @@ impl Transaction {
 }
 
 enum Change {
+    Reactivated(Position),
     Removed(Position),
     Moved(u32, usize),
 }
@@ -345,8 +353,8 @@ impl Navigation {
                 continue;
             };
             match change {
-                Change::Removed(target) => {
-                    let link = (id, target, owner);
+                Change::Reactivated(target) | Change::Removed(target) => {
+                    let link = (id, target, owner, matches!(change, Change::Reactivated(_)));
                     if blocked.is_none_or(|prior| link < prior) {
                         blocked = Some(link);
                     }
@@ -356,7 +364,10 @@ impl Navigation {
                 },
             }
         }
-        if let Some((id, destination, owner)) = blocked {
+        if let Some((id, destination, owner, reactivated)) = blocked {
+            if reactivated {
+                return Err(Error::Refused(Refusal::DanglingOrdinal { id, destination }));
+            }
             let source = doc
                 .slides()
                 .iter()

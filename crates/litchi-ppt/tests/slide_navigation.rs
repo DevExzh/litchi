@@ -578,3 +578,34 @@ fn unknown_interaction_headers_do_not_own_slide_destinations() {
         edit.commit().unwrap();
     }
 }
+
+#[test]
+fn an_insertion_cannot_reactivate_an_unresolved_ordinal() {
+    let mut writer = writer::Builder::new();
+    let link = writer.add_hyperlink(writer::Hyperlink::slide(3));
+    let at = writer.add_slide().unwrap();
+    writer.add_textbox(at, 10, 10, 200, 40, "Owner").unwrap();
+    writer.set_last_shape_hyperlink(at, link).unwrap();
+    writer.add_slide().unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut bytes).unwrap();
+    let source = Package::from_bytes(bytes.get_ref()).unwrap();
+    for copy in [false, true] {
+        let mut edit = source.edit().unwrap();
+        if copy {
+            edit.duplicate_slide(Position::new(0), Position::new(1))
+                .unwrap();
+        } else {
+            edit.insert_slide(Position::new(2)).unwrap();
+        }
+        let refusal = edit.commit().unwrap_err().to_string();
+        assert!(
+            refusal.contains("hyperlink 1") && refusal.contains("slide 3"),
+            "{refusal}"
+        );
+    }
+    let mut edit = source.edit().unwrap();
+    edit.move_slide(Position::new(0), Position::new(1)).unwrap();
+    let moved = edit.commit().unwrap().into_package();
+    assert_eq!(objects(&moved), objects(&source));
+}

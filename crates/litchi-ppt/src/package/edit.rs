@@ -204,6 +204,7 @@ impl fmt::Display for Error {
             )) => formatter.write_str(reason),
             Self::Native(slide_order::Error::Refused(
                 reason @ (slide_order::Refusal::SlideLink { .. }
+                | slide_order::Refusal::DanglingOrdinal { .. }
                 | slide_order::Refusal::SlideRange { .. }),
             )) => reason.fmt(formatter),
             Self::Native(_) => formatter.write_str("PPT native edit operation failed"),

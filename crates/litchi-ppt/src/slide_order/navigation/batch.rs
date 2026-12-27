@@ -24,7 +24,7 @@ impl SlideRemovals {
                 self.links.entry(id).or_insert((item, *position));
                 false
             },
-            Change::Moved(..) => true,
+            Change::Moved(..) | Change::Reactivated(_) => true,
         });
     }
 

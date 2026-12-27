@@ -271,6 +271,8 @@ pub enum Refusal {
         source: Option<Position>,
         id: u32,
     },
+    /// Insertion would activate an unresolved ordinal slide hyperlink.
+    DanglingOrdinal { id: u32, destination: Position },
     /// The selected slide belongs to the active one-based show range.
     SlideRange {
         destination: Position,
@@ -353,6 +355,11 @@ impl fmt::Display for Refusal {
                     destination.get() + 1
                 )
             },
+            Self::DanglingOrdinal { id, destination } => write!(
+                formatter,
+                "PPT slide insertion would redirect unresolved hyperlink {id} to slide {}. Remove or retarget the link first",
+                destination.get() + 1
+            ),
             Self::SlideRange {
                 destination,
                 start,
@@ -456,6 +463,7 @@ impl Refusal {
             | Self::ReviewHistoryDependency
             | Self::SlideLink { .. }
             | Self::SlideRange { .. }
+            | Self::DanglingOrdinal { .. }
             | Self::UnsupportedSlideDependency { .. }
             | Self::UnsupportedElement { .. } => RefusalKind::UnsupportedContent,
         }
