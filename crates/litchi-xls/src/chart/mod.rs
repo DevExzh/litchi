@@ -14,7 +14,7 @@ pub(crate) use fonts::visit_fonts;
 mod inventory;
 pub(crate) mod model;
 mod package;
-mod wire;
+pub(crate) mod wire;
 
 #[cfg(test)]
 mod tests;

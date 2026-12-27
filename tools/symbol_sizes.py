@@ -18,7 +18,11 @@ def function_name(symbol):
     depth = 0
     for index, char in enumerate(name):
         if char == "<":
-            if depth == 0 and (index == 0 or name.startswith("<impl ", index)):
+            # A receiver may itself start with a qualified associated type,
+            # as in <<T as Trait>::Item as Debug>::fmt.
+            if depth == 0 and (
+                index == 0 or name[index - 1] in "<& ([" or name.startswith("<impl ", index)
+            ):
                 result.append(char)
                 continue
             depth += 1

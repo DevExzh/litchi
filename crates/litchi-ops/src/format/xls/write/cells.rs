@@ -41,15 +41,76 @@ pub(super) fn set_cells_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    if spec::has_link(props) {
+    if let Some((link_key, _)) = props
+        .iter()
+        .find(|(k, _)| spec::LINK_TABLE.lookup(k.as_str()).is_some())
+    {
         let targets = resolve_cell_targets(file, &target, limits, None, super::Nav::new(file))?;
         let [cell] = targets.as_slice() else {
             return Err(
-                Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
+                Error::new(Code::UnsupportedProperty, "a hyperlink edit needs one cell")
+                    .with_property_wire(link_key.as_str())
                     .with_format(FileFormat::Xls),
             );
         };
-        return file.set_cell_link(cell.sheet, cell.reference, props, limits);
+        let mut links = Props::new();
+        let mut rest = Props::new();
+        for (key, value) in props.iter() {
+            let group = if spec::LINK_TABLE.lookup(key.as_str()).is_some() {
+                &mut links
+            } else {
+                &mut rest
+            };
+            group.push(key.reborrow(), value.reborrow());
+        }
+        let label = if rest.iter().all(|(k, _)| is_format_field(k.as_str())) {
+            super::super::feature_write::visible_label(
+                file,
+                cell.sheet,
+                cell.reference,
+                &mut links,
+            )?
+        } else {
+            None
+        };
+        let prior = if rest.is_empty() {
+            None
+        } else {
+            Some(set_cells_with_limits(file, target, &rest, limits)?)
+        };
+        let commit = file.apply_cell_link(cell.sheet, cell.reference, &links, prior, limits)?;
+        let Some(text) = label else { return Ok(commit) };
+        let budget = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(commit.snapshot_bytes),
+        );
+        let mut edit = commit
+            .after
+            .editable_package_with_snapshot_limit(budget.max_snapshot_bytes())?
+            .edit()
+            .map_err(native_edit_error)?;
+        let value = NativeValue::Text(text);
+        if edit
+            .source_cell(cell.sheet, cell.reference)
+            .map_err(native_edit_error)?
+            .is_some()
+        {
+            edit.set_value(cell.sheet, cell.reference, value)
+        } else {
+            edit.insert_cell(cell.sheet, cell.reference, value)
+        }
+        .map_err(native_edit_error)?;
+        let mut result = finish_commit(
+            &commit.after,
+            edit.commit().map_err(native_edit_error)?,
+            1,
+            &budget,
+        )?;
+        result.patch = super::StepPatch::Sequence(Box::new((commit.patch, result.patch)));
+        result.before = commit.before;
+        result.snapshot_bytes += commit.snapshot_bytes;
+        return Ok(result);
     }
     let range_path = target
         .path()

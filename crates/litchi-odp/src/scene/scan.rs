@@ -87,7 +87,7 @@ enum Frame {
 /// The slide parser's paragraph text rules.
 #[derive(Default)]
 pub(super) struct Projection {
-    value: String,
+    pub(super) value: String,
     trailing_collapsible_space: bool,
 }
 
@@ -1090,7 +1090,7 @@ impl Scanner<'_> {
                     if let Some(run) = &mut paragraph.run {
                         paragraph.text.push_pair(&mut run.text, text);
                         run.direct_text |= frame == Frame::Run;
-                        run.outside |= run.link_depth == 0;
+                        run.outside |= run.link_depth == 0 && !text.trim().is_empty();
                     } else {
                         paragraph.text.push_text(text);
                     }

@@ -60,6 +60,9 @@ impl Scalar {
         (row.into(), col.into())
     }
 
+    // At the scalar record site the variant is known. Inlining avoids
+    // materializing a temporary Cell for each number or blank.
+    #[inline(always)]
     pub(crate) fn decode(self, strings: &[String]) -> Cell {
         let (row, col) = self.position();
         let (xf_index, value, shared_string_index) = match self {

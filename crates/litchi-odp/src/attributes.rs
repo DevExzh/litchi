@@ -37,6 +37,43 @@ impl<'a> Bindings<'a> {
             .map(|(_, uri)| *uri)
     }
 
+    /// Names used on a tag can inherit their prefixes from its old parent.
+    /// Remember those names while a link moves under its own descendants.
+    pub(crate) fn inherited(&self, tag: &str) -> Vec<(String, String)> {
+        let mut local = Bindings::default();
+        local.enter(tag);
+        let mut names = Vec::new();
+        let first = tag[1..]
+            .split([' ', '\r', '\n', '\t', '>', '/'])
+            .next()
+            .unwrap_or_default();
+        let element = first.split_once(':').map_or("", |(prefix, _)| prefix);
+        let attributes = raw_attributes(&tag.as_bytes()[1..]).filter_map(|(k, _)| {
+            std::str::from_utf8(k)
+                .ok()?
+                .split_once(':')
+                .map(|(prefix, _)| prefix)
+        });
+        for prefix in std::iter::once(element).chain(attributes) {
+            if prefix != "xmlns"
+                && local.uri(prefix).is_none()
+                && let Some(uri) = self.uri(prefix)
+                && !names.iter().any(|(key, _)| key == prefix)
+            {
+                names.push((prefix.to_owned(), uri.to_owned()));
+            }
+        }
+        names
+    }
+
+    pub(crate) fn prefix_for(&self, uri: &str) -> Option<&'a str> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(p, u)| !p.is_empty() && *u == uri && self.uri(p) == Some(uri))
+            .map(|(p, _)| *p)
+    }
+
     pub(crate) fn matches(&self, key: &str, uri: &str, local: &str) -> bool {
         key.split_once(':')
             .is_some_and(|(p, n)| n == local && p != "xmlns" && self.uri(p) == Some(uri))
@@ -91,11 +128,8 @@ impl<'a> Bindings<'a> {
             }
         } else if let Some(value) = value {
             let prefix = self
-                .0
-                .iter()
-                .rev()
-                .find(|(p, u)| !p.is_empty() && *u == uri && self.uri(p) == Some(uri))
-                .map(|(p, _)| (*p).to_owned())
+                .prefix_for(uri)
+                .map(str::to_owned)
                 .unwrap_or_else(|| self.available(preferred, uri));
             let mut add = String::new();
             if self.uri(&prefix) != Some(uri) {

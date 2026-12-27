@@ -118,8 +118,8 @@ pub(super) fn encode(prefix: &str, text: &str) -> Result<Encoded> {
 /// The open-tag form of a start tag, rewritten only when it was
 /// self-closing.
 pub(super) fn open_tag(raw: &str) -> Result<String> {
-    if raw.ends_with("/>") {
-        Ok(StartTag::parse(raw)?.write(&[], false, false))
+    if let Some(open) = raw.strip_suffix("/>") {
+        Ok(format!("{open}>"))
     } else {
         Ok(raw.to_owned())
     }

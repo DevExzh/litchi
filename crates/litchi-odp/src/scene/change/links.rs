@@ -89,6 +89,15 @@ impl<'a> Planner<'a> {
         for edit in edits {
             let run = edit.run;
             let text = self.text_prefix()?;
+            // A match addresses the paragraph projection. In particular a
+            // whitespace-only run can contribute a visible space even when
+            // its own trimmed text equals the requested empty replacement.
+            if !edit.pieces.is_empty() && run.kind != RunKind::Link {
+                let scope = cursor.before(run.content.start)?;
+                let prefix = scope.prefix_for(TEXTNS).unwrap_or(text);
+                self.replace_pieces(run, prefix, &edit.pieces)?;
+                continue;
+            }
             let mut scope = cursor.before(run.range.start)?;
             let outer_link = matches!(
                 run.wrapped,
@@ -114,9 +123,16 @@ impl<'a> Planner<'a> {
             };
             if direct {
                 writer.begin(&mut target, &scope, raw)?;
+                if let Some(end) = self
+                    .xml
+                    .get(run.content.end..run.range.end)
+                    .filter(|s| target.href.is_some() && s.starts_with("</"))
+                {
+                    writer.close = end.to_owned();
+                }
             } else if run.kind != RunKind::Link {
                 let fresh = format!(r#"<{text}:a xmlns:xlink="{XLINKNS}" xlink:type="simple">"#);
-                let mut local = Bindings::default();
+                let mut local = Bindings(vec![(text, TEXTNS)]);
                 local.enter(&fresh);
                 writer.begin(&mut target, &local, &fresh)?;
             }
@@ -128,14 +144,22 @@ impl<'a> Planner<'a> {
                 edit.inner_styles.iter()
             };
             let mut body = &self.xml[run.content.clone()];
-            let (span_raw, span_style) = if run.kind == RunKind::Span || outer_link {
-                (&self.xml[run.start_tag.clone()], run.style_name())
+            let (span_raw, span_style, span_end) = if run.kind == RunKind::Span || outer_link {
+                (
+                    &self.xml[run.start_tag.clone()],
+                    run.style_name(),
+                    &self.xml[run.content.end..run.range.end],
+                )
             } else if let Some((span, style)) = &run.inner_span {
                 let rest = &self.xml[span.end..run.content.end];
                 body = &rest[..rest.rfind("</").unwrap_or(0)];
-                (&self.xml[span.clone()], style.as_deref())
+                (
+                    &self.xml[span.clone()],
+                    style.as_deref(),
+                    &rest[body.len()..],
+                )
             } else {
-                ("", None)
+                ("", None, "")
             };
             if !span_raw.is_empty() {
                 scope.enter(span_raw);
@@ -152,7 +176,11 @@ impl<'a> Planner<'a> {
                 || body.contains('<')
                 || replacement.as_ref().is_some_and(|r| !r.plain);
             let span_name = if span_raw.is_empty() {
-                format!("{text}:span")
+                if direct {
+                    span_for(raw)?
+                } else {
+                    format!("{text}:span")
+                }
             } else {
                 StartTag::parse(span_raw)?.name.to_owned()
             };
@@ -160,7 +188,7 @@ impl<'a> Planner<'a> {
                 out = if span_raw.is_empty() {
                     format!("<{span_name}>")
                 } else {
-                    opening(span_raw)
+                    super::open_tag(span_raw)?
                 };
                 carry_bindings(raw, span_raw, &mut out);
                 if let Some(style) = style
@@ -186,7 +214,11 @@ impl<'a> Planner<'a> {
                 continue;
             }
             if wrap {
-                out.push_str(&format!("</{span_name}>"));
+                if span_end.starts_with("</") {
+                    out.push_str(span_end);
+                } else {
+                    out.push_str(&format!("</{span_name}>"));
+                }
             }
             let fragment = if out.is_empty() {
                 Fragment::Delete
@@ -201,15 +233,13 @@ impl<'a> Planner<'a> {
     }
 }
 
-// Normalize just the tag delimiter, without reserializing the attributes.
-fn opening(raw: &str) -> String {
-    let mut out = raw
-        .strip_suffix("/>")
-        .unwrap_or(&raw[..raw.len() - 1])
-        .trim_end()
-        .to_owned();
-    out.push('>');
-    out
+// An anchor's own name is already bound to the text namespace. The
+// document's usual prefix can be shadowed locally by an extension.
+fn span_for(anchor: &str) -> Result<String> {
+    Ok(StartTag::parse(anchor)?
+        .name
+        .rsplit_once(':')
+        .map_or_else(|| "span".to_owned(), |(p, _)| format!("{p}:span")))
 }
 
 fn carry_bindings(link: &str, outer: &str, tag: &mut String) {
@@ -246,6 +276,8 @@ struct Pieces<'a> {
     more: String,
     close: String,
     first: bool,
+    last_end: usize,
+    inherited: Vec<(String, String)>,
     styles: std::slice::Iter<'a, String>,
 }
 impl Pieces<'_> {
@@ -254,7 +286,7 @@ impl Pieces<'_> {
         let Some(href) = target.href else {
             return Ok(());
         };
-        self.open = opening(raw);
+        self.open = super::open_tag(raw)?;
         scope.set(&mut self.open, XLINKNS, "xlink", "href", Some(href));
         if let Some(title) = target.title {
             target.changed |= scope
@@ -265,12 +297,13 @@ impl Pieces<'_> {
             scope.set(&mut self.open, OFFICENS, "office", "title", title);
         }
         scope.set(&mut self.open, TEXTNS, "text", "style-name", None);
+        self.inherited = scope.inherited(&self.open);
         let tag = StartTag::parse(&self.open)?;
         self.more = tag.write(&[], false, true);
         self.close = format!("</{}>", tag.name);
         Ok(())
     }
-    fn text(&mut self, out: &mut String, text: &str) -> Result<()> {
+    fn text(&mut self, out: &mut String, text: &str, scope: &Bindings<'_>) -> Result<()> {
         // Every control can require another copy of a long URL.
         if out.len() + self.open.len() + text.len() + self.close.len()
             > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
@@ -280,8 +313,22 @@ impl Pieces<'_> {
             ));
         }
         out.push_str(if self.first { &self.open } else { &self.more });
+        for (prefix, uri) in &self.inherited {
+            if scope.uri(prefix) != Some(uri.as_str()) {
+                let key = if prefix.is_empty() {
+                    "xmlns".to_owned()
+                } else {
+                    format!("xmlns:{prefix}")
+                };
+                out.insert_str(
+                    out.len() - 1,
+                    &format!(r#" {key}="{}""#, escape_attribute(uri)),
+                );
+            }
+        }
         self.first = false;
         out.push_str(text);
+        self.last_end = out.len();
         out.push_str(&self.close);
         Ok(())
     }
@@ -296,7 +343,7 @@ impl Pieces<'_> {
     ) -> Result<()> {
         let mut scope = Bindings(inherited.0.clone());
         let mut marks = Vec::new();
-        let mut wrapped = false;
+        let mut wrapped = None;
         let replacing = new_text.is_some();
         let mut reader = Reader::from_str(body);
         let mut cursor = 0;
@@ -313,14 +360,14 @@ impl Pieces<'_> {
                     self.emit(out, value, prefix, None, &scope, target)?;
                 } else if !replacing {
                     let chunk = &body[cursor..start];
-                    if chunk.trim().is_empty() {
-                        // Literal inter-element whitespace collapses to a
-                        // single space. Impress ignores an all-space link.
-                        if !self.first && start < body.len() {
-                            out.push_str(&format!("<{prefix}:s/>"));
-                        }
+                    if chunk.trim().is_empty()
+                        || (chunk.contains('&') && unescape(chunk.as_bytes()).trim().is_empty())
+                    {
+                        // Keep collapsible whitespace outside the anchor. A
+                        // text:s here would force indentation to be visible.
+                        out.push_str("&#32;");
                     } else {
-                        self.text(out, chunk)?;
+                        self.text(out, chunk, &scope)?;
                     }
                 }
             }
@@ -336,35 +383,50 @@ impl Pieces<'_> {
                     let derived = style.and_then(|_| self.styles.next());
                     if local == b"a" {
                         self.begin(target, &scope, raw)?;
-                        let inner =
-                            body[cursor..].starts_with('<') && !body[cursor..].starts_with("</");
-                        if inner && raw.contains("xmlns") || derived.is_some() {
-                            let mut span = format!("<{prefix}:span>");
+                        // Mixed content can start with character data. Only a
+                        // closing tag as the first markup rules out descendants.
+                        let carry = !empty
+                            && raw.contains("xmlns")
+                            && body[cursor..]
+                                .split_once('<')
+                                .is_some_and(|(_, rest)| !rest.starts_with('/'));
+                        if carry || derived.is_some() {
+                            let wrapper = span_for(raw)?;
+                            let mut span = format!("<{wrapper}>");
                             carry_bindings(raw, "", &mut span);
                             if let Some(name) = derived {
                                 scope.set(&mut span, TEXTNS, prefix, "style-name", Some(name));
                             }
                             out.push_str(&span);
-                            wrapped = true;
+                            wrapped = Some(wrapper);
                         }
                         if empty && !replacing {
-                            self.text(out, "")?;
+                            self.text(out, "", &scope)?;
                         }
                     } else if !replacing || local == b"span" {
-                        let mut tag = opening(raw);
+                        let mut tag = raw.to_owned();
+                        // A newly encoded whitespace control can end up under
+                        // a relocated span that rebinds the document prefix.
+                        if matches!(local, b"s" | b"tab" | b"line-break")
+                            && e.name()
+                                .prefix()
+                                .is_some_and(|p| p.as_ref() == prefix.as_bytes())
+                            && scope.uri(prefix).is_some_and(|uri| uri != TEXTNS)
+                        {
+                            let at = 1 + e.name().as_ref().len();
+                            tag.insert_str(at, &format!(r#" xmlns:{prefix}="{TEXTNS}""#));
+                        }
                         if let Some(style) = derived {
                             scope.set(&mut tag, TEXTNS, prefix, "style-name", Some(style));
-                        }
-                        if empty {
-                            tag.insert(tag.len() - 1, '/');
                         }
                         out.push_str(&tag);
                     }
                     if empty {
                         scope.0.truncate(mark);
-                        if local == b"a" && wrapped {
-                            out.push_str(&format!("</{prefix}:span>"));
-                            wrapped = false;
+                        if local == b"a"
+                            && let Some(name) = wrapped.take()
+                        {
+                            out.push_str(&format!("</{name}>"));
                         }
                     } else {
                         marks.push(mark);
@@ -373,9 +435,16 @@ impl Pieces<'_> {
                 Event::End(e) => {
                     scope.0.truncate(marks.pop().unwrap_or(0));
                     if e.local_name().as_ref() == b"a" {
-                        if wrapped {
-                            out.push_str(&format!("</{prefix}:span>"));
-                            wrapped = false;
+                        // Only the final emitted piece owns the original end tag.
+                        if !self.first && target.href.is_some() && self.close != body[start..cursor]
+                        {
+                            out.replace_range(
+                                self.last_end..self.last_end + self.close.len(),
+                                &body[start..cursor],
+                            );
+                        }
+                        if let Some(name) = wrapped.take() {
+                            out.push_str(&format!("</{name}>"));
                         }
                     } else if !replacing || e.local_name().as_ref() == b"span" {
                         out.push_str(&body[start..cursor]);
@@ -383,14 +452,14 @@ impl Pieces<'_> {
                 },
                 Event::CData(_) if replacing => {},
                 Event::Eof => break,
-                Event::CData(_) => self.text(out, &body[start..cursor])?,
+                Event::CData(_) => self.text(out, &body[start..cursor], &scope)?,
                 _ => out.push_str(&body[start..cursor]),
             }
         }
         if let Some(value) = new_text {
             self.emit(out, value, prefix, None, &scope, target)?;
         } else if self.first {
-            self.text(out, "")?;
+            self.text(out, "", &scope)?;
         }
         Ok(())
     }

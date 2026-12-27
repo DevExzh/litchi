@@ -593,3 +593,299 @@ fn find_matches_projected_space_counts_and_consumes_whole_controls() {
         visible(&saved, "New", URL);
     }
 }
+
+#[test]
+fn moved_descendants_keep_anchor_bindings_after_leading_text() {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    for before in ["Read ", "Read<text:s/>", "<![CDATA[Read ]]>"] {
+        let f = deck(&format!(
+            r#"<text:span><text:a xlink:href="{URL}" xmlns:loext="urn:ext">{before}<text:span loext:flag="retain">docs</text:span></text:a></text:span>"#
+        ));
+        for file in [
+            f.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+            f.set(LINK, props! {Key::wire("link")=>"none"}).unwrap(),
+            f.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+            replace(&f, "docs", "other"),
+        ] {
+            let xml = markup(&file);
+            let mut reader = NsReader::from_str(&xml);
+            let mut found = false;
+            loop {
+                match reader.read_event().unwrap() {
+                    Event::Start(e) | Event::Empty(e)
+                        if e.try_get_attribute("loext:flag").unwrap().is_some() =>
+                    {
+                        let (uri, _) = reader
+                            .resolver()
+                            .resolve_attribute(quick_xml::name::QName(b"loext:flag"));
+                        assert!(
+                            matches!(uri,ResolveResult::Bound(u) if u.as_ref()==b"urn:ext"),
+                            "{xml}"
+                        );
+                        found = true;
+                    },
+                    Event::Eof => break,
+                    _ => {},
+                }
+            }
+            assert!(found);
+        }
+    }
+}
+
+fn displayed(file: &File) -> String {
+    file.get("/slide[1]/shape[1]/p[1]")
+        .unwrap()
+        .view()
+        .text()
+        .unwrap()
+        .unwrap()
+        .into_owned()
+}
+
+#[test]
+fn find_uses_displayed_text_for_plain_styled_and_linked_whitespace() {
+    for sep in ["  ", "\n", "\t \r\n", "&#32;  ", "&#xA;", " \u{a0}"] {
+        let raw = format!("  Read{sep}docs   ");
+        for body in [
+            raw.clone(),
+            format!("<text:span>{raw}</text:span>"),
+            format!(r#"<text:a xlink:href="{URL}">{raw}</text:a>"#),
+            format!("<![CDATA[{raw}]]>")
+                .replace("&#32;", " ")
+                .replace("&#xA;", "\n"),
+        ] {
+            let f = deck(&body);
+            assert_eq!(displayed(&f), "Read docs", "{body:?}");
+            assert_eq!(
+                displayed(&replace(&f, "Read", "Show")),
+                "Show docs",
+                "{body:?}"
+            );
+            assert_eq!(
+                displayed(&replace(&f, "Read docs", "New")),
+                "New",
+                "{body:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn consuming_a_visible_gap_also_consumes_its_collapsed_source() {
+    for linked in [false, true] {
+        let wrap = |word: &str| {
+            if linked {
+                format!(r#"<text:span><text:a xlink:href="{URL}">{word}</text:a></text:span>"#)
+            } else {
+                format!("<text:span>{word}</text:span>")
+            }
+        };
+        for (left, gap, right) in [
+            ("Read", " ", "docs"),
+            ("Read", "\n   ", "docs"),
+            ("Read", "<text:span>  </text:span>", "docs"),
+            ("Read ", "", " docs"),
+            ("Read ", "   ", " docs"),
+            ("Read", "<text:s/>", "docs"),
+        ] {
+            let body = format!("{}{gap}{}!", wrap(left), wrap(right));
+            let f = deck(&body);
+            assert_eq!(displayed(&f), "Read docs!");
+            for (old, new) in [
+                ("Read docs", "New"),
+                ("ad d", "X"),
+                ("Read ", "See"),
+                (" docs", ""),
+                ("Read", "Show"),
+            ] {
+                let saved = replace(&f, old, new);
+                assert_eq!(
+                    displayed(&saved),
+                    "Read docs!".replace(old, new),
+                    "{body} {old:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_inline_text_never_expands_indentation_between_spans() {
+    for gap in ["  ", "\n  ", "&#32;"] {
+        let f = deck(&format!(
+            r#"<text:a xlink:href="{URL}"><text:span>Read </text:span>{gap}<text:span> docs</text:span></text:a>!"#
+        ));
+        assert_eq!(displayed(&f), "Read docs!");
+        for changed in [
+            f.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+            f.set(FIRST, props! {Key::wire("bold")=>true}).unwrap(),
+            replace(&f, "docs", "docs"),
+        ] {
+            assert_eq!(displayed(&changed), "Read docs!");
+        }
+        assert_eq!(displayed(&replace(&f, "Read", "Show")), "Show docs!");
+        assert_eq!(displayed(&replace(&f, "Read docs", "New")), "New!");
+    }
+}
+
+#[test]
+fn source_attribute_layout_survives_link_and_run_edits() {
+    let private = "  xmlns:z = 'urn:other'\n z:extra = 'Keep &amp;  me'  ";
+    for sep in ["  ", "\t", "\r\n "] {
+        let anchor = format!(
+            "<text:a xlink:href = '{URL}'{sep}xlink:type='simple'{private}>Read docs</text:a>"
+        );
+        for body in [
+            anchor.clone(),
+            format!("<text:span{private}>{anchor}</text:span>"),
+            format!(
+                "<text:a xlink:href='{URL}'><text:span{private}>Read docs</text:span></text:a>"
+            ),
+        ] {
+            let file = deck(&body);
+            for changed in [
+                file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+                file.set(LINK, props! {Key::wire("link")=>TARGET}).unwrap(),
+                file.set(FIRST, props! {Key::wire("text")=>"New"}).unwrap(),
+                replace(&file, "Read", "Show"),
+            ] {
+                let xml = markup(&changed);
+                assert!(xml.contains(private), "{xml}");
+                if body.contains("xlink:type") {
+                    assert!(xml.contains(&format!("{sep}xlink:type='simple'")));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_span_keeps_its_lexemes_and_inherited_style_prefix() {
+    let attrs = "  xmlns:z = 'urn:private'\t z:flag = 'unchanged'  z:style-name='keep'";
+    for name in ["t", "text"] {
+        let source = format!(
+            r#"<text:span xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"{attrs}  {name}:style-name = 'T1' >Read docs</text:span>"#
+        );
+        let f = deck(&source);
+        let changed = f.set(FIRST, props! {Key::wire("size")=>"19pt"}).unwrap();
+        assert_eq!(
+            prop(&reopen(&changed), FIRST, "size").as_deref(),
+            Some("19pt")
+        );
+        let raw = markup(&changed);
+        assert!(raw.contains(attrs), "{raw}");
+        assert!(raw.contains(&format!("  {name}:style-name = '")));
+        let edited = f
+            .set(FIRST, props! {Key::wire("text")=>"One  two"})
+            .unwrap();
+        assert!(markup(&edited).contains(attrs));
+        assert_eq!(displayed(&edited), "One  two");
+    }
+}
+
+#[test]
+fn moving_a_link_respects_shadowed_names_on_both_sides() {
+    let ns = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+    let mixed = format!(
+        r#"<t:a xlink:href="{URL}" xmlns:t="{ns}" xmlns:text="urn:private">Read <t:span text:keep="private">docs</t:span></t:a>"#
+    );
+    for body in [
+        mixed.clone(),
+        format!("<text:span>{mixed}</text:span>"),
+        format!(
+            r#"<text:a xlink:href="{URL}"><text:span xmlns:xlink="urn:private" xlink:keep="private">Read docs</text:span></text:a>"#
+        ),
+        format!(
+            r#"<text:a xlink:href="{URL}">Read <text:span xmlns:xlink="urn:private" xlink:keep="private">docs</text:span></text:a>"#
+        ),
+    ] {
+        let file = deck(&body);
+        for (changed, expected) in [
+            (
+                file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+                URL,
+            ),
+            (
+                file.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+                TARGET,
+            ),
+            (replace(&file, "docs", "news"), URL),
+        ] {
+            let saved = reopen(&changed);
+            assert_eq!(
+                prop(&saved, FIRST, "link").as_deref(),
+                Some(expected),
+                "{}",
+                markup(&saved)
+            );
+            assert!(markup(&saved).contains(r#":keep="private""#));
+        }
+    }
+}
+
+#[test]
+fn new_space_controls_keep_the_text_namespace_under_a_shadowing_span() {
+    let ns = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+    let alias = format!(r#"xmlns:t="{ns}" xmlns:text="urn:private""#);
+    let link = format!(
+        r#"<t:a {alias} xlink:href="{URL}">Read <t:span text:keep="Y">docs</t:span></t:a>"#
+    );
+    for body in [
+        link.clone(),
+        format!("<text:span>{link}</text:span>"),
+        format!(r#"<text:a xlink:href="{URL}">Read <t:span {alias}>docs</t:span></text:a>"#),
+        format!(r#"<text:a xlink:href="{URL}"><t:span {alias}>Read docs</t:span></text:a>"#),
+        format!(r#"<t:span {alias}>Read docs</t:span>"#),
+    ] {
+        let file = deck(&body);
+        let saved = file
+            .set(FIRST, props! {Key::wire("text")=>"Test  new"})
+            .unwrap();
+        assert_eq!(displayed(&reopen(&saved)), "Test  new", "{body}");
+        let replacement = replace(&file, "docs", "new   words");
+        assert_eq!(displayed(&replacement), "Read new   words", "{body}");
+        let repeated = replacement
+            .set(FIRST, props! {Key::wire("italic")=>true})
+            .unwrap();
+        assert_eq!(displayed(&reopen(&repeated)), "Read new   words", "{body}");
+    }
+}
+
+#[test]
+fn relocated_link_and_span_end_tags_retain_legal_spacing() {
+    let close = "</text:a  >";
+    let outer = "</text:span\n >";
+    for body in [
+        format!(r#"<text:span><text:a xlink:href="{URL}">Read docs{close}{outer}"#),
+        format!(r#"<text:a xlink:href="{URL}"><text:span>Read docs{outer}{close}"#),
+    ] {
+        let changed = replace(&deck(&body), "Read", "Show");
+        let xml = markup(&changed);
+        assert!(xml.contains(close) && xml.contains(outer), "{xml}");
+        assert_eq!(displayed(&changed), "Show docs");
+    }
+}
+
+#[test]
+fn edits_preserve_one_visible_gap_in_impress_and_in_the_paragraph() {
+    let a = |text: &str| format!(r#"<text:a xlink:href="{URL}">{text}</text:a>"#);
+    for body in [
+        format!("{}{}", a("Read "), a(" docs")),
+        format!(
+            "<text:span>{}</text:span><text:span>{}</text:span>",
+            a("Read "),
+            a(" docs")
+        ),
+        "<text:span>Read </text:span><text:span> docs</text:span>".to_string(),
+        a("<text:span>Read </text:span><text:span> docs</text:span>"),
+    ] {
+        let saved = replace(&deck(&body), "Read", "Show");
+        assert_eq!(displayed(&saved), "Show docs");
+        // Impress counts a leading literal space independently from the
+        // preceding explicit space, even across a formatting boundary.
+        assert!(!markup(&saved).contains("> docs"), "{}", markup(&saved));
+    }
+    let file = deck(&format!("{} {}!", a("Read"), a("docs")));
+    assert_eq!(displayed(&replace(&file, "Read", "")), " docs!");
+}

@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS users can insert sized or hidden rows and columns, edit named range scopes and comments, add typed cells with hyperlinks, read array formula ranges, create hidden sheets and control validation dropdowns.
+- XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
+- Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
 - XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.
 - XLSX, XLSB and XLS dumps warn once per sheet about each kind of content they leave out: notes, conditional formats, data validation, hyperlinks, merged cells, panes, page settings and breaks, protection and drawings. They also name defined names they leave out.
@@ -543,6 +546,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The release CLI is smaller because document formats share sorting code for short lists of properties and cell types.
 - In DOC files, `/body/*` and `body > *` include the final section, as in DOCX, so formatting or replacing text through them is refused. Select the paragraphs with `/body > p` instead.
 - The `name` of an XLSX, DOCX or PPTX chart series that refers to a cell is the text the file stores for that cell. It was the reference itself, which `nameRef` still gives.
 - The iWork schema generator now groups projections and checks by subject while preserving generated types and public names.
@@ -976,7 +980,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS preserves written parentheses and numeric literals. XLSB applies signs before percent and evaluates powers left to right. Reapplying a displayed XLS or XLSB formula preserves its tokens and cached result. PPTX additions keep line breaks and table widths, and dumps flag omitted notes. RTF style paths accept spaces. ODF errors distinguish missing passwords from unsupported encryption.
 - Keynote edits report the correct nesting depth for deeply grouped fields, and Numbers formula names can be read when a caller sets a low input limit.
 - Edits preserve automatic chart titles, ODS row visibility and merged PPTX table spans. PPTX connectors reject missing target IDs, RTF styles reject symbol fonts, spreadsheet cell errors explain how to proceed, and new XLSB workbooks use bottom alignment.
-- ODP hyperlinks retain their visible text, repeated spaces, tabs and line breaks in Impress and PowerPoint after formatting or a URL change. Find and replace keeps spaces and formatting across linked spans. Changing a split link updates each URL while preserving its tooltip and identifiers. Edits that would discard objects inside a link are refused. New tables match the size of their rows and columns. Reapplying a font weight leaves ODP files unchanged when other scripts have no override.
+- ODP hyperlinks retain their visible text, repeated spaces, tabs and line breaks in Impress and PowerPoint after formatting or a URL change. Find and replace matches the displayed text and keeps spacing and formatting across linked spans. Edits preserve local namespace bindings and accept spacing around XML attributes. Changing a split link updates each URL while preserving its tooltip and identifiers. Edits that would discard objects inside a link are refused. New tables match the size of their rows and columns. Reapplying a font weight leaves ODP files unchanged when other scripts have no override.
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.

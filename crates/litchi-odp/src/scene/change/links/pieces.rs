@@ -1,6 +1,7 @@
 //! Split a hyperlink into the same replaceable units as ordinary text runs.
 //! Only an edit needs this index. Keep the literal spaces at span boundaries.
 use super::{Cursor, Event, Reader, Result, Run, TEXTNS, encode, unescape};
+use crate::scene::{Paragraph, scan::Projection};
 use std::ops::Range;
 
 enum Piece {
@@ -56,6 +57,8 @@ fn pieces(body: &str) -> Result<Vec<(Range<usize>, Piece)>> {
 pub struct InlineText<'a> {
     xml: &'a str,
     scope: Cursor<'a>,
+    projected: Projection,
+    length: usize,
 }
 
 impl<'a> InlineText<'a> {
@@ -65,24 +68,42 @@ impl<'a> InlineText<'a> {
         Self {
             xml,
             scope: Cursor::new(xml),
+            projected: Projection::default(),
+            length: usize::MAX,
         }
     }
 
-    /// Return the same text segments the link writer will splice.
-    pub fn pieces(&mut self, run: &Run) -> Option<Vec<String>> {
+    /// Share whitespace state across runs. The paragraph length excludes
+    /// its last collapsible space, exactly as in the scene reader.
+    pub fn begin(&mut self, paragraph: &Paragraph) {
+        self.projected = Projection::default();
+        self.length = paragraph.text().len();
+    }
+
+    /// For each editable source range, return its visible text and whether
+    /// it starts with collapsible source whitespace.
+    pub fn projected_pieces(&mut self, run: &Run) -> Option<Vec<(String, bool)>> {
         let body = self.xml.get(run.content.clone())?;
         let mut result = Vec::new();
         for (at, kind) in pieces(body).ok()? {
             let start = run.content.start + at.start;
             let raw = &body[at];
-            let text = match kind {
-                Piece::Data => raw
-                    .strip_prefix("<![CDATA[")?
-                    .strip_suffix("]]>")?
-                    .to_owned(),
-                Piece::Text => unescape(raw.as_bytes()),
-                Piece::Tab => "\t".into(),
-                Piece::Break => "\n".into(),
+            let old = self.projected.value.len();
+            let mut literal = false;
+            match kind {
+                Piece::Data | Piece::Text => {
+                    let decoded;
+                    let text = if matches!(kind, Piece::Data) {
+                        raw.strip_prefix("<![CDATA[")?.strip_suffix("]]>")?
+                    } else {
+                        decoded = unescape(raw.as_bytes());
+                        &decoded
+                    };
+                    literal = text.starts_with(char::is_whitespace);
+                    self.projected.push_text(text);
+                },
+                Piece::Tab => self.projected.push_explicit('\t', 1),
+                Piece::Break => self.projected.push_explicit('\n', 1),
                 Piece::Space => {
                     let mut scope = self.scope.before(start).ok()?;
                     scope.enter(raw);
@@ -93,12 +114,26 @@ impl<'a> InlineText<'a> {
                     if count > crate::scene::scan::MAX_SPACES {
                         return None;
                     }
-                    " ".repeat(count)
+                    self.projected.push_explicit(' ', count);
                 },
-            };
-            result.push(text);
+            }
+            let end = self.length.min(self.projected.value.len());
+            let value = self.projected.value.get(old.min(end)..end)?;
+            result.push((value.to_owned(), literal));
         }
         Some(result)
+    }
+
+    /// The visible segments of a single run in isolation.
+    pub fn pieces(&mut self, run: &Run) -> Option<Vec<String>> {
+        self.projected = Projection::default();
+        self.length = run.text.len();
+        Some(
+            self.projected_pieces(run)?
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect(),
+        )
     }
 }
 
@@ -119,4 +154,32 @@ pub(super) fn rewrite_pieces(body: &str, prefix: &str, edits: &[(usize, &str)]) 
     }
     out.push_str(&body[cursor..]);
     Ok(out)
+}
+
+impl super::Planner<'_> {
+    pub(super) fn replace_pieces(
+        &mut self,
+        run: &Run,
+        prefix: &str,
+        edits: &[(usize, &str)],
+    ) -> Result<()> {
+        use super::Fragment;
+        let parts = pieces(&self.xml[run.content.clone()])?;
+        for &(index, text) in edits {
+            let (at, _) = parts
+                .get(index)
+                .ok_or_else(|| super::super::missing("text piece"))?;
+            let range = run.content.start + at.start..run.content.start + at.end;
+            let encoded = encode(prefix, text)?;
+            let fragment = if encoded.markup.is_empty() {
+                Fragment::Delete
+            } else if encoded.plain {
+                Fragment::Text(encoded.markup)
+            } else {
+                Fragment::Markup(encoded.markup)
+            };
+            self.push(range, fragment);
+        }
+        Ok(())
+    }
 }

@@ -4,13 +4,9 @@
 //! The leaf scene lists every story: a drawing object's text (group members
 //! included), each table cell's text and each notes page's objects. A
 //! paragraph's runs are one group; a hyperlink is a group of its own and a
-//! field (page number, date, bookmark) a boundary that is not searched. A run whose markup holds
-//! only text, spaces, tabs and breaks is rewritten whole by one leaf
-//! `SetRunText` change, which keeps the run's own style; a run holding other
-//! markup (a nested span or a field inside a span) is fixed: a find that
-//! touches it is refused and merge leaves it. Format properties are
-//! refused. Every change is one scene change of one checked splice and one
-//! commit.
+//! field a boundary that is not searched. The edit surface and writer
+//! index the same segments of character data and ODF controls. Matches
+//! keep the style of their first character, even in split hyperlinks.
 //!
 //! Scope: the presentation searches every slide and notes page (OfficeCLI's
 //! root fan-out); a slide its objects; an object, table, row, cell,
@@ -38,34 +34,49 @@ struct Key {
     story: StoryRef,
     paragraph: usize,
     run: usize,
-    piece: Option<usize>,
+    piece: usize,
+    literal: bool,
 }
 
 impl Key {
     fn change(&self, text: String) -> Change {
-        let Self {
-            story,
-            paragraph,
-            run,
-            piece,
-        } = self;
-        if let Some(piece) = piece {
-            Change::SetLinkPiece {
-                story: story.clone(),
-                paragraph: *paragraph,
-                run: *run,
-                piece: *piece,
-                text,
-            }
-        } else {
-            Change::SetRunText {
-                story: story.clone(),
-                paragraph: *paragraph,
-                run: *run,
-                text,
+        Change::SetLinkPiece {
+            story: self.story.clone(),
+            paragraph: self.paragraph,
+            run: self.run,
+            piece: self.piece,
+            text,
+        }
+    }
+}
+
+fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<Change> {
+    // Encoding the previous piece can turn a literal end space into
+    // text:s, or leave a gap at the start of the paragraph. Rewrite the
+    // other side of that boundary from the same projection so Impress
+    // neither doubles the gap nor drops it.
+    let mut out = Vec::with_capacity(changes.len());
+    let mut changes = changes.into_iter().peekable();
+    while let Some(change) = changes.next() {
+        let i = change.run;
+        let boundary = runs[i].text.ends_with(char::is_whitespace) || change.text.is_empty();
+        out.push(keys[i].change(change.text));
+        if boundary {
+            let end = changes.peek().map_or(keys.len(), |next| next.run);
+            for j in i + 1..end {
+                if runs[j].group != runs[i].group || !runs[j].editable || !runs[j].scoped {
+                    break;
+                }
+                if keys[j].literal {
+                    out.push(keys[j].change(runs[j].text.to_string()));
+                }
+                if !runs[j].text.is_empty() {
+                    break;
+                }
             }
         }
     }
+    out
 }
 
 /// Find and replace text below `target`.
@@ -96,10 +107,7 @@ pub(crate) fn find_replace(
         let content = file.content_xml()?;
         let (runs, keys) = surface_of(scene, content, (!every).then_some(ranges.as_slice()));
         let (changes, matches) = surface::find(&runs, spec, replacement, FileFormat::Odp, limits)?;
-        let changes: Vec<Change> = changes
-            .into_iter()
-            .map(|change| keys[change.run].change(change.text))
-            .collect();
+        let changes = edits(&runs, &keys, changes);
         Ok((commit_changes(file, &changes, limits)?, matches))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Odp));
@@ -126,10 +134,7 @@ pub(crate) fn merge(
         if changes.is_empty() {
             return Ok((None, summary));
         }
-        let changes: Vec<Change> = changes
-            .into_iter()
-            .map(|change| keys[change.run].change(change.text))
-            .collect();
+        let changes = edits(&runs, &keys, changes);
         Ok((Some(commit_changes(file, &changes, limits)?), summary))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Odp));
@@ -289,9 +294,11 @@ impl<'s> Surface<'s, '_, '_> {
             self.group += 1;
             // Impress can split one link into sibling runs with the same
             // target, sometimes with a separate span for explicit spaces.
+            self.inline.begin(paragraph);
             let mut previous_link = None;
             for (position, run) in paragraph.runs().iter().enumerate() {
                 let own = run.range();
+                let parts = self.inline.projected_pieces(run);
                 let (editable, alone) = match run.kind() {
                     RunKind::Text => (true, false),
                     RunKind::Span => (
@@ -329,38 +336,31 @@ impl<'s> Surface<'s, '_, '_> {
                         .iter()
                         .any(|scope| scope.start <= own.start && own.end <= scope.end)
                 });
-                let key = |piece| Key {
-                    story: at.clone(),
-                    paragraph: index,
-                    run: position,
-                    piece,
-                };
-                if alone
-                    && editable
-                    && let Some(parts) = self.inline.pieces(run)
-                {
-                    for (piece, text) in parts.into_iter().enumerate() {
-                        self.runs.push(Run::new(text, self.group).scoped(scoped));
-                        self.keys.push(key(Some(piece)));
+                if let Some(parts) = parts {
+                    for (piece, (text, literal)) in parts.into_iter().enumerate() {
+                        self.runs
+                            .push(Run::new(text, self.group).scoped(scoped).editable(editable));
+                        self.keys.push(Key {
+                            story: at.clone(),
+                            paragraph: index,
+                            run: position,
+                            piece,
+                            literal,
+                        });
                     }
                 } else {
-                    // The run projection trims boundary spaces even when
-                    // the paragraph retains them between two styled spans.
-                    let text = if editable
-                        && !alone
-                        && let Some(mut parts) = self.inline.pieces(run)
-                    {
-                        std::borrow::Cow::Owned(if parts.len() == 1 {
-                            parts.pop().unwrap()
-                        } else {
-                            parts.concat()
-                        })
-                    } else {
-                        std::borrow::Cow::Borrowed(run.text())
-                    };
-                    self.runs
-                        .push(Run::new(text, self.group).scoped(scoped).editable(editable));
-                    self.keys.push(key(None));
+                    self.runs.push(
+                        Run::new(run.text(), self.group)
+                            .scoped(scoped)
+                            .editable(false),
+                    );
+                    self.keys.push(Key {
+                        story: at.clone(),
+                        paragraph: index,
+                        run: position,
+                        piece: 0,
+                        literal: false,
+                    });
                 }
                 if alone {
                     previous_link = run
