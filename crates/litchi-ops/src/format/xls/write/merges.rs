@@ -205,7 +205,7 @@ impl WriteCommit {
                 ));
             }
             self.after = self.after.with_package(package)?;
-            self.patch = StepPatch::WithFeatures(Box::new(self.patch), patch);
+            self.patch = StepPatch::Sequence(Box::new((self.patch, StepPatch::Features(patch))));
         }
         Ok(self)
     }

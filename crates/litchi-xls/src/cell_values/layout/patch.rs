@@ -256,7 +256,7 @@ pub(in crate::cell_values) fn verify_layout_readback(
                         },
                         _ => 0,
                     };
-                    let (actual, end) = layout::find_row(stream, offset, *row)?;
+                    let (actual, end, _) = layout::find_row(stream, offset, *row)?;
                     cursor = Some((workbook_index, *row, end));
                     actual == *after
                 } else {

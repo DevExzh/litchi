@@ -4,7 +4,7 @@
 pub(crate) mod autofit;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod cell_add;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod cell_type;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod chart;
