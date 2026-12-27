@@ -8,17 +8,18 @@ use super::xlsx::Input;
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = Indexed<'i>>>;
 type Indexed<'i> = (usize, BatchItem<'i>);
 
-/// A dump alternates an empty box and the assignment of its paragraphs.
+/// Group run appends or a dump's alternating box and text commands.
 /// A declined group goes back through the normal dispatcher exactly once,
 /// including its warning policy and its original wire indices.
 #[derive(Default)]
-pub(super) struct Pairs<'i> {
+pub(super) struct Appends<'i> {
     first: usize,
     retry: std::vec::IntoIter<BatchItem<'i>>,
 }
 
 fn run(item: &BatchItem<'_>) -> bool {
     Verb::of(item) == Verb::Add
+        && item.parent.is_some()
         && item
             .kind
             .as_deref()
@@ -43,7 +44,26 @@ fn text(item: &BatchItem<'_>) -> bool {
         })
 }
 
-impl<'i> Pairs<'i> {
+// The command stream can be a lazy iterator. Stop buffering before the
+// staged byte budget runs out and let the next command start a new group.
+fn fits(item: &BatchItem<'_>, remaining: &mut usize) -> bool {
+    let bytes = size_of::<BatchItem<'_>>()
+        + item.path.as_deref().map_or(0, str::len)
+        + item.parent.as_deref().map_or(0, str::len);
+    let bytes = item.props.as_ref().map_or(bytes, |props| {
+        props.iter().fold(bytes, |size, (key, value)| {
+            size.saturating_add(key.as_str().len())
+                .saturating_add(value.as_text().map_or(0, str::len))
+        })
+    });
+    let Some(left) = remaining.checked_sub(bytes) else {
+        return false;
+    };
+    *remaining = left;
+    true
+}
+
+impl<'i> Appends<'i> {
     pub(super) fn buffered(&self) -> bool {
         self.retry.len() != 0
     }
@@ -52,9 +72,10 @@ impl<'i> Pairs<'i> {
         &mut self,
         source: &mut Input<'_, 'i>,
         edit: &mut Edit,
-        limit: usize,
+        limits: crate::transaction::SemanticLimits,
         results: &mut Vec<ItemResult>,
     ) -> Result<Option<Indexed<'i>>> {
+        let limit = limits.max_operations();
         loop {
             if let Some(item) = self.retry.next() {
                 self.first += 1;
@@ -63,18 +84,23 @@ impl<'i> Pairs<'i> {
             let Some((first, item)) = source.next() else {
                 return Ok(None);
             };
+            let mut remaining = limits.max_staged_bytes();
             if run(&item)
                 && source
                     .peek()
                     .is_some_and(|(i, next)| *i < limit && run(next) && next.parent == item.parent)
+                && fits(&item, &mut remaining)
             {
                 let mut group = vec![item];
-                while let Some((_, next)) = source
-                    .next_if(|(i, next)| *i < limit && run(next) && next.parent == group[0].parent)
-                {
+                while let Some((_, next)) = source.next_if(|(i, next)| {
+                    *i < limit
+                        && run(next)
+                        && next.parent == group[0].parent
+                        && fits(next, &mut remaining)
+                }) {
                     group.push(next);
                 }
-                if publish(edit, &group, results)? == 0 {
+                if group.len() == 1 || publish(edit, &group, results)? == 0 {
                     self.first = first;
                     self.retry = group.into_iter();
                 }
@@ -85,13 +111,18 @@ impl<'i> Pairs<'i> {
                     .peek()
                     .is_some_and(|(i, next)| *i < limit && text(next))
                 || !edit.starts_pptx_shapes(&item)
+                || !fits(&item, &mut remaining)
             {
                 return Ok(Some((first, item)));
             }
             let mut group = vec![item];
-            while let Some((_, set)) = source.next_if(|(i, next)| *i < limit && text(next)) {
+            while let Some((_, set)) =
+                source.next_if(|(i, next)| *i < limit && text(next) && fits(next, &mut remaining))
+            {
                 group.push(set);
-                let Some((_, add)) = source.next_if(|(i, next)| *i < limit && shape(next)) else {
+                let Some((_, add)) = source
+                    .next_if(|(i, next)| *i < limit && shape(next) && fits(next, &mut remaining))
+                else {
                     break;
                 };
                 group.push(add);
@@ -103,9 +134,11 @@ impl<'i> Pairs<'i> {
             } else {
                 0
             };
-            self.first = first + count;
-            group.drain(..count);
-            self.retry = group.into_iter();
+            if count < group.len() {
+                self.first = first + count;
+                group.drain(..count);
+                self.retry = group.into_iter();
+            }
         }
     }
 }

@@ -366,7 +366,7 @@ impl Pptx {
         let located = text_body(paragraph).ok()?;
         let path = crate::node::Project::path(&resolved).to_string();
         let at = paragraph.paragraph()?.runs.len();
-        let mut runs = Vec::new();
+        let mut runs = Vec::with_capacity(items.len());
         let mut remaining = limits.max_staged_bytes();
         for item in items {
             let crate::batch::BatchOp::Add { node, .. } =
@@ -395,8 +395,10 @@ impl Pptx {
             )
             .ok()?;
         let first = first?.get();
-        let mut paths = Vec::with_capacity(runs.len());
-        for i in 0..runs.len() {
+        drop(properties);
+        drop(runs);
+        let mut paths = Vec::with_capacity(items.len());
+        for i in 0..items.len() {
             paths.push(Some(Box::new(child_path(&path, "run", first + i).ok()?)));
         }
         crate::path::resolve::get(

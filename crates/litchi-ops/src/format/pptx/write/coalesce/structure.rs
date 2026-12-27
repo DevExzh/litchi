@@ -197,6 +197,7 @@ impl Pptx {
                 NativeEdit::Eager(e) => e.edit_direct_shapes(pos, batch),
             }
             .ok()?;
+            drop(shapes);
             paths.extend(ordinals.iter().map(|_| None));
             let mut formats = Vec::new();
             for (i, a) in additions.iter().enumerate() {
@@ -229,6 +230,8 @@ impl Pptx {
                 .ok()?;
             }
             if !texts.is_empty() {
+                drop(formats);
+                drop(additions);
                 // Only the newly appended shapes are independent. The slide
                 // ordinal excludes other drawings, the native index includes them.
                 let NativeEdit::Eager(edit) = &mut edit else {
