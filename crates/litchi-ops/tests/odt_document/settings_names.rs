@@ -117,3 +117,33 @@ fn edit_locally_aliased_settings_in_place() {
         assert!(!xml.contains("x:margin="));
     }
 }
+
+#[test]
+fn new_layout_and_master_bind_their_own_prefixes() {
+    let automatic = format!(r#"xmlns:s="{STYLE}" xmlns:f="{FO_NS}""#);
+    let master = format!(r#"xmlns:m="{STYLE}""#);
+    for (auto, masters) in [
+        (automatic.as_str(), ""),
+        (&automatic, master.as_str()),
+        ("", &master),
+        ("", ""),
+    ] {
+        let parts = format!(r#"<o:automatic-styles {auto}/><o:master-styles {masters}/>"#);
+        let styles = format!(
+            r#"<o:document-styles xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" o:version="1.3">{parts}</o:document-styles>"#
+        );
+        for file in [
+            super::packaged_xml(&styles),
+            crate::with_styles("", &parts, "<t:p/>"),
+        ] {
+            edit(
+                file,
+                &[
+                    ("pageWidth", "20cm"),
+                    ("mirrorMargins", "true"),
+                    ("columns", "2"),
+                ],
+            );
+        }
+    }
+}

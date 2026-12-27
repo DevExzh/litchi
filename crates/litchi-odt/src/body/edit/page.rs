@@ -152,10 +152,16 @@ impl BodyEdits {
             if let Some(tag) = page.layout {
                 replace(body.styles, &mut edits, tag, layout_tag(tag), Some(props));
             } else {
-                let start = layout_tag(&format!(r#"<{s}:page-layout {s}:name="pm1">"#));
+                let mut start = layout_tag(&format!(r#"<{s}:page-layout {s}:name="pm1">"#));
+                super::layout::declare(&mut start, prefixes);
                 let layout = format!("{start}{props}</{s}:page-layout>");
-                let master =
-                    format!(r#"<{s}:master-page {s}:name="Standard" {s}:page-layout-name="pm1"/>"#);
+                let m = page.master_style.as_deref().unwrap_or(s);
+                let mut master =
+                    format!(r#"<{m}:master-page {m}:name="Standard" {m}:page-layout-name="pm1""#);
+                if page.master_style.is_none() {
+                    master.push_str(&format!(r#" xmlns:{m}="{}""#, Ns::Style.uri()));
+                }
+                master.push_str("/>");
                 replace(
                     body.styles,
                     &mut self.named_splices,

@@ -189,6 +189,7 @@ impl Index {
         let tag = |at| xml.get(at..xml::tag_end(xml.as_bytes(), at)?);
         let automatic = tag(self.automatic?)?;
         let masters = tag(self.masters?)?;
+        let mut master_style = None;
         let name = {
             let scope = p.scoped(masters)?;
             if !scope.element(masters, Ns::Office, "master-styles") {
@@ -202,6 +203,10 @@ impl Index {
                 }
                 Some(attribute(master, &names, Ns::Style, "page-layout-name")?)
             } else {
+                // A new master cannot inherit a binding from automatic-styles.
+                if scope.is_bound(Ns::Style) {
+                    master_style = Some(scope.prefix(Ns::Style).into());
+                }
                 None
             }
         };
@@ -319,6 +324,7 @@ impl Index {
             prefixes: p,
             automatic,
             masters,
+            master_style,
             layout,
             properties,
             columns,
@@ -339,6 +345,7 @@ pub struct Geometry<'a> {
     scopes: [Option<Box<Prefixes>>; 3],
     pub(crate) automatic: &'a str,
     pub(crate) masters: &'a str,
+    pub(crate) master_style: Option<Box<str>>,
     pub(crate) layout: Option<&'a str>,
     pub(crate) properties: Option<&'a str>,
     pub(crate) columns: Option<&'a str>,
@@ -394,6 +401,10 @@ impl<'a> Geometry<'a> {
             && !matches!(self.get(key).as_deref(), None | Some("all" | "mirrored"))
         {
             return false;
+        }
+        // A new layout supplies its own missing style and FO bindings.
+        if self.layout.is_none() {
+            return key != Property::Gutter || self.gutter_supported;
         }
         names.is_bound(Ns::Style)
             && (if key == Property::Gutter {
