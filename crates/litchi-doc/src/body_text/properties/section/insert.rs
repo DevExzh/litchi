@@ -10,6 +10,7 @@ use crate::tracked_revision::{RevisionEditor, Splices, StorySlot, StoryText};
 pub struct SectionBreaks<'a> {
     edit: &'a mut Edit,
     original: Vec<u8>,
+    start: u32,
     count: usize,
     layouts: Vec<Option<Vec<u8>>>,
 }
@@ -19,15 +20,32 @@ impl Edit {
         self.ensure_operation_capacity()?;
         let mut sections = self.editor.sections().map_err(Error::Invalid)?;
         let count = sections.len();
-        let (_, _, original) = sections
+        let (start, _, original) = sections
             .pop()
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
         Ok(SectionBreaks {
             edit: self,
             original,
+            start,
             count,
             layouts: Vec::new(),
         })
+    }
+
+    pub(crate) fn split_section(&mut self, cp: u32, values: &[SectionValue]) -> Result<Position> {
+        let mut breaks = self.section_breaks()?;
+        if cp < breaks.start
+            || breaks
+                .edit
+                .editor
+                .is_inside_field(StorySlot::Main, cp)
+                .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::StructuralContent));
+        }
+        let at = breaks.stage(values, 1)?;
+        breaks.write(Some(cp))?;
+        Ok(at)
     }
 
     pub(crate) fn append_section(&mut self, values: &[SectionValue]) -> Result<Position> {
@@ -45,10 +63,14 @@ impl SectionBreaks<'_> {
     /// Refuses invalid layout, changes to document-wide note settings and
     /// insertions over the text limit. A failed call leaves the group unchanged.
     pub fn append(&mut self, values: &[SectionValue]) -> Result<Position> {
+        self.stage(values, 2)
+    }
+
+    fn stage(&mut self, values: &[SectionValue], units: usize) -> Result<Position> {
         let editor = &self.edit.editor;
         let count = self.count + self.layouts.len();
         self.edit
-            .ensure_replacement_capacity(2 * (self.layouts.len() + 1))?;
+            .ensure_replacement_capacity(2 * self.layouts.len() + units)?;
         let origin = Origin::Inserted {
             document_notes: editor.document_wide_notes().map_err(Error::Invalid)?,
         };
@@ -63,12 +85,25 @@ impl SectionBreaks<'_> {
     /// # Errors
     /// Refuses tracked or unsupported story dependencies and invalid tables.
     pub fn finish(self) -> Result<()> {
+        self.write(None)
+    }
+
+    fn write(self, paragraph_mark: Option<u32>) -> Result<()> {
         let Some((last, prefix)) = self.layouts.split_last() else {
             return Ok(());
         };
         let edit = self.edit;
-        let end = edit.editor.main_story_cp_len();
-        edit.refuse_tracked(end.saturating_sub(1), end)?;
+        let (end, mut text) = if let Some(cp) = paragraph_mark {
+            edit.refuse_tracked(cp, cp + 1)?;
+            (
+                cp,
+                StoryText::section_mark(&edit.editor, cp).map_err(Error::Invalid)?,
+            )
+        } else {
+            let end = edit.editor.main_story_cp_len();
+            edit.refuse_tracked(end.saturating_sub(1), end)?;
+            (end, StoryText::section_break().map_err(Error::Invalid)?)
+        };
         let mut work = Splices::default();
         let (bounds, exists) = edit.header_bounds(self.count + self.layouts.len())?;
         if exists {
@@ -76,7 +111,6 @@ impl SectionBreaks<'_> {
             RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, bounds);
         }
         let mut candidate = edit.editor.clone();
-        let mut text = StoryText::section_break().map_err(Error::Invalid)?;
         for _ in prefix {
             text.push_section_break().map_err(Error::Invalid)?;
         }
@@ -92,9 +126,22 @@ impl SectionBreaks<'_> {
                 .map_err(Error::Invalid)?;
             cp += 2;
         }
-        candidate
-            .split_final_section(last.as_deref())
-            .map_err(Error::Invalid)?;
-        edit.adopt_stories(candidate, work, self.layouts.len() * 2)
+        if paragraph_mark.is_some() {
+            candidate
+                .split_section_at(end + 1, last.as_deref())
+                .map_err(Error::Invalid)?;
+        } else {
+            candidate
+                .sync_document_character_mark()
+                .map_err(Error::Invalid)?;
+            candidate
+                .split_final_section(last.as_deref())
+                .map_err(Error::Invalid)?;
+        }
+        edit.adopt_stories(
+            candidate,
+            work,
+            text.len().map_err(Error::Invalid)? as usize,
+        )
     }
 }

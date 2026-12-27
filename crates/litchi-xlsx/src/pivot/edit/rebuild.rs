@@ -11,35 +11,12 @@ use crate::pivot::create::{
     view,
 };
 use crate::pivot::reader::reports::{apply, eager, table_names};
-use crate::pivot::{Create, PivotFieldRole, Report};
+use crate::pivot::{Create, Report};
 use crate::raw::worksheet::edit::{Action, Payload, rewrite};
 use crate::sheet::equivalent;
 use crate::sheet::settings::{Commit, attrs};
 use crate::{EditOptions, Package};
 use litchi_opc::constants::relationship_type as rt;
-
-/// Whether a request names the fields of a report.
-fn same_axes(request: &Create, report: &Report) -> bool {
-    let axis = |new: &[String], old: &[PivotFieldRole]| {
-        new.len() == old.len()
-            && (new.iter().zip(old)).all(|(new, old)| equivalent(new.trim(), old.field_name.trim()))
-    };
-    let table = &report.table;
-    axis(&request.rows, &table.row_fields)
-        && axis(&request.cols, &table.column_fields)
-        && axis(&request.filters, &table.filter_fields)
-}
-
-/// Whether a request names the fields and measures of a report.
-fn same(request: &Create, report: &Report) -> bool {
-    let table = &report.table;
-    same_axes(request, report)
-        && request.values.len() == table.data_fields.len()
-        && (request.values.iter().zip(&table.data_fields)).all(|((name, subtotal), old)| {
-            equivalent(name.trim(), old.field_name.trim())
-                && subtotal.to_pivot_value_function() == old.function
-        })
-}
 
 impl Package {
     /// Change a PivotTable by zero-based worksheet and report index into the
@@ -110,7 +87,7 @@ impl Package {
             && same_filter
             && request.source.is_empty()
             && request.position.is_none_or(|at| at == before.start())
-            && same(request, &report);
+            && request.same_fields(&report.table, equivalent);
         if settings_only && !labels_changed {
             apply(&mut stage, sheet, index, &request.settings, true)?;
             return Ok(Commit::new(stage.commit()?));
@@ -120,7 +97,7 @@ impl Package {
         let mut settings = request.settings.clone();
         let (mut outer, mut all) = (settings.subtotals.take(), settings.default_subtotal.take());
         // With other fields, the setting is for all of them as in a new report.
-        if all.is_none() && !same_axes(request, &report) {
+        if all.is_none() && !request.same_axes(&report.table, equivalent) {
             all = outer.take();
         }
         // Named sources can be rebuilt directly, but the refresh-only
