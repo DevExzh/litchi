@@ -325,7 +325,7 @@
         "type": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "value": {

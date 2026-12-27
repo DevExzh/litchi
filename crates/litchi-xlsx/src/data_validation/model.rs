@@ -244,6 +244,11 @@ impl Formula {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         validate_text(&value, MAX_FORMULA_BYTES, "data-validation formula")?;
+        if let Some(reason) =
+            litchi_sheet::formula::rule::text_refusal(litchi_core::FileFormat::Xlsx, &value)
+        {
+            return Err(crate::error::invalid(reason));
+        }
         Ok(Self(value))
     }
 

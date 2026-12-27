@@ -16,6 +16,8 @@ pub(crate) struct Stories {
     pub(crate) notes: [bool; 3],
     positions: VecDeque<usize>,
     placed: Vec<usize>,
+    /// The source positions of `placed`, in ascending order.
+    taken: Vec<usize>,
     props: Props<'static>,
     bytes: usize,
     media: Vec<(PackURI, String, String)>,
@@ -390,11 +392,17 @@ impl Stories {
     pub(crate) fn take(&mut self, position: usize, written: usize) -> bool {
         while let Some(next) = self.positions.pop_front_if(|next| *next <= position) {
             self.placed.push(written + self.placed.len() + 1);
+            self.taken.push(next);
             if next == position {
                 return true;
             }
         }
         false
+    }
+
+    /// Whether the block at this source position travels unchanged.
+    pub(crate) fn holds(&self, position: usize) -> bool {
+        self.taken.binary_search(&position).is_ok()
     }
 
     /// The bytes of all keys and values, with the payloads encoded.

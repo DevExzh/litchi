@@ -5,8 +5,10 @@ use crate::format::doc;
 use crate::transaction::SemanticLimits;
 use litchi_doc::body_text::CharacterEffect;
 
+pub(super) mod limits;
 pub(super) mod lists;
 pub(super) mod marks;
+mod paragraphs;
 pub(super) mod runs;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
@@ -24,7 +26,12 @@ pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
             "dump skipped DOC properties that cannot be replayed on a blank document",
         );
     }
-    let (section, skipped) = doc::replay_section(source);
+    let (section, skipped) = if source.parsed().sections().len() > 1 {
+        marks::final_layout(out, source);
+        (Props::new(), false)
+    } else {
+        doc::replay_section(source, 0)
+    };
     if skipped {
         warn(
             out,

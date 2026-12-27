@@ -92,6 +92,7 @@ mod pivot_chart;
 pub mod pivot_view;
 pub mod raw;
 pub mod ribbon;
+mod rule_formula;
 mod semantic_limits;
 pub mod shapes;
 pub mod shared_workbook;

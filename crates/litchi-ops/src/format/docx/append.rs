@@ -248,3 +248,63 @@ pub(super) fn check_changed_policy(base: &Docx) -> Result<()> {
     }
     Ok(())
 }
+
+impl Docx {
+    /// Repeated insertion before the same paragraph ordinal builds a prefix
+    /// in reverse. Tracking the original paragraph, or naming a display
+    /// equation whose ordinal does not shift, builds it in wire order.
+    pub(crate) fn insert_before_group<'a>(
+        &self,
+        items: &'a [crate::BatchItem<'a>],
+        budget: usize,
+        parse: &mut dyn FnMut(&'a crate::BatchItem<'a>) -> Option<(PathArg<'a>, NewNode<'a>)>,
+    ) -> Option<(Commit, Vec<Path<'static>>)> {
+        if self.ooxml_read_limits() != litchi_opc::SourceLimits::default() {
+            return None;
+        }
+        let first = items.first()?.before.as_deref()?;
+        let placement = Placement::before(first).ok()?;
+        let anchor = super::structure::body_anchor(self, Some(&placement), false).ok()?;
+        let start = super::story::body_paragraph(self, anchor).ok()?.get();
+        let equation = first.starts_with("/body/equation[");
+        let reverse = !equation && items.get(1)?.before.as_deref() == Some(first);
+        let count = items.len();
+        let mut paragraph = |i: usize| {
+            let item = &items[if reverse { count - i - 1 } else { i }];
+            let (parent, node) = parse(item)?;
+            let Placement::Before(at) = node.placement()? else {
+                return None;
+            };
+            if equation {
+                if item.before.as_deref() != Some(first) {
+                    return None;
+                }
+            } else {
+                let pos = super::reorder::ordinal(at)?;
+                if pos.get() != if reverse { start } else { start + i } {
+                    return None;
+                }
+            }
+            let node = node.at(Placement::End);
+            match Item::parse(&parent, &node, true, None)? {
+                Item::Plain(p) | Item::Formatted(p) => Some(p),
+                Item::Run(_) => None,
+            }
+        };
+        let edit = match body_edit(self, budget, true).ok()?? {
+            WorkEdit::Eager(e) => WorkEdit::Eager(Box::new(
+                e.try_insert_paragraphs(anchor, count, &mut paragraph)
+                    .ok()??,
+            )),
+            WorkEdit::Source(e) => WorkEdit::Source(Box::new(
+                e.try_insert_paragraphs(anchor, count, &mut paragraph)
+                    .ok()??,
+            )),
+        };
+        let commit = edit.commit(self).ok()?;
+        let paths = (0..count)
+            .map(|i| paragraph_path(Position::new(if reverse { start } else { start + i })))
+            .collect();
+        Some((commit, paths))
+    }
+}

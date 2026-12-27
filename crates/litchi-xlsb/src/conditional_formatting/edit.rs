@@ -537,8 +537,13 @@ impl Edit {
     }
 
     /// The priorities of every rule on the worksheet except the classic
-    /// format at `skip`.
-    fn priorities(&self, sheet: usize, skip: Option<usize>) -> Result<Vec<i64>> {
+    /// format at `skip`, along with that original format.
+    fn priorities(
+        &self,
+        sheet: usize,
+        skip: Option<usize>,
+    ) -> Result<(Vec<i64>, Option<Formatting>)> {
+        let mut original = None;
         let worksheet = self.staged.worksheet(sheet)?;
         let mut priorities = Vec::new();
         let classic = self
@@ -556,6 +561,7 @@ impl Edit {
             });
         for (position, format) in classic {
             if position.is_some() && position == skip {
+                original = Some(format);
                 continue;
             }
             for rule in &format.rules {
@@ -567,7 +573,7 @@ impl Edit {
                 );
             }
         }
-        Ok(priorities)
+        Ok((priorities, original))
     }
 
     fn encode(&self, sheet: usize, skip: Option<usize>, format: &Formatting) -> Result<Vec<u8>> {
@@ -576,7 +582,7 @@ impl Edit {
                 "only classic conditional formats are authored; Office 2013 formats are kept as they are",
             ));
         }
-        let taken = self.priorities(sheet, skip)?;
+        let (taken, original) = self.priorities(sheet, skip)?;
         if format
             .rules
             .iter()
@@ -584,13 +590,18 @@ impl Edit {
         {
             return Err(invalid("a rule priority is already used on the worksheet"));
         }
+        let request = format;
         let mut format = format.clone();
         let base = origin(&format)?;
         for rule in &mut format.rules {
             if rule.formulas.is_empty() && !rule.formula_texts.is_empty() {
                 for text in &rule.formula_texts {
-                    let compiled = crate::package::formula::text::Compiler::compile_shared(
-                        text, base.0, base.1,
+                    let compiled = crate::package::formula::text::Compiler::compile_rule(
+                        text,
+                        base.0,
+                        base.1,
+                        None,
+                        litchi_sheet::formula::classes::Slot::root(false, true),
                     )?;
                     rule.formulas.push(compiled.rgce);
                     rule.formula_extras.push(compiled.rgcb);
@@ -598,7 +609,10 @@ impl Edit {
             }
         }
         format
-            .to_bytes(self.staged.raw_limits())
+            .classic_bytes(
+                self.staged.raw_limits(),
+                original.as_ref().map(|old| (old, request)),
+            )
             .map_err(map_authoring_error)
     }
 
@@ -846,7 +860,7 @@ fn map_authoring_error(error: super::Error) -> PackageError {
 
 /// The cell `(row, column)` the relative references of a format count from:
 /// the smallest row and column over all its ranges.
-fn origin(format: &Formatting) -> Result<(u32, u32)> {
+pub(crate) fn origin(format: &Formatting) -> Result<(u32, u32)> {
     let mut cells = Vec::new();
     for range in format
         .ranges

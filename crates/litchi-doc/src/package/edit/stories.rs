@@ -106,7 +106,7 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     }
 
     /// Stage one direct character property on text of a header, a footer or
-    /// a note, paragraph marks and field characters included.
+    /// a note, or on a body paragraph mark.
     ///
     /// # Errors
     ///

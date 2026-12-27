@@ -285,6 +285,9 @@ pub struct Group {
     pub range: Range,
     pub formula: ParsedFormula,
     pub always_calculate: bool,
+    /// Unused upper seven bits of BrtArrFmla, preserved on re-encoding.
+    /// Set to zero for new groups. Shared formulas have no flag byte.
+    pub unused_flags: u8,
 }
 
 /// Parse Tree Generator (Ptg) token representation.

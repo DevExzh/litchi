@@ -22,7 +22,14 @@ pub(super) fn emit(
     };
     let warnings = out.warnings.len();
     for sheet in 0..sheets {
-        if reader.has_chart(sheet) {
+        let (chart, equation) = reader.chart_and_equation_presence(sheet);
+        if equation {
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedElement,
+                format!("dump skipped equations on /sheet[{}]", sheet + 1),
+            ));
+        }
+        if chart {
             out.warnings.push(crate::Error::new(
                 crate::Code::UnsupportedElement,
                 format!("dump skipped charts on /sheet[{}]", sheet + 1),

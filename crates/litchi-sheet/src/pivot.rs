@@ -546,6 +546,29 @@ impl Create {
 
         Ok(())
     }
+
+    /// Whether the request names the fields on the axes of a report. `same`
+    /// compares two names.
+    pub fn same_axes(&self, table: &PivotTable, same: fn(&str, &str) -> bool) -> bool {
+        let axis = |new: &[String], old: &[PivotFieldRole]| {
+            new.len() == old.len()
+                && (new.iter().zip(old)).all(|(new, old)| same(new.trim(), old.field_name.trim()))
+        };
+        axis(&self.rows, &table.row_fields)
+            && axis(&self.cols, &table.column_fields)
+            && axis(&self.filters, &table.filter_fields)
+    }
+
+    /// Whether the request names the fields and measures of a report.
+    pub fn same_fields(&self, table: &PivotTable, same: fn(&str, &str) -> bool) -> bool {
+        self.same_axes(table, same)
+            && self.values.len() == table.data_fields.len()
+            && (self.values.iter().zip(&table.data_fields)).all(|((name, subtotal), old)| {
+                same(name.trim(), old.field_name.trim())
+                    && subtotal.to_pivot_value_function() == old.function
+            })
+    }
+
     /// Starting cell including report filters.
     pub fn anchor(&self, sheet: usize, source: &Source) -> Result<Address> {
         let anchor = match self.position {

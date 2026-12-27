@@ -178,7 +178,7 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
 }
 
 pub(in crate::format::doc) fn stage(
-    edit: &mut litchi_doc::Edit<'_>,
+    edit: &mut edit::slot::BodyEdit,
     node: &Node<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
