@@ -92,9 +92,13 @@ pub(super) fn publish(
             let source = edit.source().clone();
             let options = edit.options();
             let result = edit.commit_paragraph_appearances(&positions, &patches);
+            if let Err(litchi_rtf::edit::Error::Update { index, source }) = result {
+                failed = index;
+                return Err(*source);
+            }
             if result.is_err() {
-                // Search only on failure. Every prefix uses the same resource
-                // slots and the same original paragraph positions.
+                // Only unattributed errors need a prefix search. Each prefix
+                // uses the same resource slots and original paragraph positions.
                 let mut end = positions.len();
                 while end - failed > 1 {
                     let n = failed + (end - failed) / 2;

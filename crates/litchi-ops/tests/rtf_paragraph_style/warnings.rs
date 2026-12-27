@@ -422,3 +422,29 @@ fn protected_run_keeps_the_error_class_and_original_key() {
         assert_eq!(error.property_wire(), Some("KeRn"));
     }
 }
+
+#[test]
+fn pagination_before_a_refused_style_preserves_its_key_and_index() {
+    let source = br"{\rtf1{\stylesheet{\s1 Good;}{\s2\outl Bad;}}\pard\s1 A\par\pard B\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let items = [
+        set(P, &[("keepNext", "true")]),
+        set("/body/p[2]", &[("sTyLeNaMe", "Bad")]),
+    ];
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(
+        (error.code(), error.item(), error.property_wire()),
+        (Code::UnsupportedProperty, Some(1), Some("sTyLeNaMe"))
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch_with(&items, &warn.mode(mode)).unwrap();
+        assert_eq!(value(commit.file(), P, "keepNext"), "true");
+        let ItemResult::Applied(item) = &commit.value()[1] else {
+            panic!("expected a warning");
+        };
+        assert!(!item.changed);
+        assert_eq!(item.warnings[0].property_wire(), Some("sTyLeNaMe"));
+        assert_eq!(item.warnings[0].item(), Some(1));
+    }
+}
