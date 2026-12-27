@@ -1,6 +1,18 @@
 //! Built-in function metadata used by the formula-text compiler.
 
+use super::super::Error;
 use crate::formula::function_table::BUILTIN_FUNCTIONS;
+
+/// Only a complete, syntactically valid expression can be skipped in warning
+/// mode. The shared A1 parser checks the entire call and its surrounding
+/// expression without requiring the workbook's name or sheet bindings.
+pub(super) fn unsupported_call(input: &str, name: String) -> Error {
+    if litchi_sheet::formula::text::parse(input).is_err() {
+        Error::InvalidFormula("invalid expression containing a function call")
+    } else {
+        Error::UnsupportedFunction(name)
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BuiltinFunction {

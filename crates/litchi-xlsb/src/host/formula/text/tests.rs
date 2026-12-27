@@ -149,3 +149,33 @@ fn omit_only_the_volatile_marker_at_the_token_limit() {
     );
     assert!(Compiler::compile(&(long + "%%")).is_err());
 }
+
+#[test]
+fn malformed_unsupported_calls_are_invalid() {
+    use crate::package::PackageError;
+    for text in [
+        "XLOOKUP(",
+        "XLOOKUP(1,A1:A2,B1:B2)+",
+        "SUM(_xlfn.XLOOKUP(1,A1:A2,B1:B2),1+)",
+        "IF(1,XLOOKUP(2,A1,A2),ABS(3)",
+        "SUM(XLOOKUP(1+,A1,A2),2)",
+        "XLOOKUP(1,A1,A2))",
+    ] {
+        assert!(
+            matches!(
+                Compiler::compile(text),
+                Err(PackageError::InvalidFormula(_))
+            ),
+            "{text}"
+        );
+    }
+    for text in [
+        "SUM(XLOOKUP(1,A1:A2,B1:B2),1)",
+        "XLOOKUP(1,Data!A1:A2,Data!B1:B2)",
+    ] {
+        assert!(
+            matches!(Compiler::compile(text), Err(PackageError::UnsupportedFunction(name)) if name == "XLOOKUP"),
+            "{text}"
+        );
+    }
+}
