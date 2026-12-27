@@ -356,7 +356,7 @@ pub const BIFF8: &[Biff8Function] = &[
     F { index: 352, name: "DATESTRING", min: 1, max: 1, returns: C::Value, params: &[C::Value], volatile: false },
     F { index: 353, name: "NUMBERSTRING", min: 2, max: 2, returns: C::Value, params: &[C::Value, C::Value], volatile: false },
     F { index: 354, name: "ROMAN", min: 1, max: 2, returns: C::Value, params: &[C::Value, C::Value], volatile: false },
-    F { index: 358, name: "GETPIVOTDATA", min: 2, max: 30, returns: C::Value, params: &[C::Value, C::Reference], volatile: false },
+    F { index: 358, name: "GETPIVOTDATA", min: 2, max: 30, returns: C::Value, params: &[C::Reference, C::Reference, C::Value], volatile: false },
     F { index: 359, name: "HYPERLINK", min: 1, max: 2, returns: C::Value, params: &[C::Value, C::Value], volatile: false },
     F { index: 360, name: "PHONETIC", min: 1, max: 1, returns: C::Value, params: &[C::Reference], volatile: false },
     F { index: 361, name: "AVERAGEA", min: 1, max: 30, returns: C::Value, params: &[C::Reference], volatile: false },
@@ -511,10 +511,8 @@ pub fn biff8_by_index(index: u16) -> Option<&'static Biff8Function> {
 pub fn biff12_signature(index: u16) -> Option<Biff8Function> {
     if let Some(function) = biff8_by_index(index) {
         let mut result = *function;
-        match index {
-            244 => result.volatile = true,                                  // INFO
-            358 => result.params = &[C::Reference, C::Reference, C::Value], // GETPIVOTDATA
-            _ => {},
+        if index == 244 {
+            result.volatile = true; // INFO
         }
         return Some(result);
     }
