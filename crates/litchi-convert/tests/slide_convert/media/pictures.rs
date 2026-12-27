@@ -107,3 +107,36 @@ fn native_wave_element_preserves_the_audio() {
     });
     round_trip(&input, 1);
 }
+
+#[test]
+fn an_unresolved_video_keeps_its_poster() {
+    let original = fixture("powerpoint-media-objects.pptx");
+    let package = litchi_pptx::Package::from_bytes(&original).unwrap();
+    let mut deck = authoring::read(&package).unwrap();
+    let video = deck.slides[1]
+        .shapes
+        .iter_mut()
+        .find_map(|shape| {
+            if let ShapeKind::Opaque {
+                what: Opaque::Media,
+                payload,
+                fallback: Some(_),
+            } = &mut shape.kind
+            {
+                Some(payload)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    *video = Some(OpaquePayload {
+        content_type: "video/mpeg".into(),
+        bytes: Vec::new(),
+        media_kind: Some(MediaKind::Video),
+        target: Some("https://example.invalid/movie.mpg".into()),
+    });
+    let src = authoring::write(&deck).unwrap().to_bytes().unwrap();
+    let ppt = convert_ok(&src, FileFormat::Ppt, "linked movie");
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "poster");
+    assert!(slide_xml(&back.output, 2).contains("<a:blip r:embed="));
+}

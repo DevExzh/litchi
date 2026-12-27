@@ -1,7 +1,7 @@
 //! Flatten groups with audio into the slide coordinate system.
 
 use super::{Location, Result, Shape, ShapeKind, Space, Writer, Xfrm};
-use crate::slide::model::Opaque;
+use crate::slide::model::{MediaKind, Opaque};
 
 pub(super) fn has_media(
     shapes: &[Shape],
@@ -13,8 +13,9 @@ pub(super) fn has_media(
             || match &shape.kind {
                 ShapeKind::Opaque {
                     what: Opaque::Media,
+                    payload: Some(payload),
                     ..
-                } => true,
+                } => payload.media_kind == Some(MediaKind::Audio),
                 ShapeKind::Group { children, .. } => has_media(children, sounds, slide),
                 _ => false,
             }

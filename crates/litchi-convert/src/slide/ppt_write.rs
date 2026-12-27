@@ -1119,15 +1119,24 @@ impl Writer<'_, '_, '_> {
             ShapeKind::Opaque { fallback, .. } => {
                 if let ShapeKind::Opaque {
                     what: super::model::Opaque::Media,
-                    payload,
+                    payload: None,
+                    ..
+                } = &shape.kind
+                {
+                    // Keep the poster through the ordinary fallback path below.
+                    self.recorder.unmapped(
+                        Category::Media,
+                        location,
+                        shape.name.as_deref().unwrap_or("media"),
+                    )?;
+                }
+                if let ShapeKind::Opaque {
+                    what: super::model::Opaque::Media,
+                    payload: Some(payload),
                     ..
                 } = &shape.kind
                 {
                     let name = shape.name.as_deref().unwrap_or("audio");
-                    let Some(payload) = payload else {
-                        self.recorder.unmapped(Category::Media, location, name)?;
-                        return Ok(());
-                    };
                     let Some(frame) = xfrm.filter(sounds::fits_anchor) else {
                         self.recorder.unmapped(
                             Category::Media,
