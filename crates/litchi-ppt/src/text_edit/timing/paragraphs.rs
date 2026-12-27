@@ -141,6 +141,13 @@ impl Matches<'_> {
 
     fn find(&mut self, new: &[Part<'_>]) {
         let old = self.old;
+        // A cleared body keeps one blank line for every effect. No old blank
+        // line may claim it.
+        if let [part] = new
+            && part.text.is_empty()
+        {
+            return;
+        }
         let (mut start, mut n, mut m) = (0, old.len(), new.len());
         while start < n.min(m) && old[start].text == new[start].text {
             self.pair(start, start);

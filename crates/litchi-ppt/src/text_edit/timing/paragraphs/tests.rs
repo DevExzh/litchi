@@ -102,6 +102,7 @@ fn a_changed_paragraph_takes_the_text_in_its_place() {
         // Blank lines do not stop the search.
         ("||a", "Filled", "0 0 0"),
         ("a||c", "New|Title|", "0 2 1"),
+        ("|a||c", "", "0 0 0 0"),
         ("a||c", "A||C", "0 1 2"),
     ] {
         let split = |s: &'static str| s.split('|').collect::<Vec<_>>();
