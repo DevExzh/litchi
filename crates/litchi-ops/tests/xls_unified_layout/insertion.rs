@@ -230,7 +230,8 @@ fn long_row_batches_cross_native_and_storage_boundaries() {
     let grouped = book.batch(vec![item; 1536], BatchMode::Atomic).unwrap();
     assert_eq!(grouped.value().len(), 1536);
     let retained = grouped.diagnostics().snapshot_bytes();
-    assert!(retained < 11 * 1024 * 1024, "{retained}");
+    // JSON maps that keep their order (`preserve_order`) take a tenth more.
+    assert!(retained < 13 * 1024 * 1024, "{retained}");
     let last = "/Sheet1/row[1536]";
     assert_eq!(
         property(grouped.file(), last, "height").as_deref(),
