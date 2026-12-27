@@ -518,3 +518,42 @@ fn detached_or_conflicting_sides_are_named_in_both_orders() {
         }
     }
 }
+
+#[test]
+fn free_line_replay_keeps_marker_kind_and_width_at_the_physical_ends() {
+    for (x, y) in [(9, 2), (2, 9), (9, 9)] {
+        let input = FLAT
+            .replace(
+                "<office:automatic-styles>",
+                "<office:styles/><office:automatic-styles>",
+            )
+            .replace(
+                "<p:notes>",
+                &format!(
+                    r#"<d:line svg:x1="{x}cm" svg:y1="{y}cm" svg:x2="2cm" svg:y2="2cm"/><p:notes>"#
+                ),
+            );
+        for file in presentations(&input) {
+            let arrows = file
+                .set(
+                    PATH,
+                    Props::from_wire([
+                        ("headEnd", "oval"),
+                        ("headEndWidth", "7pt"),
+                        ("tailEnd", "triangle"),
+                        ("tailEndWidth", "12pt"),
+                    ]),
+                )
+                .unwrap();
+            let dump = arrows.dump().unwrap();
+            let result = litchi_ops::create(litchi_core::FileFormat::Odp)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            check(result.file(), PATH, "headEnd", "triangle");
+            check(result.file(), PATH, "headEndWidth", "12pt");
+            check(result.file(), PATH, "tailEnd", "oval");
+            check(result.file(), PATH, "tailEndWidth", "7pt");
+        }
+    }
+}

@@ -197,6 +197,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
             let mut ends = [None; 2];
+            let mut reverse_markers = false;
             let mut shape = None;
             let points = if line {
                 let route = scene.connector_routing(xml, object);
@@ -224,6 +225,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     }
                 }
                 let [x, y, u, v] = coords;
+                // Bounds replay starts at the upper left. When both axes
+                // run backwards (or one is flat), only the ends trade places.
+                reverse_markers = ends == [None; 2] && x >= u && y >= v && (x != u || y != v);
                 lost[6] |= ends == [None; 2] && (x > u || y > v);
                 Some(coords)
             } else if object.children().is_empty()
@@ -339,7 +343,18 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             }
             if let Some(direct) = direct {
                 for (key, value) in direct.iter() {
-                    props.push(key.clone(), value.clone());
+                    let key = if reverse_markers {
+                        match key.as_str() {
+                            "headEnd" => Key::canonical("tailEnd"),
+                            "tailEnd" => Key::canonical("headEnd"),
+                            "headEndWidth" => Key::canonical("tailEndWidth"),
+                            "tailEndWidth" => Key::canonical("headEndWidth"),
+                            _ => key.clone(),
+                        }
+                    } else {
+                        key.clone()
+                    };
+                    props.push(key, value.clone());
                 }
             }
             if let Some(z) = object.z_index() {
