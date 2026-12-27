@@ -367,3 +367,15 @@ fn conditional_aggregates_compare_fifteen_significant_digits() {
         ],
     );
 }
+
+#[test]
+fn text_delimiter_offsets_refer_to_the_original_utf8() {
+    check(
+        &mixed(),
+        &[
+            (r#"TEXTBEFORE("K:x",":",1,1)"#, text("K")),
+            (r#"TEXTAFTER("K:x",":",1,1)"#, text("x")),
+            (r#"TEXTAFTER("aKx","k",1,1)"#, text("x")),
+        ],
+    );
+}
