@@ -913,7 +913,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
-- PPT edits remove deleted slides from custom shows and keep existing links on target after moves and copies. An atomic batch can remove both ends of a link in either order.
+- Deleting a PPT slide removes it from custom shows. Moving or copying slides preserves link destinations, and an atomic batch can delete both ends of a link in either order.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
 - RTF conversions write list restarts, right-to-left text and right-to-left tables in the form that Microsoft Word reads. Word no longer refuses RTF files with restarted lists.
