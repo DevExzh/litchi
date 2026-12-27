@@ -76,19 +76,6 @@ pub(super) fn xls(
     }
 }
 
-/// Warn about the names a user defined in an XLS workbook. The dump writes
-/// print areas and titles as sheet properties.
-#[cfg(feature = "xls")]
-pub(super) fn xls_names(out: &mut Out, book: &crate::format::xls::Xls) {
-    if let Ok(reader) = book.owner().reader_ref() {
-        let user = |name: &&litchi_xls::DefinedName| {
-            matches!(name.kind, litchi_xls::DefinedNameKind::User)
-        };
-        let all = reader.defined_names().iter().filter(user);
-        names(out, &mut all.map(|name| name.name.as_str()));
-    }
-}
-
 /// Warn about defined names, print areas and print titles, which belong to
 /// the workbook. Names that start with `_xl` are Excel's own, and the dump
 /// writes the filter that `_FilterDatabase` belongs to.

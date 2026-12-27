@@ -545,3 +545,93 @@ fn setting_the_formula_again_repairs_what_earlier_versions_wrote() {
         assert!(other.windows(by_reference.len()).any(|w| w == by_reference));
     }
 }
+
+#[test]
+fn newer_functions_share_workbook_records_and_survive_reopen() {
+    for eager in [false, true] {
+        let source = fixture();
+        let mut book = open_owner(&source, eager).file;
+        for (cell, formula) in [
+            ("D1", "SUMIFS(A1:A3,B1:B3,1)"),
+            ("D2", "EOMONTH(A1,2)"),
+            ("D3", "IFERROR(COUNTIFS(A1:A2,1),0)"),
+            ("D4", "NETWORKDAYS(A1,B1)"),
+            ("D5", r#"TEXTJOIN(",",TRUE,A1:B1)"#),
+            ("D6", "XLOOKUP(1,A1:A2,B1:B2)"),
+            ("D7", "SUMIFS(A1:A3,B1:B3,1)"),
+            ("A3", "IFERROR(EOMONTH(A1,2),0)"),
+        ] {
+            let path = format!("/Data/{cell}");
+            let changed = book
+                .set(
+                    path.as_str(),
+                    props! {litchi_ops::Key::wire("formula")=>formula},
+                )
+                .unwrap();
+            let bytes = changed.to_bytes().unwrap();
+            let owner = open_owner(&bytes, eager);
+            assert_eq!(property(&owner, &path, "formula").as_deref(), Some(formula));
+            let same = owner
+                .set(
+                    path.as_str(),
+                    props! {litchi_ops::Key::wire("formula")=>formula},
+                )
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+            book = changed;
+        }
+        let bytes = book.to_bytes().unwrap();
+        for label in ["_xlfn.SUMIFS", "_xlfn.IFERROR", "EOMONTH"] {
+            assert_eq!(
+                bytes
+                    .windows(label.len())
+                    .filter(|&w| w == label.as_bytes())
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn formula_names_bind_by_scope_and_are_declared_before_replay() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, Key, create};
+    let mut builder = litchi_xls::Builder::new();
+    builder.add_worksheet("Data").unwrap();
+    builder.add_worksheet("Other Data").unwrap();
+    let mut names = builder.build().unwrap().edit_sheet_features().unwrap();
+    names.add_defined_name("BaseTax", "5", None).unwrap();
+    names.add_defined_name("LocalTax", "20", Some(0)).unwrap();
+    names.add_defined_name("LocalTax", "30", Some(1)).unwrap();
+    let bytes = names.commit().unwrap().into_package().to_bytes().unwrap();
+    let formula = "BaseTax+LocalTax+'Other Data'!LocalTax";
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let changed = owner
+            .set("/Data/B1", props! {Key::wire("formula")=>formula})
+            .unwrap();
+        assert_eq!(
+            property(&changed, "/Data/B1", "formula").as_deref(),
+            Some(formula)
+        );
+        let dump = changed.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(
+                property(replay.file(), "/Data/B1", "formula").as_deref(),
+                Some(formula)
+            );
+        }
+        let error = owner
+            .set("/Data/B1", props! {Key::wire("FoRmUlA")=>"UnboundName+1"})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("FoRmUlA"));
+        assert!(error.message().contains("UnboundName"));
+        assert_eq!(owner.to_bytes().unwrap(), bytes);
+    }
+}

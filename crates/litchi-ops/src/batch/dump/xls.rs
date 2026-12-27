@@ -1,6 +1,7 @@
 //! XLS workbook settings and document properties in replay order.
 
 pub(super) mod filters;
+pub(super) mod names;
 
 #[cfg(test)]
 mod tests;

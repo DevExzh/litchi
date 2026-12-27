@@ -2280,9 +2280,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             book.owner().reader_ref()?.get_ref().get_ref().len()
         };
         omissions::xls(out, book, sheets, &sheet_settings);
-        omissions::xls_names(out, book);
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
         xls::filters::emit(out, book, filters, source);
+        xls::names::emit(out, book, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
