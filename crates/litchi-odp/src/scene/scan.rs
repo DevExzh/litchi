@@ -207,13 +207,13 @@ struct RunBuilder {
     protected: bool,
     outside: bool,
     link_depth: usize,
-    first_link: Option<super::WrappedInline>,
+    title: Option<Range<usize>>,
     kind: RunKind,
     start: usize,
     content_start: usize,
     content_end: usize,
     style_name: Option<String>,
-    href: Option<String>,
+    href: Option<std::sync::Arc<str>>,
     text: Projection,
     /// The direct children of the run element (controls included), its
     /// first one, and whether character data sits directly in it: a span
@@ -242,7 +242,7 @@ impl RunBuilder {
             protected: false,
             outside: false,
             link_depth: 0,
-            first_link: None,
+            title: None,
             kind,
             start,
             content_start,
@@ -307,6 +307,7 @@ struct Scanner<'x> {
     objects: Vec<ObjectBuilder>,
     stories: Vec<StoryBuilder>,
     paragraph: Option<ParagraphBuilder>,
+    last_href: Option<std::sync::Arc<str>>,
     table: Option<TableBuilder>,
     cells: Vec<CellBuilder>,
     alt: Option<String>,
@@ -338,6 +339,7 @@ pub(super) fn scan(xml: &str) -> Result<Scene> {
         objects: Vec::new(),
         stories: Vec::new(),
         paragraph: None,
+        last_href: None,
         table: None,
         cells: Vec::new(),
         alt: None,
@@ -1232,12 +1234,6 @@ impl Scanner<'_> {
                 if let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut())
                     && run.link_depth == self.frames.len() + 1
                 {
-                    if let Some(link) = &mut run.first_link
-                        && link.range.end == 0
-                    {
-                        link.range.end = end;
-                        link.content.end = content_end;
-                    }
                     run.link_depth = 0;
                 }
                 // The first direct child of a run closes.

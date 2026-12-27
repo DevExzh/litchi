@@ -89,7 +89,11 @@ impl<'a> Planner<'a> {
             let run = edit.run;
             let text = self.text_prefix()?;
             let mut scope = cursor.before(run.range.start)?;
-            let direct = run.kind == RunKind::Link && run.wrapped.is_none();
+            let outer_link = matches!(
+                run.wrapped,
+                Some(crate::scene::WrappedInline::Link { outer: true, .. })
+            );
+            let direct = run.kind == RunKind::Link && !outer_link;
             let raw = if direct {
                 &self.xml[run.start_tag.clone()]
             } else {
@@ -117,7 +121,7 @@ impl<'a> Planner<'a> {
             }
             writer.styles = edit.inner_styles.into_iter();
             let mut body = &self.xml[run.content.clone()];
-            let (span_raw, span_style) = if run.kind == RunKind::Span || run.wrapped.is_some() {
+            let (span_raw, span_style) = if run.kind == RunKind::Span || outer_link {
                 (&self.xml[run.start_tag.clone()], run.style_name())
             } else if let Some((span, style)) = &run.inner_span {
                 let rest = &self.xml[span.end..run.content.end];

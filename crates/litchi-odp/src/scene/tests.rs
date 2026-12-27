@@ -750,3 +750,17 @@ fn scene_scan_envelope_matrix() {
         },
     );
 }
+
+#[test]
+fn repeated_link_targets_share_storage_and_titles_stay_local() {
+    let xml=elements().replace(r#"<text:a xlink:type="simple" xlink:href="https://a.example/" office:title="A">a</text:a>"#,
+    r#"<text:a xlink:href="https://a.example/" office:title="A">a</text:a><text:span><text:a xlink:href="https://a.example/" office:title="B &amp; C">b</text:a></text:span>"#);
+    let scene = Scene::parse(&xml).unwrap();
+    let runs = scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0].runs();
+    assert_eq!(parts::link_title(&xml, &runs[1]).as_deref(), Some("A"));
+    assert_eq!(parts::link_title(&xml, &runs[2]).as_deref(), Some("B & C"));
+    assert!(std::ptr::eq(
+        runs[1].href().unwrap(),
+        runs[2].href().unwrap()
+    ));
+}

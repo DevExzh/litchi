@@ -472,21 +472,13 @@ pub(crate) fn direct_children(xml: &str, object: &Object) -> Vec<(String, Range<
 /// `office:title` of a link run (`text:a`).
 #[must_use]
 pub fn link_title(xml: &str, run: &Run) -> Option<String> {
-    let start = run
-        .wrapped
-        .as_ref()
-        .map_or(&run.start_tag, |el| &el.start_tag);
-    let tag = xml.get(start.clone())?;
-    if !tag.contains(":title") {
+    let super::WrappedInline::Link {
+        title: Some(title), ..
+    } = run.wrapped.as_ref()?
+    else {
         return None;
-    }
-    let mut scope = crate::attributes::Cursor::new(xml)
-        .before(start.start)
-        .ok()?;
-    scope.enter(tag);
-    scope
-        .attribute(tag, litchi_odf_common::namespace::OFFICENS, "title")
-        .map(|(_, v)| unescape(v.as_bytes()))
+    };
+    Some(unescape(xml.get(title.clone())?.as_bytes()))
 }
 
 /// The inline MathML (`math:math`) payload of a formula object frame.

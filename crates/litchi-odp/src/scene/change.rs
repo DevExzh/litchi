@@ -1177,8 +1177,10 @@ impl<'a> Planner<'a> {
         }
         // A formatted field is the field element inside its span.
         let (element, content) = match &selected.wrapped {
-            Some(field) => (field.range.clone(), field.content.clone()),
-            None => (selected.range.clone(), selected.content.clone()),
+            Some(super::WrappedInline::Field { range, content }) => {
+                (range.clone(), content.clone())
+            },
+            _ => (selected.range.clone(), selected.content.clone()),
         };
         let tag_end = if content.start > element.start {
             content.start
