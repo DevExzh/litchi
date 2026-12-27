@@ -6156,9 +6156,12 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
         }
         let changed = RunFormatPatch::changed_from(*before, *after);
         if let Some(text_after) = text_after {
-            let _text_before = text_before.as_deref().ok_or(Error::Internal(
+            let original = text_before.as_deref().ok_or(Error::Internal(
                 "run-text operation has no source text precondition",
             ))?;
+            if changed.is_empty() && original == text_after {
+                continue;
+            }
             let encoded = if preserve_terminal_empty
                 && text_after.is_empty()
                 && *paragraph == edit.source.paragraph_count().saturating_sub(1)
@@ -6404,6 +6407,11 @@ fn encoded_run_text_replacement(
     if text.is_empty() {
         return Ok(Vec::new());
     }
+    // Mixing literal spans and Unicode controls creates separate run
+    // paths. Use the same continuous UTF-16 sequence as a new run.
+    if !text.is_ascii() {
+        return encoded_run_insertion(text, format, false, limits);
+    }
     let encoded = encoded_literal_run_text(text, limits)?;
     let controls = encoded_run_format_controls(format, limits)?;
     let total = 7usize
@@ -6479,62 +6487,13 @@ fn validate_run_text_candidate(
                 expected.push((text, formatting));
             }
         }
-        let target_runs = target_paragraph.runs().collect::<Vec<_>>();
-        let mut expected_index = 0usize;
-        let mut expected_offset = 0usize;
-        for target_run in target_runs {
-            let mut remaining = target_run.text();
-            if remaining.is_empty() {
-                continue;
-            }
-            while !remaining.is_empty() {
-                let (expected_text, expected_format) =
-                    expected
-                        .get(expected_index)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-text publication has excess text",
-                        ))?;
-                if *expected_format != *target_run.format().raw() {
-                    return Err(Error::unsupported_source(
-                        "candidate run-text publication changed character formatting",
-                    ));
-                }
-                let expected_remaining =
-                    expected_text
-                        .get(expected_offset..)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-text expected text boundary is invalid",
-                        ))?;
-                let common_limit = expected_remaining.len().min(remaining.len());
-                let common = expected_remaining
-                    .char_indices()
-                    .map(|(offset, _)| offset)
-                    .chain(std::iter::once(expected_remaining.len()))
-                    .take_while(|offset| *offset <= common_limit)
-                    .last()
-                    .unwrap_or(0);
-                if common == 0
-                    || expected_remaining
-                        .get(..common)
-                        .is_none_or(|prefix| !remaining.starts_with(prefix))
-                {
-                    return Err(Error::unsupported_source(
-                        "candidate run-text publication changed run text",
-                    ));
-                }
-                expected_offset = expected_offset.saturating_add(common);
-                remaining = remaining.get(common..).ok_or(Error::unsupported_source(
-                    "candidate run-text suffix is not a character boundary",
-                ))?;
-                if expected_offset == expected_text.len() {
-                    expected_index = expected_index.saturating_add(1);
-                    expected_offset = 0;
-                }
-            }
-        }
-        if expected_index != expected.len() || expected_offset != 0 {
+        if !target_paragraph
+            .runs()
+            .map(|r| (r.text(), r.format().raw()))
+            .eq(expected.iter().map(|(text, format)| (text.as_str(), format)))
+        {
             return Err(Error::unsupported_source(
-                "candidate run-text publication dropped expected text",
+                "candidate run-text publication changed a run or its boundary",
             ));
         }
     }

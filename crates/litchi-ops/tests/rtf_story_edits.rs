@@ -651,3 +651,49 @@ fn best_effort_replay_charges_custom_staging_limits_per_command() {
         assert_eq!(text(result.file(), p).len(), 2200);
     }
 }
+
+#[test]
+fn replacing_mixed_text_keeps_the_next_run_at_its_returned_path() {
+    let source = open(br"{\rtf1\ansi\sectd{\header\pard H\par}\pard B\par}");
+    for parent in ["/header[1]/p[1]", "/body/p[1]"] {
+        let add = format!(
+            r#"[
+            {{"command":"add","parent":"{parent}","type":"run","props":{{"text":"{}é","italic":true}}}},
+            {{"command":"add","parent":"{parent}","type":"run","props":{{"text":"Z","bold":true}}}}
+        ]"#,
+            "x".repeat(16384)
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let added = source.batch(commands(&add), mode).unwrap();
+            let path = |i: usize| {
+                let litchi_ops::ItemResult::Applied(item) = &added.value()[i] else {
+                    panic!("addition failed")
+                };
+                item.path.as_ref().unwrap().to_string()
+            };
+            let (first, second) = (path(0), path(1));
+            for value in [
+                "a😀中b".to_owned(),
+                "x".repeat(16384) + "à",
+                "x".repeat(65537) + "à",
+            ] {
+                let change = format!(
+                    r#"[
+                    {{"command":"set","path":"{first}","props":{{"text":"{value}"}}}},
+                    {{"command":"set","path":"{second}","props":{{"text":"Q"}}}}
+                ]"#
+                );
+                let result = added.file().batch(commands(&change), mode).unwrap();
+                let file = open(&bytes(result.file()));
+                assert_eq!(file.get(parent).unwrap().children().count(), 3);
+                assert!(text(&file, &first) == value);
+                assert_eq!(text(&file, &second), "Q");
+                assert_eq!(prop(&file, &second, "bold").as_deref(), Some("true"));
+                assert!(
+                    bytes(&result.patch().inverse().apply(result.file()).unwrap())
+                        == bytes(added.file())
+                );
+            }
+        }
+    }
+}
