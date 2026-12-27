@@ -76,7 +76,7 @@ fn a_text_link_blocks_only_removal_of_its_destination() {
         edit.commit(),
         Err(litchi_ppt::package::edit::Error::Native(
             litchi_ppt::slide_order::Error::Refused(
-                litchi_ppt::slide_order::Refusal::SharedSlideOwner
+                litchi_ppt::slide_order::Refusal::SlideLink { .. }
             )
         ))
     ));
@@ -408,4 +408,41 @@ fn grouped_slides_use_each_free_id_in_order() {
         replay.package().to_bytes().unwrap(),
         result.package().to_bytes().unwrap()
     );
+}
+
+#[test]
+fn only_the_active_slide_range_blocks_removal() {
+    let mut bytes = include_bytes!("../../../test-data/poi/test-data/slideshow/45543.ppt").to_vec();
+    let at = bytes
+        .windows(8)
+        .position(|h| h == [1, 0, 1, 4, 80, 0, 0, 0])
+        .unwrap()
+        + 8;
+    bytes[at + 8..at + 12].copy_from_slice(&[2, 0, 3, 0]);
+    bytes[at + 76] |= 4;
+    let source = Package::from_bytes(&bytes).unwrap();
+    for n in [1, 4, 2, 3] {
+        let mut edit = source.edit().unwrap();
+        edit.remove_slide(Position::new(n - 1)).unwrap();
+        match n {
+            2 | 3 => {
+                let err = edit.commit().unwrap_err();
+                assert!(err.to_string().contains("range 2–3"), "{err}");
+            },
+            _ => {
+                edit.commit().unwrap();
+            },
+        }
+    }
+}
+
+#[test]
+fn removal_names_the_blocking_slide_and_link() {
+    let source = Package::from_bytes(NAV).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(Position::new(4)).unwrap();
+    let msg = edit.commit().unwrap_err().to_string();
+    for field in ["slide 5", "slide 2", "hyperlink 31"] {
+        assert!(msg.contains(field), "{msg}");
+    }
 }

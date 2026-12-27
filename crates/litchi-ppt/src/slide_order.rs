@@ -265,8 +265,18 @@ pub enum Refusal {
     SlideNotFound { position: Position },
     /// Reviewer diff trees associate their slide entries by list position.
     ReviewHistoryDependency,
-    /// A retained action or an active slide range depends on a removed slide.
-    SharedSlideOwner,
+    /// A surviving slide, master or notes page links to the selected slide.
+    SlideLink {
+        destination: Position,
+        source: Option<Position>,
+        id: u32,
+    },
+    /// The selected slide belongs to the active one-based show range.
+    SlideRange {
+        destination: Position,
+        start: u16,
+        end: u16,
+    },
     /// A slide depends on notes, drawings, media, or another owner whose
     /// identifiers cannot yet be rewritten as a closed transfer unit.
     UnsupportedSlideDependency { dependency: TransferDependency },
@@ -325,14 +335,32 @@ impl fmt::Display for Refusal {
             ),
             Self::RepairedUserEditChain => formatter
                 .write_str("PPT source contains a repaired UserEdit chain and is read-only"),
-            Self::SharedSlideOwner => write!(
-                formatter,
-                "PPT {}",
-                litchi_core::edit::Refusal::new(
-                    self.kind(),
-                    "slide_removal",
-                    "the selected slide has a shared owner"
+            Self::SlideLink {
+                destination,
+                source,
+                id,
+            } => {
+                write!(
+                    formatter,
+                    "PPT slide_removal refused (unsupported_content): the selected slide has a shared owner. Remove hyperlink {id}"
+                )?;
+                if let Some(source) = source {
+                    write!(formatter, " on slide {}", source.get() + 1)?;
+                }
+                write!(
+                    formatter,
+                    " before deleting slide {}",
+                    destination.get() + 1
                 )
+            },
+            Self::SlideRange {
+                destination,
+                start,
+                end,
+            } => write!(
+                formatter,
+                "PPT slide_removal refused (unsupported_content): slide {} belongs to the active show range {start}–{end}",
+                destination.get() + 1
             ),
             Self::SlideNotFound { position } => {
                 write!(
@@ -426,7 +454,8 @@ impl Refusal {
             | Self::DualFormatSource
             | Self::RepairedUserEditChain
             | Self::ReviewHistoryDependency
-            | Self::SharedSlideOwner
+            | Self::SlideLink { .. }
+            | Self::SlideRange { .. }
             | Self::UnsupportedSlideDependency { .. }
             | Self::UnsupportedElement { .. } => RefusalKind::UnsupportedContent,
         }

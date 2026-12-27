@@ -1,6 +1,7 @@
 //! The slide IDs in named shows and in internal hyperlink locations.
 use super::{
-    Error, Refusal, Result, StructuralChange, Transaction, blank, objects::filter, read_payload_u32,
+    Error, Position, Refusal, Result, StructuralChange, Transaction, blank, objects::filter,
+    read_payload_u32,
 };
 use crate::{RecordType as T, document_structure, record_wire as wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -229,12 +230,29 @@ impl Transaction {
             .iter()
             .any(|c| matches!(c, StructuralChange::Remove(_)));
         if removing
-            && crate::SlideShowSettings::parse(doc.record())
-                .ok()
-                .flatten()
-                .is_some_and(|show| show.flags.use_slide_range)
+            && let Ok(Some(show)) = crate::SlideShowSettings::parse(doc.record())
+            && let Some(range) = show.selected_slide_range()
         {
-            return Err(Error::Refused(Refusal::SharedSlideOwner));
+            let mut selected = doc
+                .slides()
+                .iter()
+                .enumerate()
+                .take(usize::from(*range.end()))
+                .skip(usize::from(*range.start()).saturating_sub(1));
+            let kept: HashSet<_> = self
+                .document
+                .slides()?
+                .iter()
+                .map(|slide| slide.slide_id())
+                .collect();
+            if let Some((index, _)) = selected.find(|(_, slide)| !kept.contains(&slide.slide_id()))
+            {
+                return Err(Error::Refused(Refusal::SlideRange {
+                    destination: Position::new(index),
+                    start: *range.start(),
+                    end: *range.end(),
+                }));
+            }
         }
 
         let mut links = locations(doc).peekable();
@@ -345,16 +363,36 @@ impl Navigation {
         cleanup: &mut Option<Vec<u8>>,
     ) -> Result<()> {
         let mut replacements = HashMap::new();
+        let mut blocked = None;
         for (id, change) in self.links {
-            if !self.owners.contains_key(&id) {
+            let Some(&owner) = self.owners.get(&id) else {
                 continue;
-            }
+            };
             match change {
-                Change::Removed(_target) => return Err(Error::Refused(Refusal::SharedSlideOwner)),
+                Change::Removed(target) => {
+                    let link = (id, target, owner);
+                    if blocked.is_none_or(|prior| link < prior) {
+                        blocked = Some(link);
+                    }
+                },
                 Change::Moved(target, new) => {
                     replacements.insert(id, (target, new));
                 },
             }
+        }
+        if let Some((id, target, owner)) = blocked
+            && let Some(at) = doc.slides().iter().position(|s| s.slide_id() == target)
+        {
+            let source = doc
+                .slides()
+                .iter()
+                .position(|s| s.persist_id() == owner)
+                .map(Position::new);
+            return Err(Error::Refused(Refusal::SlideLink {
+                destination: Position::new(at),
+                source,
+                id,
+            }));
         }
         if !replacements.is_empty()
             && let Some(updated) =
