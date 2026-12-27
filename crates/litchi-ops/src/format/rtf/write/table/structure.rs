@@ -115,11 +115,10 @@ pub(in crate::format::rtf::write) fn stage(
     after: usize,
 ) -> Result<Option<usize>> {
     resources.try_stage(|resources| {
-        let seed = match seed(file, props, limits, resources) {
-            Ok(seed) => seed,
-            Err(e) if e.code() == Code::UnsupportedProperty => return Ok(None),
-            Err(e) => return Err(e.with_format(FileFormat::Rtf)),
-        };
+        // Keep a refused key on the joined path so a warning can retry
+        // this table before the next paragraph is materialized.
+        let seed =
+            seed(file, props, limits, resources).map_err(|e| e.with_format(FileFormat::Rtf))?;
         Ok(Some(tables.push_with_position(
             &native_edit(file, limits)?,
             after,

@@ -513,7 +513,7 @@ impl File {
                     lists.rename(&mut item);
                 }
                 #[cfg(feature = "rtf")]
-                if !coalesce
+                if (!coalesce || unsupported == Unsupported::Warn)
                     && edit.rtf_replay
                     && verb == Verb::Add
                     && items
@@ -526,7 +526,7 @@ impl File {
                     }) {
                         group.push(next);
                     }
-                    rtf::replay_adds(edit, &group, unsupported, results)?;
+                    rtf::replay_adds(edit, &mut group, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "rtf")]

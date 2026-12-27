@@ -527,3 +527,69 @@ fn replay_keeps_breaks_and_notes_after_the_entire_unicode_run() {
         }
     }
 }
+
+#[test]
+fn a_bad_add_never_detaches_the_runs_after_a_table() {
+    use litchi_ops::ItemResult;
+    let blank = create(FileFormat::Rtf).unwrap();
+    let valid = commands(
+        r#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1,"data":"Cell"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"After"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"end","bold":true}}
+    ]"#,
+    );
+    let expected = blank.batch(&valid, BatchMode::Atomic).unwrap();
+    let invalid = commands(
+        r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":-1,"cols":1}},
+        {"command":"add","parent":"/body/p[99]","type":"run","props":{"text":"bad"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"bogus"}},
+        {"command":"add","parent":"/body"},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":""}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"A\nB"}}
+    ]"#,
+    );
+    for policy in [Unsupported::Refuse, Unsupported::Warn] {
+        let options = Options::new()
+            .mode(BatchMode::BestEffort)
+            .unsupported(policy);
+        for bad in &invalid {
+            for i in 1..=valid.len() {
+                let mut items = valid.clone();
+                items.insert(i, bad.clone());
+                let result = blank.batch_with(&items, &options).unwrap();
+                for (j, item) in result.value().iter().enumerate() {
+                    if i == j {
+                        assert!(matches!(item, ItemResult::Failed(e) if e.item()==Some(i)));
+                    } else {
+                        assert!(matches!(item, ItemResult::Applied(_)), "{i} {j} {item:?}");
+                    }
+                }
+                assert!(bytes(result.file()) == bytes(expected.file()));
+                assert!(
+                    bytes(&result.patch().inverse().apply(result.file()).unwrap()) == bytes(&blank)
+                );
+            }
+        }
+    }
+    for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        for i in 1..valid.len() {
+            let mut items = valid.clone();
+            items[i].props = items[i]
+                .props
+                .take()
+                .map(|p| p.with(litchi_ops::Key::wire("BadKey"), "x"));
+            let result = blank.batch_with(&items, &options).unwrap();
+            let ItemResult::Applied(item) = &result.value()[i] else {
+                panic!("lost item {i}")
+            };
+            assert_eq!(item.warnings[0].property_wire(), Some("BadKey"));
+            assert_eq!(item.warnings[0].item(), Some(i));
+            assert!(bytes(result.file()) == bytes(expected.file()));
+        }
+    }
+}
