@@ -595,3 +595,48 @@ fn refitting_a_padded_subgroup_preserves_the_sibling() {
         assert_eq!(prop(&output, path, key), prop(&file, path, key), "{key}");
     }
 }
+
+#[test]
+fn hidden_drawings_and_members_stay_out_of_the_replay() {
+    let file = shape(pair(), "Third", "3in");
+    let file = add(file, "group", &[("name", "Visible"), ("shapes", "1,2,3")]);
+    let file = add(file, "connector", &[("name", "Arrow")]);
+    let file = shape(file, "Outside", "4in");
+    let hidden = |file: &File, name: &str| {
+        edit_xml(file, |xml| {
+            xml.replace(
+                &format!("name=\"{name}\""),
+                &format!("name=\"{name}\" hidden=\"1\""),
+            )
+        })
+    };
+    let file = hidden(&hidden(&hidden(&file, "Arrow"), "Outside"), "First");
+    let output = replay(&file);
+    assert!(output.get("/slide[1]/connector[1]").is_err());
+    assert!(output.get("/slide[1]/shape[1]").is_err());
+    assert_eq!(
+        prop(&output, "/slide[1]/group[1]/shape[1]", "name").as_deref(),
+        Some("Second")
+    );
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.message().contains("/group[1]/shape[1]") && e.message().contains("hidden"))
+    );
+    assert!(replay(&hidden(&file, "Visible")).get(GROUP).is_err());
+}
+
+#[test]
+fn an_identity_group_can_keep_its_only_visible_child() {
+    let file = group(shape(group(pair()), "Third", "3in"));
+    let file = edit_xml(&file, |xml| {
+        xml.replace(r#"name="First""#, r#"name="First" hidden="1""#)
+    });
+    let output = replay(&file);
+    for (i, name) in [(1, "Second"), (2, "Third")] {
+        let path = format!("{GROUP}/shape[{i}]");
+        assert_eq!(prop(&output, &path, "name").as_deref(), Some(name));
+    }
+}

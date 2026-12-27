@@ -135,11 +135,11 @@ impl Shape<'_> {
     /// Grouping uses the union of the rotated boxes as its child space.
     /// Refit the outer box to preserve the original mapping into the parent.
     #[doc(hidden)]
-    pub fn regrouped_bounds(self) -> Option<(Bounds, Bounds)> {
-        let Self::Group(group) = self else {
-            return None;
-        };
-        let local = children_bounds(&mut group.shapes(), &BTreeMap::new()).ok()??;
+    pub fn regrouped_bounds<'a>(
+        self,
+        members: &mut dyn Iterator<Item = Shape<'a>>,
+    ) -> Option<(Bounds, Bounds)> {
+        let local = children_bounds(members, &BTreeMap::new()).ok()??;
         let outer = fit(self.bounds(), self.transform().ok()?, local)
             .ok()?
             .outer;

@@ -234,6 +234,10 @@ fn slides_by_layout(
             let shape = shape?;
             match shape.kind() {
                 ElementKind::Title | ElementKind::Placeholder => {
+                    #[cfg(feature = "pptx")]
+                    let Some(shape) = omitted.visible(shape)? else {
+                        continue;
+                    };
                     let kind = placeholder_type(&shape)?.unwrap_or_default();
                     let slot = placeholders
                         .iter()
@@ -380,6 +384,10 @@ fn slides_by_layout(
         }
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
+            let Some(shape) = omitted.visible(shape)? else {
+                continue;
+            };
+            #[cfg(feature = "pptx")]
             if shape.kind() != ElementKind::Table
                 && shape.as_pptx().is_some()
                 && !drawings::has_frame(&shape)
@@ -447,13 +455,6 @@ fn slides_by_layout(
             if shape.kind() == ElementKind::Picture {
                 let address = format!("{path}/picture[{}]", picture_count + 1);
                 let picture = shape.as_pptx();
-                if picture
-                    .and_then(|n| n.shape()?.view().hidden().ok())
-                    .is_none_or(|v| v == Some(true))
-                {
-                    omitted.note(&shape, "hidden picture");
-                    continue;
-                }
                 let props = out.props(
                     &shape,
                     ElementKind::Picture,

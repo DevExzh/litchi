@@ -180,29 +180,33 @@ impl Siblings {
         let first = other + self.groups + self.connectors + 1;
         let mut count = shapes;
         let mut members = String::new();
-        let mut n = 0;
+        let mut retained = Vec::new();
         for child in children(node) {
-            let child = child?;
-            if !has_frame(&child) {
+            if let Some(child) = loss.visible(child?)? {
+                retained.push(child);
+            }
+        }
+        for (n, child) in retained.iter().enumerate() {
+            if !has_frame(child) {
                 return Ok(false);
             }
             match child.kind() {
                 ElementKind::Shape => {
                     count += 1;
-                    inner.record(&child, count);
+                    inner.record(child, count);
                     super::add_shape(
                         out,
                         loss,
-                        &child,
+                        child,
                         path,
                         count,
                         None,
                         (&inner.address, count - shapes),
                     )?;
                 },
-                ElementKind::Connector => inner.connector(out, &child, path, loss)?,
+                ElementKind::Connector => inner.connector(out, child, path, loss)?,
                 ElementKind::Group => {
-                    if !inner.group(out, &child, path, count, other + count - shapes, loss)? {
+                    if !inner.group(out, child, path, count, other + count - shapes, loss)? {
                         return Ok(false);
                     }
                 },
@@ -212,9 +216,8 @@ impl Siblings {
                 members.push(',');
             }
             members.push_str(&(first + n).to_string());
-            n += 1;
         }
-        if n < 2 {
+        if retained.len() < 2 {
             return Ok(false);
         }
         inner.attach(out, path, loss);
@@ -230,8 +233,11 @@ impl Siblings {
             &["zorder"],
         )?;
         let mut space = GroupSpace::IDENTITY;
-        if let Some((bounds, local)) = frame.regrouped_bounds()
-            && bounds.width() > 0
+        if let Some((bounds, local)) = frame.regrouped_bounds(
+            &mut retained
+                .iter()
+                .filter_map(|child| Some(child.as_pptx()?.shape()?.view())),
+        ) && bounds.width() > 0
             && bounds.height() > 0
             && let Some(mut outer) = frame.bounds()
         {
@@ -287,6 +293,71 @@ pub(super) struct Loss {
     reason: &'static str,
     first: String,
     count: usize,
+}
+
+// The hidden flag belongs to the drawing's own cNvPr. A descendant's
+// flag does not hide an enclosing group.
+fn hidden(node: &Node<'_>) -> bool {
+    node.as_pptx().and_then(|n| n.shape()).is_some_and(|h| {
+        let view = h.view();
+        view.xml()
+            .is_ok_and(|xml| memchr::memmem::find(xml, b"hidden").is_some())
+            && !matches!(view.hidden(), Ok(None | Some(false)))
+    })
+}
+
+impl Omissions {
+    pub(super) fn visible<'f>(&mut self, mut node: Node<'f>) -> Result<Option<Node<'f>>> {
+        loop {
+            if hidden(&node) {
+                self.note(
+                    &node,
+                    if node.kind() == ElementKind::Picture {
+                        "hidden picture"
+                    } else {
+                        "hidden"
+                    },
+                );
+                return Ok(None);
+            }
+            // A group requires two drawings. A sole visible member of an
+            // identity group can stay in the same place without its wrapper.
+            if node.kind() != ElementKind::Group
+                || !node.as_pptx().and_then(|n| n.shape()).is_some_and(|h| {
+                    let view = h.view();
+                    view.xml()
+                        .is_ok_and(|xml| memchr::memmem::find(xml, b"hidden").is_some())
+                        && view.transform().ok().flatten().is_some_and(|t| {
+                            t.rotation().value() == 0
+                                && !t.flip_horizontal()
+                                && !t.flip_vertical()
+                                && t.offset() == t.child_offset()
+                                && t.extent() == t.child_extent()
+                        })
+                })
+            {
+                return Ok(Some(node));
+            }
+            let mut kept = None;
+            let mut removed = Vec::new();
+            for member in children(&node) {
+                let member = member?;
+                if hidden(&member) {
+                    removed.push(member);
+                } else if kept.replace(member).is_some() {
+                    return Ok(Some(node));
+                }
+            }
+            let Some(only) = kept else {
+                return Ok(Some(node));
+            };
+            for member in removed {
+                self.note(&member, "hidden");
+            }
+            self.note(&node, "single visible member");
+            node = only;
+        }
+    }
 }
 
 impl Omissions {
