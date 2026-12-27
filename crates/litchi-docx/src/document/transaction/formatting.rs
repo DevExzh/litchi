@@ -46,15 +46,16 @@ mod append_bound;
 mod element;
 mod tail_runs;
 pub(crate) use append_bound::AppendBound;
+#[cfg(feature = "equation")]
+pub(crate) use element::ObjectRewrite;
 pub(crate) use element::{
     ChartMarkup, FontHint, PictureMarkup, PictureRewrite, SmartArtMarkup, object_numbers,
 };
+pub(crate) use element::{DECIMALS, EmbeddedRewrite, ObjectMarkup};
 pub use element::{
     ElementAnchor, ElementPath, ElementStep, MAX_NEW_TABLE_DIMENSION, NewCell, NewTable,
     ParagraphEquation, marks,
 };
-#[cfg(feature = "equation")]
-pub(crate) use element::{ObjectMarkup, ObjectRewrite};
 pub(in crate::document::transaction) use element::{body_children, locate_element};
 
 /// A run to insert: its direct properties and its text.

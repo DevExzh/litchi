@@ -34,8 +34,8 @@ fn definitions(document: &[u8]) -> Result<Vec<&[u8]>> {
     Ok(result)
 }
 
-/// An ordinary hyperlink set appends one definition. Its inverse removes
-/// precisely that suffix. Removing a click leaves the definition intact.
+/// Keep the cached data for surviving links when a deletion removes
+/// definitions anywhere in the list. An inverse can insert them again.
 pub(super) fn update(
     summary: &[u8],
     before: &[u8],
@@ -47,6 +47,22 @@ pub(super) fn update(
     if old == new {
         return Ok(None);
     }
+    let result = reconcile(summary, &old, &new, limits);
+    // Some Office files have an unrelated or already stale cache. Preserve
+    // that opaque section when deleting references. Adding a link still
+    // requires a known insertion position.
+    if new.len() < old.len() && matches!(result, Err(Error::Refused(_))) {
+        return Ok(None);
+    }
+    result
+}
+
+fn reconcile(
+    summary: &[u8],
+    old: &[&[u8]],
+    new: &[&[u8]],
+    limits: &SourceLimits,
+) -> Result<Option<Vec<u8>>> {
     let mut stream = Stream::parse(summary).map_err(|_| ambiguous())?;
     let last = stream
         .sections
@@ -77,24 +93,25 @@ pub(super) fn update(
             return Err(ambiguous());
         }
     }
-    let mut links = cache.links().to_vec();
-    if new.len() == old.len() + 1 && new.starts_with(&old) {
-        let link = parse(new[old.len()])?;
-        // PowerPoint link, no associated OfficeArt ID, normal hyperlink.
-        links.push(
-            Hyperlink::new(
-                6,
-                0,
-                7,
-                link.target.unwrap_or_default(),
-                link.location.unwrap_or_default(),
-            )
-            .map_err(|_| ambiguous())?,
-        );
-    } else if old.len() == new.len() + 1 && old.starts_with(&new) {
-        links.pop();
-    } else {
-        return Err(ambiguous());
+    let mut links = Vec::with_capacity(new.len());
+    let prior: std::collections::HashMap<_, _> = old.iter().copied().zip(cache.iter()).collect();
+    for &data in new {
+        if let Some(&entry) = prior.get(data) {
+            links.push(entry.clone());
+        } else {
+            let link = parse(data)?;
+            // PowerPoint link, no associated OfficeArt ID, normal hyperlink.
+            links.push(
+                Hyperlink::new(
+                    6,
+                    0,
+                    7,
+                    link.target.unwrap_or_default(),
+                    link.location.unwrap_or_default(),
+                )
+                .map_err(|_| ambiguous())?,
+            );
+        }
     }
     let original = Stream::new(section.clone())
         .to_bytes()

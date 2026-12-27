@@ -160,7 +160,7 @@ impl Edit {
 
     /// The bounds of the header document for `sections` sections, and
     /// whether the document has one.
-    fn header_bounds(&self, sections: usize) -> Result<(Vec<u32>, bool)> {
+    pub(super) fn header_bounds(&self, sections: usize) -> Result<(Vec<u32>, bool)> {
         let stories = SEPARATORS + sections * SECTION_STORIES;
         let (start, end) = self
             .editor

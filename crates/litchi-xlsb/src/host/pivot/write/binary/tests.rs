@@ -685,3 +685,73 @@ fn add_pivot_cache_surfaces_serializer_refusals() {
     let valid = PivotCacheDefinition::default();
     assert_eq!(workbook.add_pivot_cache(&valid).unwrap(), 1);
 }
+
+#[test]
+fn worksheet_dates_match_excel_cache_bytes_in_both_calendars() {
+    use crate::raw::{Limits, Records, kind};
+    use litchi_sheet::{
+        Rect,
+        pivot::{Input, cache::Item},
+    };
+
+    for (system, year, days) in [
+        (
+            false,
+            0x6c,
+            [(1, 0), (1, 1), (1, 2), (2, 28), (2, 29), (3, 1)],
+        ),
+        (
+            true,
+            0x70,
+            [(1, 1), (1, 2), (1, 3), (2, 29), (3, 1), (3, 2)],
+        ),
+    ] {
+        let mut input = Input::new(
+            0,
+            Rect::from_a1("A1:A13").unwrap(),
+            Some("Data".into()),
+            None,
+            system,
+            litchi_ooxml_common::excel_key,
+        )
+        .unwrap();
+        input.item(Item::String("When".into())).unwrap();
+        let mut expected = Vec::new();
+        for (n, i, h, m, s) in [
+            (17.5 / 24., 0, 17, 30, 0),
+            (0., 0, 0, 0, 0),
+            (0.5, 0, 12, 0, 0),
+            (1., 1, 0, 0, 0),
+            (2.5, 2, 12, 0, 0),
+            (59., 3, 0, 0, 0),
+            (60., 4, 0, 0, 0),
+            (61., 5, 0, 0, 0),
+            (60. + 1.6 / 86400., 4, 0, 0, 2),
+        ] {
+            input.number(n, 1, 14, "m/d/yyyy", true, &[]).unwrap();
+            let (month, day) = days[i];
+            expected.push([year, 7, month, 0, day, h, m, s]);
+        }
+        // The last fraction rounds to the same member as serial 60.
+        for n in [59.999999, -1., -0.25] {
+            input.number(n, 1, 14, "m/d/yyyy", true, &[]).unwrap();
+        }
+        let source = input.finish().unwrap();
+        let (data, _) = super::worksheet_cache(&source, Limits::DEFAULT).unwrap();
+        let mut dates = Vec::new();
+        let mut numbers = Vec::new();
+        for record in Records::new(&data, Limits::DEFAULT) {
+            let r = record.unwrap();
+            if r.kind() == kind::PCDI_DATETIME {
+                dates.push(r.payload().to_vec());
+            }
+            if r.kind() == kind::PCDI_NUMBER {
+                numbers.push(r.payload().to_vec());
+            }
+        }
+        assert_eq!(dates, expected, "1904 system {system}");
+        assert_eq!(numbers, [-1.0_f64, -0.25].map(f64::to_le_bytes));
+        let cache = parse_pivot_cache_definition(&data, Limits::DEFAULT).unwrap();
+        assert_eq!(write_pivot_cache_definition(&cache).unwrap(), data);
+    }
+}

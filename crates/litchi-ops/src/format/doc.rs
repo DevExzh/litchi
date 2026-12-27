@@ -45,7 +45,7 @@ pub(crate) use edit::headers::slots as header_slots;
 pub(crate) use edit::integral_distance;
 pub(crate) use edit::numbering::{Target as ListTarget, replay};
 pub(crate) use marks_write::contents::PLACEHOLDER as CONTENTS_PLACEHOLDER;
-pub(crate) use marks_write::section::replay_section;
+pub(crate) use marks_write::section::{replay_section, section_name};
 pub(crate) use metadata::{Settings, replay_document};
 pub(crate) use nav::Nav;
 pub use node::Node;
@@ -73,6 +73,7 @@ struct DocState {
     source: DocSource,
     /// The DOCX-style identifier of each style slot, derived on first use.
     style_ids: std::sync::OnceLock<Box<[Box<str>]>>,
+    defaults: std::sync::OnceLock<Box<parts::Defaults>>,
 }
 
 /// Retained native owner or explicitly released source.
@@ -164,6 +165,7 @@ impl Doc {
                 other => other.to_string(),
             }),
             style_ids: std::sync::OnceLock::new(),
+            defaults: std::sync::OnceLock::new(),
             source: if retain_source {
                 DocSource::Retained(package)
             } else {

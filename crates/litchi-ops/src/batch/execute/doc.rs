@@ -20,7 +20,9 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
             .as_deref()
             .is_some_and(|s| s.starts_with("/styles/")),
         Verb::Add => {
-            item.parent.as_deref() == Some("/styles") && item.kind.as_deref() == Some("style")
+            item.is_section_add()
+                || item.parent.as_deref() == Some("/styles")
+                    && item.kind.as_deref() == Some("style")
                 || (item.parent.as_deref())
                     .is_some_and(|s| s == "/numbering" || s.starts_with(LISTS))
         },
@@ -65,6 +67,7 @@ fn list_steps(path: &str) -> Option<(String, usize, Option<usize>)> {
 
 /// One command on the stylesheet, with the id of the style it names.
 pub(crate) enum StyleChange<'a> {
+    Defaults(&'a crate::Props<'a>),
     Add(&'a crate::Props<'a>),
     Set(&'a str, &'a crate::Props<'a>),
     Remove(&'a str),
@@ -73,7 +76,35 @@ pub(crate) enum StyleChange<'a> {
 /// The remaining properties after the one a refusal names, in warning mode.
 pub(crate) type Skip = for<'a> fn(&crate::Props<'a>, &crate::Error) -> Option<crate::Props<'a>>;
 
+fn default_key(name: &str) -> bool {
+    ["autoSpaceDE", "autoSpaceDN", "kinsoku", "overflowPunct"]
+        .iter()
+        .any(|p| name.eq_ignore_ascii_case(p))
+        || name
+            .get(.."docDefaults.".len())
+            .is_some_and(|s| s.eq_ignore_ascii_case("docDefaults."))
+}
+
 impl BatchItem<'_> {
+    pub(crate) fn is_section_add(&self) -> bool {
+        self.kind
+            .as_deref()
+            .is_some_and(crate::format::doc::section_name)
+            && matches!(Verb::of(self), Verb::Add)
+    }
+
+    pub(crate) fn doc_section_add(&self) -> Option<(crate::path::PathArg<'_>, crate::NewNode<'_>)> {
+        if !self.is_section_add() {
+            return None;
+        }
+        let super::BatchOp::Add { parent, node } =
+            super::admit(Verb::Add, self, Some(FileFormat::Doc)).ok()?
+        else {
+            return None;
+        };
+        matches!(node.placement(), None | Some(crate::Placement::End)).then_some((parent, node))
+    }
+
     pub(crate) fn doc_list_change(&self) -> Option<ListChange<'_>> {
         match Verb::of(self) {
             Verb::Add => {
@@ -124,6 +155,12 @@ impl BatchItem<'_> {
                 if crate::find::requested(props) {
                     return None;
                 }
+                if path == "/"
+                    && !props.is_empty()
+                    && props.iter().all(|(k, _)| default_key(k.as_str()))
+                {
+                    return Some(StyleChange::Defaults(props));
+                }
                 StyleChange::Set(id(path)?, props)
             },
         })
@@ -135,7 +172,11 @@ impl BatchItem<'_> {
             return None;
         }
         if path == "/" {
-            return Some((None, props));
+            // A mixed style and layout change needs its own native edit.
+            return (!props.iter().any(|(key, _)| {
+                default_key(key.as_str()) || key.as_str().eq_ignore_ascii_case("recalcFields")
+            }))
+            .then_some((None, props));
         }
         let target = TargetArg::parse(path).ok()?;
         let [step] = target.path()?.path().steps() else {
@@ -176,6 +217,11 @@ pub(super) fn apply(
             });
             if let Some(count) = count {
                 rest = &rest[count..];
+                // A preceding run of settings must not separate the first
+                // insertion from the other breaks in its group.
+                if count > 0 && rest.first().is_some_and(BatchItem::is_section_add) {
+                    continue;
+                }
             } else {
                 // The group failed at publication. Diagnose it once in
                 // wire order without repeatedly staging a failing suffix.

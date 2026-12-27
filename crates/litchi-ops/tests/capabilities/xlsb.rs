@@ -353,10 +353,31 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
     let ops = spark.operations();
     assert!(ops.add && ops.get && ops.set && ops.query && ops.remove);
     assert!(spark.properties().all(|p| p.add() && p.get() && p.set()));
-    // Merged ranges, pivot tables and slicers are read-only nodes.
+    let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
+    let ops = pivot.operations();
+    assert!(ops.add && ops.get && ops.query && !ops.set && !ops.remove);
+    assert!(pivot.properties().all(|p| !p.set()));
+    for key in ["position", "aggregate", "defaultSubtotal", "showDrill"] {
+        let p = pivot.property(litchi_ops::Key::wire(key)).unwrap();
+        assert!(p.add() && !p.get(), "{key}");
+    }
+    #[cfg(feature = "xlsx")]
+    {
+        let xml = Capabilities::of(FileFormat::Xlsx);
+        let sibling = xml.element(litchi_ops::ElementKind::PivotTable).unwrap();
+        for p in pivot.properties() {
+            let other = sibling.property(litchi_ops::Key::wire(p.name())).unwrap();
+            assert_eq!(
+                (p.get(), p.add()),
+                (other.get(), other.add()),
+                "{}",
+                p.name()
+            );
+        }
+    }
+    // Merged ranges and slicers are read-only nodes.
     for kind in [
         litchi_ops::ElementKind::MergeCell,
-        litchi_ops::ElementKind::PivotTable,
         litchi_ops::ElementKind::Slicer,
     ] {
         let element = caps.element(kind).unwrap();

@@ -3780,6 +3780,21 @@ impl Document {
         Ok(fields)
     }
 
+    /// The paragraphs, fields and bookmarks of the main story with their
+    /// places, as [`crate::Document::field_index`] returns them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an XML error for malformed markup and a limit error past
+    /// 262,144 fields.
+    pub fn field_index(&self) -> crate::document::Result<crate::document::fields::Fields> {
+        self.check_selective_operation("document field index")?;
+        let DocumentPayload::Owned(xml) = &self.xml else {
+            unreachable!("managed document payload rejected above")
+        };
+        crate::document::fields::Fields::read(Arc::new(xml.to_vec()))
+    }
+
     /// Return the bookmarks of the main story in document order, as
     /// [`crate::Document::bookmarks`] does.
     ///

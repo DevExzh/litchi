@@ -164,6 +164,17 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             litchi_ops::conversion::OnLoss::Degrade
         });
     let exported = file.export_with(&args.output, &options)?;
+    // XLSB exports already aggregate losses by sheet, including pivot losses.
+    let show_pivots = file.format() == Some(litchi_core::FileFormat::Xls)
+        && exported.target != litchi_core::FileFormat::Xlsb
+        && !args.upgrade_biff8;
+    let warnings = exported.report.xlsb_warnings().chain(
+        show_pivots
+            .then(|| exported.report.findings_in(Category::Pivots))
+            .into_iter()
+            .flatten()
+            .map(|finding| (finding, 1)),
+    );
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
     if json {
@@ -174,9 +185,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 target: formats::name(exported.target),
                 findings_retained,
                 findings_omitted,
-                warnings: exported
-                    .report
-                    .xlsb_warnings()
+                warnings: warnings
                     .map(|(finding, count)| ConvertWarning { finding, count })
                     .collect(),
                 findings: args.upgrade_biff8.then(|| exported.report.findings()),
@@ -205,7 +214,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             )
         }
         .map_err(|error| render::io(&error))?;
-        for (warning, count) in exported.report.xlsb_warnings() {
+        for (warning, count) in warnings {
             writeln!(out, "warning {warning} (count {count})")
                 .map_err(|error| render::io(&error))?;
         }
@@ -281,20 +290,25 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     Ok(exit::OK)
 }
 
-// Each worksheet effect adds a line per drawing. Buffer these views so
-// stdout does not flush for every property. Other views pass through.
+// Worksheet effects and ODT labels add several lines per node.
+// Keep their properties together when writing to line-buffered stdout.
 fn node_output<'a, W: Write>(
     out: &'a mut W,
     node: Option<&litchi_ops::node::Node<'_>>,
 ) -> std::io::BufWriter<&'a mut W> {
-    let drawing = node.is_some_and(|n| {
-        n.as_xlsx().is_some()
+    let buffered = node.is_some_and(|n| {
+        n.as_odt().is_some()
             && matches!(
                 n.kind(),
-                litchi_ops::ElementKind::Shape | litchi_ops::ElementKind::Picture
+                litchi_ops::ElementKind::Paragraph | litchi_ops::ElementKind::Heading
             )
+            || n.as_xlsx().is_some()
+                && matches!(
+                    n.kind(),
+                    litchi_ops::ElementKind::Shape | litchi_ops::ElementKind::Picture
+                )
     });
-    std::io::BufWriter::with_capacity(if drawing { 8192 } else { 0 }, out)
+    std::io::BufWriter::with_capacity(if buffered { 8192 } else { 0 }, out)
 }
 
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
@@ -677,4 +691,31 @@ fn batch(args: &cli::Batch, json: bool, out: &mut impl Write) -> Result<u8> {
     } else {
         exit::PARTIAL
     })
+}
+
+#[test]
+fn odt_label_properties_share_the_paragraph_output_buffer() {
+    use litchi_ops::{Key, NewNode};
+    let doc = litchi_ops::create(litchi_core::FileFormat::Odt)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph")
+                .prop(Key::wire("listStyle"), "ordered")
+                .prop(Key::wire("text"), "Item"),
+        )
+        .unwrap()
+        .file;
+    let p = doc.get("/body/p[1]").unwrap();
+    let mut bytes = Vec::new();
+    let mut out = node_output(&mut bytes, Some(&p));
+    render::node_text(&mut out, &p.view(), 0).unwrap();
+    assert!(out.get_ref().is_empty());
+    out.flush().unwrap();
+    drop(out);
+    assert!(
+        String::from_utf8(bytes)
+            .unwrap()
+            .contains("listStyle=ordered")
+    );
 }

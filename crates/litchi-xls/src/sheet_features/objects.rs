@@ -925,6 +925,18 @@ impl Edit {
         author: &str,
         text: &str,
     ) -> Result<Option<usize>> {
+        self.add_shown_note(sheet, (row, column), author, text, false)
+    }
+
+    /// [`Edit::add_note`] with the choice of a box that is always shown.
+    pub(crate) fn add_shown_note(
+        &mut self,
+        sheet: usize,
+        (row, column): (u16, u16),
+        author: &str,
+        text: &str,
+        visible: bool,
+    ) -> Result<Option<usize>> {
         self.ensure_ready()?;
         self.step()?;
         if column > 255 {
@@ -950,7 +962,7 @@ impl Edit {
             let anchor = crate::writer::shape::Anchor::default_for_cell(row, column_u8);
             let guid = crate::writer::deterministic_comment_guid(sheet, row, column_u8, object_id);
             let (sp, obj) = crate::writer::biff::note_shape(
-                row, column_u8, author, text, anchor, guid, object_id, shape_id,
+                row, column_u8, author, text, visible, anchor, guid, object_id, shape_id,
             )?;
             Ok(NewObject {
                 sp,
@@ -958,7 +970,7 @@ impl Edit {
                 textbox: Some(textbox_records(text)?),
             })
         })?;
-        let note = encode::note(row, column, false, object_id, author).map_err(|_| {
+        let note = encode::note(row, column, visible, object_id, author).map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
                 "the note author must contain 1..=54 characters",

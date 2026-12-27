@@ -49,6 +49,7 @@ enum State<'f> {
         grid: Grid,
         rows: std::vec::IntoIter<u32>,
     },
+    Pivots(usize, super::features::pivots::Pivots<'f>),
     /// A worksheet's features.
     Features {
         sheet: usize,
@@ -360,8 +361,12 @@ impl<'f> Children<'f> {
 
     /// The query walker's children of `node`; the walker fences each advance,
     /// so these steps add no source probe of their own.
-    pub(super) fn walk(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
-        let mut children = Self::walk_children(node, kinds)?;
+    pub(super) fn walk(
+        node: &Node<'f>,
+        kinds: KindSet<Kind>,
+        labels: &litchi_sheet::pivot::read::LabelBudget,
+    ) -> Result<Self> {
+        let mut children = Self::walk_children(node, kinds, labels)?;
         children.fenced = false;
         if kinds.contains(Kind::DetectedTable)
             && kinds != KindSet::ALL
@@ -382,7 +387,11 @@ impl<'f> Children<'f> {
     /// stop early: a positional worksheet whose cells alone are wanted lists
     /// them through the leaf's cell cursor ([`Stream`]); everything else as
     /// [`Self::walk`].
-    pub(super) fn walk_early(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+    pub(super) fn walk_early(
+        node: &Node<'f>,
+        kinds: KindSet<Kind>,
+        labels: &litchi_sheet::pivot::read::LabelBudget,
+    ) -> Result<Self> {
         // A worksheet the cursor's validating scan refuses is read through
         // the grid, which owns the refusal.
         if let Item::Sheet(sheet) = node.item()
@@ -407,10 +416,14 @@ impl<'f> Children<'f> {
             children.fenced = false;
             return Ok(children);
         }
-        Self::walk(node, kinds)
+        Self::walk(node, kinds, labels)
     }
 
-    fn walk_children(node: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+    fn walk_children(
+        node: &Node<'f>,
+        kinds: KindSet<Kind>,
+        labels: &litchi_sheet::pivot::read::LabelBudget,
+    ) -> Result<Self> {
         let file = node.file();
         let state = match node.item() {
             Item::Cell(_) if kinds.contains(Kind::Run) && node.has_runs() => State::Features {
@@ -447,7 +460,16 @@ impl<'f> Children<'f> {
                 // A walk scoped to worksheet features lists them.
                 let mut items = Vec::new();
                 for kind in super::features::KINDS {
-                    if kinds.contains(kind) {
+                    if !kinds.contains(kind) {
+                        continue;
+                    }
+                    if kind == Kind::PivotTable {
+                        let views = super::features::pivots::reports(&sheet.handle, labels)?;
+                        if items.is_empty() && !kinds.contains(Kind::MergeCell) {
+                            return Ok(Self::new(file, State::Pivots(sheet.position, views)));
+                        }
+                        items.extend(views.collect::<Result<Vec<_>>>()?);
+                    } else {
                         items.extend(super::features::list(file, sheet, kind)?);
                     }
                 }
@@ -592,6 +614,10 @@ impl<'f> Children<'f> {
                 Ok(Some(Node::new_cell(self.file, *sheet, at, source)))
             },
             State::SheetItems(items) => items.next(self.file),
+            State::Pivots(sheet, views) => Ok(views
+                .next()
+                .transpose()?
+                .map(|feature| Node::new_feature(self.file, *sheet, feature))),
             State::Features { sheet, items } => Ok(items
                 .next()
                 .map(|feature| Node::new_feature(self.file, *sheet, feature))),

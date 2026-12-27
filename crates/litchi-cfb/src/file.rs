@@ -1,18 +1,14 @@
 use super::consts::{
     DIFSECT, DIRENTRY_SIZE, ENDOFCHAIN, FATSECT, FREESECT, HEADER_DIFAT_ENTRIES,
     HEADER_DIFAT_OFFSET, MAGIC, MAXREGSECT, MINIMAL_OLEFILE_SIZE, NOSTREAM, RANGE_LOCK_SECTOR_V4,
-    SECTOR_SIZE_V3, SECTOR_SIZE_V4, STGTY_EMPTY, STGTY_ROOT, STGTY_STORAGE, STGTY_STREAM,
-    TWO_GIB_BYTES,
+    SECTOR_SIZE_V3, SECTOR_SIZE_V4, STGTY_ROOT, STGTY_STORAGE, STGTY_STREAM, TWO_GIB_BYTES,
 };
 #[cfg(test)]
 use crate::directory_name::directory_name_data;
 use crate::directory_name::{
-    DirectoryNameData, DirectoryNameError, ascii_lookup_key,
-    directory_name_data_allowing_forbidden, has_forbidden_character,
+    DirectoryNameData, DirectoryNameError, ascii_lookup_key, directory_name_data_allowing_forbidden,
 };
-use crate::leniency::{
-    AllocationDefect, DirectoryDefect, HeaderDefect, StreamChainFault, ToleranceReport,
-};
+use crate::leniency::{AllocationDefect, HeaderDefect, StreamChainFault, ToleranceReport};
 use crate::writer::{PublishFailure, SystemSteps, TemporaryIdentity, publish_staged};
 use litchi_core::Durability;
 use smallvec::SmallVec;
@@ -23,6 +19,8 @@ use std::ops::Range;
 use std::path::Path;
 use zerocopy::{FromBytes, LE, U16, U32, U64};
 use zerocopy_derive::FromBytes as DeriveFromBytes;
+
+mod directory;
 
 const BITSET_WORD_BITS: usize = u64::BITS as usize;
 
@@ -462,6 +460,7 @@ impl MiniStreamEnd {
 }
 
 mod open;
+mod stream;
 
 /// The header fields an open has validated, before any table is loaded.
 struct HeaderPlan {
@@ -487,7 +486,7 @@ impl HeaderPlan {
     /// Reads and validates the header. The source length is checked
     /// immediately after the reader reports it, before any CFB metadata can
     /// cause an allocation or index traversal.
-    fn read(reader: &mut dyn open::Source, limits: OleFileLimits) -> Result<Self, OleError> {
+    fn read(reader: &mut open::Input<'_>, limits: OleFileLimits) -> Result<Self, OleError> {
         // Get file size
         let file_size = reader.seek(SeekFrom::End(0))?;
         if file_size > limits.max_input_bytes() {
@@ -1910,11 +1909,12 @@ impl<R: Read + Seek> OleFile<R> {
         // its permanent location. This also leaves the unread tail of a short
         // final sector zero-filled, matching `read_sector`.
         let mut dir_data = try_filled_vec(data_len, 0u8, "directory data")?;
-        self.read_sectors_batched(&sectors, &mut dir_data)?;
+        self.streams()
+            .read_sectors_batched(&sectors, &mut dir_data)?;
 
         let mut tolerance = ToleranceReport::default();
         let (validated_entries, misordered_siblings) =
-            Self::validated_directory_entries(&dir_data, self.sector_size, &mut tolerance)?;
+            directory::validated_entries(&dir_data, self.sector_size, &mut tolerance)?;
 
         // Each directory entry is 128 bytes
         let num_entries = dir_data.len() / DIRENTRY_SIZE;
@@ -2340,340 +2340,8 @@ impl<R: Read + Seek> OleFile<R> {
         sector_size: usize,
     ) -> Result<ToleranceReport, OleError> {
         let mut tolerance = ToleranceReport::default();
-        Self::validated_directory_entries(dir_data, sector_size, &mut tolerance)?;
+        directory::validated_entries(dir_data, sector_size, &mut tolerance)?;
         Ok(tolerance)
-    }
-
-    /// Validates every directory entry and the storage tree.
-    ///
-    /// Returns the validated entries and whether any sibling tree violates
-    /// the MS-CFB 2.6.4 name ordering; each violation is recorded in
-    /// `tolerance`.
-    fn validated_directory_entries(
-        dir_data: &[u8],
-        sector_size: usize,
-        tolerance: &mut ToleranceReport,
-    ) -> Result<(Vec<Option<ValidatedDirectoryEntry>>, bool), OleError> {
-        let mut misordered = false;
-        if dir_data.is_empty() || !dir_data.len().is_multiple_of(DIRENTRY_SIZE) {
-            return Err(OleError::CorruptedFile(
-                "CFB directory stream must contain complete 128-byte entries".to_string(),
-            ));
-        }
-
-        let mut entries = try_vec_with_capacity(
-            dir_data.len() / DIRENTRY_SIZE,
-            "validated directory entries",
-        )?;
-        for (sid, data) in dir_data.as_chunks::<DIRENTRY_SIZE>().0.iter().enumerate() {
-            let entry_sid = u32::try_from(sid).map_err(|_err| {
-                OleError::CorruptedFile("CFB directory contains too many entries".to_string())
-            })?;
-            try_push(
-                &mut entries,
-                Self::parse_validated_directory_entry(data, entry_sid, sector_size, tolerance)?,
-                "validated directory entries",
-            )?;
-        }
-
-        let root = entries
-            .first()
-            .and_then(Option::as_ref)
-            .ok_or_else(|| OleError::CorruptedFile("CFB root entry is missing".to_string()))?;
-        if root.entry_type != STGTY_ROOT {
-            return Err(OleError::CorruptedFile(
-                "invalid CFB root directory entry".to_string(),
-            ));
-        }
-        // LibreOffice takes SID 0 as the root by position without checking
-        // its name (`StgDirStrm::SetupEntry`), and the root has no siblings:
-        // traversal starts at its child. Record and ignore.
-        if root.name != "Root Entry" || root.sid_left != NOSTREAM || root.sid_right != NOSTREAM {
-            tolerance.record(DirectoryDefect::RootEntryFields, 0);
-        }
-
-        let mut owned = CheckedBitSet::try_with_capacity(entries.len(), "directory ownership map")?;
-        owned.insert(0)?;
-        let mut pending_trees = try_vec_with_capacity(1, "directory traversal stack")?;
-        try_push(
-            &mut pending_trees,
-            root.sid_child,
-            "directory traversal stack",
-        )?;
-        while let Some(tree_root) = pending_trees.pop() {
-            if tree_root == NOSTREAM {
-                continue;
-            }
-            let mut stack = try_vec_with_capacity(1, "directory traversal stack")?;
-            try_push(
-                &mut stack,
-                (tree_root, None, None, 0usize),
-                "directory traversal stack",
-            )?;
-            while let Some((sid, lower, upper, black_depth)) = stack.pop() {
-                if sid == NOSTREAM {
-                    // Some widely deployed Office producers wrote unbalanced
-                    // color metadata. Bounds, ordering, acyclicity, and unique
-                    // ownership are sufficient for safe deterministic traversal.
-                    continue;
-                }
-
-                let entry = Self::validated_entry(&entries, sid)?;
-                let sid_index = usize::try_from(sid).map_err(|_err| {
-                    OleError::CorruptedFile("directory SID does not fit usize".to_string())
-                })?;
-                if owned.contains(sid_index) {
-                    return Err(OleError::CorruptedFile(format!(
-                        "CFB directory tree contains repeated SID {sid} or cross-storage ownership"
-                    )));
-                }
-                owned.insert(sid_index)?;
-
-                let violates_lower = if let Some(bound) = lower {
-                    Self::compare_validated(Self::validated_entry(&entries, bound)?, entry)
-                        != Ordering::Less
-                } else {
-                    false
-                };
-                let violates_upper = if let Some(bound) = upper {
-                    Self::compare_validated(entry, Self::validated_entry(&entries, bound)?)
-                        != Ordering::Less
-                } else {
-                    false
-                };
-                if violates_lower || violates_upper {
-                    // MS-CFB 2.6.4 constrains writers only; LibreOffice never
-                    // checks the order and POI looks names up linearly.
-                    // Bounds, acyclicity, and unique ownership above stay
-                    // enforced; lookups switch to a scan.
-                    tolerance.record(DirectoryDefect::SiblingNameOrder, sid);
-                    misordered = true;
-                }
-
-                if entry.entry_type == STGTY_STORAGE && entry.sid_child != NOSTREAM {
-                    try_push(
-                        &mut pending_trees,
-                        entry.sid_child,
-                        "directory traversal stack",
-                    )?;
-                }
-                let child_black_depth =
-                    black_depth + usize::from(entry.node_color == DirectoryNodeColor::Black);
-                try_push(
-                    &mut stack,
-                    (entry.sid_right, Some(sid), upper, child_black_depth),
-                    "directory traversal stack",
-                )?;
-                try_push(
-                    &mut stack,
-                    (entry.sid_left, lower, Some(sid), child_black_depth),
-                    "directory traversal stack",
-                )?;
-            }
-        }
-
-        // MS-CFB never requires every entry to be reachable, and POI and
-        // LibreOffice materialize only what the root reaches; orphans are
-        // the residue of interrupted saves. An unreachable entry is treated
-        // as unused and recorded. Its sectors stay
-        // unclaimed, so no reader can reach them either.
-        for (sid, slot) in entries.iter_mut().enumerate() {
-            if slot.is_some() && !owned.contains(sid) {
-                let sid = u32::try_from(sid).map_err(|_err| {
-                    OleError::CorruptedFile("CFB directory contains too many entries".to_string())
-                })?;
-                *slot = None;
-                tolerance.record(DirectoryDefect::UnreachableEntry, sid);
-            }
-        }
-        Ok((entries, misordered))
-    }
-
-    /// Validates one directory entry.
-    ///
-    /// MS-CFB 2.6 states its per-entry field rules as producer "MUST"s with
-    /// no reader behavior. The fields that carry no meaning for reading are
-    /// repaired and recorded, as LibreOffice
-    /// (`StgEntry::Load`) and POI do: an undefined node color, a storage's
-    /// start sector and size, a stream's child link, leftover bytes in an
-    /// unused entry, and forbidden name characters. Entry type, name length,
-    /// termination, and encoding stay fatal.
-    fn parse_validated_directory_entry(
-        data: &[u8],
-        sid: u32,
-        sector_size: usize,
-        tolerance: &mut ToleranceReport,
-    ) -> Result<Option<ValidatedDirectoryEntry>, OleError> {
-        let raw = RawDirectoryEntry::read_from_bytes(data).map_err(|_err| {
-            OleError::InvalidFormat("Failed to parse directory entry".to_string())
-        })?;
-        if raw.entry_type == STGTY_EMPTY {
-            // LibreOffice treats an unused entry as empty whatever else it
-            // holds (tdf#112399); its other fields are never read.
-            if raw.name_len.get() != 0 {
-                tolerance.record(DirectoryDefect::EmptyEntryResidue, sid);
-            }
-            return Ok(None);
-        }
-        if !matches!(raw.entry_type, STGTY_STORAGE | STGTY_STREAM | STGTY_ROOT) {
-            return Err(OleError::CorruptedFile(format!(
-                "invalid CFB directory entry type {} at SID {sid}",
-                raw.entry_type
-            )));
-        }
-
-        let name_len = usize::from(raw.name_len.get());
-        let mut name_utf16 = SmallVec::<[u16; 32]>::with_capacity(name_len / 2);
-        if !(2..=64).contains(&name_len) || name_len % 2 != 0 {
-            // SID 0 is the root by position and its name is never looked
-            // up. Classic Mac writers store it as the 8-bit string
-            // "Root Entry" with an odd byte count; LibreOffice
-            // (`StgEntry::Load`) reads any length up to 64 there.
-            if sid != 0 || raw.entry_type != STGTY_ROOT || name_len > 64 {
-                return Err(OleError::CorruptedFile(format!(
-                    "invalid CFB directory name length {name_len} at SID {sid}"
-                )));
-            }
-            tolerance.record(DirectoryDefect::RootEntryFields, 0);
-            name_utf16.extend("Root Entry".encode_utf16());
-            name_utf16.push(0);
-        } else {
-            for pair in raw.name[..name_len].as_chunks::<2>().0.iter() {
-                name_utf16.push(u16::from_le_bytes([pair[0], pair[1]]));
-            }
-        }
-        // Some classic Mac Excel writers store SID 0 as the two-byte sequence
-        // `00 52` (an abbreviated, byte-swapped "R") instead of a terminated
-        // UTF-16LE "Root Entry". Accept only that exact root-entry encoding and
-        // canonicalize it; all other directory names remain strictly validated.
-        let legacy_mac_root = sid == 0
-            && raw.entry_type == STGTY_ROOT
-            && name_len == 2
-            && raw.name[0] == 0
-            && raw.name[1] == b'R'
-            && raw.name[2..].iter().all(|&byte| byte == 0);
-        if legacy_mac_root {
-            name_utf16.clear();
-            name_utf16.extend("Root Entry".encode_utf16());
-        } else if name_utf16.pop() != Some(0) || name_utf16.contains(&0) {
-            // SID 0 is the root by position and its name is never looked up
-            // (LibreOffice `StgDirStrm::SetupEntry`); classic Mac writers
-            // also store it as an unterminated "R".
-            if sid != 0 || raw.entry_type != STGTY_ROOT {
-                return Err(OleError::CorruptedFile(format!(
-                    "CFB directory name at SID {sid} is not correctly NUL-terminated"
-                )));
-            }
-            tolerance.record(DirectoryDefect::RootEntryFields, 0);
-            name_utf16.clear();
-            name_utf16.extend("Root Entry".encode_utf16());
-        }
-        let name = String::from_utf16(&name_utf16).map_err(|_err| {
-            OleError::CorruptedFile(format!("invalid UTF-16 CFB directory name at SID {sid}"))
-        })?;
-        let name_data = directory_name_data_allowing_forbidden(&name)
-            .map_err(|error| OleError::CorruptedFile(error.to_string()))?;
-        if has_forbidden_character(&name) {
-            // POI enforces no character rules on read; the name stays an
-            // opaque lookup key.
-            tolerance.record(DirectoryDefect::NameCharacters, sid);
-        }
-        if name_data.utf16.as_slice() != name_utf16.as_slice() {
-            return Err(OleError::CorruptedFile(format!(
-                "CFB directory name encoding mismatch at SID {sid}"
-            )));
-        }
-
-        // The color only balances the tree; LibreOffice ignores the byte
-        // ("0 or 1 (tree balance?)") and lookup never reads it.
-        let node_color = DirectoryNodeColor::try_from(raw.node_color).unwrap_or_else(|_| {
-            tolerance.record(DirectoryDefect::NodeColor, sid);
-            DirectoryNodeColor::Black
-        });
-        let sid_left = raw.sid_left.get();
-        let sid_right = raw.sid_right.get();
-        let mut sid_child = raw.sid_child.get();
-        // MS-CFB 2.6.1: a version 3 file's stream size must fit in 32 bits, but
-        // older writers left the high word uninitialized. The spec explicitly
-        // recommends that parsers ignore those bits and treat them as zero
-        // rather than reject the file, so mask instead of failing — matching
-        // what `DirectoryEntry` reading already does.
-        let stream_size = mask_v3_stream_size(raw.stream_size.get(), sector_size);
-
-        // Keep the raw state and FILETIME words available to source-preserving
-        // callers. New writers emit zeroes for stream timestamps, but rejecting
-        // legacy entries here would make an otherwise readable Office file
-        // impossible to round-trip without normalization.
-
-        match raw.entry_type {
-            STGTY_ROOT if sid != 0 => {
-                return Err(OleError::CorruptedFile(
-                    "CFB root entry must have SID 0".to_string(),
-                ));
-            },
-            STGTY_STORAGE | STGTY_STREAM if sid == 0 => {
-                return Err(OleError::CorruptedFile(format!(
-                    "invalid CFB {} fields at SID {sid}",
-                    if raw.entry_type == STGTY_STORAGE {
-                        "storage"
-                    } else {
-                        "stream"
-                    }
-                )));
-            },
-            // A storage has no allocation; its start and size are never read.
-            STGTY_STORAGE
-                if !matches!(raw.start_sector.get(), 0 | ENDOFCHAIN) || stream_size != 0 =>
-            {
-                tolerance.record(DirectoryDefect::StorageAllocationFields, sid);
-            },
-            STGTY_STREAM => {
-                // A stream has no children; the link is never followed.
-                if sid_child != NOSTREAM {
-                    tolerance.record(DirectoryDefect::StreamChildLink, sid);
-                    sid_child = NOSTREAM;
-                }
-                // MS-CFB 2.6.1 reserves the CLSID for storages; a stream's is
-                // read as all zeroes.
-                if raw.clsid != [0; 16] {
-                    tolerance.record(DirectoryDefect::StreamClassId, sid);
-                }
-            },
-            _ => {},
-        }
-
-        Ok(Some(ValidatedDirectoryEntry {
-            sid,
-            name,
-            name_data,
-            entry_type: raw.entry_type,
-            node_color,
-            sid_left,
-            sid_right,
-            sid_child,
-        }))
-    }
-
-    fn validated_entry(
-        entries: &[Option<ValidatedDirectoryEntry>],
-        sid: u32,
-    ) -> Result<&ValidatedDirectoryEntry, OleError> {
-        let sid_index = usize::try_from(sid).map_err(|_err| {
-            OleError::CorruptedFile("directory SID does not fit usize".to_string())
-        })?;
-        entries
-            .get(sid_index)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| {
-                OleError::CorruptedFile(format!("invalid or empty CFB directory SID {sid}"))
-            })
-    }
-
-    fn compare_validated(
-        left: &ValidatedDirectoryEntry,
-        right: &ValidatedDirectoryEntry,
-    ) -> Ordering {
-        left.name_data.compare(&right.name_data)
     }
 
     /// Parse a single directory entry from 128 bytes
@@ -2687,7 +2355,7 @@ impl<R: Read + Seek> OleFile<R> {
         let name_len = usize::from(raw.name_len.get());
         let name = if !(2..=64).contains(&name_len) || !name_len.is_multiple_of(2) {
             // Validation accepted this only for the root, whose name is never
-            // looked up; see `parse_validated_directory_entry`.
+            // looked up; see `directory::parse_entry`.
             if sid != 0 || raw.entry_type != STGTY_ROOT || name_len > 64 {
                 return Err(OleError::CorruptedFile(format!(
                     "invalid CFB directory name length {name_len} at SID {sid}"
@@ -3318,198 +2986,36 @@ impl<R: Read + Seek> OleFile<R> {
         self.read_physical_range(range.physical, &mut output[range.output_start..output_end])
     }
 
-    /// Read a stream by following the FAT chain with optimized batching
-    ///
-    /// This implementation batches contiguous sector reads to minimize
-    /// system calls (lseek + read), which is a major performance bottleneck.
+    /// Read a stream by following the FAT chain.
     fn read_stream_from_fat(
         &mut self,
         start_sector: u32,
         declared_size: u64,
     ) -> Result<Vec<u8>, OleError> {
-        // Small streams reuse the chain scratch. Avoid growing it for
-        // large streams that can be read with one seek.
-        if let Ok(size) = usize::try_from(declared_size)
-            && size >= SECTOR_BATCH_SCRATCH_BYTES
-            && let Some(range) =
-                contiguous_fat_range(&self.fat, start_sector, size, self.sector_size)
-            && (range.start as u64) < self.file_size
-        {
-            let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
-            self.read_physical_range(range.start as u64, &mut data)?;
-            return Ok(data);
-        }
-
-        // The chain buffers are moved out while the batched read borrows the
-        // reader, and put back whatever the outcome: `collect` leaves every
-        // visited bit clear on success and on error alike. Until they are put
-        // back, the reader holds an empty scratch, so a panic in between
-        // leaves it an all-clear one.
-        let mut chain = std::mem::take(&mut self.stream_chain);
-        let result = self.read_fat_chain(&mut chain, start_sector, declared_size);
-        chain.release_oversized();
-        self.stream_chain = chain;
-        result
+        self.streams().read_fat(start_sector, declared_size)
     }
 
-    /// [`Self::read_stream_from_fat`] with the chain collected into `chain`,
-    /// with the checks and errors of `collect_sector_chain`.
-    fn read_fat_chain(
-        &mut self,
-        chain: &mut EndChainScratch,
-        start_sector: u32,
-        declared_size: u64,
-    ) -> Result<Vec<u8>, OleError> {
-        chain.collect(&self.fat, start_sector, "FAT")?;
-        let sectors = chain.sectors();
-        let size = usize::try_from(declared_size)
-            .map_err(|_err| OleError::CorruptedFile("FAT stream is too large".to_string()))?;
-        let required_sectors = size.div_ceil(self.sector_size);
-        if sectors.len() < required_sectors {
-            return Err(OleError::CorruptedFile(
-                "FAT chain is shorter than the declared stream size".to_string(),
-            ));
-        }
-
-        // Allocate only the declared stream size. A valid chain may contain
-        // unused sectors after the logical end, and a corrupt file must not
-        // turn those into an avoidable allocation.
-        let mut data = try_filled_vec(size, 0u8, "FAT stream data")?;
-
-        // Batch read contiguous sectors
-        self.read_sectors_batched(&sectors[..required_sectors], &mut data)?;
-
-        Ok(data)
-    }
-
-    /// Read multiple sectors with batching optimization
-    ///
-    /// Groups contiguous sectors and reads them in a single I/O operation
-    /// to minimize the number of lseek + read system calls. The run
-    /// segmentation and its checks are [`visit_sector_runs`], which the
-    /// in-place stream comparison shares.
-    fn read_sectors_batched(&mut self, sectors: &[u32], buffer: &mut [u8]) -> Result<(), OleError> {
-        let sector_size = self.sector_size;
-        let file_size = self.file_size;
-        let buffer_len = buffer.len();
-        let reader = &mut self.reader;
-        visit_sector_runs(
-            sectors,
-            sector_size,
-            file_size,
-            buffer_len,
-            |position, buffer_offset, requested| {
-                // The buffer arrives zero-filled, so a truncated final sector
-                // keeps its real bytes and reads as zeroes beyond the end of
-                // the file.
-                let present = present_bytes(file_size, position, requested);
-                reader.seek(SeekFrom::Start(position))?;
-                reader.read_exact(&mut buffer[buffer_offset..buffer_offset + present])?;
-                Ok(())
-            },
-        )
-    }
-
-    /// Read a stream by following the `MiniFAT` chain with optimized copying
-    ///
-    /// This implementation pre-allocates and copies data more efficiently
-    /// than the naive sector-by-sector approach.
+    /// Read a stream by following the `MiniFAT` chain.
     fn read_stream_from_minifat(
         &mut self,
         start_sector: u32,
         size: u64,
     ) -> Result<Vec<u8>, OleError> {
-        // Ensure ministream is loaded
-        if self.ministream.is_none() {
-            let (ministream_start, ministream_size) = self
-                .root
-                .as_ref()
-                .map(|root| (root.start_sector, root.size))
-                .ok_or_else(|| OleError::CorruptedFile("No root entry".to_string()))?;
-            let mut ministream_data =
-                self.read_stream_from_fat(ministream_start, ministream_size)?;
-            let ministream_len = usize::try_from(ministream_size)
-                .map_err(|_err| OleError::CorruptedFile("Mini stream is too large".to_string()))?;
-            if ministream_data.len() < ministream_len {
-                return Err(OleError::CorruptedFile(
-                    "Mini stream chain is shorter than its declared size".to_string(),
-                ));
-            }
-            ministream_data.truncate(ministream_len);
-            self.ministream = Some(ministream_data);
-        }
-
-        // The chain buffers are moved out for the collection and the copy,
-        // and put back whatever the outcome, as `read_stream_from_fat` does.
-        // The load above has already put back the buffers it used.
-        let mut chain = std::mem::take(&mut self.stream_chain);
-        let result = self.read_minifat_chain(&mut chain, start_sector, size);
-        chain.release_oversized();
-        self.stream_chain = chain;
-        result
+        self.streams().read_minifat(start_sector, size)
     }
 
-    /// [`Self::read_stream_from_minifat`] after the root mini stream's load,
-    /// with the chain collected into `chain`.
-    fn read_minifat_chain(
-        &self,
-        chain: &mut EndChainScratch,
-        start_sector: u32,
-        size: u64,
-    ) -> Result<Vec<u8>, OleError> {
-        let ministream = self
-            .ministream
-            .as_ref()
-            .ok_or_else(|| OleError::CorruptedFile("No mini stream".to_string()))?;
-        // The same checks and errors as `collect_sector_chain`, into the
-        // retained buffers.
-        chain.collect(&self.minifat, start_sector, "MiniFAT")?;
-        let sectors = chain.sectors();
-        let stream_len = usize::try_from(size)
-            .map_err(|_err| OleError::CorruptedFile("MiniFAT stream is too large".to_string()))?;
-        let chain_capacity = sectors
-            .len()
-            .checked_mul(self.mini_sector_size)
-            .ok_or_else(|| OleError::CorruptedFile("MiniFAT stream size overflow".to_string()))?;
-        if chain_capacity < stream_len {
-            return Err(OleError::CorruptedFile(
-                "MiniFAT chain is shorter than the declared stream size".to_string(),
-            ));
+    fn streams(&mut self) -> stream::Streams<'_> {
+        stream::Streams {
+            reader: &mut self.reader,
+            file_size: self.file_size,
+            sector_size: self.sector_size,
+            mini_sector_size: self.mini_sector_size,
+            fat: &self.fat,
+            minifat: &self.minifat,
+            root: self.root.as_ref(),
+            ministream: &mut self.ministream,
+            chain: &mut self.stream_chain,
         }
-
-        // Pre-allocate result buffer with exact size needed
-        let mut data = try_vec_with_capacity(stream_len, "MiniFAT stream data")?;
-
-        // Copy the stream's bytes from each mini sector in chain order. Only
-        // those bytes must lie inside the loaded mini stream, which holds
-        // exactly the root size: the unused tail of the stream's last sector
-        // may extend past it, as open-time validation admits (see
-        // `MiniStreamEnd`). Sectors after the stream's last byte are not read.
-        for &sector in sectors {
-            let copy_len = self
-                .mini_sector_size
-                .min(stream_len.saturating_sub(data.len()));
-            if copy_len == 0 {
-                break;
-            }
-            let position = usize::try_from(sector)
-                .ok()
-                .and_then(|sector_id| sector_id.checked_mul(self.mini_sector_size))
-                .ok_or_else(|| {
-                    OleError::CorruptedFile("Mini sector offset overflow".to_string())
-                })?;
-            let end = position
-                .checked_add(copy_len)
-                .ok_or_else(|| OleError::CorruptedFile("Mini sector end overflow".to_string()))?;
-            let bytes = ministream
-                .get(position..end)
-                .ok_or_else(|| OleError::CorruptedFile("Mini sector out of bounds".to_string()))?;
-            data.extend_from_slice(bytes);
-        }
-
-        // Truncate to actual size
-        data.truncate(stream_len);
-        Ok(data)
     }
 
     /// List all streams in the OLE file
@@ -5212,7 +4718,7 @@ impl EndChainScratch {
 }
 
 /// Visits `sectors` in the physically contiguous runs
-/// [`OleFile::read_sectors_batched`] reads them in, with that method's run
+/// [`stream::Streams::read_sectors_batched`] reads them in, with that method's run
 /// segmentation, its checks in their order and its errors.
 ///
 /// `visit` receives each run's absolute file offset, its offset into the
@@ -7317,7 +6823,9 @@ mod tests {
         };
         let mut data = vec![0xFF; 2 * SECTOR_SIZE_V3];
 
-        file.read_sectors_batched(&[0, 2], &mut data).unwrap();
+        file.streams()
+            .read_sectors_batched(&[0, 2], &mut data)
+            .unwrap();
 
         assert_eq!(&data[..3], b"one");
         assert_eq!(&data[SECTOR_SIZE_V3..SECTOR_SIZE_V3 + 3], b"two");

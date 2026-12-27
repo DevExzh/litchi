@@ -7,6 +7,7 @@
 //! token streams into.
 
 #![forbid(unsafe_code)]
+pub mod content;
 /// Edits to worksheet drawing properties.
 pub mod drawing;
 
@@ -18,6 +19,7 @@ pub mod names;
 pub mod note;
 /// Locale-neutral Excel number formats and formatted cell text.
 pub mod number_format;
+pub mod pivot;
 /// Excel worksheet print settings.
 pub mod print;
 /// Conditional format priority moves.

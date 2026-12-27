@@ -19,6 +19,13 @@ use crate::package::formula::{
 use crate::raw::{Records, kind};
 use litchi_core::binary;
 
+#[derive(Default)]
+struct ViewWrappers<'a> {
+    depth: usize,
+    starts: &'a mut [usize],
+    ignore: &'a [usize],
+}
+
 fn worksheet_name_key(name: &str) -> Result<String> {
     let key_len =
         name.chars()
@@ -387,7 +394,7 @@ impl Workbook {
         }
     }
 
-    pub(in crate::workbook) fn parse_pivot_cache_ids(
+    pub(crate) fn parse_pivot_cache_ids(
         data: &[u8],
         raw_limits: crate::raw::Limits,
     ) -> Result<Vec<(u32, String)>> {
@@ -468,10 +475,80 @@ impl Workbook {
         data: &[u8],
         sheet_index: usize,
         raw_limits: crate::raw::Limits,
+        mut details: Option<&mut crate::workbook::pivots::Details>,
+    ) -> Result<View> {
+        // Remember only the wrappers still open at EOF. In the recovery
+        // pass, closed groups must still hide their lookalike records.
+        let mut wrappers = ViewWrappers {
+            starts: &mut [0; 64],
+            ..Default::default()
+        };
+        let view = Self::scan_pivot_view(
+            data,
+            sheet_index,
+            raw_limits,
+            details.as_deref_mut(),
+            Some(&mut wrappers),
+        );
+        if wrappers.depth == 0 && view.is_ok() {
+            return view;
+        }
+        if let Some(report) = details {
+            report.incomplete = true;
+        }
+        if wrappers.depth != 0
+            && let Some(ignore) = wrappers.starts.get(..wrappers.depth)
+        {
+            let mut recovery = ViewWrappers {
+                ignore,
+                ..Default::default()
+            };
+            let binding =
+                Self::scan_pivot_view(data, sheet_index, raw_limits, None, Some(&mut recovery));
+            if binding.is_ok() || view.is_ok() {
+                return binding.or(view);
+            }
+        }
+        // Excessive nesting or mismatched delimiters can still mask the
+        // view. Keep any binding the original formula reader could use.
+        Self::scan_pivot_view(data, sheet_index, raw_limits, None, None).or(view)
+    }
+
+    fn scan_pivot_view(
+        data: &[u8],
+        sheet_index: usize,
+        raw_limits: crate::raw::Limits,
+        mut details: Option<&mut crate::workbook::pivots::Details>,
+        mut wrappers: Option<&mut ViewWrappers<'_>>,
     ) -> Result<View> {
         let mut view: Option<View> = None;
-        for record in Records::new(data, raw_limits) {
-            let record = record?;
+        let mut records = Records::new(data, raw_limits);
+        while let Some(record) = records.step().transpose()? {
+            if let Some(groups) = wrappers.as_deref_mut() {
+                match record.kind() {
+                    kind::FRT_BEGIN | kind::AC_BEGIN => {
+                        if groups.ignore.first() == Some(&record.offset()) {
+                            groups.ignore = &groups.ignore[1..];
+                            continue;
+                        }
+                        if let Some(start) = groups.starts.get_mut(groups.depth) {
+                            *start = record.offset();
+                        }
+                        groups.depth += 1;
+                    },
+                    kind::FRT_END | kind::AC_END => groups.depth = groups.depth.saturating_sub(1),
+                    kind::SXVD14
+                    | kind::BEGIN_SX_VIEW14
+                    | kind::END_SX_VIEW14
+                    | kind::BEGIN_SX_VIEW16
+                    | kind::END_SX_VIEW16 => {},
+                    _ if groups.depth != 0 => continue,
+                    _ => {},
+                }
+            }
+            if let Some(report) = details.as_deref_mut() {
+                report.observe(record, raw_limits);
+            }
             if record.kind() == kind::BEGIN_SX_LOCATION {
                 let parent = view
                     .as_mut()

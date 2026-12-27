@@ -30,6 +30,10 @@ You can write a formula in this syntax or the way Excel shows it:
   meaning: `{1;2|3;4}` has two rows, and `CEILING(-7;-2)` is -6. With `,` they
   have that of Excel: `{1,2;3,4}` is the same array, and `CEILING(-7,-2)` is
   -8. Functions that only Excel has, such as `XLOOKUP`, are translated in both.
+- Excel statistics use the names that Excel and Calc both read from ODS.
+  For example, `STDEV.S(A1:A3)` and `STDEV(A1:A3)` both become
+  `STDEV([.A1:.A3])`. For cell formulas, `get` keeps the stored
+  `of:=` prefix and any `COM.MICROSOFT.` function names.
 - An array such as `{1;2}` in a formula without `,` has two columns, as in
   OpenFormula.
 - `!` after the name of a sheet belongs to the reference. After any other name
@@ -93,6 +97,9 @@ Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
 repeat those rows and columns on each printed page. Set `autoFilter` to
 an A1 range such as `A1:D20` to show filter buttons. Clear the filter
 with `none`, `false` or an empty value.
+
+Excel shows the series of ordinary and percent-stacked ODS area charts
+in reverse order.
 
 On a single row or column, set `outline` to a level from 0 through 7 and
 read it back as `outlineLevel`. Adjacent lines at the same level form a
@@ -232,6 +239,11 @@ To format a cell, set `numberformat` on the cell itself.
 An XLSB dump skips row and column layout and reports one warning per
 affected sheet. It restores non-default date and calculation settings
 together in one workbook command when the batch has room.
+
+A dump does not write notes, conditional formats, data validation or page
+breaks, nor, in XLSX and XLSB, panes, merged cells and page settings. It
+names each kind it leaves out once per sheet in `Dump::warnings`. XLSX data
+bars are written.
 
 In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a

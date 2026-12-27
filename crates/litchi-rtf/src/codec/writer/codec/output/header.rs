@@ -18,7 +18,7 @@ use super::super::{
     TextDirection, Tree, Write, Writer, io,
 };
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     /// Write document header
     ///
     /// The header ends with a delimiting space, so text written next starts

@@ -10,6 +10,8 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{PackURI, Part, Relationships};
 
 use super::{Worksheet, WorksheetKind};
+
+pub(super) mod content;
 use crate::error::{Result, invalid};
 
 /// One worksheet table together with its physical relationship identity.
@@ -176,6 +178,15 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
 }
 
 impl Worksheet {
+    /// The kinds of content this worksheet stores besides its cells, from
+    /// its tags and relationships alone.
+    ///
+    /// # Errors
+    /// Returns an error for a sheet without a cell grid.
+    pub fn content(&self) -> Result<litchi_sheet::content::Content> {
+        Ok(content::probe(xml(self)?, relationships(self)?))
+    }
+
     /// Whether this worksheet has a pivot relationship, without reading any report.
     pub fn has_pivot_tables(&self) -> Result<bool> {
         Ok(has_pivot_tables(relationships(self)?))
@@ -369,9 +380,42 @@ pub(crate) fn related_names(rels: &Relationships, types: &[&str]) -> Result<Vec<
     Ok(targets.into_iter().map(|(_, uri)| uri).collect())
 }
 
+impl Worksheet {
+    pub(crate) fn pivot_extents(&self) -> Result<Vec<(String, u32)>> {
+        self.read_related(
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
+            ct::SML_PIVOT_TABLE,
+            crate::pivot::reader::reports::extent,
+        )
+    }
+
+    /// Iterate in worksheet relationship order, loading each view on demand.
+    #[doc(hidden)]
+    pub fn iter_pivot_reports(
+        &self,
+        labels: litchi_sheet::pivot::read::LabelBudget,
+    ) -> Result<litchi_sheet::pivot::read::Reports<'static, crate::Error>> {
+        use crate::pivot::reader::reports;
+        let part = self.owner.package.get_part(self.part_uri())?;
+        let names = reports::table_names(part.rels())?;
+        let sheet = self.clone();
+        Ok(litchi_sheet::pivot::read::Reports::new(
+            names.len(),
+            move |index| reports::eager(&sheet.owner.package, &names[index], sheet.name(), &labels),
+        ))
+    }
+}
+
 pub(crate) fn parse_pivot(xml: &[u8]) -> Result<crate::pivot::PivotTable> {
+    parse_pivot_with(xml, &Default::default())
+}
+
+pub(super) fn parse_pivot_with(
+    xml: &[u8],
+    labels: &litchi_sheet::pivot::read::LabelBudget,
+) -> Result<crate::pivot::PivotTable> {
     let xml = std::str::from_utf8(xml).map_err(crate::error::malformed)?;
-    crate::pivot::read_pivot_table_definition(xml)?
+    crate::pivot::reader::parse_pivot_table_definition(xml, labels)?
         .ok_or_else(|| invalid("missing pivotTableDefinition"))
 }
 

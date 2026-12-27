@@ -18,6 +18,12 @@ pub(in crate::format::ods) fn stored(formula: &str) -> String {
 /// file. `CEILING` and `FDIST`, for example, mean something else in Excel.
 pub(in crate::format::ods) fn shown(stored: &str) -> String {
     let kept = from_odff(stored);
+    if kept.contains("COM.MICROSOFT.")
+        && let Some(short) = excel_names(&kept)
+        && same(&self::stored(&short), stored)
+    {
+        return short;
+    }
     match excel::with_commas(&kept) {
         Some(commas) if same(&self::stored(&commas), stored) => commas,
         _ => kept,
@@ -40,4 +46,25 @@ fn same(left: &str, right: &str) -> bool {
         out
     };
     plain(left) == plain(right)
+}
+
+fn excel_names(text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut start = 0;
+    let mut offset = 0;
+    for piece in pieces(text) {
+        offset += piece.text.len();
+        if let Some(name) = piece.text.strip_prefix("COM.MICROSOFT.")
+            && text[offset..].starts_with('(')
+            && !litchi_ods::codec::formula::is_valid_function(name)
+        {
+            out.push_str(&text[start..offset - piece.text.len()]);
+            start = offset - name.len();
+        }
+    }
+    if start == 0 {
+        return None;
+    }
+    out.push_str(&text[start..]);
+    Some(excel::with_commas(&out).unwrap_or(out))
 }

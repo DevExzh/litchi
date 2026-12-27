@@ -5,12 +5,14 @@ use std::mem::size_of;
 
 use super::{Doc, StepPatch, WriteCommit};
 use litchi_ole_common::property_set::SummaryProperties;
+pub(super) mod defaults;
 mod group;
 use crate::Props;
 use crate::error::{Code, Error, Result};
 use crate::format::ole_metadata;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 pub(crate) use group::Settings;
+pub(super) use group::orient;
 
 /// Author creation-time metadata on the leaf builder.
 pub(super) fn author(builder: &mut litchi_doc::Builder, metadata: &Metadata) -> Result<()> {
@@ -136,6 +138,20 @@ impl Doc {
 
 use super::marks_write::section::{layout_error, refused, repeated, state_error};
 use super::spec::DOCUMENT_PROPS;
+use litchi_doc::section::LayoutField as F;
+pub(super) static PREFERENCES: &[F] = &[
+    F::TrackRevisions,
+    F::GutterAtTop,
+    F::BookFoldPrinting,
+    F::EmbedFonts,
+    F::EmbedSystemFonts,
+    F::SaveSubsetFonts,
+    F::DisplayBackgroundShape,
+    F::RemovePersonalInformation,
+    F::RemoveDateAndTime,
+    F::PrintFormsData,
+    F::CharSpacingControl,
+];
 use crate::node::Value;
 use std::borrow::Cow;
 
@@ -143,6 +159,35 @@ use std::borrow::Cow;
 /// stream must not prevent inspecting the document body.
 #[inline(never)]
 pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
+    if index == 63 {
+        return Some(Value::Text(Cow::Borrowed("11")));
+    }
+    if index >= 64 {
+        return None;
+    }
+    if index >= 59 {
+        return super::parts::default_value(doc, index - 46);
+    }
+    if index >= 48 {
+        let n = doc.parsed().layout_value(*PREFERENCES.get(index - 48)?)?;
+        return Some(match index {
+            58 => Value::Token(
+                [
+                    "doNotCompress",
+                    "compressPunctuation",
+                    "compressPunctuationAndJapaneseKana",
+                ]
+                .get(usize::from(n))?,
+            ),
+            _ => Value::Bool(n != 0),
+        });
+    }
+    if index >= 38 {
+        return None;
+    }
+    if index >= 25 {
+        return super::parts::default_value(doc, index - 25);
+    }
     if index >= 22 {
         let grid = &doc.parsed().sections().last()?.page_grid;
         return Some(match index {
@@ -217,8 +262,9 @@ pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
     let mut target = SummaryProperties::new();
     let mut props = Props::new();
     let mut skipped = false;
+    let mut default_face = false;
     for (i, spec) in DOCUMENT_PROPS.iter().enumerate() {
-        if !spec.access.set {
+        if !spec.access.set || i >= 63 {
             continue;
         }
         if i == 21 {
@@ -237,8 +283,37 @@ pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
             }
         }
         let Some(v) = value(doc, i) else { continue };
+        // The empty template already uses Times New Roman. Keep script
+        // overrides when a different base face will set all four slots.
+        if let (25..=28, Value::Text(face)) = (i, &v) {
+            if face.trim().is_empty() {
+                skipped = true;
+                continue;
+            }
+            if !default_face && face == "Times New Roman" {
+                continue;
+            }
+            default_face |= i == 25;
+        }
+        if i == 37
+            && let Value::Text(s) = &v
+            && defaults::spacing(&crate::PropValue::from(s.as_ref()), spec.name).is_err()
+        {
+            skipped = true;
+            continue;
+        }
         match (i, &v) {
             (10, Value::Text(app)) if app == litchi_core::producer::NAME => continue,
+            (52, Value::Bool(true)) | (58, Value::Token("doNotCompress")) => continue,
+            (58, Value::Token("compressPunctuationAndJapaneseKana")) => {
+                skipped = true;
+                continue;
+            },
+            (54 | 56, Value::Bool(on)) => {
+                skipped |= *on;
+                continue;
+            },
+            (48..=51 | 53 | 55 | 57, Value::Bool(false)) => continue,
             (18..=20, Value::Bool(false))
             | (22, Value::Token("default"))
             | (23..=24, Value::Int(0)) => continue,
@@ -352,7 +427,17 @@ impl Doc {
 
 use litchi_doc::{body_text::SectionValue as V, package::edit::DocumentSettings};
 
+pub(super) fn setting_name(name: &str) -> &str {
+    if name.eq_ignore_ascii_case("trackChanges") {
+        "trackRevisions"
+    } else {
+        name
+    }
+}
+
 struct Root<'a> {
+    recalc: Option<&'a str>,
+    defaults: Props<'a>,
     settings: DocumentSettings,
     grid: Vec<V>,
     mapped: Props<'a>,
@@ -365,6 +450,9 @@ impl<'a> Root<'a> {
         use super::marks_write::{boolean, int, invalid, token, unsigned_twips};
         use litchi_doc::section::PageGridMode as Grid;
         let mut settings = DocumentSettings::default();
+        let mut recalc = None;
+        let mut defaults = Props::new();
+        let mut page = Props::new();
         let mut grid = Vec::new();
         let mut first = [None; DOCUMENT_PROPS.len()];
         let mut mapped = Props::new();
@@ -372,13 +460,91 @@ impl<'a> Root<'a> {
         let mut grid_key = None;
         for (key, v) in props.iter() {
             let name = key.as_str();
+            let resolved = setting_name(name);
+            if name.eq_ignore_ascii_case("updateFields")
+                || name.eq_ignore_ascii_case("updateFieldsOnOpen")
+            {
+                boolean(v, name)?;
+                return Err(refused(
+                    name,
+                    "DOC has no document-wide update-fields-on-open flag",
+                ));
+            }
             let Some((index, spec)) = DOCUMENT_PROPS
                 .iter()
                 .enumerate()
-                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(name))
+                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(resolved))
             else {
                 return Err(refused(name, "unknown or read-only DOC document property"));
             };
+            if index >= 63 {
+                if first[index].replace(v).is_some() {
+                    return Err(invalid("repeated document preference", name));
+                }
+                if index == 63 {
+                    match v.to_string().trim() {
+                        "11" => {},
+                        "12" | "14" | "15" => {
+                            return Err(refused(
+                                name,
+                                "DOC supports only Word 2003 compatibility mode (11)",
+                            ));
+                        },
+                        _ => {
+                            return Err(invalid(
+                                "compatibility mode must be 11, 12, 14 or 15",
+                                name,
+                            ));
+                        },
+                    }
+                } else {
+                    token(v, spec.ty, name)?;
+                    recalc = Some(name);
+                }
+                layout_key.get_or_insert(name);
+                continue;
+            }
+            if (25..38).contains(&index) || index >= 59 {
+                defaults.push(key.reborrow(), v.reborrow());
+                layout_key.get_or_insert(name);
+                continue;
+            }
+            if (38..48).contains(&index) {
+                if first[index].replace(v).is_some() {
+                    return Err(invalid("repeated page layout property", name));
+                }
+                page.push(key.reborrow(), v.reborrow());
+                grid_key.get_or_insert(name);
+                layout_key.get_or_insert(name);
+                continue;
+            }
+            if index >= 48 {
+                if first[index].replace(v).is_some() {
+                    return Err(invalid("repeated document preference", name));
+                }
+                layout_key.get_or_insert(name);
+                match index {
+                    48 => settings.track_revisions = Some(boolean(v, name)?),
+                    49 => settings.gutter_at_top = Some(boolean(v, name)?),
+                    50 => settings.book_fold_printing = Some(boolean(v, name)?),
+                    51 => settings.embed_fonts = Some(boolean(v, name)?),
+                    52 => settings.embed_system_fonts = Some(boolean(v, name)?),
+                    53 => settings.save_subset_fonts = Some(boolean(v, name)?),
+                    54 => settings.display_background_shape = Some(boolean(v, name)?),
+                    55 => settings.remove_personal_information = Some(boolean(v, name)?),
+                    56 => settings.remove_date_and_time = Some(boolean(v, name)?),
+                    57 => settings.print_forms_data = Some(boolean(v, name)?),
+
+                    _ => {
+                        settings.char_spacing_control = Some(match token(v, spec.ty, name)? {
+                            "doNotCompress" => 0,
+                            "compressPunctuation" => 1,
+                            _ => 2,
+                        })
+                    },
+                }
+                continue;
+            }
             if repeated(&mut first[index], name, v, spec.ty)? {
                 continue;
             }
@@ -452,7 +618,17 @@ impl<'a> Root<'a> {
             }
         }
 
+        if !page.is_empty() {
+            grid.extend(super::marks_write::section_values(
+                &page,
+                Default::default(),
+                None,
+                None,
+            )?);
+        }
         Ok(Self {
+            recalc,
+            defaults,
             settings,
             grid,
             mapped,

@@ -1014,6 +1014,7 @@ PropertyKey: TypeAlias = Literal[
     "element",
     "elementCount",
     "em",
+    "embedExt",
     "embedFonts",
     "embedSystemFonts",
     "embedded",
@@ -1526,6 +1527,7 @@ PropertyKey: TypeAlias = Literal[
     "objectId",
     "objectType",
     "objects",
+    "oleKind",
     "omml",
     "opacity",
     "operator",
@@ -1627,6 +1629,7 @@ PropertyKey: TypeAlias = Literal[
     "preserved",
     "preset",
     "presetId",
+    "preview",
     "print.colorMode",
     "print.frameSlides",
     "print.hiddenSlides",
@@ -3223,6 +3226,7 @@ EquationProps = TypedDict(
     "EquationProps",
     {
         "anchor": str,
+        "formula": str,
         "height": Union[int, float, str, Length],
         "latex": str,
         "mode": Literal["display", "inline"],
@@ -3411,6 +3415,7 @@ HeadingProps = TypedDict(
         "level": int,
         "lineSpacing": str,
         "listStyle": str,
+        "numId": str,
         "numLevel": str,
         "outline": bool,
         "padding.bottom": Union[int, float, str, Length],
@@ -3753,7 +3758,20 @@ NumProps = TypedDict(
 NumberingProps = TypedDict("NumberingProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Numbering``."""
 
-OleProps = TypedDict("OleProps", {}, total=False)
+OleProps = TypedDict(
+    "OleProps",
+    {
+        "contentType": str,
+        "embedExt": str,
+        "height": Union[int, float, str, Length],
+        "oleKind": Literal["object", "package"],
+        "preview": str,
+        "progId": str,
+        "src": str,
+        "width": Union[int, float, str, Length],
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Ole``."""
 
 PageProps = TypedDict(
@@ -4283,12 +4301,12 @@ SectionProps = TypedDict(
         "pageHeight": Union[int, float, str, Length],
         "pageNumChapterSeparator": Literal["colon", "emDash", "enDash", "hyphen", "period"],
         "pageNumChapterStyle": int,
-        "pageNumFmt": Literal["aiueo", "aiueoFullWidth", "arabicAbjad", "arabicAlpha", "bahtText", "bullet", "cardinalText", "chicago", "chineseCounting", "chineseCountingThousand", "chineseLegalSimplified", "chosung", "custom", "decimal", "decimalEnclosedCircle", "decimalEnclosedCircleChinese", "decimalEnclosedFullstop", "decimalEnclosedParen", "decimalFullWidth", "decimalFullWidth2", "decimalHalfWidth", "decimalZero", "dollarText", "ganada", "hebrew1", "hebrew2", "hex", "hindiConsonants", "hindiCounting", "hindiNumbers", "hindiVowels", "ideographDigital", "ideographEnclosedCircle", "ideographLegalTraditional", "ideographTraditional", "ideographZodiac", "ideographZodiacTraditional", "iroha", "irohaFullWidth", "japaneseCounting", "japaneseDigitalTen", "japaneseDigitalTenThousand", "japaneseLegal", "koreanCounting", "koreanDigital", "koreanDigital2", "koreanLegal", "lowerLetter", "lowerRoman", "none", "numberInDash", "ordinal", "ordinalText", "russianLower", "russianUpper", "taiwaneseCounting", "taiwaneseCountingThousand", "taiwaneseDigital", "thaiCounting", "thaiLetters", "thaiNumbers", "upperLetter", "upperRoman", "vietnameseCounting"],
+        "pageNumFmt": Literal["aiueo", "aiueoFullWidth", "arabicAbjad", "arabicAlpha", "bahtText", "bullet", "cardinalText", "chicago", "chineseCounting", "chineseCountingThousand", "chineseLegalSimplified", "chosung", "custom", "decimal", "decimalEnclosedCircle", "decimalEnclosedCircleChinese", "decimalEnclosedFullstop", "decimalEnclosedParen", "decimalFullWidth", "decimalFullWidth2", "decimalHalfWidth", "decimalZero", "dollarText", "ganada", "hebrew1", "hebrew2", "hex", "hindiConsonants", "hindiCounting", "hindiNumbers", "hindiVowels", "ideographDigital", "ideographEnclosedCircle", "ideographLegalTraditional", "ideographTraditional", "ideographZodiac", "ideographZodiacTraditional", "iroha", "irohaFullWidth", "japaneseCounting", "japaneseDigitalTen", "japaneseDigitalTenThousand", "japaneseLegal", "japanesedigitalten", "koreanCounting", "koreanDigital", "koreanDigital2", "koreanLegal", "lowerLetter", "lowerRoman", "none", "numberInDash", "ordinal", "ordinalText", "russianLower", "russianUpper", "taiwaneseCounting", "taiwaneseCountingThousand", "taiwaneseDigital", "thaiCounting", "thaiLetters", "thaiNumbers", "upperLetter", "upperRoman", "vietnameseCounting"],
         "pageStart": int,
         "pageWidth": Union[int, float, str, Length],
         "paperSrc.first": int,
         "paperSrc.other": int,
-        "pgBorders": Literal["box", "none"],
+        "pgBorders": Literal["all", "box", "none"],
         "pgBorders.bottom": str,
         "pgBorders.display": Literal["allPages", "firstPage", "notFirstPage"],
         "pgBorders.left": str,
@@ -5117,6 +5135,7 @@ OdfParagraphProps = TypedDict(
         "listStyle": str,
         "marginLeft": Union[int, float, str, Length],
         "marginRight": Union[int, float, str, Length],
+        "numId": str,
         "numLevel": str,
         "outline": bool,
         "padding.bottom": Union[int, float, str, Length],
