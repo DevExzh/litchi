@@ -1492,7 +1492,13 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
         paths: &["/<sheet>/<A1>/run[N]"],
         ..workbook::SPEC.elements[25]
     },
-    feature(26, super::features::EQUATION_PROPS),
+    feature(
+        26,
+        &crate::format::equation::projection::<{ super::features::EQUATION_PROPS.len() }>(
+            litchi_core::FileFormat::Xlsx,
+            super::features::EQUATION_PROPS,
+        ),
+    ),
     ElementSpec {
         ..workbook::SPEC.elements[27]
     },

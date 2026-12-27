@@ -782,6 +782,9 @@ class SchemaTests(unittest.TestCase):
 
     def test_typed_dict_matches_the_export(self) -> None:
         keys = [key for key in typing.get_type_hints(Schema) if key != "pending"]
+        self.assertEqual(list(L.schema(FileFormat.Docx)), keys)
+        # Only DOCX has an item that dumps alone write.
+        keys.remove("batchReplay")
         self.assertEqual(list(L.schema(FileFormat.Xlsx)), keys)
         # Every claimed format has a registry, so no
         # format exports the `pending` shape in this build.

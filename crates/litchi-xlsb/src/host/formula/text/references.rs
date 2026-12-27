@@ -57,6 +57,26 @@ pub(super) fn parse_a1_reference(value: &str) -> Option<A1Reference> {
     })
 }
 
+/// Entire columns use absolute row bounds and retain each column's
+/// relative flag, including in offset formulas.
+pub(super) fn whole_columns(first: &str, last: &str) -> Option<(A1Reference, A1Reference)> {
+    let column = |value: &str| {
+        if value.len() > 4
+            || !value
+                .trim_start_matches('$')
+                .bytes()
+                .all(|b| b.is_ascii_alphabetic())
+        {
+            return None;
+        }
+        parse_a1_reference(&format!("{value}$1"))
+    };
+    let first = column(first)?;
+    let mut last = column(last)?;
+    last.row = litchi_sheet::formula::MAX_ROW;
+    Some((first, last))
+}
+
 pub(super) fn reference_column_bits(reference: A1Reference) -> u16 {
     let mut bits = reference.col as u16;
     if reference.col_relative {

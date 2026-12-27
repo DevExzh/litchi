@@ -1,7 +1,7 @@
 //! Package graph access, signatures, and transactional low-level edits.
 
 use super::super::model::{
-    CustomProps, CustomPropsHost, Error, OpcPackage, Package, Result, Slot, embedded,
+    CustomProps, CustomPropsHost, Error, OpcPackage, Package, Result, SharedOpc, Slot, embedded,
     validate_document_main_content_type,
 };
 
@@ -363,6 +363,14 @@ impl Package {
         }
         let mut candidate = self.opc.clone();
         let (value, known) = edit(&mut candidate)?;
+        self.adopt_candidate(candidate, known)?;
+        Ok(value)
+    }
+
+    // The checks and property slots are independent of the value returned
+    // by a parts edit.
+    #[inline(never)]
+    fn adopt_candidate(&mut self, candidate: SharedOpc, known: Option<Slot>) -> Result<()> {
         candidate.validate_signature_edit_from(&self.opc)?;
 
         let main_part = candidate
@@ -382,6 +390,6 @@ impl Package {
                 self.custom_props = custom_props.into();
             },
         }
-        Ok(value)
+        Ok(())
     }
 }

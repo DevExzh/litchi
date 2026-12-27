@@ -816,16 +816,22 @@ fn formula_group_setters_reject_malformed_and_unsupported_inputs_without_install
 
     let mut unsupported_array = Worksheet::new("Unsupported array");
     let error = unsupported_array
-        .set_array_formula(0, 0, 0, 0, "NOT_A_REAL_FUNCTION(1)")
+        .set_array_formula(0, 0, 0, 0, "_xlfn.XLOOKUP(1,A1:A2,B1:B2)")
         .unwrap_err();
-    assert!(matches!(error, crate::package::error::Error::Refused(_)));
+    assert!(
+        matches!(error, crate::package::error::Error::UnsupportedFunction(ref name) if name == "_xlfn.XLOOKUP"),
+        "{error}"
+    );
     assert!(unsupported_array.formula_groups.is_empty());
 
     let mut unsupported_shared = Worksheet::new("Unsupported shared");
     let error = unsupported_shared
-        .set_shared_formula(0, 0, 0, 0, "NOT_A_REAL_FUNCTION(1)")
+        .set_shared_formula(0, 0, 0, 0, "_xlfn.XLOOKUP(1,A1:A2,B1:B2)")
         .unwrap_err();
-    assert!(matches!(error, crate::package::error::Error::Refused(_)));
+    assert!(
+        matches!(error, crate::package::error::Error::UnsupportedFunction(ref name) if name == "_xlfn.XLOOKUP"),
+        "{error}"
+    );
     assert!(unsupported_shared.formula_groups.is_empty());
 }
 
