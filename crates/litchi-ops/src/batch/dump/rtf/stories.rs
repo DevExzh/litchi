@@ -77,8 +77,6 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
                     body(out, &file.get("/body")?, &path, doc, false)?;
                     super::objects::append(out, &story, &path);
                     out.items.len() < max
-                        && (!story.near_replay_limit()
-                            || super::fits_events(&story, out.items.len() - first))
                 },
                 _ => false,
             };

@@ -308,7 +308,25 @@ pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
     let body = file.package().body();
     let max = limits.max_operations();
     let mut events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
-    if out.items.len() <= max && (!out.limit_rtf_scripts || fits_events(file, out.items.len())) {
+    if out.items.len() <= max
+        && (!out.limit_rtf_scripts
+            || body
+                .runs()
+                .map(|r| {
+                    // Long printable ASCII runs use the ordinary span writer.
+                    let text = r.text();
+                    if text.len() >= events / 2 && text.is_ascii() {
+                        text.bytes()
+                            .filter(|b| matches!(*b, b'{' | b'}' | b'\\' | 0..=31))
+                            .count()
+                    } else {
+                        text.encode_utf16().count()
+                    }
+                })
+                .sum::<usize>()
+                .saturating_add(out.items.len().saturating_mul(32))
+                < events)
+    {
         return false;
     }
     let mut budget = limits.max_staged_bytes();
@@ -361,36 +379,4 @@ pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
     out.warnings.push(Error::new(Code::UnsupportedElement,
         "dump kept RTF body text and supported list settings within replay limits, flattening inline controls and omitting other formatting, objects, tables, stories and any remaining paragraphs"));
     true
-}
-
-/// Reserve space for paragraph and character controls as well as the
-/// emitted items. Only long ASCII runs use literal spans on replay.
-fn fits_events(file: &crate::format::rtf::Rtf, items: usize) -> bool {
-    let events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
-    let limit = events
-        .saturating_sub(items.saturating_mul(32))
-        .min(file.replay_text_capacity());
-    let body = file.package().body();
-    // Count the replay actions alongside their text as for table rows.
-    if body.len().saturating_add(items.saturating_mul(512))
-        > SemanticLimits::default().max_staged_bytes()
-    {
-        return false;
-    }
-    body.runs()
-        .map(|r| {
-            let text = r.text();
-            if text.len() >= events / 2 && text.is_ascii() {
-                // Each escape can end a literal span and emit its own control.
-                let escaped = text
-                    .bytes()
-                    .filter(|b| matches!(*b, b'{' | b'}' | b'\\' | 0..=31))
-                    .count();
-                (2 * escaped + 1).min(text.len())
-            } else {
-                text.encode_utf16().count()
-            }
-        })
-        .sum::<usize>()
-        < limit
 }

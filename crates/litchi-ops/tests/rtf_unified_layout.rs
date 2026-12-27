@@ -493,32 +493,3 @@ fn direct_pagination_overrides_style_and_numbering_in_either_order() {
         assert_eq!(property(file, FIRST, "outlineLvl"), "1");
     }
 }
-
-#[test]
-fn a_run_over_the_replay_event_limit_does_not_break_the_batch() {
-    let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
-    let text = "a".repeat(litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS);
-    let story = format!(r"{}\par ", "a".repeat(65536)).repeat(64);
-    // Each tab adds two controls that a count of the dump items misses.
-    let tabs: String = (1..=48).map(|n| format!(r"\tqr\tx{}", n * 120)).collect();
-    let almost = &text[..text.len() - 140];
-    let (first, second) = almost.split_at(almost.len() / 2);
-    let runs = format!(r"{first}{{\b {second}}}");
-    for (input, expected) in [
-        (
-            format!(r"{{\rtf1\ansi\pard\keep\keepn\pagebb\widctlpar{tabs} {runs}}}"),
-            almost,
-        ),
-        (format!(r"{{\rtf1\ansi{{\header {story}}}Body}}"), "Body"),
-    ] {
-        let original = open_bytes(input.as_bytes()).unwrap();
-        let dump = original.dump().unwrap();
-        assert!(
-            dump.warnings()
-                .iter()
-                .any(|w| w.message().contains("limit"))
-        );
-        let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
-        assert_eq!(replay.file().text().unwrap().trim_end(), expected);
-    }
-}

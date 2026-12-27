@@ -392,3 +392,25 @@ fn long_header_runs_keep_their_paragraph_positions() {
         );
     }
 }
+
+#[test]
+fn large_replayable_stories_keep_their_formatting() {
+    let run = "a".repeat(2_097_040);
+    let story = format!(r"\pard {}\par ", "A".repeat(655)).repeat(4800);
+    for (source, count) in [
+        (
+            format!(r"{{\rtf1\ansi {{\header Hi}}\pard\keepn {run}{{\b {run}}}}}"),
+            7,
+        ),
+        (format!(r"{{\rtf1\ansi {{\header {story}}}Z}}"), 9604),
+    ] {
+        let file = open(source.as_bytes());
+        let dump = file.dump().unwrap();
+        assert_eq!(dump.items().len(), count);
+        assert!(
+            dump.items()
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("header"))
+        );
+    }
+}

@@ -113,10 +113,6 @@ impl Rtf {
     // retained UTF-8 length as an upper bound and reserve the groups,
     // properties and resource references of each run and paragraph.
     pub(crate) fn near_replay_limit(&self) -> bool {
-        self.0.package.body().len() >= self.replay_text_capacity()
-    }
-
-    pub(crate) fn replay_text_capacity(&self) -> usize {
         let package = &self.0.package;
         let controls = package
             .raw()
@@ -124,7 +120,8 @@ impl Rtf {
             .len()
             .saturating_mul(64)
             .saturating_add(package.paragraph_count().saturating_mul(160));
-        litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS.saturating_sub(controls)
+        package.body().len().saturating_add(controls)
+            >= litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS
     }
 }
 
