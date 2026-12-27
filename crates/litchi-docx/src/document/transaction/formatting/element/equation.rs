@@ -39,6 +39,8 @@ use super::{
 };
 use crate::{OfficeMath, OfficeMathParagraph};
 
+mod mode;
+
 const TRANSITIONAL_MATH: &[u8] = b"http://schemas.openxmlformats.org/officeDocument/2006/math";
 const STRICT_MATH: &[u8] = b"http://purl.oclc.org/ooxml/officeDocument/math";
 const TRANSITIONAL_WORD: &[u8] = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main";

@@ -8060,7 +8060,7 @@ fn rewrite_movie_title_operation(
             )
             self.assertTrue(any("SlideNodeBuildCacheArchive" in item for item in violations), violations)
 
-            build = root / "crates/litchi-iwa-protos/build.rs"
+            build = root / boundaries.KEYNOTE_MEDIA_CREATION_BUILD_SOURCE
             build.write_text(
                 build.read_text(encoding="utf-8").replace(".lazy_views(true)", ""),
                 encoding="utf-8",
@@ -19533,9 +19533,6 @@ fn rewrite_movie_title_operation(
             )
             module = root / boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_MODULE_SOURCE
             module.write_text("#[doc(hidden)]\npub mod merge_formula;\n", encoding="utf-8")
-            facade = root / boundaries.IWA_PROTOS_FACADE_SOURCE
-            facade.parent.mkdir(parents=True, exist_ok=True)
-            facade.write_text("", encoding="utf-8")
             inventory = root / boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
             inventory.parent.mkdir(parents=True, exist_ok=True)
             inventory.write_text(
@@ -19545,18 +19542,6 @@ fn rewrite_movie_title_operation(
                 boundaries.audit_iwa_table_merge_formula_codec_source_topology(root),
                 [],
             )
-            valid_facade = facade.read_text(encoding="utf-8")
-            cases = [("#[doc(hidden)]\npub mod buffa_unlisted_generated {}", False)]
-            for view in boundaries.IWA_CODEC_EXPOSED_VIEWS:
-                declaration = f"pub mod {view} {{}}"
-                hidden = "#[doc(hidden)]\n" + declaration
-                cases.extend([(hidden, True), (declaration, False), (hidden + "\n" + hidden, False)])
-            for declaration, permitted in cases:
-                with self.subTest(declaration=declaration):
-                    facade.write_text(valid_facade + declaration, encoding="utf-8")
-                    violations = boundaries.audit_iwa_table_merge_formula_codec_source_topology(root)
-                    self.assertEqual(not violations, permitted, violations)
-            facade.write_text(valid_facade, encoding="utf-8")
             valid_inventory = inventory.read_text(encoding="utf-8")
             inventory.write_text("", encoding="utf-8")
             violations = boundaries.audit_iwa_table_merge_formula_codec_source_topology(root)

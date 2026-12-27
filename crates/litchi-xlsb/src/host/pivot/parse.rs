@@ -37,8 +37,8 @@ const DEF_SUPPORT_ATTRIB_DRILL: u8 = 1 << 3;
 // `BrtBeginPCDSRange` flags bytes (MS-XLSB 2.4.167).
 const RANGE_NAME: u8 = 1 << 0;
 const RANGE_BUILT_IN: u8 = 1 << 0;
-const RANGE_LOAD_REL_ID: u8 = 1 << 0;
-const RANGE_LOAD_SHEET: u8 = 1 << 1;
+pub(super) const RANGE_LOAD_REL_ID: u8 = 1 << 0;
+pub(super) const RANGE_LOAD_SHEET: u8 = 1 << 1;
 
 // `BrtBeginPCDSCSet` flags byte (MS-XLSB 2.4.154).
 const CONSOL_SET_LOAD_REL_ID: u8 = 1 << 0;

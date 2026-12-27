@@ -45,7 +45,10 @@ impl Index {
     /// subdocuments are read here, once.
     pub(super) fn build(odt: &Odt) -> Result<Self> {
         let body = odt.body()?;
-        let parts = Parts::build(body).map_err(core_error)?;
+        let mut parts = Parts::build(body).map_err(core_error)?;
+        if odt.is_flat() {
+            parts.shared_automatic_styles();
+        }
         let fields = litchi_odt::body::fields(body)
             .map_err(core_error)?
             .iter()
@@ -142,17 +145,32 @@ pub(super) fn region_type_of(odt: &Odt, index: u32) -> Result<Option<&'static st
         .map(|region| region_type(region.kind())))
 }
 
+/// Paragraph bindings exclude the separate master-page namespace.
+pub(super) fn body_list_count(odt: &Odt) -> Result<usize> {
+    Ok(view(odt)?.1.list_styles().len())
+}
+
 /// The number of list styles.
 pub(super) fn list_count(odt: &Odt) -> Result<usize> {
     let (_, view, _) = view(odt)?;
-    Ok(view.list_styles().len())
+    Ok(view.definitions().len())
+}
+
+pub(super) fn list_level(odt: &Odt, list: u32, at: u32) -> Result<ListLevel<'_>> {
+    let (_, view, _) = view(odt)?;
+    view.definitions()
+        .nth(list as usize)
+        .and_then(|s| s.levels().nth(at as usize))
+        .ok_or_else(|| {
+            super::write::refusal(crate::Code::PathNotFound, "the numbering level is gone")
+        })
 }
 
 /// The number of levels list style `list` declares.
 pub(super) fn level_count(odt: &Odt, list: u32) -> Result<usize> {
     let (_, view, _) = view(odt)?;
     Ok(view
-        .list_styles()
+        .definitions()
         .nth(list as usize)
         .map_or(0, |style| style.levels().len()))
 }
@@ -160,7 +178,7 @@ pub(super) fn level_count(odt: &Odt, list: u32) -> Result<usize> {
 /// The level of list style `list` whose `text:level` is `ilvl + 1`.
 pub(super) fn level_by_ilvl(odt: &Odt, list: u32, ilvl: u16) -> Result<Option<usize>> {
     let (_, view, _) = view(odt)?;
-    Ok(view.list_styles().nth(list as usize).and_then(|style| {
+    Ok(view.definitions().nth(list as usize).and_then(|style| {
         style
             .levels()
             .position(|level| level.level() == ilvl.saturating_add(1))
@@ -454,11 +472,11 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             }
         },
         (Kind::Numbering, _) => match index {
-            0 | 1 => Some(int(view.list_styles().len())),
+            0 | 1 => Some(int(view.definitions().len())),
             _ => None,
         },
         (Kind::AbstractNum, Part::List(list)) => {
-            let style = view.list_styles().nth(list as usize)?;
+            let style = view.definitions().nth(list as usize)?;
             match index {
                 0 => Some(int(list as usize)),
                 1 => Some(Value::Token(if style.levels().len() > 1 {
@@ -476,8 +494,9 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             _ => None,
         },
         (Kind::Level, Part::Level(list, level)) => {
-            let style = view.list_styles().nth(list as usize)?;
-            level_value(style.levels().nth(level as usize)?, index)
+            let style = view.definitions().nth(list as usize)?;
+            let entry = style.levels().nth(level as usize)?;
+            level_value(entry, index)
         },
         (Kind::Ruby, Part::Ruby(i)) => {
             let rubies = parts.rubies.get()?;
@@ -553,7 +572,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
 }
 
 /// The DOCX `numFmt` of an ODF `style:num-format`.
-fn num_format(format: &str) -> Cow<'static, str> {
+pub(super) fn num_format(format: &str) -> Cow<'static, str> {
     Cow::Borrowed(match format {
         "1" => "decimal",
         "a" => "lowerLetter",
@@ -565,13 +584,32 @@ fn num_format(format: &str) -> Cow<'static, str> {
     })
 }
 
-fn level_value<'a>(level: ListLevel<'a>, index: usize) -> Option<Value<'a>> {
+#[inline(never)]
+pub(super) fn label_style_value(level: ListLevel<'_>, index: usize) -> Option<Value<'_>> {
+    if !(8..=12).contains(&index) {
+        return None;
+    }
+    if index == 8 {
+        return text_value(level.character_font());
+    }
+    let style = level.character_style()?;
+    super::props::character(style.resolved_properties().1, [6, 4, 5, 0, 1][index - 8])
+}
+
+#[inline(never)]
+pub(super) fn level_value(level: ListLevel<'_>, index: usize) -> Option<Value<'_>> {
+    direct_level_value(level, index).or_else(|| label_style_value(level, index))
+}
+
+fn direct_level_value<'a>(level: ListLevel<'a>, index: usize) -> Option<Value<'a>> {
     let number = level.kind() == ListLevelKind::Number;
     match index {
         0 => Some(int(usize::from(level.level().saturating_sub(1)))),
         1 => number.then(|| Value::Int(i64::from(level.start_value().unwrap_or(1)))),
         2 => Some(Value::Text(if number {
             num_format(level.num_format().as_deref().unwrap_or(""))
+        } else if level.kind() == ListLevelKind::Image {
+            Cow::Borrowed("picture")
         } else {
             Cow::Borrowed("bullet")
         })),

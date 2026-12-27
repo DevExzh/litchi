@@ -263,13 +263,13 @@ fn a_link_strictly_inside_replaced_text_is_removed_even_at_equal_length() {
                 .unwrap()
                 .hyperlinks
                 .len(),
-            1
+            0
         );
     }
 }
 
 #[test]
-fn an_empty_hyperlink_range_removes_just_its_paired_action() {
+fn an_empty_hyperlink_range_releases_its_action_and_definition() {
     use litchi_ppt::{TextRange, leniency::Defect, writer::Hyperlink};
     let mut builder = Builder::new();
     let slide = builder.add_slide().unwrap();
@@ -303,7 +303,7 @@ fn an_empty_hyperlink_range_removes_just_its_paired_action() {
             .unwrap()
             .hyperlinks
             .len(),
-        1
+        0
     );
 }
 

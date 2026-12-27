@@ -379,6 +379,8 @@ impl<'f> Children<'f> {
                             ),
                             super::elements::Element::LineBreak {
                                 shape: paragraph.shape.clone(),
+                                paragraph: paragraph.index,
+                                index,
                             },
                         ));
                     }

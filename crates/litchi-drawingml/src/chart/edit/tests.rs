@@ -107,6 +107,41 @@ fn stale_and_invalid_edits_are_rejected_atomically() {
 }
 
 #[test]
+fn the_name_a_reference_shows_keeps_the_reference() {
+    let chart = std::str::from_utf8(CHART).unwrap();
+    let start = chart.find("<c:tx>").unwrap();
+    let end = chart[start..].find("</c:tx>").unwrap() + start + "</c:tx>".len();
+    let point = |raw: &str| format!(r#"<c:pt idx="0"><c:v>{raw}</c:v></c:pt>"#);
+    for (cache, shown) in [
+        (point(r#"Q "1" it's"#), r#"Q "1" it's"#),
+        (point("a > b"), "a > b"),
+        (point("a &gt; &#34;b&#34; &amp; c"), r#"a > "b" & c"#),
+        (point("a&#10;b"), "a\nb"),
+        (point("<![CDATA[A & B]]>"), "A & B"),
+        (point("One") + &point("Two"), "Two"),
+        (String::new(), "'A & B'!$B$1"),
+    ] {
+        let xml = format!(
+            "{}<c:tx><c:strRef><c:f>'A &amp; B'!$B$1</c:f><c:strCache>{cache}</c:strCache>\
+             </c:strRef></c:tx>{}",
+            &chart[..start],
+            &chart[end..]
+        );
+        let snapshot = Package::from_xml(xml.as_bytes()).unwrap();
+        let mut edit = snapshot.edit();
+        edit.set_series_title(0, Some(TitleText::from_string(shown)))
+            .unwrap();
+        let same = edit.commit().unwrap().into_package();
+        assert_eq!(same.xml_bytes(), xml.as_bytes(), "{shown}");
+        let mut edit = snapshot.edit();
+        edit.set_series_title(0, Some(TitleText::from_string("Other")))
+            .unwrap();
+        let renamed = edit.commit().unwrap().into_package();
+        assert!(!String::from_utf8_lossy(renamed.xml_bytes()).contains("strRef><c:f>'A"));
+    }
+}
+
+#[test]
 fn series_colors_replace_insert_and_clear_fills() {
     use crate::chart::authoring::{Kind, Series, Spec, Variant};
     let color = |xml: &[u8]| {

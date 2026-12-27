@@ -6,6 +6,8 @@ use super::{
 };
 use std::ops::Range;
 
+pub(super) const LIST_PREFIX: &str = "litchi_Number";
+
 /// The list label on a paragraph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Numbering {
@@ -48,7 +50,38 @@ impl Wrapper {
     }
 }
 
+fn explicit_name(name: &str) -> bool {
+    name.starts_with(LIST_PREFIX) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 impl Body<'_> {
+    /// Resolve a style created for an explicit list reference.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn explicit_list(&self, index: u32, depth: u8) -> Option<(String, bool)> {
+        let style = self.list_parts()?.list_styles().nth(index as usize)?;
+        let name = style.name()?;
+        if !explicit_name(&name) && !style.edited_default(&name) {
+            return None;
+        }
+        let kind = style.level(u16::from(depth) + 1)?.kind();
+        (kind != ListLevelKind::Image).then(|| (name.into_owned(), kind == ListLevelKind::Bullet))
+    }
+
+    /// The list declarations in the style headers, without scanning body content.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn list_definitions(&self) -> Option<PartsView<'_>> {
+        let header = &self.content[..self.data(super::NodeId::BODY).start as usize];
+        if ![header, self.styles]
+            .iter()
+            .any(|s| memchr::memmem::find(s.as_bytes(), b":list-style").is_some())
+        {
+            return None;
+        }
+        self.list_parts()
+    }
+
     #[inline(never)]
     pub(super) fn list_parts(&self) -> Option<PartsView<'_>> {
         Some(
@@ -92,6 +125,20 @@ impl<'a> Node<'a> {
     /// additional paragraphs of the same item do not have a separate label.
     #[must_use]
     pub fn numbering(self) -> Option<Numbering> {
+        self.list_binding().map(|(n, _, _)| n)
+    }
+
+    /// Whether this paragraph owns a linked list item.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_list_wrapper(self) -> bool {
+        self.wrapper().is_some_and(|w| w.group != 0)
+    }
+
+    /// The paragraph label, explicit list style index and number token.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn list_binding(self) -> Option<(Numbering, Option<u32>, char)> {
         let (name, level, start) = if let Some(w) = self.wrapper() {
             let tag = &self.body.content[w.start as usize..w.open_end as usize];
             let attr = |key| xml::attribute(tag, self.body.prefixes(), Ns::Text, key);
@@ -140,13 +187,21 @@ impl<'a> Node<'a> {
             }
             (name?, level, item.raw_attribute(Ns::Text, "start-value"))
         };
-        let entry = self.body.list_parts()?.list_style(&name)?.level(level)?;
+        let style = self.body.list_parts()?.list_style(&name)?;
+        let id =
+            (explicit_name(&name) || style.edited_default(&name)).then_some(style.index() as u32);
+        let entry = style.level(level)?;
         let depth = u8::try_from(level.checked_sub(1)?)
             .ok()
             .filter(|v| *v <= 8)?;
         match entry.kind() {
-            ListLevelKind::Bullet => Some(Numbering::Bullet(depth)),
-            ListLevelKind::Number if entry.num_format().as_deref() == Some("1") => {
+            ListLevelKind::Bullet => Some((Numbering::Bullet(depth), id, '•')),
+            ListLevelKind::Number => {
+                let token = entry.num_format()?;
+                if token != "1" && id.is_none() {
+                    return None;
+                }
+                let fmt = token.chars().next().unwrap_or_default();
                 let restart = match start {
                     Some(s) => Some(s.parse::<u16>().ok().filter(|v| *v <= 32767)?),
                     None => {
@@ -172,7 +227,7 @@ impl<'a> Node<'a> {
                         }
                     },
                 };
-                Some(Numbering::Ordered(depth, restart))
+                Some((Numbering::Ordered(depth, restart), id, fmt))
             },
             _ => None,
         }
@@ -216,6 +271,77 @@ impl<'a> Node<'a> {
     fn first_in_group(self, w: &Wrapper) -> bool {
         self.group_name(w)
             .is_some_and(|name| super::lookup(&self.body.tree.list_ids, &name) == Some(self.id.0))
+    }
+
+    /// Restore counters when replay joins independent lists or breaks
+    /// a linked sequence. Nested interruptions may need parent counters.
+    ///
+    /// # Errors
+    /// Returns an error when a single restart cannot represent the link.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn replay_start(
+        self,
+        next: &mut Vec<u32>,
+        id: u32,
+        depth: u8,
+        start: Option<u32>,
+        adjacent: bool,
+    ) -> litchi_core::Result<Option<u32>> {
+        let unknown = || litchi_core::Error::Unsupported("cannot restore list continuation".into());
+        let Some(w) = self.wrapper().filter(|w| w.group != 0) else {
+            // Native list bindings already include non-default starts.
+            return match (start, self.list_boundary()) {
+                (None, Some(false)) => Err(unknown()),
+                (None, Some(true)) if adjacent && depth == 0 => Ok(Some(1)),
+                (None, Some(true)) if adjacent => Err(unknown()),
+                _ => Ok(None),
+            };
+        };
+        let first = w.is_first(self.body);
+        if first && start.is_none() && !adjacent {
+            return Ok(None);
+        }
+        let restart = if first {
+            adjacent && start.is_none()
+        } else {
+            !adjacent
+                || self
+                    .previous_block()
+                    .and_then(Node::wrapper)
+                    .is_none_or(|prev| prev.group != w.group)
+        };
+        if depth != 0 {
+            return if restart { Err(unknown()) } else { Ok(None) };
+        }
+        // Reuse the document's sorted list index. Native group numbers
+        // need not be dense, and an untrusted id must not size an allocation.
+        let ids = &self.body.tree.list_ids;
+        let name = self.group_name(w).ok_or_else(unknown)?;
+        let slot = ids.len() - super::named(ids, &name).len();
+        if next.is_empty() {
+            next.resize(ids.len(), 0);
+        }
+        let counter = next.get_mut(slot).ok_or_else(unknown)?;
+        let current = start
+            .or((*counter != 0).then_some(*counter))
+            .unwrap_or_else(|| {
+                self.body
+                    .list_parts()
+                    .and_then(|view| view.list_styles().nth(id as usize))
+                    .and_then(|style| style.level(1))
+                    .and_then(|level| level.start_value())
+                    .unwrap_or(1)
+                    .saturating_add(u32::from(!first))
+            });
+        *counter = current.saturating_add(1);
+        if !restart || start.is_some() {
+            return Ok(None);
+        }
+        if current > 32767 {
+            return Err(unknown());
+        }
+        Ok(Some(current))
     }
 
     /// An independent list after another numbered paragraph requires a

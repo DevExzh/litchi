@@ -10,10 +10,12 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
 from .codec_source import iwa_codec_source, iwa_codec_views
+from .rust_imports import root_imports
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -132,6 +134,7 @@ LOCAL_CANONICAL_SHEET_VIEW_TYPE = re.compile(
 )
 FACADE_PACKAGE = "litchi"
 FACADE_REQUIRED_NORMAL_DEPENDENCIES = frozenset({"litchi-core"})
+IWA_SCHEMA_BUILD = Path("crates/litchi-iwa-protos/build")
 IWA_PROTOS_FACADE_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
 IWA_CODEC_ROLES = ROOT / "crates/litchi-iwa-codecs/tests/source_rules/roles.txt"
 IWA_CODEC_EXPOSED_VIEWS = iwa_codec_views(IWA_CODEC_ROLES.read_text(encoding="utf-8"))
@@ -415,7 +418,7 @@ IWA_IMAGE_ADJUSTMENTS_HOST_LEGACY_HELPER = re.compile(
 )
 
 # Annotation authors are a neutral wire codec consumed by the Keynote owner.
-# Keep the generated Buffa projection private and the source-preserving codec
+# Keep the generated Buffa projection hidden and the source-preserving codec
 # inventory independent of any one format owner so Numbers/Pages may reuse it.
 ANNOTATION_AUTHOR_CODEC_SOURCE = Path(
     "crates/litchi-iwa-codecs/src/text/annotation_author.rs"
@@ -424,7 +427,7 @@ ANNOTATION_AUTHOR_CODEC_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/TSKAnnotationAuthorProjection.proto"
 )
 ANNOTATION_AUTHOR_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
-ANNOTATION_AUTHOR_CODEC_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
+ANNOTATION_AUTHOR_CODEC_BUILD_SOURCE = IWA_SCHEMA_BUILD / "projections/text.rs"
 ANNOTATION_AUTHOR_CODEC_GENERATED_MODULE = "buffa_annotation_author_generated"
 ANNOTATION_AUTHOR_CODEC_APIS = frozenset(
     {
@@ -995,7 +998,7 @@ IWA_DRAWABLE_CONTAINER_CODEC_PUBLIC_SOURCE = Path(
 IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/TSDDrawableContainerArchive.proto"
 )
-IWA_DRAWABLE_CONTAINER_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
+IWA_DRAWABLE_CONTAINER_BUILD_SOURCE = IWA_SCHEMA_BUILD / "projections/drawables.rs"
 IWA_DRAWABLE_CONTAINER_GENERATED_MODULE = "buffa_drawable_container_generated"
 IWA_DRAWABLE_CONTAINER_GENERATED_INCLUDE = (
     "/buffa-drawable-container/iwa_drawable_container_buffa_protos.rs"
@@ -2235,105 +2238,76 @@ def audit_iwork_example_source_topology(root: Path = ROOT) -> list[str]:
     return sorted(set(violations))
 
 
+# Where a comment, string or character literal can begin.  Everything between two
+# matches is code and is copied as it stands.
+_RUST_NON_CODE_START = re.compile(r"""//|/\*|(?:[bc]r|r)(?P<hashes>\#*)"|"|'""")
+_RUST_BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
+_RUST_STRING_REST = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+_RUST_CHARACTER_LITERAL = re.compile(
+    r"""'(?:\\u\{[^}]*\}|\\(?!u\{).|[^\n\r'\\])'""", re.DOTALL
+)
+_NOT_NEWLINE = re.compile(r"[^\n]+")
+
+
+@lru_cache(maxsize=64)
 def _mask_rust_non_code(source: str) -> str:
     """Mask Rust comments and literals while preserving offsets and newlines."""
 
-    masked = list(source)
-
-    def mask(start: int, end: int) -> None:
-        for offset in range(start, end):
-            if masked[offset] != "\n":
-                masked[offset] = " "
-
-    def raw_string_end(start: int) -> int | None:
-        cursor = start
-        if source.startswith(("br", "cr"), cursor):
-            cursor += 2
-        elif source.startswith("r", cursor):
-            cursor += 1
-        else:
-            return None
-        hashes_start = cursor
-        while cursor < len(source) and source[cursor] == "#":
-            cursor += 1
-        if cursor >= len(source) or source[cursor] != '"':
-            return None
-        terminator = '"' + source[hashes_start:cursor]
-        closing = source.find(terminator, cursor + 1)
-        return len(source) if closing < 0 else closing + len(terminator)
-
-    def quoted_string_end(start: int) -> int:
-        cursor = start + 1
-        while cursor < len(source):
-            if source[cursor] == "\\":
-                cursor += 2
-            elif source[cursor] == '"':
-                return cursor + 1
-            else:
-                cursor += 1
-        return len(source)
-
-    def character_literal_end(start: int) -> int | None:
-        cursor = start + 1
-        if cursor >= len(source) or source[cursor] in ("\n", "\r", "'"):
-            return None
-        if source[cursor] == "\\":
-            cursor += 1
-            if cursor >= len(source):
-                return len(source)
-            if source[cursor] == "u" and cursor + 1 < len(source) and source[cursor + 1] == "{":
-                closing = source.find("}", cursor + 2)
-                if closing < 0:
-                    return len(source)
-                cursor = closing + 1
-            else:
-                cursor += 1
-        else:
-            cursor += 1
-        return cursor + 1 if cursor < len(source) and source[cursor] == "'" else None
-
+    parts: list[str] = []
+    copied = 0
     cursor = 0
-    while cursor < len(source):
-        if source.startswith("//", cursor):
-            end = source.find("\n", cursor + 2)
-            end = len(source) if end < 0 else end
-            mask(cursor, end)
-            cursor = end
-            continue
-        if source.startswith("/*", cursor):
+    length = len(source)
+    while (found := _RUST_NON_CODE_START.search(source, cursor)) is not None:
+        start = found.start()
+        token = found.group()
+        if token == "//":
+            end = source.find("\n", found.end())
+        elif token == "/*":
+            end = -1
             depth = 1
-            end = cursor + 2
-            while end < len(source) and depth:
-                if source.startswith("/*", end):
-                    depth += 1
-                    end += 2
-                elif source.startswith("*/", end):
-                    depth -= 1
-                    end += 2
-                else:
-                    end += 1
-            mask(cursor, end)
-            cursor = end
-            continue
-        raw_end = raw_string_end(cursor)
-        if raw_end is not None:
-            mask(cursor, raw_end)
-            cursor = raw_end
-            continue
-        if source[cursor] == '"':
-            end = quoted_string_end(cursor)
-            mask(cursor, end)
-            cursor = end
-            continue
-        if source[cursor] == "'":
-            end = character_literal_end(cursor)
-            if end is not None:
-                mask(cursor, end)
-                cursor = end
-                continue
-        cursor += 1
+            for edge in _RUST_BLOCK_COMMENT_EDGE.finditer(source, found.end()):
+                depth += 1 if edge.group() == "/*" else -1
+                if depth == 0:
+                    end = edge.end()
+                    break
+        elif token == "'":
+            literal = _RUST_CHARACTER_LITERAL.match(source, start)
+            if literal is None:
+                # A lifetime or label, or an escape that the file ends in.
+                cursor = found.end()
+                if not _unfinished_character_escape(source, start):
+                    continue
+                end = -1
+            else:
+                end = literal.end()
+        elif token == '"':
+            rest = _RUST_STRING_REST.match(source, found.end())
+            end = -1 if rest is None else rest.end()
+        else:
+            terminator = '"' + found["hashes"]
+            end = source.find(terminator, found.end())
+            end = -1 if end < 0 else end + len(terminator)
+        if end < 0:
+            end = length
+        parts.append(source[copied:start])
+        parts.append(_NOT_NEWLINE.sub(_blanks, source[start:end]))
+        copied = cursor = end
+    parts.append(source[copied:])
+    return "".join(parts)
 
-    return "".join(masked)
+
+def _blanks(text: re.Match[str]) -> str:
+    return " " * len(text.group())
+
+
+def _unfinished_character_escape(source: str, start: int) -> bool:
+    """Return whether the escape after the apostrophe runs to the end of the file."""
+
+    if not source.startswith("\\", start + 1):
+        return False
+    if start + 2 >= len(source):
+        return True
+    return source.startswith("u{", start + 2) and source.find("}", start + 4) < 0
 
 
 def _mask_rust_comments(source: str) -> str:
@@ -2981,45 +2955,30 @@ def _rust_root_generated_public_leaks(
     if not modules:
         return ()
     code = _mask_rust_non_code(source)
-    module_pattern = re.compile(
-        r"(?<![A-Za-z0-9_#])(?:" + "|".join(
-            re.escape(module) for module in sorted(modules, key=len, reverse=True)
-        ) + r")(?![A-Za-z0-9_#])"
-    )
-    aliases: set[str] = set()
+    # Each leaf has its own origin. An unrelated sibling of a generated
+    # import must not become a generated alias just because it comes later.
+    imports: dict[str, list[tuple[str, int | None]]] = {}
+    for public, line, path, binding in root_imports(code):
+        root = path[1] if len(path) > 1 and path[0] in {"self", "crate"} else path[0]
+        origin = next((name for name in path if name in modules), root)
+        imports.setdefault(origin, []).append((binding, line if public else None))
+
+    # Rust resolves imports independently of the order of their declarations.
     leaking_lines: set[int] = set()
-    use_pattern = re.compile(
-        r"(?m)^[ \t]*(?P<visibility>pub(?:[ \t]*\([^()\r\n]*\))?[ \t\r\n]+)?"
-        r"use\b"
-    )
+    generated = set(modules)
+    pending = list(modules)
+    while pending:
+        for binding, line in imports.get(pending.pop(), ()):
+            if line is not None:
+                leaking_lines.add(line)
+            if binding not in {"_", "*"} and binding not in generated:
+                generated.add(binding)
+                pending.append(binding)
+
     public_item_pattern = re.compile(
-        r"(?m)^[ \t]*pub(?:[ \t]*\([^()\r\n]*\))?[ \t\r\n]+"
+        r"(?m)^[ \t]*pub\s+"
         r"(?P<kind>type|struct|enum|trait|union|const|static|fn)\b"
     )
-
-    for match in use_pattern.finditer(code):
-        if _rust_brace_depth_at(code, match.start()) != 0:
-            continue
-        end = _rust_statement_end(code, match.end())
-        declaration = code[match.start() : end]
-        direct = module_pattern.search(declaration) is not None
-        for alias in re.finditer(
-            r"\b(?:r#)?[A-Za-z_][A-Za-z0-9_]*\b[ \t\r\n]+as[ \t\r\n]+"
-            r"(?:r#)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\b",
-            declaration,
-        ):
-            prefix = declaration[: alias.start("name")]
-            if module_pattern.search(prefix) is not None:
-                aliases.add(alias.group("name"))
-        public = match.group("visibility") is not None
-        if public and (direct or any(
-            re.search(
-                rf"(?<![A-Za-z0-9_#]){re.escape(alias)}(?![A-Za-z0-9_#])",
-                declaration,
-            )
-            for alias in aliases
-        )):
-            leaking_lines.add(code.count("\n", 0, match.start()) + 1)
 
     for match in public_item_pattern.finditer(code):
         if _rust_brace_depth_at(code, match.start()) != 0:
@@ -3030,13 +2989,7 @@ def _rust_root_generated_public_leaks(
             if balanced_end is not None:
                 end = balanced_end
         declaration = code[match.start() : end]
-        if module_pattern.search(declaration) is not None or any(
-            re.search(
-                rf"(?<![A-Za-z0-9_#]){re.escape(alias)}(?![A-Za-z0-9_#])",
-                declaration,
-            )
-            for alias in aliases
-        ):
+        if any(word[1] in generated for word in RUST_IDENTIFIER.finditer(declaration)):
             leaking_lines.add(code.count("\n", 0, match.start()) + 1)
     return tuple(sorted(leaking_lines))
 
@@ -3851,7 +3804,7 @@ def audit_iwa_shared_image_adjustments_source_topology(
         for marker in IWA_IMAGE_ADJUSTMENTS_CODEC_LAZY_MARKERS
     ):
         violations.append(
-            "neutral image-adjustments codec must retain a private Buffa/lazy "
+            "neutral image-adjustments codec must retain a shared lazy Buffa "
             f"projection path: {IWA_IMAGE_ADJUSTMENTS_CODEC_SOURCE}"
         )
     for leak in (
@@ -4155,7 +4108,7 @@ def _audit_iwa_drawable_container_projection(
     projection_path = root / IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE
     if not projection_path.is_file():
         return [
-            "focused TSD drawable-container codec is missing private Buffa "
+            "focused TSD drawable-container codec is missing shared Buffa "
             f"projection: {IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE}"
         ]
     raw = projection_path.read_text(encoding="utf-8")
@@ -4194,10 +4147,27 @@ def _audit_iwa_drawable_container_projection(
     return violations
 
 
+def _check_projection_provenance(
+    root: Path, module: str, projection: str, label: str
+) -> list[str]:
+    """Check both the definition and the call from the source checks."""
+    name = f"enforce_{projection}_projection_provenance"
+    violations = []
+    for file, pattern in (
+        (f"{module}.rs", rf"\bfn\s+{name}\s*\("),
+        ("mod.rs", rf"\b{module}::{name}\(\s*proto_directory,\s*buffa_projection_directory,?\s*\)\?"),
+    ):
+        path = IWA_SCHEMA_BUILD / "provenance" / file
+        source = (root / path).read_text(encoding="utf-8") if (root / path).is_file() else ""
+        if not re.search(pattern, _mask_rust_non_code(_mask_rust_cfg_test_items(source))):
+            violations.append(f"{label} build is missing provenance marker {name}: {path}")
+    return violations
+
+
 def audit_iwa_drawable_container_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Keep the TSD container/group codec and Buffa build ownership private."""
+    """Keep the TSD container/group codec separate from its generated view."""
 
     codec_path = root / IWA_DRAWABLE_CONTAINER_CODEC_SOURCE
     projection_path = root / IWA_DRAWABLE_CONTAINER_PROJECTION_SOURCE
@@ -4281,16 +4251,9 @@ def audit_iwa_drawable_container_codec_source_topology(
                     "focused TSD drawable-container Buffa build is missing marker "
                     f"{marker}: {IWA_DRAWABLE_CONTAINER_BUILD_SOURCE}"
                 )
-        for marker in (
-            "fn enforce_drawable_container_projection_provenance(",
-            "enforce_drawable_container_projection_provenance(proto_directory, "
-            "buffa_projection_directory)?",
-        ):
-            if marker not in build:
-                violations.append(
-                    "focused TSD drawable-container build is missing provenance "
-                    f"marker {marker}: {IWA_DRAWABLE_CONTAINER_BUILD_SOURCE}"
-                )
+        violations.extend(_check_projection_provenance(
+            root, "drawables", "drawable_container", "focused TSD drawable-container"
+        ))
 
     if not public_path.is_file():
         violations.append(
@@ -4527,7 +4490,7 @@ def _chart_arrangement_check_codec(root: Path) -> list[str]:
 def audit_chart_arrangement_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Require the neutral chart-arrangement codec and private Buffa view."""
+    """Require the neutral chart-arrangement codec and shared Buffa view."""
 
     if not _chart_arrangement_all_owners_present(root):
         return []
@@ -5794,7 +5757,7 @@ IWA_CHART_DATA_CODEC_REWRITE_REQUIRED_MARKER_GROUPS = {
     # A focused chart-data writer may implement the wire walk in a private
     # helper or a nested rewrite module.  A generated Buffa encoder is one
     # valid implementation; a manual bounded emitter is also valid when the
-    # prepared plan performs an authoritative private Buffa lazy readback.
+    # prepared plan performs an authoritative shared Buffa lazy readback.
     "bounded Buffa production validation": (
         ("ViewEncode", "try_encoded_len", "try_encode_bounded"),
         ("decode_lazy_view", "BuffaDecodeOptions"),
@@ -7477,7 +7440,7 @@ def _audit_table_merge_transaction_source_topology(
 def audit_iwa_table_merge_formula_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Guard the optional narrow Buffa formula encoder once it is wired."""
+    """Check the bounded merge formula encoder in the codec crate."""
 
     codec_path = IWA_TABLE_MERGE_FORMULA_CODEC_SOURCE
     codec_absolute = root / codec_path
@@ -7565,20 +7528,6 @@ def audit_iwa_table_merge_formula_codec_source_topology(
         violations.append(
             f"table-merge formula codec module must be doc(hidden): "
             f"{IWA_TABLE_MERGE_FORMULA_CODEC_MODULE_SOURCE}"
-        )
-    # Each shared view may have one explicitly hidden declaration.
-    schema = root / IWA_PROTOS_FACADE_SOURCE
-    private_views = (
-        _mask_rust_cfg_test_items(schema.read_text(encoding="utf-8"))
-        if schema.is_file()
-        else ""
-    )
-    for view in IWA_CODEC_EXPOSED_VIEWS:
-        private_views = private_views.replace(f"#[doc(hidden)]\npub mod {view} {{", "", 1)
-    if re.search(r"(?m)^\s*pub\s+mod\s+[A-Za-z0-9_]*generated\b", private_views):
-        violations.append(
-            f"table-merge formula codec must keep generated Buffa modules private: "
-            f"{IWA_PROTOS_FACADE_SOURCE}"
         )
     return sorted(set(violations))
 
@@ -8096,7 +8045,7 @@ def _chart_metadata_check_common_source(root: Path) -> list[str]:
 
 
 def _chart_metadata_check_codec_source(root: Path) -> list[str]:
-    """Check the private Buffa chart-metadata projection and codec seam."""
+    """Check the shared Buffa chart-metadata projection and codec seam."""
 
     codec_path = root / IWA_CHART_METADATA_CODEC_SOURCE
     public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
@@ -8459,7 +8408,7 @@ def _chart_data_check_common_source(root: Path) -> list[str]:
 
 
 def _chart_data_check_codec_source(root: Path) -> list[str]:
-    """Check the private Buffa chart-data projection and codec seam."""
+    """Check the shared Buffa chart-data projection and codec seam."""
 
     codec_path = root / IWA_CHART_DATA_CODEC_SOURCE
     public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
@@ -8473,7 +8422,7 @@ def _chart_data_check_codec_source(root: Path) -> list[str]:
     projection_path = root / IWA_CHART_DATA_CODEC_PROJECTION_SOURCE
     if not projection_path.is_file():
         violations.append(
-            "neutral chart-data codec is missing its private Buffa projection: "
+            "neutral chart-data codec is missing its shared Buffa projection: "
             f"{projection_path.relative_to(root)}"
         )
 

@@ -1478,18 +1478,6 @@ fn write_cell_reference(out: &mut impl fmt::Write, row: u16, column_flags: u16) 
 
 include!("formula_function_metadata.rs");
 
-/// The Excel function-table entry of a built-in function by upper-case
-/// name: its index and its minimum and maximum argument counts.
-pub(crate) fn built_in_function(name: &str) -> Option<(u16, u8, u8)> {
-    litchi_sheet::formula::functions::biff8_by_name(name)
-        .map(|function| (function.index, function.min, function.max))
-}
-
-/// The minimum and maximum argument counts of a built-in function.
-pub(crate) fn function_arity_range(index: u16) -> Option<(u8, u8)> {
-    function_metadata(index).map(|metadata| (metadata.min_params, metadata.max_params))
-}
-
 /// Return the exact fixed arity of a built-in BIFF function, or `None` for
 /// variable-arity and unknown functions.
 pub(crate) fn fixed_function_arity(index: u16) -> Option<usize> {

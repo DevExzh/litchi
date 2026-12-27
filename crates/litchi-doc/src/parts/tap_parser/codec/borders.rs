@@ -208,8 +208,10 @@ impl TapParser<'_> {
                 0x1D => (&mut cell.borders.right, &mut cell.direct_style.border_right),
                 _ => unreachable!(),
             };
-            *direct = true;
             if *colorref == [0xFF; 4] {
+                // The cell switches the line off. The other values are
+                // there for each cell, also for those without own lines.
+                *direct = true;
                 *border = None;
             } else {
                 let color = Self::parse_colorref(colorref)?;

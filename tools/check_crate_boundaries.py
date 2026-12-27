@@ -47,7 +47,10 @@ from tools.crate_boundaries.common import (
     parse_args,
     snapshot_from_metadata,
 )
-from tools.crate_boundaries.iwa_codecs import audit_iwa_generated_view_imports
+from tools.crate_boundaries.iwa_codecs import (
+    audit_iwa_generated_view_imports,
+    audit_iwa_schema_projections,
+)
 from tools.crate_boundaries.keynote import (
     audit_keynote_audio_position_codec_source_topology,
     audit_keynote_audio_position_completion_source_topology,
@@ -237,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         + audit_manifest_dependency_inventory(policy=policy)
         + audit_snapshot(snapshot, policy)
         + audit_iwa_generated_view_imports()
+        + audit_iwa_schema_projections()
         + audit_iwa_protos_root_alias_source_topology()
         + audit_litchi_semantic_facade_source_topology()
         + audit_pages_transaction_family_source_topology()

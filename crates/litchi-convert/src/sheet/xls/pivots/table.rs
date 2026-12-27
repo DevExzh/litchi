@@ -204,24 +204,9 @@ fn extension_flags(data: &[u8]) -> Mapped<u32> {
 }
 
 fn table_style(data: &[u8]) -> Mapped<Style> {
-    // [MS-XLS] 2.4.273.107: six reserved bytes, flags, and an LPWideString.
-    let Some((&[a, b, c, d], text)) = data.get(6..).and_then(|s| s.split_first_chunk::<4>()) else {
-        return Err(unsupported("truncated PivotTable style"));
-    };
-    let flags = u16::from_le_bytes([a, b]);
-    let (pairs, tail) = text.as_chunks::<2>();
-    if !tail.is_empty() || pairs.len() != usize::from(u16::from_le_bytes([c, d])) {
-        return Err(unsupported("invalid PivotTable style name length"));
-    }
-    let name = String::from_utf16(
-        &pairs
-            .iter()
-            .copied()
-            .map(u16::from_le_bytes)
-            .collect::<Vec<_>>(),
-    )
-    .map_err(|_| unsupported("invalid PivotTable style name"))?;
-    if !name.is_empty()
+    let style = litchi_xls::PivotAdditionalExtension::table_style(data)
+        .ok_or_else(|| unsupported("invalid PivotTable style"))?;
+    if let Some(name) = &style.name
         && !["PivotStyleLight", "PivotStyleMedium", "PivotStyleDark"]
             .iter()
             .any(|prefix| {
@@ -234,14 +219,7 @@ fn table_style(data: &[u8]) -> Mapped<Style> {
     {
         return Err(unsupported("custom PivotTable style definition"));
     }
-    Ok(Style {
-        name: (!name.is_empty()).then_some(name),
-        show_last_column: Some(flags & 2 != 0),
-        show_row_stripes: Some(flags & 4 != 0),
-        show_col_stripes: Some(flags & 8 != 0),
-        show_row_headers: Some(flags & 16 != 0),
-        show_col_headers: Some(flags & 32 != 0),
-    })
+    Ok(style)
 }
 
 fn field(src: &PivotViewField) -> Mapped<Field> {

@@ -8,4 +8,5 @@ mod binary;
 mod semantic;
 mod validation;
 
+pub(crate) use binary::{error_code, worksheet_cache};
 pub(crate) use semantic::write_pivot_cache_definition;

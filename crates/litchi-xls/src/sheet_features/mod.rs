@@ -298,6 +298,23 @@ impl Reader<'_> {
         chart
     }
 
+    /// The kinds of content a catalog tab stores, from one walk over its record types.
+    /// What precedes a damaged record is kept.
+    pub fn content(&self, sheet: usize) -> litchi_sheet::content::Content {
+        let mut content = litchi_sheet::content::Content::default();
+        let Some(bound) = self.globals.bounds.get(sheet).filter(|b| b.kind == 0) else {
+            return content;
+        };
+        let _ = stream::visit_substream(&self.bytes, bound.position, |record| {
+            stream::note_content(&self.bytes, &record, &mut content);
+        });
+        content.notes |= self
+            .package
+            .legacy_notes(sheet)
+            .is_some_and(|notes| !notes.is_empty());
+        content
+    }
+
     /// Locate a worksheet once for multiple independent projections.
     ///
     /// # Errors

@@ -28,7 +28,9 @@ impl Edit {
                 .saturating_sub(self.snapshot_bytes),
         );
         let first = items.first()?;
-        let definitions = if first.doc_style_change().is_some() {
+        let definitions = if first.is_section_add() {
+            Some(doc.section_group(items, &limits, skip, report)?)
+        } else if first.doc_style_change().is_some() {
             Some(doc.style_group(items, &limits, skip, report)?)
         } else if first.doc_list_change().is_some() {
             Some(doc.list_group(items, &limits, skip, report)?)
