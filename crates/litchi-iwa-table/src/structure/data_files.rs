@@ -56,7 +56,16 @@ impl PackageMetadataMediaVisitor for Files<'_> {
 /// # Errors
 /// Reports malformed metadata, missing members or a resource failure.
 pub fn validate(source: &dyn TableSource) -> Result<()> {
-    crate::comments_native::author::validate(source)?;
+    validate_at(source, &mut None)
+}
+
+/// Include the component-local position of a broken comment object.
+///
+/// # Errors
+/// Returns the same errors as [`validate`].
+pub fn validate_at(source: &dyn TableSource, object_index: &mut Option<u64>) -> Result<()> {
+    *object_index = None;
+    crate::comments_native::author::validate(source, object_index)?;
     let Some(catalog) = source.physical() else {
         return Err(Error::Unsupported("no physical iWork package".into()));
     };

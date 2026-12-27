@@ -568,3 +568,6 @@ fn numbers_explicit_number_retypes_date_seconds() {
         assert!(undo.to_bytes().unwrap() == file.to_bytes().unwrap());
     }
 }
+
+#[path = "iwork_edits/comment_references.rs"]
+mod comment_references;

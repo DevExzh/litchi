@@ -122,43 +122,106 @@ pub(super) fn remove_generated_author_if_unshared<P: TableLeaf>(
     Ok(())
 }
 
-/// Check registry payloads too, since their headers need not name authors.
-pub(crate) fn validate(source: &dyn crate::TableSource) -> litchi_core::Result<()> {
-    let mut authors = std::collections::HashSet::new();
+/// Validate semantic links, including ones omitted from archive headers.
+/// Index only possible targets. A reply or author may be shared or live
+/// elsewhere in the package, and some owners have no global object index.
+pub(crate) fn validate(
+    source: &dyn crate::TableSource,
+    object_index: &mut Option<u64>,
+) -> litchi_core::Result<()> {
+    use super::read::{CommentTarget, comment_target};
+    let mut targets = std::collections::HashMap::new();
     for component in source.catalog().iter() {
         for object in &component.archive().objects {
-            if object
-                .messages
-                .iter()
-                .any(|m| m.type_ == ANNOTATION_AUTHOR_MESSAGE_TYPE)
+            if let Some(kind) = comment_target(&object.messages)
                 && let Some(id) = object.archive_info.identifier
             {
-                authors
+                targets
                     .try_reserve(1)
                     .map_err(|source| litchi_core::Error::Allocation {
-                        resource: "iWork authors",
+                        resource: "iWork comment references",
                         source,
                     })?;
-                authors.insert(id);
+                targets.insert(id, kind);
             }
         }
     }
     for component in source.catalog().iter() {
-        for message in component
-            .archive()
-            .objects
-            .iter()
-            .flat_map(|o| &o.messages)
-            .filter(|m| m.type_ == ANNOTATION_AUTHOR_STORAGE_MESSAGE_TYPE)
-        {
-            let refs = author_storage_references(&message.data, source.max_references())
-                .map_err(|_| litchi_core::Error::InvalidFormat(component.name().to_owned()))?;
-            if refs.iter().any(|id| !authors.contains(id)) {
-                return Err(litchi_core::Error::InvalidFormat(
-                    component.name().to_owned(),
-                ));
+        for (index, object) in component.archive().objects.iter().enumerate() {
+            for message in &object.messages {
+                let result = match message.type_ {
+                    ANNOTATION_AUTHOR_STORAGE_MESSAGE_TYPE => {
+                        author_storage_references(&message.data, source.max_references()).map(
+                            |ids| {
+                                ids.iter()
+                                    .all(|id| targets.get(id) == Some(&CommentTarget::Author))
+                            },
+                        )
+                    },
+                    COMMENT_STORAGE_MESSAGE_TYPE => {
+                        check_links(&message.data, source.max_references(), &targets)
+                    },
+                    _ => continue,
+                };
+                match result {
+                    Ok(true) => {},
+                    Err(Fault::Limit {
+                        kind,
+                        observed,
+                        maximum,
+                    }) => {
+                        use super::LimitKind;
+                        use litchi_core::{Resource, ResourceLimit};
+                        let resource = match kind {
+                            LimitKind::WireWork => Resource::Work,
+                            LimitKind::WireNesting => Resource::Depth,
+                            LimitKind::WireBytes | LimitKind::TextBytes => Resource::InputBytes,
+                            _ => Resource::Objects,
+                        };
+                        return Err(ResourceLimit {
+                            resource,
+                            observed,
+                            limit: maximum,
+                            scope: "iWork comment references".into(),
+                        }
+                        .into());
+                    },
+                    _ => {
+                        *object_index = Some(index as u64);
+                        return Err(litchi_core::Error::InvalidFormat(
+                            component.name().to_owned(),
+                        ));
+                    },
+                }
             }
         }
     }
     Ok(())
+}
+
+fn check_links(
+    data: &[u8],
+    max_references: usize,
+    targets: &std::collections::HashMap<u64, super::read::CommentTarget>,
+) -> FaultResult<bool> {
+    use super::read::{CommentTarget, local_reference, storage_options};
+    let resolves = |link: super::comment_codec::ReferenceSnapshot, kind| {
+        local_reference(link)
+            && link.identifier() != 0
+            && targets.get(&link.identifier()) == Some(&kind)
+    };
+    let mut valid = true;
+    let (storage, _) = super::comment_codec::visit_comment_storage_replies(
+        data,
+        storage_options(data.len(), max_references, data.len()),
+        &mut |reply| {
+            valid &= resolves(reply.reference(), CommentTarget::Reply);
+            Ok(())
+        },
+    )
+    .map_err(super::map_comment_decode_error)?;
+    Ok(valid
+        && storage
+            .author()
+            .is_none_or(|author| resolves(author, CommentTarget::Author)))
 }

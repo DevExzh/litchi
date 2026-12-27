@@ -76,6 +76,15 @@ fn report(message: Option<&'static str>) -> Result<ValidateReport> {
 }
 
 fn at(message: Option<&'static str>, member: &str, path: &str) -> Result<ValidateReport> {
+    at_object(message, member, path, None)
+}
+
+fn at_object(
+    message: Option<&'static str>,
+    member: &str,
+    path: &str,
+    object: Option<u64>,
+) -> Result<ValidateReport> {
     let limits = ValidationLimits::default();
     let check = CheckCapabilityId::try_new("iwork.package", limits).map_err(Error::Report)?;
     let issue = message
@@ -84,7 +93,7 @@ fn at(message: Option<&'static str>, member: &str, path: &str) -> Result<Validat
                 && member.len() <= limits.max_location_text_bytes()
                 && !member.chars().any(char::is_control))
             .then_some(member);
-            let location = IssueLocation::try_new(part, Some(path), None, None, None, limits)?;
+            let location = IssueLocation::try_new(part, Some(path), None, None, object, limits)?;
             ValidationIssue::try_new(
                 check.clone(),
                 "iwork.package.invalid",
@@ -129,6 +138,7 @@ fn pages_tables(package: &litchi_pages::Package) -> Result<Option<String>> {
 
 pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
     let format = owner.format();
+    let mut object = None;
     let (data, problem) = match owner {
         #[cfg(feature = "pages")]
         Owner::Pages(package) => {
@@ -143,7 +153,7 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
                 },
                 Err(e) => return Err(e),
             };
-            (package.validate_package_references(), problem)
+            (package.validate_package_references_at(&mut object), problem)
         },
         #[cfg(feature = "keynote")]
         Owner::Keynote(package) => {
@@ -156,10 +166,13 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
                 Err(e) if e.code() == Code::CorruptFile => Some("/".to_owned()),
                 Err(e) => return Err(e),
             };
-            (package.validate_package_references(), problem)
+            (package.validate_package_references_at(&mut object), problem)
         },
         #[cfg(feature = "numbers")]
-        Owner::Numbers(package) => (package.validate_package_references(), None::<String>),
+        Owner::Numbers(package) => (
+            package.validate_package_references_at(&mut object),
+            None::<String>,
+        ),
     };
     let path = problem.as_deref().unwrap_or("/");
     match data {
@@ -170,6 +183,12 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
         ),
         Ok(()) => report(None),
         Err(litchi_core::Error::ComponentNotFound(member)) => at(Some(MISSING), &member, path),
+        Err(litchi_core::Error::InvalidFormat(member)) if object.is_some() => at_object(
+            Some("An iWork comment has an invalid author or reply reference."),
+            &member,
+            path,
+            object,
+        ),
         Err(litchi_core::Error::InvalidFormat(member)) => at(
             Some("The iWork package has an invalid author or media reference."),
             &member,
