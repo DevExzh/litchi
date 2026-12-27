@@ -612,6 +612,13 @@ impl Blocks {
         self.index.positions().is_preserved()
     }
 
+    /// Whether the part can hold content that no block has: a branch of an
+    /// `mc:AlternateContent` that was not selected.
+    #[must_use]
+    pub fn may_omit_alternatives(&self) -> bool {
+        self.index.positions() != RawPositions::Preserved
+    }
+
     #[cfg(test)]
     pub(crate) fn shares_index_with(&self, other: &Self) -> bool {
         match (&self.index, &other.index) {

@@ -95,14 +95,14 @@ fn stories_travel_with_long_text_while_the_history_has_room() {
     };
     let text = format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "Z".repeat(1024));
     let mark = r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/></w:p>"#;
-    for (rows, paragraphs, kept) in [(30, 900, true), (31, 900, false)] {
+    for (rows, paragraphs) in [(30, 900), (31, 900)] {
         let file = modify(&blank(), "word/document.xml", |s| {
             let body = format!("{}{}{mark}", text.repeat(paragraphs), table(rows));
             s.replace("<w:body>", &format!("<w:body>{body}"))
         });
         let dump = file.dump().unwrap();
         let last = dump.items().last().unwrap();
-        assert_eq!(last.command == "import", kept, "{paragraphs} paragraphs");
+        assert_eq!(last.command, "import", "{rows} rows");
         blank().batch(dump.items(), BatchMode::Atomic).unwrap();
     }
 }
@@ -118,4 +118,72 @@ fn commands_past_the_operation_limit_are_not_written_twice() {
     let dump = file.dump().unwrap();
     assert!(dump.items().len() > 10_000);
     assert_eq!(dump.items().last().unwrap().command, "import");
+}
+
+fn warned(file: &litchi_ops::File, name: &str) -> Vec<String> {
+    let dump = file.dump().unwrap();
+    blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    dump.warnings()
+        .iter()
+        .map(|w| w.message().to_owned())
+        .filter(|m| m.contains(name))
+        .collect()
+}
+
+#[test]
+fn references_to_missing_notes_are_counted() {
+    for kind in ["footnote", "endnote"] {
+        let file = modify(&blank(), "word/document.xml", |s| {
+            let text = "<w:p><w:r><w:t>Text</w:t></w:r></w:p>";
+            let note = format!(r#"<w:p><w:r><w:{kind}Reference w:id="2"/></w:r></w:p>"#);
+            s.replace("<w:body>", &format!("<w:body>{text}{note}{note}"))
+        });
+        assert_eq!(
+            warned(&file, kind),
+            [format!(
+                "dump skipped 2 DOCX {kind}s starting at /body/p[2]"
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_drawing_canvas_without_an_alternative_is_counted() {
+    let mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    let wpc = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
+    let file = modify(&blank(), "word/document.xml", |s| {
+        s.replace(
+            "<w:body>",
+            &format!(
+                r#"<w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p><w:p><w:r><mc:AlternateContent xmlns:mc="{mc}"><mc:Choice xmlns:wpc="{wpc}" Requires="wpc"><w:drawing><wpc:wpc/></w:drawing></mc:Choice></mc:AlternateContent></w:r></w:p>"#
+            ),
+        )
+    });
+    assert_eq!(
+        warned(&file, "canvas"),
+        ["dump skipped 1 DOCX drawing canvases starting at /body/p[2]"]
+    );
+}
+
+#[test]
+fn a_complex_field_counts_once() {
+    let mark = |kind| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let file = modify(&blank(), "word/document.xml", |s| {
+        let page = format!(
+            "{}<w:r><w:instrText> PAGE </w:instrText></w:r>{}<w:r><w:t>1</w:t></w:r>{}",
+            mark("begin"),
+            mark("separate"),
+            mark("end")
+        );
+        // Such a link keeps every story out.
+        let link = r#"<w:fldSimple w:instr="HYPERLINK &quot;file:///a.docx&quot;"/>"#;
+        s.replace(
+            "<w:body>",
+            &format!("<w:body><w:p>{page}</w:p><w:p>{link}</w:p>"),
+        )
+    });
+    assert_eq!(
+        warned(&file, "fields"),
+        ["dump skipped 2 DOCX fields starting at /body/p[1]"]
+    );
 }

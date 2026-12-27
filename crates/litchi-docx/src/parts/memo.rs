@@ -260,6 +260,8 @@ pub(crate) struct MemoDiagnostics {
 pub(crate) enum RawPositions {
     /// Raw and visible positions are proven equal.
     Preserved,
+    /// They are, although runs hold `mc:AlternateContent`.
+    Alternatives,
     /// The projection selected or unwrapped content outside runs; positions
     /// may differ.
     Unproven,
@@ -267,7 +269,7 @@ pub(crate) enum RawPositions {
 
 impl RawPositions {
     pub(crate) const fn is_preserved(self) -> bool {
-        matches!(self, Self::Preserved)
+        !matches!(self, Self::Unproven)
     }
 }
 
@@ -306,10 +308,17 @@ impl VisiblePayload {
             &PROFILE,
             &litchi_ooxml_common::mce::Limits::default(),
         )?;
-        let preserved = (output.report.alternate_content_count == 0
-            && output.report.unwrapped_elements == 0)
-            || (output.report.alternate_content_count > 0
-                && super::document_part::holds_run_alternate_content(raw));
+        let positions = if output.report.alternate_content_count > 0 {
+            if super::document_part::holds_run_alternate_content(raw) {
+                RawPositions::Alternatives
+            } else {
+                RawPositions::Unproven
+            }
+        } else if output.report.unwrapped_elements == 0 {
+            RawPositions::Preserved
+        } else {
+            RawPositions::Unproven
+        };
         Ok(match output.xml {
             std::borrow::Cow::Borrowed(_) => Self {
                 source: Weak::new(),
@@ -319,11 +328,7 @@ impl VisiblePayload {
             std::borrow::Cow::Owned(xml) => Self {
                 source: Weak::new(),
                 projected: Some(Arc::new(xml)),
-                positions: if preserved {
-                    RawPositions::Preserved
-                } else {
-                    RawPositions::Unproven
-                },
+                positions,
             },
         })
     }

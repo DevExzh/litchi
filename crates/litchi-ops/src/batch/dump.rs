@@ -422,6 +422,9 @@ struct Out {
     docx_lists: docx::Lists,
     #[cfg(feature = "docx")]
     docx_stories: Option<Box<crate::format::docx::stories::Stories>>,
+    /// Whether footnotes and endnotes travel or are in a warning already.
+    #[cfg(feature = "docx")]
+    docx_notes: [bool; 2],
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -504,6 +507,8 @@ impl Out {
             docx_lists: docx::Lists::default(),
             #[cfg(feature = "docx")]
             docx_stories: None,
+            #[cfg(feature = "docx")]
+            docx_notes: [false; 2],
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -1168,11 +1173,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {
             #[cfg(feature = "docx")]
-            if out
-                .docx_stories
-                .as_ref()
-                .is_some_and(|s| s.notes[usize::from(child.kind() == ElementKind::Endnotes)])
-            {
+            if out.docx_notes[usize::from(child.kind() == ElementKind::Endnotes)] {
                 continue;
             }
             out.skip(&child);

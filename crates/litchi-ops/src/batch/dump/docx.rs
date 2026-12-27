@@ -561,6 +561,7 @@ pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: b
     for message in omitted {
         warn(out, message);
     }
+    out.docx_notes = losses.notes();
     Ok(())
 }
 
@@ -570,14 +571,8 @@ pub(super) fn publish(out: &mut Out) -> bool {
     };
     let limits = crate::transaction::SemanticLimits::default();
     let even = usize::from(stories.even);
-    // When the ordinary commands alone pass the operation limit, writing them
-    // again without the stories only makes their number larger.
-    if out.items.len() <= limits.max_operations()
-        && (out.items.len() + 1 + even > limits.max_operations()
-            || history::estimate(&out.items, even, stories.bytes()) > limits.max_snapshot_bytes())
-    {
-        return false;
-    }
+    let ordinary = out.items.len();
+    let bytes = stories.bytes();
     if stories.even {
         out.set(
             "/",
@@ -585,5 +580,9 @@ pub(super) fn publish(out: &mut Out) -> bool {
         );
     }
     out.items.push(stories.item());
-    true
+    // When the ordinary commands alone pass the operation limit, writing them
+    // again without the stories only makes their number larger.
+    ordinary > limits.max_operations()
+        || (ordinary + 1 + even <= limits.max_operations()
+            && history::fits(&out.items, ordinary, bytes))
 }

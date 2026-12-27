@@ -53,7 +53,10 @@ impl Stories {
         let mut stories = Box::<Self>::default();
         let mut index = 1;
         let mut selected = Vec::new();
-        for block in nav::load_body(doc)?.iter() {
+        let body = nav::load_body(doc)?;
+        // Only then can the original markup hold a drawing that no block has.
+        losses.alternatives = body.may_omit_alternatives();
+        for block in body.iter() {
             let section = block.kind() == BlockKind::SectionProperties;
             let xml = block.xml_bytes();
             let unit = match block.kind() {
@@ -483,14 +486,18 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
                     | b"ffData"
                     | b"sectPr"
             )
+            // A complex field is one from its beginning to its end.
+            && (name != b"fldChar" || begins(tag))
         {
-            if name == b"shape" {
-                losses.shapes = true;
-            }
             losses.count(if flag & OBJECT != 0 { OBJECT } else { flag }, unit, index);
         }
     }
     flags
+}
+
+fn begins(tag: &[u8]) -> bool {
+    let end = memchr::memchr(b'>', tag).unwrap_or(tag.len());
+    memchr::memmem::find(&tag[..end], b"begin").is_some()
 }
 
 // Counts refer to source paths, independent of body insertions and of
@@ -498,10 +505,15 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
 #[derive(Default)]
 pub(crate) struct Losses {
     kinds: [(usize, &'static str, usize); 14],
-    shapes: bool,
+    alternatives: bool,
 }
 const CANVAS: u16 = 8192;
 impl Losses {
+    /// Whether references to footnotes and endnotes were counted.
+    pub(crate) fn notes(&self) -> [bool; 2] {
+        [FOOTNOTE, ENDNOTE].map(|flag| self.kinds[flag.trailing_zeros() as usize].0 != 0)
+    }
+
     fn count(&mut self, flag: u16, unit: &'static str, index: usize) {
         let row = &mut self.kinds[flag.trailing_zeros() as usize];
         if row.0 == 0 {
@@ -517,9 +529,9 @@ impl Losses {
         kept: Option<&Stories>,
         warn: &mut dyn FnMut(String),
     ) {
-        // Word can store a drawing canvas beside a visible VML fallback.
-        // Only inspect the original markup when we saw such a shape.
-        if self.shapes
+        // Word stores a drawing canvas as an alternative, mostly beside VML
+        // that takes its place. The blocks hold only what was chosen.
+        if self.alternatives
             && let Ok(xml) = main_xml(doc)
         {
             let mut p = 0;
@@ -528,13 +540,17 @@ impl Losses {
                 if t.starts_with(b"w:p ") || t.starts_with(b"w:p>") {
                     p += 1;
                 }
-                if t.starts_with(b"wpc:wpc ") || t.starts_with(b"wpc:wpc>") {
+                if t.strip_prefix(b"wpc:wpc").is_some_and(|t| {
+                    t.starts_with(b">") || t.starts_with(b" ") || t.starts_with(b"/")
+                }) {
                     self.count(CANVAS, "p", p);
                 }
             }
         }
         for (flag, name) in [
             (HEADER, "headers and footers"),
+            (FOOTNOTE, "footnotes"),
+            (ENDNOTE, "endnotes"),
             (COMMENT, "comments"),
             (OBJECT, "embedded objects"),
             (DRAWING, "pictures and drawings"),
