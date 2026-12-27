@@ -1863,7 +1863,7 @@ fn admit_table<'a, const N: usize, const A: usize>(
             .map_err(|error| property_error(error, key))?;
         let mut entry = *entry;
         let value = if matches!(kind, TargetKind::Table | TargetKind::Cell | TargetKind::Row) {
-            super::setters::table::input(&mut entry, value)
+            super::setters::table::input(&mut entry, key.as_str(), value)
         } else {
             value.reborrow()
         };

@@ -3703,8 +3703,12 @@ impl Element {
     /// each one reads.
     pub fn predicate_aliases(&self) -> impl Iterator<Item = (&'static str, &'static str)> + Clone {
         let element = *self;
-        crate::query::compile::key_aliases(self.adapter.family(), self.data().canonical)
-            .filter(move |(_, key)| element.property(crate::Key::wire(*key)).is_some())
+        crate::query::compile::key_aliases(
+            self.adapter.format(),
+            self.adapter.family(),
+            self.data().canonical,
+        )
+        .filter(move |(_, key)| element.property(crate::Key::wire(*key)).is_some())
     }
 
     /// Whether a selector's keys that are not properties name table header

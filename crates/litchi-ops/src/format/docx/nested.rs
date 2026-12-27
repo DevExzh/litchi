@@ -755,7 +755,7 @@ pub(super) fn new_table(
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let mut entry = *entry;
-        let normalized = super::setters::table::input(&mut entry, value);
+        let normalized = super::setters::table::input(&mut entry, key.as_str(), value);
         entry
             .prepare(Operation::Add, &normalized, |setter, value| {
                 let text = match value {
@@ -1154,7 +1154,7 @@ fn new_cell<'a>(
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let mut entry = *entry;
-        let normalized = super::setters::table::input(&mut entry, input);
+        let normalized = super::setters::table::input(&mut entry, key.as_str(), input);
         entry
             .prepare(Operation::Add, &normalized, |setter, value| {
                 if !matches!(
@@ -1251,7 +1251,7 @@ fn row_cells(props: &Props<'_>, row: &mut litchi_docx::properties::Row) -> Resul
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let mut entry = *entry;
-        let normalized = super::setters::table::input(&mut entry, value);
+        let normalized = super::setters::table::input(&mut entry, key.as_str(), value);
         entry
             .prepare(Operation::Add, &normalized, |setter, value| {
                 if setter != super::setters::Setter::RowColumns {

@@ -216,14 +216,15 @@ fn shading_round_trips_through_add_set_query_dump_and_undo() {
                 .unwrap(),
             source.to_bytes().unwrap()
         );
-        assert_eq!(saved.query("tc[fill=#4472C4]").unwrap().count(), 1);
-        assert_eq!(
-            saved
-                .query(r#"tc[shd="pct25;FF0000;112233"]"#)
-                .unwrap()
-                .count(),
-            1
-        );
+        for query in [
+            "tc[fill=#4472C4]",
+            "tc[shd=#4472C4]",
+            "tc[shading=red]",
+            "tc[shading.val=pct25][shading.color=#112233]",
+            r#"r[shd="pct10;010203;auto"]"#,
+        ] {
+            assert_eq!(saved.query(query).unwrap().count(), 1, "{query}");
+        }
         let dump = saved.dump().unwrap();
         let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
             .unwrap()
@@ -235,10 +236,13 @@ fn shading_round_trips_through_add_set_query_dump_and_undo() {
                 Some("#4472C4")
             );
             assert_eq!(layout_value(file, first, "shd"), None);
-            assert_eq!(
-                layout_value(file, CELL_PATH, "shd").as_deref(),
-                Some("pct25;FF0000;112233")
-            );
+            for (key, value) in [
+                ("fill", "#FF0000"),
+                ("shading.val", "pct25"),
+                ("shading.color", "#112233"),
+            ] {
+                assert_eq!(layout_value(file, CELL_PATH, key).as_deref(), Some(value));
+            }
             assert_eq!(
                 layout_value(file, "/body/p[2]/r[2]", "shading").as_deref(),
                 Some("pct10;010203;auto")
@@ -246,7 +250,7 @@ fn shading_round_trips_through_add_set_query_dump_and_undo() {
         }
         for (path, key) in [
             (first, "fill"),
-            (CELL_PATH, "shd"),
+            (CELL_PATH, "fill"),
             ("/body/p[2]/r[2]", "shading"),
         ] {
             let original = layout_value(&saved, path, key).unwrap();
@@ -273,7 +277,7 @@ fn cell_shading_preserves_foreign_markup_and_theme_colors() {
     let tag = r#"<w:shd w:val="pct25" w:color="112233" w:fill="DDEEFF" w:themeFill="accent1" w:themeFillTint="33" xmlns:q="urn:extra" q:keep="here"/>"#;
     let file = cell_with_content(&format!("<w:tcPr>{tag}</w:tcPr><w:p/>"));
     for key in ["shd", "fill"] {
-        let value = layout_value(&file, CELL_PATH, key).unwrap();
+        let value = layout_value(&file, CELL_PATH, "fill").unwrap();
         let same = file
             .set(CELL_PATH, props! {Key::wire(key)=>value.as_str()})
             .unwrap();

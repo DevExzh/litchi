@@ -7,6 +7,7 @@ use crate::registry::{Access, Entry};
 /// used by queries, which must keep its canonical token and numeric types.
 pub(in super::super) fn input<'a>(
     entry: &mut Entry<Setter>,
+    key: &str,
     raw: &'a PropValue<'_>,
 ) -> PropValue<'a> {
     let (Access::Set(setter) | Access::SetAndAdd(setter)) = entry.access else {
@@ -21,7 +22,9 @@ pub(in super::super) fn input<'a>(
     let clear = match setter {
         // A null fill removes just the background of an existing pattern.
         // Non-null inputs share the complete shading syntax.
-        Setter::ParagraphShadingFill if !matches!(raw, PropValue::Null) => {
+        Setter::ParagraphShadingFill
+            if !key.eq_ignore_ascii_case("fill") || !matches!(raw, PropValue::Null) =>
+        {
             entry.spec.ty = crate::value::ValueType::Text;
             entry.access = Access::SetAndAdd(Setter::ParagraphShading);
             false
