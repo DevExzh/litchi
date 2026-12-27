@@ -508,6 +508,18 @@ mod tests {
     }
 
     #[test]
+    fn repeated_replacements_do_not_retain_a_second_word_stream_of_spare_capacity() {
+        let mut edit = editor();
+        let mut len = 3;
+        for n in [24_000, 24_001, 24_002] {
+            edit.replace_plain_texts(&[(0, len, &"a".repeat(n))])
+                .unwrap();
+            len = u32::try_from(n).unwrap();
+            assert!(edit.word.capacity() <= edit.word.len() + 4096);
+        }
+    }
+
+    #[test]
     fn padding_between_appended_paragraphs_belongs_to_the_later_one() {
         let mut edit = editor();
         for (at, text) in [(4, "two\r"), (8, "three\r")] {

@@ -1,5 +1,5 @@
 //! Admit a run of DOC settings only after its native commit succeeds.
-use super::{Edit, File, Leaf, wrap_doc};
+use super::{Edit, File, wrap_doc};
 use crate::{BatchItem, batch::DocSkip as Skip, format::doc::Settings};
 
 /// Whether an item changed the document, the path of a new element and the
@@ -8,41 +8,52 @@ pub(crate) type Report<'a> =
     dyn FnMut(bool, Option<crate::path::Path<'static>>, Vec<crate::Error>) + 'a;
 
 impl Edit {
-    /// Publish the two patches retained by the folded history in one step.
-    /// The intermediate compound files have already been released by Steps.
+    /// Fold the ordinary saves into one charge for the patches at the ends.
+    /// The first group and structural edits can require a complete retry. For
+    /// later paragraph replacements each command already has its own rollback
+    /// point. Keep the accepted prefix instead of pinning a second parsed DOC
+    /// and its patches for the duration of the group.
     pub(crate) fn doc_history(
         &mut self,
-        run: impl FnOnce(&mut Self) -> crate::Result<()>,
-    ) -> crate::Result<()> {
-        let start = self.snapshot_bytes;
-        self.isolated(|edit| {
-            run(edit)?;
-            let Some(step) = &edit.steps.last else {
-                return Ok(());
-            };
-            let Leaf::Ends(pair) = &step.leaf else {
-                return Ok(());
-            };
-            let charge = |leaf: &Leaf| match leaf {
-                Leaf::Doc(patch) => match patch.as_ref() {
-                    crate::format::doc::StepPatch::Primary(patch) => {
-                        Some(crate::format::doc::patch_snapshot_bytes(patch))
-                    },
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let (Some(first), Some(last)) = (charge(&pair.0), charge(&pair.1)) {
-                let mut step = edit.steps.last.take().expect("retained DOC boundaries");
-                step.snapshot_bytes = first.saturating_add(last);
-                step.leaf_operations = edit.steps.leaf_operations;
-                edit.steps = Default::default();
-                edit.snapshot_bytes = start;
-                edit.admit_published(step, Vec::new())?;
+        count: usize,
+        replacements: bool,
+        mut run: impl FnMut(&mut Self, usize) -> crate::Result<()>,
+    ) -> crate::Result<usize> {
+        let resume = replacements && self.steps.count != 0;
+        let mut apply = |edit: &mut Self| {
+            let committed = edit.steps.count;
+            let start = edit.snapshot_bytes;
+            let mut first = None;
+            let mut done = 0;
+            while done < count {
+                if let Err(error) = run(edit, done) {
+                    if resume && error.code() == crate::Code::LimitExceeded {
+                        break;
+                    }
+                    return Err(error);
+                }
+                if edit.steps.count > committed {
+                    first.get_or_insert(edit.snapshot_bytes - start);
+                }
+                done += 1;
             }
-            Ok(())
-        })
-        .map(|_| ())
+            // Steps::append has already dropped every intermediate save.
+            if let Some(first) = first
+                && edit.steps.count > committed + 1
+                && let Some(last) = &edit.steps.last
+            {
+                edit.snapshot_bytes = start
+                    .saturating_add(first)
+                    .saturating_add(last.snapshot_bytes);
+                edit.steps.count = committed + 1;
+            }
+            Ok(done)
+        };
+        if resume {
+            apply(self)
+        } else {
+            self.isolated(apply).map(|(done, _)| done)
+        }
     }
 
     /// Return the successfully staged prefix, or None to retry a failed

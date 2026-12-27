@@ -1773,6 +1773,9 @@ impl RevisionEditor {
         candidate.finish_append(appending, appended_runs)?;
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
+        // Each subsequent replacement clones only the used bytes. Release
+        // the page append's spare capacity before rendering the compound file.
+        candidate.word.shrink_to_fit();
         candidate.commit()?;
         *self = candidate;
         Ok(())

@@ -212,11 +212,14 @@ impl Run {
             .with_format(FileFormat::Doc)
             .with_suggestion("reopen the document with source retention enabled")
         })?;
-        let source_bytes = base
-            .retained_source_len()
-            .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
+        // The run needs only its final render. Holding a serialized handoff
+        // for every intermediate replacement keeps another compound file live.
         let edit = package.edit_with_options(super::edit_options(
-            super::body_transaction_limits_with_source(*limits, source_bytes, remaining_snapshot),
+            litchi_doc::body_text::TransactionLimits::new(
+                limits.max_operations(),
+                usize::MAX,
+                usize::MAX,
+            ),
         ))?;
         Ok(Self {
             base: base.clone(),

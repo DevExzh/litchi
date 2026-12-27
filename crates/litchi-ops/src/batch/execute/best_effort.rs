@@ -104,17 +104,19 @@ pub(super) fn direct<'i>(
         // that physical layout wherever the individual saves fit. Only a
         // batch without a publishable result needs the compact native edit.
         let first = results.len();
-        let attempt = edit.doc_history(|edit| {
-            for item in &items {
-                single(format, edit, item, options, results)?;
-            }
-            Ok(())
+        let replacements = items.iter().all(|item| Verb::of(item) == Verb::Set);
+        let attempt = edit.doc_history(items.len(), replacements, |edit, i| {
+            single(format, edit, &items[i], options, results)
         });
         match attempt {
+            Ok(n) if n == items.len() => return Ok(()),
+            Ok(n) => {
+                items.drain(..n);
+            },
             Err(e) if !fatal(&e) || e.code() == crate::Code::LimitExceeded => {
                 results.truncate(first)
             },
-            other => return other,
+            Err(e) => return Err(e),
         }
     }
     publish(
