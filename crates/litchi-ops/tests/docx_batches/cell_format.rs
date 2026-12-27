@@ -187,3 +187,129 @@ fn proofing_marks_do_not_split_replacement_text_across_multiple_runs() {
         main_document_xml(&file).replace(body, "<w:p><w:r><w:t>later</w:t></w:r></w:p>")
     );
 }
+
+#[test]
+fn shading_round_trips_through_add_set_query_dump_and_undo() {
+    use litchi_ops::{Key, PropValue};
+    let commands = items(
+        r##"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"name","shd":"#4472C4FF","bold":true}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]","type":"cell","props":{"text":"amount","shading":"pct25;red;FF112233"}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"shd":"pct25;FF0000;112233"}},
+        {"command":"add","parent":"/body/p[2]","type":"run","props":{"text":"x","shd":"pct10;rgb(1,2,3);auto"}}
+    ]"##,
+    );
+    let first = "/body/tbl[1]/tr[1]/tc[1]";
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let source = super::open(false);
+        let commit = source.batch(&commands, mode).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let saved = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&saved)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source.to_bytes().unwrap()
+        );
+        assert_eq!(saved.query("tc[fill=#4472C4]").unwrap().count(), 1);
+        assert_eq!(
+            saved
+                .query(r#"tc[shd="pct25;FF0000;112233"]"#)
+                .unwrap()
+                .count(),
+            1
+        );
+        let dump = saved.dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for file in [&saved, replay.file()] {
+            assert_eq!(
+                layout_value(file, first, "fill").as_deref(),
+                Some("#4472C4")
+            );
+            assert_eq!(layout_value(file, first, "shd"), None);
+            assert_eq!(
+                layout_value(file, CELL_PATH, "shd").as_deref(),
+                Some("pct25;FF0000;112233")
+            );
+            assert_eq!(
+                layout_value(file, "/body/p[2]/r[2]", "shading").as_deref(),
+                Some("pct10;010203;auto")
+            );
+        }
+        for (path, key) in [
+            (first, "fill"),
+            (CELL_PATH, "shd"),
+            ("/body/p[2]/r[2]", "shading"),
+        ] {
+            let original = layout_value(&saved, path, key).unwrap();
+            let same = saved
+                .set(path, props! {Key::wire("shd")=>original.as_str()})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+            let json = format!(
+                r#"[{{"command":"set","path":"{path}","props":{{"shd":"blue"}}}},{{"command":"set","path":"{path}","props":{{"shd":"{original}"}}}}]"#
+            );
+            let restored = saved.batch(items(&json), mode).unwrap();
+            assert_eq!(layout_value(restored.file(), path, key).unwrap(), original);
+            let cleared = saved
+                .set(path, props! {Key::wire("shd")=>PropValue::Null})
+                .unwrap();
+            assert_eq!(layout_value(&cleared, path, key), None);
+        }
+    }
+}
+
+#[test]
+fn cell_shading_preserves_foreign_markup_and_theme_colors() {
+    use litchi_ops::Key;
+    let tag = r#"<w:shd w:val="pct25" w:color="112233" w:fill="DDEEFF" w:themeFill="accent1" w:themeFillTint="33" xmlns:q="urn:extra" q:keep="here"/>"#;
+    let file = cell_with_content(&format!("<w:tcPr>{tag}</w:tcPr><w:p/>"));
+    for key in ["shd", "fill"] {
+        let value = layout_value(&file, CELL_PATH, key).unwrap();
+        let same = file
+            .set(CELL_PATH, props! {Key::wire(key)=>value.as_str()})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+    let changed = file
+        .set(CELL_PATH, props! {Key::wire("shd")=>"pct25;red;112233"})
+        .unwrap();
+    let xml = main_document_xml(&changed);
+    assert!(xml.contains(r#"q:keep="here""#) && !xml.contains("themeFill"));
+    assert_eq!(
+        layout_value(&changed, CELL_PATH, "fill").as_deref(),
+        Some("#FF0000")
+    );
+}
+
+#[test]
+fn shading_conflicts_and_invalid_values_do_not_partially_apply() {
+    use litchi_ops::{Code, Key};
+    let file = cell_with_content("<w:p/>");
+    for path in [CELL_PATH, "/body/p[1]/r[1]"] {
+        for pair in [["shd", "fill"], ["shading", "SHD"], ["shd", "SHD"]] {
+            for [a, b] in [pair, [pair[1], pair[0]]] {
+                let error = file
+                    .set(path, props! {Key::wire(a)=>"red",Key::wire(b)=>"blue"})
+                    .unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedProperty);
+                assert_eq!(error.property_wire(), Some(b));
+            }
+        }
+        for bad in ["garbage", "pct25;blue;?", "pct10;red;blue;black"] {
+            let error = file
+                .set(path, props! {Key::wire("bold")=>true,Key::wire("ShD")=>bad})
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some("ShD"));
+        }
+    }
+}
