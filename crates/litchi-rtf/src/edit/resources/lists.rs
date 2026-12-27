@@ -60,6 +60,9 @@ impl RunTables {
             unresolved.extend(self.source.lists().iter().map(|l| l.id).filter(|&n| n < 0));
             Box::new(Lists {
                 next,
+                // Word refuses a definition with list ID -1. Allocate
+                // downward starting at -2, skipping existing negative IDs.
+                unused: -1,
                 unresolved,
                 ..Default::default()
             })

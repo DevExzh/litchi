@@ -460,6 +460,10 @@ fn missing_override_ordinals_cannot_show_a_different_lists_marker_in_word() {
         let overrides = doc.list_overrides();
         assert_eq!(overrides.len(), 4);
         for entry in &overrides[1..3] {
+            assert!(
+                entry.list_id < -1,
+                "Word rejects -1 as a list definition ID"
+            );
             let level = &doc.raw().list_table().get(entry.list_id).unwrap().levels[0];
             assert_eq!(level.level_type, litchi_rtf::ListLevelType::None);
             assert!(level.number_text.is_empty());
