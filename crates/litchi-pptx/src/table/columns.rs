@@ -262,7 +262,7 @@ fn set_attributes(tag: &[u8], changes: &[(&[u8], Option<String>)]) -> Vec<u8> {
             },
         }
     }
-    present.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    litchi_core::private::sort_by_key(&mut present, |(span, _)| std::cmp::Reverse(span.start));
     for (span, value) in present {
         match value {
             Some(value) => {
