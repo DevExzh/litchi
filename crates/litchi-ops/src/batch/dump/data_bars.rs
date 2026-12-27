@@ -29,10 +29,9 @@ impl Bars {
         other: bool,
     ) {
         let (mut rules, skipped_bars, skipped) = node
-            .dump_rules(other)
+            .dump_rules(other, core)
             .unwrap_or_else(|_| (Vec::new(), !other, other));
         if core {
-            rules.retain(|(_, p)| p.get(Key::wire("axisPosition")).is_some());
             for (i, (priority, _)) in rules.iter_mut().enumerate() {
                 *priority = i as i32 + 1;
             }

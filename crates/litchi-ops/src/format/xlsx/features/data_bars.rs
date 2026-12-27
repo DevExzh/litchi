@@ -13,7 +13,7 @@ use std::collections::HashMap;
 type Rules = Vec<(i32, Props<'static>)>;
 
 impl Node<'_> {
-    pub(crate) fn dump_rules(&self, other: bool) -> Result<(Rules, bool, bool)> {
+    pub(crate) fn dump_rules(&self, other: bool, core: bool) -> Result<(Rules, bool, bool)> {
         let Item::Sheet(sheet) = self.item() else {
             return Ok(Default::default());
         };
@@ -26,7 +26,8 @@ impl Node<'_> {
             SheetHandle::Source { sheet } => sheet.data_bar_markup()?,
         };
         let same_color = match markup {
-            DataBarMarkup::Absent if !other => return Ok(Default::default()),
+            DataBarMarkup::Absent if !other || core => return Ok(Default::default()),
+            DataBarMarkup::Other if core => return Ok(Default::default()),
             DataBarMarkup::Candidate { same_color } => same_color,
             _ => Vec::new(),
         };
@@ -65,13 +66,18 @@ impl Node<'_> {
                 dxf: None,
                 bar: None,
             };
-            for rule in group {
+            for (ordinal, rule) in group.into_iter().enumerate() {
                 if rule.source != Source::Core {
                     continue;
                 }
                 let priority = rule.priority.unwrap_or(0);
                 let bar = rule.rule_type == Some(Kind::DataBar);
                 let linked = bar && rule.extension_id.is_some();
+                // The scalar reader addresses only the first rule of a
+                // group and only writes a bar with a linked extension.
+                if core && (ordinal != 0 || !linked) {
+                    continue;
+                }
                 let style = match &rule.differential_format {
                     Some(DifferentialRef::StylesIndex(n)) => {
                         let styles = dxfs.get_or_insert_with(|| {
@@ -268,4 +274,36 @@ fn replay(cf: &CfData) -> Option<Props<'static>> {
         props.push(Key::wire(*name), value);
     }
     Some(props)
+}
+
+#[cfg(test)]
+#[test]
+fn scalar_projection_only_collects_the_linked_bar() {
+    use crate::{NewNode, create};
+    let file = create(litchi_core::FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("cf")
+                .prop(Key::wire("ref"), "A1")
+                .prop(Key::wire("type"), "formula")
+                .prop(Key::wire("formula"), "A1>0"),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/Sheet1",
+            NewNode::wire("dataBar")
+                .prop(Key::wire("ref"), "B1:B5")
+                .prop(Key::wire("axisPosition"), "middle")
+                .prop(Key::wire("negativeColor"), "#FF0000"),
+        )
+        .unwrap()
+        .file;
+    let sheet = file.get("/Sheet1").unwrap();
+    let node = sheet.as_xlsx().unwrap();
+    assert_eq!(node.dump_rules(true, false).unwrap().0.len(), 2);
+    let scalar = node.dump_rules(true, true).unwrap().0;
+    assert_eq!(scalar.len(), 1);
+    assert!(scalar[0].1.get(Key::wire("axisPosition")).is_some());
 }
