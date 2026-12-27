@@ -186,3 +186,17 @@ fn a_new_document_is_not_larger_than_assumed() {
     let [spent, ..] = check(&items, "one paragraph");
     assert!((spent - EMPTY.len()) / 2 <= BLANK, "{spent}");
 }
+
+#[test]
+fn runs_behind_their_paragraph_share_one_step() {
+    let mut items = vec![json!({"command": "meta", "dumpVersion": 2})];
+    for at in 1..=50 {
+        items.push(json!({"command": "add", "parent": "/body", "type": "paragraph"}));
+        for bold in [true, false] {
+            items.push(json!({"command": "add", "parent": format!("/body/p[{at}]"),
+                "type": "run", "props": {"text": "x".repeat(200), "bold": bold}}));
+        }
+    }
+    let [together, upper, ..] = check(&parse(&items), "runs");
+    assert!(upper < together * 3 / 2, "{together} {upper}");
+}

@@ -264,10 +264,11 @@ fn atomic(steps: &[Step]) -> usize {
             Kind::Run(_) | Kind::Inserts => spent == 0,
         };
         spent = spent.saturating_add(if whole { main.saturating_mul(2) } else { added });
-        paragraphs = paragraphs.and_then(|n: usize| Some(n + step.paragraphs?));
+        let position = paragraphs;
+        paragraphs = position.and_then(|n: usize| Some(n + step.paragraphs?));
         last = match step.kind {
             // Without the number, no later run counts as joining.
-            Kind::Paragraph => Some(Position::new(paragraphs.unwrap_or(usize::MAX))),
+            Kind::Paragraph => Some(Position::new(position.unwrap_or(usize::MAX))),
             Kind::Run(at) if last == Some(at) => last,
             _ => None,
         };
@@ -275,14 +276,16 @@ fn atomic(steps: &[Step]) -> usize {
     spent
 }
 
-/// At most the history of a replay that commits every item on its own: the
-/// append runs of single paragraphs, which keep all the text before them.
+/// At most the history of a replay that commits every item on its own: all
+/// the text before an item twice, where its step keeps the whole main part.
 fn least_separate(steps: &[Step]) -> usize {
     let (mut main, mut spent) = (0_usize, 0_usize);
     for step in steps {
         let before = main;
         main += step.least;
-        if matches!(step.kind, Kind::Paragraph) {
+        // A style or a list, which adds nothing here, counts as free.
+        let whole = matches!(step.kind, Kind::Paragraph | Kind::Whole);
+        if whole && step.most.bytes() != 0 {
             spent = spent.saturating_add(before + main);
         }
     }
