@@ -83,15 +83,6 @@ fn load_pictures(
         } else {
             primary.target_partname()?
         };
-        let resource = load_resource(
-            package,
-            &target,
-            picture.kind,
-            false,
-            &mut total,
-            &mut loaded,
-            limits,
-        )?;
         if let Some(extension) = &picture.office_extension {
             for id in extension
                 .embed_relationship_id
@@ -106,7 +97,18 @@ fn load_pictures(
                 }
             }
         }
-        if let Some(poster) = picture.poster.as_mut() {
+        let resource = load_resource(
+            package,
+            &target,
+            picture.kind,
+            false,
+            &mut total,
+            &mut loaded,
+            limits,
+        )?;
+        // The authoring reader resolves the poster separately as a picture.
+        // A broken poster must not hide the audio or consume its byte budget.
+        if !partial && let Some(poster) = picture.poster.as_mut() {
             let target =
                 relationship_target(slide, &poster.relationship_id, conformance.image_rel())?;
             poster.resource = Some(load_resource(
@@ -778,20 +780,21 @@ fn add_payload(total: &mut usize, size: usize, limits: Limits) -> Result<()> {
             limits.max_payload_bytes,
         ));
     }
-    *total = total.checked_add(size).ok_or_else(|| {
+    let next = total.checked_add(size).ok_or_else(|| {
         limit(
             crate::error::CodecLimitKind::PayloadBytes,
             usize::MAX,
             limits.max_total_payload_bytes,
         )
     })?;
-    if *total > limits.max_total_payload_bytes {
+    if next > limits.max_total_payload_bytes {
         Err(limit(
             crate::error::CodecLimitKind::PayloadBytes,
-            *total,
+            next,
             limits.max_total_payload_bytes,
         ))
     } else {
+        *total = next;
         Ok(())
     }
 }
