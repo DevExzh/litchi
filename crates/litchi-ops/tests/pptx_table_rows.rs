@@ -475,6 +475,14 @@ fn table_failures_identify_the_requested_fill_or_span() {
             .unwrap_err();
         assert_eq!(err.property_wire(), Some("bodyFill"));
         assert!(err.message().contains("no body rows"));
+        let err = file
+            .set(
+                cell,
+                props! {Key::wire("GridSpan")=>0,Key::wire("text")=>"invalid"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("GridSpan"));
         let merged = file.set(cell, props! {Key::wire("colspan") => 2}).unwrap();
         for (key, count) in [
             ("colspan", 3),

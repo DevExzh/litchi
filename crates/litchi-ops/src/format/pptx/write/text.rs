@@ -1432,7 +1432,16 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
         let prepared = entry.prepare(operation, value, |setter, value| {
             values.stage(setter, value, limits)
         });
-        prepared.map_err(|e| super::property_error(e, key.as_str()))?;
+        prepared.map_err(|e| {
+            if matches!(
+                entry.access,
+                crate::registry::Access::Set(TextSetter::Span(_))
+            ) {
+                e.with_property_wire(key.as_str())
+            } else {
+                super::property_error(e, key.as_str())
+            }
+        })?;
     }
     Ok(values)
 }
