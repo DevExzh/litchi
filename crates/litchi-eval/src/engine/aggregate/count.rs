@@ -2,8 +2,8 @@ use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
 use crate::engine::{
-    EvalCtx, bin_op::arithmetic, for_each_value_in_expr, is_blank, origin::for_each_argument_value,
-    to_number,
+    EvalCtx, bin_op::parse_number, for_each_value_in_expr, is_blank,
+    origin::for_each_argument_value, to_number,
 };
 
 pub(crate) fn eval_count(
@@ -16,8 +16,14 @@ pub(crate) fn eval_count(
         for_each_argument_value(ctx, current_sheet, arg, |v, referenced| {
             if to_number(v).is_some()
                 || (!referenced
-                    && !matches!(v, CellValue::Empty)
-                    && arithmetic(v, ctx.is_1904_date_system()).is_some())
+                    && match v {
+                        CellValue::Bool(_) => true,
+                        // COUNT only needs to know whether the text is numeric.
+                        CellValue::String(s) => {
+                            !matches!(parse_number(s, ctx.is_1904_date_system()), Ok(None))
+                        },
+                        _ => false,
+                    })
             {
                 count += 1;
             }

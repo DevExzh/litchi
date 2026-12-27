@@ -1,4 +1,4 @@
-use litchi_core::sheet::CellValue;
+use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::BinaryOp;
 use super::{to_number, to_text};
@@ -8,19 +8,20 @@ pub(crate) fn eval_binary_op(
     left: CellValue,
     right: CellValue,
     date1904: bool,
-) -> CellValue {
+) -> Result<CellValue> {
     // A spreadsheet error operand propagates, the left one first.
     if let CellValue::Error(error) = &left {
-        return CellValue::Error(error.clone());
+        return Ok(CellValue::Error(error.clone()));
     }
     if let CellValue::Error(error) = &right {
-        return CellValue::Error(error.clone());
+        return Ok(CellValue::Error(error.clone()));
     }
-    match op {
+    Ok(match op {
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
-            let (Some(ln), Some(rn)) = (arithmetic(&left, date1904), arithmetic(&right, date1904))
+            let (Some(ln), Some(rn)) =
+                (arithmetic(&left, date1904)?, arithmetic(&right, date1904)?)
             else {
-                return CellValue::Error("#VALUE!".to_string());
+                return Ok(CellValue::Error("#VALUE!".to_string()));
             };
 
             let result = match op {
@@ -29,14 +30,14 @@ pub(crate) fn eval_binary_op(
                 BinaryOp::Mul => ln * rn,
                 BinaryOp::Div => {
                     if rn == 0.0 {
-                        return CellValue::Error("#DIV/0!".to_string());
+                        return Ok(CellValue::Error("#DIV/0!".to_string()));
                     }
                     ln / rn
                 },
                 _ => unreachable!(),
             };
             if !result.is_finite() {
-                return CellValue::Error("#NUM!".to_string());
+                return Ok(CellValue::Error("#NUM!".to_string()));
             }
 
             // For now, always return a Float result. We can refine this later to
@@ -46,23 +47,50 @@ pub(crate) fn eval_binary_op(
         BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Lt | BinaryOp::Le => {
             eval_comparison(op, left, right)
         },
-    }
+    })
 }
 
 /// An arithmetic operand as Excel coerces it: a blank is 0, a boolean 1 or
 /// 0, and recognized numeric, time and date text become numbers.
-pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
-    match value {
+pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Result<Option<f64>> {
+    Ok(match value {
         CellValue::Empty => Some(0.0),
         CellValue::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-        CellValue::String(text) => numeric_text(text, date1904),
+        CellValue::String(text) => numeric_text(text, date1904)?,
         other => to_number(other),
-    }
+    })
 }
 
-pub(super) fn numeric_text(text: &str, date1904: bool) -> Option<f64> {
+pub(super) fn numeric_text(text: &str, date1904: bool) -> Result<Option<f64>> {
+    parse_number(text, date1904).map_err(|_| crate::UNSUPPORTED_FORMULA)
+}
+
+pub(super) fn parse_number(
+    text: &str,
+    date1904: bool,
+) -> std::result::Result<Option<f64>, super::date_time::MonthDay> {
     let text = text.trim_start();
-    // Equality tests in COUNTIF may visit a whole column of ordinary text.
+    // Numeric criteria can scan the same text column thousands of times.
+    // Only digits, numeric prefixes or month names can start a number.
+    if let Some(first) = text.as_bytes().first()
+        && first.is_ascii_alphabetic()
+        && !matches!(
+            first.to_ascii_lowercase(),
+            b'j' | b'f' | b'm' | b'a' | b's' | b'o' | b'n' | b'd'
+        )
+    {
+        return Ok(None);
+    }
+    if let Some(n) = known_number(text, date1904) {
+        return Ok(Some(n));
+    }
+    if let Some(date) = super::date_time::MonthDay::parse(text.trim()) {
+        return Err(date);
+    }
+    Ok(None)
+}
+
+fn known_number(text: &str, date1904: bool) -> Option<f64> {
     match text.as_bytes().first()? {
         b'0'..=b'9' | b'.' | b'+' | b'-' | b'(' | b'$' | b'%' => {},
         _ if text.starts_with('€') => {},
@@ -231,7 +259,7 @@ mod tests {
     use litchi_core::sheet::CellValue;
 
     fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue {
-        super::eval_binary_op(op, left, right, false)
+        super::eval_binary_op(op, left, right, false).unwrap()
     }
 
     #[test]

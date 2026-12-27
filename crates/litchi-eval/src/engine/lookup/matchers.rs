@@ -41,7 +41,7 @@ pub(crate) fn eval_match(
                 value
             });
         }
-        let Some(n) = super::super::bin_op::arithmetic(&value, ctx.is_1904_date_system()) else {
+        let Some(n) = super::super::bin_op::arithmetic(&value, ctx.is_1904_date_system())? else {
             return Ok(value_error());
         };
         (n as i64).signum()

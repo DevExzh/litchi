@@ -48,7 +48,7 @@ pub(crate) fn aggregate_numbers(
                     CellValue::Bool(value) if direct || include_text_and_logical => {
                         visit(f64::from(*value))
                     },
-                    CellValue::String(_) if direct => match arithmetic(value, date1904) {
+                    CellValue::String(_) if direct => match arithmetic(value, date1904)? {
                         Some(n) => visit(n),
                         None => error = Some(CellValue::Error("#VALUE!".to_owned())),
                     },
@@ -99,7 +99,7 @@ pub(crate) fn series_numbers(
     if error.is_none()
         && let Some(value) = text
     {
-        match arithmetic(&value, ctx.is_1904_date_system()) {
+        match arithmetic(&value, ctx.is_1904_date_system())? {
             Some(n) => visit(n),
             None => error = Some(CellValue::Error("#VALUE!".into())),
         }

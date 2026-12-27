@@ -47,7 +47,7 @@ fn minmax_ifs(
     for idx in 0..target_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !c.matches(&r.values[idx]) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }
@@ -117,7 +117,7 @@ pub(crate) fn eval_sumif(
 
     let mut total = 0.0f64;
     for i in 0..range.values.len() {
-        if !criteria.matches(&range.values[i]) {
+        if !criteria.matches(&range.values[i])? {
             continue;
         }
         let target = &sum_range.values[i];
@@ -148,7 +148,7 @@ pub(crate) fn eval_countif(
 
     let mut count = 0i64;
     for v in &range.values {
-        if criteria.matches(v) {
+        if criteria.matches(v)? {
             count += 1;
         }
     }
@@ -188,7 +188,7 @@ pub(crate) fn eval_averageif(
     let mut count = 0u64;
 
     for i in 0..range.values.len() {
-        if !criteria.matches(&range.values[i]) {
+        if !criteria.matches(&range.values[i])? {
             continue;
         }
         let target = &avg_range.values[i];
@@ -243,7 +243,7 @@ pub(crate) fn eval_sumifs(
     for idx in 0..sum_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !c.matches(&r.values[idx]) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }
@@ -301,7 +301,7 @@ pub(crate) fn eval_countifs(
     for idx in 0..first_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !c.matches(&r.values[idx]) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }
@@ -349,7 +349,7 @@ pub(crate) fn eval_averageifs(
     for idx in 0..avg_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !c.matches(&r.values[idx]) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }

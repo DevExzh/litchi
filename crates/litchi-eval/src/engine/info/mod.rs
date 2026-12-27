@@ -492,7 +492,7 @@ pub(crate) fn eval_value(
     match v {
         CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_) => Ok(v),
         CellValue::Error(_) => Ok(v),
-        CellValue::String(s) => Ok(super::bin_op::numeric_text(&s, ctx.is_1904_date_system())
+        CellValue::String(s) => Ok(super::bin_op::numeric_text(&s, ctx.is_1904_date_system())?
             .map(CellValue::Float)
             .unwrap_or_else(|| CellValue::Error("#VALUE!".into()))),
         CellValue::Empty => Ok(CellValue::Int(0)),

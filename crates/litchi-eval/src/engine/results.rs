@@ -502,3 +502,32 @@ fn dated_text_with_an_explicit_year_and_time() {
         ],
     );
 }
+
+#[test]
+fn omitted_years_are_unsupported_only_when_the_answer_depends_on_the_clock() {
+    let book = mixed();
+    book.set_cell("Data", 1, 3, Int(46027));
+    book.set_cell("Data", 2, 3, text("Jan 5"));
+    for f in [
+        r#"COUNTIF(C1:C1,"Jan 5")"#,
+        r#"SUMIF(C1:C1,">January 5",B1)"#,
+        "COUNTIF(C2:C2,46027)",
+        "VALUE(C2)",
+        r#"LCM("1/2",4)"#,
+        r#""5 Jan"+1"#,
+    ] {
+        let expr = parse_expression("Data", f).unwrap();
+        assert_eq!(
+            evaluate_expression(book.ctx(), "Data", &expr),
+            Err(crate::UNSUPPORTED_FORMULA),
+            "{f}"
+        );
+    }
+    check(
+        &book,
+        &[
+            (r#"COUNTIF(B1:B10,"Jan 5")"#, Int(0)),
+            (r#"COUNTIF(A1:A10,"<>Jan 5")"#, Int(10)),
+        ],
+    );
+}

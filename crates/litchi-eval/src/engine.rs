@@ -238,7 +238,7 @@ pub(crate) fn numeric_inputs<const N: usize>(
         if matches!(value, CellValue::Error(_)) {
             return Ok(value);
         }
-        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system()) else {
+        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system())? else {
             return Ok(CellValue::Error("#VALUE!".into()));
         };
         *slot = n;
@@ -305,7 +305,7 @@ pub(crate) fn evaluate_expression(
             let date1904 = (matches!(value, CellValue::String(_))
                 || matches!(right, CellValue::String(_)))
                 && ctx.is_1904_date_system();
-            value = bin_op::eval_binary_op(*op, value, right, date1904);
+            value = bin_op::eval_binary_op(*op, value, right, date1904)?;
         } else {
             value = match value {
                 CellValue::Int(i) => CellValue::Int(-i),

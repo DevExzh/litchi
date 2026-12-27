@@ -7,7 +7,7 @@ use litchi_core::sheet::{CellValue, Result};
 use super::{CriteriaOperator as Op, split_operator, text_cmp, text_equal, wildcard_match};
 use crate::engine::{
     EvalCtx,
-    bin_op::{decimal_equal, numeric_text},
+    bin_op::{decimal_equal, parse_number},
     evaluate_expression,
     info::error_type_code,
     is_blank, to_number,
@@ -17,6 +17,7 @@ use crate::parser::Expr;
 enum Operand {
     Blank,
     Number(f64),
+    Date(crate::engine::date_time::MonthDay),
     Boolean(bool),
     Error(i64),
     Text(String),
@@ -53,12 +54,15 @@ impl Condition {
                     // Excel accepts a euro amount in a cell but treats it
                     // as literal text when supplied as the criterion.
                     Operand::Text(rest.to_owned())
-                } else if let Some(n) = numeric_text(rest, date1904) {
-                    Operand::Number(n)
-                } else if matches!(op, Op::Eq | Op::Ne) && rest.contains(['*', '?']) {
-                    Operand::Pattern(super::excel_pattern(rest).into_owned())
                 } else {
-                    Operand::Text(rest.to_owned())
+                    match parse_number(rest, date1904) {
+                        Ok(Some(n)) => Operand::Number(n),
+                        Err(date) => Operand::Date(date),
+                        Ok(None) if matches!(op, Op::Eq | Op::Ne) && rest.contains(['*', '?']) => {
+                            Operand::Pattern(super::excel_pattern(rest).into_owned())
+                        },
+                        Ok(None) => Operand::Text(rest.to_owned()),
+                    }
                 }
             },
             _ => Operand::Number(to_number(&value).ok_or(crate::UNSUPPORTED_FORMULA)?),
@@ -66,7 +70,7 @@ impl Condition {
         Ok(Self { op, rhs, date1904 })
     }
 
-    pub(crate) fn matches(&self, value: &CellValue) -> bool {
+    pub(crate) fn matches(&self, value: &CellValue) -> Result<bool> {
         // Only equality converts text in the range to a number. In particular
         // both "=5" and "<>5" select a cell containing the string "05".
         let number_order = |value: f64, target: &f64| {
@@ -78,7 +82,21 @@ impl Condition {
         };
         let order = match (&self.rhs, value) {
             (Operand::Number(n), CellValue::String(s)) if matches!(self.op, Op::Eq) => {
-                numeric_text(s, self.date1904).and_then(|v| number_order(v, n))
+                match parse_number(s, self.date1904) {
+                    Ok(number) => number.and_then(|v| number_order(v, n)),
+                    Err(date) => date.compare(*n, self.date1904, true)?,
+                }
+            },
+            (Operand::Date(date), CellValue::String(s)) if matches!(self.op, Op::Eq) => {
+                match parse_number(s, self.date1904) {
+                    Ok(Some(n)) => date.compare(n, self.date1904, true)?,
+                    Ok(None) => None,
+                    Err(other) => (other == *date).then_some(Ordering::Equal),
+                }
+            },
+            (Operand::Date(date), v) => match to_number(v) {
+                Some(n) => date.compare(n, self.date1904, matches!(self.op, Op::Eq | Op::Ne))?,
+                None => None,
             },
             (Operand::Number(n), v) => to_number(v).and_then(|v| number_order(v, n)),
             (Operand::Boolean(b), CellValue::Bool(v)) => Some(v.cmp(b)),
@@ -96,13 +114,13 @@ impl Condition {
             (Operand::Text(t), CellValue::String(s)) => Some(text_cmp(s, t)),
             _ => None,
         };
-        match self.op {
+        Ok(match self.op {
             Op::Eq => order == Some(Ordering::Equal),
             Op::Ne => order != Some(Ordering::Equal),
             Op::Gt => order == Some(Ordering::Greater),
             Op::Ge => order.is_some_and(Ordering::is_ge),
             Op::Lt => order == Some(Ordering::Less),
             Op::Le => order.is_some_and(Ordering::is_le),
-        }
+        })
     }
 }
