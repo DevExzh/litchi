@@ -153,9 +153,10 @@ fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
 fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let (mut file, mut all) = (64_000_usize, 0_usize);
     let (mut paragraphs, mut last) = (1, None);
-    let (mut names, mut fonts) = (BTreeSet::new(), 0_usize);
+    // The table of a new document takes 76 bytes.
+    let (mut names, mut fonts) = (BTreeSet::new(), 76_usize);
     for item in items {
-        fonts += item.doc_fonts.as_deref().map_or(0, str::len);
+        fonts = fonts.saturating_add(item.doc_fonts.as_deref().map_or(0, str::len));
         let shared = if item.doc_style_change().is_some() {
             Some("styles")
         } else {
@@ -169,13 +170,14 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             };
         for name in font_names(item) {
             if names.insert(name) {
-                fonts += 42 + 2 * name.len();
-                grown += fonts;
+                fonts = fonts.saturating_add(42 + 2 * name.len());
+                grown = grown.saturating_add(fonts);
             }
         }
         file = file.saturating_add(grown);
         let joins = shared.is_some() && shared == last;
-        all = all.saturating_add(2 * if joins { grown } else { file });
+        let kept = if joins { grown } else { file };
+        all = all.saturating_add(kept.saturating_mul(2));
         paragraphs += usize::from(matches!(
             item.kind.as_deref(),
             Some("paragraph" | "section")
