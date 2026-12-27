@@ -77,6 +77,23 @@ impl Pptx {
             .first()?
             .kind
             .as_deref()
+            .is_some_and(|k| k.eq_ignore_ascii_case("table"))
+        {
+            let BatchOp::Add { parent, .. } = BatchOp::try_from(items.first()?).ok()? else {
+                return None;
+            };
+            let [step] = parent.path().steps() else {
+                return None;
+            };
+            if !parent.path().is_absolute() {
+                return None;
+            }
+            return self.append_tables(index_of(step, &["slide"])?, items, limits);
+        }
+        if items
+            .first()?
+            .kind
+            .as_deref()
             .is_some_and(|kind| kind.eq_ignore_ascii_case("run"))
         {
             let BatchOp::Add { parent, .. } = BatchOp::try_from(items.first()?).ok()? else {

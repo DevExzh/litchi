@@ -406,7 +406,7 @@ impl File {
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
             #[cfg(feature = "pptx")]
-            let mut pairs = pptx::Pairs::default();
+            let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
             let mut lists = None;
             loop {
@@ -416,7 +416,7 @@ impl File {
                     File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
                     #[cfg(feature = "pptx")]
                     File::Pptx(_) if coalesce => {
-                        pairs.next(&mut items, edit, limits.max_operations(), results)?
+                        appends.next(&mut items, edit, limits.max_operations(), results)?
                     },
                     _ => items.next(),
                 };
@@ -533,7 +533,7 @@ impl File {
                 #[cfg(feature = "pptx")]
                 if coalesce
                     && matches!(self, File::Pptx(_))
-                    && !pairs.buffered()
+                    && !appends.buffered()
                     && pptx::candidate(&item, verb)
                     && items
                         .peek()

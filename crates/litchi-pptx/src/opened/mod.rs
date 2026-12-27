@@ -28,7 +28,7 @@ mod slide_properties;
 mod text_format;
 mod transaction;
 #[doc(hidden)]
-pub use transaction::shape_batch::{ShapeAddition, ShapeBatch};
+pub use transaction::shape_batch::{ShapeAddition, ShapeBatch, TableAddition};
 mod xml;
 
 #[cfg(test)]
