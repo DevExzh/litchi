@@ -55,7 +55,7 @@ fn load_pictures(
     }
     let slide = package.get_part(slide_name)?;
     require_slide(slide)?;
-    let mut value = parse(slide.blob(), limits)?;
+    let mut value = super::codec::parse_slide(slide.blob(), limits, partial)?;
     let conformance = document_conformance_with_limits(slide.blob(), limits)?;
     let mut total = 0usize;
     let mut loaded: BTreeMap<String, Resource> = BTreeMap::new();

@@ -230,3 +230,18 @@ fn media_frames_keep_the_native_play_action() {
     let back = convert_ok(&ppt, FileFormat::Pptx, "native media");
     assert!(slide_xml(&back.output, 3).contains(r#"action="ppaction://media""#));
 }
+
+fn rewrite_slide(input: &[u8], edit: impl FnOnce(String) -> String) -> Vec<u8> {
+    let mut package = litchi_opc::OpcPackage::from_bytes(input, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let xml = edit(slide_xml(input, 1));
+    package
+        .replace_part_payloads(vec![(uri, xml.into_bytes())])
+        .unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[path = "media/pictures.rs"]
+mod pictures;
