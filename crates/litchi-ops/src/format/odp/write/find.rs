@@ -60,12 +60,14 @@ fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<C
         changed[change.run] = Some(change.text);
     }
     let mut first = 0;
-    while first < keys.len() {
-        let end = keys[first..]
-            .iter()
-            .position(|k| k.paragraph_start != keys[first].paragraph_start)
-            .map_or(keys.len(), |n| first + n);
-        if changed[first..end].iter().any(Option::is_some) {
+    for paragraph in keys.chunk_by(|a, b| a.paragraph_start == b.paragraph_start) {
+        let end = first + paragraph.len();
+        // The matcher may distribute equal text differently across a
+        // reference or control. Leave its original spelling untouched.
+        let before = runs[first..end].iter().flat_map(|r| r.text.bytes());
+        let after =
+            (first..end).flat_map(|i| changed[i].as_deref().unwrap_or(&runs[i].text).bytes());
+        if changed[first..end].iter().any(Option::is_some) && !before.eq(after) {
             let last =
                 (first..end).rfind(|&i| !changed[i].as_deref().unwrap_or(&runs[i].text).is_empty());
             let mut leading = true;
@@ -123,8 +125,7 @@ pub(crate) fn find_replace(
         )?;
         file.admit_edit()?;
         let content = file.content_xml()?;
-        let scene = Scene::parse_for_find(content).map_err(super::super::core_error)?;
-        let scene = &scene;
+        let scene = &Scene::parse_for_find(content).map_err(super::super::core_error)?;
         let mut every = false;
         let mut ranges: Vec<Range<usize>> = Vec::new();
         surface::each_target(Nav::new(file), target, |node: Node<'_>| {
@@ -155,8 +156,7 @@ pub(crate) fn merge(
     let result = (|| {
         file.admit_edit()?;
         let content = file.content_xml()?;
-        let scene = Scene::parse_for_find(content).map_err(super::super::core_error)?;
-        let scene = &scene;
+        let scene = &Scene::parse_for_find(content).map_err(super::super::core_error)?;
         let (runs, keys) = surface_of(scene, content, None);
         let mut planner = Planner::new(record, options, limits);
         let changes = surface::merge(&runs, &mut planner, true, FileFormat::Odp, limits)?;
@@ -337,28 +337,9 @@ impl<'s> Surface<'s, '_, '_> {
                     // A link can span several pieces separated by ODF whitespace.
                     // The scanner checked their children and common target.
                     RunKind::Link => (run.accepts_link_edit(), true),
-                    // Fields (page numbers, dates) are computed, as PPTX
-                    // fields: a boundary, never searched.
-                    _ => {
-                        previous_link = None;
-                        self.group += 1;
-                        self.runs.push(
-                            Run::new(run.text(), self.group)
-                                .scoped(false)
-                                .editable(false),
-                        );
-                        self.keys.push(Key {
-                            story: at.clone(),
-                            paragraph: index,
-                            run: position,
-                            piece: 0,
-                            literal: false,
-                            paragraph_start: range.start,
-                            link: false,
-                        });
-                        self.group += 1;
-                        continue;
-                    },
+                    // Fields provide whitespace context but form a
+                    // separate, unsearchable group.
+                    _ => (false, true),
                 };
                 if alone {
                     if let Some((href, group, after)) = previous_link
@@ -375,11 +356,12 @@ impl<'s> Surface<'s, '_, '_> {
                 } else if !editable || !run.text().trim().is_empty() {
                     previous_link = None;
                 }
-                let scoped = self.ranges.is_none_or(|ranges| {
-                    ranges
-                        .iter()
-                        .any(|scope| scope.start <= own.start && own.end <= scope.end)
-                });
+                let scoped = run.kind() != RunKind::Field
+                    && self.ranges.is_none_or(|ranges| {
+                        ranges
+                            .iter()
+                            .any(|scope| scope.start <= own.start && own.end <= scope.end)
+                    });
                 for (piece, (range, literal)) in self.scene.inline_pieces(run).enumerate() {
                     let text = &paragraph.text()[range];
                     self.runs
@@ -389,7 +371,7 @@ impl<'s> Surface<'s, '_, '_> {
                         paragraph: index,
                         run: position,
                         piece,
-                        literal,
+                        literal: literal && editable,
                         paragraph_start: paragraph.range().start,
                         link: alone,
                     });

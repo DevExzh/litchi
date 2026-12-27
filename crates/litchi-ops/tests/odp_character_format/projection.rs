@@ -238,3 +238,11 @@ fn a_control_with_a_separate_close_owns_its_entire_range() {
         assert!(!markup(&next).contains("</text:s>"));
     }
 }
+#[test]
+fn equal_replacements_keep_references_and_controls_in_place() {
+    for body in forms("Read&#x20;d&#111;cs") {
+        let f = deck(&body);
+        let next = replace(&f, "Read docs", "Read docs");
+        assert_eq!(markup(&next), markup(&f));
+    }
+}
