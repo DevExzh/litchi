@@ -227,3 +227,22 @@ fn charts_are_private_but_the_source_keeps_its_data() {
         );
     }
 }
+
+#[test]
+fn jumps_within_the_slide_follow_the_copy_and_other_links_keep_their_target() {
+    let items = commands(
+        r#"[
+          {"command":"set","path":"/slide[1]/shape[1]","props":{"link":"slide[1]"}},
+          {"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"Other","link":"slide[2]","width":"1cm","height":"1cm"}},
+          {"command":"add","parent":"/","from":"/slide[1]"}
+        ]"#,
+    );
+    let copied = deck().batch(items, BatchMode::Atomic).unwrap().into_file();
+    let file = open_bytes(copied.to_bytes().unwrap()).unwrap();
+    for (slide, jump) in [(1, "slide[1]"), (3, "slide[3]")] {
+        for (shape, target) in [(1, jump), (2, "slide[2]")] {
+            let link = format!("/slide[{slide}]/shape[{shape}]/hyperlink");
+            assert_eq!(property(&file, &link, "link"), target);
+        }
+    }
+}
