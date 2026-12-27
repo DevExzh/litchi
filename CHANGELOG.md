@@ -915,7 +915,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.
 - Excel opens XLSB files with `IFERROR` and `CHOOSE` and recalculates `COLUMN`, `CELL` and `SUMPRODUCT` correctly. Litchi reads nested choices and Excel array formulas, and setting the same formula again repairs older files while preserving valid references.
-- XLS, XLSX and XLSB edits reject conditional formatting and validation formulas that prevent Excel from opening the workbook. Conversions report rules they omit.
+- XLS, XLSX and XLSB check new or changed conditional formatting and validation formulas for errors that prevent Excel from opening a workbook. Conversions report rules they omit.
 
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
