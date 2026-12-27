@@ -817,3 +817,45 @@ fn renamed_drawing_attributes_survive_read_edit_and_replay() {
     assert_eq!(prop(&replay, PIC, "cropLeft").as_deref(), Some("40"));
     assert_eq!(prop(&replay, PIC, "anchorMode").as_deref(), Some("twoCell"));
 }
+
+#[test]
+fn renamed_end_markers_and_image_links_follow_grid_changes() {
+    let file = aliased_drawings();
+    let at = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
+    let shifted = file
+        .add("/Sheet1", NewNode::wire("row").at(at(0)))
+        .must()
+        .file;
+    assert_drawing_namespaces(&shifted);
+    assert_eq!(
+        part(&shifted, "content.xml").matches("Sheet1.F8").count(),
+        2
+    );
+    let wider = file
+        .add("/Sheet1", NewNode::wire("col").at(at(3)))
+        .must()
+        .file;
+    assert_drawing_namespaces(&wider);
+    assert_eq!(part(&wider, "content.xml").matches("Sheet1.G7").count(), 2);
+    assert_eq!(
+        part(&wider, "content.xml")
+            .matches(r#"v:width="6.773333cm""#)
+            .count(),
+        2
+    );
+    let renamed = file
+        .set("/Sheet1", props! {Key::wire("name")=>"Other"})
+        .must();
+    assert_eq!(part(&renamed, "content.xml").matches("Other.F7").count(), 2);
+    let mut copy = litchi_ops::BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.from = Some("/Sheet1".into());
+    copy.props = Some(litchi_ops::Props::from_wire([("name", "Copy")]));
+    let copy = file.apply(copy).must().into_file();
+    assert_drawing_namespaces(&copy);
+    assert_eq!(part(&copy, "content.xml").matches("Copy.F7").count(), 2);
+    let kept = copy.remove("/Sheet1/row[3]").must();
+    assert!(part(&kept, "META-INF/manifest.xml").contains("image/png"));
+    let removed = kept.remove("/Copy/col[C]").must();
+    assert!(!part(&removed, "META-INF/manifest.xml").contains("image/png"));
+}

@@ -1,7 +1,7 @@
 //! The enclosing cell carries the start. An edit between the markers
 //! changes the span, while moving the start cell carries the whole frame.
-use super::{Change, Grid, Result, Splice, database, invalid, put, sf};
-use sf::{DRAW, attribute, invalid_error, is_element};
+use super::{Change, Grid, Result, Splice, invalid, put, sf};
+use sf::{DRAW, drawing::fields, invalid_error, is_element};
 use std::collections::BTreeMap;
 
 impl Grid<'_> {
@@ -40,7 +40,7 @@ impl Grid<'_> {
             return Ok(true);
         }
         let key = "table:end-cell-address";
-        let Some(old) = attribute(self.xml, s, key.as_bytes())? else {
+        let Some(old) = fields::read(self.xml, self.spans, i, key)? else {
             return Ok(true);
         };
         let Some((owner, (mut r, mut c, ..))) = sf::parse_address(&old) else {
@@ -103,7 +103,7 @@ impl Grid<'_> {
                     .filter(|n| *n < max)
                     .ok_or_else(|| invalid_error("the picture extends past the worksheet"))?;
                 if old_span != span
-                    && let Some(size) = attribute(self.xml, s, dim.as_bytes())?
+                    && let Some(size) = fields::read(self.xml, self.spans, i, dim)?
                         .as_deref()
                         .and_then(sf::length_cm)
                 {
@@ -111,12 +111,19 @@ impl Grid<'_> {
                     if size <= 0. {
                         return invalid("the edit would collapse the picture");
                     }
-                    tag = database::replace(&tag, dim, &sf::cm(size))?;
+                    fields::change(self.xml, self.spans, i, &mut tag, dim, Some(&sf::cm(size)))?;
                 }
                 self.sheet
             },
         };
-        let tag = database::replace(&tag, key, &sf::address(sheet, (r, c, r, c)))?;
+        fields::change(
+            self.xml,
+            self.spans,
+            i,
+            &mut tag,
+            key,
+            Some(&sf::address(sheet, (r, c, r, c))),
+        )?;
         put(edits, s.start..s.tag_end, tag);
         Ok(true)
     }
@@ -152,14 +159,10 @@ impl Grid<'_> {
     }
 
     pub(super) fn release_images(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        let sheet = &self.spans[self.table];
         let mut images = Vec::new();
-        for s in self.spans[self.table + 1..]
-            .iter()
-            .take_while(|s| s.start < sheet.end)
-        {
+        for (i, s) in sf::drawing::descendants(self.spans, self.table) {
             if is_element(s, DRAW, "image")
-                && let Some(path) = attribute(self.xml, s, b"xlink:href")?
+                && let Some(path) = fields::read(self.xml, self.spans, i, "xlink:href")?
             {
                 images.push(path);
             }
