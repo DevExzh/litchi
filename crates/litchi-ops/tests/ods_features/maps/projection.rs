@@ -1,5 +1,7 @@
 //! Projection after a cell, structure or style edit.
-use super::{Must, NewNode, comparison, input, part, position, with_parts, workbook, xml};
+use super::{
+    EXT, MAP, Must, NewNode, comparison, input, mapped, part, position, with_parts, workbook, xml,
+};
 
 #[test]
 fn ordinary_style_ignores_namespace_declarations_when_reclaiming_padding() {
@@ -22,5 +24,20 @@ fn ordinary_style_ignores_namespace_declarations_when_reclaiming_padding() {
         removed
             .add("/Sheet1", NewNode::wire(kind).at(position(0)))
             .must();
+    }
+}
+
+#[test]
+fn deleting_a_sheet_releases_only_its_last_default_style_reference() {
+    for run in [
+        r#"<table:table-row table:default-cell-style-name='a'><table:table-cell/></table:table-row>"#,
+        r#"<table:table-column table:default-cell-style-name = 'a'/>"#,
+    ] {
+        let rule = MAP.replace(r#" style:base-cell-address="S.A1""#, "");
+        let file = input(&mapped("a", &rule), "", run, EXT, "");
+        let other = xml(&file).replace("<table:table-row/>", run);
+        let shared = with_parts(&other, &part(&file, "styles.xml"));
+        assert!(xml(&shared.remove("/S").must()).contains(&rule));
+        assert!(!xml(&file.remove("/S").must()).contains(&rule));
     }
 }

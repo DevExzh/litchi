@@ -232,16 +232,21 @@ impl Styles {
         Ok(selected)
     }
 
-    /// A shared automatic style may still be in use on an untouched sheet.
-    #[cold]
+    // The first physical occurrence is enough for repeated rows and cells.
+    // Read defaults as well as direct assignments, including single quotes
+    // and escaped names. A surviving sheet can share the source style.
     pub(super) fn retain(&mut self, xml: &str, spans: &[Span], table: usize) -> Result<()> {
+        let children = &spans[table + 1..];
+        let end = children.partition_point(|s| s.start < spans[table].end);
+        self.references(xml, &children[..end], true)
+    }
+
+    #[cold]
+    fn references(&mut self, xml: &str, spans: &[Span], surviving: bool) -> Result<()> {
         if self.mapped.is_empty() {
             return Ok(());
         }
-        for s in &spans[table + 1..] {
-            if s.start >= spans[table].end {
-                break;
-            }
+        for s in spans {
             let key: &[u8] = match s.local.as_str() {
                 "table-cell" | "covered-table-cell" => b"table:style-name",
                 "table-row" | "table-column" => b"table:default-cell-style-name",
@@ -250,7 +255,11 @@ impl Styles {
             if let Some(name) = attribute(xml, s, key)?
                 && let Some(&i) = lookup(&self.mapped, &name)
             {
-                self.bindings[i].used = true;
+                if surviving {
+                    self.bindings[i].used = true;
+                } else {
+                    self.bindings[i].touched = true;
+                }
             }
         }
         Ok(())
@@ -258,25 +267,22 @@ impl Styles {
 
     #[cold]
     pub(super) fn finish(
-        self,
+        mut self,
         xml: &str,
         old: &str,
         shared: Option<&str>,
         spans: &[Span],
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
-        for (name, index) in self.mapped {
-            let reference = format!(r#"table:style-name="{}""#, super::escape_xml(&name));
-            let binding = &self.bindings[index];
+        if self.bindings.iter().any(|b| !b.used && !b.touched) && old != xml {
+            self.references(old, &super::scan(old)?, false)?;
+        }
+        for binding in self.bindings {
+            let s = &spans[binding.span];
             if !binding.used
-                && (binding.touched
-                    || old.contains(&reference)
-                        && !xml.contains(&reference)
-                        && !shared.is_some_and(|part| {
-                            part.contains(&xml[spans[binding.span].start..spans[binding.span].end])
-                        }))
+                && binding.touched
+                && !shared.is_some_and(|part| part.contains(&xml[s.start..s.end]))
             {
-                let s = &spans[binding.span];
                 edits.push((s.start..s.end, Vec::new()));
             }
         }

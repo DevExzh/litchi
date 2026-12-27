@@ -7,8 +7,8 @@ mod styles;
 
 use super::{
     Archive, CALCEXT, Format, OFFICE, Rect, Result, STYLE, Span, Splice, TABLE, address,
-    after_rows, attribute, cell_runs, cf, children, escape_xml, format_spans, is_element,
-    parse_address, parse_format, row_runs, scan, splice_sheet, spreadsheet,
+    after_rows, attribute, cell_runs, cf, children, format_spans, is_element, parse_address,
+    parse_format, row_runs, scan, splice_sheet, spreadsheet,
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
