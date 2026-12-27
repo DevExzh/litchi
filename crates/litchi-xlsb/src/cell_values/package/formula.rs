@@ -57,6 +57,7 @@ pub(super) fn matches_display(
 
 fn operand_class(token: &Token, byte: u8) -> Option<u8> {
     // Excel may encode a one-argument SUM as an unclassed attribute.
+    // A deleted cell or range renders as the unclassed #REF! literal.
     if matches!(
         token,
         Token::Function {
@@ -64,6 +65,7 @@ fn operand_class(token: &Token, byte: u8) -> Option<u8> {
             arg_count: 1,
             ..
         } | Token::Memory { .. }
+            | Token::ReferenceError { .. }
     ) {
         return None;
     }

@@ -516,3 +516,38 @@ fn equal_text_repairs_old_formula_tokens_and_preserves_excel_tokens() {
     assert!(edit.set_formula_text(at(0, 3), "COLUMN(B1)").unwrap());
     assert!(edit.commit().unwrap().patch().is_noop());
 }
+
+#[test]
+fn displayed_reference_errors_keep_their_original_tokens() {
+    use litchi_xlsb::formula::ParsedFormula;
+    let mut sheet = builder::Worksheet::new("Sheet1");
+    for (row, (token, width)) in (0..).zip([(0x4a, 7), (0x4b, 13), (0x5c, 9), (0x5d, 15)]) {
+        // IFERROR(#REF!,2) as a reference error followed by Excel's jump.
+        let mut rgce = vec![token];
+        rgce.resize(width, 0);
+        rgce.extend([0x19, 0x80, 3, 0, 0x1e, 2, 0, 0x19, 8, 2, 0, 0x41, 0xe0, 1]);
+        sheet.set_cell_formula_binary(
+            row,
+            3,
+            2.0.into(),
+            ParsedFormula { rgce, rgcb: vec![] },
+            false,
+            0,
+        );
+    }
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    let package = builder.build().unwrap();
+    let mut edit = package
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    for row in 0..4 {
+        let text = formula(package.workbook().unwrap(), row, 3).0;
+        assert_eq!(text, "IFERROR(#REF!,2)");
+        assert!(!edit.set_formula_text(at(row, 3), &text).unwrap());
+    }
+    assert!(edit.commit().unwrap().patch().is_noop());
+}
