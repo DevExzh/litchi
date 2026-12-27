@@ -1,6 +1,11 @@
 {
   "format": "docx",
   "state": "open",
+  "batchReplay": {
+    "command": "import",
+    "path": "/",
+    "type": "wordStories"
+  },
   "verbs": {
     "get": {
       "supported": true
