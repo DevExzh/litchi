@@ -5,6 +5,7 @@ use crate::format::docx::Node as WordNode;
 use std::fmt::Write as _;
 
 mod breaks;
+mod history;
 mod lists;
 pub(super) use breaks::Breaks;
 pub(super) use lists::Lists;
@@ -85,7 +86,11 @@ pub(super) fn finish(
     // Last of the content: the formatting of tables goes first when both
     // do not fit.
     Breaks::finish(out, body);
-    match docx.dump_watermark() {
+    match if out.docx_stories.as_ref().is_some_and(|s| s.headers) {
+        Ok(None)
+    } else {
+        docx.dump_watermark()
+    } {
         Ok(None) => {},
         Ok(Some((props, others)))
             if out.items.len() < crate::transaction::SemanticLimits::default().max_operations() =>
@@ -113,17 +118,11 @@ pub(super) fn finish(
             "dump skipped a DOCX watermark that cannot be replayed".to_owned(),
         ),
     }
-    if has_element(body, &[b"sym"], &[b"del", b"moveFrom"]) {
+    if has_symbol(body) {
         warn(
             out,
             "dump writes characters of symbol fonts without their font".into(),
         );
-    }
-    if has_element(body, &[b"blip", b"imagedata"], &[]) {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            "dump skipped pictures in the DOCX body",
-        ));
     }
     Lists::finish(out, docx)
 }
@@ -418,28 +417,25 @@ impl Table {
     }
 }
 
-// The ordinary paragraph view lists runs, not pictures. Inspect only the
-// cached visible blocks, without resolving image relationships or media, and
-// leave out what is inside an `except` element.
-fn has_element(blocks: &litchi_docx::Blocks, names: &[&[u8]], except: &[&[u8]]) -> bool {
+// Ignore symbols in deleted or moved text.
+fn has_symbol(blocks: &litchi_docx::Blocks) -> bool {
     use quick_xml::events::Event;
     blocks.iter().any(|block| {
         let xml = block.xml_bytes();
-        if names
-            .iter()
-            .all(|name| memchr::memmem::find(xml, name).is_none())
-        {
+        if memchr::memmem::find(xml, b"sym").is_none() {
             return false;
         }
         let mut reader = quick_xml::Reader::from_reader(xml);
         loop {
             match reader.read_event() {
                 Ok(Event::Start(tag) | Event::Empty(tag))
-                    if names.contains(&tag.local_name().as_ref()) =>
+                    if tag.local_name().as_ref() == b"sym" =>
                 {
                     return true;
                 },
-                Ok(Event::Start(tag)) if except.contains(&tag.local_name().as_ref()) => {
+                Ok(Event::Start(tag))
+                    if matches!(tag.local_name().as_ref(), b"del" | b"moveFrom") =>
+                {
                     if reader.read_to_end(tag.name()).is_err() {
                         return false;
                     }
@@ -544,4 +540,49 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
         .filter(|p| p.get(Key::wire("vmerge")).is_some() && p.get(Key::wire("valign")).is_some())
         .count();
     assert_eq!(count, 100);
+}
+
+pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: bool) -> Result<()> {
+    let mut losses = crate::format::docx::stories::Losses::default();
+    match crate::format::docx::stories::Stories::read(
+        doc,
+        &mut |n| out.docx_lists.place(n),
+        &mut losses,
+        enabled,
+    ) {
+        Ok(stories) => out.docx_stories = stories,
+        Err(error) if error.code() == Code::IoError => return Err(error),
+        Err(_) => out.docx_lists = Lists::default(),
+    }
+    let mut omitted = Vec::new();
+    losses.report(doc, out.docx_stories.as_deref(), &mut |message| {
+        omitted.push(message)
+    });
+    for message in omitted {
+        warn(out, message);
+    }
+    out.docx_notes = losses.notes();
+    Ok(())
+}
+
+pub(super) fn publish(out: &mut Out) -> bool {
+    let Some(stories) = out.docx_stories.take() else {
+        return true;
+    };
+    let limits = crate::transaction::SemanticLimits::default();
+    let even = usize::from(stories.even);
+    let ordinary = out.items.len();
+    let bytes = stories.bytes();
+    if stories.even {
+        out.set(
+            "/",
+            crate::Props::new().with(Key::wire("evenAndOddHeaders"), true),
+        );
+    }
+    out.items.push(stories.item());
+    // When the ordinary commands alone pass the operation limit, writing them
+    // again without the stories only makes their number larger.
+    ordinary > limits.max_operations()
+        || (ordinary + 1 + even <= limits.max_operations()
+            && history::fits(&out.items, ordinary, bytes))
 }

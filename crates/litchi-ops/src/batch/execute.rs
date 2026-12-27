@@ -392,7 +392,7 @@ impl File {
 /// The verb of a batch item: its `command` string, classified once per item
 /// (ASCII case-insensitively, without trimming).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Verb {
+pub(super) enum Verb {
     Meta,
     Set,
     Add,
@@ -572,7 +572,7 @@ fn dispatch(
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
 /// the first requirement an item breaks is the one reported.
-fn admit<'a>(
+pub(super) fn admit<'a>(
     verb: Verb,
     item: &'a BatchItem<'_>,
     format: Option<FileFormat>,

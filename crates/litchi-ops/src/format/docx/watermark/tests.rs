@@ -444,8 +444,8 @@ fn removal_follows_the_references_and_keeps_a_header_readable() {
 }
 
 #[test]
-fn a_dump_names_a_watermark_color_it_leaves_out() {
-    for (fill, warnings) in [("silver", 0), ("infoBackground", 1)] {
+fn a_dump_preserves_watermark_colors_including_system_colors() {
+    for fill in ["silver", "infoBackground"] {
         let file = marked_header(&format!(
             r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1" fillcolor="{fill}"><v:textpath string="X"/></v:shape></w:pict></w:r></w:p>"#
         ));
@@ -454,8 +454,10 @@ fn a_dump_names_a_watermark_color_it_leaves_out() {
             .warnings()
             .iter()
             .filter(|w| w.message().contains("color of the DOCX watermark"));
-        assert_eq!(about.count(), warnings);
-        assert_eq!(values(&replay(&file), PATH)["color"], "#C0C0C0");
+        assert_eq!(about.count(), 0);
+        let copy = replay(&file);
+        assert_eq!(header_xml(&copy), header_xml(&file));
+        assert_eq!(values(&copy, PATH), values(&file, PATH));
     }
 }
 
@@ -483,16 +485,16 @@ fn header_text_and_watermark_share_a_paragraph() {
 }
 
 #[test]
-fn a_dump_says_when_it_leaves_out_other_watermarks() {
+fn a_dump_preserves_different_watermarks_in_each_header() {
     let mark = |id, text| {
         format!(
             r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject{id}" fillcolor="silver"><v:textpath string="{text}"/></v:shape></w:pict></w:r></w:p>"#
         )
     };
-    for (headers, warnings) in [
-        ([mark(1, "X"), mark(2, "X"), "<w:p/>".to_owned()], 0),
-        ([mark(1, "X"), "<w:p/>".to_owned(), mark(2, "Y")], 1),
-        ([mark(1, "X"), mark(2, "X"), mark(3, "Y")], 1),
+    for headers in [
+        [mark(1, "X"), mark(2, "X"), "<w:p/>".to_owned()],
+        [mark(1, "X"), "<w:p/>".to_owned(), mark(2, "Y")],
+        [mark(1, "X"), mark(2, "X"), mark(3, "Y")],
     ] {
         let headers: Vec<_> = headers.iter().map(String::as_str).collect();
         let file = marked_headers(&headers);
@@ -501,7 +503,14 @@ fn a_dump_says_when_it_leaves_out_other_watermarks() {
             .warnings()
             .iter()
             .filter(|w| w.message().contains("different DOCX watermarks"));
-        assert_eq!(about.count(), warnings, "{headers:?}");
-        assert_eq!(values(&replay(&file), PATH)["text"], "X");
+        assert_eq!(about.count(), 0, "{headers:?}");
+        let copy = replay(&file);
+        assert_eq!(values(&copy, PATH)["text"], "X");
+        let before = parts(&file);
+        let after = parts(&copy);
+        for i in 1..=3 {
+            let name = format!("word/header{i}.xml");
+            assert_eq!(after[&name], before[&name]);
+        }
     }
 }
