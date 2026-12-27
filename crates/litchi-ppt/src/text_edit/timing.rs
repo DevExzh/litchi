@@ -5,6 +5,8 @@ use super::{Error, Refusal, Result, ShapeTextRewrite, body::TextChange};
 use crate::{RecordType as T, record_wire as wire};
 
 mod paragraphs;
+mod remove;
+use std::collections::BTreeSet;
 
 fn unsafe_range() -> Error {
     Error::Refused(Refusal::TextRangeDependency {
@@ -48,12 +50,17 @@ fn targets(page: &[u8]) -> Result<Vec<Target>> {
 fn adjust(
     source: &[u8],
     staged: &mut Option<Vec<u8>>,
+    removed: &mut BTreeSet<usize>,
     targets: &[Target],
     id: u32,
     matches: &[(usize, usize, usize)],
     units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
 ) -> Result<()> {
-    for_each_change(targets, id, matches, units, &mut |at, left, right| {
+    for_each_change(targets, id, matches, units, &mut |at, place| {
+        let Some((left, right)) = place else {
+            removed.insert(at);
+            return;
+        };
         let slide = staged.get_or_insert_with(|| source.to_vec());
         slide[at..at + 4].copy_from_slice(&left.to_le_bytes());
         slide[at + 4..at + 8].copy_from_slice(&right.to_le_bytes());
@@ -66,24 +73,33 @@ fn for_each_change(
     id: u32,
     matches: &[(usize, usize, usize)],
     units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
-    write: &mut dyn FnMut(usize, u32, u32),
+    write: &mut dyn FnMut(usize, Option<(u32, u32)>),
 ) -> Result<()> {
     let ranges = ranges(targets, id);
     if ranges.is_empty() {
         return Ok(());
     }
     let (old, new) = units();
-    let places = paragraphs::follow_matches(&old, &new, &ranges, matches);
+    let places =
+        paragraphs::follow_matches(&old, &new, &ranges, matches).ok_or_else(unsafe_range)?;
     let own = targets.iter().filter(|t| t.shape == id);
     for (target, range) in own.zip(places) {
-        let (left, right) = range.ok_or_else(unsafe_range)?;
+        let Some((left, right)) = range else {
+            // Only an exact deletion proves that the entire target went
+            // away. Missing paragraph matches remain an unsafe edit.
+            if matches.is_empty() || !target.sized {
+                return Err(unsafe_range());
+            }
+            write(target.at, None);
+            continue;
+        };
         if (left, right) == target.range {
             continue;
         }
         if !target.sized || right > i32::MAX as usize {
             return Err(unsafe_range());
         }
-        write(target.at, left as u32, right as u32);
+        write(target.at, Some((left as u32, right as u32)));
     }
     Ok(())
 }
@@ -120,7 +136,7 @@ impl TextEffects {
                     after.encode_utf16().collect(),
                 )
             },
-            &mut |_, _, _| {},
+            &mut |_, _| {},
         )
         .is_ok()
     }
@@ -164,10 +180,12 @@ pub(super) fn grouped(
     if targets.is_empty() {
         return Ok(());
     }
+    let mut removed = BTreeSet::new();
     for item in updates {
         adjust(
             source,
             staged,
+            &mut removed,
             &targets,
             item.shape_id,
             item.matches,
@@ -178,6 +196,14 @@ pub(super) fn grouped(
                 )
             },
         )?;
+    }
+    // Target offsets belong to the pre-splice slide. Apply all fixed
+    // writes before changing the size of any enclosing timing record.
+    if !removed.is_empty() {
+        *staged = Some(remove::effects(
+            staged.as_deref().unwrap_or(source),
+            &removed,
+        )?);
     }
     Ok(())
 }
@@ -190,7 +216,13 @@ pub(super) fn single(
     (old, new): &(Vec<u16>, Vec<u16>),
 ) -> Result<()> {
     let targets = targets(wire::payload(staged.as_deref().unwrap_or(source))?)?;
-    adjust(source, staged, &targets, id, &[], &|| {
-        (old.clone(), new.clone())
-    })
+    adjust(
+        source,
+        staged,
+        &mut BTreeSet::new(),
+        &targets,
+        id,
+        &[],
+        &|| (old.clone(), new.clone()),
+    )
 }

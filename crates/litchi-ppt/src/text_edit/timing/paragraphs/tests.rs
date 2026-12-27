@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 fn follow(old: &[u16], new: &[u16], ranges: &[(usize, usize)]) -> Vec<Option<(usize, usize)>> {
-    super::follow_matches(old, new, ranges, &[])
+    super::follow_matches(old, new, ranges, &[]).unwrap()
 }
 
 fn units(parts: &[&str]) -> Vec<u16> {
@@ -281,7 +281,7 @@ fn exact_positions_follow_matches_even_when_paragraphs_become_equal() {
         (19, 20, 26),
     ];
     assert_eq!(
-        super::follow_matches(&old, &new, &[(6, 9), (6, 9), (13, 16)], &edits),
+        super::follow_matches(&old, &new, &[(6, 9), (6, 9), (13, 16)], &edits).unwrap(),
         [Some((7, 10)), Some((7, 10)), Some((16, 19))]
     );
 }
@@ -332,6 +332,9 @@ fn matched_ranges_follow_a_marked_character_model() {
                     .map(|first| (first.start, kept.next_back().unwrap_or(first).end)),
             );
         }
-        assert_eq!(super::follow_matches(&old, &new, &ranges, &edits), expected);
+        assert_eq!(
+            super::follow_matches(&old, &new, &ranges, &edits).unwrap(),
+            expected
+        );
     }
 }

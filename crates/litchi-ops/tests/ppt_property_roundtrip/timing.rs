@@ -311,3 +311,19 @@ fn a_matched_paragraph_cannot_move_onto_an_equal_neighbour() {
     let source = targeted("red x\rred xx\rred xxx", [(6, 9), (6, 9), (13, 16)]);
     replace_and_check(&source, "x", "xx", &[(7, 10), (7, 10), (16, 19)]);
 }
+
+#[test]
+fn deleting_a_match_removes_only_the_effect_that_lost_its_text() {
+    let source = targeted("left red / red tail", [(5, 8), (11, 14), (15, 19)]);
+    replace_and_check(&source, " / red", "", &[(5, 8), (9, 13)]);
+    replace_and_check(&source, " / red", "🍊", &[(5, 8), (8, 10), (11, 15)]);
+}
+
+#[test]
+fn deleting_every_timed_word_does_not_leave_empty_effects() {
+    let source = targeted("a a a", [(0, 1), (2, 3), (4, 5)]);
+    replace_and_check(&source, "a", "", &[]);
+    let source = targeted("left red / red tail", [(5, 8), (11, 14), (15, 19)]);
+    replace_and_check(&source, "red", "", &[(9, 13)]);
+    replace_and_check(&source, "red", "🦊", &[(5, 7), (10, 12), (13, 17)]);
+}

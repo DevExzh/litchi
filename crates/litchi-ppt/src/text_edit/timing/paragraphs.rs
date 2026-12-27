@@ -50,18 +50,13 @@ pub(super) fn follow_matches(
     new: &[u16],
     ranges: &[(usize, usize)],
     edits: &[(usize, usize, usize)],
-) -> Vec<Option<(usize, usize)>> {
+) -> Option<Vec<Option<(usize, usize)>>> {
     if !edits.is_empty() {
-        let map = Positions::exact(old, new, edits);
-        return ranges
-            .iter()
-            .map(|&(a, b)| {
-                if a >= b || b > old.len() + 1 {
-                    return None;
-                }
-                map.as_ref()?.project(a, b)
-            })
-            .collect();
+        let map = Positions::exact(old, new, edits)?;
+        if ranges.iter().any(|&(a, b)| a >= b || b > old.len() + 1) {
+            return None;
+        }
+        return Some(ranges.iter().map(|&(a, b)| map.project(a, b)).collect());
     }
     let (old, new) = (parts(old), parts(new));
     // The first and last paragraph of a range.
@@ -121,7 +116,7 @@ pub(super) fn follow_matches(
         );
         (left < right).then_some((left, right))
     };
-    ranges.iter().map(place).collect()
+    Some(ranges.iter().map(place).collect())
 }
 
 /// The place of `a..b` within its paragraph if that text did not change.
