@@ -609,3 +609,35 @@ fn an_insertion_cannot_reactivate_an_unresolved_ordinal() {
     let moved = edit.commit().unwrap().into_package();
     assert_eq!(objects(&moved), objects(&source));
 }
+
+#[test]
+fn a_batch_diagnostic_uses_the_order_at_the_failed_deletion() {
+    use litchi_ppt::hyperlink::{Click, Target};
+    use litchi_ppt::package::edit::SlideRemovals;
+    let source = Package::from_bytes(NAV).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_shape_hyperlink(
+        litchi_ppt::text_edit::Target::new(Position::new(3), Position::new(0)),
+        Some(&Click {
+            target: Target::Slide(Position::new(2)),
+            tooltip: None,
+        }),
+    )
+    .unwrap();
+    let linked = edit.commit().unwrap().into_package();
+    let mut pending = SlideRemovals::default();
+    let mut edit = linked.edit().unwrap();
+    edit.remove_slide(Position::new(2)).unwrap();
+    let after = pending.stage(edit, 1).unwrap().into_package();
+    let mut edit = after.edit().unwrap();
+    edit.move_slide(Position::new(2), Position::new(0)).unwrap();
+    let moved = edit.commit().unwrap().into_package();
+    let (item, reason) = pending.check(&moved.presentation().unwrap()).unwrap_err();
+    assert_eq!(item, 1);
+    assert!(
+        reason
+            .to_string()
+            .contains("on slide 4 before deleting slide 3"),
+        "{reason}"
+    );
+}

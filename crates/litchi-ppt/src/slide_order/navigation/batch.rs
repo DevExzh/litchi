@@ -9,13 +9,26 @@ use std::collections::HashMap;
 #[must_use]
 pub struct SlideRemovals {
     links: HashMap<u32, (usize, Position)>,
+    // Share the existing snapshot for each deletion that needs a check.
+    // A later move or deletion can change the owner's position.
+    sources: HashMap<usize, crate::Package>,
 }
 
 impl SlideRemovals {
     /// Generate a provisional step for the batch. The caller must check
     /// the final presentation before exposing any step.
     pub fn stage(&mut self, edit: Edit, item: usize) -> Result<Commit> {
-        edit.commit_with(Some((self, item)), crate::slide_order::Transaction::commit)
+        let source = edit.source().clone();
+        let before = self.links.len();
+        let commit = edit.commit_with(Some((self, item)), crate::slide_order::Transaction::commit);
+        if self.links.len() > before {
+            if commit.is_ok() {
+                self.sources.insert(item, source);
+            } else {
+                self.links.retain(|_, (index, _)| *index != item);
+            }
+        }
+        commit
     }
 
     pub(in crate::slide_order) fn defer(&mut self, navigation: &mut Navigation, item: usize) {
@@ -43,6 +56,7 @@ impl SlideRemovals {
             .any(|r| r.record_type == crate::RecordType::ExObjList)
         {
             self.links.clear();
+            self.sources.clear();
         }
         Ok(())
     }
@@ -70,7 +84,9 @@ impl SlideRemovals {
             })
             .min_by_key(|&(item, id, ..)| (item, id));
         if let Some((item, id, destination, owner)) = blocked {
-            let source = view
+            let source = self.sources[&item]
+                .presentation()
+                .map_err(|e| (item, e.into()))?
                 .slide_directory()
                 .entries()
                 .iter()
