@@ -305,7 +305,10 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
                 Vec::new()
             } else {
                 let styles = file.cache().format_styles(|| {
-                    sf::format_styles(file.materialized()?.as_bytes()).map_err(super::core_error)
+                    let package = file.materialized()?;
+                    let book = package.workbook().map_err(super::odf_error)?;
+                    sf::read_format_styles(book.styles_xml(), file.maps_allowed())
+                        .map_err(super::core_error)
                 })?;
                 features
                     .formats
@@ -400,8 +403,9 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         .ok_or_else(super::node::missing_sheet)?
         .name;
     file.cache().features(sheets.len(), sheet as usize, || {
+        let xml = file.format_xml()?;
         let (mut data, formats) =
-            sf::drawing::read_with_maps(file.format_xml()?, name, file.maps_allowed())
+            sf::drawing::read_with_maps(xml, name, xml.contains(":map") && file.maps_allowed())
                 .map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
         let mut source = Default::default();

@@ -205,3 +205,39 @@ fn conventional_formula_declarations_with_spaces_are_not_duplicated() {
         }
     }
 }
+
+#[test]
+fn fallback_compares_named_styles_with_the_original_spelling() {
+    let file = input(&mapped("a", MAP), "", ROWS, EXT, "");
+    let source = xml(&file)
+        .replace(
+            "<office:spreadsheet>",
+            &format!(r#"<office:spreadsheet xmlns:t="{TABLE}">"#),
+        )
+        .replace("Good", "Litchi_CF_1");
+    for (name, want) in [
+        (r#"style:name="Litchi_CF_1""#, "Litchi_CF_1"),
+        (
+            r#"style:name="Encoded" style:display-name="Litchi_CF_1""#,
+            "Default",
+        ),
+    ] {
+        let style = format!(
+            r##"<style:style {name} style:family="table-cell"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="#FF0000"/></style:style>"##
+        );
+        let styles = part(&file, "styles.xml").replace(
+            r#"<style:style style:name="Good" style:family="table-cell"/>"#,
+            &style,
+        );
+        let file = with_parts(&source, &styles);
+        let changed = file
+            .set("/S/cf[1]", props! {Key::wire("value")=>"9"})
+            .must();
+        assert!(xml(&changed).contains(&format!(r#"calcext:apply-style-name="{want}""#)));
+        assert_eq!(part(&changed, "styles.xml"), styles);
+        let equal_fill = file
+            .set("/S/cf[1]", props! {Key::wire("fill")=>"#FF0000"})
+            .must();
+        assert_ne!(part(&equal_fill, "styles.xml"), styles);
+    }
+}

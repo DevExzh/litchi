@@ -1341,31 +1341,43 @@ fn put_format_style(
 /// Returns an error when the package or its `styles.xml` is malformed.
 #[cold]
 pub fn format_styles(package: &[u8]) -> Result<BTreeMap<String, FormatStyle>> {
+    let archive = Archive::from_bytes(package.to_vec())?;
+    let styles = archive.styles_xml();
+    read_format_styles(styles, map_namespaces(archive.content_xml(), styles))
+}
+
+/// Use the same namespace decision for style lookup and map projection.
+///
+/// # Errors
+/// Returns an error if the named style part is malformed.
+#[cold]
+pub fn read_format_styles(
+    styles: Option<&str>,
+    project: bool,
+) -> Result<BTreeMap<String, FormatStyle>> {
     let mut out = BTreeMap::new();
-    let Some(styles) = part_xml(package, "styles.xml")? else {
-        return Ok(out);
-    };
-    let spans = scan(&styles)?;
+    let Some(styles) = styles else { return Ok(out) };
+    let spans = scan(styles)?;
     for (index, span) in spans.iter().enumerate() {
         if !is_element(span, STYLE, "style")
             || span
                 .parent
                 .is_none_or(|parent| !is_element(&spans[parent], OFFICE, "styles"))
-            || attribute(&styles, span, b"style:family")?.as_deref() != Some("table-cell")
+            || attribute(styles, span, b"style:family")?.as_deref() != Some("table-cell")
         {
             continue;
         }
-        let Some(name) = attribute(&styles, span, b"style:name")? else {
+        let Some(name) = attribute(styles, span, b"style:name")? else {
             continue;
         };
         let mut style = FormatStyle::default();
         for child in children(&spans, index, STYLE, "table-cell-properties") {
-            style.background = attribute(&styles, &spans[child], b"fo:background-color")?
+            style.background = attribute(styles, &spans[child], b"fo:background-color")?
                 .filter(|color| color != "transparent");
         }
         for child in children(&spans, index, STYLE, "text-properties") {
             let child = &spans[child];
-            let mut fields = RuleFields::read(&styles, child)?;
+            let mut fields = RuleFields::read(styles, child)?;
             style.color = fields.take("fo:color");
             style.bold = fields.take("fo:font-weight").map(|weight| {
                 weight == "bold" || weight.parse::<u32>().is_ok_and(|weight| weight >= 600)
@@ -1387,14 +1399,16 @@ pub fn format_styles(package: &[u8]) -> Result<BTreeMap<String, FormatStyle>> {
                 .take("style:font-name")
                 .or(fields.take("fo:font-family"));
         }
-        for color in [&mut style.background, &mut style.color]
-            .into_iter()
-            .flatten()
-        {
-            color.make_ascii_lowercase();
-        }
-        if let Some(display) = attribute(&styles, span, b"style:display-name")? {
-            out.insert(display, style.clone());
+        if project {
+            for color in [&mut style.background, &mut style.color]
+                .into_iter()
+                .flatten()
+            {
+                color.make_ascii_lowercase();
+            }
+            if let Some(display) = attribute(styles, span, b"style:display-name")? {
+                out.insert(display, style.clone());
+            }
         }
         out.insert(name, style);
     }
@@ -1559,7 +1573,8 @@ pub(crate) fn set_format(
     };
     let (source, style_name) = if !*skipped
         && let Some(name) = name
-        && format_styles(source)?.get(name) == Some(style)
+        && read_format_styles(part_xml(source, "styles.xml")?.as_deref(), true)?.get(name)
+            == Some(style)
     {
         (source.to_vec(), name.clone())
     } else {

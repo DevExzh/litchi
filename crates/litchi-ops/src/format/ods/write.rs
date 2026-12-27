@@ -521,7 +521,7 @@ impl Ods {
             let Ok(xml) = self.format_xml() else {
                 return false;
             };
-            if !xml.contains(":map") {
+            if !xml.contains(":map") && !xml.contains(":conditional-format") {
                 return false;
             }
             let common = match self.owner() {
