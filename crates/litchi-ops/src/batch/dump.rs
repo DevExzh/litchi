@@ -2169,6 +2169,14 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if let Some(node) = child.as_ods() {
             bands.collect(out, node, sheets);
         }
+        #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
+        charts::warn_skipped(
+            out,
+            &child,
+            sheets,
+            #[cfg(feature = "xlsx")]
+            &mut extras,
+        );
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsb")]
         if let Node::Xlsb(node) = &child {
@@ -2453,8 +2461,6 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
-    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
-    charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
         && node.dump_omits_tables()

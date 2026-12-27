@@ -315,7 +315,13 @@ impl Sheets {
         }
     }
 
-    fn add(&mut self, index: usize, what: &'static str, kind: ElementKind, props: Props<'static>) {
+    pub(super) fn add(
+        &mut self,
+        index: usize,
+        what: &'static str,
+        kind: ElementKind,
+        props: Props<'static>,
+    ) {
         self.push(index, what, Some(kind), props);
     }
 
@@ -573,6 +579,7 @@ fn rank(
         "page breaks" => 6,
         "notes" => 7,
         ROWS => 8,
+        "charts" => 9,
         NAMES => 3,
         _ => 2,
     };

@@ -55,15 +55,7 @@ pub(crate) fn axis_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
         .or_else(|| item.summary().ok()?.axis_value(axis, index))
 }
 
-impl Node<'_> {
-    /// Whether a dump of this worksheet leaves charts out.
-    pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
-        match self.item() {
-            Item::Sheet(sheet) => Ok(self.file().sheet_chart_count(sheet.position)? > 0),
-            _ => Ok(false),
-        }
-    }
-}
+mod dump;
 
 /// The workbook a chart edit runs on. Its cells are read from the package
 /// the edit is published from, which is opened on first use.
@@ -317,6 +309,13 @@ impl Xlsx {
         } else {
             None
         };
+        if last.is_some() && item.summary()?.extended {
+            let mut assigned = chart::Assigned::default();
+            for (key, _) in props.iter() {
+                let (i, entry) = CHART_WRITE_TABLE.resolve(key.as_str())?;
+                assigned.assign(i, entry.spec.name, key.as_str())?;
+            }
+        }
         let props = last.as_ref().unwrap_or(props);
         let sheet = node.sheet_position();
         let host = Book::new(self, sheet, limits);

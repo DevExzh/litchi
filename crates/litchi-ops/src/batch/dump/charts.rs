@@ -24,8 +24,13 @@ impl Charts {
 }
 
 /// XLSX image links suffice for a warning even when a drawing is damaged.
-/// Detect omitted charts per sheet without opening chart parts.
-pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
+/// Only open chart parts of families that the dump can replay.
+pub(super) fn warn_skipped(
+    out: &mut Out,
+    sheet: &Node<'_>,
+    index: usize,
+    #[cfg(feature = "xlsx")] extras: &mut super::xlsx::Sheets,
+) {
     let omitted: crate::Result<bool> = match sheet {
         #[cfg(feature = "ods")]
         Node::Ods(node) => node.dump_omits_charts(),
@@ -36,7 +41,11 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
             if !links.charts {
                 return;
             }
-            node.dump_omits_charts()
+            Ok(node
+                .dump_charts(&mut |props| {
+                    extras.add(index, "charts", crate::ElementKind::Chart, props)
+                })
+                .unwrap_or(true))
         },
         #[cfg(feature = "xlsb")]
         Node::Xlsb(node) => {
