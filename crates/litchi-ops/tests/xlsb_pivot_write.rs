@@ -529,3 +529,6 @@ fn cache_bound_controls_keep_their_last_report() {
     }
     assert!(file.to_bytes().unwrap() == bytes);
 }
+
+#[path = "xlsb_pivot_write/rebuild.rs"]
+mod rebuild;

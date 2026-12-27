@@ -129,12 +129,13 @@ properties do not match it.
 
 ## Changing or removing a pivot table in XLSX or XLSB
 
-In XLSB, you can change presentation settings on existing reports. Changes to
-fields, values, source or position require a report and cache that Litchi
-can reproduce from the current source. If the cache is stale or the report
-has additional records, Litchi refuses the change to preserve them. Removing
-a report leaves the source cells, the gap below the filters and any cache
-used by another report intact.
+In XLSB, you can rebuild a simple worksheet report after changing its
+presentation or editing source cells. Litchi reads the current source and
+keeps the report’s field settings and refresh policy. Turn off `blankRows`
+and `repeatLabels` before rebuilding. Litchi refuses changes that would
+discard unsupported view or cache records, including extensions added by Excel.
+Removing a report leaves the source cells, the gap below the filters and
+any cache used by another report intact.
 
 Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or
 `position` writes the report again from the present source cells. Everything

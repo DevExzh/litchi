@@ -1,11 +1,12 @@
 //! Recalculate a worksheet report only when its stored form can be reproduced.
+mod stored;
 use super::{
     Commit, Create, EditOptions, Grid, Package, Result, Staged, cells, ensure_apart, parts,
     remove::Existing, settings, source, target, unsupported, view,
 };
-use crate::raw::{Records, kind};
+
 use litchi_opc::constants::relationship_type as rt;
-use litchi_sheet::pivot::{PivotFieldRole, Settings, fields::Subtotal};
+use litchi_sheet::pivot::{PivotFieldRole, Settings};
 
 impl Package {
     /// Change a worksheet report at the zero-based sheet and pivot indexes.
@@ -60,68 +61,31 @@ impl Package {
         }
         if fields && old.changed(&request) {
             let (grid, ordinal) = target(&book, sheet)?;
-            let keep = old.dependencies(&stage, &book)?;
+            let control = old.dependencies(&stage, &book)?;
             let areas = old.areas(&book, sheet)?;
             let anchor = areas
                 .last()
                 .ok_or_else(|| unsupported("missing pivot location"))?
                 .start();
-            let mut saved = old.saved(&stage)?;
-            let source = source::read(&book, sheet, &saved)?;
-            let original = Grid::new(&source, &saved, anchor)?;
             let table = &old.report.table;
             let limits = stage.raw_limits();
-            let encoded = view::encode(
-                &table.name,
-                table.cache_id,
-                &original.view,
-                &saved,
-                original.areas[0],
-                limits,
-            )?;
-            if encoded != stage.blob(&old.uri)? {
-                return Err(unsupported(
-                    "rebuilding this pivot would replace custom fields, formatting or view records",
-                ));
+            let mut change = std::mem::replace(&mut request.settings, old.report.settings.clone());
+            let kept = stored::read(&stage, &book, &old, &mut request, &change)?;
+            let mut source = source::read(&book, sheet, &request)?;
+            source.set_refresh(old.report.refresh_on_load.unwrap_or(false), [3, 8, 3]);
+            if old.changed_axes(&request) && change.default_subtotal.is_none() {
+                change.default_subtotal = change.subtotals.take();
             }
-            drop(original);
-            let (definition, rows) =
-                crate::package::pivot::write::worksheet_cache(&source, limits)?;
-            let cache = stage.opc().get_part(&old.cache)?;
-            if cache.blob() != definition
-                || cache.rels().len() != 1
-                || !cache.rels().get("rId1").is_some_and(|r| {
-                    !r.is_external()
-                        && r.reltype() == rt::PIVOT_CACHE_RECORDS
-                        && r.target_partname()
-                            .is_ok_and(|uri| stage.blob(&uri).is_ok_and(|data| data == rows))
-                })
-            {
-                return Err(unsupported(
-                    "pivot cache has custom content or stale data, refresh it first",
-                ));
-            }
-            drop((definition, rows));
-            if request.source.is_empty() {
-                request.source.clone_from(&saved.source);
-            }
-            let source = if request.source == saved.source && request.values == saved.values {
-                source
-            } else {
-                source::read(&book, sheet, &request)?
-            };
-            let change = std::mem::take(&mut request.settings);
-            let s = &mut saved.settings;
+            let s = &mut request.settings;
             s.layout = change.layout.or(s.layout);
-            s.subtotals = change.default_subtotal.or(change.subtotals).or(s.subtotals);
+            s.subtotals = change.subtotals;
+            s.default_subtotal = change.default_subtotal;
             s.row_grand_totals = change.row_grand_totals.or(s.row_grand_totals);
             s.col_grand_totals = change.col_grand_totals.or(s.col_grand_totals);
-            if let Some(text) = &change.grand_total_caption {
-                s.grand_total_caption = Some(text.clone());
+            if change.grand_total_caption.is_some() {
+                s.grand_total_caption = change.grand_total_caption.take();
             }
-            request.settings = saved.settings;
-            request.show_drill = saved.show_drill;
-            let new = Grid::new(&source, &request, request.position.unwrap_or(anchor))?;
+            let new = Grid::build(&source, &request, &kept, request.position.unwrap_or(anchor))?;
             let source_area = (source.sheet == sheet).then_some(source.area);
             ensure_apart(
                 &new.areas,
@@ -148,7 +112,7 @@ impl Package {
             stage.replace_worksheet(&old.owner, data)?;
             let (id, cache) = parts::cache(&mut stage, &source)?;
             if cache != old.cache {
-                if let Some(reason) = keep {
+                if let Some(reason) = control {
                     return Err(unsupported(reason));
                 }
                 let rels = stage.opc_mut()?.get_part_mut(&old.uri)?.rels_mut();
@@ -200,18 +164,23 @@ impl Package {
 }
 
 impl Existing {
-    fn changed(&self, r: &Create) -> bool {
+    fn changed_axes(&self, r: &Create) -> bool {
         let t = &self.report.table;
         let different = |names: &[String], fields: &[PivotFieldRole]| {
             names.len() != fields.len() || names.iter().zip(fields).any(|(n, f)| *n != f.field_name)
         };
 
+        different(&r.rows, &t.row_fields)
+            || different(&r.cols, &t.column_fields)
+            || different(&r.filters, &t.filter_fields)
+    }
+
+    fn changed(&self, r: &Create) -> bool {
+        let t = &self.report.table;
         !r.source.is_empty()
             || r.position
                 .is_some_and(|p| !self.report.occupied_area().is_ok_and(|a| a.start() == p))
-            || different(&r.rows, &t.row_fields)
-            || different(&r.cols, &t.column_fields)
-            || different(&r.filters, &t.filter_fields)
+            || self.changed_axes(r)
             || r.values.len() != t.data_fields.len()
             || r.values
                 .iter()
@@ -219,41 +188,5 @@ impl Existing {
                 .any(|((name, sub), old)| {
                     *name != old.field_name || sub.to_pivot_value_function() != old.function
                 })
-    }
-
-    fn saved(&self, stage: &Staged) -> Result<Create> {
-        use Subtotal::*;
-        static FUNCTIONS: &[Subtotal] = &[
-            Sum, Count, Average, Max, Min, Product, CountNums, StdDev, StdDevP, Var, VarP,
-        ];
-        let mut request = Create::default();
-        let t = &self.report.table;
-        request.source = if let Some(name) = &t.source_name {
-            name.clone()
-        } else if let (Some(sheet), Some(area)) = (&t.source_sheet, &t.source_ref) {
-            format!("'{}'!{area}", sheet.replace('\'', "''"))
-        } else {
-            return Err(unsupported("pivot requires a local worksheet source"));
-        };
-        let names =
-            |fields: &[PivotFieldRole]| fields.iter().map(|f| f.field_name.clone()).collect();
-        request.rows = names(&t.row_fields);
-        request.cols = names(&t.column_fields);
-        request.filters = names(&t.filter_fields);
-        for f in &t.data_fields {
-            let subtotal = FUNCTIONS
-                .iter()
-                .find(|s| s.to_pivot_value_function() == f.function)
-                .ok_or_else(|| unsupported("custom aggregate"))?;
-            request.values.push((f.field_name.clone(), *subtotal));
-        }
-        request.settings = self.report.settings.clone();
-        let first = Records::new(stage.blob(&self.uri)?, stage.raw_limits())
-            .step()
-            .transpose()?;
-        request.show_drill = first
-            .filter(|r| r.kind() == kind::BEGIN_SX_VIEW)
-            .and_then(|r| r.payload().get(2).map(|b| b & 16 == 0));
-        Ok(request)
     }
 }

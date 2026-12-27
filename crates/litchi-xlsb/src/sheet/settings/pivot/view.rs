@@ -94,19 +94,16 @@ fn axis(out: &mut Writer, fields: &[AxisField], items: &[AxisItem], row: bool) -
     }
     Ok(())
 }
-pub(super) fn encode(
+pub(super) fn root(
     name: &str,
     id: u32,
-    view: &View,
     request: &Create,
-    area: Rect,
-    limits: Limits,
+    compact: bool,
+    outline: bool,
 ) -> Result<Vec<u8>> {
     let settings = &request.settings;
-    let range = super::bounds(area);
     // BrtBeginSXView. Excel uses version 3 with data on columns,
     // a default data position, a single page field per line and indent 1.
-    let mut out = Writer::new(vec![], limits);
     let mut payload = vec![
         3, 81, 64, 0, 240, 5, 11, 0, 208, 0, 0, 0, 2, 0, 8, 3, 255, 255, 255, 255, 1, 0, 0, 0, 0,
         0, 0, 0,
@@ -115,13 +112,33 @@ pub(super) fn encode(
     payload[5] |= (u8::from(settings.row_grand_totals.unwrap_or(true)) << 5)
         | (u8::from(settings.col_grand_totals.unwrap_or(true)) << 6);
     payload[6] |= u8::from(settings.grand_total_caption.is_some()) << 4;
-    payload[8] |= (u8::from(view.fields[0].compact) * 9) | (u8::from(view.fields[0].outline) * 6);
+    payload[8] |= (u8::from(compact) * 9) | (u8::from(outline) * 6);
     word(&mut payload, id);
     wide(&mut payload, name)?;
     wide(&mut payload, "Values")?;
     if let Some(g) = &settings.grand_total_caption {
         wide(&mut payload, g)?
     }
+    Ok(payload)
+}
+
+pub(super) fn encode(
+    name: &str,
+    id: u32,
+    view: &View,
+    request: &Create,
+    area: Rect,
+    limits: Limits,
+) -> Result<Vec<u8>> {
+    let range = super::bounds(area);
+    let mut out = Writer::new(vec![], limits);
+    let mut payload = root(
+        name,
+        id,
+        request,
+        view.fields[0].compact,
+        view.fields[0].outline,
+    )?;
     add(&mut out, BEGIN_SX_VIEW, &payload)?;
     payload.clear();
     for n in range {
