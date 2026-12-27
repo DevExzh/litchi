@@ -818,3 +818,24 @@ fn grouping_keeps_the_same_element_admission_as_one_command() {
     assert_eq!(pair.code(), single.code());
     assert_eq!(pair.item(), Some(0));
 }
+
+#[test]
+fn an_existing_calc_only_rule_does_not_warn_on_an_unrelated_edit() {
+    use litchi_ops::{BatchItem, Props};
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            comparison("A1:D1048576", "greaterThan", "1", "#FF0000"),
+        )
+        .must()
+        .file;
+    let mut item = BatchItem::new("set");
+    item.path = Some("/Sheet1/E1".into());
+    item.props = Some(Props::from_props(props! {Key::wire("value")=>6}).must());
+    let changed = file.apply(&item).must();
+    assert!(changed.value().warnings.is_empty());
+    assert_eq!(
+        prop(changed.file(), "/Sheet1/E1", "value").as_deref(),
+        Some("6")
+    );
+}

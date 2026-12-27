@@ -93,6 +93,7 @@ impl Edit {
                 .iter()
                 .any(|s| s.target == sheet && s.op.starts_with("conditional-format."))
         };
+        let mut skipped = false;
         if let Some(bytes) = maps::refresh(
             &self.package,
             &self.before.package,
@@ -109,10 +110,11 @@ impl Edit {
                 },
                 _ => maps::Update::Changed(&explicit),
             },
-            &mut self.calc_only,
+            &mut skipped,
         )? {
             self.stage_spliced("conditional-format.edit", "cells", bytes)?;
         }
+        self.calc_only |= skipped && self.steps.iter().any(|s| s.op == "conditional-format.add");
         Ok(())
     }
 }
