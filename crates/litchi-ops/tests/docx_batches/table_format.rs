@@ -577,12 +577,39 @@ fn batch_formats_story_paragraphs_tables_rows_and_cell_text() {
 }
 
 #[test]
+fn tracked_cell_alignment_replays_only_as_history() {
+    let history = r#"<w:tcPr><w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:vAlign w:val="top"/></w:tcPr></w:tcPrChange></w:tcPr>"#;
+    for mode in [super::SourceMode::Auto, super::SourceMode::Eager] {
+        let file = super::layout_file(mode, history);
+        let dump = file.dump().unwrap();
+        assert!(dump.warnings().is_empty());
+        let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            layout_value(replay.file(), super::CELL_PATH, "valign"),
+            None
+        );
+        let xml = main_document_xml(replay.file());
+        let (_, old) = xml.split_once("<w:tcPrChange ").unwrap();
+        assert!(
+            old.split_once("</w:tcPrChange>")
+                .unwrap()
+                .0
+                .contains(r#"<w:vAlign w:val="top""#)
+        );
+    }
+}
+
+#[test]
 fn warnings_count_only_direct_omissions_per_table() {
     let row = r#"<w:tr><w:trPr><w:gridBefore w:val="2"/></w:trPr><w:tc><w:p/></w:tc></w:tr>"#;
     let table = format!("<w:tbl><w:tblPr/><w:tblGrid/>{}</w:tbl>", row.repeat(5));
     let other = r#"<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:trPr><w:jc w:val="center"/></w:trPr><w:tc><w:tcPr><w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:vMerge/></w:tcPr></w:tcPrChange></w:tcPr><w:p><w:r><w:t>vMerge hMerge</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let direct = r#"<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:trPr><w:jc w:val="center"/></w:trPr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
     let file = litchi_ops::open_bytes(bytes_with_xml(
-        &XML.replace("<w:sectPr/>", &format!("{table}{table}{other}")),
+        &XML.replace("<w:sectPr/>", &format!("{table}{table}{direct}{other}")),
     ))
     .unwrap();
     let dump = file.dump().unwrap();
@@ -606,6 +633,21 @@ fn warnings_count_only_direct_omissions_per_table() {
             .any(|m| m.contains("tbl[3]") && m.contains("1 row")),
         "{messages:?}"
     );
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let xml = main_document_xml(replay.file());
+    let fourth = xml
+        .rsplit_once("</w:tbl>")
+        .unwrap()
+        .0
+        .rsplit_once("</w:tbl>")
+        .unwrap()
+        .1;
+    assert!(fourth.contains(r#"<w:jc w:val="center""#));
+    assert!(fourth.contains("tcPrChange"));
 }
 
 #[test]
