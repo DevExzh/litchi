@@ -180,11 +180,14 @@ properties do not match it.
 
 ## Changing or removing a pivot table in XLSX or XLSB
 
-In XLSB, you can rebuild a simple worksheet report after changing its
-presentation or editing source cells. Litchi reads the current source and
-keeps the report’s field settings and refresh policy. Turn off `blankRows`
-and `repeatLabels` before rebuilding. Litchi refuses changes that would
-discard unsupported view or cache records, including extensions added by Excel.
+In XLSB, you can rebuild a worksheet report after changing its presentation or
+editing source cells, also when Excel has saved it. Litchi reads the current
+source and keeps the report’s field settings, captions, automatic sorting and
+refresh policy. Turn off `blankRows` and `repeatLabels` before rebuilding.
+Litchi refuses a change that would lose something, and the message names it.
+This concerns grouped and calculated fields, hidden, collapsed and renamed
+items, selections in report filters, other filters and calculations, merged
+labels, values on rows, formats of single areas and unknown extensions.
 Changes to `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or `position`
 recalculate the report. Removing a report leaves the source cells, the gap below the filters and
 any cache used by another report intact.
@@ -195,12 +198,17 @@ In XLSX, setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `po
 Unchanged fields retain their captions and number formats. This also works on
 pivots that Excel saved.
 
-A report on which Excel repeats all item labels reads as `repeatLabels=true`,
-and a rewrite keeps the labels of its inner fields. Excel can also repeat the
+In XLSX, a report on which Excel repeats all item labels reads as
+`repeatLabels=true`, and a rewrite keeps the labels of its inner fields. Excel can also repeat the
 labels of single fields. If these are neither all fields nor just the outer
 ones, `get` omits the property. Settings such as `style` keep them. To rewrite
 such a report, set `repeatLabels`: `true` repeats the labels of every field and
 `false` of none.
+
+In XLSB, `repeatLabels` reads as true as soon as one row or column field
+repeats its labels. Setting `true` then changes nothing. On a report without
+repeated labels it repeats those of the outer row field and of the outer
+column field. `false` clears all of them.
 
 ```rust
 use litchi::{keys::pivottable, props};
@@ -225,7 +233,7 @@ the message names the cell. In XLSX, changing only `repeatLabels` or `blankRows`
 direct formatting where the cell contents stay the same. Other rewrites
 reset formats that you applied by hand.
 
-A change is also refused when the report would lose something. The message
+In XLSX, a change is also refused when the report would lose something. The message
 names it. This concerns mixed sort orders, manually hidden, selected, collapsed
 and grouped items, other filters and calculations, calculated fields,
 hidden drill buttons, values on rows, the classic layout, formats of single

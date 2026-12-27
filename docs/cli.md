@@ -227,10 +227,13 @@ Renaming may require removing dependent charts, slicers or timelines first.
 `subtotals` changes the outermost field of each axis. Use `defaultSubtotal`
 instead to change every row and column field. `layout=classic` enables
 in-grid drop zones. Choosing `compact`, `outline` or `tabular` turns them off.
-`repeatLabels` reads as true when all fields with a level below them repeat
+In XLSX, `repeatLabels` reads as true when all fields with a level below them repeat
 their labels, or just the outer ones. It is absent for other selections of fields.
 Enabling it repeats the outer fields if none already repeat, or else all of them.
-Disabling it clears repetition on both axes. Compact fields can hide repeated labels.
+In XLSB, it reads as true when any row or column field repeats its labels, and
+enabling it repeats the outer fields only if none already repeat.
+In both formats, disabling it clears repetition on both axes. Compact fields can
+hide repeated labels.
 
 Changes to totals, captions, blank rows, repeated labels or layout require a refreshable
 local worksheet range. They set `refreshOnLoad` on the shared cache.
