@@ -15,7 +15,7 @@ pub(super) struct Element {
 }
 
 /// The length of the byte order mark, which the positions of a reader leave out.
-pub(super) fn mark(xml: &[u8]) -> usize {
+pub(in crate::pivot) fn mark(xml: &[u8]) -> usize {
     if xml.starts_with(b"\xEF\xBB\xBF") {
         3
     } else {
