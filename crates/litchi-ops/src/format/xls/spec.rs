@@ -97,7 +97,7 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 15, 1> = Table::new(
         },
         Entry {
             spec: workbook::SHEET_PROPS[1],
-            access: Access::Set(SheetSetter::Hidden),
+            access: Access::SetAndAdd(SheetSetter::Hidden),
             constraint: Constraint::None,
             clear: false,
         },
@@ -234,7 +234,7 @@ pub(crate) use super::feature_write::workbook::{
 pub(crate) use workbook::ROW_PROPS;
 
 mod layout;
-pub(super) use layout::{AUTOFIT, COLUMN_FORMAT};
+pub(super) use layout::{AUTOFIT, COLS, COLUMN_FORMAT};
 pub(crate) use layout::{COLUMN_ALIASES, COLUMN_PROPS};
 use layout::{COLUMN_CAPABILITY_PROPS, ROW_CAPABILITY_PROPS};
 pub(crate) use layout::{COLUMN_WRITE_TABLE, LayoutSetter, ROW_WRITE_TABLE};
@@ -265,9 +265,10 @@ pub(super) enum NameSetter {
     Name,
     Ref,
     Scope,
+    Comment,
 }
 
-pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
+pub(super) static NAME_TABLE: Table<NameSetter, 4, 0> = Table::new(
     [
         Entry {
             spec: NAMED_RANGE_PROPS[0],
@@ -283,9 +284,15 @@ pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
         },
         Entry {
             spec: NAMED_RANGE_PROPS[2],
-            access: Access::Add(NameSetter::Scope),
+            access: Access::SetAndAdd(NameSetter::Scope),
             constraint: Constraint::None,
             clear: false,
+        },
+        Entry {
+            spec: NAMED_RANGE_PROPS[3],
+            access: Access::SetAndAdd(NameSetter::Comment),
+            constraint: Constraint::None,
+            clear: true,
         },
     ],
     [],
@@ -315,39 +322,6 @@ const fn gap(element: &'static str, follow_up: &'static str, reason: &'static st
         reason,
     }
 }
-
-const fn property_gap(
-    element: &'static str,
-    key: &'static str,
-    follow_up: &'static str,
-    reason: &'static str,
-) -> GapSpec {
-    GapSpec {
-        subject: Subject::PropertyWire { element, key },
-        code: Code::UnsupportedCapability,
-        follow_up,
-        reason,
-    }
-}
-
-static EVALUATED_GAP: GapSpec = property_gap(
-    "cell",
-    "evaluated",
-    "not supported yet",
-    "the XLS adapter has no formula evaluator or stable cached-result admission flag",
-);
-static ARRAY_FORMULA_GAP: GapSpec = property_gap(
-    "cell",
-    "arrayformula",
-    "not supported yet",
-    "array-formula metadata is not projected by the Package read bridge",
-);
-static ARRAY_REF_GAP: GapSpec = property_gap(
-    "cell",
-    "arrayref",
-    "not supported yet",
-    "array-formula ranges are not projected by the Package read bridge",
-);
 
 static SLICER_GAP: GapSpec = gap(
     "slicer",
@@ -484,9 +458,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "not supported yet",
             reason: "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected",
         },
-        EVALUATED_GAP,
-        ARRAY_FORMULA_GAP,
-        ARRAY_REF_GAP,
     ],
 };
 
@@ -540,6 +511,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified XLS writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "namedrange",
     "cell",
     "pivottable",
     "sheet",
@@ -643,7 +615,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "row",
         "native-dependency-closure",
         "XLS formula and name rewriting for axis shifts",
-        "row and column insertion requires an explicit position and takes no properties; workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns",
+        "workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns",
     ),
 ];
 

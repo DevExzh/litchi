@@ -11,7 +11,7 @@ use super::{
     invalid_scalar, native_edit_error, native_value_bytes, no_op, operation_limit,
     resolve_cell_targets, stage_format, staged_limit, validate_cell_text,
 };
-use crate::format::workbook::cell_type::{self, CellType};
+use crate::format::workbook::cell_type;
 
 /// Formatting rewrites only the cell's XF reference, so formula cells and
 /// absent coordinates are admitted alike. The patch keeps the cell contents.
@@ -43,22 +43,82 @@ pub(super) fn set_cells_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    if spec::has_link(props) {
+    if let Some((link_key, _)) = props
+        .iter()
+        .find(|(k, _)| spec::LINK_TABLE.lookup(k.as_str()).is_some())
+    {
         let targets = resolve_cell_targets(file, &target, limits, None, super::Nav::new(file))?;
         let [cell] = targets.as_slice() else {
             return Err(
-                Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
+                Error::new(Code::UnsupportedProperty, "a hyperlink edit needs one cell")
+                    .with_property_wire(link_key.as_str())
                     .with_format(FileFormat::Xls),
             );
         };
-        return file.set_cell_link(cell.sheet, cell.reference, props, limits);
+        let mut links = Props::new();
+        let mut rest = Props::new();
+        for (key, value) in props.iter() {
+            let group = if spec::LINK_TABLE.lookup(key.as_str()).is_some() {
+                &mut links
+            } else {
+                &mut rest
+            };
+            group.push(key.reborrow(), value.reborrow());
+        }
+        let label = if rest.iter().all(|(k, _)| is_format_field(k.as_str())) {
+            super::super::feature_write::visible_label(
+                file,
+                cell.sheet,
+                cell.reference,
+                &mut links,
+            )?
+        } else {
+            None
+        };
+        let prior = if rest.is_empty() {
+            None
+        } else {
+            Some(set_cells_with_limits(file, target, &rest, limits)?)
+        };
+        let commit = file.apply_cell_link(cell.sheet, cell.reference, &links, prior, limits)?;
+        let Some(text) = label else { return Ok(commit) };
+        let budget = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(commit.snapshot_bytes),
+        );
+        let mut edit = commit
+            .after
+            .editable_package_with_snapshot_limit(budget.max_snapshot_bytes())?
+            .edit()
+            .map_err(native_edit_error)?;
+        let value = NativeValue::Text(text);
+        if edit
+            .source_cell(cell.sheet, cell.reference)
+            .map_err(native_edit_error)?
+            .is_some()
+        {
+            edit.set_value(cell.sheet, cell.reference, value)
+        } else {
+            edit.insert_cell(cell.sheet, cell.reference, value)
+        }
+        .map_err(native_edit_error)?;
+        let mut result = finish_commit(
+            &commit.after,
+            edit.commit().map_err(native_edit_error)?,
+            1,
+            &budget,
+        )?;
+        result.patch = super::StepPatch::Sequence(Box::new((commit.patch, result.patch)));
+        result.before = commit.before;
+        result.snapshot_bytes += commit.snapshot_bytes;
+        return Ok(result);
     }
     let range_path = target
         .path()
         .and_then(|p| p.path().steps().last())
         .is_some_and(|s| s.name().contains(':'));
-    let (payload, format) = typed::split_format(props, limits)?;
-    let plan = admit_cell_property(payload.as_ref().unwrap_or(props), limits).map_err(|e| {
+    let (plan, mut format) = typed::prepare(file, props, limits).map_err(|e| {
         if range_path
             && let Some(name) = e.property_wire()
             && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -83,10 +143,7 @@ pub(super) fn set_cells_with_limits(
     let targets = resolve_cell_targets(file, &target, limits, expression, nav)?;
     let staged = targets
         .len()
-        .checked_mul(
-            plan.staged_bytes
-                .saturating_add(format.as_ref().map_or(0, |(_, bytes)| *bytes)),
-        )
+        .checked_mul(plan.staged_bytes)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     if staged > limits.max_staged_bytes() {
         return Err(staged_limit(staged, limits.max_staged_bytes()));
@@ -223,7 +280,7 @@ pub(super) fn set_cells_with_limits(
                 if let Some(number) = inferred {
                     let code = format
                         .as_ref()
-                        .and_then(|(change, _)| change.number_format.as_deref());
+                        .and_then(|change| change.number_format.as_deref());
                     let text = match code {
                         Some(code) => code == "@",
                         None => edit
@@ -247,7 +304,7 @@ pub(super) fn set_cells_with_limits(
                 if matches!(cell.value(), NativeValue::Blank) {
                     continue;
                 }
-                typed::convert(cell.value().clone(), *kind)
+                typed::retype(file, cell.value().clone(), *kind, &mut format)
                     .map_err(|e| cell_type::spelled(props, e))?
             },
             CellAssignment::Clear => unreachable!("clear handled above"),
@@ -266,7 +323,7 @@ pub(super) fn set_cells_with_limits(
         }
     }
     let native = edit.commit().map_err(native_edit_error)?;
-    if let Some((change, _)) = format {
+    if let Some(change) = format {
         let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
         return typed::publish(file, native, &cells, &change, limits);
     }
@@ -328,7 +385,6 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
         .with_property_wire(key.as_str()));
     }
     let mut assignment = CellAssignment::Noop;
-    let mut kind = None;
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
     if let Some((key, value)) = props
         .iter()
@@ -413,20 +469,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                 CellSetter::Merge => unreachable!("merge is staged separately"),
                 CellSetter::Runs => unreachable!("runs are parsed separately"),
                 CellSetter::Reference => unreachable!("ref is add-only"),
-                CellSetter::Type => {
-                    let cell_type =
-                        CellType::of(value).ok_or_else(|| typed::invalid(cell_type::UNKNOWN))?;
-                    if kind.replace(cell_type).is_some() {
-                        return Err(duplicate_cell_property("type"));
-                    }
-                    if cell_type == CellType::RichText {
-                        return Err(Error::new(
-                            Code::UnsupportedProperty,
-                            "use runs to write XLS rich text",
-                        ));
-                    }
-                    Ok(())
-                },
+                CellSetter::Type => Err(duplicate_cell_property("type")),
                 CellSetter::Value => {
                     let native = match value {
                         Some(value) => native_scalar(value)?,
@@ -548,28 +591,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                     Ok(())
                 },
             })
-            .map_err(|error| {
-                let error = error.with_format(FileFormat::Xls);
-                if key.eq_ignore_ascii_case("type") {
-                    error.with_property_wire(key.as_str())
-                } else {
-                    error
-                }
-            })?;
-    }
-    if let Some(kind) = kind {
-        assignment = match assignment {
-            CellAssignment::Noop => CellAssignment::Retype(kind),
-            CellAssignment::Value(value) => {
-                let value =
-                    typed::convert(value, kind).map_err(|e| cell_type::spelled(props, e))?;
-                staged_bytes = staged_bytes.max(WRITE_ENTRY_OVERHEAD + native_value_bytes(&value));
-                CellAssignment::Value(value)
-            },
-            CellAssignment::Formula(_) => return Err(typed::conflict(cell_type::NOT_FORMULA)),
-            CellAssignment::Clear => return Err(typed::conflict(cell_type::NOT_CLEAR)),
-            _ => return Err(mixed_format()),
-        };
+            .map_err(|error| error.with_format(FileFormat::Xls))?;
     }
     Ok(CellPlan {
         assignment,

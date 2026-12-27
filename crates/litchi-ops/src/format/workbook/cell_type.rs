@@ -49,9 +49,9 @@ pub(crate) const fn assignment<S>(setter: S) -> crate::registry::Entry<S> {
 
 pub(crate) const UNKNOWN: &str =
     "the cell type is string, number, boolean, date, error or richtext";
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) const NEEDS_RUNS: &str = "type=richtext needs runs, or a text value";
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) const RUNS_TYPE: &str = "runs is valid only with type=richtext";
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) const RUNS_VALUE: &str = "runs replaces the cell value: give one of them";
@@ -64,7 +64,6 @@ pub(crate) const ERROR_RUNS: &str = "an error value has no runs";
 pub(crate) const ERROR_TEXT: &str = "an error value has no text form";
 pub(crate) const NUMBER: &str = "the value is not a number";
 pub(crate) const BOOLEAN: &str = "a boolean is true/false, yes/no or 1/0";
-#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 pub(crate) const DATE: &str = "a date is an ISO 8601 date or date-time";
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) const ERROR: &str = "the value is not an error value";

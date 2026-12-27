@@ -1,22 +1,139 @@
-//! BIFF cell type conversion and simultaneous number format assignments.
+//! Convert explicitly typed BIFF cells on insertion and assignment.
 
+use super::super::runs::Runs;
 use super::{
-    CellAppearance, CellAssignment, Code, Error, FileFormat, NativeValue, Props, Reference, Result,
+    CellAppearance, CellAssignment, CellPlan, Code, Error, NativeValue as V, Reference, Result,
     SemanticLimits, WriteCommit, Xls, admit_cell_property, snapshot_limit,
 };
-use crate::format::workbook::cell_type::{self as rules, CellType};
+use crate::format::workbook::cell_type::{self as types, CellType};
+use crate::value::Scalar;
+use crate::{Key, Props};
 use litchi_xls::cell_values::CellError;
 
-pub(super) fn invalid(message: &'static str) -> Error {
-    Error::new(Code::InvalidValue, message)
-        .with_property_wire("type")
-        .with_format(FileFormat::Xls)
+pub(super) fn convert(
+    file: &Xls,
+    key: &str,
+    kind: &str,
+    payload: &mut CellPlan,
+    format: &mut Props<'_>,
+) -> Result<()> {
+    convert_kind(file, key, parse(key, kind)?, payload, format)
 }
 
-pub(super) fn conflict(message: &'static str) -> Error {
-    Error::new(Code::InvalidArgument, message)
-        .with_property_wire("type")
-        .with_format(FileFormat::Xls)
+fn parse(key: &str, kind: &str) -> Result<CellType> {
+    let invalid = || Error::new(Code::InvalidValue, types::UNKNOWN).with_property_wire(key);
+    let token = types::CELL_TYPE.parse(kind).map_err(|_| invalid())?;
+    CellType::of(Some(Scalar::Token(token))).ok_or_else(invalid)
+}
+
+fn convert_kind(
+    file: &Xls,
+    key: &str,
+    kind: CellType,
+    payload: &mut CellPlan,
+    format: &mut Props<'_>,
+) -> Result<()> {
+    let invalid = |message| Error::new(Code::InvalidValue, message).with_property_wire(key);
+    let conflict = |message| Error::new(Code::InvalidArgument, message).with_property_wire(key);
+    let value = match std::mem::replace(&mut payload.assignment, CellAssignment::Noop) {
+        CellAssignment::Value(value) => value,
+        CellAssignment::Runs(runs) if kind == CellType::RichText => {
+            payload.assignment = CellAssignment::Runs(runs);
+            return Ok(());
+        },
+        CellAssignment::Runs(_) => return Err(conflict(types::RUNS_TYPE)),
+        CellAssignment::Noop if kind == CellType::RichText => {
+            return Err(
+                Error::new(Code::MissingProperty, types::NEEDS_RUNS).with_property_wire("runs")
+            );
+        },
+        CellAssignment::Noop => {
+            return Err(Error::new(Code::MissingProperty, "type needs a cell value")
+                .with_property_wire("value"));
+        },
+        CellAssignment::Formula(_) => return Err(conflict(types::NOT_FORMULA)),
+        _ => return Err(conflict(types::NOT_CLEAR)),
+    };
+    let bad_bool = || invalid(types::BOOLEAN);
+    let bad_date = || invalid(types::DATE);
+    let result = match (kind, value) {
+        (CellType::String | CellType::RichText, v) => {
+            let text = match v {
+                V::Text(s) => s,
+                V::Number(n) => n.to_string(),
+                V::Boolean(b) => if b { "TRUE" } else { "FALSE" }.into(),
+                _ => return Err(invalid(types::ERROR_TEXT)),
+            };
+            if kind == CellType::RichText {
+                payload.assignment = CellAssignment::Runs(Runs {
+                    key: key.to_owned(),
+                    format: None,
+                    spans: vec![(text, Default::default())],
+                });
+                return Ok(());
+            }
+            V::Text(text)
+        },
+        (CellType::Number, v @ V::Number(_)) | (CellType::Boolean, v @ V::Boolean(_)) => v,
+        (CellType::Number, V::Text(text)) => {
+            let n = text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_normal() || v.to_bits() == 0)
+                .ok_or_else(|| invalid(types::NUMBER))?;
+            V::Number(n)
+        },
+        (CellType::Boolean, V::Text(text)) => {
+            V::Boolean(types::boolean(&text).ok_or_else(bad_bool)?)
+        },
+        (CellType::Boolean, V::Number(v)) if v == 1.0 || v == 0.0 => V::Boolean(v == 1.0),
+        (CellType::Boolean, _) => return Err(bad_bool()),
+        (CellType::Error, v @ V::Error(_)) => v,
+        (CellType::Error, V::Text(s)) => {
+            let err = litchi_sheet::formula::ErrorValue::from_text(s.trim())
+                .and_then(|v| CellError::new(v.code()).ok())
+                .ok_or_else(|| invalid(types::ERROR_NAME))?;
+            V::Error(err)
+        },
+        (CellType::Date, v) => {
+            let (serial, time) = match v {
+                V::Number(n) if n >= 0.0 => (n, n.fract() != 0.0),
+                V::Text(text) => {
+                    let (days, seconds, time) =
+                        crate::import::date(text.trim()).ok_or_else(bad_date)?;
+                    let epoch = super::super::node::styles(file)?.formatting.date_system()
+                        == litchi_xls::DateSystem::Excel1904;
+                    (
+                        crate::import::serial(days, seconds, epoch).ok_or_else(bad_date)?,
+                        time,
+                    )
+                },
+                _ => return Err(bad_date()),
+            };
+            if !format
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("numberformat"))
+            {
+                format.push(
+                    Key::wire("numberformat"),
+                    if time {
+                        "yyyy-mm-dd hh:mm:ss"
+                    } else {
+                        "yyyy-mm-dd"
+                    },
+                );
+            }
+            V::Number(serial)
+        },
+        (CellType::Number, _) => return Err(invalid(types::NUMBER)),
+        (CellType::Error, _) => return Err(invalid(types::ERROR)),
+    };
+    payload.staged_bytes = payload
+        .staged_bytes
+        .saturating_add(super::native_value_bytes(&result));
+    payload.assignment = CellAssignment::Value(result);
+    Ok(())
 }
 
 pub(super) fn text_format(file: &Xls, xf: u16) -> bool {
@@ -24,87 +141,87 @@ pub(super) fn text_format(file: &Xls, xf: u16) -> bool {
         .is_ok_and(|styles| crate::view::sheet::display::xls(styles.formatting, xf) == "@")
 }
 
-pub(super) fn convert(value: NativeValue, kind: CellType) -> Result<NativeValue> {
-    use NativeValue::{Blank, Boolean, Error as Fault, FormulaCache, Number, Text};
-    Ok(match (kind, value) {
-        (_, Blank) => return Err(conflict(rules::NOT_CLEAR)),
-        (_, FormulaCache(_)) => {
-            return Err(Error::new(Code::UnsupportedProperty, rules::STORED_FORMULA)
-                .with_property_wire("type")
-                .with_format(FileFormat::Xls));
-        },
-        (CellType::String, Text(s)) => Text(s),
-        (CellType::String, Number(n)) => Text(n.to_string()),
-        (CellType::String, Boolean(on)) => Text(if on { "TRUE" } else { "FALSE" }.to_owned()),
-        (CellType::String, _) => return Err(invalid(rules::ERROR_TEXT)),
-        (CellType::Number | CellType::Date, Number(n)) => Number(n),
-        (CellType::Number | CellType::Date, Text(s)) => {
-            let number = s
-                .trim()
-                .parse()
-                .ok()
-                .and_then(crate::import::workbook_number);
-            if kind == CellType::Date && crate::import::date(s.trim()).is_some() {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "XLS stores a date as a serial number with a date number format",
-                )
-                .with_property_wire("type")
-                .with_format(FileFormat::Xls));
+/// Keep a simultaneous number format separate from the scalar edit, as on add.
+pub(super) fn prepare(
+    file: &Xls,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<(CellPlan, Option<CellAppearance>)> {
+    if props.get(Key::wire("type")).is_none()
+        && !(props.get(Key::wire("numberformat")).is_some()
+            && props.get(Key::wire("value")).is_some())
+    {
+        return Ok((admit_cell_property(props, limits)?, None));
+    }
+    let mut kind = None;
+    let mut values = Props::new();
+    let mut format = Props::new();
+    for (key, value) in props.iter() {
+        if key.eq_ignore_ascii_case("type") {
+            let raw = value.as_text().ok_or_else(|| {
+                Error::new(Code::InvalidValue, types::UNKNOWN).with_property_wire(key.as_str())
+            })?;
+            let parsed = parse(key.as_str(), raw)?;
+            if kind.replace((key.as_str(), parsed)).is_some() {
+                return Err(super::duplicate_cell_property("type"));
             }
-            Number(number.ok_or_else(|| invalid(rules::NUMBER))?)
-        },
-        (CellType::Number | CellType::Date, _) => return Err(invalid(rules::NUMBER)),
-        (CellType::Boolean, Boolean(b)) => Boolean(b),
-        (CellType::Boolean, Number(n @ (0.0 | 1.0))) => Boolean(n == 1.0),
-        (CellType::Boolean, Text(s)) => {
-            Boolean(rules::boolean(&s).ok_or_else(|| invalid(rules::BOOLEAN))?)
-        },
-        (CellType::Boolean, _) => return Err(invalid(rules::BOOLEAN)),
-        (CellType::Error, Fault(e)) => Fault(e),
-        (CellType::Error, Text(s)) => {
-            let code = match s.trim() {
-                "#NULL!" => 0,
-                "#DIV/0!" => 7,
-                "#VALUE!" => 15,
-                "#REF!" => 23,
-                "#NAME?" => 29,
-                "#NUM!" => 36,
-                "#N/A" => 42,
-                "#GETTING_DATA" => 43,
-                _ => return Err(invalid(rules::ERROR_NAME)),
-            };
-            Fault(CellError::new(code).map_err(|_| invalid(rules::ERROR_NAME))?)
-        },
-        (CellType::Error, _) => return Err(invalid(rules::ERROR)),
-        (CellType::RichText, _) => unreachable!("rich text uses runs"),
-    })
+        } else if key.eq_ignore_ascii_case("numberformat") {
+            format.push(key.reborrow(), value.reborrow());
+        } else {
+            values.push(key.reborrow(), value.reborrow());
+        }
+    }
+    let mut plan = admit_cell_property(&values, limits)?;
+    if let Some((key, ty)) = kind {
+        if ty == CellType::RichText {
+            return Err(
+                Error::new(Code::UnsupportedProperty, "use runs to write XLS rich text")
+                    .with_property_wire(key),
+            );
+        }
+        if values.is_empty() {
+            plan.assignment = CellAssignment::Retype(ty);
+        } else {
+            convert_kind(file, key, ty, &mut plan, &mut format)?;
+        }
+    }
+    let change = admit_cell_property(&format, limits)?;
+    plan.staged_bytes = plan.staged_bytes.saturating_add(change.staged_bytes);
+    let format = match change.assignment {
+        CellAssignment::Format(change) => Some(change),
+        _ => None,
+    };
+    Ok((plan, format))
 }
 
-type Format = (CellAppearance, usize);
-
-pub(super) fn split_format<'a>(
-    props: &'a Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<(Option<Props<'a>>, Option<Format>)> {
-    if !props
-        .iter()
-        .any(|(k, _)| k.eq_ignore_ascii_case("numberformat"))
-        || !props
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("value") || k.eq_ignore_ascii_case("type"))
-    {
-        return Ok((None, None));
+pub(super) fn retype(
+    file: &Xls,
+    value: V,
+    kind: CellType,
+    format: &mut Option<CellAppearance>,
+) -> Result<V> {
+    if matches!(value, V::FormulaCache(_)) {
+        return Err(
+            Error::new(Code::UnsupportedProperty, types::STORED_FORMULA).with_property_wire("type")
+        );
     }
-    let (format, payload): (Props<'_>, Props<'_>) = props
-        .iter()
-        .map(|(k, v)| (k.reborrow(), v.reborrow()))
-        .partition(|(k, _)| k.eq_ignore_ascii_case("numberformat"));
-    let plan = admit_cell_property(&format, limits)?;
-    let CellAssignment::Format(change) = plan.assignment else {
-        unreachable!("number format")
+    let mut plan = CellPlan {
+        assignment: CellAssignment::Value(value),
+        staged_bytes: 0,
     };
-    Ok((Some(payload), Some((change, plan.staged_bytes))))
+    let mut style = Props::new();
+    convert_kind(file, "type", kind, &mut plan, &mut style)?;
+    if format.is_none()
+        && let Some(code) = style
+            .get(Key::wire("numberformat"))
+            .and_then(|v| v.as_text())
+    {
+        format.get_or_insert_default().number_format = Some(code.to_owned());
+    }
+    let CellAssignment::Value(next) = plan.assignment else {
+        unreachable!("scalar conversion")
+    };
+    Ok(next)
 }
 
 pub(super) fn publish(
