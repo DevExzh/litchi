@@ -438,11 +438,11 @@ pub(super) fn picture(
             | b"media" => media = true,
             b"svgBlip" => svg = true,
             b"prstGeom" => {
-                mask |= !tag
+                mask |= tag
                     .try_get_attribute("prst")
                     .ok()
                     .flatten()
-                    .is_some_and(|v| v.value.as_ref() == b"rect")
+                    .is_none_or(|v| v.value.as_ref() != b"rect")
             },
             b"custGeom" | b"gd" => mask = true,
             b"ln" | b"lnRef" => outline = true,
