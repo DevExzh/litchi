@@ -808,3 +808,6 @@ fn conflicting_table_binding_cannot_hide_new_cells_or_end_markers() {
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(file.to_bytes().must(), before);
 }
+
+#[path = "picture_frames/relocation.rs"]
+mod relocation;

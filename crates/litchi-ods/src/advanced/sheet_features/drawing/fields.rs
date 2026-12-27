@@ -73,7 +73,6 @@ fn conventional(prefix: &str, value: &str) -> bool {
 // binding on a local fragment without changing it.
 pub(crate) fn standard_prefixes(xml: &str) -> bool {
     let mut rest = xml;
-    let (mut root, mut sheet) = (0u16, 0u16);
     while let Some(at) = rest.find("xmlns") {
         let Some(start) = rest[..at].rfind('<') else {
             rest = &rest[at + 5..];
@@ -85,20 +84,6 @@ pub(crate) fn standard_prefixes(xml: &str) -> bool {
             rest = &rest[at + 5..];
             continue;
         };
-        if tag.local_name().as_ref() == b"table" {
-            sheet = root;
-        }
-        // An inherited binding on a row or cell would be left behind
-        // when its drawing moves to another cell.
-        let local = matches!(
-            tag.local_name().as_ref(),
-            b"table-row"
-                | b"table-cell"
-                | b"covered-table-cell"
-                | b"table-row-group"
-                | b"table-rows"
-                | b"table-header-rows"
-        );
         for attr in tag.attributes().with_checks(false).flatten() {
             let raw = attr.key.as_ref();
             let prefix = if raw == b"xmlns" {
@@ -115,15 +100,6 @@ pub(crate) fn standard_prefixes(xml: &str) -> bool {
             };
             if !conventional(prefix, &uri) {
                 return false;
-            }
-            if let Some(index) = NAMESPACES.iter().position(|(p, _)| *p == prefix) {
-                let bit = 1 << index;
-                match tag.local_name().as_ref() {
-                    b"document-content" | b"document" => root |= bit,
-                    b"table" => sheet |= bit,
-                    _ if local && sheet & bit == 0 => return false,
-                    _ => {},
-                }
             }
         }
         let Ok(end) = usize::try_from(reader.buffer_position()) else {

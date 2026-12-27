@@ -2835,7 +2835,7 @@ pub(crate) fn add_drawing(
         element = bind_local(element, prefix, namespace);
     }
     let insertion = match placement.cell {
-        Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element)?,
+        Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element, None)?,
         None => drawing::insert_drawing(&xml, &spans, table, element)?,
     };
     let position = positions.partition_point(|&i| spans[i].start < insertion.0.start);
