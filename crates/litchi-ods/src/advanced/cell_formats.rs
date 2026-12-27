@@ -37,6 +37,8 @@ pub enum CellAttribute {
     Position,
 }
 
+mod text;
+
 use CellAttribute as A;
 static ATTRIBUTES: &[(A, &str)] = &[
     (A::Top, "fo:border-top"),
@@ -453,7 +455,10 @@ impl CellFormats {
                         && (local == b"text-style" || name.starts_with("LitchiNumber"))
                     {
                         if local == b"text-style" {
-                            self.numbers.insert(name, Some("@"));
+                            // Point lookups skip data styles. Only the full reader reaches this branch.
+                            let code = if open { text::read(&mut reader)? } else { None };
+                            self.numbers.insert(name, code);
+                            continue;
                         } else {
                             // The name narrows the candidate. Verify the definition before reporting a code.
                             let start = offset(at)?;
@@ -838,3 +843,6 @@ fn automatic_cell_style_can_use_a_common_text_data_style() -> Result<(), Error> 
     assert_eq!(styles.number_format("ce3"), Some("@"));
     Ok(())
 }
+
+#[cfg(test)]
+mod text_tests;
