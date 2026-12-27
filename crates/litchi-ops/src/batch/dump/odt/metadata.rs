@@ -1,7 +1,9 @@
-//! ODT document properties are a single final edit. Putting them before
-//! the body would charge their bytes to every replay snapshot.
+//! Publish document properties after the body, so earlier snapshots
+//! do not retain their bytes.
 
+use super::super::trial;
 use super::super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, PropValue, Result};
+use super::{BatchItem, Props};
 use crate::transaction::SemanticLimits;
 
 #[inline(never)]
@@ -32,7 +34,7 @@ pub(in crate::batch::dump) fn document_properties(
     }
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
-    let mut settings = crate::Props::new();
+    let mut settings = Props::new();
     let mut root_set = false;
     if writable || page || optional {
         let limits = SemanticLimits::default();
@@ -117,30 +119,83 @@ pub(in crate::batch::dump) fn document_properties(
     // an existing definition, header or footer. Reuse the root set if present.
     super::definitions(out, root, blank)?;
     if !settings.is_empty() {
-        // Three bounded font names and the remaining scalar style attributes.
-        if (!root_set && out.items.len() >= limits.max_operations())
-            || !super::history::fits(out, blank, 2048, limits.max_snapshot_bytes())?
-        {
-            warn(
-                out,
-                "dump skipped ODT defaults or facing margins to keep the batch within the replay limits",
-                Some("docDefaults"),
-            );
-        } else if root_set
-            // The history check can reorder body inlines.
-            && let Some(props) = out
-                .items
-                .iter_mut()
-                .rev()
-                .find(|item| item.path.as_deref() == Some("/") && item.command == "set")
-                .and_then(|item| item.props.as_mut())
-        {
-            props.extend(settings);
-        } else {
-            out.set("/", settings);
-        }
+        append_settings(out, settings, root_set);
     }
     Ok(())
+}
+
+fn append_settings(out: &mut Out, settings: Props<'static>, root_set: bool) {
+    let limits = SemanticLimits::default();
+    let near = retained(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4;
+    // Ordinary documents still use a single root command. During a trial
+    // the original title, numbering and page geometry must remain required.
+    if !near
+        && root_set
+        && let Some(props) = out
+            .items
+            .iter_mut()
+            .rev()
+            .find(|item| item.path.as_deref() == Some("/") && item.command == "set")
+            .and_then(|item| item.props.as_mut())
+    {
+        props.extend(settings);
+        return;
+    }
+    out.set("/", settings);
+    let count = out.items.len();
+    if !near && count <= limits.max_operations() {
+        return;
+    }
+    let mut ranks = vec![0; count];
+    ranks[count - 1] = 1;
+    trial::settle(
+        out.format,
+        &mut out.items,
+        &mut ranks,
+        near,
+        &retained,
+        &mut |_, _, _| {},
+    );
+    if out.items.len() < count {
+        warn(
+            out,
+            "dump skipped ODT defaults or facing margins to keep the batch within the replay limits",
+            Some("docDefaults"),
+        );
+    }
+}
+
+/// Best effort retains the entire package at each edit, including every
+/// earlier picture. Use payload lengths without decoding or scanning them.
+/// This only selects dumps to try. The batch engine decides what fits.
+fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    let mut package = 4096usize;
+    let mut total = 0usize;
+    for item in items {
+        if let Some(props) = &item.props {
+            let (mut rows, mut cols) = (0usize, 0usize);
+            for (key, value) in props {
+                let bytes = match (key.as_str(), value) {
+                    ("rows", PropValue::Int(n)) => {
+                        rows = *n as usize;
+                        0
+                    },
+                    ("cols", PropValue::Int(n)) => {
+                        cols = *n as usize;
+                        0
+                    },
+                    (_, PropValue::Text(s)) => s.len(),
+                    (_, PropValue::List(list)) => list.iter().map(String::len).sum(),
+                    _ => 0,
+                };
+                package = package.saturating_add(32).saturating_add(bytes);
+            }
+            // Table creation also writes the cells without later commands.
+            package = package.saturating_add(rows.saturating_mul(cols).saturating_mul(80));
+        }
+        total = total.saturating_add(package);
+    }
+    total.saturating_add(package)
 }
 
 /// Check opening tag names only. A template's xlink:title or meta:date

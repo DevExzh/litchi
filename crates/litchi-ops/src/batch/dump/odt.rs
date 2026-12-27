@@ -227,13 +227,13 @@ fn body_inline(item: &BatchItem<'_>) -> bool {
 
 /// One literal space between words needs no expansion. Encoded references,
 /// line breaks, tabs and collapsible space runs need the full ODF codec.
-fn literal(text: &str, may_have_spaces: bool) -> bool {
+fn literal(text: &str) -> bool {
     let bytes = text.as_bytes();
     !text.starts_with(' ')
         && memchr::memchr3(b'\t', b'\n', 11, bytes).is_none()
         && memchr::memchr3(b'&', b'<', b'>', bytes).is_none()
         && memchr::memchr3(b'"', b'\'', b'\r', bytes).is_none()
-        && (!may_have_spaces || memchr::memmem::find(bytes, b"  ").is_none())
+        && memchr::memmem::find(bytes, b"  ").is_none()
 }
 
 /// A literal list item without a paragraph style has only its label
@@ -251,7 +251,7 @@ pub(super) fn plain_item(out: &mut Out, node: &Node<'_>) -> bool {
         c.kind() == Kind::Text
             && c.range() == p.content_range()
             && c.next_sibling().is_none()
-            && literal(c.xml(), true)
+            && literal(c.xml())
     }) else {
         return false;
     };
@@ -309,20 +309,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
-    let spaces = memchr::memchr(b' ', raw.as_bytes()).is_some();
-    if literal(raw, spaces) {
-        // The metadata history check can reuse this proof for documents
-        // made entirely of unformatted paragraph and literal run pairs.
-        if !spaces
-            && out.items.len() == 2 * out.odt_literal_pairs + 2
-            && out.items.last().is_some_and(|item| {
-                item.kind.as_deref() == Some("paragraph")
-                    && item.props.is_none()
-                    && item.parent.as_deref() == Some("/body")
-            })
-        {
-            out.odt_literal_pairs += 1;
-        }
+    if literal(raw) {
         props.push(crate::Key::wire("text"), raw.to_owned());
     } else {
         let text = super::text(paragraph)?;

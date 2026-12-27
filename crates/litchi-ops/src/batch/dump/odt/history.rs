@@ -26,12 +26,7 @@ struct Charge {
 }
 
 impl Charge {
-    fn of(
-        body: Body<'_>,
-        item: &BatchItem<'_>,
-        next: Option<&BatchItem<'_>>,
-        literal: bool,
-    ) -> Self {
+    fn of(body: Body<'_>, item: &BatchItem<'_>, next: Option<&BatchItem<'_>>) -> Self {
         let props = item.props.as_ref().map_or(&[][..], |p| p.as_slice());
         let mut group = match item.kind.as_deref() {
             Some("paragraph") if item.parent.as_deref() == Some("/body") => Group::Paragraphs,
@@ -61,11 +56,7 @@ impl Charge {
                 ("rows", PropValue::Int(n)) => rows = *n as usize,
                 ("cols", PropValue::Int(n)) => columns = *n as usize,
                 ("text", PropValue::Text(text)) => {
-                    bytes = bytes.saturating_add(if literal {
-                        text.len()
-                    } else {
-                        text_size(body, text)
-                    });
+                    bytes = bytes.saturating_add(text_size(body, text));
                 },
                 _ => {
                     bytes = bytes.saturating_add(512).saturating_add(
@@ -174,7 +165,7 @@ fn text_size(body: Body<'_>, text: &str) -> usize {
     {
         return text.len();
     }
-    if super::literal(text, true) {
+    if super::literal(text) {
         // Ordinary interior spaces cost one byte. Charge the fixed span
         // overhead and the possible final encoded space exactly as the leaf does.
         let sample = if text.ends_with(' ') { "a " } else { "a" };
@@ -209,9 +200,8 @@ pub(super) fn fits(out: &mut Out, blank: &File, metadata: usize, limit: usize) -
     let mut original = Budget::new();
     let mut grouped = Budget::new();
     let mut inlines = Vec::new();
-    let literal = items.len() == 2 * out.odt_literal_pairs;
     for (i, item) in items.iter().enumerate() {
-        let charge = Charge::of(body, item, items.get(i + 1), literal);
+        let charge = Charge::of(body, item, items.get(i + 1));
         original.push(charge);
         if i >= prefix && body_inline(item) {
             inlines.push(charge);

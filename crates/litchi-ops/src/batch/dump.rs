@@ -39,7 +39,7 @@ mod omissions;
 mod pivots;
 #[cfg(feature = "xlsx")]
 mod sorts;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "odt"))]
 mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -421,8 +421,6 @@ struct Out {
     marks: odt::marks::Marks,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
-    #[cfg(feature = "odt")]
-    odt_literal_pairs: usize,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
@@ -505,8 +503,6 @@ impl Out {
             marks: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
-            #[cfg(feature = "odt")]
-            odt_literal_pairs: 0,
             #[cfg(feature = "rtf")]
             rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
