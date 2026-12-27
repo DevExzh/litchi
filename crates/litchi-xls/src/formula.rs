@@ -420,6 +420,8 @@ pub(crate) struct FormulaReferences {
     pub(crate) same_sheet: Vec<FormulaReferenceSpan>,
     /// 3-D references.
     pub(crate) three_d: Vec<Formula3dSpan>,
+    /// Whether a name or `INDIRECT` can add references that are not listed.
+    pub(crate) indirect: bool,
 }
 
 /// Returns [`FormulaReferences`] for a token expression, without a workbook
@@ -434,6 +436,7 @@ pub(crate) fn formula_reference_spans(tokens: &[u8]) -> Option<FormulaReferences
     Some(FormulaReferences {
         same_sheet: decoder.references,
         three_d: decoder.references_3d,
+        indirect: decoder.indirect,
     })
 }
 
@@ -675,6 +678,8 @@ struct FormulaDecoder<'a> {
     /// prefixes render as placeholders and 3-D references are recorded.
     scan: ReferenceScan,
     references_3d: Vec<Formula3dSpan>,
+    /// A defined name or `INDIRECT` was read during the workbook scan.
+    indirect: bool,
     /// The shared-relative `PtgRefN`/`PtgAreaN` fields.
     references_relative: Vec<FormulaReferenceSpan>,
 }
@@ -734,6 +739,7 @@ impl<'a> FormulaDecoder<'a> {
             references: Vec::new(),
             scan: ReferenceScan::Render,
             references_3d: Vec::new(),
+            indirect: false,
             references_relative: Vec::new(),
         }
     }
@@ -1003,6 +1009,7 @@ impl<'a> FormulaDecoder<'a> {
                     let name = command_function_name(index).ok_or(())?;
                     return self.function(name, args);
                 }
+                self.indirect |= index == 148;
                 let metadata = function_metadata(index).ok_or(())?;
                 if !metadata.accepts_arity(args) {
                     return Err(());
@@ -1010,6 +1017,7 @@ impl<'a> FormulaDecoder<'a> {
                 self.function(metadata.name, args)
             },
             0x23 if self.scan == ReferenceScan::Workbook => {
+                self.indirect = true;
                 self.u32()?;
                 self.push_text("_")
             },
@@ -1100,6 +1108,7 @@ impl<'a> FormulaDecoder<'a> {
                 self.push_reference("", first, Some(last))
             },
             0x39 if self.scan == ReferenceScan::Workbook => {
+                self.indirect = true;
                 self.u16()?;
                 self.u16()?;
                 if self.u16()? != 0 {

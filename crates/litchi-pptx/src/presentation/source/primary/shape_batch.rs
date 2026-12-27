@@ -9,6 +9,31 @@ enum Change<'a> {
 }
 
 impl Edit {
+    /// Insert adjacent runs with one splice and return the first run's ordinal.
+    #[doc(hidden)]
+    pub fn insert_runs_located(
+        &mut self,
+        slide: Position,
+        body: crate::opened::TextBody,
+        paragraph: Position,
+        position: Position,
+        properties: &[crate::opened::TextProperties<'_>],
+    ) -> Result<Position> {
+        self.change_text_body(
+            slide,
+            body,
+            &crate::opened::TextChange::InsertRun {
+                paragraph: paragraph.get(),
+                position: position.get(),
+                properties,
+            },
+        )
+        .and_then(|inserted| {
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
+        })
+    }
+
     /// Whether a local formatting change must also replay as a topology patch.
     #[doc(hidden)]
     #[must_use]
