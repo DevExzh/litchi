@@ -1,4 +1,6 @@
 //! Strict command admission over the shared immutable coordinator.
+#[cfg(feature = "odp")]
+mod odp;
 #[cfg(feature = "ods")]
 mod ods;
 

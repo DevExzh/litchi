@@ -26,6 +26,7 @@ fn grouped_replay_retains_the_large_ungrouped_story() {
     let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(replay.file().query("group").unwrap().count(), 75);
         assert_eq!(
             replay
                 .file()
@@ -38,4 +39,45 @@ fn grouped_replay_retains_the_large_ungrouped_story() {
             Some(story.as_str())
         );
     }
+}
+
+#[test]
+fn best_effort_replay_shares_snapshots_and_recovers_at_the_bad_item() {
+    use litchi_ops::{BatchItem, ItemResult, Props};
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    let mut items = blank.dump().unwrap().into_items();
+    let initial = items.len();
+    for _ in 0..24 {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/slide[1]".into());
+        item.kind = Some("shape".into());
+        item.props = Some(Props::from_wire([
+            ("width", "2cm"),
+            ("height", "1cm"),
+            ("name", "box"),
+        ]));
+        items.push(item);
+    }
+    let atomic = blank.batch(&items, BatchMode::Atomic).unwrap();
+    let best = blank.batch(&items, BatchMode::BestEffort).unwrap();
+    assert_eq!(
+        best.diagnostics().snapshot_bytes(),
+        atomic.diagnostics().snapshot_bytes()
+    );
+    items[initial + 9].props = Some(Props::from_wire([("width", "bad"), ("height", "1cm")]));
+    let edited = blank.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(
+        matches!(&edited.value()[initial+9],ItemResult::Failed(err) if err.item()==Some(initial+9))
+    );
+    assert_eq!(edited.file().query("shape").unwrap().count(), 23);
+    assert_eq!(
+        edited
+            .patch()
+            .inverse()
+            .apply(edited.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
 }

@@ -79,6 +79,15 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let verb = Verb::for_file(self, &item);
+                #[cfg(feature = "odp")]
+                if !coalesce
+                    && edit.odp_replay
+                    && edit.supports_coalesced_add()
+                    && super::odp::candidate(&item)
+                {
+                    super::odp::replay(&mut items, item, edit, options, results)?;
+                    continue;
+                }
                 #[cfg(feature = "ods")]
                 if verb == Verb::Add
                     && matches!(self, File::Ods(_))
