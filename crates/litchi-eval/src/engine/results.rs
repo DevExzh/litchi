@@ -487,3 +487,18 @@ fn currency_and_percent_in_cells_and_criteria() {
         ],
     );
 }
+
+#[test]
+fn dated_text_with_an_explicit_year_and_time() {
+    check(
+        &mixed(),
+        &[
+            (r#"VALUE("Jan 2024")"#, Float(45292.0)),
+            (r#"VALUE("5 January 2024")"#, Float(45296.0)),
+            (r#"VALUE("1/2/24")"#, Float(45293.0)),
+            (r#"VALUE("2024/1/2")"#, Float(45293.0)),
+            (r#"VALUE("1-2-2024")"#, Float(45293.0)),
+            (r#"VALUE("1/02/2024 12:30")"#, Float(45293.0 + 12.5 / 24.0)),
+        ],
+    );
+}

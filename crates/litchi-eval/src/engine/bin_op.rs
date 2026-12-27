@@ -66,13 +66,19 @@ pub(super) fn numeric_text(text: &str, date1904: bool) -> Option<f64> {
     match text.as_bytes().first()? {
         b'0'..=b'9' | b'.' | b'+' | b'-' | b'(' | b'$' | b'%' => {},
         _ if text.starts_with('€') => {},
+        b if b.is_ascii_alphabetic()
+            && text.len() <= 14
+            && text.ends_with(|c: char| c.is_ascii_digit()) =>
+        {
+            return super::date_time::serial_from_text(text, date1904);
+        },
         _ => return None,
     }
     let text = text.trim_end();
     if let Ok(n) = text.parse::<f64>() {
         return n.is_finite().then_some(n);
     }
-    if text.contains(['/', ':', '-'])
+    if text.contains(['/', ':', '-', ' '])
         && let Some(serial) = super::date_time::serial_from_text(text, date1904)
     {
         return Some(serial);

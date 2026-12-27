@@ -197,19 +197,47 @@ fn year(text: &mut &str) -> Option<i32> {
 }
 
 fn numeric_date(text: &mut &str) -> Option<Date> {
-    if text.contains('/') {
-        let month = digits(text, 2)? as i8;
-        *text = text.strip_prefix('/')?;
-        let day = digits(text, 2)? as i8;
-        *text = text.strip_prefix('/')?;
-        Date::new(year(text)?, month, day)
-    } else {
-        let y = year(text)?;
-        *text = text.strip_prefix('-')?;
-        let month = digits(text, 2)? as i8;
-        *text = text.strip_prefix('-')?;
-        Date::new(y, month, digits(text, 2)? as i8)
+    let before = text.len();
+    let first = year(text)?;
+    let year_first = before - text.len() > 2;
+    let separator = text.chars().next()?;
+    if !matches!(separator, '-' | '/') {
+        return None;
     }
+    *text = text.strip_prefix(separator)?;
+    let second = digits(text, 2)? as i8;
+    *text = text.strip_prefix(separator)?;
+    if year_first {
+        Date::new(first, second, digits(text, 2)? as i8)
+    } else {
+        let before = text.len();
+        let mut year = year(text)?;
+        if before - text.len() == 2 {
+            year += if year < 30 { 2000 } else { 1900 };
+        }
+        Date::new(year, i8::try_from(first).ok()?, second)
+    }
+}
+
+pub(super) fn month(name: &str) -> Option<i8> {
+    static MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    MONTHS
+        .iter()
+        .position(|m| name.eq_ignore_ascii_case(m) || name.eq_ignore_ascii_case(&m[..3]))
+        .map(|i| i as i8 + 1)
 }
 
 pub(super) fn parse_date_string(mut s: &str) -> Option<Date> {
@@ -222,13 +250,9 @@ pub(super) fn parse_date_string(mut s: &str) -> Option<Date> {
     let day = digits(&mut s, 2)? as i8;
     let dashed = s.starts_with('-');
     s = if dashed { &s[1..] } else { s.trim_start() };
-    let (abbr, tail) = s.split_at_checked(3)?;
-    let month = [
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-    ]
-    .iter()
-    .position(|m| abbr.eq_ignore_ascii_case(m))? as i8
-        + 1;
+    let end = s.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let (name, tail) = s.split_at(end);
+    let month = month(name)?;
     let mut rest = if dashed {
         tail.strip_prefix('-')?
     } else {
@@ -274,13 +298,27 @@ pub(super) fn parse_time_string(s: &str) -> Option<Time> {
 pub(crate) fn serial_from_text(text: &str, date1904: bool) -> Option<f64> {
     let text = text.trim();
     if text.contains(':') {
-        let time = parse_time_string(text)?;
-        return Some(seconds_from_midnight(time) as f64 / SECONDS_PER_DAY);
+        let (day, time) = if let Some(time) = parse_time_string(text) {
+            (0.0, time)
+        } else {
+            let (date, time) = parse_datetime_string(text)?;
+            (calendar_serial(date, date1904), time)
+        };
+        let serial = day + seconds_from_midnight(time) as f64 / SECONDS_PER_DAY;
+        return valid_serial(serial, date1904).then_some(serial);
     }
     if !text.contains(['-', '/', ' ']) {
         return None;
     }
-    let date = parse_date_string(text)?;
+    let date = if text.as_bytes().first()?.is_ascii_alphabetic() {
+        let (name, year) = text.split_once(' ')?;
+        if year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Date::new(year.parse().ok()?, month(name)?, 1)?
+    } else {
+        parse_date_string(text)?
+    };
     let serial = calendar_serial(date, date1904);
     valid_serial(serial, date1904).then_some(serial)
 }
