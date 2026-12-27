@@ -243,7 +243,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
 
 /// `--prop key=value` assignments, parsed by `litchi-ops`.
 fn props(assignments: &[String]) -> Result<Props<'_>> {
-    Props::from_props(litchi_ops::props::wire_entries(assignments))
+    Props::from_cli(assignments)
 }
 
 /// The command-channel options a `--unsupported` policy selects.

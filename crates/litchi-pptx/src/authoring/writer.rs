@@ -4,6 +4,8 @@
 //! package with `litchi-opc`; the package is then reopened, which validates
 //! the part graph.
 
+mod media;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -124,7 +126,7 @@ impl PartDraft {
 /// Returns an error when the assembled package cannot be serialized or
 /// reopened.
 pub fn write(deck: &Deck) -> Result<crate::Package> {
-    let opc = assemble_parts(deck, Images::Borrowed(&deck.images))?;
+    let opc = assemble_parts(deck, Images::Borrowed(&deck.images), Default::default())?;
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes)
         .map_err(|error| write_error(error.to_string()))?;
@@ -137,9 +139,18 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
 /// # Errors
 ///
 /// Returns an error if a part or relationship cannot be constructed.
-pub fn assemble(mut deck: Deck) -> Result<OpcPackage> {
+pub fn assemble(deck: Deck) -> Result<OpcPackage> {
+    assemble_with_media(deck, Default::default())
+}
+
+/// Assemble a deck whose media payloads refer to shared parts by target name.
+///
+/// # Errors
+///
+/// Returns an error if a part or relationship cannot be constructed.
+pub fn assemble_with_media(mut deck: Deck, shared: super::MediaAssets) -> Result<OpcPackage> {
     let images = std::mem::take(&mut deck.images);
-    assemble_parts(&deck, Images::Owned(images))
+    assemble_parts(&deck, Images::Owned(images), shared)
 }
 
 enum Images<'a> {
@@ -162,12 +173,20 @@ impl Images<'_> {
     }
 }
 
-fn assemble_parts<'a>(deck: &'a Deck, images: Images<'a>) -> Result<OpcPackage> {
+fn assemble_parts<'a>(
+    deck: &'a Deck,
+    images: Images<'a>,
+    shared: super::MediaAssets,
+) -> Result<OpcPackage> {
     let mut writer = Writer {
         deck,
         images,
         media: HashMap::new(),
         media_parts: Vec::new(),
+        shared,
+        current_slide: usize::MAX,
+        waves: HashMap::new(),
+        action_audio: HashMap::new(),
         embedded_parts: Vec::new(),
         next_media: 1,
         next_embedded: 1,
@@ -186,8 +205,12 @@ fn assemble_parts<'a>(deck: &'a Deck, images: Images<'a>) -> Result<OpcPackage> 
             .map_err(|error| write_error(error.to_string()))?;
     }
     for (name, content_type, bytes) in std::mem::take(&mut writer.media_parts) {
-        opc.try_add_part(Box::new(BlobPart::new(uri(&name)?, content_type, bytes)))
-            .map_err(|error| write_error(error.to_string()))?;
+        opc.try_add_part(Box::new(BlobPart::new_shared(
+            uri(&name)?,
+            content_type,
+            bytes.into_shared(),
+        )))
+        .map_err(|error| write_error(error.to_string()))?;
     }
     for (name, content_type, bytes) in std::mem::take(&mut writer.embedded_parts) {
         opc.try_add_part(Box::new(BlobPart::new(uri(&name)?, content_type, bytes)))
@@ -226,7 +249,11 @@ struct Writer<'d> {
     images: Images<'d>,
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
-    media_parts: Vec<(String, String, Vec<u8>)>,
+    media_parts: Vec<(String, String, crate::media_parts::Data)>,
+    shared: super::MediaAssets,
+    current_slide: usize,
+    waves: HashMap<String, usize>,
+    action_audio: HashMap<String, usize>,
     embedded_parts: Vec<(String, String, Vec<u8>)>,
     next_media: usize,
     next_embedded: usize,
@@ -435,9 +462,11 @@ impl Writer<'_> {
                 ),
                 false,
             );
+            self.current_slide = index;
             let mut tree = self.tree(&slide.shapes, &mut part)?;
             let background = self.background(slide.background.as_ref(), &mut part)?;
-            let transition = slide.transition.map(transition_xml).unwrap_or_default();
+            let mut transition = slide.transition.map(transition_xml).unwrap_or_default();
+            self.write_cues(0, &mut transition, &mut part);
             let timing = slide
                 .timing
                 .as_ref()
@@ -633,7 +662,7 @@ impl Writer<'_> {
                 let name = format!("/ppt/media/image{}.{extension}", self.next_media);
                 self.next_media += 1;
                 self.media_parts
-                    .push((name.clone(), content_type.to_owned(), bytes));
+                    .push((name.clone(), content_type.to_owned(), bytes.into()));
                 name
             });
         self.media.insert(image, name.clone());
@@ -659,45 +688,6 @@ impl Writer<'_> {
         )
     }
 
-    fn media_rel(
-        &mut self,
-        payload: &super::model::OpaquePayload,
-        kind: MediaKind,
-        part: &mut PartDraft,
-    ) -> String {
-        let rel_type = match kind {
-            MediaKind::Audio => rt::AUDIO,
-            MediaKind::Video => rt::VIDEO,
-        };
-        if payload.bytes.is_empty() {
-            if let Some(target) = &payload.target {
-                return part.relate(rel_type, target.clone(), true);
-            }
-        }
-        let extension = payload
-            .content_type
-            .rsplit_once('/')
-            .map(|(_, value)| match value {
-                "mpeg" => "mp3",
-                "mp4" => "mp4",
-                "x-ms-wma" => "wma",
-                "x-ms-wmv" => "wmv",
-                "quicktime" => "mov",
-                "avi" => "avi",
-                "wav" => "wav",
-                value => value,
-            })
-            .unwrap_or("bin");
-        let name = format!("/ppt/media/media{}.{}", self.next_media, extension);
-        self.next_media += 1;
-        self.media_parts.push((
-            name.clone(),
-            payload.content_type.clone(),
-            payload.bytes.clone(),
-        ));
-        part.relate(rel_type, format!("../media/{}", file_name(&name)), false)
-    }
-
     fn image_rel(&mut self, image: usize, part: &mut PartDraft) -> Result<Option<String>> {
         Ok(self
             .media(image)
@@ -714,10 +704,19 @@ impl Writer<'_> {
     ) -> Result<()> {
         let id = ids.take(shape.id);
         let name = shape.name.clone().unwrap_or_else(|| format!("Shape {id}"));
-        let click = match &shape.click {
+        let mut click = match &shape.click {
             Some(link) => link_xml("a:hlinkClick", link, part),
+            None if matches!(&shape.kind, ShapeKind::Opaque {
+                what: super::model::Opaque::Media, payload: Some(payload), ..
+            } if payload.media_kind == Some(MediaKind::Audio)) =>
+            {
+                r#"<a:hlinkClick r:id="" action="ppaction://media"/>"#.to_owned()
+            },
             None => String::new(),
         };
+        if shape.id != 0 {
+            self.write_cues(shape.id, &mut click, part);
+        }
         let mut c_nv_pr = format!(
             "<p:cNvPr id=\"{id}\" name=\"{}\"{}{}",
             escape(&name),
@@ -932,11 +931,7 @@ impl Writer<'_> {
                     if let Some(payload) = payload
                         && let Some(kind) = payload.media_kind
                     {
-                        let rel = self.media_rel(payload, kind, part);
-                        let tag = match kind {
-                            MediaKind::Audio => "audioFile",
-                            MediaKind::Video => "videoFile",
-                        };
+                        let media = self.media_xml(payload, kind, part);
                         let poster = match fallback {
                             Some(image) => self.image_rel(image.0, part)?.map(|id| {
                                 format!(
@@ -948,7 +943,7 @@ impl Writer<'_> {
                         let sp_pr = self.sp_pr(shape, part)?;
                         let _ = write!(
                             xml,
-                            "<p:pic><p:nvPicPr>{c_nv_pr}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr><a:{tag} r:link=\"{rel}\"/></p:nvPr></p:nvPicPr><p:blipFill>{poster}</p:blipFill>{sp_pr}</p:pic>"
+                            "<p:pic><p:nvPicPr>{c_nv_pr}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr>{media}</p:nvPr></p:nvPicPr><p:blipFill>{poster}</p:blipFill>{sp_pr}</p:pic>"
                         );
                         return Ok(());
                     }
