@@ -86,7 +86,6 @@ impl Shift<'_> {
         sheet: &str,
         local: Option<bool>,
         steps: &[Step<'_>],
-        rule: bool,
     ) -> GridResult<Option<String>> {
         let invalid = "cannot shift this formula or defined name safely";
         // Bound the expression tree, including flat binary chains.
@@ -144,13 +143,6 @@ impl Shift<'_> {
         }
         if blocked {
             return Err(invalid);
-        }
-        if changed
-            && rule
-            && let Some(reason) =
-                litchi_sheet::formula::rule::refusal(litchi_core::FileFormat::Xlsx, &expr)
-        {
-            return Err(reason);
         }
         Ok(changed.then(|| text::print(&expr)))
     }

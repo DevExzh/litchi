@@ -126,12 +126,6 @@ impl Order {
                     ));
                 }
                 if shifted != formula {
-                    if let Some(reason) = litchi_sheet::formula::rule::text_refusal(
-                        litchi_core::FileFormat::Xlsx,
-                        &shifted,
-                    ) {
-                        return Err(refused(reason));
-                    }
                     edits.push((
                         offset..offset + bytes.len(),
                         litchi_core::xml::escape_xml(&shifted),

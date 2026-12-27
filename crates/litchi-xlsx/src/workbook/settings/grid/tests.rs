@@ -436,7 +436,7 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
 }
 
 #[test]
-fn only_rewritten_rule_operands_are_checked() {
+fn moving_an_existing_rule_keeps_its_reference_operators() {
     let test = "SUM((A5,B5))";
     for rule in [
         format!(
@@ -448,20 +448,25 @@ fn only_rewritten_rule_operands_are_checked() {
         format!(
             r#"<conditionalFormatting sqref="C1"><cfRule><iconSet><cfvo type="formula" val="{test}"/></iconSet></cfRule></conditionalFormatting>"#
         ),
+        format!(
+            r#"<extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule><xm:f>{test}</xm:f></x14:cfRule><xm:sqref>C1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
+        ),
+        format!(
+            r#"<extLst><ext uri="{{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}}"><x14:dataValidations><x14:dataValidation><x14:formula1><xm:f>{test}</xm:f></x14:formula1><xm:sqref>C1</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#
+        ),
     ] {
         let body = format!("<sheetData/>{rule}");
         assert!(delete_group(&body, true, &[7]).unwrap().contains(test));
         assert!(
             delete_group(&body, true, &[2])
-                .unwrap_err()
-                .to_string()
-                .contains("union")
+                .unwrap()
+                .contains("SUM((A4,B4))")
+        );
+        let range = body.replace(test, "SUM(A1:INDEX(A1:A5,2))");
+        assert!(
+            delete_group(&range, true, &[2])
+                .unwrap()
+                .contains("SUM(A1:INDEX(A1:A4,2))")
         );
     }
-    let cell = format!(r#"<sheetData><row r="1"><c r="C1"><f>{test}</f></c></row></sheetData>"#);
-    assert!(
-        delete_group(&cell, true, &[2])
-            .unwrap()
-            .contains("SUM((A4,B4))")
-    );
 }
