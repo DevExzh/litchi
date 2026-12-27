@@ -23,8 +23,10 @@
 mod format;
 mod layout;
 mod patch_size;
+mod rename;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
 pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
+pub(crate) use rename::LinkSpellings;
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
@@ -33,6 +35,7 @@ mod tabs;
 
 pub use format::FormatChange;
 pub(crate) use format::{apply as apply_format, check_xf_capacity};
+pub use layout::MIN_VISIBLE_ROW_TWIPS;
 
 use crate::records::{BoundSheetRecord, Encoding, SheetType};
 use crate::workbook::{KeptCells, ValidationWorkbook};
@@ -1332,6 +1335,7 @@ impl Snapshot {
             tab_change: None,
             layout_changes: Vec::new(),
             max_layout_row: None,
+            empty_layout_rows: None,
             source_strings: OnceLock::new(),
         }
     }
@@ -1534,6 +1538,7 @@ enum StructuralChange {
         sheet: usize,
         before: String,
         after: String,
+        links: Box<LinkSpellings>,
     },
 }
 
@@ -1954,6 +1959,7 @@ pub(crate) struct Edit {
     /// Row and column layout transitions, one per row or column.
     layout_changes: Vec<layout::LayoutChange>,
     max_layout_row: Option<(usize, u16)>,
+    empty_layout_rows: Option<(usize, u16, u16, layout::RowState)>,
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
 }
@@ -4180,6 +4186,7 @@ impl Edit {
             sheet,
             before,
             after: name.to_string(),
+            links: Box::default(),
         })
     }
 
@@ -4384,7 +4391,16 @@ impl Edit {
         kind: tabs::TabChangeKind,
         template: Option<&tabs::Template>,
     ) -> Result<()> {
-        let workbook = tabs::rewrite(&self.source.inner.workbook_stream, &kind, template)?;
+        let mut workbook = tabs::rewrite(&self.source.inner.workbook_stream, &kind, template)?;
+        if let tabs::TabChangeKind::Remove { name, .. } = &kind {
+            crate::sheet_features::edit::sheet_links(
+                &mut workbook,
+                &self.source.raw_record_limits()?,
+                name,
+                None,
+                &mut LinkSpellings::default(),
+            )?;
+        }
         let source_names = catalog.iter().map(|tab| tab.name.clone()).collect();
         let target_names = tabs::catalog(&workbook)?
             .into_iter()
@@ -4724,7 +4740,7 @@ impl Edit {
     ///
     /// Returns an error if stream patching, CFB reconstruction, complete XLS
     /// reopen, or typed semantic readback fails.
-    pub(crate) fn commit(self) -> Result<Commit> {
+    pub(crate) fn commit(mut self) -> Result<Commit> {
         if let Some(change) = self.tab_change {
             return commit_tab_change(self.source, *change);
         }
@@ -4751,13 +4767,21 @@ impl Edit {
             .iter()
             .filter(|change| !change.is_noop())
             .collect();
-        let semantic = SemanticPatch::from_transaction(
-            &self.source,
-            &self.changes,
-            &self.structural_changes,
-            &self.resource_changes,
-            &layout,
-        )?;
+        // A rename collects original link spellings as it rewrites the stream.
+        let patch_for = |changes: &[StructuralChange]| {
+            SemanticPatch::from_transaction(
+                &self.source,
+                &self.changes,
+                changes,
+                &self.resource_changes,
+                &layout,
+            )
+        };
+        let semantic = if self.structural_index.renames.is_empty() {
+            Some(patch_for(&self.structural_changes)?)
+        } else {
+            None
+        };
         if changed_cells == 0
             && self.structural_changes.is_empty()
             && self.resource_changes.is_empty()
@@ -4766,7 +4790,7 @@ impl Edit {
             let patch = Patch::new(
                 Arc::clone(&self.source.inner.bytes),
                 Arc::clone(&self.source.inner.bytes),
-                semantic,
+                semantic.ok_or(Error::Internal("missing identity patch"))?,
             );
             return Ok(Commit {
                 snapshot: self.source,
@@ -4834,7 +4858,7 @@ impl Edit {
             workbook_bytes = structural::apply(
                 workbook_bytes,
                 &self.source,
-                &self.structural_changes,
+                &mut self.structural_changes,
                 &self.changes,
                 &self.resource_changes,
                 &layout,
@@ -4842,6 +4866,10 @@ impl Edit {
             )?;
         }
 
+        let semantic = match semantic {
+            Some(patch) => patch,
+            None => patch_for(&self.structural_changes)?,
+        };
         // A coalesced edit may briefly intern a text that is restored by a
         // later command. The final Workbook equality proves that no resource
         // survived publication; do not validate the transient resource ledger
@@ -6493,7 +6521,12 @@ fn append_structural_semantic(
                 sheet_data.name.clone(),
             )
         },
-        StructuralChange::RenameSheet { before, after, .. } => {
+        StructuralChange::RenameSheet {
+            before,
+            after,
+            links,
+            ..
+        } => {
             preconditions.clear();
             preconditions.insert(
                 "sheet_name".to_string(),
@@ -6501,9 +6534,9 @@ fn append_structural_semantic(
             );
             (
                 "sheet.rename",
-                serde_json::Value::String(after.clone()),
+                rename::value(after, &links.restore),
                 "sheet.rename",
-                serde_json::Value::String(before.clone()),
+                rename::value(before, &links.source),
                 after.clone(),
             )
         },
@@ -7154,11 +7187,7 @@ fn apply_semantic_operation(
         "sheet.rename" => {
             let sheet = parse_sheet_target(&operation.target, "name")?;
             let sheet_index = verify_semantic_sheet(source, sheet_names, sheet, operation)?;
-            let name = operation
-                .value
-                .as_str()
-                .ok_or_else(|| Error::InvalidData("sheet rename value is not text".into()))?;
-            transaction.rename_sheet(Selector::Position(Position::new(sheet)), name)?;
+            let name = rename::stage(transaction, sheet, &operation.value)?;
             sheet_names[sheet_index] = name.to_string();
             Ok(())
         },
@@ -9904,13 +9933,18 @@ fn structural_changes_equal(left: &StructuralChange, right: &StructuralChange) -
                 sheet: left_sheet,
                 before: left_before,
                 after: left_after,
+                links: left_links,
             },
             StructuralChange::RenameSheet {
                 sheet: right_sheet,
                 before: right_before,
                 after: right_after,
+                links: right_links,
             },
-        ) => (left_sheet, left_before, left_after) == (right_sheet, right_before, right_after),
+        ) => {
+            (left_sheet, left_before, left_after, left_links)
+                == (right_sheet, right_before, right_after, right_links)
+        },
         _ => false,
     }
 }

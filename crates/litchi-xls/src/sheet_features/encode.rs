@@ -40,7 +40,7 @@ fn utf16z(out: &mut Vec<u8>, text: &str) {
 
 /// A `HyperlinkString`: its length in characters (with the NUL) and the
 /// NUL-terminated UTF-16 text.
-fn hyperlink_string(out: &mut Vec<u8>, text: &str) -> Result<()> {
+pub(super) fn hyperlink_string(out: &mut Vec<u8>, text: &str) -> Result<()> {
     if text.contains('\0') {
         return Err(invalid("a hyperlink string contains NUL"));
     }

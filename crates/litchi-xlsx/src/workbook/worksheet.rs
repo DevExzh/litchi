@@ -152,7 +152,73 @@ impl DataBarMarkup {
     }
 }
 
+/// Presence hints for worksheet rules outside the cell grid.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct RuleMarkup {
+    /// The sheet may contain data validations.
+    pub validations: bool,
+    /// Print options outside page orientation and margins.
+    pub print_options: bool,
+    /// Page setup attributes beyond orientation.
+    pub page_setup: bool,
+    /// Worksheet protection restrictions beyond the master switch and verifier.
+    pub restrictions: bool,
+}
+
+impl RuleMarkup {
+    pub(crate) fn probe(xml: &[u8]) -> Self {
+        use memchr::memmem;
+        // Use only opening tags from the cached worksheet projection.
+        #[inline(never)]
+        fn extra(xml: &[u8], name: &[u8], known: &[&[u8]]) -> bool {
+            let Some(at) = memmem::find(xml, name) else {
+                return false;
+            };
+            let tail = &xml[at + name.len()..];
+            let Some(end) = memchr::memchr(b'>', tail) else {
+                return true;
+            };
+            tail[..end].split(u8::is_ascii_whitespace).any(|a| {
+                a.split(|&b| b == b'=')
+                    .next()
+                    .is_some_and(|key| !key.is_empty() && key != b"/" && !known.contains(&key))
+            })
+        }
+        Self {
+            print_options: extra(xml, b"printOptions", &[]),
+            page_setup: extra(
+                xml,
+                b"pageSetup",
+                &[b"orientation", b"fitToWidth", b"fitToHeight"],
+            ),
+            restrictions: extra(
+                xml,
+                b"sheetProtection",
+                &[
+                    b"sheet",
+                    b"password",
+                    b"algorithmName",
+                    b"hashValue",
+                    b"saltValue",
+                    b"spinCount",
+                    b"formatCells",
+                    b"insertRows",
+                    b"sort",
+                    b"autoFilter",
+                ],
+            ),
+            validations: memmem::find(xml, b"dataValidation").is_some(),
+        }
+    }
+}
+
 impl Worksheet {
+    /// Inspect worksheet rule markup without parsing rules or loading styles.
+    pub fn rule_markup(&self) -> Result<RuleMarkup> {
+        Ok(RuleMarkup::probe(xml(self)?))
+    }
+
     /// Check for classic and extended data bars without loading styles.
     pub fn data_bar_markup(&self) -> Result<DataBarMarkup> {
         Ok(DataBarMarkup::probe(xml(self)?))
@@ -178,6 +244,21 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
 }
 
 impl Worksheet {
+    /// The sole pivot with replay options, if present. Checks the definition
+    /// for those options before loading a cache.
+    pub fn replay_pivot(&self) -> Result<Option<crate::pivot::Report>> {
+        use crate::pivot::reader::reports;
+        let pkg = &self.owner.package;
+        let names = reports::table_names(pkg.get_part(self.part_uri())?.rels())?;
+        let [uri] = names.as_slice() else {
+            return Ok(None);
+        };
+        if !reports::candidate(pkg.get_part(uri)?.blob()) {
+            return Ok(None);
+        }
+        reports::eager(pkg, uri, self.name(), &Default::default()).map(Some)
+    }
+
     /// The kinds of content this worksheet stores besides its cells, from
     /// its tags and relationships alone.
     ///
