@@ -150,3 +150,34 @@ fn moving_a_link_target_keeps_the_show_order() {
         source.presentation().unwrap().hyperlinks().unwrap()
     );
 }
+
+#[test]
+fn a_duplicate_shares_links_but_not_custom_show_membership() {
+    let mut writer = writer::Builder::new();
+    let link = writer.add_hyperlink(writer::Hyperlink::slide(2));
+    let source = writer.add_slide().unwrap();
+    writer
+        .add_textbox(source, 10, 10, 200, 40, "Source")
+        .unwrap();
+    writer.set_last_shape_hyperlink(source, link).unwrap();
+    writer.add_slide().unwrap();
+    writer.add_custom_show(writer::CustomShow::new("original", &[0, 1]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut bytes).unwrap();
+    let source = Package::from_bytes(bytes.get_ref()).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.duplicate_slide(Position::new(0), Position::new(1))
+        .unwrap();
+    let copied = edit.commit().unwrap().into_package();
+    assert_eq!(shows(&copied), shows(&source));
+    let mut edit = copied.edit().unwrap();
+    edit.remove_slide(Position::new(0)).unwrap();
+    let kept = edit.commit().unwrap().into_package();
+    let view = kept.presentation().unwrap();
+    let shape = view.slide_at(0).unwrap().unwrap().shapes().unwrap()[0].id();
+    assert_eq!(
+        view.shape_click(0, shape).unwrap().unwrap().target,
+        litchi_ppt::hyperlink::Target::Slide(Position::new(1))
+    );
+    assert_eq!(view.custom_shows().unwrap()[0].slide_indices, [1]);
+}
