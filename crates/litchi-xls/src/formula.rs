@@ -991,6 +991,10 @@ impl<'a> FormulaDecoder<'a> {
                 })?;
                 self.push_text("_")
             },
+            0x2a | 0x2b if self.scan == ReferenceScan::Render => {
+                self.skip(if base == 0x2a { 4 } else { 8 })?;
+                self.push_text("#REF!")
+            },
             0x28 if self.scan == ReferenceScan::Workbook => self.skip(6),
             0x21 => {
                 let index = self.u16()?;

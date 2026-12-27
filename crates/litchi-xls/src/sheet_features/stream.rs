@@ -640,7 +640,7 @@ impl Sheet {
 }
 
 /// Build one record with its header; payloads above 8,224 bytes are refused.
-pub(super) fn record(kind: u16, payload: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn record(kind: u16, payload: &[u8]) -> Result<Vec<u8>> {
     let length = u16::try_from(payload.len())
         .ok()
         .filter(|length| *length <= 8_224)

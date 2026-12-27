@@ -30,7 +30,7 @@ pub(crate) use rename::LinkSpellings;
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
-pub(crate) use structural::{references_name_from, write_run_strings};
+pub(crate) use structural::{Band, references_name_from, shift_cells, write_run_strings};
 mod tabs;
 
 pub use format::FormatChange;

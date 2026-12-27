@@ -1,0 +1,177 @@
+//! Rebuild the worksheet's changed range lists together. References in
+//! rule expressions have already been visited by the workbook pass.
+use super::*;
+use crate::sheet_features::{cond_fmt_header, record, ref8};
+
+const DVAL: u16 = 0x01b2;
+
+fn read(p: &[u8]) -> Result<Area> {
+    Ok(Area::new(
+        binary::read_u16_le_at(p, 0)?,
+        binary::read_u16_le_at(p, 4)?,
+        binary::read_u16_le_at(p, 2)?,
+        binary::read_u16_le_at(p, 6)?,
+    ))
+}
+
+impl Band {
+    fn ranges(self, p: &[u8], merge: bool) -> Result<Vec<Area>> {
+        let count = usize::from(binary::read_u16_le_at(p, 0)?);
+        if count == 0 || p.len() != 2 + count * 8 {
+            return Err(refused("invalid XLS range list"));
+        }
+        let mut out = Vec::with_capacity(count);
+        for bytes in p[2..].chunks_exact(8) {
+            let a = read(bytes)?;
+            if merge {
+                let [start, end, lo, hi] = self.axes(self.area);
+                let [first, last, x, y] = self.axes(a);
+                if self.touches(a) && (x < lo || y > hi) {
+                    return Err(refused("shift would split a merged range"));
+                }
+                if self.touches(a) && self.insert && start <= first {
+                    self.moved(self.rect(last, last, y, y))?;
+                }
+                let to = if self.touches(a) && !self.insert && first > end {
+                    let n = end - start + 1;
+                    Some(self.rect(first - n, last - n, x, y))
+                } else {
+                    self.moved(a)?
+                };
+                if let Some(to) = to
+                    && to != Area::cell(to.first_row, to.first_column)
+                {
+                    out.push(to);
+                }
+            } else {
+                self.pieces(a, &mut out)?;
+            }
+        }
+        Ok(out)
+    }
+
+    pub(super) fn features(self, sheet: &[u8]) -> Result<Vec<u8>> {
+        let mut output = Vec::new();
+        let mut start = 0;
+        let mut dval = None;
+        let mut validations = 0u32;
+        let mut skip = 0;
+        let mut extensions = BTreeMap::new();
+        for (_, r) in top_level(&raw_records(sheet)?) {
+            let p = &sheet[r.start + 4..r.end];
+            let k = r.kind;
+            if k == DVAL {
+                if p.len() < 18 {
+                    return Err(refused("invalid XLS validation header"));
+                }
+                dval = Some((output.len() + r.start - start, r.end - r.start));
+            }
+            if !matches!(
+                k,
+                MERGED_CELLS
+                    | HLINK
+                    | HLINK_TOOLTIP
+                    | DV
+                    | CONDFMT
+                    | rules::CONDFMT12
+                    | rules::CFEX
+            ) && skip == 0
+            {
+                continue;
+            }
+            output.extend_from_slice(&sheet[start..r.start]);
+            start = r.end;
+            let mut bytes = Vec::new();
+            match k {
+                CF | rules::CF12 if skip > 0 => {
+                    skip -= 1;
+                    continue;
+                },
+                HLINK | HLINK_TOOLTIP => {
+                    let at = if k == HLINK { 0 } else { 2 };
+                    let a = read(
+                        p.get(at..)
+                            .ok_or_else(|| refused("invalid hyperlink range"))?,
+                    )?;
+                    let mut parts = Vec::new();
+                    self.pieces(a, &mut parts)?;
+                    if parts.len() > 1 {
+                        return Err(refused("shift would split a hyperlink"));
+                    }
+                    for part in parts {
+                        bytes.clear();
+                        bytes.extend_from_slice(&p[..at]);
+                        ref8(&mut bytes, part);
+                        bytes.extend_from_slice(&p[at + 8..]);
+                        output.extend(record(k, &bytes)?);
+                    }
+                    continue;
+                },
+                DV | MERGED_CELLS => {
+                    let at = if k == DV {
+                        crate::data_validation::operand_layout(p)?.1
+                    } else {
+                        0
+                    };
+                    let areas = self.ranges(&p[at..], k == MERGED_CELLS)?;
+                    if areas.is_empty() {
+                        continue;
+                    }
+                    if k == DV {
+                        validations += 1;
+                    }
+                    bytes.extend_from_slice(&p[..at]);
+                    bytes.extend_from_slice(&(areas.len() as u16).to_le_bytes());
+                    for a in areas {
+                        ref8(&mut bytes, a);
+                    }
+                },
+                CONDFMT | rules::CONDFMT12 => {
+                    let at = if k == CONDFMT { 0 } else { 12 };
+                    let areas = self.ranges(
+                        p.get(at + 12..)
+                            .ok_or_else(|| refused("invalid conditional format"))?,
+                        false,
+                    )?;
+                    let count = binary::read_u16_le_at(p, at)?;
+                    let flags = binary::read_u16_le_at(p, at + 2)?;
+                    if areas.is_empty() {
+                        skip = count;
+                        extensions.insert(flags >> 1, None);
+                        continue;
+                    }
+                    let body = cond_fmt_header(&areas, count, flags >> 1, flags & 1 != 0)?;
+                    extensions.insert(flags >> 1, Some(body[4..12].to_vec()));
+                    if at != 0 {
+                        bytes.extend_from_slice(&p[..4]);
+                        bytes.extend_from_slice(&body[4..12]);
+                    }
+                    bytes.extend(body);
+                },
+                rules::CFEX => {
+                    let id = binary::read_u16_le_at(p, 16)?;
+                    let Some(range) = extensions
+                        .get(&id)
+                        .ok_or_else(|| refused("unmatched conditional format extension"))?
+                    else {
+                        skip = u16::from(binary::read_u32_le_at(p, 12)? != 0);
+                        continue;
+                    };
+                    bytes.extend_from_slice(p);
+                    bytes[4..12].copy_from_slice(range);
+                },
+                _ => return Err(refused("incomplete conditional format")),
+            }
+            output.extend(record(k, &bytes)?);
+        }
+        output.extend_from_slice(&sheet[start..]);
+        if let Some((at, len)) = dval {
+            if validations == 0 {
+                output.drain(at..at + len);
+            } else {
+                output[at + 18..at + 22].copy_from_slice(&validations.to_le_bytes());
+            }
+        }
+        Ok(output)
+    }
+}
