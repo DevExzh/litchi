@@ -1509,21 +1509,7 @@ impl Doc {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, Path<'static>)> {
-        for (key, _) in props.iter() {
-            if !super::spec::PARAGRAPH_PROPS
-                .iter()
-                .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
-            {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "unsupported DOC paragraph addition property",
-                )
-                .with_property_wire(key.as_str().to_owned())
-                .with_format(FileFormat::Doc));
-            }
-        }
-        decoration::check_keys(props)?;
-        let mut assignment = Assignment::parse(props, false)?;
+        let mut assignment = Assignment::for_add(props)?;
         if let Some(ParagraphValue::List { adding, .. }) = assignment.layout.first_mut() {
             *adding = true;
         }

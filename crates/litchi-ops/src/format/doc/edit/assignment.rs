@@ -11,6 +11,24 @@ use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
 impl Assignment {
+    pub(super) fn for_add(props: &Props<'_>) -> Result<Self> {
+        for (key, _) in props.iter() {
+            if !super::super::spec::PARAGRAPH_PROPS
+                .iter()
+                .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
+            {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "unsupported DOC paragraph addition property",
+                )
+                .with_property_wire(key.as_str().to_owned())
+                .with_format(FileFormat::Doc));
+            }
+        }
+        decoration::check_keys(props)?;
+        Self::parse(props, false)
+    }
+
     pub(super) fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
         let mut assignment = Self::default();
         // Remember the original spelling for diagnostics. Each format
