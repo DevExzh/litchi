@@ -1527,14 +1527,14 @@ enum StructuralChange {
         start: u16,
         count: u16,
         insert: bool,
-        edge_merges: Option<DiagnosticFingerprint>,
+        edges: Option<Box<structural::History>>,
     },
     Columns {
         sheet: usize,
         start: u8,
         count: u8,
         insert: bool,
-        edge_merges: Option<DiagnosticFingerprint>,
+        edges: Option<Box<structural::History>>,
     },
     RenameSheet {
         sheet: usize,
@@ -4429,7 +4429,7 @@ impl Edit {
         start: u16,
         count: u16,
         insert: bool,
-        restore: Option<&str>,
+        restore: Option<&PatchOperation>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4444,7 +4444,7 @@ impl Edit {
             ));
         }
         let sheet = self.require_sheet(selector, "row operation")?;
-        let edge_merges = structural::certify_shift(
+        let edges = structural::certify_shift(
             &self.source,
             sheet,
             structural::AxisShift::Rows {
@@ -4456,7 +4456,7 @@ impl Edit {
         )?;
         self.stage_structural(StructuralChange::Rows {
             sheet,
-            edge_merges,
+            edges,
             start,
             count,
             insert,
@@ -4469,7 +4469,7 @@ impl Edit {
         start: u8,
         count: u8,
         insert: bool,
-        restore: Option<&str>,
+        restore: Option<&PatchOperation>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4484,7 +4484,7 @@ impl Edit {
             ));
         }
         let sheet = self.require_sheet(selector, "column operation")?;
-        let edge_merges = structural::certify_shift(
+        let edges = structural::certify_shift(
             &self.source,
             sheet,
             structural::AxisShift::Columns {
@@ -4496,7 +4496,7 @@ impl Edit {
         )?;
         self.stage_structural(StructuralChange::Columns {
             sheet,
-            edge_merges,
+            edges,
             start,
             count,
             insert,
@@ -6588,21 +6588,16 @@ fn append_structural_semantic(
     );
     if let StructuralChange::Rows {
         insert,
-        edge_merges: Some(merges),
+        edges: Some(history),
         ..
     }
     | StructuralChange::Columns {
         insert,
-        edge_merges: Some(merges),
+        edges: Some(history),
         ..
     } = change
     {
-        let fields = if *insert {
-            &mut preconditions
-        } else {
-            &mut inverse_preconditions
-        };
-        fields.insert("edge_merges".into(), merges.as_hex().into());
+        history.write(*insert, &mut preconditions, &mut inverse_preconditions);
     }
     let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
         .map_err(patch_error)?;
@@ -7187,20 +7182,13 @@ fn apply_semantic_operation(
             let (sheet, start) = parse_axis_target(&operation.target, "rows")?;
             verify_semantic_sheet(source, sheet_names, sheet, operation)?;
             let count = parse_count(&operation.value, "row")?;
-            if operation.op == "rows.insert" {
-                transaction.stage_rows(
-                    Selector::Position(Position::new(sheet)),
-                    start,
-                    count,
-                    true,
-                    operation
-                        .preconditions
-                        .get("edge_merges")
-                        .and_then(serde_json::Value::as_str),
-                )
-            } else {
-                transaction.delete_rows(Selector::Position(Position::new(sheet)), start, count)
-            }
+            transaction.stage_rows(
+                Selector::Position(Position::new(sheet)),
+                start,
+                count,
+                operation.op == "rows.insert",
+                Some(operation),
+            )
         },
         "columns.insert" | "columns.delete" => {
             let (sheet, start) = parse_axis_target(&operation.target, "columns")?;
@@ -7209,20 +7197,13 @@ fn apply_semantic_operation(
                 .map_err(|_error| Error::InvalidData("column patch start exceeds u8".into()))?;
             let count = u8::try_from(parse_count(&operation.value, "column")?)
                 .map_err(|_error| Error::InvalidData("column patch count exceeds u8".into()))?;
-            if operation.op == "columns.insert" {
-                transaction.stage_columns(
-                    Selector::Position(Position::new(sheet)),
-                    start,
-                    count,
-                    true,
-                    operation
-                        .preconditions
-                        .get("edge_merges")
-                        .and_then(serde_json::Value::as_str),
-                )
-            } else {
-                transaction.delete_columns(Selector::Position(Position::new(sheet)), start, count)
-            }
+            transaction.stage_columns(
+                Selector::Position(Position::new(sheet)),
+                start,
+                count,
+                operation.op == "columns.insert",
+                Some(operation),
+            )
         },
         "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" => {
             apply_tab_semantic(source, transaction, operation)
@@ -9943,40 +9924,40 @@ fn structural_changes_equal(left: &StructuralChange, right: &StructuralChange) -
         (
             StructuralChange::Rows {
                 sheet: left_sheet,
-                edge_merges: left_merges,
+                edges: left_edges,
                 start: left_start,
                 count: left_count,
                 insert: left_insert,
             },
             StructuralChange::Rows {
                 sheet: right_sheet,
-                edge_merges: right_merges,
+                edges: right_edges,
                 start: right_start,
                 count: right_count,
                 insert: right_insert,
             },
         ) => {
-            left_merges == right_merges
+            left_edges == right_edges
                 && (left_sheet, left_start, left_count, left_insert)
                     == (right_sheet, right_start, right_count, right_insert)
         },
         (
             StructuralChange::Columns {
                 sheet: left_sheet,
-                edge_merges: left_merges,
+                edges: left_edges,
                 start: left_start,
                 count: left_count,
                 insert: left_insert,
             },
             StructuralChange::Columns {
                 sheet: right_sheet,
-                edge_merges: right_merges,
+                edges: right_edges,
                 start: right_start,
                 count: right_count,
                 insert: right_insert,
             },
         ) => {
-            left_merges == right_merges
+            left_edges == right_edges
                 && (left_sheet, left_start, left_count, left_insert)
                     == (right_sheet, right_start, right_count, right_insert)
         },

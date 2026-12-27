@@ -62,6 +62,7 @@ fn workbook(rect: &[u8]) -> Vec<u8> {
 
 #[test]
 fn dependencies_move_together_on_both_axes() {
+    let edges = &mut EdgeCursor::default();
     for (rows, end) in [(true, u16::MAX), (false, 255)] {
         for (first, at, expected) in [
             (end - 2, end - 4, (end - 3, end)),
@@ -77,17 +78,17 @@ fn dependencies_move_together_on_both_axes() {
             for (insert, want) in [(false, &after), (true, &before)] {
                 let action = shift(rows, at, insert);
                 let records = raw_records(&sheet).unwrap();
-                rules::patch_rule_records(&mut sheet, &records, action).unwrap();
+                rules::patch_rule_records(&mut sheet, &records, action, edges).unwrap();
                 for record in records {
                     let data = &mut sheet[record.start + 4..record.end];
                     match record.kind {
-                        HLINK => patch_hyperlink(data, action).unwrap(),
-                        HLINK_TOOLTIP => patch_hyperlink_tooltip(data, action).unwrap(),
+                        HLINK => patch_hyperlink(data, action, edges).unwrap(),
+                        HLINK_TOOLTIP => patch_hyperlink_tooltip(data, action, edges).unwrap(),
                         _ => {},
                     }
                 }
                 assert_eq!(sheet, rules_and_links(want));
-                patch_workbook_dependencies(&mut book, 0, &SourceLimits::default(), action)
+                patch_workbook_dependencies(&mut book, 0, &SourceLimits::default(), action, edges)
                     .unwrap();
                 assert_eq!(book, workbook(want));
             }
@@ -97,6 +98,7 @@ fn dependencies_move_together_on_both_axes() {
 
 #[test]
 fn merges_and_comments_follow_their_cells() {
+    let edges = &mut EdgeCursor::default();
     for (rows, end) in [(true, u16::MAX), (false, 255)] {
         let mut note = if rows { [end, 4] } else { [4, end] }
             .map(u16::to_le_bytes)
@@ -107,11 +109,11 @@ fn merges_and_comments_follow_their_cells() {
 
         let merged = |first, last| [&[1, 0][..], &area(rows, first, last)].concat();
         let mut data = merged(end - 1, end);
-        patch_merged_cells(&mut data, shift(rows, end - 3, false)).unwrap();
+        patch_merged_cells(&mut data, shift(rows, end - 3, false), edges).unwrap();
         assert_eq!(data, merged(end - 2, end - 1));
-        patch_merged_cells(&mut data, shift(rows, end - 3, true)).unwrap();
+        patch_merged_cells(&mut data, shift(rows, end - 3, true), edges).unwrap();
         assert_eq!(data, merged(end - 1, end));
-        let error = patch_merged_cells(&mut data, shift(rows, end - 3, true)).unwrap_err();
+        let error = patch_merged_cells(&mut data, shift(rows, end - 3, true), edges).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -124,12 +126,12 @@ fn merges_and_comments_follow_their_cells() {
         let mut pair = merged(end - 1, end);
         let other = if rows { 8 } else { 4 };
         pair[other..other + 2].copy_from_slice(&1u16.to_le_bytes());
-        let error = patch_merged_cells(&mut pair, shift(rows, end, false)).unwrap_err();
+        let error = patch_merged_cells(&mut pair, shift(rows, end, false), edges).unwrap_err();
         assert!(error.to_string().contains("merged range"), "{error}");
 
         let mut data = merged(end - 2, end);
         for at in [end - 1, end] {
-            patch_merged_cells(&mut data, shift(rows, at, false)).unwrap();
+            patch_merged_cells(&mut data, shift(rows, at, false), edges).unwrap();
             assert_eq!(data, merged(end - 2, end));
         }
     }
@@ -239,6 +241,75 @@ fn only_the_stored_inverse_can_put_back_lines_inside_an_edge_merge() {
         assert!(
             undone.package().cell_values().unwrap().workbook_stream()
                 == book.cell_values().unwrap().workbook_stream()
+        );
+    }
+}
+
+#[test]
+fn insertion_inside_a_merge_that_reaches_the_edge_is_reversible() {
+    for rows in [true, false] {
+        let mut b = Builder::new();
+        let sheet = b.add_worksheet("Data").unwrap();
+        if rows {
+            b.merge_cells(sheet, 65532, 65534, 1, 2).unwrap();
+        } else {
+            b.merge_cells(sheet, 1, 2, 252, 254).unwrap();
+        }
+        let source = Package::from_bytes(&b.build().unwrap().to_bytes().unwrap()).unwrap();
+        let mut edit = source.edit().unwrap();
+        if rows {
+            edit.insert_rows(0, 65533, 1)
+        } else {
+            edit.insert_columns(0, 253, 1)
+        }
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        let wire = commit
+            .patch()
+            .inverse()
+            .semantic()
+            .to_deterministic_json()
+            .unwrap();
+        let undo = SemanticPatch::from_deterministic_json(&wire).unwrap();
+        let restored = commit.package().apply_semantic(&undo).unwrap();
+        assert!(
+            restored.package().cell_values().unwrap().workbook_stream()
+                == source.cell_values().unwrap().workbook_stream()
+        );
+        let redo = restored
+            .package()
+            .apply_semantic(restored.patch().inverse().semantic())
+            .unwrap();
+        assert!(
+            redo.package().cell_values().unwrap().workbook_stream()
+                == commit.package().cell_values().unwrap().workbook_stream()
+        );
+    }
+}
+
+#[test]
+fn axis_patches_without_edge_fields_still_apply() {
+    let mut b = Builder::new();
+    let sheet = b.add_worksheet("Data").unwrap();
+    b.write_number(sheet, 8, 8, 1.).unwrap();
+    let source = Package::from_bytes(&b.build().unwrap().to_bytes().unwrap()).unwrap();
+    for axis in ["rows", "columns"] {
+        let wire=concat!(
+            r#"{"format":"litchi-xls.cell-values","forward_blobs":[],"operations":[{"#,
+            r#""forward":{"op":"rows.insert","preconditions":{"sheet_name":"Data"},"target":"sheet/0/rows/2","value":{"count":1}},"#,
+            r#""inverse":{"op":"rows.delete","preconditions":{"sheet_name":"Data"},"target":"sheet/0/rows/2","value":{"count":1}}}],"#,
+            r#""reverse_blobs":[],"version":1}"#
+        ).replace("rows",axis);
+        let patch = SemanticPatch::from_deterministic_json(wire.as_bytes()).unwrap();
+        let commit = source.apply_semantic(&patch).unwrap();
+        assert_eq!(
+            commit.patch().semantic().to_deterministic_json().unwrap(),
+            wire.as_bytes()
+        );
+        let undone = commit.package().apply_semantic(&patch.inverse()).unwrap();
+        assert!(
+            undone.package().cell_values().unwrap().workbook_stream()
+                == source.cell_values().unwrap().workbook_stream()
         );
     }
 }

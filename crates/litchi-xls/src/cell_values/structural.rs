@@ -243,8 +243,11 @@ pub(super) fn update_shared_strings(
     )
 }
 
+mod edge_history;
 #[cfg(test)]
 mod edge_tests;
+use edge_history::Cursor as EdgeCursor;
+pub(super) use edge_history::History;
 mod pivots;
 mod ranges;
 
@@ -1111,8 +1114,8 @@ pub(super) fn certify_shift(
     source: &super::Snapshot,
     sheet: usize,
     shift: AxisShift,
-    restore: Option<&str>,
-) -> Result<Option<super::DiagnosticFingerprint>> {
+    restore: Option<&litchi_core::patch::PatchOperation>,
+) -> Result<Option<Box<History>>> {
     let workbook = &source.inner.workbook_stream;
     let workbook_index = source
         .inner
@@ -1129,7 +1132,10 @@ pub(super) fn certify_shift(
         .map_err(|_error| Error::Allocation("certifying workbook dependencies"))?;
     candidate.extend_from_slice(workbook);
     let limits = source.raw_record_limits()?;
-    patch_workbook_dependencies(&mut candidate, workbook_index, &limits, shift)?;
+    let mut history = History::read(restore)?;
+    let mut book = history.book.record();
+    patch_workbook_dependencies(&mut candidate, workbook_index, &limits, shift, &mut book)?;
+    book.finish()?;
     let bounds = bound_sheets(workbook)?;
     let bound = bounds
         .get(workbook_index)
@@ -1148,13 +1154,20 @@ pub(super) fn certify_shift(
         Error::InvalidData("worksheet dependency range is outside Workbook".into())
     })?;
     let mut merges = Vec::new();
+    let mut sheet = history.sheet.record();
     certify_coordinate_shift(
         worksheet,
         &raw_records(worksheet)?,
         shift,
+        &mut sheet,
         Some(&mut merges),
     )?;
-    ranges::check_restore(shift, &merges, restore)
+    sheet.finish()?;
+    let expected = restore
+        .and_then(|op| op.preconditions.get("edge_merges"))
+        .and_then(serde_json::Value::as_str);
+    history.merges = ranges::check_restore(shift, &merges, expected)?;
+    Ok((history != History::default()).then(|| Box::new(history)))
 }
 
 fn resource_insert(resource: &super::ResourceChange) -> bool {
@@ -1998,7 +2011,9 @@ fn rewrite_worksheet(
     let limits = source.raw_record_limits()?;
     for operation in operations {
         if let Some(shift) = axis_shift(operation) {
-            patch_workbook_dependencies(workbook, workbook_index, &limits, shift)?;
+            let mut book = EdgeCursor::replay(operation, |h| &h.book);
+            patch_workbook_dependencies(workbook, workbook_index, &limits, shift, &mut book)?;
+            book.finish()?;
         }
     }
     let bounds = bound_sheets(workbook)?;
@@ -2137,6 +2152,7 @@ fn patch_3d_references(
     tab: usize,
     shift: AxisShift,
     name_formula: bool,
+    edges: &mut EdgeCursor<'_>,
 ) -> Result<bool> {
     let references = crate::formula::formula_reference_spans(tokens).ok_or_else(|| {
         Error::refused(
@@ -2186,7 +2202,7 @@ fn patch_3d_references(
                 ));
             }
         }
-        patch_reference_span(tokens, span, shift)?;
+        patch_reference_span(tokens, span, shift, edges)?;
     }
     Ok(touched)
 }
@@ -2204,6 +2220,7 @@ fn patch_workbook_dependencies(
     tab: usize,
     limits: &SourceLimits,
     shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
 ) -> Result<()> {
     // AutoFilter keeps column positions relative to a filter range this
     // owner does not shift; it stays refused in the shifted worksheet and
@@ -2306,7 +2323,7 @@ fn patch_workbook_dependencies(
                 } else {
                     shift
                 };
-                let touched = patch_3d_references(tokens, &sheets, tab, general, true)?;
+                let touched = patch_3d_references(tokens, &sheets, tab, general, true, edges)?;
                 if let Some(source) = source
                     && touched
                 {
@@ -2342,7 +2359,7 @@ fn patch_workbook_dependencies(
                         "row/column movement cannot close a sheet-less chart reference",
                     ));
                 }
-                patch_3d_references(tokens, &sheets, tab, shift, false)?;
+                patch_3d_references(tokens, &sheets, tab, shift, false, edges)?;
             },
             FORMULA => {
                 let payload = workbook
@@ -2352,7 +2369,7 @@ fn patch_workbook_dependencies(
                 let tokens = &mut payload[22..22 + length];
                 // A PtgExp or PtgTbl cell holds no 3-D reference.
                 if formula_anchor(tokens).is_none() {
-                    patch_3d_references(tokens, &sheets, tab, shift, false)?;
+                    patch_3d_references(tokens, &sheets, tab, shift, false, edges)?;
                 }
             },
             HLINK => {
@@ -2401,13 +2418,13 @@ fn patch_workbook_dependencies(
                 let tokens = payload
                     .get_mut(tokens_at..tokens_at + length)
                     .ok_or_else(|| Error::InvalidData("formula tokens are truncated".into()))?;
-                rules::patch_rule_3d_references(tokens, &sheets, tab, shift)?;
+                rules::patch_rule_3d_references(tokens, &sheets, tab, shift, edges)?;
             },
             CF | rules::CF12 | DV if reachable => {
                 let payload = workbook
                     .get_mut(payload_start..record.end)
                     .ok_or_else(|| Error::InvalidData("rule payload is truncated".into()))?;
-                rules::patch_rule_record_3d(record.kind, payload, &sheets, tab, shift)?;
+                rules::patch_rule_record_3d(record.kind, payload, &sheets, tab, shift, edges)?;
             },
             _ => {},
         }
@@ -2422,17 +2439,17 @@ const DV: u16 = 0x01be;
 /// Shifts a `CondFmt` record (`[MS-XLS]` 2.4.42): its bounding range and
 /// every range of its `sqref`. Its `CF` rules are certified separately
 /// (`cf_formulas`).
-fn patch_condfmt(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_condfmt(payload: &mut [u8], shift: AxisShift, edges: &mut EdgeCursor<'_>) -> Result<()> {
     if payload.len() < 14 {
         return Err(Error::InvalidData("CondFmt record is truncated".into()));
     }
-    patch_ref8(&mut payload[4..12], shift)?;
-    patch_sqref(&mut payload[12..], shift)
+    patch_ref8(&mut payload[4..12], shift, edges)?;
+    patch_sqref(&mut payload[12..], shift, edges)
 }
 
 /// Shifts every `Ref8U` of a `SqRefU` (count, then the ranges), which must
 /// fill `payload`.
-fn patch_sqref(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_sqref(payload: &mut [u8], shift: AxisShift, edges: &mut EdgeCursor<'_>) -> Result<()> {
     let count = usize::from(binary::read_u16_le_at(payload, 0)?);
     if payload.len() != 2 + count * 8 {
         return Err(Error::refused(
@@ -2442,7 +2459,7 @@ fn patch_sqref(payload: &mut [u8], shift: AxisShift) -> Result<()> {
         ));
     }
     for range in payload[2..].as_chunks_mut::<8>().0.iter_mut() {
-        patch_ref8(range, shift)?;
+        patch_ref8(range, shift, edges)?;
     }
     Ok(())
 }
@@ -2612,7 +2629,9 @@ fn rebuild_sheet(
     if shifting {
         for operation in operations {
             if let Some(shift) = axis_shift(operation) {
-                certify_coordinate_shift(worksheet, &records, shift, None)?;
+                let mut edges = EdgeCursor::replay(operation, |h| &h.sheet);
+                certify_coordinate_shift(worksheet, &records, shift, &mut edges, None)?;
+                edges.finish()?;
             }
         }
     }
@@ -3099,6 +3118,8 @@ fn patch_coordinate_dependencies(
         let Some(shift) = axis_shift(operation) else {
             continue;
         };
+        let mut cursor = EdgeCursor::replay(operation, |h| &h.sheet);
+        let edges = &mut cursor;
         let mut rules = false;
         for record in &records {
             let payload_start = record
@@ -3111,16 +3132,16 @@ fn patch_coordinate_dependencies(
                     Error::InvalidData("coordinate record payload is truncated".into())
                 })?;
             match record.kind {
-                FORMULA => patch_formula_references(payload, shift)?,
-                SHARED_FORMULA => patch_shared_formula(payload, shift)?,
+                FORMULA => patch_formula_references(payload, shift, edges)?,
+                SHARED_FORMULA => patch_shared_formula(payload, shift, edges)?,
                 // Their ranges moved with their rows (`shift_rows`,
                 // `shift_columns`).
-                ARRAY => rules::patch_array_formula(payload, shift)?,
+                ARRAY => rules::patch_array_formula(payload, shift, edges)?,
                 TABLE => rules::patch_table_inputs(payload, shift)?,
                 kind if rules::RULE_RECORDS.contains(&kind) => rules = true,
-                MERGED_CELLS => patch_merged_cells(payload, shift)?,
-                HLINK => patch_hyperlink(payload, shift)?,
-                HLINK_TOOLTIP => patch_hyperlink_tooltip(payload, shift)?,
+                MERGED_CELLS => patch_merged_cells(payload, shift, edges)?,
+                HLINK => patch_hyperlink(payload, shift, edges)?,
+                HLINK_TOOLTIP => patch_hyperlink_tooltip(payload, shift, edges)?,
                 COL_INFO => patch_col_info(payload, shift)?,
                 NOTE => patch_note(payload, shift)?,
                 VERTICAL_PAGE_BREAKS => patch_vertical_breaks(payload, shift)?,
@@ -3129,8 +3150,9 @@ fn patch_coordinate_dependencies(
             }
         }
         if rules {
-            rules::patch_rule_records(worksheet, &records, shift)?;
+            rules::patch_rule_records(worksheet, &records, shift, edges)?;
         }
+        cursor.finish()?;
         let sizes = match source {
             Some((source, source_records)) if !drawing_ranges(&records).is_empty() => {
                 Some(sizes::SizeCheck::predict(source, source_records, shift)?)
@@ -3343,11 +3365,15 @@ fn shift_axis_range(
         first,
         last,
         (start, count, insert, limit),
-        ranges::Kind::Reference,
+        ranges::Kind::Span,
     )
 }
 
-fn patch_merged_cells(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_merged_cells(
+    payload: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     let count = usize::from(binary::read_u16_le_at(payload, 0)?);
     let expected = count
         .checked_mul(8)
@@ -3359,19 +3385,23 @@ fn patch_merged_cells(payload: &mut [u8], shift: AxisShift) -> Result<()> {
         ));
     }
     for range in payload[2..].as_chunks_mut::<8>().0.iter_mut() {
-        ranges::patch_merge(range, shift)?;
+        ranges::patch_merge(range, shift, edges)?;
     }
     Ok(())
 }
 
-fn patch_hyperlink(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_hyperlink(payload: &mut [u8], shift: AxisShift, edges: &mut EdgeCursor<'_>) -> Result<()> {
     let range = payload
         .get_mut(..8)
         .ok_or_else(|| Error::InvalidData("HLINK range is truncated".into()))?;
-    patch_ref8(range, shift)
+    patch_ref8(range, shift, edges)
 }
 
-fn patch_hyperlink_tooltip(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_hyperlink_tooltip(
+    payload: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     if binary::read_u16_le_at(payload, 0)? != HLINK_TOOLTIP {
         return Err(Error::InvalidData(
             "HLinkTooltip internal record type is invalid".into(),
@@ -3380,7 +3410,7 @@ fn patch_hyperlink_tooltip(payload: &mut [u8], shift: AxisShift) -> Result<()> {
     let range = payload
         .get_mut(2..10)
         .ok_or_else(|| Error::InvalidData("HLinkTooltip range is truncated".into()))?;
-    patch_ref8(range, shift)
+    patch_ref8(range, shift, edges)
 }
 
 /// `ColInfo` (MS-XLS 2.4.53): a column span's width and format. Rows do not
@@ -5200,6 +5230,7 @@ fn certify_coordinate_shift(
     worksheet: &[u8],
     records: &[RawRecord],
     shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
     mut edge_merges: Option<&mut Vec<u8>>,
 ) -> Result<()> {
     const DEPENDENT: &[u16] = &[0x009e, 0x0041, 0x0090];
@@ -5228,20 +5259,21 @@ fn certify_coordinate_shift(
             .get(payload_start..record.end)
             .ok_or_else(|| Error::InvalidData("dependency record payload is truncated".into()))?;
         match record.kind {
-            FORMULA => certify_mutation(payload, shift, patch_formula_record)?,
-            SHARED_FORMULA => certify_mutation(payload, shift, patch_shared_formula)?,
-            ARRAY => certify_mutation(payload, shift, rules::patch_array)?,
+            FORMULA => patch_formula_record(&mut dependency_copy(payload)?, shift, edges)?,
+            SHARED_FORMULA => patch_shared_formula(&mut dependency_copy(payload)?, shift, edges)?,
+            ARRAY => rules::patch_array(&mut dependency_copy(payload)?, shift, edges)?,
             TABLE => certify_mutation(payload, shift, rules::patch_table)?,
             kind if rules::RULE_RECORDS.contains(&kind) => has_rules = true,
             SELECTION => certify_mutation(payload, shift, patch_selection_shift)?,
             MERGED_CELLS => {
-                certify_mutation(payload, shift, patch_merged_cells)?;
+                let mut moved = dependency_copy(payload)?;
+                patch_merged_cells(&mut moved, shift, edges)?;
                 if let Some(merges) = edge_merges.as_deref_mut() {
-                    ranges::collect_edge_merges(&payload[2..], shift, merges)?;
+                    ranges::collect_edge_merges(&payload[2..], &moved[2..], shift, merges)?;
                 }
             },
-            HLINK => certify_mutation(payload, shift, patch_hyperlink)?,
-            HLINK_TOOLTIP => certify_mutation(payload, shift, patch_hyperlink_tooltip)?,
+            HLINK => patch_hyperlink(&mut dependency_copy(payload)?, shift, edges)?,
+            HLINK_TOOLTIP => patch_hyperlink_tooltip(&mut dependency_copy(payload)?, shift, edges)?,
             OBJ => certify_simple_drawing_obj(payload)?,
             COL_INFO => certify_mutation(payload, shift, patch_col_info)?,
             NOTE => certify_mutation(payload, shift, patch_note)?,
@@ -5260,7 +5292,7 @@ fn certify_coordinate_shift(
             .try_reserve_exact(worksheet.len())
             .map_err(|_error| Error::Allocation("certifying conditional formats"))?;
         candidate.extend_from_slice(worksheet);
-        rules::patch_rule_records(&mut candidate, records, shift)?;
+        rules::patch_rule_records(&mut candidate, records, shift, edges)?;
     }
     Ok(())
 }
@@ -5352,12 +5384,16 @@ fn certify_mutation(
     shift: AxisShift,
     patch: fn(&mut [u8], AxisShift) -> Result<()>,
 ) -> Result<()> {
+    patch(&mut dependency_copy(payload)?, shift)
+}
+
+fn dependency_copy(payload: &[u8]) -> Result<Vec<u8>> {
     let mut candidate = Vec::new();
     candidate
         .try_reserve_exact(payload.len())
         .map_err(|_error| Error::Allocation("certifying coordinate dependency"))?;
     candidate.extend_from_slice(payload);
-    patch(&mut candidate, shift)
+    Ok(candidate)
 }
 
 fn record_payload<'a>(bytes: &'a [u8], record: &RawRecord, label: &str) -> Result<&'a [u8]> {
@@ -5407,7 +5443,11 @@ fn formula_anchor(tokens: &[u8]) -> Option<(u16, u16)> {
 /// `PtgExp`/`PtgTbl` anchor of a shared, array or table cell already moved
 /// with its row (`shift_formula_anchor`), so the row-block planner sees an
 /// `Array` or `Table` record next to its anchor.
-fn patch_formula_references(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_formula_references(
+    payload: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     let token_length = formula_tokens(payload)?.len();
     let tokens = payload
         .get_mut(22..22 + token_length)
@@ -5415,7 +5455,7 @@ fn patch_formula_references(payload: &mut [u8], shift: AxisShift) -> Result<()> 
     if formula_anchor(tokens).is_some() {
         return Ok(());
     }
-    patch_formula_tokens(tokens, shift)
+    patch_formula_tokens(tokens, shift, edges)
 }
 
 /// Moves the `PtgExp`/`PtgTbl` anchor of a Formula cell record (`record`,
@@ -5431,10 +5471,14 @@ fn shift_formula_anchor(record: &mut [u8], shift: AxisShift) -> Result<()> {
     if tokens.len() < length || formula_anchor(&tokens[..length]).is_none() {
         return Ok(());
     }
-    patch_formula_record(payload, shift)
+    patch_formula_record(payload, shift, &mut EdgeCursor::default())
 }
 
-fn patch_formula_record(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_formula_record(
+    payload: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     let token_length = formula_tokens(payload)?.len();
     let tokens = payload
         .get_mut(22..22 + token_length)
@@ -5461,7 +5505,7 @@ fn patch_formula_record(payload: &mut [u8], shift: AxisShift) -> Result<()> {
             },
         };
     }
-    patch_formula_tokens(tokens, shift)
+    patch_formula_tokens(tokens, shift, edges)
 }
 
 /// Shifts a `ShrFmla` record (`[MS-XLS]` 2.4.260): its range moves whole
@@ -5469,7 +5513,11 @@ fn patch_formula_record(payload: &mut [u8], shift: AxisShift) -> Result<()> {
 /// references shift like ordinary ones, and a relative `PtgRefN`/`PtgAreaN`
 /// component stays when every cell and the cell it names lie on the same
 /// side of the shift point. 3-D references are closed by the workbook pass.
-fn patch_shared_formula(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_shared_formula(
+    payload: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     if payload.len() < 10 {
         return Err(Error::InvalidData("ShrFmla record is truncated".into()));
     }
@@ -5526,7 +5574,7 @@ fn patch_shared_formula(payload: &mut [u8], shift: AxisShift) -> Result<()> {
         )
     })?;
     for reference in same_sheet {
-        patch_reference_span(tokens, reference, shift)?;
+        patch_reference_span(tokens, reference, shift, edges)?;
     }
     // A relative offset must keep naming the same cell for every cell of
     // the range.
@@ -5591,7 +5639,11 @@ fn patch_shared_formula(payload: &mut [u8], shift: AxisShift) -> Result<()> {
     Ok(())
 }
 
-fn patch_formula_tokens(tokens: &mut [u8], shift: AxisShift) -> Result<()> {
+fn patch_formula_tokens(
+    tokens: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     // 3-D references, including those naming this worksheet, are closed by
     // `patch_workbook_dependencies` over the whole stream.
     let references = crate::formula::formula_reference_spans(tokens).ok_or_else(|| {
@@ -5602,7 +5654,7 @@ fn patch_formula_tokens(tokens: &mut [u8], shift: AxisShift) -> Result<()> {
         )
     })?;
     for reference in references.same_sheet {
-        patch_reference_span(tokens, reference, shift)?;
+        patch_reference_span(tokens, reference, shift, edges)?;
     }
     Ok(())
 }
@@ -5611,6 +5663,7 @@ fn patch_reference_span(
     tokens: &mut [u8],
     reference: crate::formula::FormulaReferenceSpan,
     shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
 ) -> Result<()> {
     match (reference, shift) {
         (
@@ -5629,30 +5682,12 @@ fn patch_reference_span(
                 insert,
             },
         ) => patch_formula_column(tokens, column, start, count, insert),
-        (
-            crate::formula::FormulaReferenceSpan::Area {
-                first_row,
-                last_row,
-                ..
-            },
-            AxisShift::Rows {
-                start,
-                count,
-                insert,
-            },
-        ) => patch_formula_row_range(tokens, first_row, last_row, start, count, insert),
-        (
-            crate::formula::FormulaReferenceSpan::Area {
-                first_column,
-                last_column,
-                ..
-            },
-            AxisShift::Columns {
-                start,
-                count,
-                insert,
-            },
-        ) => patch_formula_column_range(tokens, first_column, last_column, start, count, insert),
+        (crate::formula::FormulaReferenceSpan::Area { first_row, .. }, _) => {
+            let range = tokens
+                .get_mut(first_row..first_row + 8)
+                .ok_or_else(|| Error::InvalidData("Formula area is truncated".into()))?;
+            ranges::patch_area(range, shift, ranges::Kind::Formula, edges)
+        },
     }
 }
 
@@ -5668,26 +5703,6 @@ fn patch_formula_row(
     write_formula_u16(tokens, offset, row)
 }
 
-fn patch_formula_row_range(
-    tokens: &mut [u8],
-    first_offset: usize,
-    last_offset: usize,
-    start: u16,
-    count: u16,
-    insert: bool,
-) -> Result<()> {
-    let first = binary::read_u16_le_at(tokens, first_offset)?;
-    let last = binary::read_u16_le_at(tokens, last_offset)?;
-    let (first, last) = ranges::shifted(
-        first,
-        last,
-        (start, count, insert, 65_536),
-        ranges::Kind::Formula,
-    )?;
-    write_formula_u16(tokens, first_offset, first)?;
-    write_formula_u16(tokens, last_offset, last)
-}
-
 fn patch_formula_column(
     tokens: &mut [u8],
     offset: usize,
@@ -5699,26 +5714,6 @@ fn patch_formula_column(
     let column = flags & 0x00ff;
     let column = shift_axis_point(column, u16::from(start), u16::from(count), insert, 256)?;
     write_formula_u16(tokens, offset, (flags & 0xff00) | column)
-}
-
-fn patch_formula_column_range(
-    tokens: &mut [u8],
-    first_offset: usize,
-    last_offset: usize,
-    start: u8,
-    count: u8,
-    insert: bool,
-) -> Result<()> {
-    let first_flags = binary::read_u16_le_at(tokens, first_offset)?;
-    let last_flags = binary::read_u16_le_at(tokens, last_offset)?;
-    let (first, last) = ranges::shifted(
-        first_flags & 0x00ff,
-        last_flags & 0x00ff,
-        (u16::from(start), u16::from(count), insert, 256),
-        ranges::Kind::Formula,
-    )?;
-    write_formula_u16(tokens, first_offset, (first_flags & 0xff00) | first)?;
-    write_formula_u16(tokens, last_offset, (last_flags & 0xff00) | last)
 }
 
 fn write_formula_u16(bytes: &mut [u8], offset: usize, value: u16) -> Result<()> {
@@ -6314,6 +6309,7 @@ mod tests {
 
     #[test]
     fn ranges_and_move_size_anchors_shift_and_inverse_exactly() {
+        let edges = &mut EdgeCursor::default();
         let insert_rows = AxisShift::Rows {
             start: 3,
             count: 2,
@@ -6326,8 +6322,8 @@ mod tests {
         };
         let original_range = [1, 0, 5, 0, 2, 0, 4, 0];
         let mut range = original_range;
-        patch_ref8(&mut range, insert_rows).unwrap();
-        patch_ref8(&mut range, delete_rows).unwrap();
+        patch_ref8(&mut range, insert_rows, edges).unwrap();
+        patch_ref8(&mut range, delete_rows, edges).unwrap();
         assert_eq!(range, original_range);
 
         // "Move and size with cells" (flags 0) shifts like cells.
@@ -6372,8 +6368,8 @@ mod tests {
             insert: false,
         };
         let mut range = original_range;
-        patch_ref8(&mut range, insert_columns).unwrap();
-        patch_ref8(&mut range, delete_columns).unwrap();
+        patch_ref8(&mut range, insert_columns, edges).unwrap();
+        patch_ref8(&mut range, delete_columns, edges).unwrap();
         assert_eq!(range, original_range);
         let mut anchor = original_anchor;
         patch_client_anchor(&mut anchor, insert_columns, None).unwrap();
@@ -6386,7 +6382,7 @@ mod tests {
             insert: false,
         };
         let mut destructive_range = original_range;
-        assert!(patch_ref8(&mut destructive_range, destructive).is_err());
+        assert!(patch_ref8(&mut destructive_range, destructive, edges).is_err());
     }
 
     const INSERT_ROWS: AxisShift = AxisShift::Rows {
@@ -6505,15 +6501,16 @@ mod tests {
 
     #[test]
     fn whole_axis_formula_ranges_keep_the_grid_end() {
+        let edges = &mut EdgeCursor::default();
         // PtgArea A:A ($A$1:$A$65536), a PtgRef to row 6, and PtgAdd.
         let original = [
             0x25, 0, 0, 0xff, 0xff, 0, 0xc0, 0, 0xc0, 0x24, 5, 0, 1, 0xc0, 0x03,
         ];
         let mut tokens = original;
-        patch_formula_tokens(&mut tokens, INSERT_ROWS).unwrap();
+        patch_formula_tokens(&mut tokens, INSERT_ROWS, edges).unwrap();
         assert_eq!(&tokens[1..5], &[0, 0, 0xff, 0xff]);
         assert_eq!(&tokens[10..12], &[7, 0]);
-        patch_formula_tokens(&mut tokens, DELETE_ROWS).unwrap();
+        patch_formula_tokens(&mut tokens, DELETE_ROWS, edges).unwrap();
         assert_eq!(tokens, original);
     }
 
@@ -6544,10 +6541,11 @@ mod tests {
 
     #[test]
     fn defined_names_and_3d_formulas_follow_their_sheet_and_inverse_exactly() {
+        let edges = &mut EdgeCursor::default();
         let original = three_d_workbook();
         let mut workbook = original.clone();
         let limits = SourceLimits::default();
-        patch_workbook_dependencies(&mut workbook, 0, &limits, INSERT_ROWS).unwrap();
+        patch_workbook_dependencies(&mut workbook, 0, &limits, INSERT_ROWS, edges).unwrap();
         let name_start = original.len() - 4 - 29 - 4 - 4 - 27;
         // $A$4:$C$9 on sheet 0 became $A$6:$C$11; the formula on sheet 1 kept $B$7.
         assert_eq!(
@@ -6558,13 +6556,13 @@ mod tests {
             workbook[workbook.len() - 6..],
             original[original.len() - 6..]
         );
-        patch_workbook_dependencies(&mut workbook, 0, &limits, DELETE_ROWS).unwrap();
+        patch_workbook_dependencies(&mut workbook, 0, &limits, DELETE_ROWS, edges).unwrap();
         assert_eq!(workbook, original);
 
         // The same shift on sheet 1 moves only the formula's reference.
-        patch_workbook_dependencies(&mut workbook, 1, &limits, INSERT_ROWS).unwrap();
+        patch_workbook_dependencies(&mut workbook, 1, &limits, INSERT_ROWS, edges).unwrap();
         assert_eq!(&workbook[workbook.len() - 4..workbook.len() - 2], &[8, 0]);
-        patch_workbook_dependencies(&mut workbook, 1, &limits, DELETE_ROWS).unwrap();
+        patch_workbook_dependencies(&mut workbook, 1, &limits, DELETE_ROWS, edges).unwrap();
         assert_eq!(workbook, original);
 
         // Deleting a row the name names is refused.
@@ -6578,7 +6576,8 @@ mod tests {
                     start: 8,
                     count: 1,
                     insert: false,
-                }
+                },
+                edges
             )
             .is_err()
         );
@@ -6741,7 +6740,7 @@ mod tests {
         let mut payload = vec![3, 3, 0, 2, 0, 0, 0, 1, 0, 3, 0, 4, 0, 2, 5];
         let insert = StructuralChange::Rows {
             sheet: 0,
-            edge_merges: None,
+            edges: None,
             start: 2,
             count: 2,
             insert: true,
@@ -6753,7 +6752,7 @@ mod tests {
 
         let delete = StructuralChange::Rows {
             sheet: 0,
-            edge_merges: None,
+            edges: None,
             start: 2,
             count: 2,
             insert: false,
@@ -6795,7 +6794,7 @@ mod tests {
         };
         let rows = StructuralChange::Rows {
             sheet: 0,
-            edge_merges: None,
+            edges: None,
             start: 2,
             count: 2,
             insert: true,
@@ -6827,26 +6826,27 @@ mod tests {
 
     #[test]
     fn shared_formulas_move_with_their_range_and_keep_relative_offsets() {
+        let edges = &mut EdgeCursor::default();
         let original = shared_formula(-1);
         let mut payload = original.clone();
         // Rows 3 and 4 inserted: the range (5..=7) and its targets (4..=6)
         // are below the shift point.
-        patch_shared_formula(&mut payload, INSERT_ROWS).unwrap();
+        patch_shared_formula(&mut payload, INSERT_ROWS, edges).unwrap();
         assert_eq!(&payload[0..4], &[7, 0, 9, 0]);
         // The absolute $B$2 is above it and stays; the offset stays.
         assert_eq!(&payload[10..20], &original[10..20]);
-        patch_shared_formula(&mut payload, DELETE_ROWS).unwrap();
+        patch_shared_formula(&mut payload, DELETE_ROWS, edges).unwrap();
         assert_eq!(payload, original);
         // An offset of -3 names rows 2..=4 for cells 5..=7: across the
         // point, so the shift is refused.
-        assert!(patch_shared_formula(&mut shared_formula(-3), INSERT_ROWS).is_err());
+        assert!(patch_shared_formula(&mut shared_formula(-3), INSERT_ROWS, edges).is_err());
         // A shift point inside the range would split it.
         let inside = AxisShift::Rows {
             start: 6,
             count: 1,
             insert: true,
         };
-        assert!(patch_shared_formula(&mut shared_formula(-1), inside).is_err());
+        assert!(patch_shared_formula(&mut shared_formula(-1), inside, edges).is_err());
     }
 
     #[test]

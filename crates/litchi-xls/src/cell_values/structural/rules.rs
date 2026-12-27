@@ -17,8 +17,9 @@
 //! (`patch_rule_3d_references`).
 
 use super::{
-    AxisShift, CF, CONDFMT, CONTINUE, DV, Error, ExternSheets, RawRecord, Result, Target3d, binary,
-    patch_condfmt, patch_ref8, patch_reference_span, patch_sqref, shift_axis_point, target_3d,
+    AxisShift, CF, CONDFMT, CONTINUE, DV, EdgeCursor, Error, ExternSheets, RawRecord, Result,
+    Target3d, binary, patch_condfmt, patch_ref8, patch_reference_span, patch_sqref,
+    shift_axis_point, target_3d,
 };
 use crate::formula::FormulaReferenceSpan;
 use litchi_core::edit::RefusalKind;
@@ -198,7 +199,7 @@ pub(super) fn patch_rule_formula(
     tokens: &mut [u8],
     shift: AxisShift,
     bound: Bound,
-    _what: &str,
+    edges: &mut EdgeCursor<'_>,
 ) -> Result<()> {
     if tokens.is_empty() {
         return Ok(());
@@ -218,7 +219,7 @@ pub(super) fn patch_rule_formula(
     let (start, ..) = axis(shift);
     for span in same_sheet {
         if relative_flags(tokens, span)? == 0 {
-            patch_reference_span(tokens, span, shift)?;
+            patch_reference_span(tokens, span, shift, edges)?;
             continue;
         }
         // Read as a coordinate the field must not reach the shift point;
@@ -388,6 +389,7 @@ pub(super) fn patch_rule_records(
     worksheet: &mut [u8],
     records: &[RawRecord],
     shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
 ) -> Result<()> {
     let mut bound: Option<Bound> = None;
     for (position, record) in records.iter().enumerate() {
@@ -410,15 +412,15 @@ pub(super) fn patch_rule_records(
                 bound = Some(Bound::ref8(payload.get(4..12).ok_or_else(|| {
                     Error::InvalidData("CondFmt record is truncated".into())
                 })?)?);
-                patch_condfmt(payload, shift)?;
+                patch_condfmt(payload, shift, edges)?;
             },
             CONDFMT12 => {
                 if payload.len() < 26 {
                     return Err(Error::InvalidData("CondFmt12 record is truncated".into()));
                 }
                 bound = Some(Bound::ref8(&payload[16..24])?);
-                patch_ref8(&mut payload[4..12], shift)?;
-                patch_condfmt(&mut payload[12..], shift)?;
+                patch_ref8(&mut payload[4..12], shift, edges)?;
+                patch_condfmt(&mut payload[12..], shift, edges)?;
             },
             CFEX => {
                 if payload.len() < 18 {
@@ -428,7 +430,7 @@ pub(super) fn patch_rule_records(
                 // own range; one that extends a legacy rule carries no
                 // formula.
                 bound = Some(Bound::ref8(&payload[4..12])?);
-                patch_ref8(&mut payload[4..12], shift)?;
+                patch_ref8(&mut payload[4..12], shift, edges)?;
             },
             CF | CF12 => {
                 let bound = bound.ok_or_else(|| {
@@ -447,7 +449,7 @@ pub(super) fn patch_rule_records(
                     let tokens = payload
                         .get_mut(range)
                         .ok_or_else(|| Error::InvalidData("CF formula is truncated".into()))?;
-                    patch_rule_formula(tokens, shift, bound, "conditional format")?;
+                    patch_rule_formula(tokens, shift, bound, edges)?;
                 }
             },
             DV => {
@@ -461,9 +463,9 @@ pub(super) fn patch_rule_records(
                     let tokens = payload
                         .get_mut(range)
                         .ok_or_else(|| Error::InvalidData("DV formula is truncated".into()))?;
-                    patch_rule_formula(tokens, shift, cells, "data validation")?;
+                    patch_rule_formula(tokens, shift, cells, edges)?;
                 }
-                patch_sqref(&mut payload[sqref..], shift)?;
+                patch_sqref(&mut payload[sqref..], shift, edges)?;
             },
             _ => {},
         }
@@ -479,6 +481,7 @@ pub(super) fn patch_rule_3d_references(
     sheets: &ExternSheets,
     tab: usize,
     shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
 ) -> Result<()> {
     if tokens.is_empty() {
         return Ok(());
@@ -504,7 +507,7 @@ pub(super) fn patch_rule_3d_references(
                 "row/column movement cannot close a relative 3-D reference in a rule or shared formula",
             ));
         }
-        patch_reference_span(tokens, span, shift)?;
+        patch_reference_span(tokens, span, shift, edges)?;
     }
     Ok(())
 }
@@ -516,12 +519,13 @@ pub(super) fn patch_rule_record_3d(
     sheets: &ExternSheets,
     tab: usize,
     shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
 ) -> Result<()> {
     for range in rule_formula_ranges(kind, payload)? {
         let tokens = payload
             .get_mut(range)
             .ok_or_else(|| Error::InvalidData("rule formula is truncated".into()))?;
-        patch_rule_3d_references(tokens, sheets, tab, shift)?;
+        patch_rule_3d_references(tokens, sheets, tab, shift, edges)?;
     }
     Ok(())
 }
@@ -612,19 +616,27 @@ fn patch_ref_whole(range: &mut [u8], shift: AxisShift, margin: u16, _what: &str)
 /// and its formula's same-sheet references shift like a cell formula's
 /// (array formulas store coordinates); 3-D references are closed by the
 /// workbook pass.
-pub(super) fn patch_array(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+pub(super) fn patch_array(
+    payload: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     if payload.len() < 14 {
         return Err(Error::InvalidData("Array record is truncated".into()));
     }
     patch_ref_whole(&mut payload[0..6], shift, 0, "an array formula's range")?;
-    patch_array_formula(payload, shift)
+    patch_array_formula(payload, shift, edges)
 }
 
 /// The formula part of [`patch_array`], for an `Array` record whose range
 /// moved with its row (`move_owner_range`).
-pub(super) fn patch_array_formula(payload: &mut [u8], shift: AxisShift) -> Result<()> {
+pub(super) fn patch_array_formula(
+    payload: &mut [u8],
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+) -> Result<()> {
     let tokens = array_tokens(payload)?;
-    super::patch_formula_tokens(&mut payload[tokens], shift)
+    super::patch_formula_tokens(&mut payload[tokens], shift, edges)
 }
 
 /// Moves the range of an `Array` or `Table` record (`record`, header
@@ -776,25 +788,26 @@ mod tests {
 
     #[test]
     fn rule_formulas_keep_offsets_and_shift_coordinates() {
+        let edges = &mut EdgeCursor::default();
         // `PtgRefN` one row up from cells 5..=7: unchanged by the insertion.
         let mut tokens = ref_n(-1, 0);
-        patch_rule_formula(&mut tokens, INSERT_ROWS, bound(5, 7), "test").unwrap();
+        patch_rule_formula(&mut tokens, INSERT_ROWS, bound(5, 7), edges).unwrap();
         assert_eq!(tokens, ref_n(-1, 0));
         // From cells 2..=3 the row above crosses the point: refused.
         let mut crossing = ref_n(-1, 0);
-        assert!(patch_rule_formula(&mut crossing, INSERT_ROWS, bound(2, 3), "test").is_err());
+        assert!(patch_rule_formula(&mut crossing, INSERT_ROWS, bound(2, 3), edges).is_err());
         // An absolute `PtgRef` ($A$5) shifts like a cell formula's.
         let mut absolute = vec![0x44, 4, 0, 0, 0];
-        patch_rule_formula(&mut absolute, INSERT_ROWS, bound(0, 0), "test").unwrap();
+        patch_rule_formula(&mut absolute, INSERT_ROWS, bound(0, 0), edges).unwrap();
         assert_eq!(absolute, vec![0x44, 7, 0, 0, 0]);
-        patch_rule_formula(&mut absolute, DELETE_ROWS, bound(0, 0), "test").unwrap();
+        patch_rule_formula(&mut absolute, DELETE_ROWS, bound(0, 0), edges).unwrap();
         assert_eq!(absolute, vec![0x44, 4, 0, 0, 0]);
         // A relative `PtgRef` is admitted only out of the shift's reach.
         let mut relative = vec![0x44, 0, 0, 0, 0xc0];
-        patch_rule_formula(&mut relative, INSERT_ROWS, bound(0, 0), "test").unwrap();
+        patch_rule_formula(&mut relative, INSERT_ROWS, bound(0, 0), edges).unwrap();
         assert_eq!(relative, vec![0x44, 0, 0, 0, 0xc0]);
         let mut reaching = vec![0x44, 4, 0, 0, 0xc0];
-        assert!(patch_rule_formula(&mut reaching, INSERT_ROWS, bound(0, 0), "test").is_err());
+        assert!(patch_rule_formula(&mut reaching, INSERT_ROWS, bound(0, 0), edges).is_err());
     }
 
     fn cf(formula: &[u8]) -> Vec<u8> {
@@ -826,9 +839,10 @@ mod tests {
     }
 
     fn patched(bytes: &[u8], shift: AxisShift) -> Result<Vec<u8>> {
+        let edges = &mut EdgeCursor::default();
         let mut bytes = bytes.to_vec();
         let records = raw_records(&bytes)?;
-        patch_rule_records(&mut bytes, &records, shift)?;
+        patch_rule_records(&mut bytes, &records, shift, edges)?;
         Ok(bytes)
     }
 
@@ -951,15 +965,16 @@ mod tests {
 
     #[test]
     fn array_formulas_move_whole_and_refuse_ancillary_data() {
+        let edges = &mut EdgeCursor::default();
         let mut payload = vec![4, 0, 5, 0, 1, 1, 0, 0, 0, 0, 0, 0];
         payload.extend_from_slice(&5u16.to_le_bytes());
         payload.extend_from_slice(&[0x44, 0, 0, 0, 0]);
         let mut shifted = payload.clone();
-        patch_array(&mut shifted, INSERT_ROWS).unwrap();
+        patch_array(&mut shifted, INSERT_ROWS, edges).unwrap();
         assert_eq!(&shifted[0..4], &[7, 0, 8, 0]);
         // A1 is before the point and stays.
         assert_eq!(&shifted[14..], &[0x44, 0, 0, 0, 0]);
-        patch_array(&mut shifted, DELETE_ROWS).unwrap();
+        patch_array(&mut shifted, DELETE_ROWS, edges).unwrap();
         assert_eq!(shifted, payload);
         let mut split = payload.clone();
         let through = AxisShift::Rows {
@@ -967,9 +982,9 @@ mod tests {
             count: 1,
             insert: true,
         };
-        assert!(patch_array(&mut split, through).is_err());
+        assert!(patch_array(&mut split, through, edges).is_err());
         let mut extra = payload;
         extra.push(0);
-        assert!(patch_array(&mut extra, INSERT_ROWS).is_err());
+        assert!(patch_array(&mut extra, INSERT_ROWS, edges).is_err());
     }
 }
