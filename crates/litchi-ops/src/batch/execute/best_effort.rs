@@ -75,11 +75,19 @@ pub(super) fn direct<'i>(
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     let limits = options.edit.semantic_limits_value();
-    let mut budget = limits.max_staged_bytes();
+    // DOC keeps commands for a second, compact attempt only when the
+    // ordinary saves run out of history. Bound the live retry buffer
+    // independently of both the caller's limits and the document size.
+    let (count, mut budget) = if file.format() == Some(FileFormat::Doc) {
+        (256, limits.max_staged_bytes().min(1 << 20))
+    } else {
+        (usize::MAX, limits.max_staged_bytes())
+    };
     let mut items = vec![first];
     if super::buffer::fits(&items[0], &mut budget) {
         while let Some((_, item)) = input.next_if(|(n, next)| {
-            *n < limits.max_operations()
+            items.len() < count
+                && *n < limits.max_operations()
                 && candidate(file, next)
                 && super::buffer::fits(next, &mut budget)
         }) {

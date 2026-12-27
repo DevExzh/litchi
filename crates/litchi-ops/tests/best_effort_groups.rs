@@ -146,7 +146,7 @@ fn invalid_items_do_not_split_a_good_run() {
 }
 
 #[test]
-fn long_paragraph_run_fits_one_snapshot() {
+fn long_paragraph_run_fits_bounded_history() {
     let source = create(FileFormat::Doc).unwrap();
     let mut add = BatchItem::new("add");
     add.parent = Some("/body".into());
@@ -155,9 +155,9 @@ fn long_paragraph_run_fits_one_snapshot() {
     let commands = vec![add; 1_000];
     let atomic = source.batch(&commands, BatchMode::Atomic).unwrap();
     let best = source.batch(&commands, BatchMode::BestEffort).unwrap();
-    assert_eq!(best.diagnostics(), atomic.diagnostics());
-    assert_eq!(best.diagnostics().commits(), 1);
-    assert!(best.file().to_bytes().unwrap() == atomic.file().to_bytes().unwrap());
+    assert_eq!(best.diagnostics().operations(), 1_000);
+    assert_eq!(best.diagnostics().commits(), 4);
+    assert_eq!(best.file().text().unwrap(), atomic.file().text().unwrap());
     assert!(
         best.patch()
             .inverse()
@@ -237,5 +237,24 @@ fn rejected_appends_do_not_exhaust_the_history_of_their_neighbours() {
             };
             same_error(e, &file.apply(&group[i % 4]).unwrap_err(), i);
         }
+    }
+}
+
+#[test]
+fn long_replacements_bound_the_number_and_size_of_retained_commands() {
+    let source = create(FileFormat::Doc).unwrap();
+    let mut set =
+        items(r#"[{"command":"set","path":"/body/p[1]","props":{"text":"short"}}]"#).remove(0);
+    for (count, size, minimum) in [(1_000, 8, 4), (18, 60_000, 2)] {
+        let commands = (0..count).map(|i| {
+            set.props = Some(Props::from_wire([(
+                "text",
+                format!("{i}{}", "x".repeat(size)),
+            )]));
+            set.clone()
+        });
+        let batch = source.batch(commands, BatchMode::BestEffort).unwrap();
+        assert!(batch.diagnostics().commits() >= minimum);
+        assert_eq!(batch.diagnostics().operations(), count);
     }
 }
