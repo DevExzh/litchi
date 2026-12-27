@@ -107,6 +107,32 @@ pub(crate) fn apply_retaining_parse(
     })
 }
 
+/// Check a rewritten worksheet as strictly as one with new cell values.
+///
+/// # Errors
+///
+/// Returns an error for a cell that is malformed or refers to a missing style
+/// or string.
+pub(crate) fn validate_worksheet(workbook: &crate::Workbook, worksheet: &PackURI) -> Result<()> {
+    let snapshot = read_with_limits_and_leniency(
+        &workbook.package,
+        worksheet,
+        workbook.semantic_limits().cell_values_value(),
+        workbook.leniency(),
+    )?;
+    let index = (0..workbook.worksheet_count())
+        .find(|&index| {
+            workbook
+                .worksheet_uri(index)
+                .is_ok_and(|uri| uri.is_equivalent_to(worksheet))
+        })
+        .ok_or(Error::InvalidFormat(
+            "the candidate worksheet part is missing",
+        ))?;
+    workbook.validate_worksheet(index)?;
+    validate_dependencies(&snapshot, workbook)
+}
+
 fn validate_dependencies(snapshot: &Snapshot, workbook: &crate::Workbook) -> Result<()> {
     for cell in snapshot.cells() {
         let reference = cell.reference();

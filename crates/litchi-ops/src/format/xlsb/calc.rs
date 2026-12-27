@@ -52,27 +52,17 @@ pub(crate) fn cells(
         return Ok(());
     };
     for ((row, column), cell) in grid.cells(extent)? {
-        if file.pending_result(cell)?
-            && let CellValue::Formula {
-                formula,
-                is_array,
-                array_range,
-                ..
-            } = cell.value()
-        {
-            visit(
-                row,
-                column,
-                &CellValue::Formula {
-                    formula: formula.clone(),
-                    cached_value: None,
-                    is_array: *is_array,
-                    array_range: array_range.clone(),
-                },
-            )?;
-        } else {
-            visit(row, column, cell.value())?;
-        }
+        visit(row, column, cell.value())?;
     }
     Ok(())
+}
+
+/// The number of rows down to the last stored cell of a worksheet.
+pub(crate) fn rows(file: &Xlsb, position: usize) -> Result<u32> {
+    let Some(handle) = SheetHandle::at(file, position)?.filter(|sheet| sheet.is_grid()) else {
+        return Ok(0);
+    };
+    Ok(Grid::from_handle(&handle)?
+        .extents()?
+        .map_or(0, |area| area.end().0))
 }

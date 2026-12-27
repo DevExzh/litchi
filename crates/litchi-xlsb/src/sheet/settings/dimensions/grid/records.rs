@@ -1,6 +1,7 @@
 //! Shift addresses in worksheet records while preserving the original framing.
 
 use super::policy::{Role, Stream, role};
+use super::results::Effects;
 use super::{Action, Line};
 use super::{
     Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused, spans,
@@ -199,7 +200,7 @@ impl Shift<'_> {
         &self,
         data: &[u8],
         local: bool,
-        strings: &mut i64,
+        effects: &mut Effects,
         lines: &[Line],
         stream: Stream,
         part: &str,
@@ -298,7 +299,7 @@ impl Shift<'_> {
                     k if is_cell_kind(k) => {
                         if deleted_row || !self.rows && self.removed(get(p, 0)?) {
                             content_changed = true;
-                            *strings += i64::from(k == kind::CELL_ISST);
+                            effects.strings += i64::from(k == kind::CELL_ISST);
                             continue;
                         }
                     },
@@ -336,7 +337,8 @@ impl Shift<'_> {
             out.extend_from_slice(&data[r.offset()..end]);
             let offset = out.len() - p.len();
             let bytes = &mut out[offset..];
-            self.formulas(k, bytes, local)
+            let affected = self
+                .formulas(k, bytes, local, &effects.names)
                 .map_err(|error| self.obstacle(error, k, p, part))?;
             if local {
                 if let Err(error) = self.adjust(k, bytes, row_break) {
@@ -346,12 +348,25 @@ impl Shift<'_> {
                     content_changed |= bytes != p;
                 }
                 match k {
-                    kind::WS_DIM => dimension = Some(offset..out.len()),
+                    kind::WS_DIM => dimension = Some(offset..offset + p.len()),
                     kind::ROW_HDR => row = get(bytes, 0)?,
                     k if is_cell_kind(k) => include(row, get(bytes, 0)?),
                     kind::SHR_FMLA | kind::ARR_FMLA => include(get(bytes, 4)?, get(bytes, 12)?),
                     _ => {},
                 }
+            } else if k == kind::ROW_HDR {
+                row = get(bytes, 0)?;
+            }
+            match k {
+                kind::NAME => effects.names.push(affected),
+                kind::SHR_FMLA | kind::ARR_FMLA if affected.changed => {
+                    let cell = (effects.sheet, get(bytes, 0)?, get(bytes, 8)?);
+                    return Err(self.unknown_result(cell));
+                },
+                k if affected.changed && is_cell_kind(k) => {
+                    effects.cells.insert((effects.sheet, row, get(bytes, 0)?));
+                },
+                _ => {},
             }
         }
         if let Some(span) = dimension {
@@ -376,50 +391,6 @@ impl Shift<'_> {
         }
         Ok(out)
     }
-}
-
-// A whole-column aggregate and a transitive dependent can have identical
-// tokens before and after a deletion. Without a complete dependency graph,
-// mark every worksheet formula pending, preserving its expression and flags.
-pub(super) fn invalidate(
-    data: &mut Vec<u8>,
-    limits: crate::raw::Limits,
-    mode: crate::calc::Mode,
-) -> Result<()> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    let mut records = Records::new(data, limits);
-    while let Some(r) = records.next() {
-        let r = r?;
-        let p = r.payload();
-        let flags = match r.kind() {
-            kind::FMLA_STRING => 12usize.saturating_add((get(p, 8)? as usize).saturating_mul(2)),
-            kind::FMLA_NUM => 16,
-            kind::FMLA_BOOL | kind::FMLA_ERROR => 9,
-            _ => continue,
-        };
-        if mode == crate::calc::Mode::Manual {
-            return Err(refused(
-                "switch to automatic calculation before shifting formulas",
-            ));
-        }
-        let tail = p
-            .get(flags..)
-            .filter(|s| s.len() >= 2)
-            .ok_or_else(outside)?;
-        out.extend_from_slice(&data[from..r.offset()]);
-        // BrtFmlaError carries #GETTING_DATA and GrbitFmla.fAlwaysCalc.
-        Encoder::new(&mut out, limits).write_header(kind::FMLA_ERROR, 9 + tail.len())?;
-        out.extend_from_slice(&p[..8]);
-        out.extend_from_slice(&[0x2b, tail[0] | 2]);
-        out.extend_from_slice(&tail[1..]);
-        from = records.offset();
-    }
-    if from != 0 {
-        out.extend_from_slice(&data[from..]);
-        *data = out;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -448,6 +419,7 @@ mod tests {
                 action: Action::Insert,
                 at: 3,
                 count: 1,
+                blank: false,
                 rows,
                 sheet: 0,
                 limits,
@@ -455,7 +427,14 @@ mod tests {
             };
             assert_eq!(
                 shift
-                    .rewrite(&source, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                    .rewrite(
+                        &source,
+                        true,
+                        &mut Effects::default(),
+                        &[],
+                        Stream::Sheet,
+                        "sheet.bin"
+                    )
                     .unwrap(),
                 source
             );
@@ -465,7 +444,14 @@ mod tests {
                 ..shift
             };
             let updated = delete
-                .rewrite(&source, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                .rewrite(
+                    &source,
+                    true,
+                    &mut Effects::default(),
+                    &[],
+                    Stream::Sheet,
+                    "sheet.bin",
+                )
                 .unwrap();
             let view = Records::new(&updated, limits).next().unwrap().unwrap();
             assert_eq!(get(view.payload(), if rows { 6 } else { 10 }).unwrap(), 2);
@@ -476,7 +462,14 @@ mod tests {
             writer.write_record(Kind::new(7000).unwrap(), &[1]).unwrap();
             assert!(
                 delete
-                    .rewrite(&opaque, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                    .rewrite(
+                        &opaque,
+                        true,
+                        &mut Effects::default(),
+                        &[],
+                        Stream::Sheet,
+                        "sheet.bin"
+                    )
                     .is_err()
             );
             let mut bad = Vec::new();
@@ -485,7 +478,14 @@ mod tests {
                 .unwrap();
             assert!(
                 shift
-                    .rewrite(&bad, true, &mut 0, &[], Stream::Sheet, "sheet.bin")
+                    .rewrite(
+                        &bad,
+                        true,
+                        &mut Effects::default(),
+                        &[],
+                        Stream::Sheet,
+                        "sheet.bin"
+                    )
                     .is_err()
             );
         }

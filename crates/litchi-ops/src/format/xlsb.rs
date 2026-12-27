@@ -122,7 +122,6 @@ struct XlsbState {
     catalog: OnceLock<Arc<owner::Catalog>>,
     /// Shared semantic workbook names; child reads borrow one owner snapshot.
     defined_names: OnceLock<Arc<[String]>>,
-    uncalculated: OnceLock<bool>,
     named_ranges: OnceLock<owner::NamedRanges>,
     name_entries: OnceLock<Box<[xlsb::named_ranges::Entry]>>,
     /// Core properties, read at open as the facade does.
@@ -197,29 +196,6 @@ impl XlsbOwner {
             Self::Source(workbook) => workbook.ensure_current(),
             Self::Eager(_) => Ok(()),
         }
-    }
-}
-
-impl Xlsb {
-    // Preserve the raw cached scalar for both native worksheet readers.
-    // Only treat the placeholder as pending when the workbook also
-    // requests recalculation. Read the workbook flags once on first use.
-    fn pending_result(&self, cell: &xlsb::Cell) -> Result<bool> {
-        if cell.formula_flags() != Some(2)
-            || !matches!(cell.cached_value(),Some(litchi_core::sheet::CellValue::Error(error)) if error=="#GETTING_DATA")
-        {
-            return Ok(false);
-        }
-        if let Some(pending) = self.0.uncalculated.get() {
-            return Ok(*pending);
-        }
-        let calc = match &self.0.owner {
-            XlsbOwner::Source(source) => source.workbook().calculation()?,
-            XlsbOwner::Eager(package) => projection(package)?.calc(),
-        };
-        Ok(*self.0.uncalculated.get_or_init(|| {
-            calc.has(xlsb::calc::Opts::UNCALCULATED | xlsb::calc::Opts::FULL_ON_LOAD)
-        }))
     }
 }
 
@@ -606,7 +582,6 @@ impl Xlsb {
             links: Default::default(),
             catalog: OnceLock::new(),
             defined_names: OnceLock::new(),
-            uncalculated: OnceLock::new(),
             name_entries: OnceLock::new(),
             named_ranges: OnceLock::new(),
             metadata,

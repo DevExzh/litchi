@@ -1,11 +1,34 @@
 //! Patch only the address fields of parser-validated formula tokens.
 
-use super::{Result, Shift, get, kind, put, refused};
+use super::results::Name;
+use super::{Action, Result, Shift, get, kind, put, refused};
 use crate::formula::{Parser, Token, ptg_types};
 use crate::package::formula::SupportingLink;
 use crate::raw::Kind;
 use crate::sheet::settings::table::references::formulas;
 use litchi_core::binary::read_u16_le_at;
+
+/// What became of a referenced cell or area.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    /// It holds the same cells in the same order.
+    Kept,
+    /// Lines were added, removed or reordered inside it.
+    Resized,
+    /// All of it was deleted.
+    Gone,
+}
+
+/// How a formula token reads the edited worksheet.
+#[derive(Clone, Copy)]
+pub(super) struct Use {
+    pub(super) applies: bool,
+    /// An area that gives one value, chosen by the position of the formula.
+    pub(super) picks: bool,
+    pub(super) place: Place,
+    /// The first and last line before the edit.
+    pub(super) lines: (u32, u32),
+}
 
 fn unsupported() -> crate::package::error::Error {
     refused("cannot safely shift this worksheet formula or defined name")
@@ -39,7 +62,15 @@ impl Shift<'_> {
         }
     }
 
-    pub(super) fn formulas(&self, k: Kind, data: &mut [u8], local: bool) -> Result<()> {
+    /// Shift the references of a record. Returns what that does to its formula.
+    pub(super) fn formulas(
+        &self,
+        k: Kind,
+        data: &mut [u8],
+        local: bool,
+        names: &[Name],
+    ) -> Result<Name> {
+        let mut affected = Name::default();
         let scope = if k == kind::NAME {
             let sheet = get(data, 5)?;
             (sheet != u32::MAX).then_some(sheet as usize == self.sheet)
@@ -68,12 +99,20 @@ impl Shift<'_> {
             let parsed = Parser::with_base_cell_and_extra(body, &data[extra], 0, 0, self.limits)
                 .parse_spanned()
                 .map_err(|_error| unsupported())?;
-            for (token, span) in parsed {
+            let mut uses = Vec::with_capacity(parsed.len());
+            for (token, span) in &parsed {
+                uses.push(Use {
+                    applies: false,
+                    picks: matches!(token, Token::Name(_))
+                        && data[tokens.start + span.start] & 0x60 == 0x40,
+                    place: Place::Kept,
+                    lines: (0, 0),
+                });
                 let (area, xti) = match token {
                     Token::CellRef { .. } => (false, None),
                     Token::AreaRef { .. } => (true, None),
-                    Token::CellRef3d { sheet_index, .. } => (false, Some(sheet_index)),
-                    Token::AreaRef3d { sheet_index, .. } => (true, Some(sheet_index)),
+                    Token::CellRef3d { sheet_index, .. } => (false, Some(*sheet_index)),
+                    Token::AreaRef3d { sheet_index, .. } => (true, Some(*sheet_index)),
                     Token::Memory { cached_ranges, .. } if !cached_ranges.is_empty() => {
                         return Err(unsupported());
                     },
@@ -127,6 +166,11 @@ impl Shift<'_> {
                         "cannot shift a relative defined name, shared formula or rule",
                     ));
                 }
+                let Some(usage) = uses.last_mut() else {
+                    continue;
+                };
+                usage.applies = applies;
+                usage.picks = area && data[start] & 0x60 == 0x40;
                 if !applies {
                     continue;
                 }
@@ -143,7 +187,9 @@ impl Shift<'_> {
                 if a > b || b >= self.limit() {
                     return Err(unsupported());
                 }
+                usage.lines = (a, b);
                 if a == 0 && b == self.limit() - 1 {
+                    usage.place = Place::Resized;
                     continue;
                 }
                 let Some((new_a, new_b)) = self.interval(a, b)? else {
@@ -157,10 +203,17 @@ impl Shift<'_> {
                     };
                     data[start] = data[start] & 0x60 | opcode & 0x1f;
                     data[loc..tokens.start + span.end].fill(0);
+                    usage.place = Place::Gone;
                     continue;
                 };
                 if new_a >= self.limit() {
                     return Err(unsupported());
+                }
+                if new_b - new_a != b - a
+                    || matches!(self.action, Action::Move(to) if a != b
+                        && a <= self.at.min(to) && b >= self.at.max(to))
+                {
+                    usage.place = Place::Resized;
                 }
                 for (offset, n) in [(first, new_a), (last, new_b.min(self.limit() - 1))] {
                     if self.rows {
@@ -171,7 +224,17 @@ impl Shift<'_> {
                     }
                 }
             }
+            // A defined name can be used on any sheet.
+            let at_edit = (k != kind::NAME).then_some(local);
+            affected.changed |= self.affects(&parsed, &uses, names, at_edit);
+            for ((token, _), usage) in parsed.iter().zip(&uses) {
+                affected.area = affected.area.or(match token {
+                    Token::AreaRef { .. } | Token::AreaRef3d { .. } => Some(usage.applies),
+                    Token::Name(_) => token.name_ordinal().and_then(|n| names.get(n)?.area),
+                    _ => None,
+                });
+            }
         }
-        Ok(())
+        Ok(affected)
     }
 }

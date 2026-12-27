@@ -1,7 +1,7 @@
 //! Row and column edits on the original worksheet stream.
 
 mod grid;
-pub use grid::Line;
+pub use grid::{FormulaResult, Line, ResultCell};
 mod resize;
 pub use resize::Resize;
 

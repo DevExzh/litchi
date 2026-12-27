@@ -5,6 +5,9 @@ mod policy;
 use policy::Stream;
 mod records;
 mod reorder;
+mod results;
+use results::Effects;
+pub use results::{FormulaResult, ResultCell};
 
 use super::{
     Edit, Encoder, Error, Limits, Records, Result, column_slot, emit, height, kind, read_u32_le_at,
@@ -108,6 +111,8 @@ struct Shift<'a> {
     limits: Limits,
     context: &'a Context,
     action: Action,
+    /// Whether the lines to delete have no content.
+    blank: bool,
 }
 
 impl Edit {
@@ -156,7 +161,7 @@ impl Edit {
         lines: &[Line],
     ) -> Result<bool> {
         let book = self.staged.workbook()?;
-        let shift = Shift {
+        let mut shift = Shift {
             rows,
             action,
             at,
@@ -164,7 +169,11 @@ impl Edit {
             sheet,
             limits: self.staged.raw_limits(),
             context: &book.formula_context,
+            blank: false,
         };
+        if !self.outdated.is_empty() {
+            return Err(refused("store the outdated formula results first"));
+        }
         if count == 0
             || count > shift.limit().saturating_sub(at)
             || lines.iter().any(|line| {
@@ -188,6 +197,9 @@ impl Edit {
             return Err(refused(
                 "inserted lines exceed the worksheet or history limit",
             ));
+        }
+        if action == Action::Delete {
+            shift.blank = shift.is_blank(self.staged.blob(&self.staged.worksheet(sheet)?)?)?;
         }
         let mut candidate = self.clone();
         let changed = shift.apply(&mut candidate, lines)?;
@@ -217,6 +229,24 @@ impl Shift<'_> {
 
     fn removed(&self, n: u32) -> bool {
         self.action == Action::Delete && (self.at..self.at + self.count).contains(&n)
+    }
+
+    fn is_blank(&self, data: &[u8]) -> Result<bool> {
+        let mut row = 0;
+        for record in Records::new(data, self.limits) {
+            let r = record?;
+            match r.kind() {
+                kind::ROW_HDR => row = get(r.payload(), 0)?,
+                kind::CELL_BLANK => {},
+                k if is_cell_kind(k)
+                    && self.removed(if self.rows { row } else { get(r.payload(), 0)? }) =>
+                {
+                    return Ok(false);
+                },
+                _ => {},
+            }
+        }
+        Ok(true)
     }
 
     #[inline(never)]
@@ -259,6 +289,19 @@ impl Shift<'_> {
         let staged = &mut edit.staged;
         let owner = staged.worksheet(self.sheet)?;
         let main = staged.opc().main_document_part()?.partname().clone();
+        // Name the pivot table, because its parts say little to a user.
+        let book = staged.workbook()?;
+        for (i, name) in self.context.worksheet_names.iter().enumerate() {
+            if let Ok(mut reports) = book.iter_pivot_reports(i, Default::default())
+                && let Some(report) = reports.next()
+            {
+                let table = report.map_or_else(|_| String::new(), |r| r.table.name);
+                return Err(blocked(
+                    name,
+                    &format!("cannot shift the source or layout of pivot table {table:?}"),
+                ));
+            }
+        }
         let mut tables = Vec::new();
         for rel in staged.opc().get_part(&owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
@@ -288,6 +331,12 @@ impl Shift<'_> {
                 litchi_spreadsheet_drawing::grid::drawing(staged.blob(uri)?, false)
                     .map_err(|reason| blocked(uri.as_str(), reason))?;
             }
+            if let Some(link) = litchi_spreadsheet_drawing::grid::internal_link(part.rels()) {
+                return Err(blocked(
+                    uri.as_str(),
+                    &format!("cannot shift the target of the internal link {link:?}"),
+                ));
+            }
             if content == crate::volatile_dependencies::CONTENT_TYPE {
                 return Err(refused("cannot shift volatile dependency references"));
             }
@@ -306,10 +355,25 @@ impl Shift<'_> {
         if !parts.iter().any(|(_, ws, local)| *ws && *local) {
             return Err(refused("unrecognized worksheet part"));
         }
-        let mut calc = staged.workbook()?.calc().clone();
         let mut changed = false;
-        let mut strings = 0;
+        let mut effects = Effects::default();
+        // The names come first, because the cells can depend on them.
+        parts.sort_by_key(|(uri, ..)| uri != &main);
+        let mut sheets = Vec::new();
+        for i in 0..self.context.worksheet_names.len() {
+            if let Ok(uri) = staged.worksheet(i) {
+                sheets.push((uri, i));
+            }
+        }
+        let mut tables = Vec::new();
         for (uri, ws, local) in parts {
+            if ws {
+                effects.sheet = sheets
+                    .iter()
+                    .find(|(s, _)| s.is_equivalent_to(&uri))
+                    .ok_or_else(|| refused("unrecognized worksheet part"))?
+                    .1;
+            }
             let data = staged.blob(&uri)?;
             let stream = if ws {
                 Stream::Sheet
@@ -318,7 +382,7 @@ impl Shift<'_> {
             } else {
                 Stream::Table
             };
-            let mut out = self.rewrite(data, local, &mut strings, lines, stream, uri.as_str())?;
+            let mut out = self.rewrite(data, local, &mut effects, lines, stream, uri.as_str())?;
             if ws && local {
                 match self.action {
                     Action::Insert => out = self.insert(&out, lines)?,
@@ -337,22 +401,25 @@ impl Shift<'_> {
                 }
             }
             changed |= out != data;
-            if ws {
-                records::invalidate(&mut out, self.limits, calc.mode())?;
-            }
             if out != data {
                 if !exclusively_owned(staged.opc(), [&uri], LinkPolicy::Exclusive)? {
                     return Err(refused("cannot shift a shared workbook part"));
                 }
                 if ws {
+                    if !edit.copied.contains(&uri) {
+                        edit.copied.push(uri.clone());
+                    }
                     staged.replace_worksheet(&uri, out)?;
                 } else {
                     staged.replace_blob(&uri, out)?;
                 }
             }
+            if matches!(stream, Stream::Table) {
+                tables.push(uri);
+            }
         }
         if changed {
-            if strings != 0 {
+            if effects.strings != 0 {
                 let worksheets =
                     crate::cell_values::scalar_sst::sheet_uris(staged.workbook()?.as_ref())?;
                 staged.update(|opc| {
@@ -360,14 +427,16 @@ impl Shift<'_> {
                         worksheets,
                         opc,
                         crate::cell_values::Limits::DEFAULT,
-                        -strings,
+                        -effects.strings,
                     )
                 })?;
             }
-            calc.set_opt(
-                crate::calc::Opts::FULL_ON_LOAD | crate::calc::Opts::UNCALCULATED,
-                true,
-            )?;
+            if !effects.cells.is_empty() || effects.names.iter().any(|n| n.changed) {
+                self.spread(edit, &sheets, &tables, &main, &mut effects)?;
+                edit.outdated = effects.cells.into_iter().collect();
+            }
+            let mut calc = edit.staged.workbook()?.calc().clone();
+            calc.set_opt(crate::calc::Opts::FULL_ON_LOAD, true)?;
             edit.set_workbook_settings(None, Some(&calc))?;
             edit.remove_calculation_chain()?;
         }

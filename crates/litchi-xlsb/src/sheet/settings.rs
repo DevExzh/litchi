@@ -12,7 +12,7 @@ use std::ops::Range;
 
 mod dimensions;
 mod table;
-pub use dimensions::{Layout, Line, Resize};
+pub use dimensions::{FormulaResult, Layout, Line, Resize, ResultCell};
 mod page;
 mod pivot;
 pub(crate) mod print;
@@ -62,6 +62,10 @@ pub struct Change {
 pub struct Edit {
     staged: Staged,
     options: EditOptions,
+    /// Formulas that need a new result, in tab, row and column order.
+    outdated: Vec<ResultCell>,
+    /// Worksheets whose cells were copied without reading their values.
+    copied: Vec<litchi_opc::PackURI>,
 }
 
 impl crate::Package {
@@ -70,6 +74,8 @@ impl crate::Package {
         Ok(Edit {
             staged: Staged::of_package(self)?,
             options,
+            outdated: Vec::new(),
+            copied: Vec::new(),
         })
     }
 }
@@ -463,9 +469,23 @@ impl Edit {
 
     /// Publish the settings and the reversible change.
     pub fn commit(self) -> Result<Commit> {
-        Ok(Commit::new(self.staged.commit_with_snapshot_limit(
-            self.options.max_snapshot_bytes_value(),
-        )?))
+        if !self.outdated.is_empty() {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedOperation,
+                "commit worksheet edit",
+                "store the outdated formula results first",
+            ));
+        }
+        let (package, patch) = self
+            .staged
+            .commit_with_snapshot_limit(self.options.max_snapshot_bytes_value())?;
+        if !self.copied.is_empty() {
+            let book = package.projection()?;
+            for uri in &self.copied {
+                crate::cell_values::workbook::validate_worksheet(&book, uri)?;
+            }
+        }
+        Ok(Commit::new((package, patch)))
     }
 }
 

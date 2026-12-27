@@ -192,6 +192,26 @@ impl Xlsb {
         Ok((commit, path(sheet, rows, at)))
     }
 
+    /// Give the formulas whose results the edit changes their new results.
+    /// The others keep theirs, whether or not they can be calculated here.
+    fn settle(&self, edit: &mut Edit) -> Result<()> {
+        let cells = edit.outdated_results();
+        if cells.is_empty() {
+            return Ok(());
+        }
+        #[cfg(feature = "eval")]
+        let results = {
+            let preview = self.adopt_package(edit.preview().map_err(grid_error)?)?;
+            crate::calc::results(&crate::File::Xlsb(preview), cells)?
+                .iter()
+                .map(|value| value.as_ref().and_then(write::refresh::cache_value))
+                .collect::<Vec<_>>()
+        };
+        #[cfg(not(feature = "eval"))]
+        let results = vec![None; cells.len()];
+        edit.store_results(&results).map_err(grid_error)
+    }
+
     fn insert_lines(
         &self,
         sheet: usize,
@@ -217,6 +237,7 @@ impl Xlsb {
             }
             grid_error(err)
         })?;
+        self.settle(&mut edit)?;
         self.publish(edit, lines.len(), budget)
     }
 }
@@ -448,6 +469,7 @@ impl Xlsb {
                 "no worksheet records or references would move",
             ));
         }
+        self.settle(&mut edit)?;
         self.publish(edit, 1, budget).map(Some)
     }
 }

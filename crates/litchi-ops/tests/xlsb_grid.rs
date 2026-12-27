@@ -387,7 +387,47 @@ fn linked_drawings_on_other_sheets_block_all_grid_edits() {
 }
 
 #[test]
-fn deletion_invalidates_direct_and_indirect_cached_values_even_without_calc_properties() {
+fn shape_links_to_cells_block_grid_edits_but_web_links_do_not() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    const LINK: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    let bytes = include_bytes!("../../../test-data/poi/test-data/spreadsheet/WithTextBox.xlsb");
+    let name = "/xl/drawings/drawing1.xml";
+    for target in ["#Sheet2!B2", "https://example.com/#Sheet2!B2"] {
+        let mut opc = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+        let rels = opc
+            .get_part_mut(&PackURI::new(name).unwrap())
+            .unwrap()
+            .rels_mut();
+        rels.get_or_add_ext_rel(LINK, target);
+        let book = litchi_ops::open_bytes(PackageWriter::to_bytes(&opc).unwrap())
+            .unwrap()
+            .set("/Sheet2/B2", props! {Key::wire("value") => "here"})
+            .unwrap();
+        let mut insert = add("row", Some(0), Props::new());
+        insert.parent = Some("/Sheet2".into());
+        for result in [
+            book.apply(insert).map(|_| ()),
+            book.remove("/Sheet2/row[2]").map(|_| ()),
+            book.move_to("/Sheet2/row[2]", 2usize).map(|_| ()),
+        ] {
+            if target.starts_with('#') {
+                let err = result.unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+                assert!(
+                    err.message().contains(name) && err.message().contains(target),
+                    "{err}"
+                );
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+#[cfg(feature = "eval")]
+#[test]
+fn deletion_updates_direct_and_indirect_results_even_without_calc_properties() {
     use litchi_core::sheet::CellValue;
     use litchi_xlsb::builder::{Builder, Worksheet};
     use litchi_xlsb::formula::ParsedFormula;
@@ -435,8 +475,7 @@ fn deletion_invalidates_direct_and_indirect_cached_values_even_without_calc_prop
         let edited = file.remove("/Sheet1/row[2]").unwrap().to_bytes().unwrap();
         let after = litchi_ops::open_bytes(edited.clone()).unwrap();
         for path in ["/Other/A1", "/Other/A2"] {
-            assert_eq!(read(&after, path, "cachedValue"), None);
-            #[cfg(feature = "eval")]
+            assert_eq!(read(&after, path, "cachedValue").as_deref(), Some("#REF!"));
             assert_eq!(
                 after.evaluate(path, &Default::default()).unwrap().value(),
                 &litchi_ops::calc::Value::Error(litchi_ops::calc::ErrorValue::Ref)
@@ -452,19 +491,6 @@ fn deletion_invalidates_direct_and_indirect_cached_values_even_without_calc_prop
             .unwrap();
         assert_ne!(calc.payload()[24] & 1, 0);
     }
-}
-
-#[test]
-fn manual_calculation_does_not_publish_unreliable_results() {
-    let seed = new()
-        .set("/", props! {Key::wire("calc.mode")=>"manual"})
-        .unwrap()
-        .set("/Sheet1/C3", props! {Key::wire("formula")=>"B2"})
-        .unwrap();
-    let before = seed.to_bytes().unwrap();
-    let err = seed.apply(add("row", Some(0), Props::new())).unwrap_err();
-    assert!(err.message().contains("automatic calculation"), "{err}");
-    assert_eq!(seed.to_bytes().unwrap(), before);
 }
 
 #[test]
@@ -667,7 +693,7 @@ fn move_refusal_names_the_filter_and_its_location() {
 }
 
 #[test]
-fn pending_error_in_a_calculated_workbook_keeps_its_cached_value() {
+fn a_stored_getting_data_error_is_not_a_missing_result() {
     use litchi_core::sheet::CellValue;
     use litchi_xlsb::{
         builder::{Builder, Worksheet},
@@ -718,6 +744,7 @@ fn pivot_tables_block_grid_edits_on_every_sheet() {
             tx.add(
                 "/Sheet1",
                 litchi_ops::NewNode::wire("pivottable")
+                    .prop(Key::wire("name"), "RevenueWest")
                     .prop(Key::wire("source"), "A1:B2")
                     .prop(Key::wire("rows"), "Region")
                     .prop(Key::wire("values"), "Amount"),
@@ -737,7 +764,9 @@ fn pivot_tables_block_grid_edits_on_every_sheet() {
                 .unwrap_err(),
         ] {
             assert_eq!(err.code(), Code::UnsupportedCapability);
-            assert!(err.message().to_lowercase().contains("pivot"), "{err}");
+            for word in ["pivot table \"RevenueWest\"", "Sheet1"] {
+                assert!(err.message().contains(word), "{err}");
+            }
         }
     }
 }
