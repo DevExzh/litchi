@@ -115,49 +115,85 @@ pub(super) fn first_page_number(style: Element<'_>) -> Option<u32> {
 
 /// An unmeasured column shares the space left by the measured columns.
 /// Resolve it only once the section's master page has supplied its margins.
-pub(super) fn table_widths(blocks: &mut [Block], page: &SectionProps) {
+pub(super) fn table_widths(blocks: &mut [Block], section: &mut Section) {
+    let page = &section.props;
     let area = page
         .page_width
         .saturating_sub(page.margin_left)
         .saturating_sub(page.margin_right)
         .saturating_sub(page.gutter);
+    for set in [&mut section.headers, &mut section.footers] {
+        for story in [&mut set.default, &mut set.first, &mut set.even]
+            .into_iter()
+            .flatten()
+        {
+            fit_tables(story, i64::from(area));
+        }
+    }
     let columns = u32::from(page.columns.count.max(1));
-    let area = area.saturating_sub(page.columns.space.saturating_mul(columns - 1)) / columns;
+    let column = area.saturating_sub(page.columns.space.saturating_mul(columns - 1)) / columns;
+    fit_tables(blocks, i64::from(column));
+}
+
+fn fit_tables(blocks: &mut [Block], area: i64) {
     for block in blocks {
         let Block::Table(table) = block else { continue };
-        let missing = table.grid.iter().filter(|&&w| w == 0).count();
-        if missing == 0 || missing == table.grid.len() || table.grid.iter().any(|&w| w < 0) {
-            continue;
-        }
         let width = match table.props.width {
             Some(Width::Twips(w)) => i64::from(w),
-            Some(Width::Percent(percent)) => i64::from(area) * i64::from(percent) / 5000,
-            _ => i64::from(area),
+            Some(Width::Percent(percent)) => area * i64::from(percent) / 5000,
+            _ => area,
         };
-        let used: i64 = table.grid.iter().map(|&w| i64::from(w)).sum();
-        let mut left = width - used;
-        let mut count = missing as i64;
-        if left < count || width > i64::from(i32::MAX) {
-            continue;
-        }
-        for slot in &mut table.grid {
-            if *slot == 0 {
-                *slot = (left / count) as i32;
-                left -= i64::from(*slot);
-                count -= 1;
-            }
-        }
-        table.props.fixed_layout = true;
+        let changed = distribute(table, width);
         for row in &mut table.rows {
             let mut start = 0usize;
             for cell in &mut row.cells {
-                let end = start + usize::from(cell.props.grid_span);
-                cell.props.width = table
-                    .grid
-                    .get(start..end)
-                    .and_then(|v| v.iter().copied().try_fold(0, i32::checked_add));
+                let span = usize::from(cell.props.grid_span);
+                let end = start.saturating_add(span);
+                if changed {
+                    cell.props.width = table
+                        .grid
+                        .get(start..end)
+                        .and_then(|v| v.iter().copied().try_fold(0, i32::checked_add));
+                }
                 start = end;
+                if cell
+                    .blocks
+                    .iter()
+                    .any(|block| matches!(block, Block::Table(_)))
+                {
+                    let margins = cell.props.margins;
+                    let available =
+                        cell.props.width.map(i64::from).unwrap_or_else(|| {
+                            width * span as i64 / table.grid.len().max(1) as i64
+                        });
+                    let inner = available
+                        - i64::from(margins.left.unwrap_or(0))
+                        - i64::from(margins.right.unwrap_or(0));
+                    fit_tables(&mut cell.blocks, inner.clamp(0, i64::from(i32::MAX)));
+                }
             }
         }
     }
+}
+
+fn distribute(table: &mut Table, width: i64) -> bool {
+    let missing = table.grid.iter().filter(|&&w| w == 0).count();
+    if missing == 0 || missing == table.grid.len() || table.grid.iter().any(|&w| w < 0) {
+        return false;
+    }
+    let used: i64 = table.grid.iter().map(|&w| i64::from(w)).sum();
+    let mut left = width - used;
+    let mut count = missing as i64;
+    if left < count || width > i64::from(i32::MAX) {
+        return false;
+    }
+    for slot in &mut table.grid {
+        if *slot == 0 {
+            *slot = (left / count) as i32;
+            left -= i64::from(*slot);
+            count -= 1;
+        }
+    }
+    table.props.fixed_layout = true;
+    true
 }

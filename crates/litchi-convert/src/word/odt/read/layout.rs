@@ -873,8 +873,8 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 }
             }
-            if self.target == FileFormat::Docx {
-                formatting::table_widths(&mut self.doc.body[start.at..s.end], &s.props);
+            if self.mixed_widths && self.target == FileFormat::Docx {
+                formatting::table_widths(&mut self.doc.body[start.at..s.end], &mut s);
             }
             self.charge(s.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
             self.budget.reserve(&mut self.doc.sections, 1)?;
@@ -1064,6 +1064,8 @@ impl<'a> Reader<'a, '_, '_> {
         if !table.grid.is_empty() && table.grid.iter().all(|width| *width == 0) {
             table.props.width.get_or_insert(Width::Percent(5000));
             table.props.fixed_layout = true;
+        } else if table.grid.contains(&0) {
+            self.mixed_widths = true;
         }
         crate::word::cells::check_widths(&table, self.rec)?;
         Ok(table)

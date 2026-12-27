@@ -31,3 +31,38 @@ fn columns_without_widths_share_the_text_area() {
         assert!(mixed.contains(r#"<w:tblLayout w:type="fixed"/>"#));
     }
 }
+
+#[test]
+fn nested_and_header_tables_use_their_own_available_space() {
+    use litchi_docx::compose::{self, Block};
+
+    let mixed = r#"<table:table>
+        <table:table-column table:style-name="C"/><table:table-column table:number-columns-repeated="2"/>
+        <table:table-row><table:table-cell table:number-columns-repeated="3"><text:p>x</text:p></table:table-cell></table:table-row>
+        </table:table>"#;
+    let source = format!(
+        r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+        <office:automatic-styles>
+        <style:style style:name="C" style:family="table-column"><style:table-column-properties style:column-width="1in"/></style:style>
+        <style:style style:name="Outer" style:family="table-column"><style:table-column-properties style:column-width="4in"/></style:style>
+        </office:automatic-styles>
+        <office:master-styles><style:master-page style:name="Standard"><style:header>{mixed}</style:header></style:master-page></office:master-styles>
+        <office:body><office:text><table:table><table:table-column table:style-name="Outer"/>
+        <table:table-row><table:table-cell>{mixed}<text:p/></table:table-cell></table:table-row></table:table>
+        </office:text></office:body></office:document>"#
+    );
+    let (doc, _) = compose::read(&to_docx(source.as_bytes())).unwrap();
+    let Block::Table(outer) = &doc.body[0] else {
+        panic!("missing outer table")
+    };
+    let Block::Table(inner) = &outer.rows[0].cells[0].blocks[0] else {
+        panic!("missing nested table")
+    };
+    assert_eq!(inner.grid, [1440, 2160, 2160]);
+    let Block::Table(header) = &doc.sections[0].headers.default.as_ref().unwrap()[0] else {
+        panic!("missing header table")
+    };
+    assert_eq!(header.grid, [1440, 4266, 4266]);
+}
