@@ -691,6 +691,17 @@ pub(crate) fn remove_with_limits(
         .with_format(FileFormat::Odp));
     }
     let changes: Vec<Change> = changes.into_iter().map(|(_, change)| change).collect();
+    if changes
+        .iter()
+        .all(|c| matches!(c, Change::RemoveObject { .. }))
+    {
+        let mut plan = Plan {
+            cell_text: changes,
+            ..Default::default()
+        };
+        stack::normalize(scene, &mut plan);
+        return commit_scene(file, &plan.cell_text, &plan.changes, limits);
+    }
     commit_changes(file, &changes, limits)
 }
 

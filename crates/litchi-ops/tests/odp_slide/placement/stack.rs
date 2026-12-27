@@ -433,3 +433,6 @@ fn forward_connector_replay_resolves_the_emitted_members_before_grouping() {
         Some(id)
     );
 }
+
+#[path = "stack/trees.rs"]
+mod trees;

@@ -68,7 +68,7 @@ pub(super) fn write(
     super::commit_scene(file, insert, &changes, limits)
 }
 
-fn reorder(page: usize, order: Vec<usize>, changes: &mut Vec<Change>) {
+pub(super) fn reorder(page: usize, order: Vec<usize>, changes: &mut Vec<Change>) {
     if !order.iter().copied().eq(0..order.len()) {
         changes.push(Change::Reorder { page, order });
     }
@@ -77,18 +77,21 @@ fn reorder(page: usize, order: Vec<usize>, changes: &mut Vec<Change>) {
 /// Put both the containing list and each group's members in XML order
 /// before removing wrappers. An inner list must be rewritten before its
 /// outer group moves. Lists at the same depth can share a splice.
-pub(super) fn promote(scene: &super::Scene, plan: &mut super::Plan) {
+pub(super) fn normalize(scene: &super::Scene, plan: &mut super::Plan) {
     use std::collections::HashMap;
     let mut requested = std::mem::take(&mut plan.cell_text);
     let mut positions = HashMap::new();
     let mut levels = std::collections::BTreeMap::new();
     for change in &requested {
-        let Change::Ungroup { object } = change else {
-            continue;
+        let object = match change {
+            Change::Ungroup { object } | Change::RemoveObject { object } => object,
+            Change::SwapObjects { first, .. } => first,
+            _ => continue,
         };
         let mut parent = object.clone();
         parent.path.pop();
-        for list in [object, &parent] {
+        let inner = matches!(change, Change::Ungroup { .. }).then_some(object);
+        for list in std::iter::once(&parent).chain(inner) {
             if positions.contains_key(list) {
                 continue;
             }
@@ -119,14 +122,22 @@ pub(super) fn promote(scene: &super::Scene, plan: &mut super::Plan) {
             positions.insert(list.clone(), inverse);
         }
     }
-    for change in &mut requested {
-        if let Change::Ungroup { object } = change {
-            let mut list = object.clone();
-            while let Some(i) = list.path.pop() {
-                if let Some(&slot) = positions.get(&list).and_then(|p| p.get(i)) {
-                    object.path[list.path.len()] = slot;
-                }
+    let remap = |object: &mut ObjectRef| {
+        let mut list = object.clone();
+        while let Some(i) = list.path.pop() {
+            if let Some(&slot) = positions.get(&list).and_then(|p| p.get(i)) {
+                object.path[list.path.len()] = slot;
             }
+        }
+    };
+    for change in &mut requested {
+        match change {
+            Change::Ungroup { object } | Change::RemoveObject { object } => remap(object),
+            Change::SwapObjects { first, second } => {
+                remap(first);
+                remap(second);
+            },
+            _ => {},
         }
     }
     for lists in levels.into_values().rev() {
@@ -161,27 +172,17 @@ pub(super) fn swap(
     second: &ObjectRef,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let objects = file.scene()?.pages()[first.page].objects();
-    if first.path.len() == 1 && objects.iter().any(|o| o.z_index().is_some()) {
-        let mut order = effective(objects, None);
-        let locate = |i| {
-            order
-                .iter()
-                .position(|&n| n == i)
-                .expect("resolved drawing")
-        };
-        let (a, b) = (locate(first.path[0]), locate(second.path[0]));
-        order.swap(a, b);
-        return move_drawings(file, first.page, order, limits);
-    }
-    commit_changes(
-        file,
-        &[Change::SwapObjects {
+    let mut plan = super::Plan {
+        cell_text: vec![Change::SwapObjects {
             first: first.clone(),
             second: second.clone(),
         }],
-        limits,
-    )
+        ..Default::default()
+    };
+    if first != second {
+        normalize(file.scene()?, &mut plan);
+    }
+    super::commit_scene(file, &plan.cell_text, &plan.changes, limits)
 }
 
 /// Move a slide, or a top-level object within its slide's z-order.
@@ -291,8 +292,44 @@ fn destination(
     Ok(to)
 }
 
-/// A dump appends all attachment targets before its connectors. Retain
-/// their positional references until the replay has resolved the endpoints.
+/// Inserting a drawing must not change the relative order of the old
+/// siblings. Resolve the new slot separately because adding a missing
+/// index can change how Impress interprets every gap in the old list.
+pub(super) fn insertion(
+    page: usize,
+    objects: &[Object],
+    z: Option<u32>,
+) -> (Vec<usize>, Vec<Change>, usize) {
+    let n = objects.len();
+    if z.is_none() && !objects.iter().any(|o| o.z_index().is_some()) {
+        return (Vec::new(), Vec::new(), n);
+    }
+    let mut order = effective(objects, None);
+    let position = if z.is_some() {
+        effective(objects, z)
+            .iter()
+            .position(|&i| i == n)
+            .expect("inserted drawing")
+    } else {
+        n
+    };
+    order.insert(position, n);
+    let pivot = z.unwrap_or(n as u32);
+    let edits = (0..=n)
+        .map(|slot| {
+            let rank = if slot < position {
+                (slot as u32).min(pivot)
+            } else {
+                pivot.saturating_add((slot - position) as u32)
+            };
+            index(page, slot, Some(rank))
+        })
+        .collect();
+    (order, edits, position)
+}
+
+/// Dumps emit drawings in their final order. Keep the attachment targets
+/// in their original slots until the replay has resolved the endpoints.
 pub(super) fn add(
     parent: &super::Node<'_>,
     page: usize,
@@ -306,46 +343,28 @@ pub(super) fn add(
     let file = parent.file();
     let objects = parent.scene().pages()[page].objects();
     let n = objects.len();
-    let mut edits = Vec::new();
-    let mut order = Vec::new();
-    let mut position = n;
-    let mut ordinal = objects
-        .iter()
-        .filter(|o| super::object_kind(o) == kind)
-        .count();
-    if !replay && (z.is_some() || objects.iter().any(|o| o.z_index().is_some())) {
-        order = effective(objects, z);
-        if z.is_none() {
-            order.push(n);
+    let (order, mut edits, position) = if replay {
+        let mut edits = Vec::new();
+        if kind == super::Kind::Connector
+            && let Some(z) = z
+        {
+            edits.push(index(page, n, Some(z)));
         }
-        position = order
+        (Vec::new(), edits, n)
+    } else {
+        insertion(page, objects, z)
+    };
+    let ordinal = if order.is_empty() {
+        objects
             .iter()
-            .position(|i| *i == n)
-            .expect("inserted drawing");
-        ordinal = order[..position]
+            .filter(|o| super::object_kind(o) == kind)
+            .count()
+    } else {
+        order[..position]
             .iter()
             .filter(|&&i| super::object_kind(&objects[i]) == kind)
-            .count();
-        for (slot, &i) in order.iter().enumerate() {
-            if i == n {
-                if z.is_none() {
-                    let top = objects
-                        .iter()
-                        .filter_map(|o| o.z_index()?.trim().parse::<u32>().ok())
-                        .max()
-                        .unwrap_or_default();
-                    edits.push(index(page, slot, Some(top.saturating_add(1).max(n as u32))));
-                }
-            } else if objects[i].z_index().is_none() && slot != i {
-                edits.push(index(page, slot, Some(i as u32)));
-            }
-        }
-    }
-    if kind == super::Kind::Connector
-        && let Some(z) = z
-    {
-        edits.push(index(page, position, Some(z)));
-    }
+            .count()
+    };
     if let Some(link) = link {
         let mut click = super::shape_click_change(file, &ObjectRef::new(page, n), link)?;
         if let Change::SetShapeClick { object, .. } = &mut click {
