@@ -82,6 +82,42 @@ fn extension_rules_use_the_trailing_range_and_keep_both_formulas() {
 }
 
 #[test]
+fn moving_an_existing_rule_keeps_its_reference_operators() {
+    let test = "SUM((A5,B5))";
+    for rule in [
+        format!(
+            r#"<conditionalFormatting sqref="C1"><cfRule><formula>{test}</formula></cfRule></conditionalFormatting>"#
+        ),
+        format!(
+            r#"<dataValidations count="1"><dataValidation sqref="C1"><formula1>{test}</formula1></dataValidation></dataValidations>"#
+        ),
+        format!(
+            r#"<conditionalFormatting sqref="C1"><cfRule><iconSet><cfvo type="formula" val="{test}"/></iconSet></cfRule></conditionalFormatting>"#
+        ),
+        format!(
+            r#"<extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule><xm:f>{test}</xm:f></x14:cfRule><xm:sqref>C1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
+        ),
+        format!(
+            r#"<extLst><ext uri="{{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}}"><x14:dataValidations><x14:dataValidation><x14:formula1><xm:f>{test}</xm:f></x14:formula1><xm:sqref>C1</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#
+        ),
+    ] {
+        let body = format!("<sheetData/>{rule}");
+        assert!(delete_group(&body, true, &[7]).unwrap().contains(test));
+        assert!(
+            delete_group(&body, true, &[2])
+                .unwrap()
+                .contains("SUM((A4,B4))")
+        );
+        let range = body.replace(test, "SUM(A1:INDEX(A1:A5,2))");
+        assert!(
+            delete_group(&range, true, &[2])
+                .unwrap()
+                .contains("SUM(A1:INDEX(A1:A4,2))")
+        );
+    }
+}
+
+#[test]
 fn removed_rules_and_links_leave_no_empty_collections() {
     let after = rewrite(
         r#"<sheetData/><conditionalFormatting sqref="A2"><cfRule><formula>1</formula></cfRule></conditionalFormatting><dataValidations count="2"><dataValidation sqref="A2"/><dataValidation sqref="A3"/></dataValidations><hyperlinks><hyperlink ref="B2" location="Sheet1!C2"/></hyperlinks>"#,
@@ -432,41 +468,5 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
                 result.unwrap();
             }
         }
-    }
-}
-
-#[test]
-fn moving_an_existing_rule_keeps_its_reference_operators() {
-    let test = "SUM((A5,B5))";
-    for rule in [
-        format!(
-            r#"<conditionalFormatting sqref="C1"><cfRule><formula>{test}</formula></cfRule></conditionalFormatting>"#
-        ),
-        format!(
-            r#"<dataValidations count="1"><dataValidation sqref="C1"><formula1>{test}</formula1></dataValidation></dataValidations>"#
-        ),
-        format!(
-            r#"<conditionalFormatting sqref="C1"><cfRule><iconSet><cfvo type="formula" val="{test}"/></iconSet></cfRule></conditionalFormatting>"#
-        ),
-        format!(
-            r#"<extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule><xm:f>{test}</xm:f></x14:cfRule><xm:sqref>C1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
-        ),
-        format!(
-            r#"<extLst><ext uri="{{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}}"><x14:dataValidations><x14:dataValidation><x14:formula1><xm:f>{test}</xm:f></x14:formula1><xm:sqref>C1</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#
-        ),
-    ] {
-        let body = format!("<sheetData/>{rule}");
-        assert!(delete_group(&body, true, &[7]).unwrap().contains(test));
-        assert!(
-            delete_group(&body, true, &[2])
-                .unwrap()
-                .contains("SUM((A4,B4))")
-        );
-        let range = body.replace(test, "SUM(A1:INDEX(A1:A5,2))");
-        assert!(
-            delete_group(&range, true, &[2])
-                .unwrap()
-                .contains("SUM(A1:INDEX(A1:A4,2))")
-        );
     }
 }
