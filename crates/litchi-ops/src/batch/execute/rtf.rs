@@ -110,6 +110,31 @@ struct Recovery {
     warnings: Vec<super::Error>,
 }
 
+fn single_add(
+    edit: &mut Edit,
+    item: &BatchItem<'_>,
+    options: &super::Options,
+    results: &mut Vec<ItemResult>,
+) -> Result<()> {
+    let index = results.len();
+    let result = apply_item(
+        Some(FileFormat::Rtf),
+        edit,
+        Verb::Add,
+        item,
+        options.unsupported,
+        index,
+    );
+    results.push(match result {
+        Ok(done) => ItemResult::Applied(done),
+        Err(e) if options.mode == super::BatchMode::Atomic || super::fatal(&e) => {
+            return Err(e.with_item(index));
+        },
+        Err(e) => ItemResult::Failed(e.with_item(index)),
+    });
+    Ok(())
+}
+
 /// The table, its following paragraph and that paragraph's runs need one
 /// body publication. Drop only rejected commands or keys, retaining their
 /// original slots for results and for subsequent error attribution.
@@ -120,6 +145,9 @@ pub(super) fn replay_adds(
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     let first = results.len();
+    if let [item] = group {
+        return single_add(edit, item, options, results);
+    }
     let group_len = group.len();
     results
         .try_reserve(group_len)
@@ -171,7 +199,7 @@ pub(super) fn replay_adds(
                     // A standalone command has flushed the prefix already.
                     // Rejoin it before trying any dependent additions.
                     retry = Some(error.clone());
-                    if separate {
+                    if separate || r.failed.is_none() {
                         return Err(error);
                     }
                     if r.failed.is_some() {

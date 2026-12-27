@@ -560,13 +560,7 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "rtf")]
-                if group_rtf_adds
-                    && edit.rtf_replay
-                    && verb == Verb::Add
-                    && items
-                        .peek()
-                        .is_some_and(|(_, next)| Verb::of(next) == Verb::Add)
-                {
+                if group_rtf_adds && edit.rtf_replay && verb == Verb::Add {
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
                         *n < limits.max_operations() && Verb::of(next) == Verb::Add
