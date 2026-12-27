@@ -1,7 +1,74 @@
 //! Which rows and columns of a table its style formats apart.
 
 use super::dom::Node;
-use super::props::enabled;
+use super::props::{self, enabled};
+use super::{Aspect, Reader};
+use crate::compose::model::{
+    Border, BorderStyle, RowProps, TableAlignment, TableBorders, TableProps,
+};
+
+fn edges(b: TableBorders) -> [Option<Border>; 6] {
+    [
+        b.top,
+        b.bottom,
+        b.left,
+        b.right,
+        b.inside_horizontal,
+        b.inside_vertical,
+    ]
+}
+
+impl Reader<'_, '_> {
+    /// Word often repeats table properties on every row. Count only overrides.
+    pub(super) fn row_properties(&self, row: Node<'_>, table: &TableProps) -> RowProps {
+        let properties = row.child("trPr");
+        let spacing = properties.and_then(|p| props::twips_width(p.child("tblCellSpacing")));
+        let alignment = properties
+            .and_then(|p| p.child_val("jc"))
+            .map(|value| match value {
+                "center" => TableAlignment::Center,
+                "right" | "end" => TableAlignment::Right,
+                _ => TableAlignment::Left,
+            });
+        let exceptions = row.child("tblPrEx").and_then(|p| p.child("tblBorders"));
+        if spacing.is_some() || alignment.is_some() || exceptions.is_some() {
+            let mut space = table.cell_spacing;
+            let mut align = table.alignment;
+            let mut borders = edges(table.borders);
+            let mut style = table.style.or(self.default_table_style);
+            for _ in 0..64 {
+                let Some(parent) = style.and_then(|i| self.model.styles.get(i)) else {
+                    break;
+                };
+                if let Some(t) = &parent.table {
+                    space = space.or(t.cell_spacing);
+                    align = align.or(t.alignment);
+                    for (line, inherited) in borders.iter_mut().zip(edges(t.borders)) {
+                        *line = line.or(inherited);
+                    }
+                }
+                style = parent.based_on;
+            }
+            if spacing.is_some_and(|own| own != space.unwrap_or(0)) {
+                self.ids.unread.note(Aspect::Tables, "row cell spacing");
+            }
+            if alignment.is_some_and(|own| own != align.unwrap_or(TableAlignment::Left)) {
+                self.ids.unread.note(Aspect::Tables, "row alignment");
+            }
+            if let Some(exceptions) = exceptions {
+                let own = props::table_borders(Some(exceptions));
+                if edges(own).into_iter().zip(borders).any(|(line, base)| {
+                    line.is_some_and(|l| {
+                        Some(l) != base && (base.is_some() || l.style != BorderStyle::None)
+                    })
+                }) {
+                    self.ids.unread.note(Aspect::Tables, "row table borders");
+                }
+            }
+        }
+        props::row(properties, &self.ids)
+    }
+}
 
 const FIRST_ROW: u16 = 0x20;
 const LAST_ROW: u16 = 0x40;

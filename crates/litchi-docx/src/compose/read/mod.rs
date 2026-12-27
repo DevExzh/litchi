@@ -23,7 +23,7 @@ use crate::compose::model::{
     HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
     ListDefinition, ListInstance, ListKind, ListLevel, Note, NoteKind, NumberFormat, Paragraph,
     Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
-    StyleKind, Table, TableProps, VerticalFrom, Wrap,
+    StyleKind, Table, VerticalFrom, Wrap,
 };
 use crate::compose::model::{CompositionResources, ImageKind};
 use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
@@ -143,6 +143,7 @@ fn read_document(
         paragraphs: HashMap::new(),
         reported: Vec::new(),
         conditional_styles: Vec::new(),
+        default_table_style: None,
         conditional_tables: 0,
         mirrored: false,
         #[cfg(feature = "equation")]
@@ -253,6 +254,7 @@ struct Reader<'p, 'r> {
     reported: Vec<(Aspect, Cause)>,
     /// The parts of a table that each style formats apart, if any does.
     conditional_styles: Vec<u16>,
+    default_table_style: Option<usize>,
     /// Whether the margins of even pages are those of odd ones exchanged.
     mirrored: bool,
     /// The tables that show such a part.
@@ -389,6 +391,10 @@ impl<'p> Reader<'p, '_> {
                     .and_then(|other| self.ids.styles.get(other).copied())
                     .filter(|other| *other != index)
             };
+            let is_default = matches!(style.attr("default"), Some("1" | "true" | "on"));
+            if kind == StyleKind::Table && is_default {
+                self.default_table_style.get_or_insert(index);
+            }
             let parts = table_look::parts(style);
             if parts != 0 {
                 self.conditional_styles.resize(self.ids.styles.len(), 0);
@@ -406,7 +412,7 @@ impl<'p> Reader<'p, '_> {
                 based_on: reference("basedOn"),
                 next: reference("next"),
                 linked: reference("link"),
-                is_default: matches!(style.attr("default"), Some("1" | "true" | "on")),
+                is_default,
                 hidden: style.child("hidden").is_some(),
                 semi_hidden: style.child("semiHidden").is_some(),
                 unhide_when_used: style.child("unhideWhenUsed").is_some(),
@@ -879,20 +885,6 @@ impl<'p> Reader<'p, '_> {
         false
     }
 
-    /// The space between the cells of a table with these properties.
-    fn cell_spacing(&self, table: &TableProps) -> i32 {
-        let mut spacing = table.cell_spacing;
-        let mut style = table.style;
-        for _ in 0..64 {
-            let Some(parent) = style.and_then(|index| self.model.styles.get(index)) else {
-                break;
-            };
-            spacing = spacing.or(parent.table.as_ref().and_then(|table| table.cell_spacing));
-            style = parent.based_on;
-        }
-        spacing.unwrap_or(0)
-    }
-
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
         if !self.conditional_styles.is_empty()
@@ -900,7 +892,7 @@ impl<'p> Reader<'p, '_> {
         {
             self.conditional_tables = self.conditional_tables.saturating_add(1);
         }
-        if self.conditional(props.style, table_look::CELLS) {
+        if self.conditional(props.style.or(self.default_table_style), table_look::CELLS) {
             self.ids
                 .unread
                 .note(Aspect::Tables, "table style cell and row formatting");
@@ -916,12 +908,7 @@ impl<'p> Reader<'p, '_> {
         let row_nodes = row_nodes(node);
         let mut rows = Vec::with_capacity(row_nodes.len());
         for row in row_nodes {
-            let spacing = row
-                .child("trPr")
-                .and_then(|row| props::twips_width(row.child("tblCellSpacing")));
-            if spacing.is_some_and(|own| own != self.cell_spacing(&props)) {
-                self.ids.unread.note(Aspect::Tables, "row cell spacing");
-            }
+            let row_props = self.row_properties(row, &props);
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
@@ -931,7 +918,7 @@ impl<'p> Reader<'p, '_> {
                 });
             }
             rows.push(Row {
-                props: props::row(row.child("trPr"), &self.ids),
+                props: row_props,
                 cells,
             });
         }

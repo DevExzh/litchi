@@ -280,3 +280,86 @@ fn a_list_keeps_levels_of_its_own_and_those_of_a_linked_style() {
         }
     }
 }
+
+#[test]
+fn table_properties_outside_the_cells_report_their_loss() {
+    let document = Document {
+        styles: vec![Style {
+            is_default: true,
+            table: Some(TableProps::default()),
+            ..style("Grid", StyleKind::Table)
+        }],
+        body: vec![Block::Table(Table {
+            grid: vec![2000],
+            rows: vec![Row {
+                cells: vec![Cell {
+                    blocks: vec![text("A", ParaProps::default())],
+                    props: CellProps {
+                        grid_span: 1,
+                        ..Default::default()
+                    },
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        })],
+        ..Default::default()
+    };
+    let row = |properties: &str| {
+        docx(
+            &document,
+            "/word/document.xml",
+            "<w:tr>",
+            &format!("<w:tr>{properties}"),
+        )
+    };
+    for (source, name, count) in [
+        (
+            docx(
+                &document,
+                "/word/styles.xml",
+                "</w:style>",
+                r#"<w:tcPr><w:shd w:val="clear" w:fill="FFF2CC"/></w:tcPr></w:style>"#,
+            ),
+            "table style cell and row formatting",
+            1,
+        ),
+        (
+            row(r#"<w:trPr><w:jc w:val="center"/></w:trPr>"#),
+            "row alignment",
+            1,
+        ),
+        (
+            row(
+                r#"<w:tblPrEx><w:tblBorders><w:top w:val="single" w:sz="8"/></w:tblBorders></w:tblPrEx>"#,
+            ),
+            "row table borders",
+            1,
+        ),
+        (
+            row(r#"<w:trPr><w:jc w:val="left"/></w:trPr>"#),
+            "row alignment",
+            0,
+        ),
+        (
+            row(r#"<w:tblPrEx><w:tblBorders/></w:tblPrEx>"#),
+            "row table borders",
+            0,
+        ),
+    ] {
+        for target in TARGETS {
+            let result = convert(&source, target, &Options::new()).unwrap();
+            let lost = Reason::FormattingProperty { name, count: 1 };
+            assert_eq!(
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .filter(|f| f.reason == lost)
+                    .count(),
+                count,
+                "{target:?} {name}"
+            );
+        }
+    }
+}

@@ -402,7 +402,7 @@ pub(super) fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
     }
 }
 
-fn table_borders(node: Option<Node<'_>>) -> TableBorders {
+pub(super) fn table_borders(node: Option<Node<'_>>) -> TableBorders {
     let Some(node) = node else {
         return TableBorders::default();
     };
