@@ -3279,9 +3279,8 @@ impl Edit {
     /// its boundary, including authored resources and character metadata; a
     /// native default boundary uses native defaults. The insertion
     /// batch publishes one source splice and preserves all bytes outside the
-    /// new grouped runs. Inserted scalars are emitted as one scoped sequence
-    /// of UTF-16 `\\uN` controls, so Unicode fallback fragmentation cannot
-    /// split the inserted native run or its projected created path.
+    /// new grouped runs. Scoped Unicode controls keep fallback bytes
+    /// out of the inserted text. Long ASCII runs use escaped literal spans.
     pub fn insert_body_runs(
         &mut self,
         insertions: &[RunTextInsertion],
@@ -6232,6 +6231,9 @@ fn terminal_paragraph_becomes_empty(source: &Package, operations: &[Operation]) 
     has_run
 }
 
+// Destination stories charge four bytes for each buffered UTF-16 unit.
+const STORY_UNITS: usize = crate::parser::MAX_TEXT_INTERMEDIATE_BYTES / 4;
+
 fn encoded_run_insertion(
     text: &str,
     format: RunFormatPatch,
@@ -6240,7 +6242,7 @@ fn encoded_run_insertion(
 ) -> Result<Vec<u8>, Error> {
     // A long ASCII run can exhaust the event budget if emitted as a
     // Unicode control per byte. The span writer escapes its delimiters.
-    let encoded = if text.len() >= crate::SourceLimits::DEFAULT_MAX_EVENTS / 2 && text.is_ascii() {
+    let encoded = if text.len() > STORY_UNITS && text.is_ascii() {
         encoded_body_text(text, limits)?
     } else {
         encoded_unicode_run_text(text, limits)?
@@ -12338,7 +12340,15 @@ fn encoded_body_text(text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>,
 
 fn encoded_unicode_run_text(text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
+    let mut left = STORY_UNITS;
     for unit in text.encode_utf16() {
+        // A redundant fallback setting ends the parser's Unicode sequence
+        // without introducing a new character or splitting a surrogate pair.
+        if left == 0 || (left == 1 && (0xd800..=0xdbff).contains(&unit)) {
+            output.append(br"\uc0")?;
+            left = STORY_UNITS;
+        }
+        left -= 1;
         output.append(br"\u")?;
         let signed = unit as i16;
         output.append(signed.to_string().as_bytes())?;

@@ -449,3 +449,24 @@ fn best_effort_replay_recovers_a_bad_add_without_duplicating_its_neighbors() {
         bytes(&blank)
     );
 }
+
+#[test]
+fn long_story_runs_replay_on_both_sides_of_the_unicode_buffer_boundary() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    for long in [
+        "A".repeat(16_384),
+        "A".repeat(16_385),
+        "A".repeat(50_000),
+        format!("{}é{}", "a".repeat(8192), "b".repeat(8192)),
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi\ansicpg1252 {{\header {}}}Z}}",
+            long.replace('é', r"\'e9")
+        );
+        let dump = open(input.as_bytes()).dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = blank.batch(dump.items(), mode).unwrap();
+            assert_eq!(text(replay.file(), "/header[1]"), long);
+        }
+    }
+}
