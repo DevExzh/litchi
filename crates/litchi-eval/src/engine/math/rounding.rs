@@ -471,7 +471,11 @@ pub(crate) fn eval_mround(
             "MROUND requires number and multiple to share the same sign".to_string(),
         ));
     }
-    let result = (number / multiple).round() * multiple;
+    // Decimal halves can be just below the binary midpoint. Excel's
+    // tolerance is absolute in quotient units, even for large quotients.
+    let quotient = (number / multiple).abs();
+    let rounded = quotient.trunc() + f64::from(quotient.fract() >= 0.5 - 5e-15);
+    let result = rounded * multiple;
     Ok(number_result(result))
 }
 

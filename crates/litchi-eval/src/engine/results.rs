@@ -257,3 +257,34 @@ fn numeric_series_skip_blanks_and_reject_text_and_logical_cells() {
         ],
     );
 }
+
+#[test]
+fn mround_uses_an_absolute_tolerance_at_decimal_halves() {
+    for (value, expected) in [
+        (0.15, 0.2),
+        (0.35, 0.4),
+        (0.95, 1.0),
+        (1.15, 1.2),
+        (1.45, 1.5),
+        (1.65, 1.7),
+        (2.05, 2.1),
+        (2.15, 2.2),
+        (2.55, 2.6),
+        (2.65, 2.7),
+        (3.05, 3.1),
+        (3.15, 3.2),
+        (3.55, 3.5),
+        (6.05, 6.0),
+    ] {
+        for sign in [-1.0, 1.0] {
+            let formula = format!("MROUND({},{})", sign * value, sign * 0.1);
+            let expr = parse_expression("Data", &formula).unwrap();
+            let result = evaluate_expression(TestEngine::new().ctx(), "Data", &expr).unwrap();
+            let number = super::to_number(&result).unwrap();
+            assert!(
+                (number - sign * expected).abs() < 1e-14,
+                "{formula} gave {number}"
+            );
+        }
+    }
+}
