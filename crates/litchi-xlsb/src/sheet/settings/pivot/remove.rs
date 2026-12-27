@@ -122,7 +122,7 @@ impl Existing {
             ordinal,
             sheet,
             target.worksheet(),
-            Some(table),
+            Some((table, &areas)),
         )?;
 
         Ok(areas)

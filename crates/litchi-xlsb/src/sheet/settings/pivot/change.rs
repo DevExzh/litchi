@@ -94,7 +94,7 @@ impl Package {
                 ordinal,
                 sheet,
                 grid.worksheet(),
-                Some(table),
+                Some((table, &areas)),
             )?;
             if let Some(src) = source_area {
                 for area in &areas {

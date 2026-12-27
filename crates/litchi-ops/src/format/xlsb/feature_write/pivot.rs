@@ -87,6 +87,11 @@ impl Xlsb {
             .map_err(|e| {
                 if let PackageError::Refused(reason) = e {
                     error(Code::UnsupportedProperty, reason.reason())
+                } else if let PackageError::Pivot(PivotError::Occupied(at)) = e {
+                    error(
+                        Code::UnsupportedProperty,
+                        format!("the pivot report overlaps another range at {at}"),
+                    )
                 } else {
                     authored(e)
                 }

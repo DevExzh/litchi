@@ -81,3 +81,31 @@ fn edited_source_cells_can_be_reaggregated_or_replaced() {
         assert_eq!(prop(&edited, "/Sheet1/I7", "display"), "70");
     }
 }
+
+#[test]
+fn removal_and_replacement_take_only_the_reports_merged_labels() {
+    use litchi_xlsb::{Package, merged_cells::MergedCell};
+    let file = reports();
+    let merged = |label| {
+        let book = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let mut edit = book.edit_merged_cells().unwrap();
+        edit.set_merged_cell_ranges(0, &[label, MergedCell::new(2, 3, 12, 12)])
+            .unwrap();
+        litchi_ops::open_bytes(edit.commit().unwrap().package().to_bytes().unwrap()).unwrap()
+    };
+    let book = merged(MergedCell::new(4, 5, 5, 5));
+    for after in [
+        book.remove(FIRST),
+        book.set(FIRST, props! {Key::wire("values")=>"Amount:max"}),
+    ] {
+        let package = Package::from_bytes(&after.unwrap().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            package.workbook().unwrap().merged_cell_ranges(0).unwrap(),
+            [MergedCell::new(2, 3, 12, 12)]
+        );
+    }
+    let crossing = merged(MergedCell::new(4, 5, 4, 5));
+    let err = crossing.remove(FIRST).err().unwrap();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert!(err.message().contains("merge"));
+}

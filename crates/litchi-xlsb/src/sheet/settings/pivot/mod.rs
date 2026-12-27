@@ -123,7 +123,7 @@ fn ensure_apart(
     ordinal: usize,
     sheet: usize,
     ws: &crate::Worksheet,
-    ignore: Option<&pivot::PivotTable>,
+    ignore: Option<(&pivot::PivotTable, &[Rect])>,
 ) -> Result<()> {
     let shared = |[top, bottom, left, right]: [u32; 4]| -> Result<()> {
         for area in areas {
@@ -138,6 +138,19 @@ fn ensure_apart(
         shared(bounds(source))?;
     }
     for m in ws.merged_cells() {
+        if let Some((_, old)) = ignore {
+            if within(old, m) {
+                continue;
+            }
+            if old.iter().any(|area| {
+                let [a, b, c, d] = bounds(*area);
+                a <= m.row_last && m.row_first <= b && c <= m.col_last && m.col_first <= d
+            }) {
+                return Err(unsupported(
+                    "a merged range extends outside this pivot table",
+                ));
+            }
+        }
         shared([m.row_first, m.row_last, m.col_first, m.col_last])?;
     }
     for t in book.tables_on_sheet(ordinal) {
@@ -146,7 +159,7 @@ fn ensure_apart(
     }
     for view in book.pivot_views() {
         if view.sheet_index() != sheet
-            || ignore.is_some_and(|t| t.cache_id == view.cache_id() && t.name == view.name())
+            || ignore.is_some_and(|(t, _)| t.cache_id == view.cache_id() && t.name == view.name())
         {
             continue;
         }
@@ -162,6 +175,13 @@ fn ensure_apart(
         shared([top, bottom, left, right])?;
     }
     Ok(())
+}
+
+fn within(areas: &[Rect], m: &crate::merged_cells::MergedCell) -> bool {
+    areas.iter().any(|area| {
+        let [a, b, c, d] = bounds(*area);
+        a <= m.row_first && m.row_last <= b && c <= m.col_first && m.col_last <= d
+    })
 }
 
 fn cells(
@@ -206,5 +226,18 @@ fn cells(
         draft.insert(r, StyleIndex::new(style.unwrap_or(format))?, value)?;
     }
     let (_, patch) = draft.finish()?;
-    Ok(patch.after().to_vec())
+    let data = patch.after();
+    if !old.is_empty()
+        && book
+            .grid(book.catalog_position_for_worksheet(ordinal)?)?
+            .is_some_and(|g| g.worksheet().merged_cells().iter().any(|m| within(old, m)))
+    {
+        let limits = book.raw_limits_value();
+        let mut block = Workbook::inspect_merge_block(data, limits)?;
+        block.ranges.retain(|m| !within(old, m));
+        let (start, end) = block.edit_span(data, limits)?;
+        let replacement = Workbook::serialize_merge_block(&block.ranges, limits)?;
+        return Ok(crate::part_edit::splice(data, start..end, &replacement));
+    }
+    Ok(data.to_vec())
 }
