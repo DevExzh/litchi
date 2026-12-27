@@ -2,10 +2,11 @@
 //! that animations never take a dump beyond the history limit.
 //!
 //! A commit retains the changed parts before and after the edit. Nearly every
-//! item of a slide is a commit of its own, while all animations share one.
+//! item of a slide is a commit of its own, while all
+//! animations of an atomic replay share one.
 
 use super::{Out, Props};
-use crate::batch::BatchItem;
+use crate::batch::{BatchItem, BatchMode};
 use crate::transaction::SemanticLimits;
 
 mod measure;
@@ -42,14 +43,12 @@ struct Charge {
     bytes: usize,
     /// Decoded strings the last append of a drawing reads, without grids.
     strings: usize,
-    /// What it also reads unless it adds all of the adjacent boxes at once.
-    joined: usize,
-    /// The strings of a slide that relied on this and did replay.
-    proven: usize,
     /// The highest shape identity ahead of that append, without grids.
     id: usize,
     commits: usize,
     history: usize,
+    /// The part of it without animations.
+    still: usize,
     grids: Vec<Grid>,
     /// The figures are exact, or need not be.
     measured: bool,
@@ -78,7 +77,6 @@ struct Exact {
     rest: usize,
     boxes: Vec<usize>,
     strings: usize,
-    joined: usize,
     id: usize,
     commits: usize,
     history: usize,
@@ -91,7 +89,9 @@ impl Charge {
         i: usize,
         order: &[Option<usize>],
         exact: Option<&Exact>,
+        mode: BatchMode,
     ) -> Self {
+        let atomic = mode == BatchMode::Atomic;
         let slide = &slides[i];
         let items = &out.items[range(out, slides, i)];
         // Every append checks the slide before the insertion. Neither a
@@ -101,12 +101,11 @@ impl Charge {
         let mut cost = Self {
             bytes: exact.map_or_else(|| strings::blank(slide.placeholders), |e| e.rest),
             strings: 0,
-            joined: exact.map_or(0, |e| e.joined),
-            proven: 0,
             // Seven digits are more than the items of a batch can reach.
             id: exact.map_or(9_000_000, |e| e.id),
             commits: 0,
             history: 0,
+            still: 0,
             grids: Vec::new(),
             measured: exact.is_some(),
         };
@@ -130,8 +129,9 @@ impl Charge {
         let mut run_end = 0;
         let mut separate = false;
         // Whether a grid separates two additions that would share a commit,
-        // and what such commits add to the measured history.
+        // and what each commit adds that the measured replay shared.
         let mut parted = false;
+        let mut setting = false;
         let (mut parts, mut parted_history) = (0, 0usize);
         for (index, item) in items.iter().enumerate().skip(1) {
             if item.kind.as_deref() == Some("table") {
@@ -201,17 +201,25 @@ impl Charge {
                 }
                 jumped |= measure::jump(item).is_some();
             }
-            if !(adding && join) {
+            // The measured replay is atomic and joins adjacent additions, and
+            // sets where it can.
+            let shared = if shape {
+                join && (adding || parted)
+            } else {
+                setting && !atomic
+            };
+            if !(atomic && adding && join) {
                 cost.commits += 1;
                 let before = cost.bytes.saturating_add(links);
                 let before = before.saturating_mul(2).saturating_add(PATCH);
                 retargeted = retargeted.saturating_add(2 * absent);
                 cost.history = cost.history.saturating_add(before);
-                if parted && join {
+                if shared {
                     parts += 1;
                     parted_history = parted_history.saturating_add(before);
                 }
             }
+            setting = !shape;
             parted = false;
             cost.bytes = cost.bytes.saturating_add(added);
             cost.history = cost.history.saturating_add(added);
@@ -226,13 +234,18 @@ impl Charge {
             // A long run of additions takes more than one commit.
             cost.commits += (exact.commits + parts).saturating_sub(cost.commits);
         }
+        cost.still = cost.history;
         if slide.effects != 0 {
             let timing = slide.timing.max(slide.effects.saturating_mul(EFFECT));
-            cost.commits += 1;
+            // Only an atomic replay adds all animations in one commit. In
+            // the others the timing grows by an equal part each.
+            let commits = if atomic { 1 } else { slide.effects };
+            cost.commits += commits;
+            let each = cost.bytes.saturating_mul(2) + timing + PATCH + 2 * links;
             cost.history = cost
                 .history
-                .saturating_add(cost.bytes.saturating_mul(2))
-                .saturating_add(timing + PATCH + 2 * links);
+                .saturating_add(each.saturating_mul(commits))
+                .saturating_add(timing);
             cost.bytes = cost.bytes.saturating_add(timing);
         }
         cost.history = cost.history.saturating_add(PRESENTATION + LISTED * (i + 1));
@@ -259,17 +272,26 @@ fn last_drawing(items: &[BatchItem<'_>]) -> usize {
 /// limit, the slide concerned is replayed once without its tables, so that a
 /// table is left out only if it does not fit. As soon as these replays show
 /// that no table fits, none follows: all of them cost at most what one replay
-/// of the deck does. A slide is replayed again with its tables only after
-/// the deck as a whole fits.
+/// of the deck does.
+///
+/// The dump has to replay in both modes. Best effort is the dearer one, as
+/// each item is a commit of its own. Only if the deck certainly fails there
+/// without any table, the atomic mode decides.
 pub(super) fn select(
     out: &Out,
     slides: &[Slide],
     effects: usize,
     order: &[Option<usize>],
 ) -> Vec<bool> {
-    let mut costs: Vec<_> = (0..slides.len())
-        .map(|i| Charge::read(out, slides, i, order, None))
-        .collect();
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    let mut mode = BatchMode::BestEffort;
+    let mut exact: Vec<_> = slides.iter().map(|_| None).collect();
+    let read = |exact: &[Option<Exact>], mode| -> Vec<_> {
+        (0..slides.len())
+            .map(|i| Charge::read(out, slides, i, order, exact[i].as_ref(), mode))
+            .collect()
+    };
+    let mut costs = read(&exact, mode);
     let mut replayed = 0usize;
     loop {
         let plan = admit(out, &costs, effects);
@@ -281,26 +303,24 @@ pub(super) fn select(
                 .max_by_key(|&i| costs[i].history),
         };
         let Some(i) = next else {
-            let Some((i, strings)) = plan.joined else {
-                return plan.keep;
-            };
-            let cost = &mut costs[i];
-            if measure::replays(out, slides, i, &plan.keep) {
-                cost.proven = strings;
-            } else {
-                cost.strings += std::mem::take(&mut cost.joined);
-            }
-            continue;
+            return plan.keep;
         };
-        if let Some(exact) = measure::slide(out, slides, i) {
-            replayed = replayed.saturating_add(exact.history);
-            costs[i] = Charge::read(out, slides, i, order, Some(&exact));
-        } else {
-            replayed = usize::MAX;
+        exact[i] = measure::slide(out, slides, i);
+        replayed = exact[i]
+            .as_ref()
+            .map_or(usize::MAX, |e| replayed.saturating_add(e.history));
+        costs[i] = Charge::read(out, slides, i, order, exact[i].as_ref(), mode);
+        if mode == BatchMode::BestEffort {
+            let known = costs.iter().zip(&exact).filter(|(_, e)| e.is_some());
+            let known = known.fold(0usize, |n, (cost, _)| n.saturating_add(cost.still));
+            // The figures can be a little too high.
+            if known > limit + limit / 16 {
+                mode = BatchMode::Atomic;
+                costs = read(&exact, mode);
+            }
         }
-        let spent = replayed > SemanticLimits::default().max_snapshot_bytes();
         for (k, cost) in costs.iter_mut().enumerate() {
-            cost.measured |= spent || k == i;
+            cost.measured |= replayed > limit || k == i;
         }
     }
 }
@@ -316,9 +336,6 @@ struct Plan {
     /// The items to emit.
     keep: Vec<bool>,
     over: Over,
-    /// A slide whose tables fit only if its last boxes form one append, with
-    /// its strings.
-    joined: Option<(usize, usize)>,
     /// What the replay retains.
     #[cfg_attr(
         not(test),
@@ -336,7 +353,7 @@ fn admit(out: &Out, costs: &[Charge], effects: usize) -> Plan {
     let mut operations =
         out.items.len() - grids().count() - grids().filter(|g| g.alt.is_some()).count() + effects;
     let mut keep = vec![true; out.items.len()];
-    let (mut over, mut joined) = (Over::Nothing, None);
+    let mut over = Over::Nothing;
     for (i, cost) in costs.iter().enumerate() {
         let (mut bytes, mut strings, mut id, mut prior) = (cost.bytes, cost.strings, cost.id, 0);
         for grid in &cost.grids {
@@ -377,7 +394,6 @@ fn admit(out: &Out, costs: &[Charge], effects: usize) -> Plan {
                     return Plan {
                         keep,
                         over,
-                        joined: None,
                         history,
                     };
                 }
@@ -393,14 +409,10 @@ fn admit(out: &Out, costs: &[Charge], effects: usize) -> Plan {
             strings = read;
             id += usize::from(grid.strings.is_some());
         }
-        if prior != 0 && strings + cost.joined > MAX_STRINGS && strings > cost.proven {
-            joined = Some((i, strings));
-        }
     }
     Plan {
         keep,
         over,
-        joined,
         history,
     }
 }

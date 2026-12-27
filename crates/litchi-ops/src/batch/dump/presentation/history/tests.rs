@@ -152,32 +152,34 @@ fn bounds_cover_the_replay_of_every_text_box_property() {
         }
         let slides = [blank_slide()];
         let order = vec![None; out.items.len()];
-        let Some(exact) = measure::slide(&out, &slides, 0) else {
+        let Some(measured) = measure::slide(&out, &slides, 0) else {
             return false;
         };
-        let bound = Charge::read(&out, &slides, 0, &order, None);
-        let exact = Charge::read(&out, &slides, 0, &order, Some(&exact));
-        assert!(
-            bound.bytes >= exact.bytes,
-            "{boxes:?}: {} bytes",
-            exact.bytes
-        );
-        assert!(
-            bound.strings >= exact.strings,
-            "{boxes:?}: {} strings, bound {}",
-            exact.strings,
-            bound.strings
-        );
-        assert!(
-            bound.history >= exact.history,
-            "{boxes:?}: {} history",
-            exact.history
-        );
-        assert!(
-            bound.commits >= exact.commits,
-            "{boxes:?}: {} commits",
-            exact.commits
-        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let bound = Charge::read(&out, &slides, 0, &order, None, mode);
+            let exact = Charge::read(&out, &slides, 0, &order, Some(&measured), mode);
+            assert!(
+                bound.bytes >= exact.bytes,
+                "{boxes:?}: {} bytes",
+                exact.bytes
+            );
+            assert!(
+                bound.strings >= exact.strings,
+                "{boxes:?}: {} strings, bound {}",
+                exact.strings,
+                bound.strings
+            );
+            assert!(
+                bound.history >= exact.history,
+                "{boxes:?}: {} history",
+                exact.history
+            );
+            assert!(
+                bound.commits >= exact.commits,
+                "{boxes:?}: {} commits",
+                exact.commits
+            );
+        }
         true
     };
     let mut refused = Vec::new();
@@ -343,7 +345,7 @@ fn tables_and_boxes_cost_what_the_replay_retains() {
     let costs: Vec<_> = (0..12)
         .map(|i| {
             let exact = measure::slide(&out, &slides, i).unwrap();
-            Charge::read(&out, &slides, i, &order, Some(&exact))
+            Charge::read(&out, &slides, i, &order, Some(&exact), BatchMode::Atomic)
         })
         .collect();
     let cost = &costs[11];
@@ -354,14 +356,12 @@ fn tables_and_boxes_cost_what_the_replay_retains() {
     let bytes = cost.bytes + grids.sum::<usize>();
     let strings: usize = cost.grids.iter().filter_map(|g| g.strings).sum();
     // The identities are 4, 7, 10, 13 and 16.
-    let strings = strings + 8 + cost.strings + cost.joined;
+    let strings = strings + 8 + cost.strings;
     let plan = admit(&out, &costs, 0);
     assert!(plan.keep.iter().all(|k| *k));
 
     let blank = crate::create(FileFormat::Pptx).unwrap();
-    let commit = blank
-        .batch(out.items.clone(), crate::BatchMode::Atomic)
-        .unwrap();
+    let commit = blank.batch(out.items.clone(), BatchMode::Atomic).unwrap();
     let node = commit.file().get("/slide[12]").unwrap();
     let xml = node.as_pptx().unwrap().slide_xml().unwrap();
     // The bytes reserve five digits for the identity of a table.
@@ -378,6 +378,25 @@ fn tables_and_boxes_cost_what_the_replay_retains() {
         plan.history - actual < 12 * 700,
         "{} {actual}",
         plan.history
+    );
+
+    // Best effort commits each of the adjacent boxes.
+    let costs: Vec<_> = (0..12)
+        .map(|i| {
+            let exact = measure::slide(&out, &slides, i).unwrap();
+            let mode = BatchMode::BestEffort;
+            Charge::read(&out, &slides, i, &order, Some(&exact), mode)
+        })
+        .collect();
+    let plan = admit(&out, &costs, 0).history;
+    let blank = crate::create(FileFormat::Pptx).unwrap();
+    let commit = blank
+        .batch(out.items.clone(), BatchMode::BestEffort)
+        .unwrap();
+    let actual = commit.diagnostics().snapshot_bytes();
+    assert!(
+        plan >= actual && plan - actual < 12 * 700,
+        "{plan} {actual}"
     );
 }
 
@@ -418,12 +437,19 @@ fn a_slide_with_jumps_is_measured_on_a_deck_of_one_slide() {
             let commit = measure::replay(&out, items, &vec![true; items.len()]).unwrap();
             assert!(commit.file().get("/slide[2]").is_err());
             let exact = measure::slide(&out, &slides, i).unwrap();
-            Charge::read(&out, &slides, i, &order, Some(&exact))
+            Charge::read(
+                &out,
+                &slides,
+                i,
+                &order,
+                Some(&exact),
+                BatchMode::BestEffort,
+            )
         })
         .collect();
     let blank = crate::create(FileFormat::Pptx).unwrap();
     let commit = blank
-        .batch(out.items.clone(), crate::BatchMode::Atomic)
+        .batch(out.items.clone(), BatchMode::BestEffort)
         .unwrap();
     assert!(admit(&out, &costs, 0).history >= commit.diagnostics().snapshot_bytes());
     let node = commit.file().get("/slide[12]").unwrap();
@@ -445,10 +471,17 @@ fn a_slide_with_jumps_is_measured_on_a_deck_of_one_slide() {
     }
     let order = vec![None; out.items.len()];
     let exact = measure::slide(&out, &slides, 11).unwrap();
-    costs[11] = Charge::read(&out, &slides, 11, &order, Some(&exact));
+    costs[11] = Charge::read(
+        &out,
+        &slides,
+        11,
+        &order,
+        Some(&exact),
+        BatchMode::BestEffort,
+    );
     let blank = crate::create(FileFormat::Pptx).unwrap();
     let commit = blank
-        .batch(out.items.clone(), crate::BatchMode::Atomic)
+        .batch(out.items.clone(), BatchMode::BestEffort)
         .unwrap();
     let actual = commit.diagnostics().snapshot_bytes();
     let plan = admit(&out, &costs, 0).history;

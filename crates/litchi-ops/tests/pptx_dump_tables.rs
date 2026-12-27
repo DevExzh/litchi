@@ -39,12 +39,25 @@ fn rewrite(file: &File, change: impl FnOnce(&str) -> String) -> File {
     litchi_ops::open_bytes(bytes).unwrap()
 }
 
+/// The replay, which has to work in both modes.
 fn replay(file: &File) -> File {
-    litchi_ops::create(FileFormat::Pptx)
-        .unwrap()
-        .batch(file.dump().unwrap().into_items(), BatchMode::Atomic)
-        .unwrap()
-        .into_file()
+    let items = file.dump().unwrap().into_items();
+    let run = |mode| {
+        litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&items, mode)
+            .unwrap()
+    };
+    let single = run(BatchMode::BestEffort).into_file();
+    let file = run(BatchMode::Atomic).into_file();
+    let slide = |file: &File| {
+        let bytes = file.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+        package.get_part(&name).unwrap().blob().to_vec()
+    };
+    assert!(slide(&single) == slide(&file));
+    file
 }
 
 #[test]
@@ -754,5 +767,30 @@ fn tables_beside_formatted_boxes_reach_the_exact_string_limit() {
         }
         let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
         assert!(blank.batch(&items, BatchMode::Atomic).is_err());
+    }
+}
+
+/// An atomic replay adds adjacent boxes at once and reads the slide before
+/// them only. Best effort reads it, and retains it, for each box.
+#[test]
+fn tables_ahead_of_many_boxes_replay_in_both_modes() {
+    for (rows, count, length) in [(600, 75, 20_000), (700, 6, 190_000), (850, 200, 50)] {
+        let text = "w".repeat(length);
+        let boxes = (0..count).map(|_| {
+            let mut item = litchi_ops::BatchItem::new("add");
+            item.parent = Some(SLIDE.into());
+            item.kind = Some("shape".into());
+            item.props = Some(
+                litchi_ops::Props::new()
+                    .with(Key::wire("width"), "3in")
+                    .with(Key::wire("height"), "1in")
+                    .with(Key::wire("text"), text.as_str()),
+            );
+            item
+        });
+        let file = deck().batch(boxes, BatchMode::Atomic).unwrap().into_file();
+        let file = grids_after(file, &[rows], false);
+        assert!(replay(&file).get(TABLE).is_err(), "{rows}");
+        assert_eq!(table_warnings(&file).len(), 1);
     }
 }
