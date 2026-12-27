@@ -559,3 +559,50 @@ fn an_unclosed_quote_cannot_swallow_a_new_switch_or_if_text() {
         assert_eq!(err.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn consecutive_field_edits_match_separate_writes_and_reindex_a_repeated_target() {
+    let field = r#"<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>"#;
+    let xml = XML.replace(
+        "<w:sectPr/>",
+        &format!("<w:p>{field}{field}</w:p><w:p>{field}</w:p><w:sectPr/>"),
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let input = items(
+        r#"[
+        {"command":"set","path":"/field[1]","props":{"code":"NUMPAGES","text":"4"}},
+        {"command":"set","path":"/field[3]","props":{"text":"1"}},
+        {"command":"set","path":"/field[2]","props":{"text":"3","code":"NUMPAGES"}},
+        {"command":"set","path":"/field[1]","props":{"text":"1","code":"PAGE"}}
+    ]"#,
+    );
+    for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+        let grouped = file.batch(&input[..3], mode).unwrap();
+        assert_eq!(grouped.diagnostics().commits(), 1);
+        let done = file.batch(&input, mode).unwrap();
+        let mut expected = file.clone();
+        for (item, result) in input.iter().zip(done.value()) {
+            let single = expected.apply(item).unwrap();
+            assert_eq!(single.value().changed, super::applied(result).changed);
+            expected = single.into_file();
+        }
+        assert_eq!(main_document_xml(&expected), main_document_xml(done.file()));
+        assert_eq!(
+            done.patch()
+                .inverse()
+                .apply(done.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+    let mut bad = input;
+    bad[2].path = Some("/field[5]".into());
+    assert_eq!(
+        file.batch(&bad, BatchMode::Atomic).unwrap_err().item(),
+        Some(2)
+    );
+    let done = file.batch(&bad, BatchMode::BestEffort).unwrap();
+    assert!(super::applied(&done.value()[3]).changed);
+}

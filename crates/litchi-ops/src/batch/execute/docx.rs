@@ -1,10 +1,9 @@
-//! The lists of a DOCX dump: added together, and apart from those that the
-//! document has already.
+//! Shared publication for consecutive DOCX edits and the lists of a dump.
 use std::collections::HashMap;
 
 use super::{
-    Applied, BatchItem, BatchMode, Edit, FileFormat, ItemResult, Options, Result, Verb, apply_item,
-    fatal, fields,
+    Applied, BatchItem, BatchMode, BatchOp, Edit, FileFormat, ItemResult, Options, Result, Verb,
+    admit, apply_item, fatal, fields,
 };
 use crate::format::docx::ListAdd;
 use crate::props::PropValue;
@@ -95,4 +94,97 @@ impl Lists {
         }
         Ok(())
     }
+}
+
+pub(super) fn independent(item: &BatchItem<'_>, verb: Verb) -> bool {
+    let candidate = match verb {
+        Verb::Set => item
+            .path
+            .as_deref()
+            .is_some_and(|p| p.starts_with("/field[")),
+        Verb::Add => {
+            item.before.is_some()
+                && item.parent.as_deref() == Some("/body")
+                && matches!(item.kind.as_deref(), Some("p" | "paragraph"))
+        },
+        _ => false,
+    };
+    candidate && Verb::of(item) == verb
+}
+
+pub(super) fn apply(
+    edit: &mut Edit,
+    verb: Verb,
+    items: &[BatchItem<'_>],
+    options: &Options,
+    results: &mut Vec<ItemResult>,
+) -> Result<()> {
+    let format = Some(FileFormat::Docx);
+    if let [item] = items {
+        let i = results.len();
+        let applied = apply_item(format, edit, verb, item, options.unsupported, i);
+        results.push(match applied.map_err(|e| e.with_item(i)) {
+            Ok(done) => ItemResult::Applied(done),
+            Err(e) if options.mode == BatchMode::Atomic || fatal(&e) => return Err(e),
+            Err(e) => ItemResult::Failed(e),
+        });
+    } else if let Some(done) = edit.docx_group(items.len(), verb == Verb::Add, |file, budget| {
+        if verb == Verb::Add {
+            let paragraphs = items.iter().map(|item| {
+                let BatchOp::Add { parent, node } = admit(verb, item, format).ok()? else {
+                    return None;
+                };
+                Some((parent, node))
+            });
+            let (commit, paths) = file.insert_before_group(paragraphs, budget)?;
+            let done: Vec<_> = paths
+                .into_iter()
+                .map(|path| {
+                    ItemResult::Applied(Applied {
+                        path: Some(Box::new(path)),
+                        changed: true,
+                        warnings: Box::default(),
+                        found: 0,
+                    })
+                })
+                .collect();
+            return Some((commit, done));
+        }
+        use litchi_core::selector::Predicate;
+        let mut fields = Vec::with_capacity(items.len());
+        for item in items {
+            let BatchOp::Set { target, .. } = admit(verb, item, format).ok()? else {
+                return None;
+            };
+            let [field] = target.path()?.path().steps() else {
+                return None;
+            };
+            let [Predicate::Index(index)] = field.predicates() else {
+                return None;
+            };
+            fields.push((index.get(), item.props.as_ref()?));
+        }
+        let (commit, changed) = file.set_field_group(&fields, budget)?;
+        let done: Vec<_> = changed
+            .into_iter()
+            .map(|changed| {
+                ItemResult::Applied(Applied {
+                    path: None,
+                    changed,
+                    warnings: Box::default(),
+                    found: 0,
+                })
+            })
+            .collect();
+        Some((commit, done))
+    })? {
+        results.extend(done);
+    } else {
+        // Resolve overlaps against the preceding edits. Individual failures go
+        // through normal warning handling and keep their original item index.
+        let (left, right) = items.split_at(items.len() / 2);
+        apply(edit, verb, left, options, results)?;
+        apply(edit, verb, right, options, results)?;
+    }
+    Ok(())
 }

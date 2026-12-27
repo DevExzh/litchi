@@ -248,3 +248,81 @@ pub(super) fn check_changed_policy(base: &Docx) -> Result<()> {
     }
     Ok(())
 }
+
+impl Docx {
+    /// Repeated insertion before the same paragraph ordinal builds a prefix
+    /// in reverse. Tracking the original paragraph, or naming a display
+    /// equation whose ordinal does not shift, builds it in wire order.
+    pub(crate) fn insert_before_group<'a>(
+        &self,
+        items: impl ExactSizeIterator<Item = Option<(PathArg<'a>, NewNode<'a>)>>,
+        budget: usize,
+    ) -> Option<(Commit, Vec<Path<'static>>)> {
+        use super::structure::body_anchor;
+        let mut anchor = None;
+        let mut start = 0;
+        let mut forward = true;
+        let mut reverse = true;
+        let mut paragraphs = Vec::with_capacity(items.len());
+        let mut equation = None;
+        for (i, item) in items.enumerate() {
+            let (parent, node) = item?;
+            if i == 0 {
+                anchor = Some(body_anchor(self, node.placement(), false).ok()?);
+                start = super::story::body_paragraph(self, anchor?).ok()?.get();
+            }
+            let Placement::Before(at) = node.placement()? else {
+                return None;
+            };
+            let [body, target] = at.path().steps() else {
+                return None;
+            };
+            let [Predicate::Index(pos)] = target.predicates() else {
+                return None;
+            };
+            if !at.path().is_absolute() || body.name() != "body" || !body.predicates().is_empty() {
+                return None;
+            }
+            match target.name() {
+                "p" if equation.is_none() => {
+                    reverse &= pos.get() == start;
+                    forward &= pos.get() == start + i;
+                },
+                "equation" if i == 0 || equation == Some(*pos) => {
+                    equation = Some(*pos);
+                    reverse = false;
+                },
+                _ => return None,
+            }
+            if !forward && !reverse {
+                return None;
+            }
+            let node = node.at(Placement::End);
+            let (Item::Plain(p) | Item::Formatted(p)) = Item::parse(&parent, &node, true, None)?
+            else {
+                return None;
+            };
+            paragraphs.push(p);
+        }
+        let anchor = anchor?;
+        if reverse {
+            paragraphs.reverse();
+        }
+        if self.ooxml_read_limits() != litchi_opc::SourceLimits::default() {
+            return None;
+        }
+        let edit = match body_edit(self, budget, true).ok()?? {
+            WorkEdit::Eager(e) => WorkEdit::Eager(Box::new(
+                e.try_insert_paragraphs(anchor, &paragraphs).ok()??,
+            )),
+            WorkEdit::Source(e) => WorkEdit::Source(Box::new(
+                e.try_insert_paragraphs(anchor, &paragraphs).ok()??,
+            )),
+        };
+        let commit = edit.commit(self).ok()?;
+        let paths = (0..paragraphs.len())
+            .map(|i| paragraph_path(Position::new(if reverse { start } else { start + i })))
+            .collect();
+        Some((commit, paths))
+    }
+}

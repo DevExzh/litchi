@@ -512,10 +512,10 @@ pub(crate) struct ParagraphTail {
 }
 
 impl ParagraphTail {
-    pub(crate) fn new(edit: &Edit) -> Result<Self> {
+    pub(crate) fn new(edit: &Edit, at: BodyAnchor) -> Result<Self> {
         edit.ensure_unmanaged("insert_formatted_paragraph")?;
         let body = body(edit)?;
-        let child = body.insertion_limit();
+        let child = body.resolve(at)?;
         let offset = body
             .insertion_offset(child)
             .ok_or(Error::SemanticPrecondition)?;
@@ -635,10 +635,11 @@ impl ParagraphTail {
         // The same serializer wrote every fragment in the same body scope.
         // Derive the appended suffix from the first checked insertion when
         // every new paragraph inherits that scope without redeclaring it.
-        let layout = if operations.iter().all(|op| {
-            matches!(op, Operation::InsertParagraphFragment { xml, .. }
+        let layout = if self.first_paragraph == source.paragraph_count()
+            && operations.iter().all(|op| {
+                matches!(op, Operation::InsertParagraphFragment { xml, .. }
             if !super::contains_namespace_declaration_marker(xml))
-        }) {
+            }) {
             source.inserted_layout(
                 xml.len(),
                 self.offset,

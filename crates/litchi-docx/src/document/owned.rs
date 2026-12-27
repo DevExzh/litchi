@@ -22,6 +22,7 @@ mod known_styles;
 mod notes;
 mod numbering;
 mod orphans;
+mod paragraphs;
 mod picture;
 mod settings;
 mod smartart;
@@ -350,7 +351,7 @@ impl<P: Clone> Edit<P> {
     /// # Errors
     /// Returns the source, XML or managed-owner refusals of a formatted insertion.
     pub fn append_paragraphs(mut self) -> Result<ParagraphAppends<P>> {
-        let tail = transaction::ParagraphTail::new(self.inner_mut()?)?;
+        let tail = transaction::ParagraphTail::new(self.inner_mut()?, super::BodyAnchor::End)?;
         Ok(ParagraphAppends {
             edit: self,
             tail,

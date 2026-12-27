@@ -225,3 +225,50 @@ fn inserting_a_second_identical_toc_returns_its_own_ordinal() {
         Some("1-3")
     );
 }
+
+#[test]
+fn inserts_before_an_equation_or_a_paragraph_keep_each_projected_path() {
+    for eager in [false, true] {
+        let file = mixed(eager);
+        for anchor in ["equation[1]", "p[2]", "p[3]"] {
+            let first = if anchor == "equation[1]" {
+                anchor
+            } else {
+                "p[2]"
+            };
+            let json = format!(
+                r#"[
+                {{"command":"add","parent":"/body","type":"p","before":"/body/{first}","props":{{"text":"A"}}}},
+                {{"command":"add","parent":"/body","type":"p","before":"/body/{anchor}","props":{{"text":"B"}}}}
+            ]"#
+            );
+            let items =
+                litchi_ops::batch::from_bytes(json.as_bytes(), &Default::default()).unwrap();
+            let grouped = file.batch(&items, BatchMode::Atomic).unwrap();
+            assert_eq!(grouped.diagnostics().commits(), 1, "{anchor}");
+            let mut expected = file.clone();
+            for (item, result) in items.iter().zip(grouped.value()) {
+                let single = expected.apply(item).unwrap();
+                let ItemResult::Applied(done) = result else {
+                    panic!("{result:?}")
+                };
+                assert_eq!(done.path, single.value().path);
+                expected = single.into_file();
+            }
+            assert_eq!(
+                grouped.file().to_bytes().unwrap(),
+                expected.to_bytes().unwrap()
+            );
+            assert_eq!(
+                grouped
+                    .patch()
+                    .inverse()
+                    .apply(grouped.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}

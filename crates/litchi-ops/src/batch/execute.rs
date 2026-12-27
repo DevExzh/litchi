@@ -495,6 +495,22 @@ impl File {
                     }
                     lists.rename(&mut item);
                 }
+                #[cfg(feature = "docx")]
+                if matches!(self, File::Docx(_))
+                    && docx::independent(&item, verb)
+                    && items
+                        .peek()
+                        .is_some_and(|(_, next)| docx::independent(next, verb))
+                {
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations() && docx::independent(next, verb)
+                    }) {
+                        group.push(next);
+                    }
+                    docx::apply(edit, verb, &group, options, results)?;
+                    continue;
+                }
                 #[cfg(feature = "rtf")]
                 if coalesce
                     && unsupported == Unsupported::Warn
