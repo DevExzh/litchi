@@ -34,6 +34,8 @@ use crate::transaction::{
 };
 use crate::{Code, Error, File, NewNode, Placement, Props, Result};
 use litchi_core::{FileFormat, Position};
+#[cfg(feature = "ppt")]
+use litchi_ppt::package::edit::SlideRemovals;
 use std::fmt;
 
 #[cfg(feature = "docx")]
@@ -399,10 +401,8 @@ impl File {
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
         let mut results = Vec::new();
-        let commit = self.edit_group(edit_options, coalesce, |edit| {
+        let mut execute = |edit: &mut Edit, #[cfg(feature = "ppt")] links: &mut SlideRemovals| {
             let results = &mut results;
-            #[cfg(feature = "ppt")]
-            let mut slide_removals = litchi_ppt::package::edit::SlideRemovals::default();
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
             #[cfg(not(feature = "xlsx"))]
@@ -426,7 +426,7 @@ impl File {
                 let next = items.next();
                 let Some((index, item)) = next else { break };
                 #[cfg(feature = "ppt")]
-                edit.advance_ppt_removals(&mut slide_removals)?;
+                edit.advance_ppt_removals(links)?;
                 #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
                 let mut item = item;
                 if index >= limits.max_operations() {
@@ -604,7 +604,7 @@ impl File {
                             unreachable!()
                         };
                         Some(
-                            edit.remove_ppt(target, &mut slide_removals, index)
+                            edit.remove_ppt(target, links, index)
                                 .map_err(|e| e.with_item(index))?,
                         )
                     },
@@ -755,14 +755,26 @@ impl File {
             }
             // A coalesced run reports some items' changes at its commit.
             edit.flush_pending()?;
-            #[cfg(feature = "ppt")]
-            edit.check_ppt_removals(slide_removals)?;
             for (index, changed) in edit.take_reported() {
                 if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
                     applied.changed = changed;
                 }
             }
             Ok(())
+        };
+        let commit = self.edit_group(edit_options, coalesce, |edit| {
+            #[cfg(feature = "ppt")]
+            let mut links = SlideRemovals::default();
+            let outcome = execute(
+                edit,
+                #[cfg(feature = "ppt")]
+                &mut links,
+            );
+            // A later command may itself fail because a link has just
+            // lost its target. Report the earlier unresolved removal.
+            #[cfg(feature = "ppt")]
+            edit.check_ppt_removals(links)?;
+            outcome
         });
         let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
         let diagnostics = *commit.diagnostics();

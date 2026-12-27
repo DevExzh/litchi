@@ -95,3 +95,34 @@ fn a_new_link_can_reuse_a_released_definition_number() {
     let result = expect(0, ["query", arg(&path), "hyperlink", "--json"]).json();
     assert_eq!(result["results"][0]["format"]["link"], "slide[2]");
 }
+
+#[test]
+fn a_later_tooltip_error_does_not_mask_the_blocking_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(
+        dir.path(),
+        "labels.ppt",
+        Some("microsoft-office/powerpoint/powerpoint-text-table.ppt"),
+    );
+    let commands = json!([
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"link":"slide[2]"}},
+        {"command":"remove","path":"/slide[2]"},
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"tooltip":"After"}}
+    ])
+    .to_string();
+    let report = expect(
+        5,
+        [
+            "batch",
+            arg(&path),
+            "--commands",
+            &commands,
+            "--unsupported",
+            "warn",
+            "--json",
+        ],
+    )
+    .json();
+    assert_eq!(report["results"][0]["index"], 1);
+    assert_eq!(report["results"][0]["code"], "unsupported_capability");
+}
