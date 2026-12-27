@@ -24,6 +24,7 @@ pub(super) fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::P
         && p.is_all_caps.is_none()
         && p.is_small_caps.is_none()
         && p.vertical_position.is_normal()
+        && !run.vertical_position_specified()
         && p.style_index.is_none()
         && p.highlight.is_none()
         && p.is_vanish.is_none()
@@ -155,8 +156,9 @@ pub(super) fn value<'a>(run: &'a litchi_doc::Run, doc: &'a Doc, index: usize) ->
         7 => run.strikethrough().map(Value::Bool),
         8 => run.all_caps().map(Value::Bool),
         9 => run.small_caps().map(Value::Bool),
-        22 => (!run.properties().vertical_position.is_normal())
-            .then(|| parts::vertical(run.properties().vertical_position)),
+        22 => (run.vertical_position_specified()
+            || !run.properties().vertical_position.is_normal())
+        .then(|| parts::vertical(run.properties().vertical_position)),
         10 => run.is_superscript().then_some(Value::Bool(true)),
         11 => run.is_subscript().then_some(Value::Bool(true)),
         12 => parts::run_style(doc, run),

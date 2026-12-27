@@ -480,6 +480,7 @@ impl CharacterProperties {
             // Operation 0x48: sprmCIss - Superscript/subscript
             0x48 => {
                 if let Some(iss) = sprm.operand_byte() {
+                    modifiers.vertical_position_specified = iss <= 2;
                     chp.vertical_position = match iss {
                         0 => VerticalPosition::Normal,
                         1 => VerticalPosition::Superscript,

@@ -132,6 +132,7 @@ pub(crate) fn run_effect_key(key: &str) -> bool {
                 | "emboss"
                 | "imprint"
                 | "charSpacing"
+                | "vertAlign"
                 | "superscript"
                 | "subscript"
         )

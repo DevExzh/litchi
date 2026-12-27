@@ -208,6 +208,7 @@ pub(super) fn limit_run_settings(out: &mut Out) {
                             | "scale"
                             | "em"
                             | "bdr"
+                            | "vertAlign"
                             | "snapToGrid"
                             | "shading"
                     )

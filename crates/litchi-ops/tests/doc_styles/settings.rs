@@ -205,3 +205,24 @@ fn character_shading_preserves_pattern_and_vertical_position() {
     check(replay.file(), path, "shading", "pct25;ABCDEF;FF0000");
     check(replay.file(), path, "vertAlign", "subscript");
 }
+
+#[test]
+fn baseline_run_overrides_superscript_through_replay() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let path = "/body/p[1]/r[1]";
+    let result = blank
+        .batch(
+            &[
+                add(&[("name", "Raised"), ("vertAlign", "superscript")]),
+                set("/body/p[1]", &[("text", "Sample"), ("style", "Raised")]),
+                set(path, &[("vertAlign", "baseline")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    check(result.file(), path, "vertAlign", "baseline");
+    let replay = blank
+        .batch(result.file().dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    check(replay.file(), path, "vertAlign", "baseline");
+}
