@@ -5,7 +5,7 @@ fn pivot() -> File {
     run(&sales(), &format!("[{PIVOT}]"))
 }
 
-fn refused(file: &File, props: &str) -> Error {
+pub(super) fn refused(file: &File, props: &str) -> Error {
     let json = format!(r#"[{{"command":"set","path":"{PATH}","props":{{{props}}}}}]"#);
     let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
     file.apply(&items[0]).err().unwrap()
@@ -313,8 +313,12 @@ fn warnings_name_a_refused_key_and_apply_the_others() {
         r#"[{"command":"set","path":"/Report","props":{"protect":true}}]"#,
     );
     for (file, refused) in [
-        (pivot(), r#""sort":"desc""#),
-        (pivot(), r#""valueFields":"Price:sum:percent_of_total""#),
+        (
+            repeated_fields("Region,Year,Channel", "", &[1]),
+            r#""valueFields":"Price:max""#,
+        ),
+        (pivot(), r#""labelFilter":"Channel:equals:Retail""#),
+        (pivot(), r#""valueFields":"Price:sum:normal:custom""#),
         (pivot(), r#""Rows":"Year:quarter""#),
         (locked, r#""rowFields":"Channel""#),
         (
@@ -428,12 +432,12 @@ fn what_a_new_report_would_lose_is_named_and_stays() {
             r#"axis="axisRow""#,
             r#"axis="axisRow" sortType="descending""#,
         ),
-        (TABLE, r#"mergeItem="0""#, r#"mergeItem="1""#),
         (
             TABLE,
-            r#" fld="3""#,
-            r#" fld="3" showDataAs="percentOfTotal""#,
+            r#"showItems="1""#,
+            r#"showItems="1" showEmptyRow="1""#,
         ),
+        (TABLE, r#" fld="3""#, r#" fld="3" showDataAs="percent""#),
         (
             TABLE,
             "</pivotTableDefinition>",
@@ -462,7 +466,7 @@ fn what_a_new_report_would_lose_is_named_and_stays() {
         );
         let name = [
             "sortType",
-            "mergeItem",
+            "showEmptyRow",
             "showDataAs",
             "filters",
             "h=",
@@ -557,5 +561,311 @@ fn definitions_with_a_byte_order_mark_change_like_others() {
     for (key, value) in [("rows", "Units"), ("values", "Price:max")] {
         let file = set(&file, &format!(r#""{key}":"{value}""#));
         assert_eq!(prop(&file, PATH, key).as_deref(), Some(value));
+    }
+}
+
+#[test]
+fn settings_keep_the_byte_order_marks_on_the_table_and_cache() {
+    let table = "/xl/pivotTables/pivotTable1.xml";
+    let cache = "/xl/pivotCache/pivotCacheDefinition1.xml";
+    let file = changed(&pivot(), table, "<?xml", "\u{feff}<?xml");
+    let file = changed(&file, cache, "<?xml", "\u{feff}<?xml");
+    let updated = set(
+        &file,
+        r#""style":"PivotStyleDark1","grandTotalCaption":"All""#,
+    );
+    assert_eq!(
+        prop(&updated, PATH, "grandTotalCaption").as_deref(),
+        Some("All")
+    );
+    assert_eq!(
+        prop(&updated, PATH, "refreshOnLoad").as_deref(),
+        Some("true")
+    );
+    for name in [table, cache] {
+        assert!(part(&updated, name).starts_with("\u{feff}<?xml"));
+    }
+}
+
+#[test]
+fn unrecognized_calculations_are_not_a_normal_display() {
+    let file = changed(
+        &pivot(),
+        "/xl/pivotTables/pivotTable1.xml",
+        r#" fld="3""#,
+        r#" fld="3" showDataAs="percent""#,
+    );
+    assert_eq!(prop(&file, PATH, "showDataAs"), None);
+    let error = refused(&file, r#""SHOWdataAS":"normal""#);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("SHOWdataAS"));
+}
+
+#[test]
+fn dump_leaves_the_grid_for_hidden_items_and_nonstandard_pages() {
+    let file = set(&pivot(), r#""sort":"desc""#);
+    for (a, b) in [
+        (r#"<item x="0""#, r#"<item h="1" x="0""#),
+        (r#"pageOverThenDown="0""#, r#"pageOverThenDown="1""#),
+        (r#"showDrill="1""#, r#"showDrill="0""#),
+    ] {
+        let input = changed(&file, "/xl/pivotTables/pivotTable1.xml", a, b);
+        let dump = input.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("pivot tables"))
+                .count(),
+            1
+        );
+        assert!(
+            !dump
+                .items()
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("pivottable"))
+        );
+    }
+}
+
+#[test]
+fn excel_saved_filters_can_be_changed() {
+    const TABLE: &str = "/xl/pivotTables/pivotTable1.xml";
+    let both = set(&pivot(), r#""topN":"1","labelFilter":"Region:equals:East""#);
+    let file = changed(&both, TABLE, r#" multipleFieldFilters="1""#, "");
+    let file = changed(
+        &file,
+        TABLE,
+        r#"<customFilters><customFilter operator="equal" val="East"/></customFilters>"#,
+        r#"<filters><filter val="East"/></filters>"#,
+    );
+    let edited = set(&file, r#""values":"Units:sum","topN":"""#);
+    assert_eq!(cells(&edited, "E6:E6"), [["5"]]);
+}
+
+#[test]
+fn preserve_both_filter_operands_across_a_rebuild() {
+    const TABLE: &str = "/xl/pivotTables/pivotTable1.xml";
+    let between = set(&pivot(), r#""labelFilter":"Region:between:A:Z""#);
+    let file = changed(
+        &between,
+        TABLE,
+        r#"stringValue1="A""#,
+        r#"stringValue1="A:2""#,
+    );
+    let edited = set(&file, r#""values":"Units:sum""#);
+    assert!(part(&edited, TABLE).contains(r#"stringValue1="A:2" stringValue2="Z""#));
+    assert_eq!(
+        refused(&pivot(), r#""labelFilter":"Region:between:08:00:17:00""#).code(),
+        Code::UnsupportedProperty
+    );
+}
+
+#[test]
+fn valid_options_without_a_matching_axis_name_the_key() {
+    let file = set(&pivot(), r#""rows":"","cols":"""#);
+    for (key, v) in [
+        ("blankLine", "true"),
+        ("repeatLabels", "true"),
+        ("SHOWdataAS", " percent "),
+        ("showDataAs", "rank_ascending"),
+        ("showDataAs", "percent_of_parent"),
+    ] {
+        let e = refused(&file, &format!(r#""{key}":"{v}""#));
+        assert_eq!(
+            (e.code(), e.property_wire()),
+            (Code::UnsupportedProperty, Some(key))
+        );
+    }
+}
+
+#[test]
+fn caption_delimiters_in_field_names_are_unsupported() {
+    let file = run(
+        &sales(),
+        r#"[{"command":"set","path":"/Sheet1/A1","props":{"value":"Sales:Region"}}]"#,
+    );
+    let file = run(
+        &file,
+        &format!("[{}]", PIVOT.replace("Region", "Sales:Region")),
+    );
+    let e = refused(&file, r#""LABELFilter":"Sales:Region:equals:East""#);
+    assert_eq!(
+        (e.code(), e.property_wire()),
+        (Code::UnsupportedProperty, Some("LABELFilter"))
+    );
+}
+
+#[test]
+fn a_partial_field_sort_has_no_table_wide_direction() {
+    let file = changed(
+        &pivot(),
+        "/xl/pivotTables/pivotTable1.xml",
+        r#"axis="axisRow""#,
+        r#"axis="axisRow" sortType="descending""#,
+    );
+    assert_eq!(prop(&file, PATH, "sort"), None);
+    assert_eq!(
+        prop(&file, PATH, "sortByField").as_deref(),
+        Some("Region:desc")
+    );
+}
+
+#[test]
+fn a_partial_sort_is_not_an_equal_write() {
+    let file = fixture("ooxml/xlsx/Pivot1_Row.xlsx");
+    let path = "/Sheet2/pivottable[1]";
+    let e = file
+        .set(path, props! {Key::wire("SoRT")=>"locale-desc"})
+        .err()
+        .unwrap();
+    assert_eq!(
+        (e.code(), e.property_wire()),
+        (Code::UnsupportedProperty, Some("SoRT"))
+    );
+}
+
+fn repeated_fields(rows: &str, cols: &str, flags: &[usize]) -> File {
+    let file = set(
+        &pivot(),
+        &format!(r#""rows":"{rows}","cols":"{cols}","filters":"","layout":"tabular""#),
+    );
+    let path = "/xl/pivotTables/pivotTable1.xml";
+    let xml = part(&file, path);
+    let mut updated = xml.clone();
+    if flags.len() > xml.matches("</pivotField>").count() {
+        // The fields on no axis have no content of their own.
+        let mut fields = xml.split("<pivotField ");
+        updated = fields.next().unwrap().to_owned();
+        for field in fields {
+            let (attributes, rest) = field.split_once('>').unwrap();
+            updated += "<pivotField ";
+            match attributes.strip_suffix('/') {
+                Some(attributes) => updated += &format!("{attributes}></pivotField>{rest}"),
+                None => updated += field,
+            }
+        }
+    }
+    let open = updated.clone();
+    for &i in flags.iter().rev() {
+        let at = open.match_indices("</pivotField>").nth(i).unwrap().0;
+        updated.insert_str(at, r#"<extLst><ext uri="{2946ED86-A175-432a-8AC1-64E0C546D7DE}"><x14:pivotField xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" fillDownLabels="1"/></ext></extLst>"#);
+    }
+    changed(&file, path, &xml, &updated)
+}
+
+#[test]
+fn repeated_inner_fields_and_partial_axes_survive_presentation_edits() {
+    let table = "/xl/pivotTables/pivotTable1.xml";
+    for (rows, cols, flags) in [
+        ("Region,Year,Channel", "", &[1][..]),
+        ("Region,Year,Channel", "", &[2]),
+        ("Region,Channel", "Year,Units", &[0]),
+        ("Region,Channel", "Year,Units", &[1]),
+    ] {
+        let file = repeated_fields(rows, cols, flags);
+        assert_eq!(prop(&file, PATH, "repeatLabels"), None);
+        for key in ["values", "position", "topN"] {
+            let value = match key {
+                "position" => "A5",
+                "topN" => "9",
+                _ => "Price:max",
+            };
+            let e = refused(&file, &format!(r#""{key}":"{value}""#));
+            assert_eq!(
+                (e.code(), e.property_wire()),
+                (Code::UnsupportedProperty, Some(key))
+            );
+        }
+        for props in [
+            r#""blankRows":true"#,
+            r#""name":"Sales""#,
+            r#""grandTotals":"none""#,
+        ] {
+            let next = set(&file, props);
+            let fields = |f: &File| {
+                part(f, table)
+                    .split("</pivotField>")
+                    .take(4)
+                    .map(|s| s.contains("fillDownLabels"))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(fields(&next), fields(&file));
+        }
+        assert!(
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.message().contains("pivot tables"))
+        );
+        let off = set(&file, r#""repeatLabels":false"#);
+        assert_eq!(prop(&off, PATH, "repeatLabels").as_deref(), Some("false"));
+        for props in [
+            r#""repeatLabels":true,"values":"Price:max""#,
+            r#""values":"Price:max","repeatLabels":true"#,
+        ] {
+            let on = set(&file, props);
+            assert_eq!(prop(&on, PATH, "repeatLabels").as_deref(), Some("true"));
+            assert_eq!(
+                part(&on, table).matches("fillDownLabels").count(),
+                part(&on, table).matches("<pivotField ").count()
+            );
+        }
+    }
+}
+
+#[test]
+fn labels_repeated_on_all_fields_stay_repeated_through_rewrites() {
+    let table = "/xl/pivotTables/pivotTable1.xml";
+    let marks = |f: &File| part(f, table).matches("fillDownLabels").count();
+    for (rows, cols, flags) in [
+        // Excel marks every field, or every field on an axis.
+        ("Channel,Year,Region", "", &[0, 1, 2, 3][..]),
+        ("Channel,Year,Region", "", &[0, 1, 2]),
+        ("Region,Channel", "Year,Units", &[0, 1, 2, 3]),
+        ("Region,Channel", "Year", &[0, 1, 2]),
+        // The innermost field has nothing to repeat.
+        ("Region,Channel", "Year", &[0]),
+        ("Region,Channel", "", &[0, 1]),
+    ] {
+        let file = repeated_fields(rows, cols, flags);
+        assert_eq!(prop(&file, PATH, "repeatLabels").as_deref(), Some("true"));
+        let same = set(&file, r#""repeatLabels":true"#);
+        assert_eq!(part(&same, table), part(&file, table));
+        for props in [
+            r#""values":"Price:max""#,
+            r#""repeatLabels":true,"values":"Price:max""#,
+        ] {
+            let next = set(&file, props);
+            assert_eq!(prop(&next, PATH, "repeatLabels").as_deref(), Some("true"));
+            assert!(marks(&next) >= flags.len(), "{rows} {cols} {flags:?}");
+            if rows.len() > 14 {
+                // No level of the row labels leaves an empty cell.
+                let rows = cells(&next, "B4:D16");
+                let retail: Vec<_> = rows.iter().filter(|row| row[1] == "2020").collect();
+                assert_eq!(retail.len(), 3, "{rows:?}");
+                assert!(retail.iter().all(|row| row[0] == "Retail"), "{rows:?}");
+            }
+        }
+        let off = set(&file, r#""repeatLabels":false"#);
+        assert_eq!(prop(&off, PATH, "repeatLabels").as_deref(), Some("false"));
+        assert!(!part(&off, table).contains(r#"fillDownLabels="1""#));
+    }
+}
+
+#[test]
+fn unavailable_refresh_names_the_layout_or_label_property() {
+    let cache = "/xl/pivotCache/pivotCacheDefinition1.xml";
+    let file = changed(&pivot(), cache, r#"type="worksheet""#, r#"type="external""#);
+    for (key, v) in [
+        ("LayOut", "tabular"),
+        ("blankLine", "true"),
+        ("repeatItemLabels", "true"),
+    ] {
+        let error = refused(&file, &format!(r#""{key}":"{v}","bandedRows":true"#));
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::UnsupportedProperty, Some(key))
+        );
     }
 }
