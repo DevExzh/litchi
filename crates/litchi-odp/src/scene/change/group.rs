@@ -106,10 +106,32 @@ impl Scene {
         let Some(tag) = xml.get(group.start_tag.clone()) else {
             return false;
         };
-        group.kind() == ObjectKind::Group
-            && !group.children().is_empty()
-            && super::super::parts::raw_attributes(tag.as_bytes())
+        if group.kind() != ObjectKind::Group
+            || group.wrapped
+            || group.children().is_empty()
+            || !super::super::parts::raw_attributes(tag.as_bytes())
                 .all(|(key, _)| key.strip_prefix(draw.as_bytes()) == Some(b":name"))
+        {
+            return false;
+        }
+        // Only a drawing and its own link may be promoted to the parent.
+        // A title, listener or glue point between drawings belongs to the group.
+        let mut cursor = group.start_tag.end;
+        for member in group.children() {
+            let Some(range) = member.drawing_range(xml) else {
+                return false;
+            };
+            if !xml
+                .get(cursor..range.start)
+                .is_some_and(|s| s.trim_ascii().is_empty())
+            {
+                return false;
+            }
+            cursor = range.end;
+        }
+        xml.get(cursor..group.range.end)
+            .and_then(|tail| tail.rsplit_once("</"))
+            .is_some_and(|(gap, _)| gap.trim_ascii().is_empty())
     }
 }
 

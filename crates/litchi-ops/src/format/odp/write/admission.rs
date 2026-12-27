@@ -559,7 +559,9 @@ pub(super) fn admit(
                             let scene = file.scene()?;
                             let xml = file.content_xml()?;
                             if props.len() != 1
-                                || target.and_then(Node::object).is_none_or(|g| !scene.can_ungroup(xml, g))
+                                || target.and_then(Node::object).is_none_or(|g|
+                                    !scene.can_ungroup(xml, g)
+                                        || !scene.can_reparent(xml, &mut g.children().iter()))
                             {
                                 return Err(Error::new(
                                     Code::UnsupportedProperty,

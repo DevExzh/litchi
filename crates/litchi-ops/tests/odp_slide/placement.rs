@@ -569,3 +569,33 @@ fn group_refuses_animated_members_before_editing() {
         }
     }
 }
+
+#[test]
+fn ungroup_checks_every_direct_child_and_enclosing_link() {
+    for extra in [
+        "<svg:title>Important</svg:title>",
+        "<svg:desc>Keep this</svg:desc>",
+        "<d:glue-point d:id=\"9\"/>",
+        "<office:event-listeners/>",
+        "<p:animations/>",
+        "<text:p>caption</text:p>",
+        "wrapped",
+    ] {
+        let group = if extra == "wrapped" {
+            r#"<d:a xlink:type="simple" xlink:href="https://example.org"><d:g><d:rect/><d:rect/></d:g></d:a>"#.into()
+        } else {
+            format!("<d:g><d:rect/>{extra}<d:rect/></d:g>")
+        };
+        let input = FLAT.replace("<p:notes>", &format!("{group}<p:notes>"));
+        for file in presentations(&input) {
+            let err = file
+                .set(
+                    "/slide[1]/group[2]",
+                    Props::from_wire([("UnGroup", "true")]),
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty, "{extra}");
+            assert_eq!(err.property_wire(), Some("UnGroup"));
+        }
+    }
+}
