@@ -390,3 +390,37 @@ fn source_replacement_and_presentation_are_staged_per_report() {
     assert_eq!(prop(&next, FIRST, "repeatLabels"), "false");
     assert_eq!(prop(&next, FIRST, "subtotals"), "on");
 }
+#[test]
+fn truncated_view_tail_does_not_hide_the_reserved_area() {
+    let file = reports()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file;
+    let mut pkg =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/pivotTables/pivotTable1.bin").unwrap();
+    let view = pkg.get_part_mut(&uri).unwrap();
+    let tail = view.blob()[..view.blob().len() - 20].to_vec();
+    view.set_blob(tail.clone());
+    let file = litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+    for (sheet, pos) in [("/Other", "A1"), ("/Sheet1", "F25")] {
+        let added = file
+            .add(
+                sheet,
+                NewNode::wire("pivot")
+                    .prop(Key::wire("source"), "Sheet1!A1:D4")
+                    .prop(Key::wire("values"), "Amount")
+                    .prop(Key::wire("position"), pos),
+            )
+            .unwrap()
+            .file;
+        let output =
+            litchi_opc::OpcPackage::from_bytes(&added.to_bytes().unwrap(), Default::default())
+                .unwrap();
+        assert_eq!(output.get_part(&uri).unwrap().blob(), tail);
+    }
+    assert!(
+        file.add("/Sheet1", pivot().prop(Key::wire("pos"), "F1"))
+            .is_err()
+    );
+}

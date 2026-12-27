@@ -123,7 +123,7 @@ fn ensure_apart(
     ordinal: usize,
     sheet: usize,
     ws: &crate::Worksheet,
-    ignore: Option<usize>,
+    ignore: Option<&pivot::PivotTable>,
 ) -> Result<()> {
     let shared = |[top, bottom, left, right]: [u32; 4]| -> Result<()> {
         for area in areas {
@@ -144,13 +144,22 @@ fn ensure_apart(
         let r = t.range;
         shared([r.first_row, r.last_row, r.first_column, r.last_column])?;
     }
-    for (i, report) in book
-        .iter_pivot_reports(sheet, Default::default())?
-        .enumerate()
-    {
-        if ignore != Some(i) {
-            shared(bounds(report?.occupied_area()?))?;
+    for view in book.pivot_views() {
+        if view.sheet_index() != sheet
+            || ignore.is_some_and(|t| t.cache_id == view.cache_id() && t.name == view.name())
+        {
+            continue;
         }
+        let rect = view
+            .location()
+            .ok_or_else(|| unsupported("unknown pivot location"))?;
+        let [mut top, bottom, left, mut right] = bounds(rect);
+        let (rows, cols) = view.pages;
+        if rows != 0 || cols != 0 {
+            top = top.saturating_sub(rows.saturating_add(1));
+            right = right.max(left.saturating_add(cols.saturating_mul(3).saturating_sub(2)));
+        }
+        shared([top, bottom, left, right])?;
     }
     Ok(())
 }

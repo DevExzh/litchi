@@ -65,13 +65,7 @@ impl Existing {
         dependencies(stage, book, &t.name, t.cache_id)
     }
 
-    pub(super) fn areas(
-        &self,
-        stage: &Staged,
-        book: &Workbook,
-        sheet: usize,
-        index: usize,
-    ) -> Result<Vec<Rect>> {
+    pub(super) fn areas(&self, stage: &Staged, book: &Workbook, sheet: usize) -> Result<Vec<Rect>> {
         let table = &self.report.table;
         if self.report.settings.layout.is_none() {
             return Err(unsupported("incomplete pivot report"));
@@ -129,7 +123,7 @@ impl Existing {
             ordinal,
             sheet,
             target.worksheet(),
-            Some(index),
+            Some(table),
         )?;
 
         Ok(areas)
@@ -154,7 +148,7 @@ impl Package {
         let book = stage.workbook()?;
         let old = Existing::load(&stage, &book, sheet, index)?;
         let keep = old.dependencies(&stage, &book)?;
-        let areas = old.areas(&stage, &book, sheet, index)?;
+        let areas = old.areas(&stage, &book, sheet)?;
         let ordinal = book
             .worksheet_for_catalog_position(sheet)
             .ok_or(Error::WorksheetNotFound(Some(sheet)))?;

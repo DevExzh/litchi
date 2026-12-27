@@ -33,7 +33,7 @@ impl Package {
         let (grid, ordinal) = target(&book, sheet)?;
         if old.changed(&request) {
             let keep = old.dependencies(&stage, &book)?;
-            let areas = old.areas(&stage, &book, sheet, index)?;
+            let areas = old.areas(&stage, &book, sheet)?;
             let anchor = areas
                 .last()
                 .ok_or_else(|| unsupported("missing pivot location"))?
@@ -102,7 +102,7 @@ impl Package {
                 ordinal,
                 sheet,
                 grid.worksheet(),
-                Some(index),
+                Some(table),
             )?;
             if let Some(src) = source_area {
                 for area in &areas {
