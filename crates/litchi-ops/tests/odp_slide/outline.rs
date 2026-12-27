@@ -342,3 +342,39 @@ fn power_point_fixed_dashes_keep_their_units_when_the_line_changes() {
         check(replay.file(), A, "lineDashPattern", pattern);
     }
 }
+
+#[test]
+fn separate_dash_refusal_keeps_compound_width_and_color() {
+    let input = FLAT.replace(
+        "<p:notes>",
+        r#"<d:line svg:x1="1cm" svg:y1="1cm" svg:x2="4cm" svg:y2="2cm"/><p:notes>"#,
+    );
+    for file in presentations(&input) {
+        for (path, key, read) in [
+            (A, "LiNe", "line"),
+            ("/slide[1]/connector[1]", "cOlor", "color"),
+        ] {
+            for dash in ["lineDash", "LiNeDaSh"] {
+                for order in [
+                    [(key, "#331177:3pt"), (dash, "dash")],
+                    [(dash, "dash"), (key, "#331177:3pt")],
+                ] {
+                    let mut item = BatchItem::new("set");
+                    item.path = Some(path.into());
+                    item.props = Some(Props::from_wire(order));
+                    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                        let result = file.batch_with([item.clone()], &options).unwrap();
+                        check(result.file(), path, read, "#331177");
+                        check(result.file(), path, "lineWidth", "3pt");
+                        let litchi_ops::ItemResult::Applied(ok) = &result.value()[0] else {
+                            panic!("expected successful independent edit")
+                        };
+                        assert_eq!(ok.warnings.len(), 1);
+                        assert_eq!(ok.warnings[0].property_wire(), Some(dash));
+                    }
+                }
+            }
+        }
+    }
+}

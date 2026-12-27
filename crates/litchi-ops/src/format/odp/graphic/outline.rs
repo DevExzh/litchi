@@ -11,7 +11,7 @@ use litchi_odf_common::drawing::resources::outline::{Outline, Pattern};
 pub(in crate::format::odp) fn compound<'a>(
     props: &'a Props<'_>,
     connector: bool,
-) -> Result<Option<(&'a str, Props<'a>)>> {
+) -> Result<Option<(&'a str, Props<'a>, bool)>> {
     let mut result = None;
     for (key, value) in props.iter() {
         let name = key.as_str();
@@ -51,7 +51,7 @@ pub(in crate::format::odp) fn compound<'a>(
                     expanded.push(k.reborrow(), v.reborrow());
                 }
             }
-            result = Some((name, expanded));
+            result = Some((name, expanded, dash.is_some()));
         }
     }
     Ok(result)

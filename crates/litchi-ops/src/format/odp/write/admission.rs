@@ -27,11 +27,13 @@ pub(super) fn admit(
     limits: &SemanticLimits,
 ) -> Result<Values> {
     if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Connector)
-        && let Some((key, expanded)) =
+        && let Some((key, expanded, includes_dash)) =
             super::super::graphic::outline::compound(props, kind == Kind::Connector)?
     {
         return admit(file, target, kind, &expanded, limits).map_err(|error| {
-            if matches!(error.property_wire(), Some("lineWidth" | "lineDash")) {
+            if error.property_wire() == Some("lineWidth")
+                || error.property_wire() == Some("lineDash") && includes_dash
+            {
                 error.with_property_wire(key)
             } else {
                 error
