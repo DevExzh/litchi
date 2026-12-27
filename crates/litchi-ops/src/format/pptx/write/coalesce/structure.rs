@@ -73,11 +73,30 @@ impl Pptx {
             return self.direct_animations(items, limits);
         }
         self.check_source_for_write().ok()?;
+        if items
+            .first()?
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("run"))
+        {
+            let BatchOp::Add { parent, .. } = BatchOp::try_from(items.first()?).ok()? else {
+                return None;
+            };
+            // A text predicate could stop matching after the first insertion.
+            let (_, _, _, Some(super::TextStep::Paragraph(_))) = direct_path(parent.path())? else {
+                return None;
+            };
+            return self.append_runs(items, limits);
+        }
         let source = self.editable_owner().ok()?;
-        // As for one add, a custom name selects the eager editor.
+        // Custom names and filling a new, empty body use the eager editor.
+        let paired = items
+            .get(1)
+            .is_some_and(|op| op.command.command() == Some(crate::batch::Command::Set));
         let mut ops = items.iter().map(BatchOp::try_from).peekable();
         let promoted;
-        let owner = if matches!(ops.peek()?.as_ref().ok()?, BatchOp::Add{node,..} if node.props().iter().any(|(key,_)| key.as_str().eq_ignore_ascii_case("name")))
+        let owner = if paired
+            || matches!(ops.peek()?.as_ref().ok()?, BatchOp::Add{node,..} if node.props().iter().any(|(key,_)| key.as_str().eq_ignore_ascii_case("name")))
         {
             promoted = super::Editable::Eager(
                 crate::format::pptx::smartart::eager(&source, self.0.ooxml_limits).ok()?,
@@ -98,6 +117,7 @@ impl Pptx {
             let pos = Position::new(slide(first)?);
             let mut additions = Vec::new();
             let mut ordinals = Vec::new();
+            let mut texts = Vec::new();
             while let Some(Ok(op)) =
                 ops.next_if(|next| next.as_ref().is_ok_and(|op| slide(op) == Some(pos.get())))
             {
@@ -120,6 +140,24 @@ impl Pptx {
                             .checked_add(add.name.as_ref().map_or(0, String::len))?
                             .checked_add(add.format.charge())?
                             .checked_add(add.text.as_ref().map_or(0, String::len))?;
+                        if paired {
+                            let BatchOp::Set { target, props } = ops.next()?.ok()? else {
+                                return None;
+                            };
+                            let (slide, DirectKind::Shape, ordinal, None) =
+                                direct_path(target.path()?.path())?
+                            else {
+                                return None;
+                            };
+                            if slide != pos.get() || add.text.is_some() {
+                                return None;
+                            }
+                            super::super::Request::admit(super::Kind::Shape, &props, limits)
+                                .ok()?;
+                            let values = super::admit_shape_props(&props, limits).ok()?;
+                            charge = charge.checked_add(values.charge())?;
+                            texts.push((ordinal, values.text?));
+                        }
                         if charge > limits.max_staged_bytes() {
                             return None;
                         }
@@ -159,6 +197,7 @@ impl Pptx {
                 NativeEdit::Eager(e) => e.edit_direct_shapes(pos, batch),
             }
             .ok()?;
+            drop(shapes);
             paths.extend(ordinals.iter().map(|_| None));
             let mut formats = Vec::new();
             for (i, a) in additions.iter().enumerate() {
@@ -167,6 +206,9 @@ impl Pptx {
                     Step::new("shape").with(Predicate::Index(Position::new(first + i))),
                 ]);
                 paths.push(Some(Box::new(path)));
+                if paired {
+                    paths.push(None);
+                }
                 if !a.format.is_empty() {
                     formats.push(TextAssignment::new(
                         TextTarget::Shape {
@@ -186,6 +228,31 @@ impl Pptx {
                     NativeEdit::Eager(e) => e.set_text_property_chunks(pos.get(), &chunks),
                 }
                 .ok()?;
+            }
+            if !texts.is_empty() {
+                drop(formats);
+                drop(additions);
+                // Only the newly appended shapes are independent. The slide
+                // ordinal excludes other drawings, the native index includes them.
+                let NativeEdit::Eager(edit) = &mut edit else {
+                    return None;
+                };
+                let mut replacements = Vec::with_capacity(texts.len());
+                for (i, (ordinal, text)) in texts.iter().enumerate() {
+                    if *ordinal != first + i || text.is_empty() {
+                        return None;
+                    }
+                    replacements.push(litchi_pptx::opened::ShapeTextReplacement::at(
+                        scene + i,
+                        text,
+                    ));
+                }
+                let chunks: Vec<_> = replacements
+                    .chunks(litchi_pptx::opened::MAX_SHAPE_TEXT_REPLACEMENTS)
+                    .collect();
+                if edit.set_shape_text_chunks(pos, &chunks).ok()? != texts.len() {
+                    return None;
+                }
             }
             if refused {
                 break;

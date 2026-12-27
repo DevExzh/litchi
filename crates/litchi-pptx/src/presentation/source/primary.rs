@@ -2336,7 +2336,7 @@ impl Edit {
             body,
             &crate::opened::TextChange::InsertParagraph {
                 position: position.get(),
-                properties,
+                properties: &properties,
             },
         )
         .and_then(|inserted| {
@@ -2398,19 +2398,13 @@ impl Edit {
         position: Position,
         properties: crate::opened::TextProperties<'_>,
     ) -> Result<Position> {
-        self.change_text_body(
+        self.insert_runs_located(
             slide.into(),
             body,
-            &crate::opened::TextChange::InsertRun {
-                paragraph: paragraph.get(),
-                position: position.get(),
-                properties,
-            },
+            paragraph,
+            position,
+            std::slice::from_ref(&properties),
         )
-        .and_then(|inserted| {
-            inserted
-                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
-        })
     }
 
     /// Remove a run child of a paragraph of one effective slide, with the
