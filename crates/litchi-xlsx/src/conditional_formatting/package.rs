@@ -262,7 +262,7 @@ pub(crate) fn validate_authored(
     Ok(())
 }
 
-fn check_formulas(rule: &Rule, previous: Option<&Rule>) -> Result<()> {
+pub(super) fn check_formulas(rule: &Rule, previous: Option<&Rule>) -> Result<()> {
     let check = |formula: &str| match litchi_sheet::formula::rule::text_refusal(
         litchi_core::FileFormat::Xlsx,
         formula,
