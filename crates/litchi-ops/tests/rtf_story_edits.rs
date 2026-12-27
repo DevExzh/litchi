@@ -628,3 +628,26 @@ fn long_literal_runs_leave_both_body_and_header_paths_editable() {
         }
     }
 }
+
+#[test]
+fn best_effort_replay_charges_custom_staging_limits_per_command() {
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_staged_bytes(4096)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = Options::new()
+        .mode(BatchMode::BestEffort)
+        .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+    let json = r#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"LONG"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"LONG"}}
+    ]"#
+    .replace("LONG", &"x".repeat(2200));
+    let blank = create(FileFormat::Rtf).unwrap();
+    let result = blank.batch_with(commands(&json), &options).unwrap();
+    for p in ["/body/p[1]", "/body/p[2]"] {
+        assert_eq!(text(result.file(), p).len(), 2200);
+    }
+}
