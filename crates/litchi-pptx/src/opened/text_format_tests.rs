@@ -1387,7 +1387,7 @@ fn cell_edits_skip_foreign_table_rows_and_cells() -> Result<()> {
     let change = TextChange::InsertRun {
         paragraph: 0,
         position: 0,
-        properties: TextProperties::default().with_text("inserted"),
+        properties: &[TextProperties::default().with_text("inserted")],
     };
     let body = TextBody::Cell {
         shape: at(1),
