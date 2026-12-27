@@ -399,6 +399,14 @@ impl Builder {
         // 2.2) Environment (with FontCollection)
         doc_container.write_child(&font_plan.environment);
 
+        // Animation, shape and text actions and embedded WAV media refer to this
+        // table. PowerPoint refuses the file unless it follows the environment.
+        let (sound_collection, sound_id_mapping) =
+            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
+        if !sound_collection.is_empty() {
+            doc_container.write_child(&sound_collection);
+        }
+
         // 2.3) PPDrawingGroup wrapping Dgg Escher
         // Calculate per-slide shape counts (group + background + user shapes)
         let master_shape_counts: Vec<u32> = (0..master_count)
@@ -501,11 +509,6 @@ impl Builder {
             doc_container.write_child(&slwt_notes);
         }
 
-        // SoundCollection IDs are resolved before external-media records are
-        // serialized because embedded WAV containers refer to this table.
-        let (sound_collection, sound_id_mapping) =
-            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
-
         // ExObjList for hyperlinks, charts, OLE objects and media.
         let chart_plans = self.plan_charts(&mut persist_builder)?;
         let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
@@ -544,11 +547,6 @@ impl Builder {
         )?;
         if !ex_obj_list.is_empty() {
             doc_container.write_child(&ex_obj_list);
-        }
-
-        // SoundCollection for animation, shape, and text-action references.
-        if !sound_collection.is_empty() {
-            doc_container.write_child(&sound_collection);
         }
 
         // NamedShows (custom slide shows) in Document container

@@ -8,7 +8,7 @@ use super::{
     RevisionType, Section, StoryEvent, StoryField, Table, Tree, Write, Writer, field, io,
 };
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     pub(super) fn validate_section_boundary_mapping(
         sections: &[Section<'_>],
         body_story_events: &[BodyStoryEvent],

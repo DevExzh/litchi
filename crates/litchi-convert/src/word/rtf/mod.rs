@@ -1,9 +1,11 @@
 //! Rich Text Format adapters for the Word composition model.
 
 pub(super) mod coverage;
+mod decoration;
 pub(super) mod format;
 mod picture;
 pub(super) mod read;
+mod table_props;
 pub(super) mod write;
 
 use crate::error::{Error, Result};

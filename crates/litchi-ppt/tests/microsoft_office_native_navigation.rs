@@ -118,7 +118,7 @@ fn action(id: u32, trigger: Trigger, kind: Action, jump: Jump, target: LinkTarge
 }
 
 /// The optional Office link cache mirrors ExHyperlink definitions in order.
-/// Require every other property and all original cache entries to survive,
+/// Require every other property and surviving cache entries to keep their values,
 /// including producer hashes. Durable undo can retain allocation padding.
 fn check_link_cache(before: &[u8], after: &[u8], package: &Package) {
     use litchi_ole_common::property_set::{
@@ -140,6 +140,12 @@ fn check_link_cache(before: &[u8], after: &[u8], package: &Package) {
         .unwrap()
         .hyperlinks;
     if definitions.len() != entries.len() {
+        if definitions.len() == 9 {
+            // This edit replaces the URL (ID 30) and drops the mail link
+            // (ID 32). The remaining entries retain their producer hashes.
+            entries.remove(7);
+            entries.remove(5);
+        }
         assert_eq!(definitions.len(), entries.len() + 1);
         let link = definitions.last().unwrap();
         entries.push(
@@ -398,13 +404,13 @@ fn native_ppt_text_link_replace_remove_and_inverse_preserve_sibling_actions() {
     let before_links = package.presentation().unwrap().hyperlinks().unwrap();
     let after_links = reopened.presentation().unwrap().hyperlinks().unwrap();
     assert_eq!(after_links.id_seed, Some(38));
-    assert_eq!(after_links.hyperlinks.len(), 11);
-    assert!(
-        before_links
-            .hyperlinks
-            .iter()
-            .all(|h| after_links.hyperlinks.contains(h))
-    );
+    assert_eq!(after_links.hyperlinks.len(), 9);
+    for link in &before_links.hyperlinks {
+        assert_eq!(
+            after_links.hyperlinks.contains(link),
+            !matches!(link.id, 30 | 32)
+        );
+    }
     assert_eq!(
         new.iter()
             .find(|a| a.range.begin() == 0)

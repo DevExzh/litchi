@@ -37,8 +37,8 @@ const DEF_SUPPORT_ATTRIB_DRILL: u8 = 1 << 3;
 // `BrtBeginPCDSRange` flags bytes (MS-XLSB 2.4.167).
 const RANGE_NAME: u8 = 1 << 0;
 const RANGE_BUILT_IN: u8 = 1 << 0;
-const RANGE_LOAD_REL_ID: u8 = 1 << 0;
-const RANGE_LOAD_SHEET: u8 = 1 << 1;
+pub(super) const RANGE_LOAD_REL_ID: u8 = 1 << 0;
+pub(super) const RANGE_LOAD_SHEET: u8 = 1 << 1;
 
 // `BrtBeginPCDSCSet` flags byte (MS-XLSB 2.4.154).
 const CONSOL_SET_LOAD_REL_ID: u8 = 1 << 0;
@@ -314,6 +314,46 @@ fn parse_source(walker: &mut RecordWalker<'_, '_>, data: &[u8]) -> Result<PivotC
         }
     }
     Err(Error::UnexpectedEndOfStream("BrtEndPCDSource"))
+}
+
+/// Read the cache header without materializing its shared items, groups or records.
+pub(crate) fn headings(
+    bytes: &[u8],
+    limits: crate::raw::Limits,
+) -> Result<(bool, Option<PivotCacheWorksheetSource>, Vec<String>)> {
+    let mut walker = RecordWalker::new(bytes, limits);
+    let mut names = Vec::new();
+    let mut source = None;
+    let mut worksheet = false;
+    let mut refresh = None;
+    while let Some(record) = walker.next()? {
+        let mut c = Cursor::new(record.payload(), "PivotCache headings", limits);
+        match record.kind() {
+            rt::AC_BEGIN | rt::FRT_BEGIN => {
+                walker.skip_unhandled(record.kind(), "PivotCache headings")?;
+            },
+            rt::BEGIN_PIVOT_CACHE_DEF => {
+                refresh = Some(c.read_bytes(4)?[3] & DEF_REFRESH_ON_LOAD != 0)
+            },
+            rt::BEGIN_PCD_SOURCE => {
+                worksheet = c.read_u32()? == PivotCacheSourceType::Worksheet as u32
+            },
+            rt::BEGIN_PCDS_RANGE if worksheet => {
+                source = Some(parse_worksheet_range(&mut walker, record.payload())?)
+            },
+            rt::BEGIN_PCD_FIELD => {
+                c.skip(20)?;
+                names.push(c.read_wide_string()?);
+            },
+            rt::END_PCD_FIELDS => break,
+            _ => {},
+        }
+    }
+    Ok((
+        refresh.ok_or(Error::UnexpectedEndOfStream("BrtBeginPivotCacheDef"))?,
+        source,
+        names,
+    ))
 }
 
 /// `BrtBeginPCDSRange` payload (MS-XLSB 2.4.167).

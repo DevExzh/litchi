@@ -455,6 +455,27 @@ impl RevisionEditor {
         Ok(output)
     }
 
+    /// Split the final section after the inserted break. Keep the producer's
+    /// terminal CP (which can include later stories) and all SED fields.
+    pub(crate) fn split_final_section(&mut self, after: Option<&[u8]>) -> Result<()> {
+        self.split_section_at(self.main_ccp - 1, after)
+    }
+
+    pub(crate) fn split_section_at(&mut self, boundary: u32, after: Option<&[u8]>) -> Result<()> {
+        let table = self
+            .cp_tables
+            .iter_mut()
+            .find(|t| t.index == PLCFSED)
+            .ok_or_else(|| corrupted("the document has no section table"))?;
+        let index = table.cps.len() - 2;
+        table.cps.insert(index + 1, boundary);
+        table.records.extend_from_within(index * 12..);
+        if let Some(bytes) = after {
+            self.stage_section_grpprl(index, bytes)?;
+        }
+        Ok(())
+    }
+
     /// Remember admission before staging anything. An invalid source only
     /// prevents section rewrites, not unrelated body edits.
     pub(crate) fn begin_section_scope(&mut self, original: SectionBounds) {
@@ -472,6 +493,10 @@ impl RevisionEditor {
     pub(crate) fn dop_bytes(&self) -> Result<&[u8]> {
         let (offset, length) = fib_pair(&self.word, super::DOP)?;
         slice(&self.table, offset, length, "DOP")
+    }
+
+    pub(crate) fn dop_pointers(&self) -> Result<usize> {
+        Ok(usize::from(u16_at(&self.word, 152)?))
     }
 
     pub(crate) fn document_wide_notes(&self) -> Result<bool> {

@@ -67,6 +67,8 @@ pub(super) struct ChartXmlReader<R: BufRead> {
     total_points: usize,
     categories: usize,
     root_namespace_attributes: Vec<(Vec<u8>, Vec<u8>)>,
+    /// See [`super::Header::series_names`].
+    pub(super) series_names: Vec<(u32, String)>,
 }
 
 impl<R: BufRead> ChartXmlReader<R> {
@@ -83,6 +85,7 @@ impl<R: BufRead> ChartXmlReader<R> {
             total_points: 0,
             categories: 0,
             root_namespace_attributes: Vec::new(),
+            series_names: Vec::new(),
         }
     }
 
