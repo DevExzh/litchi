@@ -372,3 +372,43 @@ fn only_settable_properties_conflict() {
         }
     }
 }
+
+#[test]
+fn first_reply_survives_a_native_numbers_reopen() {
+    use litchi_numbers::{At, Package, SheetSelector, TableSelector};
+    let sheet = SheetSelector::index(0);
+    let table = TableSelector::index(0);
+    let cell = At::new(1, 1);
+    let source = include_bytes!("../../../test-data/iwork/numbers/basic.numbers");
+    let file = Package::from_bytes(source).unwrap();
+    let root = file
+        .set_table_cell_comment(sheet, table, cell, "root")
+        .unwrap();
+    let mut bytes = Vec::new();
+    root.package().write_to(&mut bytes).unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    let reply = reopened
+        .add_table_cell_comment_reply(sheet, table, cell, "first")
+        .unwrap();
+    let replies = reply
+        .package()
+        .table_cell_comment_replies(sheet, table, cell)
+        .unwrap();
+    assert_eq!(replies[0].text(), "first");
+    let next = reply
+        .package()
+        .add_table_cell_comment_reply(sheet, table, cell, "second")
+        .unwrap();
+    let replies = next
+        .package()
+        .table_cell_comment_replies(sheet, table, cell)
+        .unwrap();
+    assert_eq!(replies[1].text(), "second");
+    let undo = reply
+        .package()
+        .apply_table_cell_comment_reply(&reply.patch().inverse())
+        .unwrap();
+    let mut restored = Vec::new();
+    undo.package().write_to(&mut restored).unwrap();
+    assert!(restored == bytes);
+}
