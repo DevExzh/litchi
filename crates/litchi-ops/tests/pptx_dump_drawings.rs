@@ -761,3 +761,22 @@ fn identical_run_links_do_not_become_a_shape_click() {
         .is_none()
     );
 }
+
+#[test]
+fn a_blank_line_before_a_link_counts_its_empty_shape_run() {
+    let source = group(pair());
+    let file = edit_xml(&source, |xml| {
+        xml.replacen("<a:r><a:t>First</a:t></a:r>",r#"<a:r><a:t>first</a:t></a:r><a:br/><a:br/><a:r><a:rPr sz="2400"><a:hlinkClick action="ppaction://hlinkshowjump?jump=lastslide"/></a:rPr><a:t>last</a:t></a:r>"#,1)
+    });
+    let out = replay(&file);
+    let path = "/slide[1]/group[1]/shape[1]/paragraph[1]";
+    assert_eq!(
+        prop(&out, &format!("{path}/run[3]"), "size").as_deref(),
+        Some("24pt")
+    );
+    assert_eq!(
+        prop(&out, &format!("{path}/run[3]"), "link").as_deref(),
+        Some("lastslide")
+    );
+    assert_eq!(prop(&out, &format!("{path}/run[2]"), "link"), None);
+}

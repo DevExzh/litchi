@@ -24,6 +24,9 @@ pub(super) fn emit(
     for run in &paragraph.runs {
         for (i, part) in run.text.split('\n').enumerate() {
             if i != 0 {
+                // Replacing a shape body seeds an empty run for a blank
+                // line. A table paragraph has just the two breaks.
+                ordinal += usize::from(first && click.is_some());
                 seed.push(if click.is_some() { '\u{b}' } else { '\n' });
                 first = true;
                 line += 1;
