@@ -5,6 +5,7 @@ use crate::{Key, Props};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use std::cell::Cell;
+use std::cmp::Reverse;
 
 #[derive(Default)]
 pub(super) struct Tables(Vec<Entry>);
@@ -114,7 +115,8 @@ impl Tables {
             .filter(|&i| self.0[i].add.is_some())
             .zip(tables)
             .collect();
-        order.sort_by_key(|(_, (_, size))| *size);
+        // Each drawing behind a table retains it once more.
+        order.sort_by_key(|(entry, (_, size))| (*size, Reverse(*entry)));
         let mut lost = Vec::new();
         order.retain_mut(|(entry, (slide, size))| {
             let entry = &mut self.0[*entry];

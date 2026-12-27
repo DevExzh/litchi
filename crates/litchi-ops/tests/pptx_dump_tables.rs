@@ -44,6 +44,13 @@ fn replay(file: &File) -> File {
     replay_with_warnings(file).0
 }
 
+fn slide(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    String::from_utf8(package.get_part(&name).unwrap().blob().to_vec()).unwrap()
+}
+
 fn replay_with_warnings(file: &File) -> (File, Vec<String>) {
     let dump = file.dump().unwrap();
     let warnings = messages(dump.warnings());
@@ -56,12 +63,6 @@ fn replay_with_warnings(file: &File) -> (File, Vec<String>) {
     };
     let single = run(BatchMode::BestEffort).into_file();
     let file = run(BatchMode::Atomic).into_file();
-    let slide = |file: &File| {
-        let bytes = file.to_bytes().unwrap();
-        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
-        let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
-        package.get_part(&name).unwrap().blob().to_vec()
-    };
     assert!(slide(&single) == slide(&file));
     (file, warnings)
 }
@@ -97,12 +98,14 @@ fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
 }
 
 /// An atomic replay adds adjacent boxes without a link at once. Best effort
-/// reads the slide, and retains it, for each box.
+/// reads the slide, and retains it, for each box. An equal table behind the
+/// boxes costs less and is the one to keep.
 #[test]
 fn tables_ahead_of_many_boxes_replay_in_both_modes() {
     for (linked, plain, length, kept) in [
         (20, 20, 50, true),
         (25, 25, 50, false),
+        (24, 26, 50, false),
         (0, 6, 220_000, false),
     ] {
         let text = "w".repeat(length);
@@ -120,13 +123,29 @@ fn tables_ahead_of_many_boxes_replay_in_both_modes() {
             item.props = Some(props);
             item
         });
-        let file = deck().batch(boxes, BatchMode::Atomic).unwrap().into_file();
+        let mut file = deck().batch(boxes, BatchMode::Atomic).unwrap().into_file();
+        let behind = linked == 24;
+        if behind {
+            let table = NewNode::wire("table")
+                .prop(Key::wire("data"), "a,b;c,d")
+                .prop(Key::wire("name"), "Behind");
+            file = file.add(SLIDE, table).unwrap().file;
+        }
         let file = rewrite(&file, |xml| {
             xml.replace(">a<", &format!(">{}<", "x".repeat(3 << 20)))
         });
         let (result, warnings) = replay_with_warnings(&file);
-        assert_eq!(result.get(TABLE).is_ok(), kept, "{linked} {plain}");
+        assert_eq!(
+            result.get(TABLE).is_ok(),
+            kept || behind,
+            "{linked} {plain}"
+        );
         assert_eq!(warnings.len(), usize::from(!kept));
+        if behind {
+            let xml = slide(&result);
+            assert_eq!(xml.matches("<p:graphicFrame").count(), 1);
+            assert!(xml.contains(r#"name="Behind""#));
+        }
     }
 }
 
@@ -597,7 +616,7 @@ fn grids_after(mut source: File, rows: &[usize], trailing_box: bool) -> File {
 fn budget_decoded_grid_strings_before_the_next_drawing() {
     for (rows, trailing_box, omitted) in [
         (&[1000, 2][..], false, Some(1)),
-        (&[300, 300, 300], true, Some(3)),
+        (&[300, 300, 300], true, Some(1)),
     ] {
         let source = grids(rows, trailing_box);
         let (result, warnings) = replay_with_warnings(&source);
