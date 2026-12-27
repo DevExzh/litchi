@@ -1955,26 +1955,14 @@ fn rename_sheet(
     );
     replacement.extend_from_slice(&encoded);
     replace_range_and_adjust_bounds(workbook, bound.record.start, bound.record.end, &replacement)?;
-    // The text of the pivot sources precedes that of the hyperlinks.
-    let restore = std::mem::take(&mut links.restore);
-    let (sources, rest) = restore
-        .strip_prefix('\0')
-        .and_then(|text| text.split_once('\0'))
-        .unwrap_or(("", &restore));
-    let replaced = pivots::rename_sources(workbook, before, after, sources)?;
-    links.restore = rest.to_owned();
+    pivots::rename_sources(workbook, before, after)?;
     crate::sheet_features::edit::sheet_links(
         workbook,
         &source.raw_record_limits()?,
         before,
         Some(after),
         links,
-    )?;
-    links.restore = restore;
-    if !replaced.is_empty() {
-        links.source.insert_str(0, &format!("\0{replaced}\0"));
-    }
-    Ok(())
+    )
 }
 
 fn rewrite_worksheet(

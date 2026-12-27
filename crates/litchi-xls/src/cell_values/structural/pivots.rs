@@ -1,7 +1,7 @@
 //! Pivot tables hold the ranges and sheet names of their data outside formulas.
 use super::{
-    AxisShift, Error, RawRecord, Result, binary, bound_sheets, encode_bound_name, patch_ref8,
-    raw_records, replace_range_and_adjust_bounds,
+    AxisShift, Error, Result, binary, bound_sheets, encode_bound_name, patch_ref8, raw_records,
+    replace_range_and_adjust_bounds,
 };
 use crate::consolidation::{
     ConsolidationSource, DCON_BIN_RECORD_TYPE, DCON_NAME_RECORD_TYPE, DCON_REF_RECORD_TYPE,
@@ -124,6 +124,12 @@ fn shift_source(payload: &mut [u8], tab: &str, shift: AxisShift) -> Result<()> {
 
 /// The offset of a source's encoded sheet, and the name of that sheet.
 fn sheet_of(kind: u16, payload: &[u8]) -> Option<(usize, String)> {
+    if !matches!(
+        kind,
+        DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
+    ) {
+        return None;
+    }
     let (at, file) = match parse_source(kind, payload).ok()? {
         ConsolidationSource::CellRange { file, .. } => (8, file),
         ConsolidationSource::DefinedName { file, .. } => {
@@ -136,72 +142,57 @@ fn sheet_of(kind: u16, payload: &[u8]) -> Option<(usize, String)> {
     Some((at, name.to_owned()))
 }
 
-/// Rename the sheet in the sources of all pivot caches. Returns the replaced
-/// bytes, one character each, so that a stored inverse can restore them.
-/// `restore` holds such text for the sources of a rename that is taken back.
-pub(super) fn rename_sources(
-    workbook: &mut Vec<u8>,
-    before: &str,
-    after: &str,
-    restore: &str,
-) -> Result<String> {
+/// A source's sheet as Excel writes it. Some producers omit the unused
+/// character at the end.
+fn encoded_sheet(name: &str, tail: bool) -> Result<Vec<u8>> {
+    let mut text = encode_bound_name(&format!("\u{2}{name}"))?;
+    let units = (text.len() - 1) / (1 + usize::from(text[0]));
+    if tail {
+        text.resize(text.len() + 1 + usize::from(text[0]), 0);
+    }
+    text.splice(..0, (units as u16).to_le_bytes());
+    Ok(text)
+}
+
+/// Rename the sheet in the sources of all pivot caches. Only the common form
+/// is changed, so that the opposite rename restores every byte.
+pub(super) fn rename_sources(workbook: &mut Vec<u8>, before: &str, after: &str) -> Result<()> {
     let first_sheet = bound_sheets(workbook)?
         .iter()
         .map(|b| b.position as usize)
         .min()
         .unwrap_or(0);
-    let records: Vec<RawRecord> = raw_records(&workbook[..first_sheet])?;
-    let mut replaced = String::new();
-    let mut forms = restore.split_terminator(' ');
-    // One splice for all sources on either side of the shared strings, whose
-    // index needs its own correction. Later bytes first keeps offsets valid.
-    for group in records.split(|r| r.kind == super::super::SST).rev() {
-        let mut span: Option<(usize, usize)> = None;
-        let mut bytes = Vec::new();
-        for record in group.iter().filter(|r| {
-            matches!(
-                r.kind,
-                DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
-            )
-        }) {
-            let payload = &workbook[record.start + 4..record.end];
-            let Some((at, _)) =
-                sheet_of(record.kind, payload).filter(|(_, s)| equivalent(s, before))
-            else {
-                continue;
-            };
-            replaced.extend(
-                payload[at..]
-                    .iter()
-                    .filter_map(|b| char::from_u32(0x100 + u32::from(*b))),
-            );
-            replaced.push(' ');
-            let text = match forms.next() {
-                Some(form) => form.chars().map(|c| c as u8).collect(),
-                None => encode_bound_name(&format!("\u{2}{after}"))?,
-            };
-            let mut data = payload[..at - 2].to_vec();
-            let units = 1 + after.encode_utf16().count() as u16;
-            data.extend_from_slice(&units.to_le_bytes());
-            data.extend_from_slice(&text);
-            if !sheet_of(record.kind, &data).is_some_and(|(_, s)| equivalent(&s, after)) {
-                return Err(Error::PatchConflict {
-                    operation: "rename sheet",
-                    reason: "stale pivot source",
-                });
-            }
-            let (start, end) = span.unwrap_or((record.start, record.start));
-            bytes.extend_from_slice(&workbook[end..record.start]);
-            bytes.extend_from_slice(&record.kind.to_le_bytes());
-            bytes.extend_from_slice(&(data.len() as u16).to_le_bytes());
-            bytes.extend_from_slice(&data);
-            span = Some((start, record.end));
+    // One splice for all sources. They precede the shared strings.
+    let mut span: Option<(usize, usize)> = None;
+    let mut bytes = Vec::new();
+    let mut strings = false;
+    for record in raw_records(&workbook[..first_sheet])? {
+        strings |= record.kind == super::super::SST;
+        let payload = &workbook[record.start + 4..record.end];
+        let Some((at, _)) = sheet_of(record.kind, payload).filter(|(_, s)| equivalent(s, before))
+        else {
+            continue;
+        };
+        let (head, text) = payload.split_at(at - 2);
+        let tail = text != encoded_sheet(before, false)?;
+        if strings || tail && text != encoded_sheet(before, true)? {
+            return Err(Error::UnsupportedFeature(format!(
+                "a pivot table reads sheet {before:?} through an unusual source record. Rename the sheet in Excel"
+            )));
         }
-        if let Some((start, end)) = span {
-            replace_range_and_adjust_bounds(workbook, start, end, &bytes)?;
-        }
+        let text = encoded_sheet(after, tail)?;
+        let (start, end) = span.unwrap_or((record.start, record.start));
+        bytes.extend_from_slice(&workbook[end..record.start]);
+        bytes.extend_from_slice(&record.kind.to_le_bytes());
+        bytes.extend_from_slice(&((head.len() + text.len()) as u16).to_le_bytes());
+        bytes.extend_from_slice(head);
+        bytes.extend_from_slice(&text);
+        span = Some((start, record.end));
     }
-    Ok(replaced)
+    if let Some((start, end)) = span {
+        replace_range_and_adjust_bounds(workbook, start, end, &bytes)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -216,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rename_reaches_every_source_and_restores_each_spelling() {
+    fn a_rename_reaches_every_source_and_can_be_taken_back() {
         let bof = record(0x0809, &[0, 6, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let eof = record(0x000a, &[]);
         let source = |name: &[u8], tail: &[u8]| {
@@ -230,7 +221,7 @@ mod tests {
             record(0x0085, b"\0\0\0\0\0\0\x04\0Data"),
             source(b"Data", b"\0"),
             source(b"Other", b""),
-            source(b"DATA", b""),
+            source(b"Data", b""),
             eof.clone(),
         ]
         .concat();
@@ -239,7 +230,7 @@ mod tests {
         globals[at..at + 4].copy_from_slice(&position.to_le_bytes());
         let original = [globals, bof, eof].concat();
         let mut workbook = original.clone();
-        let replaced = rename_sources(&mut workbook, "Data", "Long name", "").unwrap();
+        rename_sources(&mut workbook, "Data", "合同 2").unwrap();
         let names = |bytes: &[u8]| {
             raw_records(bytes)
                 .unwrap()
@@ -248,9 +239,13 @@ mod tests {
                 .map(|(_, name)| name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(&workbook), ["Long name", "Other", "Long name"]);
-        assert_eq!(names(&original), ["Data", "Other", "DATA"]);
-        rename_sources(&mut workbook, "Long name", "Data", &replaced).unwrap();
+        assert_eq!(names(&workbook), ["合同 2", "Other", "合同 2"]);
+        assert_eq!(names(&original), ["Data", "Other", "Data"]);
+        rename_sources(&mut workbook, "合同 2", "Data").unwrap();
+        assert!(workbook == original);
+        // The stored spelling "Data" could not be restored from "DATA".
+        let error = rename_sources(&mut workbook, "DATA", "Other name").unwrap_err();
+        assert!(error.to_string().contains("pivot"), "{error}");
         assert!(workbook == original);
     }
 }
