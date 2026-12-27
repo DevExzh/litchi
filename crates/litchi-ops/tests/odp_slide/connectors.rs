@@ -139,6 +139,11 @@ fn reversed_lines_keep_direction_and_shared_style() {
         }
         for (key, value, expected) in [
             ("fromIDX", "1", Code::UnsupportedProperty),
+            ("FromSide", "top", Code::UnsupportedProperty),
+            ("ToSide", "center", Code::UnsupportedProperty),
+            ("LineJoin", "junk", Code::InvalidValue),
+            ("HeadEnd", "triangle", Code::UnsupportedProperty),
+            ("lineDash", "dash", Code::UnsupportedProperty),
             ("Shape", "bad", Code::InvalidValue),
             ("width", "-1cm", Code::InvalidValue),
         ] {
@@ -411,7 +416,7 @@ fn a_repeated_lowercase_connector_color_reports_no_change() {
         let line = file.add(FIRST, NewNode::wire("line")).unwrap().file;
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let result = line
-                .batch([set("color", "#ff0000"), set("color", "#ff0000")], mode)
+                .batch([set("color", "#ff0000"), set("color", "ff0000")], mode)
                 .unwrap();
             let [
                 litchi_ops::ItemResult::Applied(first),
@@ -423,6 +428,93 @@ fn a_repeated_lowercase_connector_color_reports_no_change() {
             assert!(first.changed);
             assert!(!second.changed);
             check(result.file(), PATH, "color", "#FF0000");
+        }
+    }
+}
+
+#[test]
+fn named_sides_and_line_presets_survive_replay() {
+    let input = FLAT
+        .replace("<p:notes>", &format!("{SHAPES}<p:notes>"))
+        .replace(
+            "<office:automatic-styles>",
+            "<office:styles/><office:automatic-styles>",
+        );
+    for file in presentations(&input) {
+        let props = Props::from_wire([
+            ("from", "/slide[1]/shape[@name=A]"),
+            ("to", "/slide[1]/shape[@name=B]"),
+            ("fromSide", "right"),
+            ("toSide", "left"),
+            ("headEnd", "oval"),
+            ("tailEnd", "triangle"),
+            ("lineDash", "dashDot"),
+            ("lineJoin", "bevel"),
+            ("zorder", "3"),
+        ]);
+        let file = file
+            .add(FIRST, NewNode::wire("connector").with_props(props).unwrap())
+            .unwrap()
+            .file;
+        let dump = file.dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for doc in [&file, replay.file()] {
+            for (key, value) in [
+                ("fromIdx", "3"),
+                ("toIdx", "1"),
+                ("headEnd", "oval"),
+                ("tailEnd", "triangle"),
+                ("lineDash", "dashDot"),
+                ("lineJoin", "bevel"),
+                ("zorder", "3"),
+            ] {
+                check(doc, PATH, key, value);
+                let same = doc.apply(set(key, value)).unwrap();
+                assert_eq!(same.file().to_bytes().unwrap(), doc.to_bytes().unwrap());
+            }
+        }
+        for (key, a, b) in [
+            ("fromSide", "right", "left"),
+            ("toSide", "left", "top"),
+            ("lineDash", "dashDot", "solid"),
+            ("headEnd", "oval", "diamond"),
+            ("tailEnd", "triangle", "none"),
+            ("lineJoin", "bevel", "miter"),
+            ("zorder", "3", "4"),
+        ] {
+            let result = file
+                .batch(&[set(key, b), set(key, a)], BatchMode::Atomic)
+                .unwrap();
+            assert_eq!(
+                file.dump().unwrap().items(),
+                result.file().dump().unwrap().items(),
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn detached_or_conflicting_sides_are_named_in_both_orders() {
+    for file in presentations(&FLAT.replace("<p:notes>", &format!("{SHAPES}<p:notes>"))) {
+        let line = file.add(FIRST, NewNode::wire("connector")).unwrap().file;
+        let side = ("FrOmSide", "top");
+        for other in [("from", "none"), ("fromIdx", "0")] {
+            for keys in [[side, other], [other, side]] {
+                let mut cmd = set("name", "Kept");
+                let mut props = Props::from_wire(keys);
+                props.push(litchi_ops::Key::wire("name"), "Kept");
+                cmd.props = Some(props);
+                let err = line.apply(&cmd).unwrap_err();
+                assert_eq!(err.property_wire(), Some(side.0));
+                let options = Options::new().unsupported(Unsupported::Warn);
+                let result = line.apply_with(&cmd, &options).unwrap();
+                check(result.file(), PATH, "name", "Kept");
+                assert_eq!(result.value().warnings[0].property_wire(), Some(side.0));
+            }
         }
     }
 }

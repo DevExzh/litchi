@@ -1,7 +1,6 @@
 //! Connector endpoints and bounds in presentation coordinates.
 use super::Odp;
 use crate::{node::Value, value::Length};
-use litchi_odf_common::drawing::GraphicAttribute;
 use litchi_odp::scene::{
     AutomaticStyles, CommonStyles, Object, ObjectKind, Scene, parts::GraphicProperties,
 };
@@ -97,10 +96,15 @@ pub(crate) fn bounds([x, y, u, v]: [i64; 4]) -> Option<[i64; 4]> {
     ])
 }
 
+pub(super) static SIDES: crate::value::Tokens = crate::value::Tokens::new(
+    "connection side",
+    &["top", "left", "bottom", "right", "center"],
+    &[],
+);
+
 // Indices after the common drawing properties in registry::CONNECTOR.
-pub(crate) const SHAPE: usize = 4;
 pub(crate) const COLOR: usize = 13;
-pub(crate) const WIDTH: usize = 14;
+const SIDES_START: usize = COLOR + super::graphic::PEN.len();
 
 #[derive(Default)]
 pub(crate) struct Properties<'a> {
@@ -130,27 +134,24 @@ impl<'a> Properties<'a> {
                 let site = get(SITES[end])?.parse().ok()?;
                 Some(Value::Int(i64::from(reverse(site))))
             },
-            SHAPE => preset(object, get("type").as_deref()),
-            COLOR | WIDTH => {
+            4 => preset(object, get("type").as_deref()),
+            SIDES_START.. => {
+                let site = get(*SITES.get(index - SIDES_START)?)?.parse().ok()?;
+                (site < 4).then(|| Value::Token(SIDES.values()[reverse(site) as usize]))
+            },
+            COLOR.. => {
                 let style = self.graphic.get_or_init(|| {
                     object.style_name()?;
                     scene.graphic_properties(xml, file.automatic_styles().ok()?, object)
                 });
-                super::graphic::read(
-                    style.as_ref()?,
-                    if index == COLOR {
-                        GraphicAttribute::Stroke
-                    } else {
-                        GraphicAttribute::StrokeWidth
-                    },
-                )
+                let (attr, ref spec) = super::graphic::PEN[index - COLOR];
+                super::graphic::outline::read(file, style.as_ref()?, attr, spec.name)
             },
             9..=12 => Some(Value::Length(Length::from_emu(
                 self.bounds
                     .get_or_init(|| bounds(points(scene, xml, object)?))
                     .as_ref()?[index - 9],
             ))),
-            _ => None,
         }
     }
 }
@@ -172,7 +173,7 @@ impl<'a> Decorations<'a> {
         scene: &Scene,
         xml: &str,
         object: &Object,
-    ) -> [bool; 4] {
+    ) -> [bool; 5] {
         let styles = self.styles.get_or_init(|| {
             let common = file
                 .styles_xml()
@@ -191,9 +192,9 @@ impl<'a> Decorations<'a> {
         });
         match *styles {
             Some((automatic, common)) => {
-                scene.connector_decorations(xml, object, automatic, common.unwrap_or(&self.empty))
+                scene.connector_effects(xml, object, automatic, common.unwrap_or(&self.empty))
             },
-            None => [false; 4],
+            None => [false; 5],
         }
     }
 }

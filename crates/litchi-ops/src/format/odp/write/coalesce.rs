@@ -209,6 +209,7 @@ pub(crate) struct Run {
     // Consecutive appends share the page, kind and next ordinal.
     append: Option<(usize, super::Kind, usize)>,
     changes: Vec<Change>,
+    stacking: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
     staged: usize,
@@ -260,6 +261,7 @@ impl Run {
             base: base.clone(),
             append: None,
             changes: Vec::new(),
+            stacking: Vec::new(),
             index: Index::default(),
             first_index: None,
             staged: 0,
@@ -293,11 +295,12 @@ impl Run {
                             | "height"
                             | "text"
                             | "rotation"
+                            | "zorder"
                             | "fill"
                             | "opacity"
                             | "gradient"
                             | "pattern"
-                    ) || super::super::graphic::OUTLINE
+                    ) || super::super::graphic::PEN
                         .iter()
                         .any(|(_, s)| key.eq_ignore_ascii_case(s.name))
                         || key.eq_ignore_ascii_case("lineColor")
@@ -328,9 +331,13 @@ impl Run {
                 objects.iter().filter(|o| object_kind(o) == kind).count()
             },
         };
+        let mut z_index = None;
         let mut area = None;
         let change = if kind == Kind::Connector {
-            super::connector::insertion(&self.base, page, node, limits, replay).ok()?
+            let (change, z) =
+                super::connector::insertion(&self.base, page, node, limits, replay).ok()?;
+            z_index = z;
+            change
         } else {
             let v = super::admit(&self.base, None, kind, node.props(), limits).ok()?;
             area = v.area;
@@ -343,6 +350,7 @@ impl Run {
                 None => None,
             };
             if v.graphic.is_empty()
+                && v.z_index.is_none()
                 && transform.is_none()
                 && !matches!(
                     self.changes.last(),
@@ -356,7 +364,7 @@ impl Run {
                     text_box: Box::new(text_box),
                     properties: v.graphic,
                     format: v.format,
-                    z_index: None,
+                    z_index: v.z_index,
                     transform,
                 }
             }
@@ -375,6 +383,10 @@ impl Run {
         }
         self.first_index.get_or_insert(index);
         self.staged = staged;
+        if let Some(z) = z_index {
+            let pos = slide.scene().page(page)?.objects().len() + self.changes.len();
+            self.stacking.push(super::connector::stack(page, pos, z));
+        }
         if let Some(definition) = area {
             self.changes.push(*definition);
         }
@@ -484,7 +496,9 @@ impl Run {
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Odp, WriteCommit)> {
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
-        let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
+        let commit = if !self.stacking.is_empty() {
+            super::commit_scene(&self.base, &self.changes, &self.stacking, limits)?
+        } else if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
             let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
                 matches!(
                     change,

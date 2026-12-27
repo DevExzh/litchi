@@ -300,13 +300,13 @@ fn replay_updates_each_still_attached_end_independently() {
 }
 
 #[test]
-fn dump_warns_for_shadow_and_stroke_opacity_unless_overridden() {
+fn dump_warns_only_for_omitted_shadow_and_stroke_opacity() {
     let graphic = r#"<style:style style:name="Base" style:family="graphic"><style:graphic-properties d:shadow="visible" svg:stroke-opacity="35%"/></style:style>"#;
     for (overrides, shadow, opacity) in [
         ("", 1, 1),
         (r#"d:shadow="hidden" svg:stroke-opacity="100%""#, 0, 0),
         (r#"svg:stroke-opacity="1""#, 1, 0),
-        (r#"d:shadow="hidden" svg:stroke-opacity="0.5""#, 0, 1),
+        (r#"d:shadow="hidden" svg:stroke-opacity="0.5""#, 0, 0),
     ] {
         let style = format!(
             r#"{graphic}<style:style style:name="S" style:family="graphic" style:parent-style-name="Base"><style:graphic-properties {overrides}/></style:style>"#

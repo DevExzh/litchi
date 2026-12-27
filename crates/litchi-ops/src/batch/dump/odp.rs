@@ -5,7 +5,7 @@ use crate::{
     Key, PropValue,
     format::odp::{Node, connector, placement},
     node::Value,
-    value::{Length, LengthContext, compare::DIMENSION_TOLERANCE},
+    value::{Length, compare::DIMENSION_TOLERANCE},
 };
 use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
 use std::collections::HashMap;
@@ -13,6 +13,14 @@ use std::collections::HashMap;
 #[inline(never)]
 fn put(props: &mut Props<'static>, key: &'static str, value: PropValue<'static>) {
     props.push(Key::canonical(key), value);
+}
+
+fn note_omissions(lost: &mut [bool; 7], effects: [bool; 5]) {
+    let [dash, head, tail, shadow, opacity] = effects;
+    lost[0] |= dash;
+    lost[1] |= head || tail;
+    lost[2] |= shadow;
+    lost[3] |= opacity;
 }
 
 fn is_connector(object: &Object) -> bool {
@@ -177,19 +185,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let mut ends = [None; 2];
             let mut shape = None;
             let points = if line {
-                if lost[..4].contains(&false) {
-                    for (seen, active) in lost
-                        .iter_mut()
-                        .zip(decorations.get(file, scene, xml, object))
-                    {
-                        *seen |= active;
-                    }
-                }
                 let route = scene.connector_routing(xml, object);
                 lost[4] |= route.kind.as_deref() == Some("lines");
                 lost[5] |= route.skew;
                 shape = connector::preset(object, route.kind.as_deref());
                 let Some(mut coords) = connector::points(scene, xml, object) else {
+                    note_omissions(&mut lost, decorations.get(file, scene, xml, object));
                     omitted = true;
                     continue;
                 };
@@ -248,8 +249,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
-            if !line
-                && object.style_name().or(object.text_style_name()).is_some()
+            if object.style_name().or(object.text_style_name()).is_some()
                 && let (outlines, fills) = *paint_flags.get_or_insert_with(|| {
                     let has =
                         |needle: &[u8]| memchr::memmem::find(xml.as_bytes(), needle).is_some();
@@ -258,19 +258,29 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         has(b":fill") || has(b":opacity"),
                     )
                 })
-                && (outlines || fills)
+                && (line || outlines || fills)
                 && let Some(family) = scene.graphic_family(xml, object)
             {
                 // Cache the reference pair before resolving either style.
                 // A graphic and a presentation style can share a name.
-                let source = (family, object.style_name(), object.text_style_name());
+                let source = (line, family, object.style_name(), object.text_style_name());
                 if last_style != Some(source) {
                     paint = Props::new();
+                    let mut effects = if line {
+                        decorations.get(file, scene, xml, object)
+                    } else {
+                        [false; 5]
+                    };
                     if let Ok(styles) = file.automatic_styles()
                         && let Some(style) = scene.graphic_properties(xml, styles, object)
                     {
                         lost_fill |= crate::format::odp::dump_graphic(
-                            file, &style, &mut paint, outlines, fills,
+                            file,
+                            &style,
+                            &mut paint,
+                            outlines,
+                            fills && !line,
+                            line.then_some(&mut effects),
                         );
                         styled_shape |= shape_style
                             && !object
@@ -280,13 +290,36 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     } else {
                         lost_fill |= shape_style;
                     }
+                    if line {
+                        note_omissions(&mut lost, effects);
+                    }
                     last_style = Some(source);
                 }
                 for (key, value) in paint.iter() {
                     props.push(key.clone(), value.clone());
                 }
+            } else if line {
+                if lost[..4].contains(&false) {
+                    note_omissions(&mut lost, decorations.get(file, scene, xml, object));
+                }
             } else {
                 styled_shape |= shape_style;
+            }
+            if let Some(z) = object.z_index() {
+                match z.trim().parse::<u32>() {
+                    Ok(z) => put(&mut props, "zorder", PropValue::Int(i64::from(z))),
+                    Err(_) => omitted = true,
+                }
+            }
+            if line {
+                if let Some(Value::Text(t)) = shape {
+                    put(&mut props, "shape", PropValue::Text(t));
+                }
+                for (i, end) in ends.into_iter().enumerate() {
+                    if let Some((n, site)) = end {
+                        put_end(&mut props, i, n, site);
+                    }
+                }
             }
             // The first insertion can expand an empty page or publish
             // the preceding run. Subsequent appends of that kind share a splice.
@@ -303,30 +336,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 omitted |= object.kind() != ObjectKind::Frame;
                 out.add(&path, ElementKind::Shape, props);
                 continue;
-            }
-            let cache = connector::Properties::default();
-            for (index, key) in [
-                (connector::SHAPE, "shape"),
-                (connector::COLOR, "color"),
-                (connector::WIDTH, "lineWidth"),
-            ] {
-                let value = if index == connector::SHAPE {
-                    shape.take()
-                } else {
-                    cache.get(file, object, index)
-                };
-                let Some(value) = value else { continue };
-                match value {
-                    Value::Text(t) => put(&mut props, key, PropValue::Text(t)),
-                    Value::Length(l) if l.coerced_in(LengthContext::LineWidth).is_some() => {
-                        put(&mut props, key, PropValue::Length(l))
-                    },
-                    _ => omitted = true,
-                }
-            }
-            for (i, end) in ends.into_iter().enumerate() {
-                let Some((n, site)) = end else { continue };
-                put_end(&mut props, i, n, site);
             }
             out.add(&path, ElementKind::Connector, props);
         }

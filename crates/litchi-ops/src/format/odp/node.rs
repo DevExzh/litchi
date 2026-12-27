@@ -848,7 +848,7 @@ impl<'a> Props<'a> {
                 if attr == litchi_odf_common::drawing::GraphicAttribute::Repeat {
                     return super::graphic::rect::read(style.as_ref()?, object);
                 }
-                super::graphic::outline::read(file, style.as_ref()?, attr)
+                super::graphic::outline::read(file, style.as_ref()?, attr, key)
             },
             PropValues::Connector(object, file, props) => {
                 if index < super::spec::GROUP_PROPS.len() {

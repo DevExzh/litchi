@@ -18,7 +18,8 @@ fn item<'a>(path: &'a str, fields: &[(&'a str, &'a str)]) -> BatchItem<'a> {
 #[test]
 fn warning_mode_preserves_only_supported_assignments() {
     use Code::{InvalidValue as Invalid, UnsupportedProperty as Skip};
-    let data=FLAT.replace("<p:notes>", r#"<d:frame d:name="Pic"><d:image xlink:href="Pictures/test.png"/></d:frame><d:rect/><p:notes>"#);
+    const LINE: &str = "/slide[1]/connector[1]";
+    let data=FLAT.replace("<p:notes>", r#"<d:line svg:x1="0cm" svg:y1="0cm" svg:x2="4cm" svg:y2="4cm"/><d:frame d:name="Pic"><d:image xlink:href="Pictures/test.png"/></d:frame><d:rect/><p:notes>"#);
     for file in presentations(&data) {
         for (path, key, value, expected) in [
             (FIRST, "transition", "bogus", Invalid),
@@ -98,6 +99,19 @@ fn warning_mode_preserves_only_supported_assignments() {
             (SHAPE, "FillRECT", "0,0,0,0", Skip),
             (SHAPE, "FillRECT", "garbage", Invalid),
             (SHAPE, "ImageFill", "true", Skip),
+            (LINE, "FromSide", "left", Skip),
+            (LINE, "ToSide", "center", Skip),
+            (LINE, "FromSide", "bad", Invalid),
+            (LINE, "LiNeJoIn", "miter:5", Skip),
+            (LINE, "Color", "accent1", Skip),
+            (LINE, "Color", "#112233:2pt:dash", Skip),
+            (LINE, "LineDash", "dash", Skip),
+            (LINE, "LineDashPattern", "450%,200%", Skip),
+            (LINE, "HeadEnd", "arrow", Skip),
+            (LINE, "HeadEndWidth", "2pt", Skip),
+            (LINE, "TailEndWidth", "-1pt", Invalid),
+            (LINE, "LineDashPattern", "bad", Invalid),
+            (LINE, "LineOpacity", "101%", Invalid),
             (SHAPE, "LineDash", "dash", Skip),
             (SHAPE, "HeadEnd", "oval", Skip),
             (SHAPE, "TailEnd", "stealth", Skip),

@@ -232,3 +232,94 @@ fn mixed_boxes_replay_in_order_with_only_active_presets() {
     }
     assert_eq!(replay.file().dump().unwrap().items(), dump.items());
 }
+
+#[test]
+fn custom_dashes_and_marker_sizes_replay_for_shapes_and_connectors() {
+    let source = FLAT.replace(
+        "<office:automatic-styles>",
+        "<office:styles/><office:automatic-styles>",
+    );
+    for file in presentations(&source) {
+        for (kind, color) in [("shape", "line"), ("connector", "color")] {
+            let path = format!("/slide[2]/{kind}[1]");
+            let assignments = [
+                (color, "#336699"),
+                ("lineWidth", "2pt"),
+                ("lineJoin", "round"),
+                ("lineCap", "square"),
+                ("lineOpacity", "0.5"),
+                ("lineDashPattern", "650%,150%,125%,150%"),
+                ("headEnd", "arrow"),
+                ("headEndWidth", "6pt"),
+                ("tailEnd", "diamond"),
+                ("tailEndWidth", "11pt"),
+                ("zorder", "2"),
+            ];
+            let new = NewNode::wire(kind)
+                .with_props(Props::from_wire(assignments))
+                .unwrap()
+                .prop(Key::wire("width"), "6cm")
+                .prop(Key::wire("height"), "2cm");
+            let added = file.add(super::SECOND, new).unwrap().file;
+            let dump = added.dump().unwrap();
+            let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            for doc in [&added, replay.file()] {
+                for (key, value) in assignments {
+                    check(doc, &path, key, value);
+                }
+                let same = doc
+                    .set(path.as_str(), Props::from_wire(assignments))
+                    .unwrap();
+                assert_eq!(doc.to_bytes().unwrap(), same.to_bytes().unwrap());
+                assert_eq!(
+                    doc.query(format!("{kind}[headEnd=arrow]").as_str())
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .count(),
+                    1
+                );
+                for pair in [
+                    [("headEndWidth", "6pt"), ("lineWidth", "3pt")],
+                    [("lineWidth", "3pt"), ("headEndWidth", "6pt")],
+                ] {
+                    let resized = doc.set(path.as_str(), Props::from_wire(pair)).unwrap();
+                    check(&resized, &path, "headEndWidth", "6pt");
+                    check(&resized, &path, "tailEndWidth", "11pt");
+                }
+                let mut item = BatchItem::new("set");
+                item.path = Some(path.as_str().into());
+                item.props = Some(Props::from_wire([
+                    (color, "#003399:3pt:dot"),
+                    ("headEnd", "none"),
+                    ("tailEnd", "oval"),
+                    ("lineOpacity", "30%"),
+                    ("lineCap", "flat"),
+                    ("lineJoin", "miter"),
+                ]));
+                let edited = doc.apply(&item).unwrap();
+                check(edited.file(), &path, "lineDash", "dot");
+                check(edited.file(), &path, "lineWidth", "3pt");
+                check(edited.file(), &path, "lineOpacity", "0.3");
+                let mut undo = item.clone();
+                undo.props = Some(Props::from_wire(assignments));
+                let changed = doc.batch([item, undo], BatchMode::Atomic).unwrap();
+                for (key, value) in assignments {
+                    check(changed.file(), &path, key, value);
+                }
+                assert_eq!(
+                    changed
+                        .patch()
+                        .inverse()
+                        .apply(changed.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    doc.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}

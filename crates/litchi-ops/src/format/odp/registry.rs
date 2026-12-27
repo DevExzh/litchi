@@ -543,10 +543,17 @@ pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH.specs;
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN.specs;
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
-static CONNECTOR: Properties<20, 1> = {
+const SIDE_START: usize = GROUP_PROPS.len() + super::connector::COLOR + super::graphic::PEN.len();
+const CONNECTOR_COUNT: usize = SIDE_START + 3;
+
+static CONNECTOR: Properties<CONNECTOR_COUNT, 1> = {
     use crate::value::LengthSpec;
-    use litchi_odf_common::drawing::GraphicAttribute as A;
-    let mut entries = write_entries::<20>(GROUP_PROPS, &["name"]);
+    let mut entries = write_entries::<CONNECTOR_COUNT>(GROUP_PROPS, &["name"]);
+    entries[3].access = Access::SetAndAdd(Setter::ZIndex);
+    entries[3].constraint = Constraint::Int {
+        min: 0,
+        max: u32::MAX as i64,
+    };
     entries[0].access = Access::SetAndAdd(Setter::Name);
     let extra = [
         ("startShape", ValueType::Text, None),
@@ -582,12 +589,6 @@ static CONNECTOR: Properties<20, 1> = {
             ValueType::Length(LengthSpec::EXTENT),
             Some(Setter::Connector(8)),
         ),
-        ("color", ValueType::Text, Some(Setter::Graphic(A::Stroke))),
-        (
-            "lineWidth",
-            ValueType::Length(LengthSpec::LINE_WIDTH),
-            Some(Setter::Graphic(A::StrokeWidth)),
-        ),
     ];
     let mut i = 0;
     while i < extra.len() {
@@ -599,7 +600,31 @@ static CONNECTOR: Properties<20, 1> = {
         }
         i += 1;
     }
-    entries[19].access = Access::SetAndAdd(Setter::Text);
+    i = 0;
+    while i < super::graphic::PEN.len() {
+        let (attr, spec) = super::graphic::PEN[i];
+        let mut entry = Entry::read(spec);
+        entry.access = Access::SetAndAdd(Setter::Graphic(attr));
+        if i == 0 {
+            entry.spec.name = "color";
+        }
+        if matches!(spec.ty, ValueType::Number) {
+            entry.constraint = Constraint::Number { min: 0., max: 1. };
+        }
+        entries[GROUP_PROPS.len() + super::connector::COLOR + i] = entry;
+        i += 1;
+    }
+    i = 0;
+    while i < 2 {
+        let spec = PropSpec::new(
+            ["fromSide", "toSide"][i],
+            ValueType::Token(&super::connector::SIDES),
+        );
+        entries[SIDE_START + i] = Entry::read(spec);
+        entries[SIDE_START + i].access = Access::SetAndAdd(Setter::Connector(9 + i as u8));
+        i += 1;
+    }
+    entries[CONNECTOR_COUNT - 1].access = Access::SetAndAdd(Setter::Text);
     compact(
         entries,
         [Alias {

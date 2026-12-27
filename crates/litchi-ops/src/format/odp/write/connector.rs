@@ -17,6 +17,7 @@ pub(super) struct Request {
     targets: [Option<String>; 2],
     axes: [Option<i64>; 4],
     sites: [Option<u32>; 2],
+    sides: [Option<u32>; 2],
     replay: bool,
     route: Option<&'static str>,
 }
@@ -29,6 +30,18 @@ impl Request {
             (0 | 1, Some(Scalar::Text(s))) => self.targets[i] = Some(s.to_owned()),
             (2 | 3, Some(Scalar::Int(n))) => {
                 self.sites[i - 2] = Some(reverse(u32::try_from(n).map_err(|_| invalid())?))
+            },
+            (9 | 10, Some(Scalar::Token(s))) => {
+                let site = super::super::connector::SIDES
+                    .index(s)
+                    .expect("canonical side");
+                if site == 4 {
+                    return Err(Error::new(
+                        Code::UnsupportedProperty,
+                        "the target has no usable connection site for this side",
+                    ));
+                }
+                self.sides[i - 9] = Some(reverse(site as u32));
             },
             (5..=8, Some(Scalar::Length(n))) => self.axes[i - 5] = Some(n.emu()),
             (4, Some(Scalar::Token(s))) => {
@@ -58,6 +71,8 @@ fn error(props: &Props<'_>, key: &str, code: Code, reason: &'static str) -> Erro
                 || key == "lineWidth" && k.eq_ignore_ascii_case("line.width")
                 || key == SITE[0] && k.eq_ignore_ascii_case("startIdx")
                 || key == SITE[1] && k.eq_ignore_ascii_case("endIdx")
+                || key == SITE[0] && k.eq_ignore_ascii_case("fromSide")
+                || key == SITE[1] && k.eq_ignore_ascii_case("toSide")
         })
         .map_or(key, |(k, _)| k.as_str());
     Error::new(code, reason)
@@ -177,6 +192,14 @@ fn attachments(
         let old = attr(IDS[i]);
         let site = attr(SITES[i]).and_then(|v| v.parse().ok());
         let target = request.targets[i].as_deref();
+        if let Some(side) = request.sides[i]
+            && sites[i].replace(side).is_some()
+        {
+            return Err(refuse(
+                ["fromSide", "toSide"][i],
+                "a named side needs an attached end without an explicit site index",
+            ));
+        }
         if target.is_some_and(|v| {
             v.is_empty() || v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("clear")
         }) {
@@ -315,19 +338,6 @@ fn prepare(
     let xml = file.content_xml()?;
     let invalid = |key, msg| error(props, key, Code::InvalidValue, msg);
     let refuse = |key, msg| error(props, key, Code::UnsupportedProperty, msg);
-    if let Some((attr, _)) = values.graphic.first()
-        && !scene.can_style_connector(file.is_flat())
-    {
-        let key = if *attr == litchi_odf_common::drawing::GraphicAttribute::StrokeWidth {
-            "lineWidth"
-        } else {
-            "color"
-        };
-        return Err(refuse(
-            key,
-            "this document cannot store an automatic connector style",
-        ));
-    }
     let empty = Request::default();
     let request = values.connector.as_deref().unwrap_or(&empty);
     let mut edit = Connector::default();
@@ -354,6 +364,7 @@ fn prepare(
         && axes.iter().all(Option::is_none)
         && request.targets == [None, None]
         && request.sites == [None, None]
+        && request.sides == [None, None]
         && edit.route.is_none()
     {
         return Ok(edit);
@@ -425,7 +436,7 @@ pub(super) fn set(
             object: at.clone(),
             connector: Box::new(connector),
         };
-        if values.graphic.is_empty() && values.name.is_none() {
+        if values.graphic.is_empty() && values.name.is_none() && values.z_index.is_none() {
             plan.changes.push(change);
         } else {
             plan.cell_text.push(change);
@@ -452,14 +463,27 @@ pub(super) fn add(
             "connectors require end placement",
         ));
     }
-    let change = insertion(file, page, node, limits, replay)?;
+    let (change, z) = insertion(file, page, node, limits, replay)?;
     let ordinal = file.scene()?.pages()[page]
         .objects()
         .iter()
         .filter(|o| object_kind(o) == Kind::Connector)
         .count();
-    let commit = commit_changes(file, &[change], limits)?;
+    let commit = if let Some(z) = z {
+        let pos = file.scene()?.pages()[page].objects().len();
+        super::commit_scene(file, &[change], &[stack(page, pos, z)], limits)?
+    } else {
+        commit_changes(file, &[change], limits)?
+    };
     Ok((commit, drawing_path(parent, Kind::Connector, ordinal)))
+}
+
+pub(super) fn stack(page: usize, position: usize, z: u32) -> Change {
+    Change::SetAttribute {
+        object: ObjectRef::new(page, position),
+        attribute: super::Attribute::ZIndex,
+        value: Some(z.to_string()),
+    }
 }
 
 #[inline(never)]
@@ -469,7 +493,7 @@ pub(super) fn insertion(
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
     replay: bool,
-) -> Result<Change> {
+) -> Result<(Change, Option<u32>)> {
     let mut values = admit(file, None, Kind::Connector, node.props(), limits)?;
     if let Some(request) = &mut values.connector {
         request.replay = replay;
@@ -477,9 +501,12 @@ pub(super) fn insertion(
     let mut connector = prepare(file, page, None, &mut values, node.props())?;
     connector.route.get_or_insert("line");
     connector.name = values.name;
-    Ok(Change::InsertConnector {
-        page,
-        connector: Box::new(connector),
-        properties: values.graphic,
-    })
+    Ok((
+        Change::InsertConnector {
+            page,
+            connector: Box::new(connector),
+            properties: values.graphic,
+        },
+        values.z_index,
+    ))
 }
