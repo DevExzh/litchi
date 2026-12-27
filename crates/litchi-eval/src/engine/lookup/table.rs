@@ -80,11 +80,7 @@ fn table_lookup(
         Direction::Horizontal => (&table.values[..table.cols], 1, table.rows, table.cols),
     };
     if let CellValue::Error(_) = lookup_val {
-        return Ok(if index > limit {
-            CellValue::Error("#REF!".into())
-        } else {
-            lookup_val
-        });
+        return Ok(lookup_val);
     }
 
     let position = if approximate {

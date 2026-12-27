@@ -1,8 +1,9 @@
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::Expr;
+use super::super::parser::ast::RangeRef;
 use super::criteria::{Criteria, matches_criteria, parse_criteria};
-use super::{EvalCtx, FlatRange, flatten_range_expr, to_number, to_text};
+use super::{EvalCtx, FlatRange, ResolvedName, flatten_range_expr, to_number, to_text};
 
 #[derive(Clone, Copy)]
 enum Extremum {
@@ -89,6 +90,49 @@ pub(crate) fn eval_maxifs(
     minmax_ifs(ctx, current_sheet, args, "MAXIFS", Extremum::Max)
 }
 
+/// Read the cells to add up. Only the first cell of their area counts: the
+/// area always gets the size of the one with the criteria.
+fn same_size(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    area: &Expr,
+    size: &FlatRange,
+) -> Result<FlatRange> {
+    let cell = |sheet: &str, row, col| RangeRef {
+        sheet: sheet.to_owned(),
+        start_row: row,
+        start_col: col,
+        end_row: row,
+        end_col: col,
+    };
+    let area = match area {
+        Expr::Reference { sheet, row, col } => cell(sheet, *row, *col),
+        Expr::Range(range) => range.clone(),
+        Expr::Name(name) => match ctx.resolve_name(current_sheet, name)? {
+            Some(ResolvedName::Cell { sheet, row, col }) => cell(&sheet, row, col),
+            Some(ResolvedName::Range(range)) => range,
+            None => return flatten_range_expr(ctx, current_sheet, area),
+        },
+        _ => return flatten_range_expr(ctx, current_sheet, area),
+    };
+    let row = area.start_row.min(area.end_row);
+    let col = area.start_col.min(area.end_col);
+    let end = |first: u32, count: usize| {
+        u32::try_from(count)
+            .ok()
+            .and_then(|n| first.checked_add(n.checked_sub(1)?))
+            .ok_or(crate::UNSUPPORTED_FORMULA)
+    };
+    let resized = RangeRef {
+        start_row: row,
+        start_col: col,
+        end_row: end(row, size.rows)?,
+        end_col: end(col, size.cols)?,
+        sheet: area.sheet,
+    };
+    flatten_range_expr(ctx, current_sheet, &Expr::Range(resized))
+}
+
 pub(crate) fn eval_sumif(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -111,7 +155,7 @@ pub(crate) fn eval_sumif(
     };
 
     let sum_range = if args.len() == 3 {
-        let sr = flatten_range_expr(ctx, current_sheet, &args[2])?;
+        let sr = same_size(ctx, current_sheet, &args[2], &range)?;
         if sr.rows != range.rows || sr.cols != range.cols {
             return Ok(CellValue::Error(
                 "SUMIF range and sum_range must have the same size".to_string(),
@@ -191,7 +235,7 @@ pub(crate) fn eval_averageif(
     };
 
     let avg_range = if args.len() == 3 {
-        let ar = flatten_range_expr(ctx, current_sheet, &args[2])?;
+        let ar = same_size(ctx, current_sheet, &args[2], &range)?;
         if ar.rows != range.rows || ar.cols != range.cols {
             return Ok(CellValue::Error(
                 "AVERAGEIF range and average_range must have the same size".to_string(),
@@ -451,6 +495,28 @@ mod tests {
         match result {
             CellValue::Float(v) => assert!((v - 70.0).abs() < 1e-9),
             _ => panic!("Expected Float result"),
+        }
+    }
+
+    #[test]
+    fn the_area_to_add_up_gets_the_size_of_the_criteria_area() {
+        let engine = TestEngine::new();
+        let ctx = engine.ctx();
+        let texts = ["a", "b", "a"].map(|t| CellValue::String(t.to_string()));
+        engine.add_range("Sheet1", 1, 1, 3, 1, texts.to_vec());
+        for (row, n) in [(1, 10), (2, 20), (3, 30), (4, 40)] {
+            engine.set_cell("Sheet1", row, 2, CellValue::Int(n));
+        }
+        for (first, last, sum) in [(1, 1, 40.0), (1, 4, 40.0), (2, 2, 60.0)] {
+            let args = [
+                range_expr("Sheet1", 1, 1, 3, 1),
+                str_expr("a"),
+                range_expr("Sheet1", first, 2, last, 2),
+            ];
+            let total = eval_sumif(ctx, "Sheet1", &args).unwrap();
+            assert_eq!(total, CellValue::Float(sum));
+            let mean = eval_averageif(ctx, "Sheet1", &args).unwrap();
+            assert_eq!(mean, CellValue::Float(sum / 2.0));
         }
     }
 
