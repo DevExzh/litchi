@@ -230,7 +230,10 @@ impl Edit {
                     index
                 },
             };
+            // An insertion starts from an empty SST entry. Its sole run is
+            // still explicit even when it inherits the cell's font.
             let plain = !matches!(edit, Some(RunEdit::Insert { .. }))
+                && !(edit.is_none() && source.is_empty())
                 && matches!(spans.as_slice(), [(_, id)] if *id == base);
             let mut runs = Vec::new();
             let mut text = String::new();

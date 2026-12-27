@@ -11,7 +11,7 @@ use crate::part_edit::Staged;
 use crate::sheet::settings::Commit;
 use crate::{EditOptions, Error, Package, Result};
 use litchi_core::edit::RefusalKind;
-pub use litchi_sheet::pivot::Create;
+use litchi_sheet::pivot::Create;
 use source::Source;
 
 #[cold]
@@ -52,16 +52,31 @@ impl Package {
         let anchor = request.anchor(sheet, &source)?;
         let name = parts::name(stage.opc(), request.settings.name.as_deref())?;
         let grid = grid::Grid::new(&source, request, anchor)?;
-        occupied::ensure_empty(&target, &source, &grid.areas, &[], None)?;
-        let mut cells = std::collections::BTreeMap::new();
-        grid::apply(&mut cells, grid.cells)?;
+        occupied::ensure_empty(&target, &source, &grid.areas, &[], None, None)?;
+        let cells = grid::actions(grid.cells)?;
         let xml = crate::raw::worksheet::edit::rewrite(stage.blob(&uri)?, target.name(), cells)?;
+        let xml = add_merges(xml, target.name(), grid.merges)?;
         let (id, cache) = parts::cache(&mut stage, book, source)?;
         let table = view::xml(&grid.view, &name, id, request)?;
         stage.replace_blob(&uri, xml)?;
         let index = parts::table(&mut stage, &uri, &cache, table)?;
         Ok((Commit::new(stage.commit()?), index))
     }
+}
+
+pub(super) fn add_merges(xml: Vec<u8>, sheet: &str, add: Vec<crate::Rect>) -> Result<Vec<u8>> {
+    use crate::raw::worksheet::edit::{MergePlan, rewrite_merges};
+    if add.is_empty() {
+        return Ok(xml);
+    }
+    rewrite_merges(
+        &xml,
+        sheet,
+        MergePlan {
+            add,
+            ..Default::default()
+        },
+    )
 }
 
 impl From<litchi_sheet::pivot::Error> for Error {

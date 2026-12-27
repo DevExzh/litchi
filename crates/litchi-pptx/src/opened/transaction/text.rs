@@ -63,7 +63,7 @@ impl Edit {
             body,
             &TextChange::InsertParagraph {
                 position: position.get(),
-                properties,
+                properties: &properties,
             },
         )
         .and_then(|inserted| {
@@ -129,8 +129,27 @@ impl Edit {
         position: Position,
         properties: TextProperties<'_>,
     ) -> Result<Position> {
-        self.change_text_body(
+        self.insert_runs_located(
             slide.into(),
+            body,
+            paragraph,
+            position,
+            std::slice::from_ref(&properties),
+        )
+    }
+
+    /// Insert adjacent runs with one splice and return the first run's ordinal.
+    #[doc(hidden)]
+    pub fn insert_runs_located(
+        &mut self,
+        slide: crate::slide::Selector<'_>,
+        body: TextBody,
+        paragraph: Position,
+        position: Position,
+        properties: &[TextProperties<'_>],
+    ) -> Result<Position> {
+        self.change_text_body(
+            slide,
             body,
             &TextChange::InsertRun {
                 paragraph: paragraph.get(),

@@ -264,6 +264,14 @@ impl SourceWorksheet {
         )
     }
 
+    /// Inspect rule markup outside the cell grid without loading rules or styles.
+    pub fn rule_markup(&self) -> Result<crate::workbook::worksheet::RuleMarkup> {
+        self.finish_result(
+            self.blocks()
+                .map(|b| crate::workbook::worksheet::RuleMarkup::probe(b.xml())),
+        )
+    }
+
     /// Check for classic and extended data bars without loading styles.
     pub fn data_bar_markup(&self) -> Result<crate::workbook::worksheet::DataBarMarkup> {
         self.finish_result(
@@ -421,6 +429,17 @@ impl SourceWorksheet {
         )
     }
 
+    /// Read the view switches, margins and protection options outside the cell grid.
+    ///
+    /// # Errors
+    /// Returns an error if the layout is ambiguous or unavailable.
+    pub fn sheet_layout(&self) -> Result<crate::workbook::settings::SheetLayout> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|b| crate::workbook::settings::SheetLayout::read(b.xml())),
+        )
+    }
+
     /// Printed sections, page setup and break metadata outside the cell grid.
     pub fn print_details(&self) -> Result<crate::sheet::settings::PrintDetails> {
         self.finish_result(
@@ -495,6 +514,21 @@ impl SourceWorksheet {
                 ))
             },
         ))
+    }
+
+    /// A single candidate for recreating the saved report during a dump.
+    #[doc(hidden)]
+    pub fn replay_pivot(&self) -> Result<Option<crate::pivot::Report>> {
+        use crate::pivot::reader::reports;
+        self.owner.execution_check()?;
+        self.finish_result((|| {
+            let pkg = &self.owner.package;
+            let names = reports::table_names(pkg.part(&self.data.part_uri)?.rels())?;
+            let [uri] = names.as_slice() else {
+                return Ok(None);
+            };
+            reports::source_report(pkg, uri, self.name(), &Default::default(), true)
+        })())
     }
 
     /// PivotTable definitions belonging to this worksheet, in relationship order.

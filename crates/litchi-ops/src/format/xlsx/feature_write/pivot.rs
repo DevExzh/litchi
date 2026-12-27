@@ -3,8 +3,19 @@ use super::{
     Code, Commit, FileFormat, Props, Result, SemanticLimits, Xlsx, authored, error,
     part_edit_options,
 };
+use crate::format::workbook::objects::pivot;
+pub(crate) use crate::format::workbook::objects::pivot::PROPS;
 use crate::format::workbook::objects::pivot::request::{index, parse, rebuilds, spelled};
-pub(crate) use crate::format::workbook::objects::pivot::{PROPS, value};
+use crate::node::Value;
+use litchi_xlsx::pivot::Report;
+
+pub(crate) fn value(report: &Report, index: usize) -> Option<Value<'_>> {
+    if index == 27 {
+        return report.settings.repeat_labels.map(Value::Bool);
+    }
+    pivot::value(report, index)
+}
+
 /// Name the property that an error is about as the caller spelled it. What
 /// concerns the whole report belongs to the key `first` of a change.
 fn refusal(e: litchi_xlsx::Error, props: &Props<'_>, first: Option<&str>) -> crate::Error {
@@ -81,7 +92,8 @@ impl Xlsx {
         let mut keys = props.iter().map(|(key, _)| key.as_str());
         let first = keys.find(|key| self::index(key, false).is_some_and(rebuilds));
         let mut report = None;
-        if first.is_some()
+        let labels = spelled("repeatLabels", props).or_else(|| spelled("blankRows", props));
+        if (first.is_some() || labels.is_some())
             && let Some(sheet) = base.workbook_ref().sheet(sheet).map_err(authored)?
         {
             report = sheet
@@ -93,13 +105,34 @@ impl Xlsx {
         }
         let request = parse(FileFormat::Xlsx, props, false, report.as_ref())?;
         let options = part_edit_options(&base, maximum);
-        let commit = match first {
-            Some(first) => base
-                .change_pivot(sheet, index, &request, options)
-                .map_err(|e| refusal(e, props, Some(first)))?,
-            None => base
-                .set_pivot_settings(sheet, index, &request.settings, options)
-                .map_err(authored)?,
+        let settings = || {
+            base.set_pivot_settings(sheet, index, &request.settings, options)
+                .map_err(|e| {
+                    refusal(
+                        e,
+                        props,
+                        labels.or_else(|| {
+                            props
+                                .iter()
+                                .map(|(k, _)| k.as_str())
+                                .find(|k| matches!(self::index(k, false), Some(7..=13 | 32)))
+                        }),
+                    )
+                })
+        };
+        let commit = match first.or(labels) {
+            Some(key) => match base.change_pivot(sheet, index, &request, options) {
+                Ok(commit) => commit,
+                // The existing settings editor can request a refresh even for
+                // reports with layouts or extensions we cannot regenerate.
+                Err(litchi_xlsx::Error::PivotContent(_) | litchi_xlsx::Error::Refused(_))
+                    if first.is_none() =>
+                {
+                    settings()?
+                },
+                Err(e) => return Err(refusal(e, props, Some(key))),
+            },
+            None => settings()?,
         };
         let changed = commit.diagnostics().changed();
         let bytes = commit.patch().retained_bytes();

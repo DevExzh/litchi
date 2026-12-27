@@ -36,9 +36,15 @@ mod data_bars;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 mod omissions;
 #[cfg(feature = "xlsx")]
+mod pivots;
+#[cfg(feature = "xlsx")]
 mod sorts;
+#[cfg(feature = "xlsx")]
+mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
+#[cfg(feature = "xlsx")]
+mod xlsx;
 #[cfg(feature = "xlsx")]
 mod xlsx_tables;
 
@@ -113,8 +119,8 @@ impl Dump {
     /// warning for omitted XLSB or ODS row and column layout and one for
     /// omitted XLSX, XLSB or ODS charts. XLSX also warns once per sheet whose
     /// drawing refers to images, including picture fills and fallbacks.
-    /// XLSX, XLSB and XLS name each further kind of content once per sheet:
-    /// panes, notes, conditional formatting, data validation and others.
+    /// XLSX, XLSB and XLS name each further kind of content they leave out
+    /// once per sheet, such as conditional formatting.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
         &self.warnings
@@ -401,6 +407,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "xlsx")]
+    external_sheet: usize,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
@@ -481,6 +489,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "xlsx")]
+            external_sheet: 0,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
@@ -2039,6 +2049,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut sorted = false;
     #[cfg(feature = "xlsx")]
     let mut tables = xlsx_tables::Tables::default();
+    #[cfg(feature = "xlsx")]
+    let mut extras = xlsx::Sheets::default();
+    #[cfg(feature = "xlsx")]
+    let mut pivots = pivots::Pivots::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -2071,16 +2085,15 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let (props, sort) = if format == FileFormat::Xlsx {
             let mut view = child.view().format()?;
             let sort = view.take_xlsx_sort();
-            (
-                out.props_from(
-                    &child,
-                    ElementKind::Sheet,
-                    Command::Add,
-                    exclude,
-                    Some(view),
-                )?,
-                sort,
-            )
+            extras.layout(&child, sheets, &view);
+            let all = out.props_from(
+                &child,
+                ElementKind::Sheet,
+                Command::Set,
+                exclude,
+                Some(view),
+            )?;
+            (extras.split(sheets, all, &mut hidden), sort)
         } else {
             (
                 out.props(&child, ElementKind::Sheet, Command::Add, exclude)?,
@@ -2099,7 +2112,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if let Some(sort) = sort {
             sorted |= sorts::emit(out, sheets, sort);
         }
-        if !separate && sheet_hidden(&child)? {
+        if !separate && format != FileFormat::Xlsx && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
         }
         #[cfg(feature = "xls")]
@@ -2122,8 +2135,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         #[cfg(feature = "xlsx")]
         {
+            extras.grid(&child, sheets, out);
             bars.collect(&child, sheets);
             tables.collect(&child, sheets, out);
+            pivots.collect(&child, sheets);
         }
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
@@ -2163,6 +2178,23 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             let path = link.positional_path().to_string();
             if let Some((sheet, _)) = path.rsplit_once('/') {
                 let props = out.props(&link, ElementKind::Hyperlink, Command::Add, &[])?;
+                #[cfg(feature = "xlsx")]
+                if props
+                    .get(crate::Key::wire("url"))
+                    .and_then(PropValue::as_text)
+                    .is_some_and(|url| {
+                        crate::format::workbook::links::target("url", url, format).is_err()
+                    })
+                {
+                    if let Some(index) = sheet
+                        .strip_prefix("/sheet[")
+                        .and_then(|s| s.strip_suffix(']'))
+                        .and_then(|s| s.parse().ok())
+                    {
+                        extras.omit_link(index, &path);
+                    }
+                    continue;
+                }
                 out.add(sheet, ElementKind::Hyperlink, props);
             }
         }
@@ -2213,7 +2245,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
-        omissions::names(out, &mut workbook.dump_names());
+        extras.names(out, workbook);
+        extras.titles(workbook);
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2275,6 +2308,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if sorted {
             sorts::check_limit(out);
         }
+        let recreated = pivots.emit(out, file);
+        extras.finish(out, workbook, &recreated);
     }
     Ok(())
 }
@@ -2388,12 +2423,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         Node::Xlsb(node) => node.dump_omissions()?,
         _ => (false, false),
     };
-    #[cfg(feature = "xlsx")]
-    if let Node::Xlsx(node) = sheet
-        && let Some(content) = node.dump_content_kinds()
-    {
-        omissions::warn(out, &format!("/sheet[{index}]"), &content);
-    }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
         #[cfg(feature = "xlsx")]
@@ -2428,21 +2457,7 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
         ));
     }
-    #[cfg(feature = "xlsx")]
-    let first_item = out.items.len();
     sheet::rows_and_cells(out, sheet, index, separate)?;
-    #[cfg(feature = "xlsx")]
-    if let Some(node) = sheet.as_xlsx() {
-        let written = out.items.get(first_item..).unwrap_or_default();
-        omissions::merges(&mut out.warnings, written, node.dump_merge_count(), index);
-    }
-    #[cfg(feature = "xlsx")]
-    if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
-        ));
-    }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
         && node.dump_omits_pivots()
@@ -2536,15 +2551,28 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     let (kind, formula) = cell_content(cell)?;
     // The list of the sheet follows its cells, because a merge and content
     // of a cell it covers cannot be one assignment.
-    #[cfg(feature = "xlsb")]
-    const EXCLUDE_XLSB: &[&str] = &[
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    const EXCLUDE_MERGES: &[&str] = &[
         "value", "formula", "type", "clear", "display", "link", "tooltip", "merge",
     ];
     let exclude = match cell {
         #[cfg(feature = "xlsb")]
-        Node::Xlsb(_) => EXCLUDE_XLSB,
+        Node::Xlsb(_) => EXCLUDE_MERGES,
+        #[cfg(feature = "xlsx")]
+        Node::Xlsx(_) => EXCLUDE_MERGES,
         _ => EXCLUDE,
     };
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = cell.as_xlsx() {
+        let props = out.props_from(
+            cell,
+            ElementKind::Cell,
+            Command::Set,
+            exclude,
+            Some(node.dump_format()?),
+        )?;
+        return Ok((kind, formula, props));
+    }
     let props = out.props(cell, ElementKind::Cell, Command::Set, exclude)?;
     Ok((kind, formula, props))
 }
@@ -2601,13 +2629,25 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     };
     #[cfg(not(feature = "xlsb"))]
     let xlsb_runs: Option<String> = None;
+    #[cfg(feature="xlsx")]
+    let formula=formula.filter(|f|{
+        if out.format!=FileFormat::Xlsx || !crate::format::xlsx::write::dump::external(f){return true;}
+        if out.external_sheet!=sheet{
+            out.external_sheet=sheet;
+            out.warnings.push(Error::new(Code::UnsupportedProperty,format!("dump skipped external workbook formulas starting at {path}, keeping cached values where available")));
+        }
+        false
+    });
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
     } else if !text.is_empty() {
-        #[cfg(feature = "xlsb")]
-        if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {
+        // Without its formula, a cached error would read as text.
+        #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+        if matches!(out.format, FileFormat::Xlsx | FileFormat::Xlsb)
+            && kind.as_deref() == Some("Error")
+        {
             content.push(crate::Key::wire("type"), "error");
         }
         let value = match kind.as_deref() {

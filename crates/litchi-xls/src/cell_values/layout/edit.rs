@@ -76,6 +76,9 @@ impl Edit {
             ));
         }
         self.stage_column_layout(selector, column, |state| {
+            if state.present && state.width == width {
+                return;
+            }
             state.present = true;
             if state.width != width {
                 state.best_fit = false;
@@ -94,6 +97,20 @@ impl Edit {
             ));
         }
         Ok(())
+    }
+
+    pub(crate) fn ensure_row(&mut self, selector: Selector<'_>, row: u16) -> Result<()> {
+        self.stage_row_layout(selector, row, |state| state.present = true)
+    }
+
+    pub(crate) fn ensure_column(&mut self, selector: Selector<'_>, column: u8) -> Result<()> {
+        let width = self.default_column_width(selector)?;
+        self.stage_column_layout(selector, column, |state| {
+            if !state.present {
+                state.present = true;
+                state.width = width;
+            }
+        })
     }
 
     pub(crate) fn set_column_best_fit(
@@ -161,22 +178,31 @@ impl Edit {
             layout::Outline::validate(level)?;
             self.require_editable_outline()?;
         }
-        if height.is_some_and(|twips| twips == 0 || twips > layout::MAX_ROW_TWIPS) {
+        if height.is_some_and(|twips| !(2..=layout::MAX_ROW_TWIPS).contains(&twips)) {
             return Err(Error::InvalidData(
-                "row height must be 1 through 8,180 twips (409 pt)".into(),
+                "row height must be 2 through 8,180 twips (409 pt)".into(),
+            ));
+        }
+        if hidden == Some(false) && height.is_some_and(|n| n < layout::MIN_VISIBLE_ROW_TWIPS) {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedProperty,
+                "height",
+                "Excel hides rows shorter than 0.7 points",
             ));
         }
         let mut changed = false;
         self.stage_row_layout(selector, row, |state| {
             let before = *state;
             state.outline.update(level, collapsed);
-            if let Some(twips) = height {
+            if let Some(twips) = height.filter(|&n| !state.present || state.height != n) {
                 state.height = twips;
                 state.custom = true;
             }
+            if hidden == Some(false) && state.height < layout::MIN_VISIBLE_ROW_TWIPS {
+                state.height = layout::FALLBACK_ROW_HEIGHT;
+            }
             state.hidden = hidden.unwrap_or(state.hidden);
-            state.present |=
-                state.custom || state.hidden || state.outline != layout::Outline::default();
+            state.present |= height.is_some() || *state != before;
             changed = *state != before;
         })?;
         Ok(changed)
@@ -269,7 +295,22 @@ impl Edit {
                 Ok(())
             },
             None => {
-                let before = layout::row_state(self.sheet_stream(sheet)?, row)?;
+                // The source is immutable. A run of newly inserted rows
+                // shares one absent range and the same inherited height.
+                let before = match self.empty_layout_rows {
+                    Some((owner, first, last, state))
+                        if owner == sheet && (first..=last).contains(&row) =>
+                    {
+                        state
+                    },
+                    _ => {
+                        let (state, _, last) = layout::find_row(self.sheet_stream(sheet)?, 0, row)?;
+                        if !state.present {
+                            self.empty_layout_rows = Some((sheet, row, last, state));
+                        }
+                        state
+                    },
+                };
                 let mut after = before;
                 update(&mut after);
                 self.push_layout(layout::LayoutChange::Row {
