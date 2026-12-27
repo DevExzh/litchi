@@ -330,22 +330,36 @@ struct Rules {
 // Normalize Calc's display names, optional formula prefix and absolute
 // address spelling before comparing a map to the desired rule.
 #[cold]
-fn render(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<String> {
+fn map_key(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<String> {
     let test = expression(&rule.condition)?;
     let name = lookup(names, &rule.apply_style_name).unwrap_or(&rule.apply_style_name);
-    let mut map = String::from("<style:map");
-    cf::write_attribute(&mut map, "style:condition", &format!("of:{test}"));
-    cf::write_attribute(&mut map, "style:apply-style-name", name);
-    if let Some(base) = &rule.base_cell_address {
-        let normalized = parse_address(base).and_then(|(sheet, rect)| Some(address(&sheet?, rect)));
-        cf::write_attribute(
-            &mut map,
-            "style:base-cell-address",
-            normalized.as_deref().unwrap_or(base),
-        );
+    let base = rule.base_cell_address.as_deref().unwrap_or("");
+    let normalized = parse_address(base).and_then(|(sheet, rect)| Some(address(&sheet?, rect)));
+    let base = normalized.as_deref().unwrap_or(base);
+    // Both separators are forbidden in XML. Each ordered occurrence is
+    // represented by its three decoded fields, independent of serialization.
+    Some(format!("\x01{test}\0{name}\0{base}\x01"))
+}
+
+fn write_maps(keys: &str, bind: bool) -> String {
+    let mut out = String::new();
+    for key in keys.split('\x01').filter(|k| !k.is_empty()) {
+        let mut fields = key.split('\0');
+        let test = fields.next().unwrap_or_default();
+        let style = fields.next().unwrap_or_default();
+        let base = fields.next().unwrap_or_default();
+        out.push_str("<style:map");
+        if bind {
+            cf::write_attribute(&mut out, "xmlns:of", litchi_odf_common::namespace::OFNS);
+        }
+        cf::write_attribute(&mut out, "style:condition", &format!("of:{test}"));
+        cf::write_attribute(&mut out, "style:apply-style-name", style);
+        if !base.is_empty() {
+            cf::write_attribute(&mut out, "style:base-cell-address", base);
+        }
+        out.push_str("/>");
     }
-    map.push_str("/>");
-    Some(map)
+    out
 }
 
 impl Rules {
@@ -357,7 +371,7 @@ impl Rules {
             if lookup(names, &rule.apply_style_name).is_none() {
                 continue;
             }
-            let Some(map) = render(rule, names) else {
+            let Some(map) = map_key(rule, names) else {
                 continue;
             };
             for target in &format.target_range_addresses {

@@ -6,14 +6,14 @@ use super::splice;
 use super::{
     BTreeMap, Fragment, OFFICE, Plan, Result, STYLE, Span, attribute, is_element, lookup, rule,
 };
-use crate::advanced::{replace_attribute_value, write_style_open};
+use crate::advanced::write_style_open;
 
 struct Binding {
     span: usize,
     derived: bool,
     assigned: Option<String>,
     maps: String,
-    plain_parent: Option<String>,
+    plain: bool,
     rebuild: bool,
     touched: bool,
     used: bool,
@@ -21,7 +21,7 @@ struct Binding {
 
 #[derive(Default)]
 pub(super) struct Styles {
-    // The open tag with an empty name, followed by all ordinary children.
+    // Source names and display aliases resolve to the same semantic key.
     bases: BTreeMap<String, String>,
     names: BTreeMap<String, String>,
     mapped: BTreeMap<String, usize>,
@@ -33,34 +33,99 @@ pub(super) struct Styles {
     next: usize,
 }
 
-#[inline(never)]
-fn plain(parent: &str) -> Result<String> {
-    let mut tag = String::new();
-    write_style_open(
-        &mut tag,
-        "",
-        "table-cell",
-        (!parent.is_empty()).then_some(parent),
-        None,
-    )?;
-    Ok(tag)
-}
-
-// Declarations only give the attributes and map expressions their namespace.
-// Any other property, child, or unknown content keeps the style material.
-fn plain_parent(base: &str) -> Result<Option<String>> {
-    let base = base.trim_end();
-    let (_, attributes, _) = super::super::tag_parts(base)?;
-    let mut parent = String::new();
-    for (name, value) in attributes {
-        match name.as_str() {
-            "style:name" | "style:family" | "xmlns" => {},
-            "style:parent-style-name" => parent = value,
-            key if key.starts_with("xmlns:") => {},
-            _ => return Ok(None),
+// Fold the parsed events once per style. The same ordinary key and
+// ordered map keys drive interning, restoration and publication checks.
+// Formatting whitespace, comments and instructions stay in the source.
+#[cold]
+fn meaning(
+    xml: &str,
+    spans: &[Span],
+    index: usize,
+    names: &BTreeMap<String, String>,
+) -> Result<(String, String)> {
+    use quick_xml::events::Event;
+    let s = &spans[index];
+    let mut key = String::new();
+    let mut maps = String::new();
+    let mut reader = quick_xml::Reader::from_str(&xml[s.start..s.end]);
+    let mut depth = 0usize;
+    let mut children = drawing::direct(spans, index, STYLE, "map").into_iter();
+    let invalid = |_| super::super::invalid_error("invalid ODS style XML");
+    loop {
+        let start = s.start
+            + usize::try_from(reader.buffer_position())
+                .map_err(|_| super::super::invalid_error("invalid style offset"))?;
+        let event = reader.read_event().map_err(invalid)?;
+        match event {
+            Event::Start(ref t) | Event::Empty(ref t) => {
+                let empty = matches!(event, Event::Empty(_));
+                if depth == 1
+                    && t.name().as_ref() == b"style:map"
+                    && let Some(i) = children.next()
+                    && let Some(map) = rule(xml, &spans[i])?.and_then(|r| super::map_key(&r, names))
+                {
+                    maps.push_str(&map);
+                    if !empty {
+                        reader.read_to_end(t.name()).map_err(invalid)?;
+                    }
+                    continue;
+                }
+                let (name, attrs, _) = super::super::tag_parts(&xml[start..])?;
+                if depth > 0 {
+                    key.push('<');
+                    key.push_str(&name);
+                    key.push('\0');
+                }
+                let mut ordered = BTreeMap::new();
+                for (k, v) in attrs {
+                    if k == "xmlns"
+                        || k.starts_with("xmlns:")
+                        || depth == 0 && matches!(k.as_str(), "style:name" | "style:family")
+                    {
+                        continue;
+                    }
+                    ordered.insert(k, v);
+                }
+                for (k, v) in ordered {
+                    key.push_str(&k);
+                    key.push('\0');
+                    key.push_str(&v);
+                    key.push('\0');
+                }
+                if empty {
+                    if depth > 0 {
+                        key.push('>');
+                    }
+                } else {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                depth -= 1;
+                if depth > 0 {
+                    key.push('>');
+                }
+            },
+            Event::Text(ref t) if t.iter().all(u8::is_ascii_whitespace) => {},
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
+                let end = s.start
+                    + usize::try_from(reader.buffer_position())
+                        .map_err(|_| super::super::invalid_error("invalid style offset"))?;
+                key.push_str(&xml[start..end]);
+            },
+            Event::Eof => break,
+            _ => {},
         }
     }
-    Ok(Some(parent))
+    Ok((key, maps))
+}
+
+fn plain(parent: &str) -> String {
+    if parent.is_empty() {
+        String::new()
+    } else {
+        format!("style:parent-style-name\0{parent}\0")
+    }
 }
 
 // Distinct ordinary styles may have identical properties. Preserve the
@@ -100,25 +165,7 @@ impl Styles {
             let Some(name) = super::cell_style(xml, spans, index)? else {
                 continue;
             };
-            // Record the source span so publication copies the producer's
-            // bytes. This key is only used for choosing a style.
-            let mut base = replace_attribute_value(&xml[s.start..s.tag_end], "style:name", "")?;
-            if base.ends_with("/>") {
-                base.truncate(base.len() - 2);
-                base.push('>');
-            }
-            let opening = base.len();
-            let mut end = s.tag_end;
-            let mut maps = String::new();
-            for i in drawing::direct(spans, index, STYLE, "map") {
-                let child = &spans[i];
-                if let Some(test) = rule(xml, child)?.and_then(|r| super::render(&r, names)) {
-                    maps.push_str(&test);
-                    base.push_str(&xml[end..child.start]);
-                    end = child.end;
-                }
-            }
-            base.push_str(&xml[end..s.close_start]);
+            let (mut base, maps) = meaning(xml, spans, index, names)?;
             if !maps.is_empty() {
                 styles.mapped.insert(name.clone(), styles.bindings.len());
                 styles.bindings.push(Binding {
@@ -130,11 +177,7 @@ impl Styles {
                             .is_some_and(|s| s.parse::<usize>().is_ok())
                     }),
                     maps: maps.clone(),
-                    plain_parent: if base[opening..].trim().is_empty() {
-                        plain_parent(&base[..opening])?
-                    } else {
-                        None
-                    },
+                    plain: base.is_empty(),
                     rebuild: false,
                     touched: false,
                     used: false,
@@ -156,9 +199,9 @@ impl Styles {
         }
         for (alias, name) in names {
             if lookup(&styles.bases, alias).is_none() {
-                styles.bases.insert(alias.clone(), plain(name)?);
+                styles.bases.insert(alias.clone(), plain(name));
             }
-            styles.names.insert(plain(name)?, name.clone());
+            styles.names.insert(plain(name), name.clone());
         }
         Ok(styles)
     }
@@ -168,10 +211,7 @@ impl Styles {
     // assignment, even an empty style, must stay on the cell.
     pub(super) fn padding_map(&mut self, name: &str) -> bool {
         if let Some(&i) = lookup(&self.mapped, name)
-            && source_name(name).map_or_else(
-                || self.bindings[i].plain_parent.as_deref() == Some(""),
-                str::is_empty,
-            )
+            && source_name(name).map_or_else(|| self.bindings[i].plain, str::is_empty)
         {
             self.bindings[i].touched = true;
             return true;
@@ -225,11 +265,7 @@ impl Styles {
                 !self.mapped(base)
                     && lookup(&self.bases, base)
                         .zip(lookup(&self.bases, current))
-                        .is_some_and(|(a, b)| {
-                            a == b
-                                || normalized(a)
-                                    .is_some_and(|left| normalized(b).as_ref() == Some(&left))
-                        })
+                        .is_some_and(|(a, b)| a == b)
             })
         } else if !current.is_empty() || !default.is_empty() && !self.mapped(default) {
             Some(current)
@@ -241,8 +277,7 @@ impl Styles {
                 return Ok(original.to_owned());
             }
             if default.is_empty()
-                && lookup(&self.mapped, current)
-                    .is_some_and(|&i| self.bindings[i].plain_parent.as_deref() == Some(""))
+                && lookup(&self.mapped, current).is_some_and(|&i| self.bindings[i].plain)
             {
                 return Ok(String::new());
             }
@@ -250,7 +285,7 @@ impl Styles {
         let name = if current.is_empty() { default } else { current };
         let mut base = match lookup(&self.bases, name) {
             Some(b) => b.clone(),
-            None => plain(name)?,
+            None => plain(name),
         };
         let parent = name;
         base.push_str(maps);
@@ -387,24 +422,13 @@ impl Styles {
             return Ok(());
         }
         let mut added = Fragment::empty();
-        for (parent, name, mut maps) in self.added {
+        for (parent, name, keys) in self.added {
             let origin = lookup(&self.positions, &parent).copied();
-            if self.bind_formula
-                && !maps.is_empty()
+            let bind = self.bind_formula
                 && !origin.is_some_and(|i| {
                     root_namespace_declared(&xml[spans[i].start..spans[i].tag_end], "of")
-                })
-            {
-                let mut bound = String::new();
-                for map in maps.split_inclusive("/>") {
-                    bound.push_str(&super::super::bind_local(
-                        map.to_owned(),
-                        "of",
-                        litchi_odf_common::namespace::OFNS,
-                    ));
-                }
-                maps = bound;
-            }
+                });
+            let maps = super::write_maps(&keys, bind);
             if let Some(i) = origin {
                 let s = &spans[i];
                 let Some(name) = name else {
@@ -469,31 +493,5 @@ impl Styles {
             edits.edits.push((at..at, wrapper));
         }
         Ok(())
-    }
-}
-
-fn normalized(base: &str) -> Option<String> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_str(base);
-    let mut out = String::new();
-    loop {
-        let start = usize::try_from(reader.buffer_position()).ok()?;
-        let event = reader.read_event().ok()?;
-        let text = &base[start..usize::try_from(reader.buffer_position()).ok()?];
-        match event {
-            Event::Start(_) | Event::Empty(_) => {
-                let (tag, mut attrs, empty) = super::super::tag_parts(text).ok()?;
-                {
-                    let mut ordered = BTreeMap::new();
-                    for (name, value) in attrs.drain(..) {
-                        ordered.insert(name, value);
-                    }
-                    attrs.extend(ordered);
-                }
-                out.push_str(&super::super::render_tag(&tag, &attrs, empty));
-            },
-            Event::Eof => return Some(out),
-            _ => out.push_str(text),
-        }
     }
 }

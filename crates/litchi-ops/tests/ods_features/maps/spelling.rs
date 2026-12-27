@@ -114,3 +114,110 @@ fn copied_properties_keep_character_references_and_paired_children() {
         assert_eq!(xml(&removed), xml(&f));
     }
 }
+
+#[test]
+fn restoring_a_style_uses_the_meaning_of_its_property_events() {
+    let row = r#"<table:table-row><table:table-cell table:style-name="Orig" office:value-type="float" office:value="5"/></table:table-row>"#;
+    let simple = r#"<style:text-properties style:name="ABC" style:font-name="test"/>"#;
+    let expanded = r#"
+        <!-- keep --><?editor keep?>
+        <style:text-properties style:font-name='test' style:name="A&#66;C" > </style:text-properties >
+    "#;
+    let original = mapped("Orig", expanded);
+    let derived = mapped("LitchiMap1_Orig", &format!("{simple}{MAP}"));
+    let f = source(
+        &format!("{original}{derived}"),
+        &row.replace("Orig", "LitchiMap1_Orig"),
+    );
+    let removed = apply(&f, &commands()[3], None);
+    assert_eq!(xml(&removed), xml(&source(&original, row)));
+}
+#[test]
+fn equivalent_producer_spellings_preserve_every_byte_outside_rule_edits() {
+    let items = commands();
+    let seed = input("", "", "", "", "");
+    let common = part(&seed, "styles.xml");
+    for (i, gap) in ["", "\n  ", "\n <!-- keep -->\n ", "\n <?mark keep?>\n "]
+        .iter()
+        .enumerate()
+    {
+        for (j, close) in [
+            "/>",
+            " />",
+            "> </style:text-properties>",
+            ">\n  </style:text-properties >",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for (k, sep) in ["=", " = "].iter().enumerate() {
+                let reference = ["&#10;", "&#9;", "&#xD;"][(i + j + k) % 3];
+                let mut attrs = [
+                    format!("fo:font-style{sep}'italic'"),
+                    format!("fo:font-family{sep}\"X{reference}Y\""),
+                ];
+                attrs.rotate_left((i + k) % 2);
+                let child = format!("<style:text-properties {}{close}", attrs.join(" "));
+                let style = format!(
+                    r#"<style:style xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:name{sep}'Orig' style:family="table-cell" >{gap}{child}{gap}</style:style >"#
+                );
+                let cell = format!(
+                    r#"<table:table-cell office:value-type="float" office:value="5" table:style-name{sep}'Orig' />"#
+                );
+                let row = format!(
+                    r#"<table:table-row >{gap}{cell}{gap}<table:table-cell office:value-type{sep}"string" office:string-value="X{reference}Y"/>{gap}{cell}{gap}</table:table-row >"#
+                );
+                let start = xml(&source(&style, &row));
+                for mode in MODES {
+                    let mut f = raw_parts(&start, &common);
+                    for (step, item) in items.iter().enumerate() {
+                        f = apply(&f, item, mode);
+                        let mut text = xml(&f);
+                        if step == 3 {
+                            assert_eq!(f.query("cf").must().count(), 0);
+                            assert_eq!(text, start);
+                            continue;
+                        }
+                        let target = if step == 2 { "C1" } else { "A1" };
+                        let other = if step == 2 { "A1" } else { "C1" };
+                        let path = format!("/S/{target}");
+                        let name = f
+                            .get(path.as_str())
+                            .must()
+                            .view()
+                            .style()
+                            .must()
+                            .unwrap()
+                            .to_string();
+                        let ordinary = format!("/S/{other}");
+                        assert_eq!(
+                            f.get(ordinary.as_str())
+                                .must()
+                                .view()
+                                .style()
+                                .must()
+                                .as_deref(),
+                            Some("Orig")
+                        );
+                        assert_eq!(f.query("cf").must().count(), 1);
+                        assert_eq!(prop(&f, "/S/cf[1]", "ref").as_deref(), Some(target));
+                        let value = if step == 0 { "1" } else { "8" };
+                        assert_eq!(prop(&f, "/S/cf[1]", "value").as_deref(), Some(value));
+                        assert_eq!(text.matches(&format!("&gt;{value}")).count(), 2);
+                        let map = text.find("<style:map ").unwrap();
+                        let end = map + text[map..].find("/>").unwrap() + 2;
+                        text.replace_range(map..end, "");
+                        let copy = style.replace("'Orig'", &format!("'{name}'"));
+                        assert!(text.contains(&copy));
+                        text = text.replacen(&copy, "", 1);
+                        let cat = text.find("<calcext:conditional-formats").unwrap();
+                        let end = text.find("</calcext:conditional-formats>").unwrap()
+                            + "</calcext:conditional-formats>".len();
+                        text.replace_range(cat..end, "");
+                        assert_eq!(text.replace(&format!("'{name}'"), "'Orig'"), start);
+                    }
+                }
+            }
+        }
+    }
+}
