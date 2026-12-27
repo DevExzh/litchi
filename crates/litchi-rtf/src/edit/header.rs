@@ -180,6 +180,8 @@ pub(super) const HEADER_CONTROLS: [&[u8]; 16] = [
 ];
 
 pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
+    #[cfg(test)]
+    LAYOUT_SCANS.set(LAYOUT_SCANS.get() + 1);
     let malformed = || Error::unsupported_source("the RTF root group could not be scanned");
     let mut scanner = Scanner { bytes, pos: 0 };
     // Find the root group and the end of its `\rtfN` control.
@@ -399,4 +401,30 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         members,
         insertion,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static LAYOUT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+#[allow(clippy::unwrap_used, reason = "fixed inline edits")]
+fn paragraph_objects_without_header_changes_skip_layout() {
+    use crate::edit::{InlineChange, InlineObject, InlinePlaces};
+
+    let source = crate::Package::from_bytes(br"{\rtf1\ansi\pard Text\par}").unwrap();
+    for object in [
+        InlineObject::bookmark("NewMark".to_owned()).unwrap(),
+        InlineObject::field("PAGE", "1".to_owned()).unwrap(),
+    ] {
+        LAYOUT_SCANS.set(0);
+        let places = InlinePlaces::new(&source).unwrap();
+        let items = vec![(places.end(0).unwrap(), object)];
+        source
+            .edit()
+            .commit_inline(InlineChange::Insert(&places, items))
+            .unwrap();
+        assert_eq!(LAYOUT_SCANS.get(), 0);
+    }
 }

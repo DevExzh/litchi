@@ -225,19 +225,18 @@ impl Edit {
         let mut edits = Vec::with_capacity(count);
         let mut removed = Vec::new();
         if let InlineChange::Insert(places, items) = &mut change {
-            let Some(grown) = places.growth(bytes) else {
+            let note = items
+                .iter()
+                .any(|(_, object)| matches!(object.expected, Expected::Note(..)));
+            let Some((grown, switch)) = places.header_offsets(bytes, note) else {
                 return Err(Error::unsupported_source(
                     "the places for RTF objects come from another document",
                 ));
             };
             // Without this switch, Word reads footnotes as endnotes.
-            if let Some(at) = places.switch
-                && items
-                    .iter()
-                    .any(|(_, object)| matches!(object.expected, Expected::Note(..)))
-            {
-                let switch = super::story::delimiter(input.as_bytes(), at + grown, r"\ftnbj");
-                edits.push((at + grown..at + grown, switch));
+            if let Some(at) = switch {
+                let switch = super::story::delimiter(input.as_bytes(), at, r"\ftnbj");
+                edits.push((at..at, switch));
             }
             bookmark::admit(&package, items)?;
             picture::unwrap_neighbors(&package, items);
