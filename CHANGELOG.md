@@ -547,6 +547,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **CLI behaviour changed.** In XLSX, XLSB, XLS, ODS and Numbers, the CLI now writes numeric cell values such as `--prop value=3` as numbers. Use `--prop type=string` to keep text.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
 - The release CLI is smaller because document formats share sorting code for short lists of properties and cell types.
 - In DOC files, `/body/*` and `body > *` include the final section, as in DOCX, so formatting or replacing text through them is refused. Select the paragraphs with `/body > p` instead.
