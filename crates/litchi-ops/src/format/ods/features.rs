@@ -401,7 +401,8 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         .name;
     file.cache().features(sheets.len(), sheet as usize, || {
         let (mut data, formats) =
-            sf::drawing::read(file.format_xml()?, name).map_err(super::core_error)?;
+            sf::drawing::read_with_maps(file.format_xml()?, name, file.maps_allowed())
+                .map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
         let mut source = Default::default();
         for (mut drawing, format) in data.drawings.drain(..).zip(formats) {

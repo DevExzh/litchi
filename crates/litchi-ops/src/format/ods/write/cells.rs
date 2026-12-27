@@ -639,8 +639,10 @@ pub(super) fn set_cells(
                         .or(prior)
                         .and_then(|n| file.cell_formats(n))
                         .is_some_and(|formats| {
-                            file.format_xml()
-                                .is_ok_and(|xml| formats.same_base(xml, prior, name))
+                            file.maps_allowed()
+                                && file
+                                    .format_xml()
+                                    .is_ok_and(|xml| formats.same_base(xml, prior, name))
                         })
                 {
                     return Err(refusal(

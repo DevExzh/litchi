@@ -363,9 +363,25 @@ fn intersect(common: &mut Option<Format>, run: Format) {
 /// # Errors
 /// Returns an error for malformed content or a missing sheet.
 pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
+    read_with_maps(
+        xml,
+        sheet,
+        xml.contains(":map") && super::map_namespaces(xml, None),
+    )
+}
+
+/// Read a sheet with the package-wide decision about standalone style maps.
+///
+/// # Errors
+/// Returns an error for malformed content or a missing sheet.
+pub fn read_with_maps(
+    xml: &str,
+    sheet: &str,
+    import_maps: bool,
+) -> Result<(Features, Vec<Format>)> {
     let spans = scan(xml)?;
     let mut positions = Vec::new();
-    let features = read_spans(xml, &spans, sheet, &mut positions)?;
+    let features = read_spans(xml, &spans, sheet, &mut positions, import_maps)?;
     let mut formats = Vec::with_capacity(positions.len());
     if !positions.is_empty() {
         let styles = Styles::new(xml, &spans);

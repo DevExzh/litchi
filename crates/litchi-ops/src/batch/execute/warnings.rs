@@ -177,7 +177,7 @@ fn step_warning(edit: &Edit) -> Option<Error> {
         return Some(
             Error::new(
                 Code::UnsupportedCapability,
-                "Excel ignores this ODS conditional format. LibreOffice Calc can display it.",
+                "The Excel copy of this ODS conditional format was not updated. LibreOffice Calc uses the sheet rule.",
             )
             .with_format(litchi_core::FileFormat::Ods),
         );

@@ -163,7 +163,7 @@ impl super::super::node::Node<'_> {
         };
         let index = self.sheet_position() as usize;
         let (declared, maps) = layout.conditional_formats(index);
-        if declared || !maps {
+        if declared || !maps || !self.file().maps_allowed() {
             return declared;
         }
         let mapped = |name: &str| {

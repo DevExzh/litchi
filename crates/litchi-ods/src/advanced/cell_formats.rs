@@ -544,19 +544,7 @@ impl CellFormats {
                         match local {
                             b"map"
                                 if get(STYLE, b"condition")?.is_some_and(|s| {
-                                    super::sheet_features::maps::condition(&s, &|prefix| {
-                                        use quick_xml::name::QName;
-                                        match resolver.resolve_prefix(
-                                            QName(s.trim().as_bytes()).prefix(),
-                                            false,
-                                        ) {
-                                            ResolveResult::Bound(Namespace(uri)) => {
-                                                uri == litchi_odf_common::namespace::OFNS.as_bytes()
-                                            },
-                                            _ => prefix == "of",
-                                        }
-                                    })
-                                    .is_some()
+                                    super::sheet_features::maps::condition(&s).is_some()
                                 }) && get(STYLE, b"apply-style-name")?.is_some() =>
                             {
                                 let start = offset(at)?;
@@ -695,6 +683,12 @@ impl CellFormats {
                     .or_else(|| self.automatic.get(name))
                     .copied();
             }
+        }
+    }
+
+    pub(crate) fn keep_producer_maps(&mut self) {
+        for style in &mut self.styles {
+            style.maps = 0..0;
         }
     }
 

@@ -77,23 +77,7 @@ impl Styles {
             let Some(name) = super::cell_style(xml, spans, index)? else {
                 continue;
             };
-            let mut base = xml[s.start..s.tag_end].to_owned();
-            if !base.starts_with("<style:style ") || !base.contains(" style:name=") {
-                let (_, mut attrs, empty) = super::super::tag_parts(&base)?;
-                let key = crate::advanced::attribute_field(xml, spans, index, STYLE, "name", true)?;
-                for (name, _) in &mut attrs {
-                    if Some(&*name) == key.as_ref() {
-                        *name = "style:name".into();
-                    }
-                }
-                base = super::super::bind(
-                    super::super::render_tag("style:style", &attrs, empty),
-                    xml,
-                    "style",
-                    STYLE,
-                );
-            }
-            let mut base = replace_attribute_value(&base, "style:name", "")?;
+            let mut base = replace_attribute_value(&xml[s.start..s.tag_end], "style:name", "")?;
             if base.ends_with("/>") {
                 base.truncate(base.len() - 2);
                 base.push('>');
@@ -103,7 +87,7 @@ impl Styles {
             let mut maps = String::new();
             for i in drawing::direct(spans, index, STYLE, "map") {
                 let map = &spans[i];
-                let Some(test) = rule(xml, spans, i)?.and_then(|r| super::render(&r, names)) else {
+                let Some(test) = rule(xml, map)?.and_then(|r| super::render(&r, names)) else {
                     continue;
                 };
                 maps.push_str(&test);
@@ -127,7 +111,7 @@ impl Styles {
                     used: false,
                 });
             }
-            if let Some(alias) = super::style_attr(xml, spans, index, "display-name")?
+            if let Some(alias) = attribute(xml, s, b"style:display-name")?
                 && lookup(&styles.bases, &alias).is_none()
             {
                 styles.bases.insert(alias, base.clone());

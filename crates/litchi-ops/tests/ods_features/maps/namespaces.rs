@@ -1,0 +1,92 @@
+//! Conditional map ownership when producer namespace declarations differ.
+use super::{EXT, Key, MAP, Must, input, mapped, part, props, with_parts, xml};
+use litchi_ops::{BatchItem, Props};
+
+const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+const CALC: &str = "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";
+const ROWS: &str = r#"<table:table-row table:number-rows-repeated="3"><table:table-cell table:style-name="a"/></table:table-row>"#;
+
+#[test]
+fn locally_bound_catalog_owns_all_promoted_siblings() {
+    let pair = mapped("a", &format!("{MAP}{}", MAP.replace("&gt;1", "&lt;8")));
+    for prefix in ["cx", "calcext"] {
+        for close in ["/>", &format!("></{prefix}:conditional-formats>")] {
+            let catalog =
+                format!(r#"<{prefix}:conditional-formats xmlns:{prefix}="{CALC}"{close}"#);
+            let file = input(&pair, "", ROWS, &catalog, "");
+            let source = xml(&file).replace(&format!(r#" xmlns:calcext="{CALC}""#), "");
+            let source = source.replace(&format!("<{prefix}:conditional-formats{close}"), &catalog);
+            let file = with_parts(&source, &part(&file, "styles.xml"));
+            let changed = file
+                .set("/S/B2", props! {Key::wire("font.bold")=>true})
+                .must();
+            let content = xml(&changed);
+            let expected = if prefix == "cx" { 0 } else { 2 };
+            assert_eq!(
+                content.matches("<calcext:conditional-format ").count(),
+                expected
+            );
+            assert_eq!(changed.query("cf").must().count(), expected);
+            if prefix == "calcext" {
+                assert_eq!(content.matches("xmlns:calcext=").count(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn namespace_fallback_keeps_the_producer_grid_and_warns_on_rules() {
+    let file = input(&mapped("a", MAP), "", ROWS, EXT, "");
+    let source = xml(&file);
+    let common = part(&file, "styles.xml");
+    let mut set = BatchItem::new("set");
+    set.path = Some("/S/cf[1]".into());
+    set.props = Some(Props::from_props(props! {Key::wire("value")=>"9"}).must());
+    for (xml_text,styles) in [
+        (source.replace(" table:name=\"S\"", &format!(r#" xmlns:t="{TABLE}" t:name="S""#)),common.clone()),
+        (source.replace(" table:style-name=", &format!(r#" xmlns:z="{TABLE}" z:style-name="#)),common.clone()),
+        (source.replace(" table:style-name=", &format!(r#" xmlns:table="urn:other" xmlns:t="{TABLE}" t:style-name="#)),common.clone()),
+        (source.replace(" style:name=",r#" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" s:name="#),common.clone()),
+        (source.clone(),common.replace("<office:styles>",r#"<office:styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">"#)),
+        (source.clone(),common.replace("<office:styles>",r#"<office:styles xmlns:text="urn:other">"#)),
+    ] {
+        let file=with_parts(&xml_text,&styles);
+        let commit=file.apply(&set).must();
+        assert_eq!(commit.value().warnings.len(),1,"{xml_text}");
+        assert!(commit.value().warnings[0].message().contains("Excel"));
+        let changed=xml(commit.file());
+        assert!(changed.contains(MAP),"{changed}");
+        assert!(changed.contains("calcext:value=\"&gt;9\""));
+    }
+}
+
+#[test]
+fn an_aliased_condition_or_shared_sheet_disables_mapping_for_the_workbook() {
+    let file = input(&mapped("a", MAP), "", ROWS, EXT, "");
+    let source = xml(&file);
+    let foreign = ROWS.replace(
+        " table:style-name=",
+        &format!(r#" xmlns:z="{TABLE}" z:style-name="#),
+    );
+    for original in [
+        source.replace(" calcext:value=", &format!(r#" xmlns:c="{CALC}" c:value="#)),
+        source.replace(
+            " calcext:target-range-address=",
+            &format!(r#" xmlns:c="{CALC}" c:target-range-address="#),
+        ),
+        source.replace("<table:table-row/>", &foreign),
+    ] {
+        let file = with_parts(&original, &part(&file, "styles.xml"));
+        let changed = file
+            .set("/S/B2", props! {Key::wire("font.bold")=>true})
+            .must();
+        assert!(xml(&changed).contains(MAP));
+        if original.contains("z:style-name") {
+            for removed in [file.remove("/S/cf[1]").must(), file.remove("/S").must()] {
+                let content = xml(&removed);
+                assert!(content.contains(MAP), "{content}");
+                assert!(content.contains("z:style-name=\"a\""));
+            }
+        }
+    }
+}

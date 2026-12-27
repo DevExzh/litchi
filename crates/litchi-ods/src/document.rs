@@ -1024,6 +1024,7 @@ impl Package {
             before,
             steps: Vec::new(),
             calc_only: false,
+            map_names: OnceLock::new(),
             same_assignments: false,
             spliced_parts: BTreeSet::new(),
         })
@@ -1228,6 +1229,7 @@ pub struct Edit {
     package: Arc<Archive>,
     steps: Vec<Step>,
     calc_only: bool,
+    map_names: OnceLock<bool>,
     same_assignments: bool,
     spliced_parts: BTreeSet<String>,
 }
@@ -1268,6 +1270,7 @@ impl Edit {
                     .steps
                     .iter()
                     .any(|s| s.op.starts_with("conditional-format."));
+            edit.keep_map_rows = edit.keep_map_rows && self.maps_allowed();
             let mapped = edit.keep_map_rows;
             update(&mut edit)?;
             let commit = edit.commit()?;
@@ -2179,11 +2182,18 @@ impl Edit {
         number_format: Option<&str>,
     ) -> FamilyResult<String> {
         let xml = self.package.content_xml();
-        let formats = crate::advanced::CellFormats::read(
+        let mut formats = crate::advanced::CellFormats::read(
             xml,
             self.package.styles_xml(),
             self.before.xml_limits,
         )?;
+        if base
+            .and_then(|name| formats.resolve(name))
+            .is_some_and(|style| style.has_maps())
+            && !self.maps_allowed()
+        {
+            formats.keep_producer_maps();
+        }
         let (name, markup) = formats.derive(xml, base, cell, text, attrs, number_format)?;
         if let Some(markup) = markup {
             let bytes = crate::advanced::insert_automatic_styles(
@@ -2392,7 +2402,7 @@ impl Edit {
         format: &crate::model::conditional_format::Format,
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<()> {
-        let mut skipped = false;
+        let mut skipped = !self.maps_allowed();
         let bytes = crate::advanced::sheet_features::set_format(
             &self.rule_source(sheet, None)?,
             sheet,
@@ -2413,7 +2423,7 @@ impl Edit {
     ///
     /// Returns an error for a missing format, bounds, or splice failure.
     pub fn remove_sheet_format(&mut self, sheet: &str, index: usize) -> FamilyResult<()> {
-        let mut skipped = false;
+        let mut skipped = !self.maps_allowed();
         let bytes = crate::advanced::sheet_features::remove_format(
             &self.rule_source(sheet, None)?,
             sheet,

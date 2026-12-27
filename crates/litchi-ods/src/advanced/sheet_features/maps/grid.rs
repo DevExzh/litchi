@@ -2,7 +2,7 @@
 //! are represented by a single empty tail. Excel needs direct maps even on empty cells.
 
 use super::super::{
-    RowRun, TABLE, column_runs,
+    RowRun, column_runs,
     layout::{compact, shift::Grid},
     set_attr,
 };
@@ -56,11 +56,11 @@ fn padding(grid: &Grid<'_>, run: &RowRun, styles: &mut Styles, row: bool) -> Res
 
 #[inline(never)]
 fn blank_cell() -> String {
-    format!(r#"<table:table-cell xmlns:cfpad="{TABLE}"/>"#)
+    r#"<table:table-cell xmlns:cfpad="urn:litchi:ods:padding"/>"#.to_owned()
 }
 #[inline(never)]
 fn blank_row() -> String {
-    format!(r#"<table:table-row xmlns:cfpad="{TABLE}">"#)
+    r#"<table:table-row xmlns:cfpad="urn:litchi:ods:padding">"#.to_owned()
 }
 
 // Structural insertion needs space only when a generated tail reaches

@@ -4,11 +4,23 @@ use crate::advanced::sheet_features::maps;
 use std::borrow::Cow;
 
 impl Edit {
+    pub(super) fn maps_allowed(&self) -> bool {
+        *self.map_names.get_or_init(|| {
+            maps::map_namespaces(
+                self.before.package.content_xml(),
+                self.before.package.styles_xml(),
+            )
+        })
+    }
+
     pub(super) fn rule_source(
         &self,
         sheet: &str,
         insertions: Option<maps::Insert>,
     ) -> CoreResult<Cow<'_, [u8]>> {
+        if !self.package.content_xml().contains(":map") || !self.maps_allowed() {
+            return Ok(Cow::Borrowed(&self.candidate));
+        }
         maps::source(
             &self.package,
             &self.candidate,
@@ -34,6 +46,7 @@ impl Edit {
             sheet,
             formats,
             style,
+            self.maps_allowed(),
             self.before.limits.package_bytes,
         )?;
         self.stage_feature("conditional-format.add", sheet, bytes)?;
@@ -49,6 +62,7 @@ impl Edit {
         let xml = self.package.content_xml();
         if xml.contains(":map")
             && xml.contains(":conditional-format")
+            && self.maps_allowed()
             && let Some(bytes) = maps::refresh(
                 &self.package,
                 &self.before.package,
@@ -86,6 +100,13 @@ impl Edit {
                 .iter()
                 .any(|s| s.op.starts_with("conditional-format."))
         {
+            return Ok(());
+        }
+        if !self.maps_allowed() {
+            self.calc_only |= self
+                .steps
+                .iter()
+                .any(|s| s.op.starts_with("conditional-format."));
             return Ok(());
         }
         let explicit = |sheet: &str| {

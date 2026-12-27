@@ -3,6 +3,8 @@
 //! project the final rules over the underlying cell formatting at publication.
 
 mod grid;
+mod namespaces;
+pub use namespaces::map_namespaces;
 mod styles;
 
 use super::{
@@ -23,23 +25,17 @@ fn lookup<'a, T>(entries: &'a BTreeMap<String, T>, key: &str) -> Option<&'a T> {
 #[inline(never)]
 fn cell_style(xml: &str, spans: &[Span], i: usize) -> Result<Option<String>> {
     if is_element(&spans[i], STYLE, "style")
-        && style_attr(xml, spans, i, "family")?.as_deref() == Some("table-cell")
+        && attribute(xml, &spans[i], b"style:family")?.as_deref() == Some("table-cell")
     {
-        style_attr(xml, spans, i, "name")
+        attribute(xml, &spans[i], b"style:name")
     } else {
         Ok(None)
     }
 }
 
-pub(in crate::advanced) fn condition(
-    value: &str,
-    formula: &dyn Fn(&str) -> bool,
-) -> Option<String> {
+pub(in crate::advanced) fn condition(value: &str) -> Option<String> {
     let value = value.trim();
-    let value = match value.split_once(':') {
-        Some((prefix, body)) if !prefix.contains('(') && formula(prefix) => body,
-        _ => value,
-    };
+    let value = value.strip_prefix("of:").unwrap_or(value);
     if let Some(test) = value.strip_prefix("cell-content()") {
         return Some(test.trim().to_owned());
     }
@@ -65,35 +61,19 @@ fn expression(test: &str) -> Option<String> {
         .map(|s| format!("is-true-formula({s}"))
 }
 
-fn style_attr(xml: &str, spans: &[Span], i: usize, key: &str) -> Result<Option<String>> {
-    super::super::resolved_attribute(xml, spans, i, STYLE, key)
-}
-
 #[inline(never)]
-fn rule(xml: &str, spans: &[Span], i: usize) -> Result<Option<cf::Condition>> {
-    let formula = |prefix: &str| {
-        let key = format!("xmlns:{prefix}");
-        let mut index = Some(i);
-        while let Some(j) = index {
-            if let Ok(Some(uri)) = attribute(xml, &spans[j], key.as_bytes()) {
-                return uri == litchi_odf_common::namespace::OFNS;
-            }
-            index = spans[j].parent;
-        }
-        prefix == "of"
-    };
-    let Some(condition) =
-        style_attr(xml, spans, i, "condition")?.and_then(|s| condition(&s, &formula))
+fn rule(xml: &str, span: &Span) -> Result<Option<cf::Condition>> {
+    let Some(condition) = attribute(xml, span, b"style:condition")?.and_then(|s| condition(&s))
     else {
         return Ok(None);
     };
-    let Some(apply_style_name) = style_attr(xml, spans, i, "apply-style-name")? else {
+    let Some(apply_style_name) = attribute(xml, span, b"style:apply-style-name")? else {
         return Ok(None);
     };
     Ok(Some(cf::Condition {
         condition,
         apply_style_name,
-        base_cell_address: style_attr(xml, spans, i, "base-cell-address")?,
+        base_cell_address: attribute(xml, span, b"style:base-cell-address")?,
     }))
 }
 
@@ -131,7 +111,7 @@ pub(super) fn imported(
         };
         let mut list = Vec::new();
         for child in super::drawing::direct(spans, i, STYLE, "map") {
-            let Some(mut rule) = rule(xml, spans, child)? else {
+            let Some(mut rule) = rule(xml, &spans[child])? else {
                 continue;
             };
             if let Some((owner, rect)) = rule.base_cell_address.as_deref().and_then(parse_address) {
@@ -431,7 +411,7 @@ pub(crate) fn refresh(
         let common = scan(styles)?;
         for i in 0..common.len() {
             if let Some(name) = cell_style(styles, &common, i)? {
-                if let Some(display) = style_attr(styles, &common, i, "display-name")? {
+                if let Some(display) = attribute(styles, &common[i], b"style:display-name")? {
                     names.insert(display, name.clone());
                 }
                 names.insert(name.clone(), name);

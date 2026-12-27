@@ -599,7 +599,7 @@ fn projection_reclaims_distant_rows_and_full_width_tails() {
 }
 
 #[test]
-fn map_presence_is_independent_of_prefix_end_tag_and_column_run() {
+fn map_presence_is_independent_of_end_tag_and_column_run() {
     let file = input(
         &mapped("a", MAP),
         "",
@@ -609,8 +609,6 @@ fn map_presence_is_independent_of_prefix_end_tag_and_column_run() {
     );
     let original = xml(&file);
     for content in [
-        original.replace("style:", "sty:").replace("xmlns:style=", "xmlns:sty=").replace("xmlns:sty:1.0","xmlns:style:1.0"),
-        original.replace("xmlns:of=", "xmlns:formula=").replace("of:cell-content", "formula:cell-content"),
         original.replace(MAP, &MAP.replace("/>","></style:map>")),
         original.replace(" table:style-name=\"a\"", "").replace(r#"<table:table-column table:number-columns-repeated="4"/>"#,r#"<table:table-column/><table:table-column table:default-cell-style-name="a"/><table:table-column/>"#),
     ] {
@@ -889,3 +887,6 @@ fn merge_spans_consume_the_projection_budget() {
 
 #[path = "maps/projection.rs"]
 mod projection;
+
+#[path = "maps/namespaces.rs"]
+mod namespaces;

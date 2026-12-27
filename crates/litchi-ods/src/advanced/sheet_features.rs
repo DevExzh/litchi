@@ -22,6 +22,7 @@ mod geometry;
 pub mod layout;
 pub(crate) mod maps;
 pub(crate) use content::splice_sheet;
+pub use maps::map_namespaces;
 pub mod runs;
 pub(crate) mod view;
 pub use formula::{from_odff, to_odff};
@@ -572,7 +573,13 @@ fn attr_in(tag: &str, name: &str) -> Option<String> {
 /// Returns an error when the sheet does not exist or the XML is malformed.
 pub fn read(content_xml: &str, sheet: &str) -> Result<Features> {
     let spans = scan(content_xml)?;
-    read_spans(content_xml, &spans, sheet, &mut Vec::new())
+    read_spans(
+        content_xml,
+        &spans,
+        sheet,
+        &mut Vec::new(),
+        content_xml.contains(":map") && map_namespaces(content_xml, None),
+    )
 }
 
 fn read_spans(
@@ -580,6 +587,7 @@ fn read_spans(
     spans: &[Span],
     sheet: &str,
     drawings: &mut Vec<usize>,
+    import_maps: bool,
 ) -> Result<Features> {
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
@@ -596,7 +604,7 @@ fn read_spans(
             out.formats.push(parse_format(xml, spans, format)?);
         }
     }
-    if out.formats.is_empty() && xml.contains(":map") {
+    if out.formats.is_empty() && import_maps {
         out.formats = maps::imported(xml, spans, table, sheet)?;
     }
     // Validations bound in this sheet.
@@ -1165,12 +1173,20 @@ fn put_format_style(
     source: &[u8],
     format: &Format,
     style: &FormatStyle,
+    project: bool,
     max_output: usize,
 ) -> Result<(Vec<u8>, String)> {
-    if style.is_empty() && format.conditions().next().is_none() {
+    if style.is_empty() && (!project || format.conditions().next().is_none()) {
         return Ok((source.to_vec(), "Default".to_owned()));
     }
     let source_styles = part_xml(source, "styles.xml")?;
+    if !project && source_styles.is_none() {
+        return Err(Error::Refused(litchi_core::edit::Refusal::new(
+            litchi_core::edit::RefusalKind::UnsupportedOperation,
+            "ods.advanced.sheet_features",
+            "an ODS package without styles.xml takes no conditional-format style (authoring styles.xml is not supported yet)",
+        )));
+    }
     let styles = source_styles.as_deref().unwrap_or_default();
     let spans = source_styles
         .as_deref()
@@ -1237,10 +1253,11 @@ fn put_format_style(
         }
         // Calc uses an encoded style:name and the old display name in
         // calcext. A newly assigned display name must not alias either.
-        if let Some(n) = attribute(styles, &spans[index], b"style:display-name")?
-            .as_deref()
-            .and_then(|s| s.strip_prefix(LITCHI_CF_STYLE))
-            .and_then(|s| s.parse::<u32>().ok())
+        if project
+            && let Some(n) = attribute(styles, &spans[index], b"style:display-name")?
+                .as_deref()
+                .and_then(|s| s.strip_prefix(LITCHI_CF_STYLE))
+                .and_then(|s| s.parse::<u32>().ok())
         {
             highest = highest.max(n);
         }
@@ -1384,12 +1401,13 @@ pub(crate) fn add_format(
     sheet: &str,
     added: &[Format],
     style: &FormatStyle,
+    project: bool,
     max_output: usize,
 ) -> Result<(Vec<u8>, usize)> {
     let first = added
         .first()
         .ok_or_else(|| invalid_error("empty conditional format list"))?;
-    let (source, style_name) = put_format_style(source, first, style, max_output)?;
+    let (source, style_name) = put_format_style(source, first, style, project, max_output)?;
     let (xml, spans) = content(&source)?;
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
     let mut markup = String::new();
@@ -1421,6 +1439,11 @@ fn insert_formats(
     max: usize,
 ) -> Result<Splice> {
     let (owner, at, markup) = match container {
+        // A canonical container already binds calcext, even if the
+        // declaration is local. Its children share that binding.
+        Some(i) if xml[spans[i].start..spans[i].tag_end].starts_with("<calcext:") => {
+            return insert_child(xml, &spans[i], spans[i].close_start, markup, max);
+        },
         Some(i) => (i, spans[i].close_start, markup),
         None => (
             table,
@@ -1494,12 +1517,13 @@ pub(crate) fn set_format(
         Some(cf::Rule::DateIs(d)) => Some(&d.style),
         _ => None,
     };
-    let (source, style_name) = if let Some(name) = name
+    let (source, style_name) = if !*skipped
+        && let Some(name) = name
         && format_styles(source)?.get(name) == Some(style)
     {
         (source.to_vec(), name.clone())
     } else {
-        put_format_style(source, format, style, max_output)?
+        put_format_style(source, format, style, !*skipped, max_output)?
     };
     let previous: Vec<String> = editor_styles(&xml, &spans, at)
         .into_iter()
@@ -1517,7 +1541,11 @@ pub(crate) fn set_format(
         vec![(span.start..span.end, markup.into_bytes())],
         max_output,
     )?;
-    let bytes = maps::edited(bytes, sheet, max_output, skipped)?;
+    let bytes = if *skipped {
+        bytes
+    } else {
+        maps::edited(bytes, sheet, max_output, skipped)?
+    };
     drop_unused_styles(&bytes, &previous, max_output)
 }
 
@@ -1542,7 +1570,11 @@ pub(crate) fn remove_format(
     };
     let styles_used: Vec<String> = editor_styles(&xml, &spans, formats[index]);
     let bytes = splice_part(source, "content.xml", vec![(range, Vec::new())], max_output)?;
-    let bytes = maps::edited(bytes, sheet, max_output, skipped)?;
+    let bytes = if *skipped {
+        bytes
+    } else {
+        maps::edited(bytes, sheet, max_output, skipped)?
+    };
     drop_unused_styles(&bytes, &styles_used, max_output)
 }
 
@@ -2048,7 +2080,7 @@ fn definitions(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<(usize, String)
 
 /// The definitions bound in a sheet, in catalog order.
 fn sheet_validations(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<Validation>> {
-    Ok(read_spans(xml, spans, sheet, &mut Vec::new())?.validations)
+    Ok(read_spans(xml, spans, sheet, &mut Vec::new(), false)?.validations)
 }
 
 /// Add a validation bound to `spec.ranges`; returns the package and its
