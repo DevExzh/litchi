@@ -923,7 +923,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS, XLSX and XLSB check new and changed conditional formatting and validation formulas for errors that prevent Excel from opening a workbook. Unrelated edits preserve existing formulas. Conversions report omitted rules.
 
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
-- Deleting a PPT slide removes it from custom shows. An atomic batch can remove or retarget its links in either order. Moving or copying slides preserves link destinations, and adding a slide cannot turn a broken link into a jump to the new slide.
+- Deleting a PPT slide removes it from custom shows. Links follow slides through moves and copies, and a replacement slide cannot inherit a deleted slide’s incoming links. An atomic batch can remove or retarget those links in either order. Hyperlink selectors skip links that were already broken.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC edits change the paragraph that the path names when a section break stands directly before an earlier table. They removed, moved or formatted the paragraph behind it. Swapping two paragraphs leaves the breaks of their sections in place. Swapping or moving a paragraph next to a table puts it on the side of the table that the command names.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
