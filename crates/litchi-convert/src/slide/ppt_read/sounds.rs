@@ -12,6 +12,7 @@ impl Reader<'_, '_, '_> {
         self.sounds
             .as_ref()
             .and_then(|collection| collection.get(id))
+            .filter(|sound| !sound.name.is_empty())
             .map_or_else(|| format!("Sound {id}"), |sound| sound.name.clone())
     }
 

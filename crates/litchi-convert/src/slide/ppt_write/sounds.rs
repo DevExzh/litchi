@@ -7,7 +7,7 @@ use litchi_ppt::external_media::{EmbeddedWav, Media, Object};
 use litchi_ppt::sound_collection::MAX_SOUND_BYTES;
 use litchi_ppt::writer::{Builder, PictureId};
 use litchi_pptx::authoring::Xfrm;
-use litchi_pptx::authoring::{MediaAssets, SoundTrigger};
+use litchi_pptx::authoring::{MediaAssets, SoundCue, SoundTrigger};
 use std::collections::HashMap;
 
 use super::{emu_to_points, write_error};
@@ -23,7 +23,7 @@ struct Resource<'a> {
     data: &'a [u8],
     name: String,
     location: Location,
-    wave: Option<super::super::wave::Wave>,
+    wave: super::super::wave::Wave,
     frames: usize,
     id: u32,
 }
@@ -37,15 +37,17 @@ pub(super) struct Frame {
 
 pub(super) struct Sounds<'a> {
     media: &'a MediaAssets,
-    index: HashMap<String, usize>,
+    pending: HashMap<(usize, u32), Vec<SoundCue>>,
+    index: HashMap<String, Option<usize>>,
     resources: Vec<Resource<'a>>,
     frames: Vec<(usize, Frame)>,
     cues: Vec<Playback>,
 }
 
 impl<'a> Sounds<'a> {
-    pub(super) fn new(media: &'a MediaAssets) -> Self {
+    pub(super) fn new(media: &'a mut MediaAssets) -> Self {
         Self {
+            pending: std::mem::take(&mut media.cues),
             media,
             index: HashMap::new(),
             resources: Vec::new(),
@@ -54,26 +56,42 @@ impl<'a> Sounds<'a> {
         }
     }
 
-    pub(super) fn reference(&mut self, target: &str, name: &str, location: Location) -> usize {
-        if let Some(&index) = self.index.get(target) {
-            return index;
+    pub(super) fn reference(
+        &mut self,
+        target: &str,
+        name: &str,
+        location: Location,
+        recorder: &mut Recorder<'_>,
+    ) -> Result<Option<usize>> {
+        // Cache failed validation too. Every owner needs its own finding, but
+        // the shared part only needs to be checked once.
+        let index = if let Some(&index) = self.index.get(target) {
+            index
+        } else {
+            let data = self
+                .media
+                .parts
+                .get(target)
+                .map_or(&[][..], |part| part.as_slice());
+            let index = super::super::wave::inspect(data).map(|wave| {
+                let index = self.resources.len();
+                self.resources.push(Resource {
+                    data,
+                    name: name.into(),
+                    location,
+                    wave,
+                    frames: 0,
+                    id: 0,
+                });
+                index
+            });
+            self.index.insert(target.into(), index);
+            index
+        };
+        if index.is_none() {
+            recorder.unmapped(Category::Media, location, &format!("{name} (invalid WAV)"))?;
         }
-        let data = self
-            .media
-            .parts
-            .get(target)
-            .map_or(&[][..], |part| part.as_slice());
-        let index = self.resources.len();
-        self.index.insert(target.into(), index);
-        self.resources.push(Resource {
-            data,
-            name: name.into(),
-            location,
-            wave: super::super::wave::inspect(data),
-            frames: 0,
-            id: 0,
-        });
-        index
+        Ok(index)
     }
 
     pub(super) fn frame(&mut self, index: usize, frame: Frame) {
@@ -82,7 +100,7 @@ impl<'a> Sounds<'a> {
     }
 
     pub(super) fn has_action(&self, slide: usize, id: u32) -> bool {
-        self.media.cues.contains_key(&(slide, id))
+        self.pending.contains_key(&(slide, id))
     }
 
     pub(super) fn actions(
@@ -93,10 +111,10 @@ impl<'a> Sounds<'a> {
         location: Location,
         recorder: &mut Recorder<'_>,
     ) -> Result<()> {
-        if self.media.cues.is_empty() {
+        if self.pending.is_empty() {
             return Ok(());
         }
-        let Some(cues) = self.media.cues.get(&(slide, id)) else {
+        let Some(cues) = self.pending.remove(&(slide, id)) else {
             return Ok(());
         };
         for cue in cues {
@@ -113,7 +131,9 @@ impl<'a> Sounds<'a> {
                 recorder.unmapped(Category::Media, location, &cue.name)?;
                 continue;
             };
-            let index = self.reference(key, &cue.name, location);
+            let Some(index) = self.reference(key, &cue.name, location, recorder)? else {
+                continue;
+            };
             self.cues.push(Playback {
                 index,
                 slide,
@@ -129,27 +149,31 @@ impl<'a> Sounds<'a> {
         builder: &mut Builder,
         recorder: &mut Recorder<'_>,
     ) -> Result<()> {
+        // An unreadable picture or another omitted drawing never reached actions().
+        let mut missing: Vec<_> = self.pending.drain().collect();
+        missing.sort_unstable_by_key(|(owner, _)| *owner);
+        for ((slide, _), cues) in missing {
+            for cue in cues {
+                recorder.unmapped(Category::Media, Location::Slide { slide }, &cue.name)?;
+            }
+        }
         if self.resources.is_empty() {
             return Ok(());
         }
         let mut sizes = Vec::new();
         for entry in &self.resources {
-            if entry.wave.is_some() && entry.data.len() <= MAX_SOUND_BYTES {
+            if entry.data.len() <= MAX_SOUND_BYTES {
                 sizes.push((entry.data.len(), entry.frames));
             }
         }
         let mut slots = builder.fitting_waves(&sizes).map_err(write_error)?;
         for entry in &mut self.resources {
-            let loss = if entry.wave.is_none() {
-                "invalid WAV"
-            } else if entry.data.len() > MAX_SOUND_BYTES {
+            let loss = if entry.data.len() > MAX_SOUND_BYTES {
                 "WAV exceeds 64 MiB"
             } else if slots == 0 {
                 "PPT sound collection or document limit"
             } else {
-                if let Some(wave) = &entry.wave {
-                    wave.report(&entry.name, entry.location, recorder)?;
-                }
+                entry.wave.report(&entry.name, entry.location, recorder)?;
                 slots -= 1;
                 entry.id = builder
                     .add_embedded_sound("media.wav", entry.data.to_vec())
@@ -186,7 +210,7 @@ impl<'a> Sounds<'a> {
                     unused: [0, 0],
                 },
                 sound_id: Some(sound.id),
-                duration_ms: sound.wave.as_ref().map_or(0, |w| w.duration_ms),
+                duration_ms: sound.wave.duration_ms,
             });
             let rect = frame.rect;
             builder

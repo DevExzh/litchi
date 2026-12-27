@@ -107,7 +107,7 @@ fn write(
             })
         },
         FileFormat::Ppt => {
-            let package = ppt_write::write(&deck, &mut recorder)?;
+            let package = ppt_write::write(deck, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,

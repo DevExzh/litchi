@@ -40,7 +40,7 @@ pub(super) fn write_error(error: litchi_ppt::writer::WriteError) -> Error {
 
 /// Writes `deck` as a PPT presentation.
 pub(crate) fn write(
-    source: &super::model::SourceDeck,
+    mut source: super::model::SourceDeck,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_ppt::Package> {
     let deck = &source.deck;
@@ -52,7 +52,7 @@ pub(crate) fn write(
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
-        sounds: sounds::Sounds::new(&source.media),
+        sounds: sounds::Sounds::new(&mut source.media),
     };
     let masters = writer.masters()?;
     writer.write(&masters)?;
@@ -1127,7 +1127,11 @@ impl Writer<'_, '_, '_> {
                     self.recorder.unmapped(
                         Category::Media,
                         location,
-                        shape.name.as_deref().unwrap_or("media"),
+                        shape
+                            .name
+                            .as_deref()
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or("media"),
                     )?;
                 }
                 if let ShapeKind::Opaque {
@@ -1136,7 +1140,12 @@ impl Writer<'_, '_, '_> {
                     ..
                 } = &shape.kind
                 {
-                    let name = shape.name.as_deref().unwrap_or("audio");
+                    let name = shape
+                        .name
+                        .as_deref()
+                        .filter(|name| !name.is_empty())
+                        .or_else(|| payload.target.as_deref()?.rsplit('/').next())
+                        .unwrap_or("audio");
                     let Some(frame) = xfrm.filter(sounds::fits_anchor) else {
                         self.recorder.unmapped(
                             Category::Media,
@@ -1152,7 +1161,12 @@ impl Writer<'_, '_, '_> {
                         self.recorder.unmapped(Category::Media, location, name)?;
                         return Ok(());
                     };
-                    let index = self.sounds.reference(target, name, location);
+                    let Some(index) =
+                        self.sounds
+                            .reference(target, name, location, self.recorder)?
+                    else {
+                        return Ok(());
+                    };
                     let preview = match fallback {
                         Some(image) => self.picture(image.0, location)?,
                         None => None,

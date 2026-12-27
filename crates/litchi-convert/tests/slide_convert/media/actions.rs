@@ -192,3 +192,69 @@ fn playback_and_poster_survive_both_directions() {
         }
     }
 }
+
+#[test]
+fn each_bad_reference_has_a_name_even_if_the_wave_is_shared() {
+    let mut frame = audio(2, b"bad", None);
+    frame.name = Some("Alert".into());
+    let src = rewrite_slide(&authored(vec![frame]), |xml| {
+        let pic = &xml[xml.find("<p:pic>").unwrap()..xml.find("</p:pic>").unwrap() + 8];
+        let id = pic
+            .split_once("<a:audioFile r:link=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let mut shapes = pic.to_string();
+        for (shape, name) in [(3, "Second"), (4, "")] {
+            shapes.push_str(
+                &pic.replacen("id=\"2\"", &format!("id=\"{shape}\""), 1)
+                    .replace("Alert", name),
+            );
+        }
+        for (shape, name) in [(5, "Note1"), (6, "Note2")] {
+            shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{shape}" name="Button"><a:hlinkClick r:id=""><a:snd r:embed="{id}" name="{name}"/></a:hlinkClick></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm></p:spPr></p:sp>"#));
+        }
+        xml.replace(pic, &shapes)
+    });
+    let ppt = convert_ok(&src, FileFormat::Ppt, "shared invalid sound");
+    let losses: Vec<_> = ppt
+        .report
+        .findings_in(Category::Media)
+        .map(ToString::to_string)
+        .collect();
+    for name in ["Alert", "Second", ".wav", "Note1", "Note2"] {
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.contains(name) && loss.contains("invalid WAV")),
+            "{losses:?}"
+        );
+    }
+    assert_eq!(losses.len(), 5);
+}
+
+#[test]
+fn a_dropped_picture_reports_its_own_click_sound() {
+    let src = rewrite_slide(&with_cues(), |xml| {
+        let id = xml
+            .split_once("<a:audioFile r:link=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let pic = format!(
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="8" name="Poster"><a:hlinkClick r:id=""><a:snd r:embed="{id}" name="ClipSound"/></a:hlinkClick></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:link="rId99"/></p:blipFill><p:spPr/></p:pic>"#
+        );
+        xml.replace("</p:spTree>", &format!("{pic}</p:spTree>"))
+    });
+    let ppt = convert_ok(&src, FileFormat::Ppt, "missing picture");
+    assert_eq!(ppt.report.converted(Category::Media), 4);
+    assert!(
+        ppt.report
+            .findings_in(Category::Media)
+            .any(|loss| loss.to_string().contains("ClipSound"))
+    );
+}

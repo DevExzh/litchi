@@ -119,11 +119,6 @@ impl crate::authoring::MediaAssets {
                 },
                 _ => SoundTrigger::Unsupported,
             };
-            let name = child
-                .attr("name")
-                .or_else(|| relationship(child, "embed"))
-                .unwrap_or("sound")
-                .to_owned();
             let target = relationship(child, "embed").and_then(|id| {
                 let slide = opc.get_part(owner).ok()?;
                 let rel = slide.rels().get(id)?;
@@ -148,6 +143,13 @@ impl crate::authoring::MediaAssets {
                     .or_insert_with(|| Data::from_shared(part.blob_arc()));
                 Some(target.to_string())
             });
+            let name = child
+                .attr("name")
+                .filter(|name| !name.is_empty())
+                .or_else(|| target.as_deref()?.rsplit('/').next())
+                .or_else(|| relationship(child, "embed"))
+                .unwrap_or("sound")
+                .to_owned();
             self.cues.entry((slide, shape)).or_default().push(SoundCue {
                 trigger,
                 name,
