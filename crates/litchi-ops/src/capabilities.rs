@@ -3246,8 +3246,19 @@ impl Element {
     #[must_use]
     pub fn property<'k>(&self, key: impl Into<crate::props::Key<'k>>) -> Option<Property> {
         let key = key.into();
-        self.properties()
-            .find(|property| property.name() == key.as_str())
+        let data = self.data();
+        // Whether a key is native depends on its name alone. Compare the
+        // names first, so that only the hit takes that test.
+        let spec = data
+            .props
+            .iter()
+            .chain(data.seeds)
+            .find(|spec| spec.name == key.as_str())?;
+        Properties {
+            props: std::slice::from_ref(spec).iter().chain(&[]),
+            ..self.properties()
+        }
+        .next()
     }
 
     /// The gap when the format has the element but Litchi cannot read it
@@ -3515,7 +3526,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series" | "pivottable"
+                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]

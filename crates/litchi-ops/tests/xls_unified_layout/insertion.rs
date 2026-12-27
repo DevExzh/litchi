@@ -230,7 +230,14 @@ fn long_row_batches_cross_native_and_storage_boundaries() {
     let grouped = book.batch(vec![item; 1536], BatchMode::Atomic).unwrap();
     assert_eq!(grouped.value().len(), 1536);
     let retained = grouped.diagnostics().snapshot_bytes();
-    assert!(retained < 11 * 1024 * 1024, "{retained}");
+    // The patch keeps JSON values. They are larger when a build turns on
+    // `preserve_order` of serde_json.
+    let limit = if size_of::<serde_json::Value>() <= 32 {
+        11
+    } else {
+        13
+    };
+    assert!(retained < limit * 1024 * 1024, "{retained}");
     let last = "/Sheet1/row[1536]";
     assert_eq!(
         property(grouped.file(), last, "height").as_deref(),

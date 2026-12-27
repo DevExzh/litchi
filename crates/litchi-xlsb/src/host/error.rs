@@ -26,6 +26,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
+    /// A report feature or dependency prevents a change to the named property.
+    PivotContent(&'static str, String),
     /// An invalid worksheet pivot request.
     Pivot(litchi_sheet::pivot::Error),
     /// A textual sheet-name dependency could not be rewritten safely.
@@ -514,6 +516,7 @@ impl fmt::Display for Error {
             Error::UnsupportedOpenPolicy { policy } => {
                 write!(f, "this XLSB open route does not support {policy}")
             },
+            Error::PivotContent(_, message) => f.write_str(message),
             Error::Pivot(e) => fmt::Display::fmt(e, f),
             Error::Refused(refusal) => fmt::Display::fmt(refusal, f),
             Error::InvalidLimit {
@@ -579,6 +582,7 @@ impl std::error::Error for Error {
             | Error::Limit { .. }
             | Error::TextOutput(_)
             | Error::InvalidLimit { .. }
+            | Error::PivotContent(..)
             | Error::ReferencedName { .. }
             | Error::MergeOverlapsTable { .. }
             | Error::OpaqueNameReference { .. }
@@ -870,6 +874,10 @@ impl From<Error> for litchi_core::sheet::Error {
             Error::MergeOverlapsTable { .. } => refused(
                 RefusalKind::UnsupportedContent,
                 "the merged range touches a table",
+            ),
+            Error::PivotContent(..) => refused(
+                RefusalKind::UnsupportedContent,
+                "the pivot report or a dependency prevents the change",
             ),
             Error::ReferencedName { .. } => refused(
                 RefusalKind::InvalidValue,

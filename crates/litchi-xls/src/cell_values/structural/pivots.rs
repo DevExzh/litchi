@@ -1,5 +1,5 @@
 //! Pivot tables hold the ranges and sheet names of their data outside formulas.
-use super::{AxisShift, Error, RawRecord, Result, binary};
+use super::{AxisShift, Error, RawRecord, Result, binary, ranges, rules};
 use crate::consolidation::{
     ConsolidationSource, DCON_BIN_RECORD_TYPE, DCON_NAME_RECORD_TYPE, DCON_REF_RECORD_TYPE,
     parse_source,
@@ -30,35 +30,22 @@ fn blocked(what: &str, name: &str) -> Error {
 /// area over the whole axis keeps its ends.
 #[inline(never)]
 fn moved(area: Area, shift: AxisShift, whole: bool) -> (bool, Option<Area>) {
-    let (at, start, count, insert, max) = match shift {
-        AxisShift::Rows {
-            start,
-            count,
-            insert,
-        } => (0, start, count, insert, u16::MAX),
-        AxisShift::Columns {
-            start,
-            count,
-            insert,
-        } => (2, start.into(), count.into(), insert, 255),
+    let at = if matches!(shift, AxisShift::Rows { .. }) {
+        0
+    } else {
+        2
     };
+    let axis = rules::axis(shift);
+    let (start, count, insert, limit) = axis;
     let (first, last) = (area[at], area[at + 1]);
-    if start > last || (first, last) == (0, max) {
-        return (start <= last, Some(area));
+    if start > last {
+        return (false, Some(area));
     }
     let end = start.saturating_add(if insert { 0 } else { count });
-    let point = |value: u16| {
-        if value < start {
-            Some(value)
-        } else if insert {
-            value.checked_add(count).filter(|v| *v <= max)
-        } else {
-            value.checked_sub(count).filter(|v| *v >= start)
-        }
-    };
-    let result = point(first).zip(point(last)).filter(|&(a, b)| {
-        first <= last && last <= max && (a, b) != (0, max) && !(whole && first < end)
-    });
+    let all = first == 0 && u32::from(last) + 1 == limit;
+    let result = ranges::shifted(first, last, axis, ranges::Kind::Pivot)
+        .ok()
+        .filter(|_| u32::from(last) < limit && (all || !whole || first >= end));
     let area = result.map(|(a, b)| {
         let mut area = area;
         (area[at], area[at + 1]) = (a, b);
@@ -115,9 +102,7 @@ pub(super) fn source_name(names: &BTreeSet<String>, lbl: &[u8]) -> Option<String
 }
 
 /// Move the definition `tokens` of the pivot source `name`, which can reach the
-/// changed sheet, like a direct source. The rule for other names keeps an end
-/// at the last row or column in place, which would add a row or a field here,
-/// and cannot delete the first line of whole rows or columns.
+/// changed sheet, like a direct source. Its columns describe pivot fields.
 #[inline(never)]
 pub(super) fn move_name(name: &str, tokens: &mut [u8], shift: AxisShift) -> Result<()> {
     let refusal = || blocked("the pivot source", name);
