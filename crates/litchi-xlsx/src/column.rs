@@ -277,6 +277,12 @@ impl<'a> Column<'a> {
         }
     }
 
+    /// Whether this column has an explicit shared style.
+    #[must_use]
+    pub fn has_style(self) -> bool {
+        self.stored.is_some_and(|v| v.properties.style.is_some())
+    }
+
     /// Whether the producer marked this column as best-fit.
     #[must_use]
     pub const fn best_fit(self) -> bool {

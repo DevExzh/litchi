@@ -217,3 +217,63 @@ impl Docx {
         }
     }
 }
+
+impl Docx {
+    /// Independent fields keep their ordinal. Nested fields can contribute
+    /// to their parent's result or instruction and need a fresh index.
+    pub(crate) fn set_field_group(
+        &self,
+        items: &[(usize, &Props<'_>)],
+        budget: usize,
+    ) -> Option<(Commit, Vec<bool>)> {
+        use litchi_docx::document::fields::Update;
+        let mut seen = std::collections::HashSet::with_capacity(items.len());
+        if items.iter().any(|(i, _)| !seen.insert(*i)) {
+            return None;
+        }
+        drop(seen);
+        let editor = self.edit_with_snapshot_budget(budget).ok()?;
+        let mut edit = self.eager_work(editor).ok()?;
+        let WorkEdit::Eager(eager) = &mut edit else {
+            return None;
+        };
+        let document = super::super::fields(self).ok()?;
+        let index = eager.fields().ok()?;
+        if document.len() != index.fields().len()
+            || index.fields().iter().any(|field| field.parent().is_some())
+        {
+            return None;
+        }
+        let mut updates = Vec::with_capacity(items.len());
+        let mut changed = Vec::with_capacity(items.len());
+        for &(field, props) in items {
+            let old = document.get(field)?;
+            if old.instruction().trim() != index.fields()[field].instruction().trim() {
+                return None;
+            }
+            let values = admit_mark(&FIELD_REGISTRY, props, Operation::Set).ok()?;
+            let start = updates.len();
+            if let Some(instruction) = values
+                .changed_code(props, old.instruction(), &index, field)
+                .ok()?
+            {
+                updates.push(Update::Instruction { field, instruction });
+            }
+            if let Some(text) = values.text {
+                if !index.accepts_text(field) {
+                    return None;
+                }
+                if text != old.result().unwrap_or_default() {
+                    updates.push(Update::Text { field, text });
+                }
+            }
+            changed.push(updates.len() != start);
+        }
+        if eager.refresh_fields(&index, &updates).ok()?.fields() != updates.len() {
+            return None;
+        }
+        drop(updates);
+        drop(index);
+        Some((edit.commit(self).ok()?, changed))
+    }
+}

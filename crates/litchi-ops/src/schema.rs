@@ -170,6 +170,25 @@ impl Schema {
 /// Only tables declared with aliases appear here; a new aliased table adds
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
+    // These adapters share equation input normalization. The spelling
+    // applies to writes only and does not alias spreadsheet cell formulas.
+    #[cfg(any(
+        feature = "doc",
+        feature = "docx",
+        feature = "ppt",
+        feature = "pptx",
+        feature = "xls",
+        feature = "xlsx"
+    ))]
+    if canonical == "equation"
+        && adapter.format() != FileFormat::Docx
+        && crate::format::equation::writes_latex(adapter.format())
+    {
+        return &[PropAlias {
+            name: "latex",
+            alias: "formula",
+        }];
+    }
     #[cfg(feature = "rtf")]
     if adapter == Adapter::Rtf && matches!(canonical, "p" | "paragraph") {
         return crate::format::rtf::PARAGRAPH_ALIASES;
@@ -370,6 +389,13 @@ impl Serialize for Schema {
         map.serialize_entry("format", format_name(self.format))?;
         if !self.registered() {
             map.serialize_entry("pending", &self.capabilities.verb(Verb::Get))?;
+        }
+        #[cfg(feature = "docx")]
+        if self.format == FileFormat::Docx && self.registered() {
+            map.serialize_entry(
+                "batchReplay",
+                &crate::format::docx::stories::Stories::descriptor(),
+            )?;
         }
         map.serialize_entry("elements", &ElementsJson(*self))?;
         map.serialize_entry("gaps", &FormatGapsJson(*self))?;

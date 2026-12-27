@@ -13,11 +13,11 @@ use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 const HANDOUT: &[u8] = include_bytes!(
     "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.pptx"
 );
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 const MCE: &[u8] =
     include_bytes!("../../../test-data/libreoffice-core/oox/qa/unit/data/import-mce.pptx");
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()
@@ -28,7 +28,7 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|prop| prop.value().to_string())
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 /// The OMML of the `index`-th equation of slide `slide` (both from 1).
 fn omml(file: &File, slide: usize, index: usize) -> String {
     prop(file, &format!("/slide[{slide}]/equation[{index}]"), "omml").unwrap_or_default()
@@ -41,17 +41,17 @@ fn owners(bytes: &[u8]) -> [File; 2] {
     })
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn reopen(file: &File) -> File {
     litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap()
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn compact(text: Option<String>) -> Option<String> {
     text.map(|text| text.chars().filter(|ch| !ch.is_whitespace()).collect())
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn equation_paths(file: &File) -> Vec<String> {
     file.query("equation")
         .unwrap()
@@ -59,7 +59,7 @@ fn equation_paths(file: &File) -> Vec<String> {
         .collect()
 }
 
-#[cfg(not(feature = "equation"))]
+#[cfg(not(feature = "pptx-math"))]
 #[test]
 fn writes_need_the_equation_feature() {
     for file in owners(HANDOUT) {
@@ -69,7 +69,8 @@ fn writes_need_the_equation_feature() {
                 props! { litchi_ops::Key::wire("latex") => "x" },
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
         let error = file.remove("/slide[2]/equation[1]").unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
@@ -78,11 +79,12 @@ fn writes_need_the_equation_feature() {
                 NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn equations_are_added_to_a_slide_as_text_boxes() {
     for file in owners(HANDOUT) {
@@ -125,7 +127,7 @@ fn equations_are_added_to_a_slide_as_text_boxes() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn a_powerpoint_equation_is_replaced_and_the_others_keep_their_bytes() {
     for file in owners(HANDOUT) {
@@ -170,7 +172,7 @@ fn a_powerpoint_equation_is_replaced_and_the_others_keep_their_bytes() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_equation_is_removed_with_its_shape() {
     for file in owners(HANDOUT) {
@@ -185,7 +187,7 @@ fn an_equation_is_removed_with_its_shape() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_autofit_text_box_equation_round_trips() {
     for file in owners(MCE) {
@@ -205,7 +207,7 @@ fn an_autofit_text_box_equation_round_trips() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
     for file in owners(HANDOUT) {
@@ -298,7 +300,7 @@ fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_equation_beside_text_is_edited_with_a_text_fallback() {
     // A text box holding text and an equation, in PowerPoint's block.
@@ -349,20 +351,28 @@ fn capabilities_report_equation_writes() {
     let latex = equation
         .property(litchi_ops::Key::wire("latex"))
         .expect("latex");
-    assert!(latex.get() && latex.set() && latex.add());
+    let native = cfg!(feature = "pptx-math");
+    assert_eq!(
+        (latex.get(), latex.set(), latex.add()),
+        (native, native, native)
+    );
     for key in ["x", "y", "width", "height"] {
         let property = equation.property(litchi_ops::Key::wire(key)).expect(key);
-        assert!(property.add() && property.set() && property.get(), "{key}");
+        assert_eq!(
+            (property.add(), property.set(), property.get()),
+            (native, true, true),
+            "{key}"
+        );
     }
     let size = equation
         .property(litchi_ops::Key::wire("size"))
         .expect("size");
-    assert!(size.add() && !size.set() && !size.get());
+    assert_eq!((size.add(), size.set(), size.get()), (native, false, false));
     let id = equation.property(litchi_ops::Key::wire("id")).expect("id");
     assert!(!id.add() && !id.set() && id.get());
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_equation_is_added_to_a_shapes_text_and_edited_there() {
     for file in owners(HANDOUT) {
@@ -425,7 +435,12 @@ fn an_equation_reads_and_takes_the_place_of_its_text_box() {
         assert!(id.parse::<u32>().is_ok(), "{id}");
         assert_eq!(rest, ["2.54cm", "5.08cm", "7.62cm", "2.54cm"]);
         let before = added.to_bytes().unwrap();
-        // Both the text box and its picture move, with the content.
+        // Only height is assigned. Width follows the replacement content.
+        let resized = added
+            .set(path, props! { litchi_ops::Key::wire("formula") => "y" })
+            .unwrap();
+        let width = prop(&resized, path, "width").unwrap();
+        assert_ne!(width, "7.62cm");
         let moved = added
             .set(
                 path,
@@ -438,7 +453,7 @@ fn an_equation_reads_and_takes_the_place_of_its_text_box() {
             .unwrap();
         assert_eq!(
             frame(&moved, path),
-            [id.as_str(), "10.16cm", "5.08cm", "7.62cm", "5.08cm"]
+            [id.as_str(), "10.16cm", "5.08cm", &width, "5.08cm"]
         );
         assert_eq!(prop(&moved, path, "latex").as_deref(), Some("y"));
         // What it reads changes nothing.
@@ -663,4 +678,218 @@ fn props_node(props: &[(&'static str, &'static str)]) -> NewNode<'static> {
         .fold(NewNode::wire("equation"), |node, &(key, value)| {
             node.prop(litchi_ops::Key::wire(key), value)
         })
+}
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn removing_math_keeps_an_existing_empty_shape() {
+    let slide = "/slide[1]";
+    let shape = "/slide[1]/shape[1]";
+    for text in [None, Some(""), Some("   ")] {
+        let file = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+            )
+            .unwrap()
+            .file;
+        let mut logo = NewNode::wire("shape")
+            .prop(litchi_ops::Key::wire("name"), "Logo")
+            .prop(litchi_ops::Key::wire("geometry"), "ellipse")
+            .prop(litchi_ops::Key::wire("fill"), "ABC123")
+            .prop(litchi_ops::Key::wire("width"), "5cm")
+            .prop(litchi_ops::Key::wire("height"), "5cm");
+        if let Some(text) = text {
+            logo = logo.prop(litchi_ops::Key::wire("text"), text);
+        }
+        let original = file.add(slide, logo).unwrap().file;
+        let added = original
+            .add(
+                shape,
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
+            .unwrap()
+            .file;
+        for path in ["/slide[1]/equation[1]", "/slide[1]/shape[1]/equation[1]"] {
+            let removed = reopen(&reopen(&added).remove(path).unwrap());
+            assert!(removed.get(shape).is_ok(), "{path} {text:?}");
+            for key in ["name", "id", "geometry", "fill", "width"] {
+                assert_eq!(
+                    prop(&removed, shape, key),
+                    prop(&original, shape, key),
+                    "{key}"
+                );
+            }
+            assert!(equation_paths(&removed).is_empty());
+        }
+    }
+}
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn explicit_extents_override_resizing_when_the_equation_changes() {
+    let original = owners(HANDOUT)[0]
+        .add(
+            "/slide[1]",
+            NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+        )
+        .unwrap()
+        .file;
+    let path = "/slide[1]/equation[1]";
+    for key in ["width", "height"] {
+        let length = prop(&original, path, key).unwrap();
+        let source = ("formula", r"\frac{a+b+c+d}{n}");
+        let extent = (key, length.as_str());
+        for fields in [[extent, source], [source, extent]] {
+            let changed = original
+                .set(path, litchi_ops::Props::from_wire(fields))
+                .unwrap();
+            assert_eq!(prop(&changed, path, key).as_deref(), Some(length.as_str()));
+            assert_ne!(prop(&changed, path, "latex").as_deref(), Some("x"));
+        }
+    }
+}
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn unspecified_axes_keep_the_replacement_geometry() {
+    let path = "/slide[1]/equation[1]";
+    let original = owners(HANDOUT)[0]
+        .add(
+            "/slide[1]",
+            NewNode::wire("equation")
+                .prop(litchi_ops::Key::wire("latex"), "x")
+                .prop(litchi_ops::Key::wire("size"), "26pt"),
+        )
+        .unwrap()
+        .file;
+    for source in [
+        ("latex", r"\frac{a+b+c+d}{n}"),
+        ("formula", r"\frac{a+b+c+d}{n}"),
+        ("omml", "<m:oMath><m:r><m:t>abcd</m:t></m:r></m:oMath>"),
+    ] {
+        let resized = original
+            .set(path, litchi_ops::Props::from_wire([source]))
+            .unwrap();
+        for key in ["width", "height", "x", "y"] {
+            let axis = (key, "6cm");
+            let expected = resized
+                .set(path, litchi_ops::Props::from_wire([axis]))
+                .unwrap();
+            for fields in [[source, axis], [axis, source]] {
+                let together = original
+                    .set(path, litchi_ops::Props::from_wire(fields))
+                    .unwrap();
+                for name in ["width", "height", "x", "y"] {
+                    assert_eq!(
+                        prop(&together, path, name),
+                        prop(&expected, path, name),
+                        "{fields:?} {name}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "equation")]
+fn inline_math_slide() -> File {
+    litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("text"), "item ")
+                .prop(litchi_ops::Key::wire("width"), "4cm")
+                .prop(litchi_ops::Key::wire("height"), "2cm"),
+        )
+        .unwrap()
+        .file
+        .add("/slide[1]/shape[1]", props_node(&[("latex", "x")]))
+        .unwrap()
+        .file
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn inline_math_dump_warns_about_a_fallback_larger_than_a_slide_string() {
+    let bytes = edit_slide(&inline_math_slide(), |xml| {
+        let chunk = "x".repeat(1024 * 1024);
+        xml.replace("item ", &[chunk.as_str(); 5].join("</a:t></a:r><a:r><a:t>"))
+    });
+    let dump = litchi_ops::open_bytes(bytes).unwrap().dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("text") && w.message().contains("limit"))
+    );
+    litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .batch(dump.into_items(), BatchMode::Atomic)
+        .unwrap();
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn inline_math_dump_keeps_the_text_box_in_one_edit_on_a_crowded_slide() {
+    use std::fmt::Write as _;
+    let bytes = edit_slide(&inline_math_slide(), |xml| {
+        let block = &xml[xml.find("<mc:AlternateContent").unwrap()
+            ..xml.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len()];
+        let mut copies = String::new();
+        for i in 2..1202 {
+            write!(
+                copies,
+                "{}",
+                block.replace(" id=\"2\"", &format!(" id=\"{i}\""))
+            )
+            .unwrap();
+        }
+        xml.replace(block, &copies)
+    });
+    let dump = litchi_ops::open_bytes(bytes).unwrap().dump().unwrap();
+    let mut shapes = dump
+        .items()
+        .iter()
+        .filter(|item| item.kind.as_deref() == Some("shape"));
+    assert_eq!(shapes.clone().count(), 1200);
+    assert!(shapes.all(|item| {
+        item.props
+            .as_ref()
+            .unwrap()
+            .get(litchi_ops::Key::wire("text"))
+            .is_some()
+    }));
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn a_shared_fallback_that_prevents_placement_still_takes_new_math() {
+    let label = r#"<p:sp><p:nvSpPr><p:cNvPr id="42" name="Label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Keep me</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let bytes = edit_slide(&inline_math_slide(), |xml| {
+        xml.replace("</mc:Choice>", &format!("{label}</mc:Choice>"))
+            .replace("</mc:Fallback>", &format!("{label}</mc:Fallback>"))
+    });
+    let path = "/slide[1]/equation[1]";
+    for file in owners(&bytes) {
+        for axis in ["X", "Y", "Width", "Height"] {
+            let place = (axis, "7cm");
+            let math = ("formula", "q");
+            for fields in [[math, place], [place, math]] {
+                let changed = skips(&file, &step("set", path, &fields), axis);
+                assert_eq!(prop(&changed, path, "latex").as_deref(), Some("q"));
+                assert_eq!(
+                    prop(&changed, path, &axis.to_ascii_lowercase()),
+                    prop(&file, path, &axis.to_ascii_lowercase())
+                );
+            }
+        }
+    }
 }

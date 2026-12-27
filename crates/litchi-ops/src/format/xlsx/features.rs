@@ -25,6 +25,7 @@
 //! write verbs live in `feature_write`.
 
 mod data_bars;
+mod dump;
 
 use litchi_sheet::pivot::read::{LabelBudget, Reports};
 use std::borrow::Cow;
@@ -314,8 +315,10 @@ pub(crate) struct SheetSettings {
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
     fit_enabled: bool,
-    breaks: xlsx::page_breaks::PageBreaks,
-    protection: xlsx::sheet_protection::ProtectionDetails,
+    pub(crate) filter: Option<xlsx::auto_filter::Definition>,
+    pub(crate) pane: Option<litchi_sheet::view::Pane>,
+    pub(crate) breaks: xlsx::page_breaks::PageBreaks,
+    pub(crate) protection: xlsx::sheet_protection::ProtectionDetails,
 }
 
 fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value<'static>> {
@@ -382,7 +385,10 @@ impl SheetHandle {
         request: Option<&str>,
     ) -> Result<SheetSettings> {
         let mut protection = xlsx::sheet_protection::ProtectionDetails::default();
-        let (sheet, fit_enabled) = self.sheet_settings(file, pos, request, &mut protection)?;
+        let mut filter = None;
+        let mut pane = None;
+        let (sheet, fit_enabled) =
+            self.sheet_settings(file, pos, request, &mut protection, &mut pane, &mut filter)?;
         let mut paper = None;
         let mut fit = None;
         let mut breaks = Default::default();
@@ -427,6 +433,8 @@ impl SheetHandle {
             paper,
             fit,
             fit_enabled,
+            pane,
+            filter,
             breaks,
             protection,
         })
@@ -438,6 +446,8 @@ impl SheetHandle {
         pos: usize,
         request: Option<&str>,
         protection: &mut xlsx::sheet_protection::ProtectionDetails,
+        pane: &mut Option<litchi_sheet::view::Pane>,
+        filter: &mut Option<xlsx::auto_filter::Definition>,
     ) -> Result<(crate::format::workbook::settings::Settings, bool)> {
         use crate::format::workbook::settings::{Settings, wants};
         let mut out = Settings::default();
@@ -451,6 +461,7 @@ impl SheetHandle {
                 Self::Source { sheet } => sheet.views()?,
             };
             if let Some(view) = views.as_ref().and_then(|v| v.entries().first()) {
+                *pane = view.view().pane;
                 out.view(view.view());
             }
         }
@@ -481,8 +492,9 @@ impl SheetHandle {
             out.protected = protection.protected;
         }
         if wants(request, "autoFilter") {
-            out.filter = self
-                .auto_filter()?
+            *filter = self.auto_filter()?;
+            out.filter = filter
+                .as_ref()
                 .and_then(|v| v.reference().map(|r| r.as_str().to_owned()));
         }
         if wants(request, "printArea") {
@@ -1746,5 +1758,6 @@ pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "autofilter",
     "rowbreak",
     "colbreak",
+    #[cfg(feature = "equation")]
     "equation",
 ];

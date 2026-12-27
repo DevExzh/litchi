@@ -50,6 +50,23 @@ static OFFICE: &[Office] = &[
     Office("ppt", "PowerPoint.Show.8", "Microsoft_PowerPoint_97-2003_Presentation", "application/vnd.ms-powerpoint"),
 ];
 
+/// Whether a file from a dump is one that [`store`] keeps as it is: of the
+/// type that its extension and content type say, and with a directory that
+/// can be read. Like there, what the file holds is its owner's business; Word
+/// does not load it with the document. Files with macros stay out.
+pub(in crate::format::docx) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
+    let known = if ext == "bin" {
+        content_type == OBJECT_TYPE
+    } else {
+        let mut plain = OFFICE
+            .iter()
+            .filter(|o| o.0.len() == 3 || o.0.ends_with('x'));
+        plain.any(|o| o.0 == ext && o.3 == content_type)
+    };
+    let compound = bytes.starts_with(COMPOUND_FILE);
+    known && (compound || ext.len() == 4 && bytes.starts_with(ZIP)) && readable(bytes, compound)
+}
+
 /// What the caller says about the file; each is taken before what the file
 /// or its name says.
 #[derive(Default)]

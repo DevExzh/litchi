@@ -86,6 +86,15 @@ same `litchi-imgconv` version. DDS is decode-only. Bitmap output depends on
 the encoder accepting the source color type. Metafile output formats stay
 the same.
 
+## Equation editing
+
+The `equation` feature on `litchi` or `litchi-ops` enables equation editing
+for the selected Word, Excel and PowerPoint formats (DOC, DOCX, XLS, XLSX,
+PPT and PPTX). The [CLI](cli.md#equations) includes Word math rendering
+and DOCX LaTeX input through `litchi-ops/markdown-equations` and native
+PowerPoint Office Math through `litchi-ops/pptx-math`. Enable `equation` on
+`litchi-cli` to include the other equation editors.
+
 ## Conversion media
 
 The `conversion` feature on `litchi` includes image and equation conversion.

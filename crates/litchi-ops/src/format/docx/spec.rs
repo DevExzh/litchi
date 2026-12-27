@@ -1673,7 +1673,10 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     "/body/p[N]/oMathPara[M]",
                     "/body/p[N]/equation[M]",
                 ],
-                EQUATION_PROPS,
+                &crate::format::equation::projection::<{ EQUATION_PROPS.len() }>(
+                    litchi_core::FileFormat::Docx,
+                    EQUATION_PROPS,
+                ),
             ),
             element(
                 K::Section,

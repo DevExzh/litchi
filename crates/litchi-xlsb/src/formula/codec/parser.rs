@@ -17,6 +17,8 @@ use super::validation::{
 };
 use super::wire::{read_f64_le_at, read_u16_le_at};
 
+mod branches;
+
 /// Formula parser
 ///
 /// Parses binary formula bytes into a sequence of tokens.
@@ -28,6 +30,7 @@ pub struct Parser<'a> {
     validate_extra: bool,
     memory_expression_ends: Vec<usize>,
     control_flow_targets: Vec<usize>,
+    pub(crate) legacy_jumps: bool,
     base_cell: Option<(u32, u32)>,
     limits: crate::raw::Limits,
 }
@@ -47,6 +50,7 @@ impl<'a> Parser<'a> {
             validate_extra: false,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: None,
             limits,
         }
@@ -63,6 +67,7 @@ impl<'a> Parser<'a> {
             validate_extra: true,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: None,
             limits,
         }
@@ -84,6 +89,7 @@ impl<'a> Parser<'a> {
             validate_extra: false,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: Some((row, col)),
             limits,
         }
@@ -106,6 +112,7 @@ impl<'a> Parser<'a> {
             validate_extra: true,
             memory_expression_ends: Vec::new(),
             control_flow_targets: Vec::new(),
+            legacy_jumps: false,
             base_cell: Some((row, col)),
             limits,
         }
@@ -168,6 +175,10 @@ impl<'a> Parser<'a> {
             return Err(Error::InvalidFormula(
                 "control-flow target byte is not a token boundary",
             ));
+        }
+
+        if !self.control_flow_targets.is_empty() {
+            self.legacy_jumps = branches::validate(self.data, &tokens)?;
         }
 
         if self.validate_extra && self.extra_offset != self.extra.len() {
@@ -369,29 +380,12 @@ impl<'a> Parser<'a> {
                 .checked_mul(2)
                 .ok_or(Error::InvalidFormula("PtgAttrChoose offset count overflow"))?;
             self.require(byte_len, "PtgAttrChoose offsets")?;
-            let offsets = self.data[self.offset..self.offset + byte_len]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|bytes| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
-                .collect::<Vec<_>>();
-            self.offset += byte_len;
-            if offsets[0] != byte_len {
+            if usize::from(read_u16_le_at(self.data, self.offset)?) != byte_len {
                 return Err(Error::InvalidFormula("PtgAttrChoose first offset"));
             }
+            self.offset += byte_len;
+            // The remaining entries need the token boundaries of all branches.
             self.control_flow_targets.push(self.offset);
-            for offset in &offsets[1..] {
-                let target = self
-                    .offset
-                    .checked_add(*offset)
-                    .ok_or(Error::InvalidFormula("PtgAttrChoose target overflow"))?;
-                if target > self.data.len() {
-                    return Err(Error::InvalidFormula(
-                        "PtgAttrChoose target byte exceeds formula length",
-                    ));
-                }
-                self.control_flow_targets.push(target);
-            }
             return Ok(Token::Attribute(selector));
         }
 
@@ -456,11 +450,6 @@ impl<'a> Parser<'a> {
         let col_last = read_u16_le_at(self.data, self.offset + 10)?;
         self.offset += 12;
 
-        if flags & 0xC000 != 0 {
-            return Err(Error::InvalidFormula(
-                "PtgList reserved flag bits are nonzero",
-            ));
-        }
         let data_type = match (flags >> 10) & 0x03 {
             0 => TableDataType::Reference,
             1 => TableDataType::Value,
@@ -535,11 +524,6 @@ impl<'a> Parser<'a> {
             },
         };
         let row_flags = read_u16_le_at(self.extra, self.extra_offset + 1)?;
-        if row_flags & !0x001F != 0 {
-            return Err(Error::InvalidFormula(
-                "PtgExtraList reserved row bits are nonzero",
-            ));
-        }
         let row_type = parse_table_row_type((row_flags & 0x1F) as u8)?;
         let table_len = usize::from(read_u16_le_at(self.extra, self.extra_offset + 3)?);
         self.extra_offset += 5;
@@ -551,12 +535,8 @@ impl<'a> Parser<'a> {
         let table = self.parse_extra_utf16(table_len, "PtgExtraList table")?;
         let columns = if has_columns {
             self.require_extra(3, "SxSu header")?;
-            let reserved = read_u16_le_at(self.extra, self.extra_offset)?;
             let count = self.extra[self.extra_offset + 2];
             self.extra_offset += 3;
-            if reserved != 0 {
-                return Err(Error::InvalidFormula("SxSu reserved field is nonzero"));
-            }
             if !matches!(count, 1 | 2) {
                 return Err(Error::InvalidFormula("invalid SxSu column count"));
             }
@@ -713,12 +693,6 @@ impl<'a> Parser<'a> {
                     let error = self.extra[self.extra_offset];
                     if !matches!(error, 0x00 | 0x07 | 0x0F | 0x17 | 0x1D | 0x24 | 0x2A | 0x2B) {
                         return Err(Error::InvalidFormula("invalid SerErr code"));
-                    }
-                    if self.extra[self.extra_offset + 1..self.extra_offset + 4]
-                        .iter()
-                        .any(|byte| *byte != 0)
-                    {
-                        return Err(Error::InvalidFormula("SerErr reserved bytes are nonzero"));
                     }
                     self.extra_offset += 4;
                     ArrayValue::Error(error)
