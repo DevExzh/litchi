@@ -11,6 +11,7 @@
 pub mod functions;
 pub mod open;
 mod origin;
+pub mod rule;
 pub mod text;
 mod tree;
 
