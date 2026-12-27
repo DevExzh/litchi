@@ -216,14 +216,23 @@ impl Xls {
             {
                 return Ok(None);
             }
-            if props.cell_decimal().is_some()
-                || props.iter().any(|(k, _)| {
-                    k.eq_ignore_ascii_case("type") || k.eq_ignore_ascii_case("numberformat")
-                })
-            {
-                return Ok(None);
-            }
-            let admitted = admit_cell_property(props, limits)?;
+            let admitted = if props.iter().any(|(k, _)| k.eq_ignore_ascii_case("type")) {
+                let (plan, format) = super::typed::prepare(self, props, limits)?;
+                // Dates can supply an implicit number format, which needs the XF edit.
+                if format.is_some() {
+                    return Ok(None);
+                }
+                plan
+            } else {
+                if props.cell_decimal().is_some()
+                    || props
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("numberformat"))
+                {
+                    return Ok(None);
+                }
+                admit_cell_property(props, limits)?
+            };
             // Formula writes keep the ordinary handler: each one is a
             // removal and an authored Formula, not a scalar staging.
             if matches!(

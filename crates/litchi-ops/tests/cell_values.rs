@@ -100,3 +100,25 @@ fn numbers_honors_native_text_without_offering_a_text_format_write() {
     let cell = serde_json::to_value(after.get(at).unwrap().view()).unwrap();
     assert_eq!(cell["format"]["value"], "007");
 }
+
+#[cfg(feature = "xls")]
+#[test]
+fn xls_explicit_scalars_share_one_edit_and_undo() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Xls).unwrap();
+    let before = file.to_bytes().unwrap();
+    let edit = file
+        .edit(|tx| {
+            for (address, props) in [
+                ("/Sheet1/A1", [("type", "number"), ("value", "3")]),
+                ("/Sheet1/A2", [("value", "007"), ("type", "string")]),
+                ("/Sheet1/A3", [("type", "boolean"), ("value", "1")]),
+            ] {
+                tx.set(address, Props::from_wire(props))?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert_eq!(edit.diagnostics().commits(), 1);
+    let undo = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(undo.to_bytes().unwrap(), before);
+}
