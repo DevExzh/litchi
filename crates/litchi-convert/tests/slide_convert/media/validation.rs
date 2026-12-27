@@ -141,3 +141,87 @@ fn unrecognized_encoding_keeps_the_container_with_a_finding() {
         );
     }
 }
+
+#[test]
+fn a_damaged_sound_does_not_hide_its_neighbours() {
+    use litchi_convert::{Location, ShapeContainer};
+    use litchi_ppt::external_media::{EmbeddedWav, Media, Object};
+
+    let mut builder = litchi_ppt::writer::Builder::new();
+    for (i, name) in ["intro.wav", "chime.wav", "outro.wav"]
+        .into_iter()
+        .enumerate()
+    {
+        let slide = builder.add_slide().unwrap();
+        let mut bytes = WAV.to_vec();
+        bytes[44] = i as u8;
+        let sound_id = builder.add_embedded_sound(name, bytes).unwrap();
+        let frame = Object::EmbeddedWav(EmbeddedWav {
+            media: Media {
+                id: 1,
+                loop_playback: false,
+                rewind_after_playing: false,
+                narration: false,
+                unused: [0; 2],
+            },
+            sound_id: Some(sound_id.get()),
+            duration_ms: 0,
+        });
+        builder
+            .add_external_media(slide, 10, 10, 50, 50, frame)
+            .unwrap();
+    }
+    let original = builder.build().unwrap().to_bytes().unwrap();
+    let at = original.windows(WAV.len()).position(|w| w == WAV).unwrap();
+    for byte in [0, 4] {
+        let mut ppt = original.clone();
+        ppt[at + byte] = 0;
+        let result = convert_ok(&ppt, FileFormat::Pptx, "damaged middle sound");
+        let mut parts = wave_parts(&result.output);
+        parts.sort();
+        assert_eq!(parts.len(), 2);
+        for (part, value) in parts.iter().zip([0, 2]) {
+            let mut expected = WAV.to_vec();
+            expected[44] = value;
+            assert_eq!(part, &expected);
+        }
+        let mut losses = result.report.findings_in(Category::Media);
+        let dropped = losses.next().unwrap();
+        assert_eq!(dropped.severity, Severity::Dropped);
+        assert!(dropped.to_string().contains("chime.wav"));
+        assert!(matches!(
+            dropped.location,
+            Location::Shape {
+                container: ShapeContainer::Slide(1),
+                ..
+            }
+        ));
+        assert!(losses.next().is_none());
+        let pres = litchi_ppt::Package::from_bytes(&ppt)
+            .unwrap()
+            .presentation()
+            .unwrap();
+        assert_eq!(pres.external_media().unwrap().unwrap().objects.len(), 3);
+        let inventory = pres.sound_inventory().unwrap().unwrap();
+        assert_eq!(inventory.sounds.len(), 3);
+        assert_eq!(inventory.sounds[1].name, "chime.wav");
+        assert!(inventory.sounds[1].data.is_empty());
+        assert!(pres.embedded_sounds().is_err());
+        assert!(matches!(
+            convert(&ppt, FileFormat::Pptx, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { finding }) if finding.location == dropped.location
+                && finding.to_string().contains("chime.wav")
+        ));
+        let report = litchi_ppt::validate_source(
+            std::sync::Arc::new(litchi_core::OwnedSource::new(ppt)),
+            litchi_ppt::validation::Limits::default(),
+        )
+        .unwrap();
+        assert!(
+            report
+                .issues()
+                .iter()
+                .any(|issue| issue.code() == "ppt.record.sound_invalid")
+        );
+    }
+}

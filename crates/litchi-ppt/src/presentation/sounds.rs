@@ -15,6 +15,22 @@ impl Presentation {
     ///
     /// Returns an error if the operation fails.
     pub fn embedded_sounds(&self) -> Result<Option<Collection<'_>>> {
+        self.sound_record()?.map(Collection::parse).transpose()
+    }
+
+    /// List embedded sounds even when an individual audio container is damaged.
+    ///
+    /// A damaged sound retains its name and identifier with an empty data slice.
+    /// Use [`Self::embedded_sounds`] to require valid audio containers throughout.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed records, ambiguous identifiers or exceeded limits.
+    pub fn sound_inventory(&self) -> Result<Option<Collection<'_>>> {
+        self.sound_record()?.map(Collection::inventory).transpose()
+    }
+
+    fn sound_record(&self) -> Result<Option<&crate::Record>> {
         let document = self.live_document_ref()?;
         let mut collections = document
             .children
@@ -28,7 +44,7 @@ impl Presentation {
                 "PowerPoint document has multiple SoundCollection containers".to_string(),
             ));
         }
-        Collection::parse(collection).map(Some)
+        Ok(Some(collection))
     }
 
     /// Validate every shape, text-range, and outline-text sound reference.

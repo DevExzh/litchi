@@ -21,6 +21,14 @@ impl<'a> Collection<'a> {
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn parse(record: &'a Record) -> Result<Self> {
+        let collection = Self::inventory(record)?;
+        if collection.sounds.iter().any(|sound| sound.data.is_empty()) {
+            return corrupted("SoundDataBlob has an invalid RIFF/WAVE or FORM/AIFF header");
+        }
+        Ok(collection)
+    }
+
+    pub(crate) fn inventory(record: &'a Record) -> Result<Self> {
         require_header(
             record.version,
             record.instance,
@@ -73,7 +81,7 @@ impl<'a> Collection<'a> {
                 RecordType::Sound,
                 "SoundContainer",
             )?;
-            let parsed = parse_sound(sound.data)?;
+            let mut parsed = parse_sound(sound.data)?;
             if parsed.id > sound_id_seed {
                 return corrupted(format!(
                     "sound ID {} exceeds soundIdSeed {sound_id_seed}",
@@ -88,6 +96,10 @@ impl<'a> Collection<'a> {
             })?;
             if aggregate > MAX_AGGREGATE_SOUND_BYTES {
                 return corrupted("embedded sounds exceed 256 MiB aggregate");
+            }
+            // Charge the complete blob first, including any unusable bytes.
+            if !valid_audio_header(parsed.data) {
+                parsed.data = &[];
             }
             sounds.push(parsed);
         }
@@ -199,7 +211,6 @@ fn parse_sound(data: &[u8]) -> Result<Sound<'_>> {
     if child.data.len() > MAX_SOUND_BYTES {
         return corrupted("embedded sound exceeds 64 MiB");
     }
-    validate_audio_signature(child.data)?;
     if offset != data.len() {
         return corrupted("SoundContainer has trailing or out-of-order child records");
     }
@@ -285,14 +296,13 @@ fn parse_cstring(
     Ok(value)
 }
 
-fn validate_audio_signature(data: &[u8]) -> Result<()> {
-    let wave = data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WAVE";
-    let aiff =
-        data.len() >= 12 && &data[..4] == b"FORM" && matches!(&data[8..12], b"AIFF" | b"AIFC");
-    if !wave && !aiff {
-        return corrupted("SoundDataBlob is not a RIFF/WAVE or FORM/AIFF container");
-    }
-    Ok(())
+fn valid_audio_header(data: &[u8]) -> bool {
+    data.len() >= 12
+        && match (&data[..4], &data[8..12]) {
+            (b"RIFF", b"WAVE") => data[4..8] == ((data.len() - 8) as u32).to_le_bytes(),
+            (b"FORM", b"AIFF" | b"AIFC") => true,
+            _ => false,
+        }
 }
 
 fn require_header(

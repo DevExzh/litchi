@@ -659,7 +659,7 @@ impl Presentation {
             return Ok(None);
         };
         let _ = OleCollection::parse(document, &source_limits)?;
-        let sounds = self.embedded_sounds()?;
+        let sounds = self.sound_inventory()?;
         media.validate_sound_collection(sounds.as_ref())?;
         Ok(Some(media))
     }

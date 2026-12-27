@@ -52,7 +52,8 @@ pub struct Sound<'a> {
     pub extension: Option<String>,
     /// Optional built-in description from `SoundBuiltinIdAtom`.
     pub builtin_id: Option<BuiltinId>,
-    /// Borrowed WAV or AIFF bytes from `SoundDataBlob`.
+    /// Borrowed WAV or AIFF bytes from `SoundDataBlob`. An empty slice in
+    /// [`crate::Presentation::sound_inventory`] indicates a damaged header.
     pub data: &'a [u8],
 }
 
