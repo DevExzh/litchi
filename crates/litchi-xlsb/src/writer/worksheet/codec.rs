@@ -337,7 +337,7 @@ impl Worksheet {
                 formula: if let Some(formula) = &cell.formula_binary {
                     formula.clone()
                 } else {
-                    crate::package::formula::text::Compiler::compile(formula)?
+                    crate::package::formula::text::Compiler::compile_array(formula, None)?
                 },
                 always_calculate: cached_value.is_none(),
             });

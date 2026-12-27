@@ -6,7 +6,8 @@ use std::cell::RefCell;
 
 use super::super::{ParsedFormula, Result};
 use super::compiler::Compiler;
-use super::model::CompilationContext;
+use super::model::{CompilationContext, FormulaEncoding};
+use litchi_sheet::formula::classes::Slot;
 
 /// The worksheet names and defined names a builder workbook will hold.
 ///
@@ -77,6 +78,21 @@ impl BuilderContext {
         current_sheet: u32,
         origin: Option<(u32, u32)>,
     ) -> Result<ParsedFormula> {
+        self.compile_in(formula, current_sheet, origin, Slot::root(false, false))
+    }
+
+    /// Compile using the operand class expected by a cell, name or rule.
+    /// An origin encodes references relative to the first target.
+    ///
+    /// # Errors
+    /// Returns the same resolution and formula errors as [`Self::compile`].
+    pub fn compile_in(
+        &self,
+        formula: &str,
+        current_sheet: u32,
+        origin: Option<(u32, u32)>,
+        root: Slot,
+    ) -> Result<ParsedFormula> {
         let ranges = RefCell::new(Vec::new());
         let context = CompilationContext {
             worksheet_names: &self.worksheet_names,
@@ -89,8 +105,13 @@ impl BuilderContext {
             current_sheet,
         };
         let parsed = match origin {
-            Some((row, col)) => Compiler::compile_shared_with_context(formula, row, col, &context)?,
-            None => Compiler::compile_with_context(formula, &context)?,
+            Some((row, col)) => Compiler::compile_rule(formula, row, col, Some(&context), root)?,
+            None => Compiler::compile_with_encoding(
+                formula,
+                FormulaEncoding::Cell,
+                Some(&context),
+                root,
+            )?,
         };
         if !ranges.borrow().is_empty() {
             return Err(crate::package::error::Error::UnsupportedFeature(

@@ -589,8 +589,12 @@ impl Edit {
         for rule in &mut format.rules {
             if rule.formulas.is_empty() && !rule.formula_texts.is_empty() {
                 for text in &rule.formula_texts {
-                    let compiled = crate::package::formula::text::Compiler::compile_shared(
-                        text, base.0, base.1,
+                    let compiled = crate::package::formula::text::Compiler::compile_rule(
+                        text,
+                        base.0,
+                        base.1,
+                        None,
+                        litchi_sheet::formula::classes::Slot::root(false, true),
                     )?;
                     rule.formulas.push(compiled.rgce);
                     rule.formula_extras.push(compiled.rgcb);
@@ -846,7 +850,7 @@ fn map_authoring_error(error: super::Error) -> PackageError {
 
 /// The cell `(row, column)` the relative references of a format count from:
 /// the smallest row and column over all its ranges.
-fn origin(format: &Formatting) -> Result<(u32, u32)> {
+pub(crate) fn origin(format: &Formatting) -> Result<(u32, u32)> {
     let mut cells = Vec::new();
     for range in format
         .ranges

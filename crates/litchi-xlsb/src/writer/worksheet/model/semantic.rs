@@ -354,7 +354,8 @@ impl Worksheet {
         formula: &str,
     ) -> Result<()> {
         let range = Range::new(row_first, row_last, col_first, col_last)?;
-        let definition = match crate::package::formula::text::Compiler::compile(formula) {
+        let definition = match crate::package::formula::text::Compiler::compile_array(formula, None)
+        {
             Ok(definition) => definition,
             Err(error) if formula_requires_context_free_authoring(&error) => {
                 crate::package::formula::text::Compiler::compile("0")?

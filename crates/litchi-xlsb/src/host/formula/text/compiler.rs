@@ -75,13 +75,26 @@ impl<'a> Compiler<'a> {
         )
     }
 
+    pub(crate) fn compile_array(
+        formula: &'a str,
+        context: Option<&'a CompilationContext<'a>>,
+    ) -> Result<ParsedFormula> {
+        Self::compile_with_encoding(
+            formula,
+            FormulaEncoding::Cell,
+            context,
+            Slot::root(false, true),
+        )
+    }
+
     /// Validation operands use offsets from the first target, but unlike
     /// shared cell formulas they can contain array constants.
-    pub(crate) fn compile_validation(
+    pub(crate) fn compile_rule(
         formula: &'a str,
         base_row: u32,
         base_col: u32,
         context: Option<&'a CompilationContext<'a>>,
+        root: Slot,
     ) -> Result<ParsedFormula> {
         Self::compile_with_encoding(
             formula,
@@ -91,7 +104,7 @@ impl<'a> Compiler<'a> {
                 shared: false,
             },
             context,
-            Slot::root(false, false),
+            root,
         )
     }
 

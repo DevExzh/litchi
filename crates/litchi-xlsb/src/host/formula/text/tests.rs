@@ -22,3 +22,66 @@ fn whole_column_calls_match_excel() {
     }
     assert!(data.is_empty());
 }
+
+#[test]
+fn classes_follow_the_formula_owner_and_nested_calls() {
+    use super::BuilderContext;
+    use litchi_sheet::formula::classes::Slot;
+    let context = BuilderContext::new(vec!["Data".to_owned()]);
+    let cell = Slot::root(false, false);
+    let array = Slot::root(false, true);
+    let list = Slot::root(true, false);
+    let name = Slot::root(true, true);
+    for (root, origin, text, expected) in [
+        (cell, None, "SUM(ABS(A1:A2))", &[0x45, 0x41][..]),
+        (array, None, "SUM(ABS(A1:A2))", &[0x65, 0x61]),
+        (array, Some((0, 0)), "SUM(ABS(A1:A2))", &[0x6d, 0x61]),
+        (cell, Some((0, 0)), "SUM(ABS(A1:A2))", &[0x4d, 0x41]),
+        (
+            list,
+            Some((0, 0)),
+            "IF(A1,B1:B2,A1:A2)",
+            &[0x4c, 0x2d, 0x2d, 0x22],
+        ),
+        (
+            name,
+            None,
+            "IFERROR(Data!$A$1,Data!$A$2)",
+            &[0x7a, 0x3a, 0x61],
+        ),
+        (
+            cell,
+            None,
+            "SUMPRODUCT(IFERROR(A1:A2,B1:B2))",
+            &[0x45, 0x25, 0x61, 0x42],
+        ),
+        (
+            cell,
+            None,
+            "SUMPRODUCT(ABS(A1:A2),B1:B2)",
+            &[0x65, 0x61, 0x65, 0x42],
+        ),
+        (
+            cell,
+            None,
+            "NETWORKDAYS({1,2},{1,2},{1,2})",
+            &[0x40, 0x40, 0x60, 0x42],
+        ),
+    ] {
+        let parsed = context.compile_in(text, 0, origin, root).unwrap();
+        let tokens =
+            Parser::with_base_cell_and_extra(&parsed.rgce, &parsed.rgcb, 0, 0, Limits::DEFAULT)
+                .parse_spanned()
+                .unwrap();
+        let classes: Vec<_> = tokens
+            .iter()
+            .map(|(_, s)| parsed.rgce[s.start])
+            .filter(|b| *b >= 0x20)
+            .collect();
+        assert_eq!(classes, expected, "{root:?} {text}");
+    }
+    assert_eq!(
+        context.compile("Data!A:A", 0).unwrap(),
+        context.compile("Data!A$1:A$1048576", 0).unwrap()
+    );
+}
