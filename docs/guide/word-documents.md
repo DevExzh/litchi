@@ -179,7 +179,8 @@ the current formatting alone would lose previous settings.
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
-also works as a review target. Read it again after edits that shift positions.
+also works as a review target. Keep the XML names and their casing exactly
+as returned. Read the path again after edits that shift positions.
 For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
 Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
 rejects them together. A single `get` still requires a unique match.
