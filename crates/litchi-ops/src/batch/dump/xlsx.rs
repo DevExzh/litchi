@@ -401,10 +401,44 @@ impl Sheets {
         create
     }
 
+    /// Leave out the merged ranges that the added pivots make themselves.
+    #[cold]
+    fn omit_pivot_merges(&mut self, pivots: &[(usize, litchi_xlsx::Rect)]) {
+        self.items.retain_mut(|item| {
+            let Some(list) = item.props.get(Key::wire("merge")) else {
+                return true;
+            };
+            let areas = list.as_text().unwrap_or_default().split(',');
+            let rest: Vec<_> = areas
+                .filter(|area| {
+                    let area = litchi_xlsx::Rect::from_a1(area);
+                    !area.is_ok_and(|area| {
+                        let mut pivots = pivots.iter();
+                        pivots
+                            .any(|(sheet, all)| *sheet == item.index && all.contains(area.start()))
+                    })
+                })
+                .collect();
+            let rest = rest.join(",");
+            let keep = !rest.is_empty();
+            item.props = Props::new().with(Key::wire("merge"), rest);
+            keep
+        });
+    }
+
     /// Add the optional commands to those of the grid, in the order that a
-    /// replay needs, as far as it takes them.
+    /// replay needs, as far as it takes them. `pivots` are the areas of the
+    /// pivots that `out` adds.
     #[inline(never)]
-    pub(super) fn finish(mut self, out: &mut Out, book: &crate::format::xlsx::Node<'_>) {
+    pub(super) fn finish(
+        mut self,
+        out: &mut Out,
+        book: &crate::format::xlsx::Node<'_>,
+        pivots: &[(usize, litchi_xlsx::Rect)],
+    ) {
+        if !pivots.is_empty() {
+            self.omit_pivot_merges(pivots);
+        }
         out.warnings.append(&mut self.warnings);
         let mut labels = Vec::new();
         self.make_room(out, &mut labels);

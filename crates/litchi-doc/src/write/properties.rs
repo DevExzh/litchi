@@ -239,7 +239,7 @@ impl Paragraph {
             .windows(2)
             .all(|pair| pair[0].position < pair[1].position);
         if !sorted {
-            tabs.sort_by_key(|tab| tab.position);
+            litchi_core::private::sort_by_key(&mut tabs, |tab| tab.position);
             tabs.dedup_by_key(|tab| tab.position);
         }
         tabs.truncate(MAX_TABS);
