@@ -294,8 +294,8 @@ impl Prefixes {
     pub(crate) fn shadowed(&self, ns: Ns) -> bool {
         self.scope
             .as_ref()
-            .and_then(|b| b.0.get(self.prefix(ns).as_bytes()))
-            .is_some_and(|held| *held != Some(ns))
+            .and_then(|b| b.index(self.prefix(ns)))
+            .is_some_and(|held| held != ns.slot())
     }
 
     /// Namespace declarations apply to the element carrying them, not to siblings.
@@ -477,7 +477,7 @@ pub(crate) fn attribute<'a>(
 /// The empty key binds unprefixed elements only. A local rebinding to
 /// an unrelated URI masks any inherited binding for that name.
 #[derive(Default, Clone, Debug)]
-pub(crate) struct Bindings(std::collections::HashMap<Box<[u8]>, Option<Ns>>);
+pub(crate) struct Bindings(std::collections::HashMap<String, usize>);
 
 impl Bindings {
     pub(crate) fn new(root: &str, catalog: &str) -> Self {
@@ -502,7 +502,6 @@ impl Bindings {
             let ns = [Ns::Style, Ns::Svg, Ns::Fo, Ns::Office, Ns::Loext]
                 .into_iter()
                 .find(|n| n.uri() == value);
-            let key = prefix.as_bytes();
             if let Some(bound) = preferred.as_deref_mut()
                 && !prefix.is_empty()
                 && let Some(n) = ns
@@ -511,25 +510,32 @@ impl Bindings {
                 bound[n.slot()] = Some(prefix.into());
             }
             if ns.is_some()
-                || self.0.contains_key(key)
-                || outer.is_some_and(|n| n.0.contains_key(key))
+                || self.index(prefix).is_some()
+                || outer.is_some_and(|n| n.index(prefix).is_some())
                 || preferred.is_some() && matches!(prefix, "fo" | "style" | "loext")
             {
-                self.0.insert(key.into(), ns);
+                // Reuse the string-to-index map used by style names. The
+                // end index masks an outer binding to an unrelated URI.
+                self.0
+                    .insert(prefix.into(), ns.map_or(Ns::ALL.len(), Ns::slot));
             }
         }
     }
 
+    #[inline(never)]
+    fn index(&self, prefix: &str) -> Option<usize> {
+        self.0.get(prefix).copied()
+    }
+
+    #[inline(never)]
     fn lookup(&self, prefix: &[u8], outer: Option<&Self>) -> Option<Ns> {
-        self.0
-            .get(prefix)
-            .or_else(|| outer?.0.get(prefix))
-            .copied()
-            .flatten()
+        let prefix = std::str::from_utf8(prefix).ok()?;
+        let slot = self.index(prefix).or_else(|| outer?.index(prefix))?;
+        Ns::ALL.get(slot).copied()
     }
 
     pub(crate) fn binds(&self, prefix: &str, ns: Ns) -> bool {
-        self.lookup(prefix.as_bytes(), None) == Some(ns)
+        self.index(prefix) == Some(ns.slot())
     }
 
     #[inline(never)]
@@ -549,6 +555,7 @@ impl Bindings {
         suffix == local.as_bytes() && self.lookup(key, outer) == Some(ns)
     }
 
+    #[inline(never)]
     pub(crate) fn face<'t>(&'t self, tag: &'t str) -> Face<'t> {
         let mut local = Self::default();
         if tag.contains("xmlns") {
