@@ -1,6 +1,7 @@
 //! Patch only the address fields of parser-validated formula tokens.
 
-use super::results::Name;
+use super::effect::{Name, SINGLE, future};
+use super::results::Effects;
 use super::{Action, Result, Shift, get, kind, put, refused};
 use crate::formula::{Parser, Token, ptg_types};
 use crate::package::formula::SupportingLink;
@@ -23,6 +24,10 @@ pub(super) enum Place {
 #[derive(Clone, Copy)]
 pub(super) struct Use {
     pub(super) applies: bool,
+    /// Its address or that of a part of it changes.
+    pub(super) moved: bool,
+    /// It stands for an area.
+    pub(super) area: bool,
     /// An area that gives one value, chosen by the position of the formula.
     pub(super) picks: bool,
     pub(super) place: Place,
@@ -62,13 +67,15 @@ impl Shift<'_> {
         }
     }
 
-    /// Shift the references of a record. Returns what that does to its formula.
+    /// Shift the references of a record. `still` tells that the cell with the
+    /// formula keeps its address. Returns what that does to its formula.
     pub(super) fn formulas(
         &self,
         k: Kind,
         data: &mut [u8],
         local: bool,
-        names: &[Name],
+        still: bool,
+        effects: &Effects,
     ) -> Result<Name> {
         let mut affected = Name::default();
         let scope = if k == kind::NAME {
@@ -86,6 +93,7 @@ impl Shift<'_> {
                 if tokens.len() != 5 || extra.len() != 4 {
                     return Err(unsupported());
                 }
+                affected.group = true;
                 if local {
                     let offset = if self.rows {
                         tokens.start + 1
@@ -100,14 +108,12 @@ impl Shift<'_> {
                 .parse_spanned()
                 .map_err(|_error| unsupported())?;
             let mut uses = Vec::with_capacity(parsed.len());
+            let single = parsed
+                .iter()
+                .any(|(token, _)| future(self.context, token) == Some(SINGLE));
             for (token, span) in &parsed {
-                uses.push(Use {
-                    applies: false,
-                    picks: matches!(token, Token::Name(_))
-                        && data[tokens.start + span.start] & 0x60 == 0x40,
-                    place: Place::Kept,
-                    lines: (0, 0),
-                });
+                let class = data[tokens.start + span.start] & 0x60;
+                uses.push(self.outline(token, class == 0x40 || single, effects));
                 let (area, xti) = match token {
                     Token::CellRef { .. } => (false, None),
                     Token::AreaRef { .. } => (true, None),
@@ -170,7 +176,8 @@ impl Shift<'_> {
                     continue;
                 };
                 usage.applies = applies;
-                usage.picks = area && data[start] & 0x60 == 0x40;
+                usage.area = area;
+                usage.picks = area && (class == 0x40 || single);
                 if !applies {
                     continue;
                 }
@@ -188,8 +195,11 @@ impl Shift<'_> {
                     return Err(unsupported());
                 }
                 usage.lines = (a, b);
+                // The formula picks along the other axis.
+                usage.picks &= a != b;
                 if a == 0 && b == self.limit() - 1 {
                     usage.place = Place::Resized;
+                    usage.moved = true;
                     continue;
                 }
                 let Some((new_a, new_b)) = self.interval(a, b)? else {
@@ -204,18 +214,24 @@ impl Shift<'_> {
                     data[start] = data[start] & 0x60 | opcode & 0x1f;
                     data[loc..tokens.start + span.end].fill(0);
                     usage.place = Place::Gone;
+                    usage.moved = true;
+                    affected.text = true;
                     continue;
                 };
                 if new_a >= self.limit() {
                     return Err(unsupported());
                 }
-                if new_b - new_a != b - a
+                // The sheet has no cells for the end of a shifted area.
+                let end = new_b.min(self.limit() - 1);
+                if end - new_a != b - a
                     || matches!(self.action, Action::Move(to) if a != b
                         && a <= self.at.min(to) && b >= self.at.max(to))
                 {
                     usage.place = Place::Resized;
                 }
-                for (offset, n) in [(first, new_a), (last, new_b.min(self.limit() - 1))] {
+                usage.moved = usage.place == Place::Resized || new_a != a;
+                affected.text |= new_a != a || end != b;
+                for (offset, n) in [(first, new_a), (last, end)] {
                     if self.rows {
                         put(data, offset, n)?
                     } else {
@@ -224,15 +240,11 @@ impl Shift<'_> {
                     }
                 }
             }
-            // A defined name can be used on any sheet.
-            let at_edit = (k != kind::NAME).then_some(local);
-            affected.changed |= self.affects(&parsed, &uses, names, at_edit);
-            for ((token, _), usage) in parsed.iter().zip(&uses) {
-                if matches!(token, Token::AreaRef { .. } | Token::AreaRef3d { .. }) {
-                    affected.area = affected.area.or(Some(usage.applies));
-                } else if let Some(n) = token.name_ordinal() {
-                    affected.area = affected.area.or(names.get(n).and_then(|n| n.area));
-                }
+            if k == kind::NAME {
+                self.define(&parsed, &uses, &mut affected);
+            } else {
+                let is_error = k == kind::FMLA_ERROR;
+                affected.changed |= self.affects(&parsed, &uses, Some(local), still, is_error);
             }
         }
         Ok(affected)

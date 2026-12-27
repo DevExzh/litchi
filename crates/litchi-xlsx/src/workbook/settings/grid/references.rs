@@ -11,6 +11,18 @@ impl Shift<'_> {
         litchi_sheet::grid::interval((a, b), self.at, self.count, self.insert, self.live)
     }
 
+    /// Whether an area given by its first and last row and column gets another
+    /// address.
+    pub(super) fn moves(self, (top, left, bottom, right): (u32, u32, u32, u32)) -> bool {
+        let (a, b) = if self.rows {
+            (top, bottom)
+        } else {
+            (left, right)
+        };
+        let whole = a == 0 && b == self.limit() - 1;
+        !whole && self.interval(a, b) != Some((a, b))
+    }
+
     pub(super) fn boundary(self, at: u32) -> u32 {
         litchi_sheet::grid::boundary(at, self.at, self.count, self.live)
     }

@@ -387,13 +387,18 @@ fn linked_drawings_on_other_sheets_block_all_grid_edits() {
 }
 
 #[test]
-fn shape_links_to_cells_block_grid_edits_but_web_links_do_not() {
+fn shape_links_block_grid_edits_only_if_their_cells_move() {
     use litchi_opc::{OpcPackage, PackURI, PackageWriter};
     const LINK: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
     let bytes = include_bytes!("../../../test-data/poi/test-data/spreadsheet/WithTextBox.xlsb");
     let name = "/xl/drawings/drawing1.xml";
-    for target in ["#Sheet2!B2", "https://example.com/#Sheet2!B2"] {
+    for (target, moves) in [
+        ("#Sheet2!B2", true),
+        ("#Sheet1!B2", false),
+        ("#Spot", false),
+        ("https://example.com/#Sheet2!B2", false),
+    ] {
         let mut opc = OpcPackage::from_bytes(bytes, Default::default()).unwrap();
         let rels = opc
             .get_part_mut(&PackURI::new(name).unwrap())
@@ -411,7 +416,7 @@ fn shape_links_to_cells_block_grid_edits_but_web_links_do_not() {
             book.remove("/Sheet2/row[2]").map(|_| ()),
             book.move_to("/Sheet2/row[2]", 2usize).map(|_| ()),
         ] {
-            if target.starts_with('#') {
+            if moves {
                 let err = result.unwrap_err();
                 assert_eq!(err.code(), Code::UnsupportedCapability);
                 assert!(
@@ -423,6 +428,24 @@ fn shape_links_to_cells_block_grid_edits_but_web_links_do_not() {
             }
         }
     }
+}
+
+#[test]
+fn cell_links_block_grid_edits_only_if_their_cells_move() {
+    let book = new()
+        .set(
+            "/Sheet1/A1",
+            props! {Key::wire("value") => "go", Key::wire("link") => "#Sheet1!B5"},
+        )
+        .unwrap();
+    book.apply(add("row", Some(5), Props::new())).unwrap();
+    book.apply(add("column", Some(2), Props::new())).unwrap();
+    let error = book
+        .apply(add("row", Some(2), Props::new()))
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+    assert!(error.message().contains("Sheet1!B5"), "{error}");
 }
 
 #[cfg(feature = "eval")]

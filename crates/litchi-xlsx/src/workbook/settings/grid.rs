@@ -152,7 +152,10 @@ impl Package {
                 },
                 "drawing" => {
                     let part = self.opc().get_part(&rel.target_partname()?)?;
-                    markup::drawing(part.blob(), true).map_err(unsupported)?;
+                    litchi_spreadsheet_drawing::grid::drawing(part.blob(), true, name, &|area| {
+                        shift.moves(area)
+                    })
+                    .map_err(unsupported)?;
                 },
                 _ => {
                     return Err(unsupported(
@@ -163,7 +166,7 @@ impl Package {
         }
         let whole = !matches!(change, Change::Cells { .. });
         if whole {
-            markup::check_parts(self.opc(), sheets, sheet)?;
+            markup::check_parts(self.opc(), sheets, sheet, shift)?;
         }
         let mut changed = false;
         let mut strings = raw::strings::edit::References::default();

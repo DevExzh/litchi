@@ -2,10 +2,10 @@
 //! grid scanner can process with their base SpreadsheetML counterparts.
 
 use super::guard::{REVISION, X14, X15};
-use super::{GridResult, unsupported};
+use super::{GridResult, Shift, unsupported};
 use crate::workbook::model::SheetData;
 use litchi_sheet::formula::{Expr, SheetScope, Target, text};
-pub(super) use litchi_spreadsheet_drawing::grid::drawing;
+use litchi_spreadsheet_drawing::grid;
 use std::sync::Arc;
 
 const XM: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
@@ -40,7 +40,10 @@ pub(super) fn check_parts(
     opc: &litchi_opc::OpcPackage,
     sheets: &[Arc<SheetData>],
     sheet: usize,
+    shift: Shift<'_>,
 ) -> crate::Result<()> {
+    let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
+    let moves = |area| shift.moves(area);
     for part in opc.iter_parts() {
         let ty = part.content_type();
         static BLOCKED: [(&str, &str); 6] = [
@@ -61,10 +64,11 @@ pub(super) fn check_parts(
         }
         // Inspect linked drawings on unedited sheets too. A shape or form
         // control can refer to cells on any worksheet.
-        if litchi_spreadsheet_drawing::grid::is_drawing(ty, part.partname().as_str()) {
-            drawing(opc.get_part(part.partname())?.blob(), false).map_err(unsupported)?;
+        if grid::is_drawing(ty, part.partname().as_str()) {
+            grid::drawing(opc.get_part(part.partname())?.blob(), false, name, &moves)
+                .map_err(unsupported)?;
         }
-        if let Some(link) = litchi_spreadsheet_drawing::grid::internal_link(part.rels()) {
+        if let Some(link) = grid::moved_link(part.rels(), name, &moves) {
             return Err(crate::Error::InternalLink {
                 part: part.partname().to_string(),
                 target: link.to_owned(),

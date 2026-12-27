@@ -201,15 +201,32 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
             ty.to_owned(),
             xml.as_bytes().to_vec(),
         )));
-        assert!(super::markup::check_parts(&pkg, &[], 0).is_err(), "{xml}");
+        assert!(
+            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2).is_err(),
+            "{xml}"
+        );
     }
 }
 
+/// One new row before the second one.
+const ROW_BEFORE_2: Shift<'static> = Shift {
+    live: &[],
+    at: 1,
+    count: 1,
+    rows: true,
+    insert: true,
+};
+
 #[test]
-fn shape_links_to_cells_are_checked_and_web_links_are_kept() {
+fn shape_links_are_refused_only_if_their_cells_move() {
     use litchi_opc::{BlobPart, OpcPackage, PackURI, constants};
-    for (target, internal) in [
+    let package = crate::Package::new().unwrap();
+    let sheets = &package.workbook_ref().inner.sheets;
+    for (target, moved) in [
         ("#Sheet1!B2", true),
+        ("#Sheet1!B1", false),
+        ("#Menu!B2", false),
+        ("#Spot", false),
         ("https://example.com/#Sheet1!B2", false),
         ("other.xlsx#Sheet1!B2", false),
     ] {
@@ -224,11 +241,11 @@ fn shape_links_to_cells_are_checked_and_web_links_are_kept() {
             .unwrap()
             .rels_mut()
             .get_or_add_ext_rel(constants::relationship_type::HYPERLINK, target);
-        match super::markup::check_parts(&pkg, &[], 0) {
-            Ok(()) => assert!(!internal, "{target}"),
+        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2) {
+            Ok(()) => assert!(!moved, "{target}"),
             Err(error) => {
                 let text = error.to_string();
-                assert!(internal && text.contains(target) && text.contains("drawing1.xml"));
+                assert!(moved && text.contains(target) && text.contains("drawing1.xml"));
             },
         }
     }
@@ -422,7 +439,8 @@ fn frozen_view_and_filter_keep_their_headers() {
 
 #[test]
 fn empty_drawings_and_inert_shape_attributes_do_not_block_edits() {
-    use super::markup::drawing;
+    let drawing =
+        |xml: &[u8], local| litchi_spreadsheet_drawing::grid::drawing(xml, local, "", &|_| true);
     assert!(drawing(br#"<xdr:wsDr xmlns:xdr="urn:drawing"/>"#, true).is_ok());
     let shape = br#"<xdr:wsDr><xdr:oneCellAnchor><xdr:sp macro='' textlink = ""/></xdr:oneCellAnchor></xdr:wsDr>"#;
     assert!(drawing(shape, false).is_ok());
@@ -450,7 +468,7 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
                 ct::SML_TABLE.to_owned(),
                 xml.into_bytes(),
             )));
-            let result = super::markup::check_parts(&pkg, sheets, 0);
+            let result = super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2);
             if formula.starts_with('\'') {
                 let message = result.unwrap_err().to_string();
                 assert!(

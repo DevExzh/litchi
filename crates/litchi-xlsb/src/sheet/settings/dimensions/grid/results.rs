@@ -7,8 +7,8 @@
     reason = "only the tokens that name cells matter here; the shift refuses unknown ones"
 )]
 
-use super::formulas::{Place, Use};
-use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
+use super::effect::{ANCHOR, Name, OFFSET, future, is_own_name};
+use super::{Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
 use crate::cell_values::CellError;
 use crate::formula::{BinaryOperator, Parser, TableColumns, TableRowType, Token, ptg_types};
 use crate::package::formula::SupportingLink;
@@ -33,15 +33,6 @@ pub enum FormulaResult {
     Text(String),
 }
 
-/// The effect of an edit on one formula or defined name.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Name {
-    /// It can have another meaning or result.
-    pub(super) changed: bool,
-    /// Whether the area it names, if any, is on the edited sheet.
-    pub(super) area: Option<bool>,
-}
-
 /// What an edit changes besides the addresses in its parts.
 #[derive(Default)]
 pub(super) struct Effects {
@@ -50,173 +41,19 @@ pub(super) struct Effects {
     /// Tab whose stream is read.
     pub(super) sheet: usize,
     pub(super) names: Vec<Name>,
+    /// The names as read by the current pass over the workbook part.
+    pub(super) found: Vec<Name>,
+    /// Tables of the edited sheet that change their place.
+    pub(super) tables: Vec<u32>,
+    /// Whether a formula can show the text of others, and the formulas whose
+    /// text the edit changed.
+    pub(super) shows_text: bool,
+    texts: BTreeSet<u64>,
     /// Formulas that need a new result, see [`pack`].
     cells: BTreeSet<u64>,
 }
 
-// Functions of [MS-XLS] 2.5.198.17, which [MS-XLSB] shares. The first group
-// skips blank cells and ignores the order of its arguments. The second also
-// pairs the cells of several areas, which must keep the same shape.
-const AGGREGATES: [u16; 13] = [0, 4, 5, 6, 7, 12, 46, 169, 183, 227, 325, 326, 344];
-const PAIRED: [u16; 5] = [228, 345, 482, 483, 484];
-const SUMIF: u16 = 345;
-const AVERAGEIF: u16 = 483;
-const HLOOKUP: u16 = 101;
-const VLOOKUP: u16 = 102;
-/// ROW, COLUMN, OFFSET, CELL: the address itself matters.
-const POSITION: [u16; 4] = [8, 9, 78, 125];
-const OFFSET: u16 = 78;
-const INDIRECT: u16 = 148;
-/// A function named by its first operand.
-const NAMED: u16 = 255;
-
 impl Shift<'_> {
-    /// Whether this edit alone, without its effect on other cells, can change
-    /// what a formula returns.
-    pub(super) fn affects(
-        &self,
-        tokens: &[(Token, Range<usize>)],
-        uses: &[Use],
-        names: &[Name],
-        at_edit: Option<bool>,
-    ) -> bool {
-        let moved = uses.iter().any(|u| u.applies);
-        tokens
-            .iter()
-            .zip(uses)
-            .enumerate()
-            .any(|(i, ((token, _), use_))| {
-                match token {
-                    Token::Function {
-                        is_command: true, ..
-                    } => true,
-                    Token::Function {
-                        index: INDIRECT, ..
-                    } => true,
-                    Token::Function { index, .. } if POSITION.contains(index) => {
-                        moved || at_edit != Some(false)
-                    },
-                    Token::Function { index: NAMED, .. } => {
-                        moved
-                            && tokens.iter().any(|(t, _)| {
-                                t.name_ordinal()
-                                    .and_then(|n| self.context.defined_names.get(n))
-                                    .is_some_and(|n| {
-                                        n.to_ascii_uppercase().ends_with("FORMULATEXT")
-                                    })
-                            })
-                    },
-                    // The cells between two moving ends are not in any token.
-                    Token::BinaryOp(BinaryOperator::Range | BinaryOperator::Intersection) => moved,
-                    Token::ExternalName { sheet_index, .. } => self.is_own_name(*sheet_index),
-                    Token::Name(_) => {
-                        use_.picks
-                            && token
-                                .name_ordinal()
-                                .and_then(|n| names.get(n)?.area)
-                                .is_some_and(|area| at_edit != Some(area))
-                    },
-                    _ => match use_.place {
-                        Place::Gone => true,
-                        Place::Resized => !self.ignores_blanks(&tokens[i..], tokens, uses, i),
-                        // One cell of the area is picked by the formula's own line.
-                        Place::Kept => use_.picks && at_edit != Some(use_.applies),
-                    },
-                }
-            })
-    }
-
-    fn is_own_name(&self, index: u16) -> bool {
-        self.context
-            .external_sheets
-            .get(usize::from(index))
-            .and_then(|x| self.context.supporting_links.get(x.external_link as usize))
-            .is_none_or(|link| {
-                matches!(
-                    link,
-                    SupportingLink::SelfWorkbook | SupportingLink::SameSheet
-                )
-            })
-    }
-
-    /// Whether the function that takes the area at `at` returns the same after
-    /// blank lines came or went, or lines changed places, inside the area.
-    fn ignores_blanks(
-        &self,
-        rest: &[(Token, Range<usize>)],
-        tokens: &[(Token, Range<usize>)],
-        uses: &[Use],
-        at: usize,
-    ) -> bool {
-        let moves = matches!(self.action, Action::Move(_));
-        if self.action == Action::Delete && !self.blank {
-            return false;
-        }
-        let skipped = |t: &Token| matches!(t, Token::Attribute(_) | Token::Parenthesis);
-        let operand = |t: &Token| {
-            matches!(
-                t,
-                Token::Number(_)
-                    | Token::String(_)
-                    | Token::Bool(_)
-                    | Token::Int(_)
-                    | Token::MissingArg
-                    | Token::CellRef { .. }
-                    | Token::AreaRef { .. }
-                    | Token::CellRef3d { .. }
-                    | Token::AreaRef3d { .. }
-            )
-        };
-        let mut own = 0;
-        let Some((end, index, count)) = rest
-            .iter()
-            .enumerate()
-            .find_map(|(n, (t, _))| {
-                if operand(t) {
-                    own += 1;
-                    return None;
-                }
-                match t {
-                    t if skipped(t) => None,
-                    Token::Function {
-                        index, arg_count, ..
-                    } => Some(Some((at + n, *index, usize::from(*arg_count)))),
-                    _ => Some(None),
-                }
-            })
-            .flatten()
-        else {
-            return false;
-        };
-        if own > count {
-            return false;
-        }
-        if AGGREGATES.contains(&index) {
-            return true;
-        }
-        let args: Vec<_> = tokens[..end]
-            .iter()
-            .zip(uses)
-            .rev()
-            .filter(|((t, _), _)| !skipped(t))
-            .take(count)
-            .collect();
-        if args.len() < count || !args.iter().all(|((t, _), _)| operand(t)) {
-            return false;
-        }
-        if index == if self.rows { VLOOKUP } else { HLOOKUP } {
-            // Only the searched line grows; the picked one keeps its number.
-            return !moves;
-        }
-        let mut areas = args
-            .iter()
-            .filter(|((t, _), _)| matches!(t, Token::AreaRef { .. } | Token::AreaRef3d { .. }))
-            .map(|(_, u)| u);
-        PAIRED.contains(&index)
-            && (count < 3 || !matches!(index, SUMIF | AVERAGEIF) || areas.clone().count() == 2)
-            && areas.all(|u| u.place == Place::Resized && u.lines == uses[at].lines)
-    }
-
     #[cold]
     pub(super) fn unknown_result(&self, (sheet, row, column): ResultCell) -> Error {
         unknown_result(self.context.worksheet_names.get(sheet), row, column)
@@ -289,17 +126,26 @@ impl Shift<'_> {
                 _ => continue,
             };
             let (areas, used) = (graph.areas.len(), graph.names.len());
-            let mut all = false;
+            let (mut all, mut text) = (false, false);
             for [tokens, extra] in formulas(k, p, self.limits)? {
                 let body = &p[tokens];
                 if body.is_empty() || body[0] == ptg_types::PTG_EXP {
                     continue;
                 }
-                for (token, _) in
-                    Parser::with_base_cell_and_extra(body, &p[extra], 0, 0, self.limits)
-                        .parse_spanned()?
-                {
-                    all |= self.reads(&token, home, row, k, graph);
+                let parsed = Parser::with_base_cell_and_extra(body, &p[extra], 0, 0, self.limits)
+                    .parse_spanned()?;
+                for (i, (token, _)) in parsed.iter().enumerate() {
+                    all |= self.stretches(&parsed[..=i])
+                        || match self.named_sheet(&parsed[..=i]) {
+                            Some(Some(sheet)) => {
+                                let all = [0, litchi_sheet::ROWS - 1, 0, litchi_sheet::COLUMNS - 1];
+                                graph.areas.push((sheet, sheet, all));
+                                false
+                            },
+                            Some(None) => true,
+                            None => self.reads(token, home, row, k, graph),
+                        };
+                    text |= future(self.context, token) == Some("FORMULATEXT");
                 }
             }
             if all || graph.areas.len() > areas || graph.names.len() > used {
@@ -308,6 +154,7 @@ impl Shift<'_> {
                     areas: areas..graph.areas.len(),
                     names: used..graph.names.len(),
                     all,
+                    text,
                     dirty: false,
                 });
             }
@@ -372,9 +219,14 @@ impl Shift<'_> {
                 row_first_relative || row_last_relative || col_first_relative || col_last_relative,
             ),
             Token::Name(_) => {
+                if future(self.context, token) == Some(ANCHOR) {
+                    return true;
+                }
                 return token.name_ordinal().map(|n| graph.names.push(n)).is_none();
             },
-            Token::ExternalName { sheet_index, .. } => return self.is_own_name(sheet_index),
+            Token::ExternalName { sheet_index, .. } => {
+                return is_own_name(self.context, sheet_index);
+            },
             Token::TableReference(ref t) => {
                 if t.external.is_some() || t.invalid {
                     return false;
@@ -401,10 +253,7 @@ impl Shift<'_> {
                 return false;
             },
             Token::BinaryOp(BinaryOperator::Range)
-            | Token::Function {
-                index: OFFSET | INDIRECT,
-                ..
-            }
+            | Token::Function { index: OFFSET, .. }
             | Token::Unknown(_)
             | Token::PivotName(_) => return true,
             _ => return false,
@@ -457,6 +306,8 @@ struct Node {
     names: Range<usize>,
     /// It may read any cell.
     all: bool,
+    /// It shows the text of a formula it names.
+    text: bool,
     dirty: bool,
 }
 
@@ -475,6 +326,7 @@ impl Graph {
     fn spread(&mut self, effects: &mut Effects) {
         const PASSES: usize = 64;
         let cells = &mut effects.cells;
+        let texts = &effects.texts;
         for pass in 0..=PASSES {
             let mut changed = false;
             let count = self.nodes.len();
@@ -490,7 +342,11 @@ impl Graph {
                         .any(|&n| effects.names.get(n).is_none_or(|n| n.changed))
                     || self.areas[node.areas.clone()]
                         .iter()
-                        .any(|&(a, b, area)| meets(cells, a, b, area));
+                        .any(|&(a, b, area)| {
+                            meets(cells, a, b, area) || node.text && meets(texts, a, b, area)
+                        })
+                    // A name can stand for any formula.
+                    || node.text && !texts.is_empty() && node.names.len() > 1;
                 if !node.dirty {
                     continue;
                 }
@@ -561,9 +417,14 @@ impl Effects {
         self.cells.insert(pack(self.sheet, row, column));
     }
 
+    /// Note a formula with a new text.
+    pub(super) fn rewrote(&mut self, row: u32, column: u32) {
+        self.texts.insert(pack(self.sheet, row, column));
+    }
+
     /// Whether other formulas can depend on what changed.
     pub(super) fn any(&self) -> bool {
-        !self.cells.is_empty() || self.names.iter().any(|n| n.changed)
+        !self.cells.is_empty() || !self.texts.is_empty() || self.names.iter().any(|n| n.changed)
     }
 
     /// The noted formulas by tab, row and column.

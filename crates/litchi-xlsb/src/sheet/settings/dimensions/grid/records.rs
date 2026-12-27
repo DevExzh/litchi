@@ -19,11 +19,7 @@ impl Shift<'_> {
         let super::Error::Refused(reason) = error else {
             return error;
         };
-        let sheet = self
-            .context
-            .worksheet_names
-            .get(self.sheet)
-            .map_or("", String::as_str);
+        let sheet = self.sheet_name();
         let what = match k {
             kind::BEGIN_LIST => "a table ",
             kind::BEGIN_A_FILTER => "an auto-filter",
@@ -59,6 +55,18 @@ impl Shift<'_> {
             reason: message.into_boxed_str(),
             placement: split,
         }
+    }
+
+    /// The target of a hyperlink to cells of this workbook that move.
+    fn moved_target(&self, p: &[u8]) -> Result<Option<String>> {
+        let link = crate::hyperlinks::Hyperlink::parse(p, self.limits)?;
+        // The place in another file has a relationship.
+        Ok(link.location.filter(|target| {
+            link.r_id.is_empty()
+                && litchi_spreadsheet_drawing::grid::is_moved(target, self.sheet_name(), &|area| {
+                    self.moves(area)
+                })
+        }))
     }
 
     #[inline(never)]
@@ -216,6 +224,7 @@ impl Shift<'_> {
             extent[3] = extent[3].max(col);
         };
         let mut row = 0;
+        let mut row_stays = true;
         let mut content_changed = self.action == Action::Insert;
         let mut out = Vec::with_capacity(data.len());
         let mut row_break = false;
@@ -244,12 +253,12 @@ impl Shift<'_> {
                 kind::BEGIN_SHEET_DATA => in_data = true,
                 kind::END_SHEET_DATA => in_data = false,
                 kind::BEGIN_RW_BRK | kind::BEGIN_COL_BRK => row_break = k == kind::BEGIN_RW_BRK,
-                kind::H_LINK
-                    if crate::hyperlinks::Hyperlink::parse(p, self.limits)?
-                        .location
-                        .is_some() =>
-                {
-                    return Err(refused("cannot shift internal hyperlink targets"));
+                kind::H_LINK => {
+                    if let Some(target) = self.moved_target(p)? {
+                        let reason =
+                            format!("cannot shift the target of the internal link {target:?}");
+                        return Err(super::blocked(part, &reason));
+                    }
                 },
                 kind::SPARKLINE
                     if !matches!(get(p, 0)?, 2 | 6) || get(p, 4)? != 1 || get(p, 12)? != 1 =>
@@ -337,8 +346,16 @@ impl Shift<'_> {
             out.extend_from_slice(&data[r.offset()..end]);
             let offset = out.len() - p.len();
             let bytes = &mut out[offset..];
+            let still = !local
+                || is_cell_kind(k)
+                    && if self.rows {
+                        row_stays
+                    } else {
+                        let column = get(p, 0)?;
+                        self.point(column)? == column
+                    };
             let affected = self
-                .formulas(k, bytes, local, &effects.names)
+                .formulas(k, bytes, local, still, effects)
                 .map_err(|error| self.obstacle(error, k, p, part))?;
             if local {
                 if let Err(error) = self.adjust(k, bytes, row_break) {
@@ -349,7 +366,10 @@ impl Shift<'_> {
                 }
                 match k {
                     kind::WS_DIM => dimension = Some(offset..offset + p.len()),
-                    kind::ROW_HDR => row = get(bytes, 0)?,
+                    kind::ROW_HDR => {
+                        row = get(bytes, 0)?;
+                        row_stays = row == get(p, 0)?;
+                    },
                     k if is_cell_kind(k) => include(row, get(bytes, 0)?),
                     kind::SHR_FMLA | kind::ARR_FMLA => include(get(bytes, 4)?, get(bytes, 12)?),
                     _ => {},
@@ -357,8 +377,11 @@ impl Shift<'_> {
             } else if k == kind::ROW_HDR {
                 row = get(bytes, 0)?;
             }
+            if effects.shows_text && is_cell_kind(k) && (affected.text || affected.group) {
+                effects.rewrote(row, get(bytes, 0)?);
+            }
             match k {
-                kind::NAME => effects.names.push(affected),
+                kind::NAME => effects.found.push(affected),
                 kind::SHR_FMLA | kind::ARR_FMLA if affected.changed => {
                     let cell = (effects.sheet, get(bytes, 0)?, get(bytes, 8)?);
                     return Err(self.unknown_result(cell));

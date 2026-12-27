@@ -53,7 +53,14 @@ pub(crate) fn results(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Op
         let mut progress = progress.lock().unwrap_or_else(PoisonError::into_inner);
         let (values, last) = &mut *progress;
         for &cell in &cells[values.len()..] {
-            match grid.resolve(&evaluator, cell, *last) {
+            // The reader gives some formulas as their stored values only.
+            match grid.is_formula(cell).and_then(|known| {
+                if known {
+                    grid.resolve(&evaluator, cell, *last)
+                } else {
+                    Ok(None)
+                }
+            }) {
                 Ok(value) => values.push(value),
                 Err(_) if !*last => break,
                 Err(_) => values.push(None),
@@ -68,18 +75,27 @@ pub(crate) fn results(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Op
     Ok(values)
 }
 
+impl Grid<'_> {
+    fn is_formula(&self, (sheet, row, column): (usize, u32, u32)) -> Result<bool> {
+        let formulas = &self.sheet(sheet)?.formulas;
+        Ok(formulas
+            .binary_search_by_key(&(row, column), |(row, column, _)| (*row, *column))
+            .is_ok())
+    }
+}
+
 const LOST: &str = "#REF!";
 
 /// Functions whose result is an error if one of their areas was deleted. The
 /// engine takes the error for the only cell of the area.
 const AREA_FUNCTIONS: &str = "\
-    SUMIF SUMIFS COUNTIF COUNTIFS AVERAGEIF AVERAGEIFS MATCH VLOOKUP HLOOKUP LOOKUP \
+    SUMPRODUCT SUMIF SUMIFS COUNTIF COUNTIFS AVERAGEIF AVERAGEIFS MATCH VLOOKUP HLOOKUP LOOKUP \
     XLOOKUP XMATCH INDEX ROWS COLUMNS ROW COLUMN COUNTBLANK SUBTOTAL RANK LARGE SMALL \
     MEDIAN AREAS";
 
 /// Functions the engine calculates correctly from an error value.
 const VALUE_FUNCTIONS: &str = "\
-    SUM AVERAGE MIN MAX PRODUCT COUNT COUNTA SUMPRODUCT IF IFERROR AND OR NOT ISERROR \
+    SUM AVERAGE MIN MAX PRODUCT COUNT COUNTA IF IFERROR AND OR NOT ISERROR \
     ISNUMBER ABS INT ROUND LEFT RIGHT MID LEN TRIM UPPER";
 
 /// Look up a function in a list of names separated by spaces.

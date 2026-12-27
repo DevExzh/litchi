@@ -1,5 +1,6 @@
 //! Edit whole lines in BIFF12 streams without serializing the cell values.
 
+mod effect;
 mod formulas;
 mod policy;
 use policy::Stream;
@@ -277,6 +278,23 @@ impl Shift<'_> {
         ))
     }
 
+    fn sheet_name(&self) -> &str {
+        let name = self.context.worksheet_names.get(self.sheet);
+        name.map_or("", String::as_str)
+    }
+
+    /// Whether an area given by its first and last row and column gets another
+    /// address.
+    fn moves(&self, (top, left, bottom, right): (u32, u32, u32, u32)) -> bool {
+        let (a, b) = if self.rows {
+            (top, bottom)
+        } else {
+            (left, right)
+        };
+        let whole = a == 0 && b == self.limit() - 1;
+        !whole && self.interval(a, b).ok().flatten() != Some((a, b))
+    }
+
     #[inline(never)]
     fn point(&self, n: u32) -> Result<u32> {
         self.interval(n, n)?
@@ -324,14 +342,18 @@ impl Shift<'_> {
             }
         }
         let mut parts = Vec::new();
+        let sheet = self.sheet_name();
+        let moves = |area| self.moves(area);
         for part in staged.opc().iter_parts() {
             let uri = part.partname();
             let content = part.content_type();
             if litchi_spreadsheet_drawing::grid::is_drawing(content, uri.as_str()) {
-                litchi_spreadsheet_drawing::grid::drawing(staged.blob(uri)?, false)
+                litchi_spreadsheet_drawing::grid::drawing(staged.blob(uri)?, false, sheet, &moves)
                     .map_err(|reason| blocked(uri.as_str(), reason))?;
             }
-            if let Some(link) = litchi_spreadsheet_drawing::grid::internal_link(part.rels()) {
+            if let Some(link) =
+                litchi_spreadsheet_drawing::grid::moved_link(part.rels(), sheet, &moves)
+            {
                 return Err(blocked(
                     uri.as_str(),
                     &format!("cannot shift the target of the internal link {link:?}"),
@@ -357,6 +379,19 @@ impl Shift<'_> {
         }
         let mut changed = false;
         let mut effects = Effects::default();
+        for uri in &tables {
+            for record in Records::new(staged.blob(uri)?, self.limits) {
+                let r = record?;
+                if r.kind() == kind::BEGIN_LIST {
+                    let p = r.payload();
+                    let first = get(p, if self.rows { 0 } else { 8 })?;
+                    if self.point(first).ok() != Some(first) {
+                        effects.tables.push(get(p, 20)?);
+                    }
+                    break;
+                }
+            }
+        }
         // The names come first, because the cells can depend on them.
         if let Some(book) = parts.iter().position(|(uri, ..)| uri == &main) {
             parts.swap(0, book);
@@ -384,7 +419,11 @@ impl Shift<'_> {
             } else {
                 Stream::Table
             };
-            let mut out = self.rewrite(data, local, &mut effects, lines, stream, uri.as_str())?;
+            let mut out = if stream == Stream::Book {
+                self.names(data, &mut effects, uri.as_str())?
+            } else {
+                self.rewrite(data, local, &mut effects, lines, stream, uri.as_str())?
+            };
             if ws && local {
                 match self.action {
                     Action::Insert => out = self.insert(&out, lines)?,
