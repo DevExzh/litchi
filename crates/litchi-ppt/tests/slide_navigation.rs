@@ -558,3 +558,23 @@ fn an_unreadable_unused_definition_does_not_block_an_ordinal_rewrite() {
         .collect::<Vec<_>>();
     assert!(moved.windows(expected.len()).any(|s| s == expected));
 }
+
+#[test]
+fn unknown_interaction_headers_do_not_own_slide_destinations() {
+    for (offset, value) in [(0, 47), (0, 0), (8, 32), (8, 1)] {
+        let mut bytes = with_location("001", false);
+        let key = [
+            15, 0, 242, 15, 24, 0, 0, 0, 0, 0, 243, 15, 16, 0, 0, 0, 0, 0, 0, 0, 31, 0, 0, 0,
+        ];
+        let at = bytes.windows(key.len()).position(|s| s == key).unwrap();
+        bytes[at + offset] = value;
+        let source = Package::from_bytes(&bytes).unwrap();
+        assert!(
+            objects(&after_move(&bytes)) == objects(&source),
+            "header byte {offset} = {value}"
+        );
+        let mut edit = source.edit().unwrap();
+        edit.remove_slide(Position::new(4)).unwrap();
+        edit.commit().unwrap();
+    }
+}

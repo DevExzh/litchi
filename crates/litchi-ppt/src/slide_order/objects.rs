@@ -36,11 +36,14 @@ struct Uses {
 }
 
 impl Uses {
-    fn action(&mut self, data: &[u8]) -> Result<()> {
+    fn action(&mut self, data: &[u8], known: bool) -> Result<()> {
         let id = read_payload_u32(data, 4)?;
         self.links.insert(id);
         self.sounds.insert(read_payload_u32(data, 0)?);
-        self.navigation.observe(id, data, self.owner);
+        // Keep the object and sound references even for opaque actions.
+        if known {
+            self.navigation.observe(id, data, self.owner);
+        }
         Ok(())
     }
 
@@ -48,7 +51,13 @@ impl Uses {
         if record.record_type == T::InteractiveInfo {
             for atom in &record.children {
                 if atom.record_type == T::InteractiveInfoAtom {
-                    self.action(&atom.data)?;
+                    self.action(
+                        &atom.data,
+                        record.version == 15
+                            && record.instance <= 1
+                            && atom.version == 0
+                            && atom.instance == 0,
+                    )?;
                 }
             }
         }
@@ -69,9 +78,7 @@ impl Uses {
                 self.objects.insert(read_payload_u32(data, 0)?);
                 return Ok(());
             },
-            T::InteractiveInfoAtom => {
-                return self.action(data);
-            },
+            T::InteractiveInfoAtom => return self.action(data, false),
             T::SSSlideInfoAtom => {
                 self.sounds.insert(read_payload_u32(data, 4)?);
                 return Ok(());
@@ -118,7 +125,18 @@ impl Uses {
         }
 
         for child in wire::children(record)? {
-            self.scan(child?, depth - 1)?;
+            let child = child?;
+            if depth > 1
+                && ty == T::InteractiveInfo.as_u16()
+                && wire::record_type(child)? == T::InteractiveInfoAtom.as_u16()
+            {
+                self.action(
+                    wire::payload(child)?,
+                    matches!(record[..2], [15 | 31, 0]) && child[..2] == [0, 0],
+                )?;
+            } else {
+                self.scan(child, depth - 1)?;
+            }
         }
         Ok(())
     }
