@@ -2878,6 +2878,7 @@ ChartProps = TypedDict(
         "plotFill": str,
         "plotborder": str,
         "plotvisonly": bool,
+        "preset": str,
         "quartileMethod": str,
         "radarStyle": str,
         "roundedCorners": bool,

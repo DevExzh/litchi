@@ -2818,6 +2818,12 @@
           "set": true,
           "get": true
         },
+        "preset": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "catAxisVisible": {
           "type": "bool",
           "add": true,

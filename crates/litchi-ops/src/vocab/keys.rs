@@ -1503,7 +1503,7 @@ pub const POSTER: PropKey<Text> = PropKey::new("poster");
 /// `preserved` (bool, read only): slideMaster in pptx.
 pub const PRESERVED: PropKey<bool> = PropKey::new("preserved");
 
-/// `preset` (string): shape in keynote.
+/// `preset` (string): chart, shape in docx, keynote, pptx, xlsb, xlsx.
 pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
 /// `presetId` (int): animation in ppt, pptx.
@@ -3534,6 +3534,10 @@ pub mod chart {
     /// `plotvisonly` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const PLOTVISONLY: PropKey<bool> = PropKey::new("plotvisonly");
+
+    /// `preset` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
     /// `progId` (string, read only), scoped to the `chart` element.
     /// Declared by ppt.
