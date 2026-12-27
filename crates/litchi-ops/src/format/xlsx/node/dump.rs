@@ -367,20 +367,27 @@ impl super::Node<'_> {
         Ok(props)
     }
 
+    /// The notes by row and column.
     pub(crate) fn dump_comments(
         &self,
-    ) -> crate::Result<Option<litchi_xlsx::workbook::comments::Comments>> {
+    ) -> crate::Result<Vec<litchi_xlsx::workbook::comments::Comment>> {
         use super::{Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         if !sheet.handle.is_grid() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        Ok(match &sheet.handle {
+        let notes = match &sheet.handle {
             SheetHandle::Source { sheet } => sheet.comments()?,
             SheetHandle::Eager { sheet, .. } => sheet.comments()?,
-        })
+        };
+        let notes = notes.into_iter().flat_map(|notes| notes.comments);
+        let mut notes: Vec<_> = notes.map(|(_, note)| note).collect();
+        litchi_core::private::sort_by_key(&mut notes, |note| {
+            super::super::features::row_major(&note.cell_ref)
+        });
+        Ok(notes)
     }
 
     pub(crate) fn dump_table_parts(

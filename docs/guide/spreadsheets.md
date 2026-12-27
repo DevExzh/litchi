@@ -248,7 +248,8 @@ A dump names each kind it leaves out once per sheet in `Dump::warnings`.
 An XLSX dump that comes near the batch limits is replayed in memory first.
 If the replay fails, the dump leaves out notes, page breaks, column widths
 and other optional content, the least important first. Each warning gives
-the number of omitted items and the path of the first one.
+the number of omitted items and the path of the first one. If the dump could
+not count all of them, it says "at least" and gives the path of one.
 
 In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a

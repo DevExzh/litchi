@@ -153,6 +153,9 @@ pub(super) fn near_limit(items: &[BatchItem<'static>]) -> bool {
 pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     // A longer stretch of cells between two rows splits the edit.
     const STRETCH: usize = 30;
+    // A column command writes an element for each of its columns, but only its
+    // own edit retains them so.
+    const COLUMN: usize = 300;
     let (mut book, mut part, mut history) = (8 * 1024, 0, 0_usize);
     let (mut sheet, mut cells) = (0, 0);
     let mut joins = false;
@@ -176,10 +179,21 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
                 escaped_len
             };
             let text = value.as_text().map_or(0, measure);
-            // A run of text states the whole font in the file.
-            bytes += if key == "runs" { 16 * text } else { text };
+            // The file has an element for each area or value of a list, and
+            // each run of text states the whole font.
+            bytes += if key == "merge" || key.starts_with("criteria") {
+                let list = value.as_text().unwrap_or_default();
+                text + 20 * list.bytes().filter(|b| *b == b',').count()
+            } else if key == "runs" {
+                16 * text
+            } else {
+                text
+            };
         }
         let row = path.and_then(row_sheet).is_some();
+        if !row {
+            history = history.saturating_add((extent(item) - 1) * COLUMN);
+        }
         bytes += match item.kind.as_deref() {
             _ if plain => 64,
             None if row => extent(item) * (24 + 16 * props.len()),

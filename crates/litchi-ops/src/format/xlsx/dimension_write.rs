@@ -156,7 +156,8 @@ pub(crate) fn try_set_dimensions(
                 }
             ) && let Some((key, _)) = props.iter().next()
             {
-                return property_error(Error::new(Code::UnsupportedProperty, err.to_string()), key);
+                // The refused key lets a batch skip it in warning mode.
+                return property_error(Error::from(err), key);
             }
             if matches!(err, xlsx::Error::ColumnEditBlocked { .. })
                 && let Some((key, _)) = props
