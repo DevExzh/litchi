@@ -64,6 +64,12 @@ pub(super) fn check_parts(
         if litchi_spreadsheet_drawing::grid::is_drawing(ty, part.partname().as_str()) {
             drawing(opc.get_part(part.partname())?.blob(), false).map_err(unsupported)?;
         }
+        if let Some(link) = litchi_spreadsheet_drawing::grid::internal_link(part.rels()) {
+            return Err(crate::Error::InternalLink {
+                part: part.partname().to_string(),
+                target: link.to_owned(),
+            });
+        }
     }
     Ok(())
 }

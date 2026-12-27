@@ -206,6 +206,35 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
 }
 
 #[test]
+fn shape_links_to_cells_are_checked_and_web_links_are_kept() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, constants};
+    for (target, internal) in [
+        ("#Sheet1!B2", true),
+        ("https://example.com/#Sheet1!B2", false),
+        ("other.xlsx#Sheet1!B2", false),
+    ] {
+        let name = PackURI::new("/xl/drawings/drawing1.xml").unwrap();
+        let mut pkg = OpcPackage::new();
+        pkg.add_part(Box::new(BlobPart::new(
+            name.clone(),
+            constants::content_type::OFC_DRAWING.to_owned(),
+            b"<sp/>".to_vec(),
+        )));
+        pkg.get_part_mut(&name)
+            .unwrap()
+            .rels_mut()
+            .get_or_add_ext_rel(constants::relationship_type::HYPERLINK, target);
+        match super::markup::check_parts(&pkg, &[], 0) {
+            Ok(()) => assert!(!internal, "{target}"),
+            Err(error) => {
+                let text = error.to_string();
+                assert!(internal && text.contains(target) && text.contains("drawing1.xml"));
+            },
+        }
+    }
+}
+
+#[test]
 fn unmodeled_worksheet_references_and_extensions_block_edits() {
     for snippet in [
         r#"<cellWatches><cellWatch r="A5"/></cellWatches>"#,

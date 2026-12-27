@@ -10,6 +10,18 @@ pub fn is_drawing(ty: &str, name: &str) -> bool {
         || name.contains("/drawings/")
 }
 
+/// The first hyperlink of a worksheet or drawing to cells of its own workbook.
+/// Producers store such links with either target mode.
+pub fn internal_link(relationships: &litchi_opc::Relationships) -> Option<&str> {
+    relationships
+        .iter()
+        .find(|r| {
+            r.reltype().ends_with("/hyperlink")
+                && (!r.is_external() || r.target_ref().starts_with('#'))
+        })
+        .map(|r| r.target_ref())
+}
+
 // Even an empty worksheet can have a drawing part. Only anchors need
 // moving. Ordinary shapes often carry empty macro and textlink attributes.
 /// Check drawing anchors on the shifted sheet and links on any sheet.
