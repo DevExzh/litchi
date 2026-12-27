@@ -189,7 +189,7 @@ pub const BEVEL: PropKey<Text> = PropKey::new("bevel");
 /// `bevelBottom` (string): placeholder, shape in pptx.
 pub const BEVEL_BOTTOM: PropKey<Text> = PropKey::new("bevelBottom");
 
-/// `bidi` (bool): style in docx.
+/// `bidi` (bool): style in doc, docx.
 pub const BIDI: PropKey<bool> = PropKey::new("bidi");
 
 /// `binCount` (int): chart in docx, pptx, xlsb, xlsx.
@@ -12237,7 +12237,7 @@ pub mod style {
     pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
 
     /// `bidi` (bool), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const BIDI: PropKey<bool> = PropKey::new("bidi");
 
     /// `bold` (bool), scoped to the `style` element.
@@ -12269,7 +12269,7 @@ pub mod style {
     pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 
     /// `direction` (enum), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const DIRECTION: PropKey<tokens::style::Direction> = PropKey::new("direction");
 
     /// `displayName` (string, read only), scoped to the `style` element.
@@ -12349,7 +12349,7 @@ pub mod style {
     pub const LINE_RULE: PropKey<tokens::style::LineRule> = PropKey::new("lineRule");
 
     /// `lineSpacing` (string), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 
     /// `linked` (string), scoped to the `style` element.
@@ -12417,7 +12417,7 @@ pub mod style {
     pub const SEMI_HIDDEN: PropKey<bool> = PropKey::new("semiHidden");
 
     /// `shading` (color | string), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
     /// `size` (font-size), scoped to the `style` element.
@@ -12429,7 +12429,7 @@ pub mod style {
     pub const SMALL_CAPS: PropKey<bool> = PropKey::new("smallCaps");
 
     /// `snapToGrid` (bool), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 
     /// `spaceAfter` (length), scoped to the `style` element.
@@ -12513,7 +12513,7 @@ pub mod style {
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
     /// `vertAlign` (enum), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const VERT_ALIGN: PropKey<tokens::style::VertAlign> = PropKey::new("vertAlign");
 
     /// `w14glow` (string), scoped to the `style` element.
@@ -13985,6 +13985,9 @@ pub mod doc {
         /// `id` in `doc`'s `style` element.
         /// Declared by the format-qualified schema domain.
         pub const ID: PropKey<Text> = PropKey::new("id");
+        /// `shading` in `doc`'s `style` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SHADING: PropKey<Text> = PropKey::new("shading");
     }
     pub mod table {
         use super::super::*;
