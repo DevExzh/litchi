@@ -52,7 +52,8 @@ pub fn drawing(bytes: &[u8], local: bool) -> Result<(), &'static str> {
                             || key == b"textlink"
                             || key == b"macro"
                             || key == b"linkedCell"
-                            || key == b"listFillRange")
+                            || key == b"listFillRange"
+                            || (key == b"href" && attr.value.starts_with(b"#")))
                     {
                         return Err(reason);
                     }
@@ -79,6 +80,8 @@ mod tests {
             .is_err()
         );
         assert!(drawing(br#"<sp textlink="" textlink="Data!B2"/>"#, false).is_err());
+        assert!(drawing(b"<v:shape href='#Data!B2'/>", false).is_err());
+        assert!(drawing(b"<v:shape href='https://example.com/#b'/>", false).is_ok());
         assert!(
             drawing(
                 br#"<xdr:twoCellAnchor><sp textlink=""/></xdr:twoCellAnchor>"#,
