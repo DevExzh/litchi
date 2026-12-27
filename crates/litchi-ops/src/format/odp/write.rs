@@ -699,7 +699,7 @@ pub(crate) fn remove_with_limits(
             cell_text: changes,
             ..Default::default()
         };
-        stack::normalize(scene, &mut plan);
+        stack::normalize(scene, file.content_xml()?, &mut plan);
         return commit_scene(file, &plan.cell_text, &plan.changes, limits);
     }
     commit_changes(file, &changes, limits)

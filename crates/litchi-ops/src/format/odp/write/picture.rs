@@ -80,7 +80,8 @@ pub(super) fn add(
         .page(page)
         .ok_or_else(|| super::unsupported_target("missing ODP slide"))?
         .objects();
-    let (order, mut edits, _) = super::stack::insertion(page, objects, None);
+    let (order, mut edits, _) =
+        super::stack::insertion(parent.scene(), file.content_xml()?, page, objects, None);
     let mut reorder = Vec::new();
     super::stack::reorder(page, order, &mut reorder);
     if !reorder.is_empty() {

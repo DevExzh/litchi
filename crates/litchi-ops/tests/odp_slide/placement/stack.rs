@@ -436,3 +436,70 @@ fn forward_connector_replay_resolves_the_emitted_members_before_grouping() {
 
 #[path = "stack/trees.rs"]
 mod trees;
+
+#[test]
+fn opaque_links_do_not_block_unrelated_edits_or_rewrite_the_stack() {
+    for markup in ["<!-- producer -->", "\n<!-- one --> <!-- two -->\n"] {
+        let link = format!(
+            r#"<d:a xlink:href="https://example.net/" xlink:type="simple">{markup}{}</d:a>"#,
+            drawing("A", Some(1))
+        );
+        let pair = format!("{link}{}", drawing("B", Some(0)));
+        let body = format!("{pair}{}", drawing("C", Some(2)));
+        let original = page(&body);
+        let bytes = xml(&original);
+        let removed = original
+            .remove("/slide[2]/shape[3]")
+            .unwrap_or_else(|e| panic!("{markup} {e}"));
+        assert_eq!(xml(&removed), bytes.replace(&body, &pair));
+        for kind in ["shape", "connector", "picture"] {
+            let mut node = NewNode::wire(kind)
+                .prop(Key::wire("name"), "X")
+                .prop(Key::wire("width"), "2cm")
+                .prop(Key::wire("height"), "1cm");
+            if kind == "picture" {
+                node = node.prop(Key::wire("src"), crate::pictures::PNG);
+            }
+            let added = original.add("/slide[2]", node).unwrap();
+            assert!(xml(&added.file).contains(&body));
+            check(&added.file, &added.path.to_string(), "name", "X");
+        }
+        let moved = original
+            .move_to("/slide[2]/shape[2]", Placement::End)
+            .unwrap();
+        assert_eq!(
+            xml(&moved),
+            bytes.replace(
+                &body,
+                &format!("{link}{}{}", drawing("C", Some(2)), drawing("B", Some(0)))
+            )
+        );
+        let swapped = original
+            .swap("/slide[2]/shape[2]", "/slide[2]/shape[3]")
+            .unwrap();
+        assert_eq!(xml(&swapped), xml(&moved));
+    }
+}
+
+#[test]
+fn an_unindexed_sibling_group_keeps_its_original_tag() {
+    let tag = "<d:g   d:name = 'Keep'   ><d:rect d:name='inner'/></d:g>";
+    let file = page(&format!(
+        "{}{tag}{}",
+        drawing("A", Some(3)),
+        drawing("B", Some(0))
+    ));
+    let moved = file
+        .move_to("/slide[2]/shape[1]", Placement::Start)
+        .unwrap();
+    assert!(xml(&moved).contains(tag));
+    let appended = file
+        .add(
+            "/slide[2]",
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "1cm")
+                .prop(Key::wire("height"), "1cm"),
+        )
+        .unwrap();
+    assert!(xml(&appended.file).contains(tag));
+}

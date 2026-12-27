@@ -2,6 +2,15 @@
 use super::{
     Fragment, Object, ObjectRef, Planner, Result, Scope, invalid, missing, referenced, unsupported,
 };
+impl super::Scene {
+    /// Whether stacking edits may safely relocate and renumber a sibling list.
+    /// An opaque link must not prevent an unrelated native splice.
+    #[doc(hidden)]
+    pub fn can_reorder(&self, xml: &str, objects: &[Object]) -> bool {
+        self.prefixes.draw.is_some() && objects.iter().all(|o| o.drawing_range(xml).is_some())
+    }
+}
+
 impl<'a> Planner<'a> {
     pub(super) fn reorder(&mut self, source: &[Object], order: &[usize]) -> Result<()> {
         let mut used = vec![false; source.len()];
@@ -76,10 +85,10 @@ impl<'a> Planner<'a> {
         }
         let moved = object
             .drawing_range(self.xml)
-            .ok_or_else(|| unsupported("cannot move part of a drawing link"))?;
+            .unwrap_or_else(|| object.range());
         let anchor = objects[to]
             .drawing_range(self.xml)
-            .ok_or_else(|| unsupported("cannot move inside a drawing link"))?;
+            .unwrap_or_else(|| objects[to].range());
         let at = if to > from { anchor.end } else { anchor.start };
         self.push(moved.clone(), Fragment::Delete);
         self.push(at..at, Fragment::Relocated(moved));
@@ -99,14 +108,9 @@ impl<'a> Planner<'a> {
         if first == second {
             return Ok(());
         }
-        let left = self
-            .object(first)?
-            .drawing_range(self.xml)
-            .ok_or_else(|| unsupported("cannot swap part of a drawing link"))?;
-        let right = self
-            .object(second)?
-            .drawing_range(self.xml)
-            .ok_or_else(|| unsupported("cannot swap part of a drawing link"))?;
+        let range = |o: &Object| o.drawing_range(self.xml).unwrap_or_else(|| o.range());
+        let left = range(self.object(first)?);
+        let right = range(self.object(second)?);
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())

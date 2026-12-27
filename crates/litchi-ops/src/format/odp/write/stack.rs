@@ -79,7 +79,7 @@ pub(super) fn reorder(page: usize, order: Vec<usize>, changes: &mut Vec<Change>)
 /// Put both the containing list and each group's members in XML order
 /// before removing wrappers. An inner list must be rewritten before its
 /// outer group moves. Lists at the same depth can share a splice.
-pub(super) fn normalize(scene: &super::Scene, plan: &mut super::Plan) {
+pub(super) fn normalize(scene: &super::Scene, xml: &str, plan: &mut super::Plan) {
     use std::collections::HashMap;
     let mut requested = std::mem::take(&mut plan.cell_text);
     let mut positions = HashMap::new();
@@ -99,7 +99,9 @@ pub(super) fn normalize(scene: &super::Scene, plan: &mut super::Plan) {
             }
             let objects = siblings(scene, list);
             let mut inverse = Vec::new();
-            if objects.iter().any(|o| o.z_index().is_some()) {
+            if objects.iter().any(|o| o.z_index().is_some())
+                && (inner.is_some() || scene.can_reorder(xml, objects))
+            {
                 let order = effective(&mut objects.iter(), None);
                 inverse.resize(objects.len(), 0);
                 for (slot, &i) in order.iter().enumerate() {
@@ -162,9 +164,16 @@ fn move_drawings(
     order: Vec<usize>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let edits = (0..order.len())
-        .map(|slot| index(page, slot, Some(slot as u32)))
-        .collect();
+    let objects = file.scene()?.pages()[page].objects();
+    let mut edits = Vec::new();
+    for (slot, &i) in order.iter().enumerate() {
+        // A plain group can occupy the gap between its indexed neighbors.
+        // Giving it an index needlessly rewrites its producer's opening tag.
+        let o = &objects[i];
+        if o.z_index().is_some() || !matches!(o.kind(), litchi_odp::scene::ObjectKind::Group) {
+            edits.push(index(page, slot, Some(slot as u32)));
+        }
+    }
     write(file, page, order, &[], edits, limits)
 }
 
@@ -182,7 +191,7 @@ pub(super) fn swap(
         ..Default::default()
     };
     if first != second {
-        normalize(file.scene()?, &mut plan);
+        normalize(file.scene()?, file.content_xml()?, &mut plan);
     }
     super::commit_scene(file, &plan.cell_text, &plan.changes, limits)
 }
@@ -206,7 +215,9 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
         },
         Item::Object(object, _) if object.scope == Scope::Page && object.path.len() == 1 => {
             let objects = scene.pages()[object.page].objects();
-            if objects.iter().any(|o| o.z_index().is_some()) {
+            if objects.iter().any(|o| o.z_index().is_some())
+                && scene.can_reorder(file.content_xml()?, objects)
+            {
                 let mut order = effective(&mut objects.iter(), None);
                 let from = order
                     .iter()
@@ -298,13 +309,21 @@ fn destination(
 /// siblings. Resolve the new slot separately because adding a missing
 /// index can change how Impress interprets every gap in the old list.
 pub(super) fn insertion(
+    scene: &super::Scene,
+    xml: &str,
     page: usize,
     objects: &[Object],
     z: Option<u32>,
 ) -> (Vec<usize>, Vec<Change>, usize) {
     let n = objects.len();
-    if z.is_none() && !objects.iter().any(|o| o.z_index().is_some()) {
-        return (Vec::new(), Vec::new(), n);
+    if z.is_none() && !objects.iter().any(|o| o.z_index().is_some())
+        || !scene.can_reorder(xml, objects)
+    {
+        let mut edits = Vec::new();
+        if z.is_some() {
+            edits.push(index(page, n, z));
+        }
+        return (Vec::new(), edits, n);
     }
     let mut order = effective(&mut objects.iter(), None);
     let position = if z.is_some() {
@@ -316,17 +335,19 @@ pub(super) fn insertion(
         n
     };
     order.insert(position, n);
-    let pivot = z.unwrap_or(n as u32);
-    let edits = (0..=n)
-        .map(|slot| {
+    let mut edits = Vec::new();
+    for (slot, &i) in order.iter().enumerate() {
+        if let Some(pivot) = z {
             let rank = if slot < position {
                 (slot as u32).min(pivot)
             } else {
                 pivot.saturating_add((slot - position) as u32)
             };
-            index(page, slot, Some(rank))
-        })
-        .collect();
+            edits.push(index(page, slot, Some(rank)));
+        } else if i != n && objects[i].z_index().is_some() {
+            edits.push(index(page, slot, None));
+        }
+    }
     (order, edits, position)
 }
 
@@ -342,7 +363,8 @@ pub(super) fn add(
     let file = parent.file();
     let objects = parent.scene().pages()[page].objects();
     let n = objects.len();
-    let (order, mut edits, position) = insertion(page, objects, z);
+    let (order, mut edits, position) =
+        insertion(parent.scene(), file.content_xml()?, page, objects, z);
     let ordinal = if order.is_empty() {
         objects
             .iter()

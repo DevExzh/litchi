@@ -68,7 +68,7 @@ pub(crate) fn plan_set(
     if let Some(node) = nodes.first()
         && matches!(plan.cell_text.first(), Some(Change::Ungroup { .. }))
     {
-        super::stack::normalize(node.scene(), &mut plan);
+        super::stack::normalize(node.scene(), node.file().content_xml()?, &mut plan);
     }
     Ok(plan)
 }
