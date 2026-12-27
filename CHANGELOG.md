@@ -911,7 +911,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Excel opens XLSB files with `IFERROR` and `CHOOSE` and recalculates formulas such as `COLUMN`, `CELL` and `SUMPRODUCT` correctly. Setting the same formula again repairs affected cells in older files.
+- Excel opens XLSB files with `IFERROR` and `CHOOSE` and recalculates `COLUMN`, `CELL` and `SUMPRODUCT` correctly. Litchi reads nested choices and Excel array formulas, and setting the same formula again repairs older files while preserving valid references.
 
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
