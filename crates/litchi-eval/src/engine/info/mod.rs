@@ -368,6 +368,7 @@ pub(crate) fn eval_info(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     }
 
     let result = match info_type.as_str() {
+        "numfile" => return Err(crate::UNSUPPORTED_FORMULA),
         "recalc" => CellValue::String("Automatic".to_string()),
         "system" => CellValue::String("pcdos".to_string()),
         _ => CellValue::Error("#N/A".to_string()),
@@ -459,15 +460,12 @@ pub(crate) fn eval_type(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     if args.len() != 1 {
         return Ok(CellValue::Error("TYPE expects 1 argument".to_string()));
     }
-    if matches!(args[0], Expr::Range(_)) {
-        return Ok(CellValue::Int(64));
-    }
-    let v = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     let code = match v {
         CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_) => 1,
         CellValue::String(_) => 2,
         CellValue::Bool(_) => 4,
-        CellValue::Error(_) => return Ok(v),
+        CellValue::Error(_) => 16,
         CellValue::Empty => 1,
         CellValue::Formula { .. } => 64,
     };
@@ -498,7 +496,8 @@ pub(crate) fn eval_value(
                 Ok(CellValue::Error("#VALUE!".to_string()))
             }
         },
-        CellValue::Bool(_) | CellValue::Empty | CellValue::Formula { .. } => {
+        CellValue::Empty => Ok(CellValue::Int(0)),
+        CellValue::Bool(_) | CellValue::Formula { .. } => {
             Ok(CellValue::Error("#VALUE!".to_string()))
         },
     }
@@ -1094,10 +1093,7 @@ mod tests {
         let ctx = engine.ctx();
         let args = vec![Expr::Literal(CellValue::Error("#VALUE!".to_string()))];
         let result = eval_type(ctx, "Sheet1", &args).unwrap();
-        match result {
-            CellValue::Error(e) => assert_eq!(e, "#VALUE!"),
-            _ => panic!("Expected Error"),
-        }
+        assert_eq!(result, CellValue::Int(16));
     }
 
     #[test]

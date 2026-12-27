@@ -69,6 +69,44 @@ pub(crate) fn aggregate_numbers(
     Ok(None)
 }
 
+/// SERIESSUM and FVSCHEDULE skip blanks. Numeric text converts only when
+/// supplied as a single value, never as part of a multi-cell series.
+pub(crate) fn series_numbers(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    arg: &Expr,
+    mut visit: impl FnMut(f64),
+) -> Result<Option<CellValue>> {
+    let mut single = true;
+    let mut text = None;
+    let mut error = None;
+    crate::engine::for_each_value_in_expr(ctx, current_sheet, arg, |value| {
+        if error.is_none() {
+            match value {
+                _ if text.is_some() => error = Some(CellValue::Error("#VALUE!".into())),
+                CellValue::Empty => {},
+                CellValue::Error(_) => error = Some(value.clone()),
+                CellValue::String(_) if single => text = Some(value.clone()),
+                _ => match to_number(value) {
+                    Some(n) => visit(n),
+                    None => error = Some(CellValue::Error("#VALUE!".into())),
+                },
+            }
+        }
+        single = false;
+        Ok(())
+    })?;
+    if error.is_none()
+        && let Some(value) = text
+    {
+        match arithmetic(&value, ctx.is_1904_date_system()) {
+            Some(n) => visit(n),
+            None => error = Some(CellValue::Error("#VALUE!".into())),
+        }
+    }
+    Ok(error)
+}
+
 pub(crate) fn eval_sum(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -111,6 +149,13 @@ pub(crate) fn eval_sumproduct(
     let mut flattened_args = Vec::with_capacity(args.len());
     for arg in args {
         flattened_args.push(flatten_range_expr(ctx, current_sheet, arg)?);
+    }
+
+    if flattened_args
+        .iter()
+        .any(|a| matches!(a.values.as_slice(), [CellValue::Empty]))
+    {
+        return Ok(CellValue::Error("#VALUE!".into()));
     }
 
     // All arrays must have the same dimensions

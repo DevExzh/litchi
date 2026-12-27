@@ -441,6 +441,9 @@ pub(crate) fn eval_xnpv(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
 
     for v in dates_range.values {
         if let Some(n) = to_number(&v) {
+            if dates.first().is_some_and(|first| n < *first) {
+                return Ok(CellValue::Error("#NUM!".into()));
+            }
             dates.push(n);
         } else {
             return Ok(CellValue::Error(
@@ -898,14 +901,11 @@ pub(crate) fn eval_fvschedule(
     };
 
     let mut result = principal;
-    for_each_value_in_expr(ctx, current_sheet, &args[1], |val| {
-        if let Some(rate) = to_number(val) {
-            result *= 1.0 + rate;
-        }
-        Ok(())
-    })?;
-
-    Ok(CellValue::Float(result))
+    let error =
+        crate::engine::aggregate::sum::series_numbers(ctx, current_sheet, &args[1], |rate| {
+            result *= 1.0 + rate
+        })?;
+    Ok(error.unwrap_or(CellValue::Float(result)))
 }
 
 pub(crate) fn eval_dollarde(

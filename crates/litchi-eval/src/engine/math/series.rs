@@ -117,25 +117,14 @@ pub(crate) fn eval_seriessum(
         None => return Ok(CellValue::Error("#VALUE!".to_string())),
     };
 
-    let mut coefficients = Vec::new();
-    for_each_value_in_expr(ctx, current_sheet, &args[3], |val| {
-        if let Some(c) = to_number(val) {
-            coefficients.push(c);
-        }
-        Ok(())
-    })?;
-
-    if coefficients.is_empty() {
-        return Ok(CellValue::Float(0.0));
-    }
-
     let mut total = 0.0;
-    for (i, &coeff) in coefficients.iter().enumerate() {
-        let power = n + (i as f64) * m;
-        total += coeff * x.powf(power);
-    }
-
-    Ok(CellValue::Float(total))
+    let mut i = 0;
+    let error =
+        crate::engine::aggregate::sum::series_numbers(ctx, current_sheet, &args[3], |coeff| {
+            total += coeff * x.powf(n + (i as f64) * m);
+            i += 1;
+        })?;
+    Ok(error.unwrap_or(CellValue::Float(total)))
 }
 
 pub(crate) fn eval_sequence(

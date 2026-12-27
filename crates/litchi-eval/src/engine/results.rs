@@ -188,3 +188,72 @@ fn statistical_functions_use_numeric_pairs_and_sample_deviation() {
         ],
     );
 }
+
+#[test]
+fn scalar_and_reference_arguments_keep_their_own_coercion_rules() {
+    let book = mixed();
+    book.set_current_position("Data", 20, 3);
+    check(
+        &book,
+        &[
+            ("VALUE(A4)", Int(0)),
+            ("VALUE(A7)", error("#VALUE!")),
+            ("TYPE(A1:A10)", Int(16)),
+            ("SUMPRODUCT(A4)", error("#VALUE!")),
+            (r#"TEXT(A3,"0.00")"#, text("TRUE")),
+            (r#"TEXT(A5,"0.00")"#, text("12.00")),
+            (r#"COUNT(A1:A10,"5",TRUE,"z")"#, Int(7)),
+            ("COUNT(A3,A5)", Int(0)),
+            (r#""~~x"<"a""#, Bool(true)),
+        ],
+    );
+    let info = parse_expression("Data", r#"INFO("numfile")"#).unwrap();
+    assert_eq!(
+        evaluate_expression(book.ctx(), "Data", &info),
+        Err(crate::UNSUPPORTED_FORMULA)
+    );
+}
+
+#[test]
+fn lcm_validates_types_and_distinguishes_ranges_from_single_arguments() {
+    let book = mixed();
+    check(
+        &book,
+        &[
+            ("LCM(B1:B3,A4)", Int(6)),
+            ("LCM(A4)", error("#VALUE!")),
+            ("LCM(A3:A4)", error("#VALUE!")),
+            ("LCM(A4:A5)", Int(0)),
+            ("LCM(A5,5)", Int(60)),
+            ("LCM(A6,A7)", error("#VALUE!")),
+            ("LCM(A6)", error("#NUM!")),
+            ("LCM(A9)", Int(2)),
+            ("LCM(1/0)", error("#DIV/0!")),
+        ],
+    );
+}
+
+#[test]
+fn numeric_series_skip_blanks_and_reject_text_and_logical_cells() {
+    let book = mixed();
+    book.add_range(
+        "Data",
+        1,
+        3,
+        3,
+        1,
+        vec![Int(43831), Float(43862.75), Float(0.00001)],
+    );
+    check(
+        &book,
+        &[
+            ("SERIESSUM(2,0,1,A1:A2)", error("#VALUE!")),
+            ("FVSCHEDULE(1,A3:A4)", error("#VALUE!")),
+            ("SERIESSUM(2,0,1,A4)", Float(0.0)),
+            ("FVSCHEDULE(1,A4)", Float(1.0)),
+            ("SERIESSUM(2,0,1,A5)", Float(12.0)),
+            ("XNPV(0.1,B1:B3,C1:C3)", error("#NUM!")),
+            ("MROUND(100,7)", Int(98)),
+        ],
+    );
+}

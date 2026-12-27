@@ -471,13 +471,7 @@ pub(crate) fn eval_mround(
             "MROUND requires number and multiple to share the same sign".to_string(),
         ));
     }
-    let quotient = number / multiple;
-    let rounded = if quotient == 0.0 {
-        0.0
-    } else {
-        round_away_from_zero(quotient)
-    };
-    let result = rounded * multiple;
+    let result = (number / multiple).round() * multiple;
     Ok(number_result(result))
 }
 
@@ -994,9 +988,8 @@ mod tests {
         let args = vec![num_expr(10.0), num_expr(3.0)];
         let result = eval_mround(ctx, "Sheet1", &args).unwrap();
         match result {
-            // Implementation rounds 10 to 12 for multiple 3 (rounds away from zero)
-            CellValue::Int(v) => assert_eq!(v, 12),
-            CellValue::Float(v) => assert!((v - 12.0).abs() < 1e-9),
+            CellValue::Int(v) => assert_eq!(v, 9),
+            CellValue::Float(v) => assert!((v - 9.0).abs() < 1e-9),
             _ => panic!("Expected numeric result"),
         }
     }

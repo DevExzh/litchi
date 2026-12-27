@@ -1,7 +1,10 @@
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::{EvalCtx, for_each_value_in_expr, is_blank};
+use crate::engine::{
+    EvalCtx, bin_op::arithmetic, for_each_value_in_expr, is_blank, origin::for_each_argument_value,
+    to_number,
+};
 
 pub(crate) fn eval_count(
     ctx: EvalCtx<'_>,
@@ -10,11 +13,12 @@ pub(crate) fn eval_count(
 ) -> Result<CellValue> {
     let mut count = 0u64;
     for arg in args {
-        for_each_value_in_expr(ctx, current_sheet, arg, |v| {
-            if matches!(
-                v,
-                CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_)
-            ) {
+        for_each_argument_value(ctx, current_sheet, arg, |v, referenced| {
+            if to_number(v).is_some()
+                || (!referenced
+                    && !matches!(v, CellValue::Empty)
+                    && arithmetic(v, ctx.is_1904_date_system()).is_some())
+            {
                 count += 1;
             }
             Ok(())
