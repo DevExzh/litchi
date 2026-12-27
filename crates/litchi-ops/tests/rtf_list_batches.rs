@@ -142,3 +142,21 @@ fn joined_removals_preserve_inherited_controls() {
         assert_eq!(combined.to_bytes().unwrap(), separate.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn large_inline_dumps_budget_for_individual_snapshots() {
+    for group in [
+        r"{\uc1{\*\atnid }{\*\atnauthor }\chatn{\*\annotation Z}}",
+        r"{\super\chftn{\footnote\pard\plain Z}}",
+    ] {
+        let file = open_bytes(
+            format!(r"{{\rtf1\ansi\pard Text{}\par}}", group.repeat(10_000)).into_bytes(),
+        )
+        .unwrap();
+        let dump = file.dump().unwrap();
+        assert!(!dump.warnings().is_empty());
+        // A best-effort replay retains both endpoints of every operation.
+        let n = dump.items().len();
+        assert!(n > 3 && n * n * group.len() < 256 * 1024 * 1024, "{n}");
+    }
+}
