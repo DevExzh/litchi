@@ -60,8 +60,8 @@ impl Angles {
                     .decoded_and_normalized_value(XmlVersion::Explicit1_0, reader.decoder())
                     .ok();
                 return match version.as_deref() {
-                    Some("1.0" | "1.1" | "") => Self::Tenths,
-                    Some("1.2") if legacy_impress(generator) => Self::Tenths,
+                    Some(v) if v < "1.2" => Self::Tenths,
+                    Some("1.2") if legacy_impress(generator.trim()) => Self::Tenths,
                     _ => Self::Degrees,
                 };
             }
