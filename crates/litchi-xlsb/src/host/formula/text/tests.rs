@@ -105,9 +105,33 @@ fn compatibility_names_use_the_native_worksheet_call() {
         "COUNTIFS(A1:A2,3)",
         "SUMIFS(A1:A2,B1:B2,4)",
     ] {
+        let compiled = Compiler::compile(&format!("_xlfn.{formula}")).unwrap();
+        assert_eq!(compiled, Compiler::compile(formula).unwrap());
+        let tokens = Parser::new(&compiled.rgce, Limits::DEFAULT)
+            .parse()
+            .unwrap();
         assert_eq!(
-            Compiler::compile(&format!("_xlfn.{formula}")).unwrap(),
-            Compiler::compile(formula).unwrap()
+            crate::formula::Compiler::try_tokens_to_string(&tokens).unwrap(),
+            formula
         );
     }
+    assert_eq!(
+        Compiler::compile("LOG10 (A5)").unwrap(),
+        Compiler::compile("LOG10(A5)").unwrap()
+    );
+    assert!(
+        Compiler::compile("_xlfn.XLOOKUP (1,A1:A2,B1:B2)")
+            .unwrap_err()
+            .to_string()
+            .contains("XLOOKUP")
+    );
+}
+
+#[test]
+fn the_volatile_marker_counts_towards_the_formula_limit() {
+    let expression = "A1+".repeat(2047) + "RAND()";
+    let encoded = Compiler::compile(&expression).unwrap();
+    assert!(encoded.rgce.starts_with(&[0x19, 1, 0, 0]));
+    assert_eq!(encoded.rgce.len(), 16_383);
+    assert!(Compiler::compile(&(expression + "+1")).is_err());
 }

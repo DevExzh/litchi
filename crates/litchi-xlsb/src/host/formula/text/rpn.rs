@@ -227,7 +227,10 @@ impl Compiler<'_> {
                 root.reference_class() == litchi_sheet::formula::functions::Class::Value,
             )?;
         }
-        if volatile && rgce.len() + 4 <= MAX_CELL_FORMULA_BYTES {
+        if volatile {
+            if rgce.len() + 4 > MAX_CELL_FORMULA_BYTES {
+                return Ok(None);
+            }
             rgce.splice(..0, [ptg::PTG_ATTR, 1, 0, 0]);
         }
         Ok(Some(ParsedFormula { rgce, rgcb }))

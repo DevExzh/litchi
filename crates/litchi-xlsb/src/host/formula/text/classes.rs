@@ -14,7 +14,7 @@ pub(super) struct Step {
 }
 
 impl Step {
-    pub fn atom(size: usize) -> Self {
+    pub(super) fn atom(size: usize) -> Self {
         Self { size, arguments: 0 }
     }
 }

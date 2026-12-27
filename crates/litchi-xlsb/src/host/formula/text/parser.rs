@@ -93,7 +93,9 @@ impl<'a> Compiler<'a> {
                 self.offset += 1;
                 return Ok(CompileExpr::Function(function));
             }
-            if self.offset == sheet_range_checkpoint {
+            if self.offset == sheet_range_checkpoint
+                || (self.context.is_none() && parse_a1_reference(&identifier).is_none())
+            {
                 return Err(Error::UnsupportedFunction(identifier));
             }
             // A space can join a reference to a parenthesized intersection operand.
