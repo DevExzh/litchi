@@ -31,7 +31,9 @@
 //! # Ok::<(), litchi_drawingml::Error>(())
 //! ```
 
+mod area;
 mod formatting;
+pub use area::Settings;
 pub use formatting::TextSettings;
 
 use std::fmt::{self, Write as _};
@@ -520,6 +522,9 @@ pub(crate) fn write_with_limits(
     }
     xml.push_str("</cx:plotAreaRegion>");
     write_axes(&mut xml, spec);
+    if let Some(settings) = spec.extended_settings() {
+        area::write(&mut xml, &settings.plot)?;
+    }
     xml.push_str("</cx:plotArea>");
     if let Some(position) = spec.legend() {
         let (pos, align) = match position {
@@ -535,7 +540,11 @@ pub(crate) fn write_with_limits(
             u8::from(spec.appearance().legend_overlay.unwrap_or(false))
         );
     }
-    xml.push_str("</cx:chart></cx:chartSpace>");
+    xml.push_str("</cx:chart>");
+    if let Some(settings) = spec.extended_settings() {
+        area::write(&mut xml, &settings.chart)?;
+    }
+    xml.push_str("</cx:chartSpace>");
     xml.finish()
 }
 
@@ -1355,6 +1364,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
         spec = spec.with_title(title);
     }
     formatting::read(&mut spec, chart, plot_area);
+    area::read(&mut spec, &root, plot_area);
     let data_of = |node: &Node| {
         let id = node
             .child("dataId")

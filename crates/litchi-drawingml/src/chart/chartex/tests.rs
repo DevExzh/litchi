@@ -313,3 +313,29 @@ fn excel_uses_value_attributes_for_bins_and_pareto_axes() {
         }
     }
 }
+
+#[test]
+fn editing_a_mixed_title_and_plot_keeps_other_markup() {
+    use crate::chart::edit::formatting::{Area, Fill, Font};
+    let xml = String::from_utf8(sample(Kind::Funnel).to_xml(None).unwrap()).unwrap()
+        .replace("<a:r>", r#"<a:r><a:rPr sz="1200"/>"#)
+        .replace("</a:r>", r#"</a:r><a:r><a:rPr sz="1600"/><a:t>Tail</a:t></a:r>"#)
+        .replace("</cx:plotArea>", r#"<cx:spPr><a:effectLst/><a:extLst><a:ext uri="keep"/></a:extLst></cx:spPr></cx:plotArea>"#);
+    let original = read(xml.as_bytes(), &Limits::DEFAULT).unwrap();
+    assert_eq!(original.spec.extended_text().unwrap().title.size, None);
+    let title = Font {
+        size: Some(crate::text::TextSize::new(1200).unwrap()),
+        ..Font::default()
+    };
+    let plot = Area {
+        fill: Some(Fill::None),
+        border: None,
+    };
+    let edited =
+        Settings::patch_areas_and_title(xml.as_bytes(), &Area::default(), &plot, &title).unwrap();
+    let edited = String::from_utf8(edited).unwrap();
+    assert!(edited.contains(r#"<a:noFill/><a:effectLst/><a:extLst><a:ext uri="keep"/>"#));
+    assert_eq!(edited.matches(r#"sz="1200""#).count(), 3);
+    let parsed = read(edited.as_bytes(), &Limits::DEFAULT).unwrap();
+    assert_eq!(parsed.spec.extended_text().unwrap().title, title);
+}

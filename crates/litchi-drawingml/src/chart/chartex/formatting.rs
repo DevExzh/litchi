@@ -3,12 +3,12 @@ use std::fmt::Write as _;
 
 use super::{BoundedXml, Escaped, Node, Spec};
 use crate::chart::authoring::{Line, line_xml};
-use crate::chart::edit::formatting::{Color, Font};
-use crate::color::{Rgb, Scheme};
+use crate::chart::edit::formatting::Font;
+use crate::color::Rgb;
 use crate::text::TextSize;
 
 /// Text defaults shared by an extended chart's authored axes and title.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextSettings {
     /// Chart title character properties.
     pub title: Font,
@@ -22,12 +22,12 @@ impl Spec {
     /// Text defaults of an extended chart, if present.
     #[must_use]
     pub fn extended_text(&self) -> Option<&TextSettings> {
-        self.extended_text.as_deref()
+        Some(&self.extended_settings()?.text)
     }
 
     /// Set text defaults for ChartEx output. Classic charts use the chart editor.
     pub fn extended_text_mut(&mut self) -> &mut TextSettings {
-        self.extended_text.get_or_insert_default()
+        &mut self.extended_settings_mut().text
     }
 }
 
@@ -98,37 +98,66 @@ pub(super) fn end_axis(xml: &mut BoundedXml, spec: &Spec, numeric: bool) {
 }
 
 fn font(parent: &Node) -> Option<Font> {
-    let paragraph = parent
+    let body = parent
         .child("tx")
         .and_then(|tx| tx.child("rich"))
-        .or_else(|| parent.child("txPr"))?
-        .drawing_child("p")?;
-    let defaults = paragraph
-        .drawing_child("pPr")
-        .and_then(|p| p.drawing_child("defRPr"));
-    let run = paragraph
-        .drawing_child("r")
-        .and_then(|r| r.drawing_child("rPr"))
-        .or(defaults)?;
+        .or_else(|| parent.child("txPr"))?;
+    let mut runs = body
+        .children
+        .iter()
+        .filter(|p| p.drawing && p.name == "p")
+        .flat_map(|p| {
+            let defaults = p
+                .drawing_child("pPr")
+                .and_then(|n| n.drawing_child("defRPr"));
+            let mut text = p
+                .children
+                .iter()
+                .filter(|n| n.drawing && matches!(n.name.as_str(), "r" | "fld"))
+                .peekable();
+            let empty = text.peek().is_none();
+            text.map(move |r| r.drawing_child("rPr").or(defaults))
+                .chain(empty.then_some(defaults))
+                .map(move |run| run.map(|r| run_font(r, defaults)))
+        });
+    let mut font = runs.next()??;
+    // Comparing only the first run would leave later runs unchanged when
+    // the caller sets its value on a title with mixed formatting.
+    if parent.name == "title" {
+        for next in runs {
+            let next = next.unwrap_or_default();
+            if next.size != font.size {
+                font.size = None;
+            }
+            if next.bold != font.bold {
+                font.bold = None;
+            }
+            if next.color != font.color {
+                font.color = None;
+            }
+            if next.name != font.name {
+                font.name = None;
+            }
+        }
+    }
+    Some(font)
+}
+
+fn run_font(run: &Node, defaults: Option<&Node>) -> Font {
     let attr = |name: &str| run.attribute(name).or_else(|| defaults?.attribute(name));
     let child = |name: &str| {
         run.drawing_child(name)
             .or_else(|| defaults?.drawing_child(name))
     };
-    let color = child("solidFill").and_then(|fill| {
-        if let Some(rgb) = fill.drawing_child("srgbClr") {
-            return Rgb::parse(rgb.attribute("val")?).ok().map(Color::Rgb);
-        }
-        Scheme::from_token(fill.drawing_child("schemeClr")?.attribute("val")?).map(Color::Scheme)
-    });
-    Some(Font {
+    let color = child("solidFill").and_then(super::area::color);
+    Font {
         size: attr("sz").and_then(|v| TextSize::new(v.parse().ok()?).ok()),
         bold: attr("b").map(|v| matches!(v, "1" | "true")),
         name: child("latin")
             .and_then(|n| n.attribute("typeface"))
             .map(str::to_owned),
         color,
-    })
+    }
 }
 
 pub(super) fn read(spec: &mut Spec, chart: &Node, plot: &Node) {

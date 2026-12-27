@@ -86,7 +86,12 @@ impl Update<'_> {
             let n = String::from_utf8_lossy(&p.qname);
             return Ok((p.open_end - 2..p.open_end, format!(">{body}</{n}>")));
         }
-        let mut after = sequence(&p.local).split_ascii_whitespace();
+        let order = if self.doc.extended && parent == self.doc.root {
+            "chartData chart spPr txPr clrMapOvr fmtOvrs printSettings extLst"
+        } else {
+            sequence(&p.local)
+        };
+        let mut after = order.split_ascii_whitespace();
         after.find(|&x| x == name);
         let at = self
             .children(parent)
@@ -236,11 +241,19 @@ pub(super) fn drawing_prefix(doc: &mut Document, xml: &[u8]) -> Result<(Vec<u8>,
         DRAWING_TRANSITIONAL
     };
     let xml = ensure_namespace(xml, doc, prefix, uri)?;
-    *doc = Document::parse(&xml)?;
+    doc.reindex(&xml)?;
     Ok((prefix.to_owned(), Some(xml)))
 }
 
 impl Document {
+    fn reindex(&mut self, xml: &[u8]) -> Result<()> {
+        *self = Self {
+            extended: self.extended,
+            ..Self::parse(xml)?
+        };
+        Ok(())
+    }
+
     // Ordinal indices remain valid for earlier siblings when editing in reverse.
     pub(super) fn direct(&self, parent: usize) -> impl Iterator<Item = usize> + '_ {
         self.nodes
@@ -277,7 +290,7 @@ impl Patch {
 
     pub(super) fn replace(&mut self, xml: Vec<u8>) -> Result<()> {
         if self.xml != xml {
-            self.doc = Document::parse(&xml)?;
+            self.doc.reindex(&xml)?;
             self.xml = xml;
         }
         Ok(())
