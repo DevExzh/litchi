@@ -82,7 +82,7 @@ pub(super) fn add(
         unreachable!("group addition")
     };
     let objects = file.scene()?.pages()[page].objects();
-    let order = super::stack::effective(objects, None);
+    let order = super::stack::effective(&mut objects.iter(), None);
     let mut before = Vec::new();
     let mut positions = vec![0; objects.len()];
     for (rank, &i) in order.iter().enumerate() {

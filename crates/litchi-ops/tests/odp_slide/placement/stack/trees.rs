@@ -211,3 +211,19 @@ fn appending_a_picture_does_not_displace_a_mixed_stack() {
         .unwrap();
     assert_eq!(visible(&added.file), "A,B,C,X");
 }
+
+#[test]
+fn omitted_drawings_do_not_reassign_the_survivors_to_old_slots() {
+    let file = page(&format!(
+        r#"<d:rect d:name="no bounds" d:z-index="0"/>{}{}{}"#,
+        drawing("A", Some(1)),
+        drawing("B", None),
+        drawing("C", None)
+    ));
+    let dump = file.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(visible(replay.file()), "A,B,C");
+    }
+}

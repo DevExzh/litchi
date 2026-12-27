@@ -36,7 +36,7 @@ impl<'a> Stack<'a> {
     }
 
     fn visit(&mut self, scene: &Scene, xml: &str, siblings: &'a [Object], depth: usize) {
-        for i in effective(siblings, None) {
+        for i in effective(&mut siblings.iter(), None) {
             let object = &siblings[i];
             if object.kind() == ObjectKind::Group
                 && object.children().len() >= 2
@@ -57,8 +57,22 @@ impl<'a> Stack<'a> {
         }
     }
 
-    pub(super) fn grouped(&self) -> bool {
-        !self.levels.is_empty()
+    // A missing drawing can turn an in-order sparse list into one
+    // that Impress would sort again. Keep XML order alone in that case.
+    pub(super) fn keep_indices(&self, prefix: &[usize]) -> bool {
+        if !self.levels.is_empty() {
+            return false;
+        }
+        let count = prefix[self.leaves.len()];
+        if count == self.leaves.len() {
+            return true;
+        }
+        let mut emitted = self
+            .leaves
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(object, _))| (prefix[i] != prefix[i + 1]).then_some(object));
+        effective(&mut emitted, None).into_iter().eq(0..count)
     }
 
     pub(super) fn close(

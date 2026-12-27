@@ -428,7 +428,7 @@ fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usiz
             optional.push(out.items.len());
             out.items.push(item);
         }
-        if layer >= Layer::Lines && !stack.grouped() {
+        if layer >= Layer::Lines && stack.keep_indices(&prefix) {
             // Explicit values remain useful on ordinary, ungrouped slides.
             // A forward connector must reach its slot before any such value
             // is published or its move would renumber the other drawings.

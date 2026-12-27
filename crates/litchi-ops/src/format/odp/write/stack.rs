@@ -12,21 +12,23 @@ use litchi_odp::scene::{Object, ObjectRef};
 /// number of unindexed children (even if the two kinds are interleaved).
 /// Otherwise it fills gaps before each sorted index from the unindexed
 /// children in XML order. Ties keep their original order.
-pub(crate) fn effective(objects: &[Object], added: Option<u32>) -> Vec<usize> {
-    let len = objects.len() + usize::from(added.is_some());
+pub(crate) fn effective(
+    objects: &mut dyn Iterator<Item = &Object>,
+    added: Option<u32>,
+) -> Vec<usize> {
     let mut free = Vec::new();
     let mut indexed = Vec::new();
-    for i in 0..len {
-        let z = match objects.get(i) {
-            Some(o) => o.z_index().and_then(|v| v.trim().parse::<u32>().ok()),
-            None => added,
-        };
-        if let Some(z) = z {
+    for (i, o) in objects.enumerate() {
+        if let Some(z) = o.z_index().and_then(|v| v.trim().parse::<u32>().ok()) {
             indexed.push((z as usize, i));
         } else {
             free.push(i);
         }
     }
+    if let Some(z) = added {
+        indexed.push((z as usize, free.len() + indexed.len()));
+    }
+    let len = indexed.len() + free.len();
     if indexed.is_empty() {
         return free;
     }
@@ -98,7 +100,7 @@ pub(super) fn normalize(scene: &super::Scene, plan: &mut super::Plan) {
             let objects = siblings(scene, list);
             let mut inverse = Vec::new();
             if objects.iter().any(|o| o.z_index().is_some()) {
-                let order = effective(objects, None);
+                let order = effective(&mut objects.iter(), None);
                 inverse.resize(objects.len(), 0);
                 for (slot, &i) in order.iter().enumerate() {
                     inverse[i] = slot;
@@ -205,7 +207,7 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
         Item::Object(object, _) if object.scope == Scope::Page && object.path.len() == 1 => {
             let objects = scene.pages()[object.page].objects();
             if objects.iter().any(|o| o.z_index().is_some()) {
-                let mut order = effective(objects, None);
+                let mut order = effective(&mut objects.iter(), None);
                 let from = order
                     .iter()
                     .position(|&i| i == object.path[0])
@@ -304,9 +306,9 @@ pub(super) fn insertion(
     if z.is_none() && !objects.iter().any(|o| o.z_index().is_some()) {
         return (Vec::new(), Vec::new(), n);
     }
-    let mut order = effective(objects, None);
+    let mut order = effective(&mut objects.iter(), None);
     let position = if z.is_some() {
-        effective(objects, z)
+        effective(&mut objects.iter(), z)
             .iter()
             .position(|&i| i == n)
             .expect("inserted drawing")
