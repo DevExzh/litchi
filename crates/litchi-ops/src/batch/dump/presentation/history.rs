@@ -17,7 +17,7 @@ const SLIDE: usize = 1400;
 /// added, and what each slide before it contributes to them.
 const PRESENTATION: usize = 17_300;
 const LISTED: usize = 1120;
-/// What the patch of a commit holds beside the changed parts.
+/// What the patch of a commit holds beside the slide and its links.
 const PATCH: usize = 520;
 /// The time nodes of a usual effect.
 const EFFECT: usize = 1500;
@@ -62,6 +62,8 @@ struct Grid {
     before: usize,
     commits: usize,
     bytes: usize,
+    /// The relationships in each patch.
+    links: usize,
     /// None after the last append, which nothing reads any more.
     strings: Option<usize>,
 }
@@ -116,11 +118,14 @@ impl Charge {
             cost.bytes += own.bytes;
             cost.strings += own.strings;
         }
-        let mut previous_link = None;
-        let mut links = 400usize;
+        // Every patch of the slide holds all of its relationships twice.
         // The measured replay gives all jumps one target, so it lacks the
-        // relationships of the others in this and each later link commit.
-        let (mut jump, mut absent, mut retargeted) = (None, 0usize, 0usize);
+        // relationships of the others.
+        let mut targets = Vec::new();
+        let (mut links, mut absent, mut retargeted) = (0usize, 0usize, 0usize);
+        // A patch that adds a relationship also holds their part twice.
+        let (mut part, mut absent_part) = (400usize, 0usize);
+        let mut jumped = false;
         let mut adding = false;
         let mut run_end = 0;
         let mut separate = false;
@@ -140,6 +145,7 @@ impl Charge {
                     before: cost.bytes,
                     commits: cost.commits,
                     bytes: size.bytes,
+                    links: 2 * links,
                     strings: (index < last).then(|| size.strings + alt.map_or(0, |a| a.strings)),
                 });
                 parted |= adding;
@@ -174,9 +180,32 @@ impl Charge {
                     added.bytes
                 },
             };
+            if let Some(target) = link
+                && !targets.contains(&target)
+            {
+                targets.push(target);
+                // Two identifiers, the target and their lengths. The writer
+                // may encode characters of an address.
+                let ascii = target.bytes().filter(u8::is_ascii_graphic).count();
+                let own = 100 + 3 * target.len() - 2 * ascii;
+                links += own;
+                let markup = 192 + 5 * target.len();
+                part += markup;
+                cost.history = cost.history.saturating_add(2 * part);
+                if jumped && measure::jump(item).is_some() {
+                    absent += own;
+                    absent_part += markup;
+                    retargeted = retargeted.saturating_add(2 * part);
+                } else {
+                    retargeted = retargeted.saturating_add(2 * absent_part);
+                }
+                jumped |= measure::jump(item).is_some();
+            }
             if !(adding && join) {
                 cost.commits += 1;
-                let before = cost.bytes.saturating_mul(2).saturating_add(PATCH);
+                let before = cost.bytes.saturating_add(links);
+                let before = before.saturating_mul(2).saturating_add(PATCH);
+                retargeted = retargeted.saturating_add(2 * absent);
                 cost.history = cost.history.saturating_add(before);
                 if parted && join {
                     parts += 1;
@@ -186,23 +215,6 @@ impl Charge {
             parted = false;
             cost.bytes = cost.bytes.saturating_add(added);
             cost.history = cost.history.saturating_add(added);
-            if let Some(url) = link
-                && previous_link != link
-            {
-                // The commit also retains the relationships of the slide.
-                let own = 192 + url.len() * 5;
-                links = links.saturating_add(own);
-                cost.history = cost.history.saturating_add(links.saturating_mul(2));
-                previous_link = link;
-                if let Some(target) = measure::jump(item)
-                    && *jump.get_or_insert(target) != target
-                {
-                    absent += own;
-                    retargeted = retargeted.saturating_add(links.saturating_mul(2));
-                } else {
-                    retargeted = retargeted.saturating_add(absent.saturating_mul(2));
-                }
-            }
             adding = join;
         }
         if let Some(exact) = exact {
@@ -220,7 +232,7 @@ impl Charge {
             cost.history = cost
                 .history
                 .saturating_add(cost.bytes.saturating_mul(2))
-                .saturating_add(timing + PATCH);
+                .saturating_add(timing + PATCH + 2 * links);
             cost.bytes = cost.bytes.saturating_add(timing);
         }
         cost.history = cost.history.saturating_add(PRESENTATION + LISTED * (i + 1));
@@ -341,7 +353,7 @@ fn admit(out: &Out, costs: &[Charge], effects: usize) -> Plan {
                 .before
                 .saturating_add(prior)
                 .saturating_mul(2 * edits)
-                .saturating_add(PATCH * edits)
+                .saturating_add((PATCH + grid.links) * edits)
                 .saturating_add(added.saturating_mul(1 + 2 * later))
                 .saturating_add(if grid.alt.is_some() {
                     2 * grid.bytes
@@ -350,7 +362,7 @@ fn admit(out: &Out, costs: &[Charge], effects: usize) -> Plan {
                 });
             // A zorder on add moves the new frame in a second native patch.
             if grid.ordered {
-                extra = extra.saturating_add(2 * size + PATCH);
+                extra = extra.saturating_add(2 * size + PATCH + grid.links);
             }
             let crowded = read > MAX_STRINGS
                 // Retain the conservative serialized bound even for the final
