@@ -1849,17 +1849,18 @@ struct CfRequest {
 }
 
 fn cf_request(
-    operation: Operation,
+    edit: rule_formula::Edit<'_>,
     props: &Props<'_>,
     previous: Option<&Feature>,
 ) -> Result<CfRequest> {
     let mut request = CfRequest::default();
+    let operation = edit.operation();
     let admitted = admit(&features::CF_TABLE, operation, props)?;
     for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
         if let Arg::Text(value) = &arg
             && rule_formula::conditional(
                 FileFormat::Xlsx,
-                operation,
+                edit,
                 wire.as_str(),
                 name,
                 value,
@@ -2256,6 +2257,10 @@ fn apply_cf(rule: &mut Rule, request: &CfRequest, ranges: &[CfRange], fresh: boo
 }
 
 impl Xlsx {
+    fn rule_sheet(&self, sheet: usize) -> String {
+        super::node::sheet_name(self, sheet).to_owned()
+    }
+
     fn add_cf(
         &self,
         parent: &Parent,
@@ -2271,7 +2276,11 @@ impl Xlsx {
             let path = run.add(parent.sheet, parent.reference.as_deref(), props)?;
             return Ok((run.commit()?.1, path));
         }
-        let mut request = cf_request(Operation::Add, props, None)?;
+        let mut request = cf_request(
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+            props,
+            None,
+        )?;
         let kind = match (
             request.kind.take(),
             implied.filter(|implied| !implied.is_empty()),
@@ -2423,7 +2432,11 @@ impl Xlsx {
                 limits.max_snapshot_bytes(),
             );
         }
-        let request = cf_request(Operation::Set, props, Some(feature))?;
+        let request = cf_request(
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+            props,
+            Some(feature),
+        )?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
             &source,
@@ -2597,8 +2610,9 @@ fn check_dropdown(source: &xlsx::Package, sheet: usize, props: &Props<'_>) -> Re
 pub(super) fn apply_validation(
     validation: &mut xlsx::data_validation::Validation,
     props: &Props<'_>,
-    operation: Operation,
+    edit: rule_formula::Edit<'_>,
 ) -> Result<()> {
+    let operation = edit.operation();
     use xlsx::data_validation::{
         ListSource, Sqref, ValidationErrorStyle, ValidationOperator, ValidationType,
     };
@@ -2663,9 +2677,16 @@ pub(super) fn apply_validation(
                 continue;
             }
             if validation.validation_type() == ValidationType::Time {
-                rule_formula::time_bound(text, wire.as_str())?;
+                rule_formula::time_bound(text, wire.as_str(), edit)?;
             }
-            rule_formula::check(FileFormat::Xlsx, operation, wire.as_str(), text)?;
+            rule_formula::check(
+                FileFormat::Xlsx,
+                edit,
+                operation,
+                wire.as_str(),
+                text,
+                Some(validation.validation_type() == ValidationType::Time),
+            )?;
         }
         let text = || arg.text().unwrap_or_default();
         let wrap = |result: xlsx::Result<()>| {
@@ -2772,7 +2793,11 @@ impl Xlsx {
         validation.set_allow_blank(true);
         validation.set_show_error_message(true);
         validation.set_show_input_message(true);
-        apply_validation(&mut validation, props, Operation::Add)?;
+        apply_validation(
+            &mut validation,
+            props,
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+        )?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         check_dropdown(&source, parent.sheet, props)?;
         let mut edit = source.edit_data_validations_with_options(part_edit_options(
@@ -2843,7 +2868,11 @@ impl Xlsx {
         let mut collections = edit.validations(sheet)?;
         let (collection, item) = locate(&collections, feature.index)?;
         let mut validations = collections[collection].validations().to_vec();
-        apply_validation(&mut validations[item], props, Operation::Set)?;
+        apply_validation(
+            &mut validations[item],
+            props,
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+        )?;
         if validations[item].show_drop_down()
             != collections[collection].validations()[item].show_drop_down()
         {

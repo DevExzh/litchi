@@ -118,7 +118,11 @@ impl Run {
             &self.limits,
             FileFormat::Xlsx,
         )?;
-        let mut request = cf_request(Operation::Add, props, None)?;
+        let mut request = cf_request(
+            super::rule_formula::Edit::Add(&|| self.base.rule_sheet(sheet)),
+            props,
+            None,
+        )?;
         for (key, _) in props.iter() {
             let (_, entry) = features::CF_TABLE.resolve(key.as_str())?;
             match entry.access {

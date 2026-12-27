@@ -406,3 +406,56 @@ fn existing_operands_can_be_repeated_alongside_an_edit() {
         }
     }
 }
+
+#[test]
+fn formula_errors_locate_the_operand_and_suggest_a_replacement() {
+    for format in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
+        let sheet = create(format)
+            .unwrap()
+            .add(
+                "/Sheet1/C1",
+                NewNode::wire("cf")
+                    .prop(Key::wire("type"), "expression")
+                    .prop(Key::wire("formula"), "A1>0"),
+            )
+            .unwrap()
+            .file;
+        let err = sheet
+            .set("/Sheet1/cf[1]", props! {Key::wire("FoRmUlA") => "(A1,B1)"})
+            .unwrap_err();
+        for part in ["Sheet1", "cf[1]", "FoRmUlA", "union"] {
+            assert!(err.message().contains(part), "{err}");
+        }
+        assert!(err.suggestion().unwrap().contains("SUM(A1,B1)"));
+        let clock = if format == FileFormat::Xlsx {
+            "9:00"
+        } else {
+            "09:00:00"
+        };
+        let validation = NewNode::wire("dataValidation")
+            .prop(Key::wire("type"), "time")
+            .prop(Key::wire("operator"), "greaterThan")
+            .prop(Key::wire("Formula1"), clock);
+        let err = sheet.add("/Sheet1/A1", validation).unwrap_err();
+        assert!(
+            err.message().contains("Sheet1")
+                && err.message().contains("Formula1")
+                && err.message().contains("dataValidation"),
+            "{err}"
+        );
+        assert!(!err.message().contains("range operator"));
+        assert!(err.suggestion().unwrap().contains("fraction"));
+        if format != FileFormat::Xlsb {
+            for formula in ["AND (A1>1)", "NOT (A1)", "SUM (A1:B2)>1"] {
+                let err = sheet
+                    .set("/Sheet1/cf[1]", props! {Key::wire("formula") => formula})
+                    .unwrap_err();
+                assert!(
+                    err.message().contains("space") && !err.message().contains("intersection"),
+                    "{err}"
+                );
+                assert!(err.suggestion().unwrap().contains("space"));
+            }
+        }
+    }
+}

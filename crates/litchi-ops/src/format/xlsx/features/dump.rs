@@ -4,7 +4,7 @@ use super::{
     Item, Node, SheetHandle, VALIDATION_KEYS, VALIDATION_PROPS, ValidationKey, Value,
     validation_value,
 };
-use crate::{Key, Props, registry::Operation};
+use crate::{Key, Props};
 use litchi_xlsx::data_validation::{Source, Validation, ValidationType};
 
 impl Node<'_> {
@@ -83,7 +83,12 @@ impl Node<'_> {
                         .get(Key::wire(k))
                         .and_then(crate::PropValue::as_text)
                         .is_some_and(super::super::write::dump::external)
-                }) || apply_validation(&mut new, &props, Operation::Add).is_err()
+                }) || apply_validation(
+                    &mut new,
+                    &props,
+                    crate::format::workbook::rule_formula::Edit::Add(&String::new),
+                )
+                .is_err()
                 {
                     skipped = true;
                     continue;

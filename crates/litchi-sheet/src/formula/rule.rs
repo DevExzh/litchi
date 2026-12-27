@@ -6,6 +6,10 @@ use litchi_core::FileFormat;
 /// Cell formulas and defined names have different restrictions.
 #[must_use]
 pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
+    diagnose_expr(format, expr).map(|(reason, _)| reason)
+}
+
+fn diagnose_expr(format: FileFormat, expr: &Expr) -> Option<(&'static str, &'static str)> {
     let mut root = expr;
     while let Expr::Paren(inner) = root {
         root = inner;
@@ -18,14 +22,14 @@ pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
         if reason.is_none() {
             reason = match node {
                 Expr::Binary(BinaryOp::Union, ..) if restricted => {
-                    Some("Excel does not accept a union in this rule formula")
+                    Some(("Excel does not accept a union in this rule formula", "Use separate arguments such as SUM(A1,B1) or a defined name."))
                 },
                 // The XLSB compiler also accepts a space before a call.
                 Expr::Binary(BinaryOp::Intersect, left, right)
                     if restricted && !(format == FileFormat::Xlsb
                         && matches!(&**left, Expr::Name(name) if functions::biff12_by_name(&name.name.to_ascii_uppercase()).is_some())
                         && matches!(&**right, Expr::Paren(_))) => {
-                    Some("Excel does not accept an intersection in this rule formula")
+                    Some(("Excel does not accept an intersection in this rule formula", "Refer to the overlapping cells directly or use a defined name."))
                 },
                 // Sheet2!A1:A5 is an area. A sheet qualifier after
                 // the colon requires Excel to evaluate a range operator.
@@ -35,22 +39,22 @@ pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
                             || (format == FileFormat::Xlsx
                                 && matches!(&**last, Expr::Reference(r) if r.scope != SheetScope::Local))) =>
                 {
-                    Some("Excel does not accept this range operator in a rule formula")
+                    Some(("Excel does not accept this range operator in a rule formula", "Use a simple area such as Sheet2!A1:A5 or a defined name."))
                 },
                 Expr::Array(_) => {
-                    Some("Excel does not accept an array constant in this rule formula")
+                    Some(("Excel does not accept an array constant in this rule formula", "Put the values in cells and refer to the range."))
                 },
                 Expr::Name(name) if format == FileFormat::Xlsx && r1c1(&name.name) => {
-                    Some("Excel does not accept an R1C1 reference in an A1 rule formula")
+                    Some(("Excel does not accept an R1C1 reference in an A1 rule formula", "Write the reference in A1 notation."))
                 },
                 Expr::Structured(_) if format == FileFormat::Xlsx => {
-                    Some("Excel does not accept a structured reference in this rule formula")
+                    Some(("Excel does not accept a structured reference in this rule formula", "Refer to the cells directly or use a defined name."))
                 },
                 Expr::Call(Function::Named(name), _)
                     if functions::biff8_by_name(name)
                         .is_some_and(functions::Biff8Function::macro_only) =>
                 {
-                    Some("Excel does not accept a macro function in a rule formula")
+                    Some(("Excel does not accept a macro function in a rule formula", "Use a worksheet function or refer to a cell."))
                 },
                 _ => None,
             };
@@ -78,6 +82,12 @@ fn r1c1(name: &str) -> bool {
 /// own formula parser. Simple references and numeric bounds need no tree.
 #[must_use]
 pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
+    diagnose(format, formula).map(|(reason, _)| reason)
+}
+
+/// The reason Excel rejects a rule operand and a suggested correction.
+#[must_use]
+pub fn diagnose(format: FileFormat, formula: &str) -> Option<(&'static str, &'static str)> {
     if !(format == FileFormat::Xlsx && formula.contains(['r', 'R']) && formula.contains(['c', 'C']))
         && !formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r'])
     {
@@ -85,10 +95,13 @@ pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
     }
     let formula = formula.trim();
     if format != FileFormat::Xlsb && spaced_call(formula) {
-        return Some("Excel does not accept a space before the opening parenthesis of a function");
+        return Some((
+            "Excel does not accept a space before the opening parenthesis of a function",
+            "Remove the space, for example AND(A1>1).",
+        ));
     }
     let expr = text::parse(formula).ok()?;
-    refusal(format, &expr)
+    diagnose_expr(format, &expr)
 }
 
 // Check before parsing. LOG10 can look like a cell, while AND followed
