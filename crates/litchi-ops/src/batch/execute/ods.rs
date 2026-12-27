@@ -124,7 +124,7 @@ fn apply(
 fn condition<'a>(item: &'a BatchItem<'_>) -> Option<&'a str> {
     let kind = item.kind.as_deref()?;
     (Verb::of(item) == Verb::Add
-        && ["cellIs", "cf", "formula"]
+        && ["cellIs", "cf", "formulaCF"]
             .iter()
             .any(|s| s.eq_ignore_ascii_case(kind))
         && item.props.is_some()

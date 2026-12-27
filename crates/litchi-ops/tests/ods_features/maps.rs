@@ -796,3 +796,25 @@ fn randomized_mixed_sheets_preserve_content_and_per_cell_priority() {
         }
     }
 }
+
+#[test]
+fn grouping_keeps_the_same_element_admission_as_one_command() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let mut item = BatchItem::new("add");
+    item.kind = Some("formula".into());
+    item.parent = Some("/Sheet1".into());
+    item.props = Some(
+        Props::from_props(
+            props! {Key::wire("type")=>"cellIs",Key::wire("ref")=>"A1",Key::wire("value")=>"1"},
+        )
+        .must(),
+    );
+    let file = workbook();
+    let single = file.apply(&item).err().unwrap();
+    let pair = file
+        .batch([item.clone(), item], BatchMode::Atomic)
+        .err()
+        .unwrap();
+    assert_eq!(pair.code(), single.code());
+    assert_eq!(pair.item(), Some(0));
+}
