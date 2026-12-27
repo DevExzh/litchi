@@ -323,3 +323,22 @@ fn custom_dashes_and_marker_sizes_replay_for_shapes_and_connectors() {
         }
     }
 }
+
+#[test]
+fn power_point_fixed_dashes_keep_their_units_when_the_line_changes() {
+    let input = FLAT.replace("<office:automatic-styles>",r#"<office:styles><d:stroke-dash d:name="a5" d:style="rect" d:dots1="1" d:dots1-length="0.27083in" d:dots2="1" d:dots2-length="0.05208in" d:distance="0.0625in"/></office:styles><office:automatic-styles><style:style style:name="G" style:family="graphic"><style:graphic-properties d:stroke="dash" d:stroke-dash="a5" svg:stroke-width="0.04167in"/></style:style>"#)
+    .replace(r#"<d:frame p:class="title">"#,r#"<d:frame d:style-name="G" svg:width="4cm" svg:height="2cm">"#);
+    let pattern = "0.27083in,0.0625in,0.05208in,0.0625in";
+    for file in presentations(&input) {
+        check(&file, A, "lineDashPattern", pattern);
+        let wider = file
+            .set(A, Props::from_wire([("lineWidth", "6pt")]))
+            .unwrap();
+        let dump = wider.dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        check(replay.file(), A, "lineDashPattern", pattern);
+    }
+}

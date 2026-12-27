@@ -61,7 +61,8 @@ fn identify(
 ) -> Option<(String, Option<usize>, Option<Pattern>)> {
     let mut name = None;
     let mut rect = true;
-    // Two counts, then three lengths in percent of the line width.
+    // Two counts followed by three lengths in a single unit.
+    let mut inches = None;
     let mut numbers = [None; 5];
     let mut view = None;
     let mut path = None;
@@ -91,12 +92,13 @@ fn identify(
                 b"distance" => 4,
                 _ => continue,
             };
-            let raw = if i < 2 {
-                Some(&*value)
+            numbers[i] = if i < 2 {
+                let count = value.parse::<f64>().ok();
+                count.and_then(|n| (n == f64::from(n as u32)).then_some(n as u32))
             } else {
-                value.strip_suffix('%')
+                let fixed = *inches.get_or_insert_with(|| value.ends_with("in"));
+                Pattern::measure(&value, fixed)
             };
-            numbers[i] = raw.and_then(|v| v.parse::<f64>().ok());
         } else if ns.as_ref() == SVGNS.as_bytes() {
             match local.as_ref() {
                 b"viewBox" => view = Some(value.into_owned()),
@@ -126,11 +128,12 @@ fn identify(
     } else {
         let preset = DASHES.iter().position(|&(_, len, gap, n)| {
             let [dots1, dots2, len1, len2, distance] = numbers;
-            rect && dots1 == Some(1.)
-                && dots2.unwrap_or(0.) == f64::from(n)
-                && len1 == Some(f64::from(len))
-                && distance == Some(f64::from(gap))
-                && (n == 0 || len2 == Some(100.))
+            rect && inches != Some(true)
+                && dots1 == Some(1)
+                && dots2.unwrap_or(0) == n
+                && len1 == Some(u32::from(len))
+                && distance == Some(u32::from(gap))
+                && (n == 0 || len2 == Some(100))
         });
         if rect
             && (preset.is_none()
@@ -138,7 +141,7 @@ fn identify(
                     .as_deref()
                     .is_some_and(|n| n.starts_with("LitchiPattern_")))
         {
-            custom = Pattern::from_odf(numbers);
+            custom = Pattern::from_odf(numbers, inches.unwrap_or_default());
         }
         preset.filter(|_| custom.is_none())
     };
@@ -290,7 +293,7 @@ impl Outline {
         )
     }
 
-    /// A non-preset dash in percentages of line width.
+    /// A non-preset dash with the original unit of measure.
     pub fn pattern(&self, name: &str) -> Option<Pattern> {
         self.patterns.get(name).copied()
     }

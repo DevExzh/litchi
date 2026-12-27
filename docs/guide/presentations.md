@@ -279,13 +279,19 @@ On a shape or connector, set `headEndWidth` and `tailEndWidth` to lengths
 such as `8pt` to size the markers. The default width is three times the
 line width. For a custom dash use `lineDashPattern=600%,150%,100%,150%`.
 Each pair specifies a dash and a gap as whole percentages of the line
-width. Use up to 32 pairs with a common gap and up to two consecutive
+width. To keep the lengths fixed as the line gets wider, specify all
+lengths in inches, as in `lineDashPattern=0.25in,0.1in`.
+Use up to 32 pairs with a common gap and up to two consecutive
 runs of equal dashes. Set `lineDash=solid` to clear the pattern.
 
 To join shapes, set `from` and `to` to their paths on the same slide.
 Use `shape=straight`, `elbow` or `curve`. Choose an edge with `fromSide`
 or `toSide` using `top`, `left`, `bottom` or `right`, or supply its index
 with `fromIdx` or `toIdx` (0 through 3 in that order).
+
+PowerPoint can replace different marker shapes with the same arrowhead
+and drop the marker widths when saving as ODP. It converts relative dashes
+to fixed lengths.
 
 Named dashes and markers need an `office:styles` section. A document
 without it can still use `lineDash=solid` or clear a marker with `none`.

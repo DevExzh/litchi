@@ -220,7 +220,7 @@ impl<'a> Edit<'a> {
         if let Some(Scalar::Text(s)) = value {
             if !s.eq_ignore_ascii_case("none") {
                 let pattern = Pattern::parse(s).ok_or_else(|| Error::new(Code::InvalidValue,
-                    "use up to 32 dash,gap percentage pairs with a common gap and up to two runs of equal dashes"))?;
+                    "use up to 32 dash and gap pairs in percent or inches with a common gap and up to two runs of equal dashes"))?;
                 let name = resources(file)
                     .and_then(|r| r.pattern_name(pattern))
                     .ok_or_else(|| {
