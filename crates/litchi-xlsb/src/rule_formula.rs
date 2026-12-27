@@ -3,9 +3,15 @@
 use crate::formula::{ParsedFormula, Parser, Token, ptg_types};
 
 pub(crate) fn check(formula: &ParsedFormula) -> Result<(), &'static str> {
-    // A root reference operation compiled as a value gets PtgMemFunc.
+    // A root reference operation gets PtgMemFunc in the owner's class.
     // The same operation passed as a reference to SUM has no wrapper.
-    if formula.rgce.first() == Some(&(ptg_types::PTG_MEM_FUNC + 0x20)) {
+    let tokens = formula
+        .rgce
+        .strip_prefix(&[ptg_types::PTG_ATTR, 1, 0, 0])
+        .unwrap_or(&formula.rgce);
+    if tokens.first().is_some_and(|&token| {
+        token == ptg_types::PTG_MEM_FUNC || token == ptg_types::PTG_MEM_FUNC + 0x20
+    }) {
         return Err("Excel does not accept a wrapped reference operator in a rule formula");
     }
     check_threshold(formula)
@@ -68,4 +74,14 @@ fn existing_operands_survive_flag_edits_but_cannot_be_added_or_replaced() {
     encode_classic_records(&changed, Limits::DEFAULT, Some(&source)).unwrap();
     changed.formula1_binary = Some(operand("(A1,A2)"));
     assert!(encode_classic_records(&changed, Limits::DEFAULT, Some(&source)).is_err());
+}
+
+#[test]
+fn a_list_source_uses_a_reference_class_wrapper() {
+    use crate::package::formula::text::Compiler;
+    use litchi_sheet::formula::classes::Slot;
+    let source = Compiler::compile_rule("(A1,B1)", 0, 0, None, Slot::root(true, false)).unwrap();
+    assert_eq!(source.rgce[0], ptg_types::PTG_MEM_FUNC);
+    assert!(check(&source).is_err());
+    assert!(check_threshold(&source).is_ok());
 }
