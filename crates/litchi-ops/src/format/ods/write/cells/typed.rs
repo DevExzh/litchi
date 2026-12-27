@@ -5,20 +5,6 @@ use super::{
     cell_type, cell_value, refusal,
 };
 
-impl CellAssignments {
-    pub(super) fn as_number(&self, number: f64) -> Self {
-        let text = match &self.value {
-            Some(Some((_, token))) if crate::import::canonical_number(token) => token.clone(),
-            _ => number.to_string(),
-        };
-        Self {
-            value: Some(Some((CellValue::Number(number), text))),
-            number: None,
-            ..self.clone()
-        }
-    }
-}
-
 pub(super) fn requested_text(assignments: &CellAssignments) -> Option<bool> {
     assignments
         .format

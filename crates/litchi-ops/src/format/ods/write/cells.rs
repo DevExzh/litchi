@@ -25,11 +25,11 @@ use crate::value::Scalar;
 const CELL_CHARGE: usize = 64;
 
 /// The cell assignments of one `set` call, in key order.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(super) struct CellAssignments {
     value: Option<Option<(CellValue, String)>>,
     kind: Option<CellType>,
-    number: Option<f64>,
+    number: Option<(CellValue, String)>,
     clear: bool,
     formula: Option<Option<String>>,
     style: Option<Option<String>>,
@@ -327,7 +327,14 @@ impl CellAssignments {
                 out.kind = None;
             }
         }
-        out.number = props.cell_number().map(|(number, _)| number);
+        if let Some((number, token)) = props.cell_number() {
+            let text = if crate::import::canonical_number(token) {
+                token.to_owned()
+            } else {
+                number.to_string()
+            };
+            out.number = Some((CellValue::Number(number), text));
+        }
         if out.clear && out.extras.as_ref().is_some_and(|e| e.edits_link()) {
             return Err(refusal(
                 Code::InvalidArgument,
@@ -359,7 +366,12 @@ impl CellAssignments {
     }
 
     /// The cell `existing` becomes; `None` when nothing changes.
-    pub(super) fn apply(&self, existing: Option<&Cell>, sheet: &str) -> Result<Option<Cell>> {
+    pub(super) fn apply(
+        &self,
+        existing: Option<&Cell>,
+        sheet: &str,
+        inferred: Option<&(CellValue, String)>,
+    ) -> Result<Option<Cell>> {
         let mut cell = existing.cloned().unwrap_or_else(Cell::empty);
         cell.repeat = NonZeroUsize::MIN;
         if let Some(extras) = &self.extras {
@@ -384,7 +396,9 @@ impl CellAssignments {
         if self.clear {
             clear_content(&mut cell);
         }
-        let replacement = if let Some(kind) = self.kind {
+        let replacement = if let Some(number) = inferred {
+            Some(number.clone())
+        } else if let Some(kind) = self.kind {
             if cell.formula.is_some() {
                 return Err(
                     refusal(Code::UnsupportedProperty, cell_type::STORED_FORMULA)
@@ -570,9 +584,6 @@ fn cell_changes(
     let mut changes: BTreeMap<u32, BTreeMap<(u32, u32), Cell>> = BTreeMap::new();
     let mut staged = 0_usize;
     let mut expanded = 0_usize;
-    let numeric = assignments
-        .number
-        .map(|number| assignments.as_number(number));
     for (sheet, coordinates) in cell_coordinates(targets, limits)? {
         let data = sheets.get(sheet as usize).ok_or_else(node::missing_sheet)?;
         let entry = changes.entry(sheet).or_default();
@@ -586,15 +597,14 @@ fn cell_changes(
                 ));
             }
             let existing = data.cell(row as usize, column as usize);
-            let assignment = match &numeric {
-                Some(numeric)
-                    if !typed::is_text(file, assignments, existing, sheet, row, column)? =>
-                {
-                    numeric
-                },
-                _ => assignments,
+            let number = if assignments.number.is_some()
+                && !typed::is_text(file, assignments, existing, sheet, row, column)?
+            {
+                assignments.number.as_ref()
+            } else {
+                None
             };
-            if let Some(cell) = assignment.apply(existing, &data.name)? {
+            if let Some(cell) = assignments.apply(existing, &data.name, number)? {
                 entry.insert((row, column), cell);
             }
         }
@@ -727,13 +737,11 @@ pub(super) fn set_cells(
         }
         let base = base.flatten();
         let current = base.and_then(|name| file.cell_formats(name)?.resolve(name));
-        if let Some(number) = assignments.number {
-            if !typed::requested_text(&assignments)
+        if let Some(number) = assignments.number.take()
+            && !typed::requested_text(&assignments)
                 .unwrap_or_else(|| current.and_then(|style| style.number_format()) == Some("@"))
-            {
-                assignments.value = assignments.as_number(number).value;
-            }
-            assignments.number = None;
+        {
+            assignments.value = Some(Some(number));
         }
         // With the direct style assignment and the common base known, omit
         // unchanged properties before attempting to reproduce producer XML.

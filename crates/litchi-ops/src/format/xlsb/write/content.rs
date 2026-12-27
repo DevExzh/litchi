@@ -198,17 +198,10 @@ fn typed(value: NativeScalar, cell_type: CellType) -> Result<NativeScalar> {
 /// The number a text spells in decimal or scientific notation.
 fn number(text: &str) -> Option<f64> {
     let text = text.trim();
-    if !text
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.' | b'e' | b'E'))
-    {
+    if !crate::import::number_syntax(text) {
         return None;
     }
-    let number: f64 = text.parse().ok()?;
-    if number == 0.0 {
-        return Some(0.0);
-    }
-    number.is_normal().then_some(number)
+    crate::import::workbook_number(text.parse().ok()?)
 }
 
 /// Name a refused `type` or `runs` as the caller spelled it.

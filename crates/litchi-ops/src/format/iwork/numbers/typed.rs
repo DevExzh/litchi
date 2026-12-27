@@ -35,9 +35,7 @@ pub(super) fn prepare<'a>(
     let number = |text: &str, key: &str| {
         text.parse()
             .ok()
-            .filter(|&n| {
-                crate::import::number_syntax(text) && crate::import::number_round_trips(text, n)
-            })
+            .filter(|&n| crate::import::number_round_trips(text, n))
             .map(PropValue::Number)
             .ok_or_else(|| {
                 refusal(
@@ -72,7 +70,9 @@ pub(super) fn prepare<'a>(
             .as_str()
         {
             "string" | "str" | "text" => PropValue::from(raw),
-            "number" | "num" => number(raw.trim(), key.as_str())?,
+            "number" | "num" if crate::import::number_syntax(raw.trim()) => {
+                number(raw.trim(), key.as_str())?
+            },
             "boolean" | "bool" => {
                 PropValue::Bool(crate::value::parse_bool(&raw).map_err(|_| invalid())?)
             },
