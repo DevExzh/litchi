@@ -492,6 +492,21 @@ fn metadata_commit<P: litchi_odf_common::metadata::Owner>(
     )
 }
 
+/// Only revisit the caller's ordered assignments on a refusal.
+#[cfg(any(feature = "odg", feature = "odc"))]
+pub(super) fn first_unused<'a>(
+    node: &'a NewNode<'_>,
+    unused: &std::collections::HashMap<&str, &PropValue<'_>>,
+) -> Option<&'a str> {
+    if unused.is_empty() {
+        return None;
+    }
+    node.props()
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .find(|key| unused.contains_key(key))
+}
+
 /// Add one element.
 pub(crate) fn add<'p, 'n>(
     file: &OdfTree,

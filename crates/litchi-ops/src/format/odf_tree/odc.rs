@@ -648,7 +648,7 @@ pub(crate) fn add(
     let mut definition = definition(package)?;
     let mut props = std::collections::HashMap::new();
     for (key, value) in node.props().iter() {
-        props.insert(key.as_str().to_owned(), value);
+        props.insert(key.as_str(), value);
     }
     let mut take = |key: &'static str| -> Result<Option<String>> {
         props
@@ -700,12 +700,12 @@ pub(crate) fn add(
         position = insertion(node, definition.plot_area.axes.len())?;
         definition.plot_area.axes.insert(position, axis);
     }
-    if let Some(key) = props.keys().next() {
+    if let Some(key) = super::write::first_unused(node, &props) {
         return Err(refusal(
             Code::UnsupportedProperty,
             format!("`{key}` is not a property `add` accepts for an ODC {kind}"),
         )
-        .with_property_wire(key.clone()));
+        .with_property_wire(key.to_owned()));
     }
     let mut edit = package.edit();
     edit.replace_chart(&definition)

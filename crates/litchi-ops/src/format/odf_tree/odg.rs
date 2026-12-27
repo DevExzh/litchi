@@ -386,7 +386,7 @@ pub(crate) fn add(
     let parent_node = super::write::parent::<Odg>(file, parent)?;
     let mut props = std::collections::HashMap::new();
     for (key, value) in node.props().iter() {
-        props.insert(key.as_str().to_owned(), value);
+        props.insert(key.as_str(), value);
     }
     let mut edit = package.edit();
     let kind = node.kind_name().to_ascii_lowercase();
@@ -397,7 +397,7 @@ pub(crate) fn add(
                 Some(value) => required(super::write::text(value, "name")?, "name")?,
                 None => format!("page{}", package.drawing().pages().len() + 1),
             };
-            reject_rest(&props, "page")?;
+            reject_rest(node, &props, "page")?;
             let mut page = litchi_odg::page::Page::new(name);
             if let Some(last) = package.drawing().pages().last() {
                 if let Some(master) = last.master_page_name() {
@@ -447,7 +447,7 @@ pub(crate) fn add(
                     shape = shape.with_name(value);
                 }
             }
-            reject_rest(&props, "shape")?;
+            reject_rest(node, &props, "shape")?;
             let page = parent_node.item().leaf()[0];
             let count = package
                 .drawing()
@@ -473,15 +473,16 @@ pub(crate) fn add(
 }
 
 fn reject_rest(
-    props: &std::collections::HashMap<String, &crate::props::PropValue<'_>>,
+    node: &NewNode<'_>,
+    props: &std::collections::HashMap<&str, &crate::props::PropValue<'_>>,
     element: &str,
 ) -> Result<()> {
-    if let Some(key) = props.keys().next() {
+    if let Some(key) = super::write::first_unused(node, props) {
         return Err(refusal(
             Code::UnsupportedProperty,
             format!("`{key}` is not a property `add` accepts for an ODG {element}"),
         )
-        .with_property_wire(key.clone()));
+        .with_property_wire(key.to_owned()));
     }
     Ok(())
 }
