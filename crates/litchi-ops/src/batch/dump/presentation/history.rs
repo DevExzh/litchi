@@ -2,8 +2,8 @@
 //! that animations never take a dump beyond the history limit.
 //!
 //! A commit retains the changed parts before and after the edit. Nearly every
-//! item of a slide is a commit of its own, while all
-//! animations of an atomic replay share one.
+//! item of a slide is a commit of its own, while all animations of an atomic
+//! replay share one.
 
 use super::{Out, Props};
 use crate::batch::{BatchItem, BatchMode};
