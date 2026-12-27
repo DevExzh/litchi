@@ -7,7 +7,7 @@ use std::io::{Cursor, Write};
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /// The file with one more part of a declared type.
-fn with_part(file: &File, name: &str, content_type: &str, data: &[u8]) -> File {
+pub(super) fn with_part(file: &File, name: &str, content_type: &str, data: &[u8]) -> File {
     let file = modify(file, "[Content_Types].xml", |s| {
         s.replace(
             "</Types>",
@@ -26,7 +26,7 @@ fn with_part(file: &File, name: &str, content_type: &str, data: &[u8]) -> File {
     litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap()
 }
 
-fn related(file: &File, kind: &str, target: &str, external: bool) -> File {
+pub(super) fn related(file: &File, kind: &str, target: &str, external: bool) -> File {
     let mode = if external {
         r#" TargetMode="External""#
     } else {

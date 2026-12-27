@@ -1,4 +1,4 @@
-use super::{BatchMode, blank, modify, sample};
+use super::{BatchMode, NS, blank, modify, sample};
 #[test]
 fn skipped_items_name_count_and_first_location() {
     for (file, name, count, path) in [
@@ -220,6 +220,79 @@ fn a_canvas_removed_with_its_chart_is_counted() {
     );
 }
 
+/// Whether the dump replays in both modes with the canvases and the note.
+fn canvases_travel(file: &litchi_ops::File, count: usize) {
+    let dump = file.dump().unwrap();
+    assert_eq!(dump.items().last().unwrap().command, "import");
+    assert!(warned(file, "canvas").is_empty());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank().batch(dump.items(), mode).unwrap();
+        let body = super::parts(replay.file(), "word/document.xml").concat();
+        assert_eq!(memchr::memmem::find_iter(&body, b":wpc>").count(), count);
+        assert_eq!(super::parts(replay.file(), "word/footnotes.xml").len(), 1);
+    }
+}
+
+#[test]
+fn an_empty_canvas_costs_no_commands_of_its_own() {
+    let empty = canvas("c", CANVAS, "").replace("></c:wpc>", "><c:bg/></c:wpc>");
+    let empty = format!("<w:p><w:r><w:t>By a canvas</w:t></w:r><w:r>{empty}</w:r></w:p>");
+    let note = r#"<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+    let with_note = |body: &str, text: &str| {
+        let xml = format!(
+            r#"<w:footnotes {NS}><w:footnote w:id="1"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:footnote></w:footnotes>"#
+        );
+        let content =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
+        let file = with_body(&format!("{body}{note}"));
+        let file = super::payloads::with_part(&file, "word/footnotes.xml", content, xml.as_bytes());
+        super::payloads::related(&file, "footnotes", "footnotes.xml", false)
+    };
+    let text = |size: usize| format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "x".repeat(size));
+    // Close to the limit of the history, close to that of the operations,
+    // and past both when every canvas becomes a command.
+    canvases_travel(
+        &with_note(&(text(1024).repeat(498) + &empty), &"n".repeat(3_500_000)),
+        1,
+    );
+    let many = with_note(&(text(1).repeat(4_999) + &empty), "Note");
+    let dump = many.dump().unwrap();
+    assert!(dump.items().len() <= 10_000, "{}", dump.items().len());
+    blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    canvases_travel(&with_note(&empty.repeat(6_000), "Note"), 6_000);
+}
+
+#[test]
+fn a_canvas_that_is_not_admitted_leaves_the_others_alone() {
+    let vendor = canvas("wpc", CANVAS, r#"<x:data xmlns:x="urn:example:vendor"/>"#);
+    let mark = r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/></w:p>"#;
+    let file = with_body(&format!("<w:p><w:r>{vendor}</w:r></w:p>{mark}"));
+    assert_eq!(
+        warned(&file, "canvas"),
+        ["dump skipped 1 DOCX drawing canvases starting at /body/p[1]"]
+    );
+    assert_eq!(
+        file.dump().unwrap().items().last().unwrap().command,
+        "import"
+    );
+}
+
+#[test]
+fn unusual_markup_does_not_hide_a_canvas() {
+    let hidden = |uri: &str| {
+        let run = choice("wpc", &canvas("wpc", CANVAS, SHAPE), "").replace(CANVAS, uri);
+        format!("<w:p><w:r>{run}</w:r></w:p>")
+    };
+    // An element without a namespace, and a namespace with a reference.
+    let vendor = canvas("x", "urn:example:vendor", "<vendor/>");
+    let file = with_body(&format!("<w:p><w:r>{vendor}</w:r></w:p>{}", hidden(CANVAS)));
+    let expected = ["dump skipped 1 DOCX drawing canvases starting at /body/p[2]"];
+    assert_eq!(warned(&file, "canvas"), expected);
+    let spelled = CANVAS.replace("Canvas", "Canv&#97;s");
+    let file = with_body(&format!("<w:p/>{}", hidden(&spelled)));
+    assert_eq!(warned(&file, "canvas"), expected);
+}
+
 #[test]
 fn foreign_elements_named_like_a_canvas_change_nothing() {
     let foreign = canvas("x", "urn:example:vendor", "");
@@ -255,13 +328,23 @@ fn a_canvas_behind_alternative_blocks_has_no_path() {
 
 #[test]
 fn a_complex_field_counts_once() {
+    for kinds in [
+        ["begin", "separate", "end"],
+        ["begin", "sep&#97;rate", "&#101;nd"],
+        ["b&#x65;gin", "separate", "end"],
+    ] {
+        counts_once(kinds);
+    }
+}
+
+fn counts_once([begin, separate, end]: [&str; 3]) {
     let mark = |kind| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
     let file = modify(&blank(), "word/document.xml", |s| {
         let page = format!(
             "{}<w:r><w:instrText> PAGE </w:instrText></w:r>{}<w:r><w:t>1</w:t></w:r>{}",
-            mark("begin"),
-            mark("separate"),
-            mark("end")
+            mark(begin),
+            mark(separate),
+            mark(end)
         );
         // Such a link keeps every story out.
         let link = r#"<w:fldSimple w:instr="HYPERLINK &quot;file:///a.docx&quot;"/>"#;

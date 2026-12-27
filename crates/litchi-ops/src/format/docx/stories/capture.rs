@@ -69,6 +69,9 @@ impl Stories {
             if section && !stories.headers && flags & HEADER == 0 {
                 flags = 0;
             }
+            if enabled && flags == 0 && !section && holds_canvas(&block, skip)? {
+                flags = DRAWING;
+            }
             if flags != 0
                 && (section
                     || matches!(
@@ -485,7 +488,7 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
                     | b"sectPr"
             )
             // A complex field is one from its beginning to its end.
-            && (name != b"fldChar" || begins(tag))
+            && (name != b"fldChar" || begins(&xml[at..]))
         {
             losses.count(if flag & OBJECT != 0 { OBJECT } else { flag }, unit, index);
         }
@@ -493,10 +496,51 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
     flags
 }
 
-fn begins(tag: &[u8]) -> bool {
-    let end = memchr::memchr(b'>', tag).unwrap_or(tag.len());
-    // A reference could spell the word.
-    memchr::memmem::find(&tag[..end], b"begin").is_some() || tag[..end].contains(&b'&')
+/// Whether the `w:fldChar` at the start of `xml` begins a field.
+fn begins(xml: &[u8]) -> bool {
+    const KIND: &[u8] = b" w:fldCharType=\"";
+    let end = memchr::memchr(b'>', xml).unwrap_or(xml.len());
+    if let Some(at) = memchr::memmem::find(&xml[..end], KIND) {
+        let value = &xml[at + KIND.len()..];
+        if let Some(end) = memchr::memchr2(b'"', b'&', value)
+            && value[end] == b'"'
+        {
+            return &value[..end] == b"begin";
+        }
+    }
+    // Another spelling of the attribute, or a reference in its value.
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let Ok(Event::Start(tag) | Event::Empty(tag)) = reader.read_event() else {
+        return false;
+    };
+    tag.attributes().flatten().any(|attribute| {
+        attribute.key.local_name().as_ref() == b"fldCharType"
+            && std::str::from_utf8(&attribute.value).is_ok_and(|kind| {
+                quick_xml::escape::unescape(kind).is_ok_and(|kind| kind == "begin")
+            })
+    })
+}
+
+/// Whether the block has a drawing canvas and can travel with the stories
+/// because of it. The ordinary commands would take more of the replay limits
+/// than the block itself. One that the stories do not admit must not keep the
+/// others from travelling.
+fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Result<bool> {
+    if !super::canvas::may_hold(block.xml_bytes()) {
+        return Ok(false);
+    }
+    let mut xml = std::borrow::Cow::Borrowed(&*block.compact_xml()?);
+    if skip {
+        xml = without_charts(&xml)?.into();
+    }
+    if super::canvas::find(&xml).is_none_or(|(n, _)| n == 0) {
+        return Ok(false);
+    }
+    let mut alone = Stories::default();
+    let admitted = std::str::from_utf8(&xml).is_ok_and(|xml| {
+        super::admission::capture("block/1", xml, &mut alone, &mut |n| n.into()).is_some()
+    });
+    Ok(admitted && alone.resources.is_empty() && alone.references.is_empty())
 }
 
 // Counts refer to source paths, independent of body insertions and of
@@ -551,25 +595,26 @@ impl Losses {
         // that takes its place, and the blocks hold only what was chosen. So
         // the file is compared with what the stories take along in the end.
         if let Ok(xml) = main_xml(doc) {
-            let (mut n, mut place) = super::canvas::find(&xml);
-            if n != 0
-                && let Some(kept) = kept
-            {
+            let taken = kept.map_or(Some(0), |kept| {
                 let blocks = kept.props.iter();
-                let taken: usize = blocks
+                blocks
                     .filter(|(key, _)| key.as_str().starts_with("block/"))
                     .filter_map(|(_, xml)| xml.as_text())
-                    .map(|xml| super::canvas::find(xml.as_bytes()).0)
-                    .sum();
-                n = n.saturating_sub(taken);
-                // Which one is missing would need a comparison of its own.
-                place = place.filter(|_| taken == 0);
-            }
-            if n != 0 {
-                let start = place.map_or_else(String::new, |(unit, index)| {
-                    format!(" starting at /body/{unit}[{index}]")
-                });
-                warn(format!("dump skipped {n} DOCX drawing canvases{start}"));
+                    .map(|xml| Some(super::canvas::find(xml.as_bytes())?.0))
+                    .sum::<Option<usize>>()
+            });
+            match (super::canvas::find(&xml), taken) {
+                (Some((n, place)), Some(taken)) if n > taken => {
+                    // Which one is missing would need a comparison of its own.
+                    let start = place.filter(|_| taken == 0);
+                    let start = start.map_or_else(String::new, |(unit, index)| {
+                        format!(" starting at /body/{unit}[{index}]")
+                    });
+                    let n = n - taken;
+                    warn(format!("dump skipped {n} DOCX drawing canvases{start}"));
+                },
+                (Some(_), Some(_)) => {},
+                _ => warn("dump may have skipped DOCX drawing canvases in damaged markup".into()),
             }
         }
         use super::super::parts;
