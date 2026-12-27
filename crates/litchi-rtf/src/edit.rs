@@ -6035,13 +6035,29 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_offsets = ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?;
     let paragraph_run_counts = edit
         .source
         .body()
         .paragraphs()
         .map(|paragraph| paragraph.runs().count())
         .collect::<Vec<_>>();
+    let replay_end = match edit.operations.as_slice() {
+        [
+            Operation::RunInsert {
+                paragraph,
+                run,
+                plain: true,
+                ..
+            },
+        ] if paragraph_run_counts.get(*paragraph) == Some(run) => {
+            paragraph_format::replay_end(&edit.source, *paragraph)
+        },
+        _ => None,
+    };
+    let source_offsets = match replay_end {
+        Some(offset) => vec![offset],
+        None => ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?,
+    };
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(edit.operations.len())
@@ -6069,12 +6085,17 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
                     position: *paragraph,
                     count: paragraph_run_counts.len(),
                 })?;
-        let encoding_format = if paragraph_run_count == 0 {
+        let encoding_format = if paragraph_run_count == 0 || replay_end.is_some() {
             RunFormatPatch::all_from_format(after, *format)
         } else {
             format.unwrap_or_default()
         };
-        let encoded = encoded_run_insertion(text, encoding_format, *plain, edit.source.limits())?;
+        let encoded = encoded_run_insertion(
+            text,
+            encoding_format,
+            *plain && replay_end.is_none(),
+            edit.source.limits(),
+        )?;
         replacements.push((*source_offset..*source_offset, encoded));
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
@@ -6490,7 +6511,9 @@ fn validate_run_text_candidate(
         if !target_paragraph
             .runs()
             .map(|r| (r.text(), r.format().raw()))
-            .eq(expected.iter().map(|(text, format)| (text.as_str(), format)))
+            .eq(expected
+                .iter()
+                .map(|(text, format)| (text.as_str(), format)))
         {
             return Err(Error::unsupported_source(
                 "candidate run-text publication changed a run or its boundary",

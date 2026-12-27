@@ -95,7 +95,6 @@ impl BodyTables {
         } else {
             paragraph_ranges(source, std::str::from_utf8(src).map_err(|_| invalid())?)?
         };
-        let mut paragraphs = source.body().paragraphs().enumerate().peekable();
         let mut pending = self.splices.iter_mut().peekable();
         while let Some((at, data)) = pending.next() {
             let n = at.start;
@@ -105,12 +104,9 @@ impl BodyTables {
                 ranges.get(n - 1).ok_or_else(invalid)?.end
             };
             *at = offset..offset;
-            // The first empty paragraph mark closes the table in the RTF
-            // parser. A real empty following paragraph needs its own mark.
-            while paragraphs.next_if(|(i, _)| *i < n).is_some() {}
-            if paragraphs
-                .peek()
-                .is_some_and(|(i, p)| *i == n && p.is_empty())
+            // A replay adds the empty paragraph before filling its runs.
+            // Keep the table separator that individual insertion supplies.
+            if n < source.paragraph_count()
                 && pending.peek().is_none_or(|(next, _)| next.start != n)
             {
                 data.extend_from_slice(br"{\pard\par }");

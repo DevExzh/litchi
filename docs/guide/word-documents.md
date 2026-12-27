@@ -784,12 +784,6 @@ For paragraph additions and edits, `listStyle` accepts `bullet`, `ordered` or
 zero through eight, and `start` to restart numbering. New tables can take
 `align` and an `indent` in twips.
 
-For numbered paragraphs, grouped replay can use fewer RTF controls than
-applying the paragraph and run additions separately. For example, a new
-paragraph already resets character formatting, so its first run can omit
-a redundant reset. Compare the text, list settings and run formatting when
-checking the result. Undo restores the original bytes.
-
 ## Section settings in binary Word documents
 
 Use `/` to set document properties and layout together. For example, this

@@ -49,3 +49,42 @@ fn an_invalid_table_reports_the_warning_that_preceded_its_error() {
     assert_eq!(error.warnings()[0].property_wire(), Some("PaDDing"));
     assert_eq!(error.warnings()[0].item(), Some(1));
 }
+
+const META: &str = r#"{"command":"meta","dumpVersion":2}"#;
+const TABLE: &str = r#"{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1,"data":"Cell"}}"#;
+const PARA: &str =
+    r#"{"command":"add","parent":"/body","type":"paragraph","props":{"align":"left"}}"#;
+const RUN: &str =
+    r#"{"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"After"}}"#;
+const LATER: &str =
+    r#"{"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"Later","bold":true}}"#;
+
+#[test]
+fn replay_run_after_a_table_also_works_in_a_separate_command() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for table in [true, false] {
+            let mut rows = vec![META, PARA, RUN, LATER];
+            if table {
+                rows.insert(1, TABLE);
+            }
+            let script = format!("[{}]", rows.join(","));
+            let items = commands(&script);
+            let grouped = blank.batch(&items, mode).unwrap();
+            let mut file = blank.clone();
+            for (i, item) in items.iter().enumerate().skip(1) {
+                let step = file.batch([&items[0], item], mode).unwrap();
+                let ItemResult::Applied(single) = &step.value()[1] else {
+                    panic!("item {i} refused")
+                };
+                let ItemResult::Applied(joined) = &grouped.value()[i] else {
+                    panic!("batch refusal")
+                };
+                assert_eq!(single.path, joined.path);
+                file = step.into_file();
+            }
+            assert_eq!(file.text().unwrap().trim_end(), "AfterLater");
+            assert_eq!(bytes(&file), bytes(grouped.file()));
+        }
+    }
+}
