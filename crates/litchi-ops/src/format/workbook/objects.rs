@@ -20,7 +20,19 @@ pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'
 
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
-pub(crate) use pivot::PROPS as PIVOT;
+pub(crate) static PIVOT: &[PropSpec] = &{
+    // The properties from 36 on order, select, display and merge in XLSX only.
+    let mut props = [pivot::PROPS[0]; 36];
+    let mut i = 0;
+    while i < props.len() {
+        let p = &pivot::PROPS[i];
+        props[i] = *p;
+        // Blank rows and repeated labels require an existing XLSB pivot.
+        props[i].access.add &= !matches!(i, 12 | 27);
+        i += 1;
+    }
+    props
+};
 pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cache", ValueType::Text),

@@ -294,6 +294,7 @@ fn renaming_the_source_updates_both_views_of_a_shared_cache() {
         before.to_bytes().unwrap()
     );
 }
+
 #[test]
 fn set_recalculates_one_view_and_round_trips_every_key() {
     let file = reports();
@@ -532,3 +533,47 @@ fn cache_bound_controls_keep_their_last_report() {
 
 #[path = "xlsb_pivot_write/rebuild.rs"]
 mod rebuild;
+
+#[test]
+fn options_without_a_binary_form_are_named_and_skippable() {
+    let file = source();
+    for (key, value) in [
+        ("SoRt", "asc"),
+        ("topN", "1"),
+        ("labelFilter", "Region:equals:West"),
+        ("ShowDataAs", "percentOfTotal"),
+        ("repeatItemLabels", "true"),
+        ("mergeLabels", "true"),
+        ("blankLine", "true"),
+        ("VALUES", "Amount:sum:percentOfTotal"),
+    ] {
+        let values = if key == "VALUES" {
+            ""
+        } else {
+            r#","values":"Amount""#
+        };
+        let json = format!(
+            r#"[{{"command":"add","parent":"/Sheet1","type":"pivot","props":{{"source":"A1:D4","rows":"Region","{key}":"{value}"{values}}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let err = file.apply(&items[0]).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some(key))
+        );
+        if key == "VALUES" {
+            continue;
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = batch::Options::new()
+                .mode(mode)
+                .unsupported(batch::Unsupported::Warn);
+            let commit = file.batch_with(&items, &options).unwrap();
+            let litchi_ops::ItemResult::Applied(result) = &commit.value()[0] else {
+                panic!("pivot failed")
+            };
+            assert_eq!(result.warnings[0].property_wire(), Some(key));
+            assert_eq!(prop(commit.file(), FIRST, "rows"), "Region");
+        }
+    }
+}

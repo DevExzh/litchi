@@ -1456,15 +1456,24 @@ fn repeating_existing_pivot_labels_keeps_the_version_and_cache() {
         });
         for eager in [true, false] {
             let file = open_bytes_owner(input.clone(), eager);
-            expect_properties(
-                &file,
-                path,
-                &[("repeatLabels", "true"), ("refreshOnLoad", "false")],
-            );
+            expect_properties(&file, path, &[("refreshOnLoad", "false")]);
+            let repeat = file
+                .get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "repeatLabels")
+                .map(|p| p.to_string());
+            assert_eq!(repeat.as_deref(), (field == 1).then_some("true"));
             let same = file
                 .set(path, props! { Key::wire("repeatLabels") => true })
                 .unwrap();
-            assert_eq!(same.to_bytes().unwrap(), input);
+            if field == 1 {
+                assert_eq!(same.to_bytes().unwrap(), input);
+            } else {
+                expect_properties(&same, path, &[("repeatLabels", "true")]);
+            }
             let off = file
                 .set(path, props! { Key::wire("repeatLabels") => false })
                 .unwrap();

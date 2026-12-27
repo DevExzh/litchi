@@ -368,7 +368,11 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let other = sibling.property(litchi_ops::Key::wire(p.name())).unwrap();
             assert_eq!(
                 (p.get(), p.add(), p.set()),
-                (other.get(), other.add(), other.set()),
+                (
+                    other.get(),
+                    other.add() && !matches!(p.name(), "blankRows" | "repeatLabels"),
+                    other.set()
+                ),
                 "{}",
                 p.name()
             );
