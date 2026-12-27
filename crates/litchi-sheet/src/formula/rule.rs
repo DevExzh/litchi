@@ -111,17 +111,16 @@ pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
 }
 
 /// The reason Excel rejects a rule operand and a suggested correction.
-#[must_use]
 /// Supply the number of external workbook links when the destination
 /// workbook is available to resolve a one-based link index.
+#[must_use]
 pub fn diagnose(
     format: FileFormat,
     formula: &str,
     external_books: Option<usize>,
 ) -> Option<(&'static str, &'static str)> {
-    if !(format == FileFormat::Xlsx && formula.contains(['r', 'R', 'c', 'C']))
-        && !formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r'])
-    {
+    let maybe_r1c1 = format == FileFormat::Xlsx && formula.contains(['r', 'R', 'c', 'C']);
+    if !(maybe_r1c1 || formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r'])) {
         return None;
     }
     let formula = formula.trim();
