@@ -29,9 +29,12 @@
 //! </w:object>
 //! ```
 mod equation;
+mod part;
 
-pub use equation::{EquationObject, is_equation_prog_id};
-pub(crate) use equation::{EquationSpan, equation_spans};
+pub use equation::{EquationObject, is_equation_prog_id, is_prog_id};
+pub(crate) use equation::{EquationSpan, equation_spans, object_spans};
+pub use part::EmbeddedPart;
+pub(crate) use part::embedded_target;
 
 use crate::error::{Error, Result};
 use crate::image::InlineImage;
@@ -460,7 +463,7 @@ fn shape_extent_emu(style: &str) -> (i64, i64) {
             _ => continue,
         };
         // Rust float-to-int casts saturate, so hostile extents cannot wrap.
-        let emu = (number * scale as f64) as i64;
+        let emu = (number * scale as f64).round() as i64;
         match name.trim() {
             "width" => width_emu = emu,
             "height" => height_emu = emu,

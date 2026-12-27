@@ -9,12 +9,32 @@ use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
-    if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    if out.format == FileFormat::Odt && out.items.len() > limit {
+        // Fold consecutive plain paragraph/run pairs only when needed.
+        // Each paragraph keeps its ordinal so later paths stay valid.
+        out.items.dedup_by(|run, paragraph| {
+            if paragraph.parent.as_deref() == Some("/body")
+                && paragraph.kind.as_deref() == Some("paragraph")
+                && paragraph.props.is_none()
+                && run.kind.as_deref() == Some("run")
+                && run
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.len() == 1 && p.get(crate::Key::wire("text")).is_some())
+            {
+                paragraph.props = run.props.take();
+                true
+            } else {
+                false
+            }
+        });
+        out.odt_literal_pairs = 0;
+    }
+    if out.items.len() > limit {
         marks::remove(out);
     }
-    if out.format == FileFormat::Odt
-        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-    {
+    if out.format == FileFormat::Odt && out.items.len() > limit {
         let count = out.items.len();
         out.items.retain(|item| !layout_only(item));
         if count != out.items.len() {
@@ -60,17 +80,63 @@ pub(super) fn omitted(
     node: &Node<'_>,
     props: &mut Props<'_>,
     dropped: &mut Vec<&'static str>,
-    warned: &mut u8,
+    out: &mut Out,
 ) {
+    let warned = &mut out.omitted_odt;
     let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
         return;
     };
+    let previous = out.list_counts.1.take();
     if p.is_numbered() {
+        let id = props
+            .get(crate::Key::wire("numId"))
+            .and_then(super::PropValue::as_text)
+            .and_then(|s| s.parse::<u32>().ok());
+        let explicit = id.is_some();
+        if explicit {
+            *warned |= 8;
+        }
         let kind = props
             .get(crate::Key::wire("listStyle"))
-            .and_then(super::PropValue::as_text);
+            .and_then(super::PropValue::as_text)
+            .map(|name| name == "ordered");
         let start = crate::Key::wire("start");
-        let boundary = if kind == Some("ordered") && props.get(start.clone()).is_none() {
+        if let Some(id) = id
+            && kind == Some(true)
+        {
+            let depth = props
+                .get(crate::Key::wire("numLevel"))
+                .and_then(super::PropValue::as_text)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let held = match props.get(start.clone()) {
+                Some(super::PropValue::Int(n)) => Some(*n as u32),
+                _ => None,
+            };
+            out.list_counts.1 = Some(id);
+            match p.replay_start(
+                &mut out.list_counts.0,
+                id,
+                depth,
+                held,
+                previous == Some(id),
+            ) {
+                Ok(Some(n)) => props.push(start.clone(), i64::from(n)),
+                Err(_) if *warned & 16 == 0 => {
+                    *warned |= 16;
+                    out.warnings.push(
+                        super::Error::new(
+                            super::Code::UnsupportedProperty,
+                            "dump could not preserve an interrupted ODT list continuation",
+                        )
+                        .with_property_wire("start"),
+                    );
+                },
+                _ => {},
+            }
+        }
+        // A new explicit list restarts at the level's own start value.
+        let boundary = if !explicit && kind == Some(true) && props.get(start.clone()).is_none() {
             p.list_boundary()
         } else {
             None
@@ -200,6 +266,64 @@ fn literal(text: &str, may_have_spaces: bool) -> bool {
         && (!may_have_spaces || memchr::memmem::find(bytes, b"  ").is_none())
 }
 
+/// A literal list item without a paragraph style has only its label
+/// and text to emit. Avoid materializing and then folding a separate run.
+#[inline(never)]
+pub(super) fn plain_item(out: &mut Out, node: &Node<'_>) -> bool {
+    use litchi_odt::body::{Kind, Numbering};
+    let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
+        return false;
+    };
+    if !p.is_numbered() || p.style_name().is_some() {
+        return false;
+    }
+    let Some(c) = p.children().next().filter(|c| {
+        c.kind() == Kind::Text
+            && c.range() == p.content_range()
+            && c.next_sibling().is_none()
+            && c.xml().len() <= marks::MAX_TEXT
+            && literal(c.xml(), true)
+    }) else {
+        return false;
+    };
+    let Some((label, id, _)) = p.list_binding() else {
+        return false;
+    };
+    let (kind, depth, start) = match label {
+        Numbering::Bullet(n) => ("bullet", n, None),
+        Numbering::Ordered(n, start) => ("ordered", n, start),
+        Numbering::None => return false,
+    };
+    let mut props = Props::with_capacity(
+        2 + usize::from(id.is_some())
+            + usize::from(depth != 0)
+            + usize::from(start.is_some() || id.is_none()),
+    );
+    let key = crate::Key::wire;
+    props.push(key("listStyle"), kind);
+    if depth != 0 {
+        props.push(key("numLevel"), depth.to_string())
+    }
+    if let Some(v) = start {
+        props.push(key("start"), i64::from(v))
+    }
+    if let Some(id) = id {
+        props.push(key("numId"), id.to_string())
+    }
+    let mut dropped = Vec::new();
+    omitted(node, &mut props, &mut dropped, out);
+    if !dropped.is_empty() {
+        metadata::warn(
+            out,
+            "dump cannot preserve the original list numbering. Replay may restart or omit the list.",
+            Some("listStyle"),
+        );
+    }
+    props.push(key("text"), c.xml().to_owned());
+    out.add("/body", ElementKind::Paragraph, props);
+    true
+}
+
 /// A bare character run covering the paragraph has no attributes or
 /// style of its own. Emit it once without reconstructing a second copy
 /// for comparison before budgeting the final document edit.
@@ -216,6 +340,10 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
+    if raw.len() > marks::MAX_TEXT {
+        // Use the ordinary inline path, which can split a long value.
+        return Ok(false);
+    }
     let spaces = memchr::memchr(b' ', raw.as_bytes()).is_some();
     if literal(raw, spaces) {
         // The metadata history check can reuse this proof for documents
@@ -239,6 +367,32 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     }
     out.add(path, ElementKind::Run, props);
     Ok(true)
+}
+
+/// Leave room for XML events as well as the run byte limit. In particular,
+/// each escaped ampersand becomes a separate event in the authored fragment.
+pub(super) const RUN_CHUNK: usize = marks::MAX_TEXT / 2;
+
+pub(super) fn split_run(
+    out: &mut Out,
+    path: &str,
+    mut text: &str,
+    add: &Props<'static>,
+    rest: &Props<'static>,
+    runs: &mut usize,
+) {
+    while !text.is_empty() {
+        let (part, tail) = text.split_at(text.floor_char_boundary(RUN_CHUNK));
+        let props = add
+            .clone()
+            .with(crate::Key::wire("text"), super::break_lines(part));
+        out.add(path, ElementKind::Run, props);
+        *runs += 1;
+        if !rest.is_empty() {
+            out.set(&format!("{path}/r[{runs}]"), rest.clone());
+        }
+        text = tail;
+    }
 }
 
 /// A missing or unrepresentable target cannot be replayed as an ODT
@@ -284,4 +438,62 @@ pub(super) fn plain_link(
         Props::new().with(crate::Key::wire("text"), super::break_lines(text)),
     );
     true
+}
+
+// The declaration is first, then a single publication of list styles.
+pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -> Result<()> {
+    let Some(odt) = root.as_odt() else {
+        return Ok(());
+    };
+    let limits = crate::transaction::SemanticLimits::default();
+    let left = limits.max_operations().saturating_sub(out.items.len() + 2);
+    let Some(file) = blank.odt_family() else {
+        return Ok(());
+    };
+    let mut originals = Vec::new();
+    let (items, mut skipped) = odt.list_seeds(file.body()?, left, &mut originals)?;
+    let count = items.len();
+    if count != 0 {
+        out.items.reserve_exact(count);
+        for props in items {
+            out.add("/numbering", ElementKind::AbstractNum, props);
+        }
+        out.items[1..].rotate_right(count);
+        if !history::fits(out, blank, 0, limits.max_snapshot_bytes())? {
+            out.items.drain(1..=count);
+            originals.clear();
+            skipped = true;
+        }
+    }
+    // Replay starts with the built-in style. Omitted definitions must never
+    // leave dangling references in paragraph assignments.
+    if out.omitted_odt & 8 != 0 {
+        for item in &mut out.items {
+            if let Some(props) = &mut item.props {
+                props.retain(&mut |key, value| {
+                    if key != "numId" {
+                        return true;
+                    }
+                    let Some(index) = value
+                        .as_text()
+                        .and_then(|id| id.parse::<u32>().ok())
+                        .and_then(|id| originals.binary_search(&id).ok())
+                    else {
+                        skipped = true;
+                        return false;
+                    };
+                    *value = (index + 1).to_string().into();
+                    true
+                });
+            }
+        }
+    }
+    if skipped {
+        metadata::warn(
+            out,
+            "dump skipped ODT list styles or names due to master-page scope, unsupported formats or replay limits",
+            Some("numbering"),
+        );
+    }
+    Ok(())
 }

@@ -29,7 +29,7 @@ impl BodyEdits {
             && let Some(scripts) = &update.text.scripts
         {
             let root = &body.tree.style_prefixes;
-            let bindings = super::xml::FaceBindings::new(held.root, index.catalog(body.styles));
+            let bindings = super::xml::Bindings::new(held.root, index.catalog(body.styles));
             let mut previous: Option<(&str, String)> = None;
             for (font, key) in scripts
                 .fonts
@@ -97,7 +97,10 @@ impl BodyEdits {
             if tag.is_empty() {
                 push_property(&mut insert, p, local, &attrs);
             } else {
-                let changed = rewrite_tag(tag, p, &named::property_changes(&attrs));
+                let scope = p
+                    .scoped(tag)
+                    .ok_or_else(|| invalid("ambiguous ODT property bindings"))?;
+                let changed = rewrite_tag(tag, &scope, &named::property_changes(&attrs));
                 page::replace(body.styles, &mut self.named_splices, tag, changed, None);
             }
         }
@@ -165,7 +168,7 @@ fn face(
     xml: &str,
     p: &super::Prefixes,
     index: &crate::metadata::defaults::Index,
-    bindings: &super::xml::FaceBindings<'_>,
+    bindings: &super::xml::Bindings,
     font: &str,
     reserved: Option<&str>,
     insert: &mut String,

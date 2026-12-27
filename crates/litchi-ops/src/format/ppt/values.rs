@@ -3,6 +3,35 @@
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 use crate::value::Tokens;
 
+#[cfg(any(feature = "ppt", feature = "pptx"))]
+/// Run underline styles: OfficeCLI prints `single` and `double` for `sng`
+/// and `dbl`, and every other `ST_TextUnderlineType` token as written.
+pub(crate) static UNDERLINE: Tokens = Tokens::new(
+    "underline",
+    &[
+        "single",
+        "double",
+        "words",
+        "heavy",
+        "dotted",
+        "dottedHeavy",
+        "dash",
+        "dashHeavy",
+        "dashLong",
+        "dashLongHeavy",
+        "dotDash",
+        "dotDashHeavy",
+        "dotDotDash",
+        "dotDotDashHeavy",
+        "wavy",
+        "wavyHeavy",
+        "wavyDbl",
+        "none",
+    ],
+    // OfficeCLI also takes `true` for single and `false` for none.
+    &[("dbl", 1), ("false", 17), ("sng", 0), ("true", 0)],
+);
+
 /// Paragraph alignment, as OfficeCLI's `MapTextAlignToFriendly` prints it.
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) static ALIGN: Tokens = Tokens::new(

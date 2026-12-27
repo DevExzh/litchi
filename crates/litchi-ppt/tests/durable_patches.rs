@@ -897,3 +897,21 @@ fn first_bitmap_fill_replays_and_reverts_the_new_pictures_stream() {
         .unwrap();
     assert!(!restored.package().presentation().unwrap().has_pictures());
 }
+
+#[test]
+fn text_stored_with_an_outer_space_can_be_replaced_by_a_stored_patch() {
+    let source = fixture("poi/test-data/slideshow/45543.ppt");
+    let mut edit = source.edit().unwrap();
+    edit.set_shape_text(
+        Target::new(Position::new(0), Position::new(0)),
+        "Another text",
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let limits = limits(BlobLimits::new(4, 1024 * 1024, 4 * 1024 * 1024));
+    let stored = round_trip(&commit.patch().to_durable(limits).unwrap(), limits);
+    let replayed = source.apply_durable(&stored).unwrap();
+    assert_eq!(bytes(replayed.package()), bytes(commit.package()));
+    let undone = commit.package().apply_durable(&stored.inverse()).unwrap();
+    assert_eq!(shape_texts(undone.package()), shape_texts(&source));
+}

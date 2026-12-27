@@ -30,6 +30,15 @@ pub(in crate::batch::dump) fn document_properties(
             Some("pageLayout"),
         );
     }
+    let limits = SemanticLimits::default();
+    if out.items.len() > limits.max_operations() {
+        out.items.truncate(limits.max_operations());
+        warn(
+            out,
+            "dump skipped trailing ODT content at the batch operation limit",
+            None,
+        );
+    }
     let before = out.items.len();
     let mut omitted = odt.dump_regions(&mut |header, props| {
         out.add(
@@ -42,7 +51,6 @@ pub(in crate::batch::dump) fn document_properties(
             props,
         );
     })?;
-    let limits = SemanticLimits::default();
     if out.items.len() > before
         && (out.items.len() > limits.max_operations()
             || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
@@ -58,7 +66,6 @@ pub(in crate::batch::dump) fn document_properties(
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
     if writable || page {
-        let limits = SemanticLimits::default();
         // One value is limited to 1 MiB. Keep the entire source part
         // within that bound, including repeated keywords and XML syntax.
         if xml.len() > 1024 * 1024 {

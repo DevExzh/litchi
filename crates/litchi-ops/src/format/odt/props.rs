@@ -57,6 +57,9 @@ impl std::fmt::Debug for PartRef<'_> {
 pub(crate) struct LeafNodeRef<'a> {
     node: LeafNode<'a>,
     style: Option<Option<Style<'a>>>,
+    /// Iterator calls use separate property groups. Cache the label here
+    /// so text and map traversal share a single lookup, including misses.
+    numbering: Option<Option<(litchi_odt::body::Numbering, Option<u32>, char)>>,
     /// The styles of a note's or hyperlink's text.
     shared: Option<Shared<'a>>,
 }
@@ -70,7 +73,6 @@ pub(crate) struct Groups<'a> {
     cell: Option<Option<Box<CellText>>>,
     paragraph: Option<&'a ParagraphProperties<'static>>,
     pub(super) text: Option<&'a TextProperties<'static>>,
-    numbering: Option<Option<litchi_odt::body::Numbering>>,
 }
 
 impl<'a> LeafNodeRef<'a> {
@@ -78,6 +80,7 @@ impl<'a> LeafNodeRef<'a> {
         Self {
             node,
             style: None,
+            numbering: None,
             shared: None,
         }
     }
@@ -118,6 +121,7 @@ impl<'a> LeafNodeRef<'a> {
 
 #[cfg(test)]
 thread_local! {
+    static LABEL_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static STYLE_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
@@ -470,11 +474,13 @@ fn styled_value<'a>(
         (Kind::Heading, i) if i == super::spec::PARAGRAPH_PROPS.len() => {
             return int(leaf.node.attribute(Attribute::OutlineLevel));
         },
-        (Kind::Paragraph | Kind::Heading, 42..=45) => {
+        (Kind::Paragraph | Kind::Heading, 42..=46) => {
             return super::write::lists::value(
-                (*groups
-                    .numbering
-                    .get_or_insert_with(|| leaf.node.numbering()))?,
+                (*leaf.numbering.get_or_insert_with(|| {
+                    #[cfg(test)]
+                    LABEL_LOOKUPS.set(LABEL_LOOKUPS.get() + 1);
+                    leaf.node.list_binding()
+                }))?,
                 index,
             );
         },
@@ -797,6 +803,35 @@ mod tests {
     use super::{LOOKUPS, STYLE_READS};
 
     const COUNT: usize = 128;
+
+    #[test]
+    fn list_label_is_resolved_once_per_paragraph_in_text_and_json() {
+        use crate::{Key, NewNode};
+        use litchi_core::FileFormat;
+        let file = crate::create(FileFormat::Odt)
+            .unwrap()
+            .add(
+                "/numbering",
+                NewNode::wire("abstractNum").prop(Key::wire("type"), "single"),
+            )
+            .unwrap()
+            .file
+            .add(
+                "/body",
+                NewNode::wire("paragraph")
+                    .prop(Key::wire("numId"), "1")
+                    .prop(Key::wire("text"), "item"),
+            )
+            .unwrap()
+            .file;
+        let p = file.get("/body/p[1]").unwrap();
+        super::LABEL_LOOKUPS.set(0);
+        assert!(p.view().format().unwrap().any(|f| f.key() == "numId"));
+        assert_eq!(super::LABEL_LOOKUPS.get(), 1);
+        super::LABEL_LOOKUPS.set(0);
+        serde_json::to_writer(std::io::sink(), &p.view()).unwrap();
+        assert_eq!(super::LABEL_LOOKUPS.get(), 1);
+    }
 
     fn styled_document(parent: &str) -> crate::File {
         let body = r#"<text:p text:style-name="P">ordinary</text:p>"#.repeat(COUNT);

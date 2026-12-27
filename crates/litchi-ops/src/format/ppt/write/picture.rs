@@ -53,14 +53,16 @@ pub(super) fn stage(
 pub(super) fn check_frame(node: &super::Node<'_>, props: &crate::Props<'_>) -> Result<()> {
     if node.native_shape_target().is_some()
         && node.shape().and_then(|s| s.as_picture()).is_some_and(|p| {
-            p.frame_kind() == litchi_ppt::shapes::PictureFrameKind::Picture && p.blip_id().is_some()
+            (p.frame_kind() == litchi_ppt::shapes::PictureFrameKind::Picture
+                || p.external_object_id().is_some())
+                && p.blip_id().is_some()
         })
     {
         return Ok(());
     }
     let error = Error::new(
         Code::UnsupportedProperty,
-        "PPT source replacement requires a top-level embedded picture. OLE and media previews have separate owners",
+        "PPT source replacement requires a top-level embedded picture or object with a stored preview",
     ).with_property_wire("src").with_format(FileFormat::Ppt);
     Err(super::text::authored_key(error, props))
 }

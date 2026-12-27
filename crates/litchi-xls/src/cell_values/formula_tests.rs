@@ -81,7 +81,7 @@ fn formulas_are_authored_into_absent_and_scalar_cells() {
     );
     assert_eq!(
         formula_at(&target, 1, 0),
-        (Some("=SUM((A1:B1))".into()), Some(Storage::Formula))
+        (Some("=SUM(A1:B1)".into()), Some(Storage::Formula))
     );
     let replaced = target
         .worksheet(Selector::Position(Position::new(0)))

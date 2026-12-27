@@ -212,12 +212,18 @@ impl Node<'_> {
     /// document uses additional layouts or unrepresentable values.
     pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {
         let defaults = self.odt.default_values()?.is_some();
-        Ok(self.odt.page()?.map_or((defaults, false), |page| {
-            (
+        if let Some(page) = self.odt.page()? {
+            return Ok((
                 defaults || page.values.iter().any(Option::is_some),
                 page.omitted,
-            )
-        }))
+            ));
+        }
+        let skipped = match self.odt.owner() {
+            OdtOwner::Eager(doc) => doc.has_page_layout(),
+            #[cfg(any(unix, windows))]
+            OdtOwner::Source(doc) => doc.has_page_layout(),
+        };
+        Ok((defaults, skipped))
     }
 
     /// Borrow the metadata already retained at open for dump planning.
