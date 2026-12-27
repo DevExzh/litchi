@@ -56,7 +56,9 @@ impl Band {
         let mut dval = None;
         let mut validations = 0u32;
         let mut skip = 0;
-        let mut extensions = BTreeMap::new();
+        // Index the bounds already emitted in CondFmt. Offset zero
+        // marks a deleted format whose extension must also disappear.
+        let mut extensions = std::collections::HashMap::new();
         for (_, r) in top_level(&raw_records(sheet)?) {
             let p = &sheet[r.start + 4..r.end];
             let k = r.kind;
@@ -137,11 +139,11 @@ impl Band {
                     let flags = binary::read_u16_le_at(p, at + 2)?;
                     if areas.is_empty() {
                         skip = count;
-                        extensions.insert(flags >> 1, None);
+                        extensions.insert(flags >> 1, 0);
                         continue;
                     }
                     let body = cond_fmt_header(&areas, count, flags >> 1, flags & 1 != 0)?;
-                    extensions.insert(flags >> 1, Some(body[4..12].to_vec()));
+                    extensions.insert(flags >> 1, output.len() + 4 + at + 4);
                     if at != 0 {
                         bytes.extend_from_slice(&p[..4]);
                         bytes.extend_from_slice(&body[4..12]);
@@ -150,15 +152,15 @@ impl Band {
                 },
                 rules::CFEX => {
                     let id = binary::read_u16_le_at(p, 16)?;
-                    let Some(range) = extensions
+                    let &offset = extensions
                         .get(&id)
-                        .ok_or_else(|| refused("unmatched conditional format extension"))?
-                    else {
+                        .ok_or_else(|| refused("unmatched conditional format extension"))?;
+                    if offset == 0 {
                         skip = u16::from(binary::read_u32_le_at(p, 12)? != 0);
                         continue;
-                    };
+                    }
                     bytes.extend_from_slice(p);
-                    bytes[4..12].copy_from_slice(range);
+                    bytes[4..12].copy_from_slice(&output[offset..offset + 8]);
                 },
                 _ => return Err(refused("incomplete conditional format")),
             }

@@ -58,7 +58,9 @@ impl Edit {
             }
             layout = self.sheet(sheet)?.1;
         }
-        let mut notes = std::collections::BTreeMap::new();
+        // Every moved note has the same displacement.
+        let mut notes = std::collections::HashSet::new();
+        let (mut dr, mut dc) = (0, 0);
         for record in layout.records.iter().filter(|r| r.kind == stream::NOTE) {
             let bytes = record.payload(&self.stream);
             if bytes.len() < 8 {
@@ -70,13 +72,11 @@ impl Edit {
                 .moved(Area::cell(row, col))?
                 .ok_or_else(|| blocked("unresolved XLS comment"))?;
             if (row, col) != (to.first_row, to.first_column) {
-                notes.insert(
-                    id,
-                    (
-                        i32::from(to.first_row) - i32::from(row),
-                        i32::from(to.first_column) - i32::from(col),
-                    ),
-                );
+                if !notes.insert(id) {
+                    return Err(blocked("duplicate XLS comment identifier"));
+                }
+                dr = i32::from(to.first_row) - i32::from(row);
+                dc = i32::from(to.first_column) - i32::from(col);
                 let reader = self.base.reader_ref()?;
                 let index = reader
                     .sheets()
@@ -105,7 +105,7 @@ impl Edit {
                 // Excel translates the comment box by the note's displacement,
                 // even if its own corners are outside the shifted columns.
                 if let Some((0x19, id)) = object.obj {
-                    if let Some((dr, dc)) = notes.remove(&id) {
+                    if notes.remove(&id) {
                         for (offset, delta, max) in
                             [(2, dc, 255), (10, dc, 255), (6, dr, 65535), (14, dr, 65535)]
                         {
