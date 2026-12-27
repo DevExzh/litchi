@@ -417,10 +417,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     // Single-line fallbacks can share their shape add, so consecutive
     // text boxes go through a single native edit.
     #[cfg(feature = "pptx")]
-    if equations
-        && (out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-            || !history::fits(out, &sizes))
-    {
+    if equations && history::needs_compaction(out, &sizes) {
         out.items.dedup_by(|set, add| {
             if add.kind.as_deref() == Some("shape")
                 && set.command == "set"

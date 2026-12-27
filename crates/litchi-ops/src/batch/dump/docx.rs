@@ -584,7 +584,11 @@ pub(super) fn split_run(
     runs: &mut usize,
 ) -> bool {
     const TOKEN: usize = 4 * 1024 * 1024;
-    if text.len() <= TOKEN / 6 {
+    if text.len() <= TOKEN / 6
+        || text.len() <= TOKEN
+            && memchr::memchr3(b'&', b'<', b'>', text.as_bytes()).is_none()
+            && memchr::memchr2(b'"', b'\'', text.as_bytes()).is_none()
+    {
         return false;
     }
     let mut start = 0;
