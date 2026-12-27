@@ -589,21 +589,21 @@ impl<'a> Face<'a> {
             .matches(name.as_bytes(), element, ns, local, Some(self.catalog))
     }
 
+    #[inline(never)]
+    fn attribute(&self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
+        attributes(self.tag)
+            .find_map(|(k, v)| self.matches(k, false, ns, local).then(|| unescape(v)))
+    }
+
     pub(crate) fn face_name(&self) -> Option<Cow<'a, str>> {
         if !self.matches(tag_name(self.tag), true, Ns::Style, "font-face") {
             return None;
         }
-        attributes(self.tag).find_map(|(k, v)| {
-            self.matches(k, false, Ns::Style, "name")
-                .then(|| unescape(v))
-        })
+        self.attribute(Ns::Style, "name")
     }
 
     pub(crate) fn font_family(&self) -> Option<Cow<'a, str>> {
-        attributes(self.tag).find_map(|(k, v)| {
-            self.matches(k, false, Ns::Svg, "font-family")
-                .then(|| unescape(v))
-        })
+        self.attribute(Ns::Svg, "font-family")
     }
 }
 

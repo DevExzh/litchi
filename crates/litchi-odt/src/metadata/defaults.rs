@@ -214,11 +214,10 @@ fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::Bindings) -> Option<&
     }
     let start = memchr::memrchr(b'<', &bytes[..at])?;
     let tag = opening(faces, start)?;
-    (xml::tag_name_local(xml::tag_name(tag).as_bytes()) == b"font-face"
-        && bindings.face(tag).face_name().as_deref() == Some(id))
-    .then_some(tag)
+    (bindings.face(tag).face_name().as_deref() == Some(id)).then_some(tag)
 }
 
+#[inline(never)]
 fn opening(xml: &str, at: usize) -> Option<&str> {
     xml.get(at..xml::tag_end(xml.as_bytes(), at)?)
 }
