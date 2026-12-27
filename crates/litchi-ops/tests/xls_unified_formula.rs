@@ -635,3 +635,23 @@ fn formula_names_bind_by_scope_and_are_declared_before_replay() {
         assert_eq!(owner.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn array_members_keep_their_distinct_caches_in_the_dump() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, create};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel/excel-formula-owners.xls");
+    let file = litchi_ops::open(path).unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for field in ["A4", "B4", "D4", "E5"] {
+            let path = format!("/sheet[2]/{field}");
+            assert_eq!(text(replay.file(), &path), text(&file, &path));
+        }
+    }
+}
