@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS users can insert sized or hidden rows and columns, edit named range scopes and comments, add typed cells with hyperlinks, read array formula ranges, create hidden sheets and control validation dropdowns.
 - XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
 - Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.

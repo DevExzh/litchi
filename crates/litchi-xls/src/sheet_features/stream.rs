@@ -149,9 +149,7 @@ fn header(stream: &[u8], at: usize) -> Result<(u16, usize)> {
 /// including its own `EOF`. An embedded substream (`BOF`…`EOF`, an embedded
 /// chart after its drawing object) is one raw unit of kind `BOF`.
 pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
-    let mut records = Vec::new();
-    visit_substream(stream, start, |record| records.push(record))?;
-    Ok(records)
+    walk_substream(stream, start, None)
 }
 
 /// Validate a chart tab's extent independently of its worksheet neighbors.
@@ -197,13 +195,51 @@ pub(super) fn chart_sheet_end(stream: &[u8], start: usize) -> Result<usize> {
 /// Validate the complete framing without retaining the cell table. Leave
 /// missing Dimensions and any drawing to the normal worksheet parser.
 pub(super) fn has_no_drawings(stream: &[u8], start: usize) -> Result<bool> {
+    let mut at = begin(stream, start)?;
     let mut dimensions = false;
     let mut drawing = false;
-    visit_substream(stream, start, |record| {
-        dimensions |= record.kind == DIMENSIONS;
-        drawing |= record.kind == MSO_DRAWING;
-    })?;
-    Ok(dimensions && !drawing)
+    loop {
+        let (kind, end) = header(stream, at)?;
+        match kind {
+            DIMENSIONS => dimensions = true,
+            MSO_DRAWING => drawing = true,
+            EOF => return Ok(dimensions && !drawing),
+            BOF => {
+                at = embedded_end(stream, end)?;
+                continue;
+            },
+            _ => {},
+        }
+        at = end;
+    }
+}
+
+fn begin(stream: &[u8], start: usize) -> Result<usize> {
+    let (kind, end) = header(stream, start)?;
+    if kind != BOF {
+        return Err(Error::InvalidData(
+            "a substream does not start with BOF".into(),
+        ));
+    }
+    Ok(end)
+}
+
+fn embedded_end(stream: &[u8], mut at: usize) -> Result<usize> {
+    let mut depth = 1usize;
+    loop {
+        let (kind, end) = header(stream, at)?;
+        match kind {
+            BOF => depth += 1,
+            EOF => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(end);
+                }
+            },
+            _ => {},
+        }
+        at = end;
+    }
 }
 
 /// Record what a worksheet record says about the kinds of content of its sheet.
@@ -243,35 +279,35 @@ pub(super) fn visit_substream(
     start: usize,
     mut visit: impl FnMut(Raw),
 ) -> Result<()> {
-    let (kind, end) = header(stream, start)?;
-    if kind != BOF {
-        return Err(Error::InvalidData(
-            "a substream does not start with BOF".into(),
-        ));
-    }
-    visit(Raw { kind, start, end });
+    walk_substream(stream, start, Some(&mut visit)).map(|_| ())
+}
+
+// Share the BIFF framing loop. Collecting a full cell table is common in
+// conversion, so keep its push inline and dispatch only streaming visitors.
+#[inline(never)]
+fn walk_substream(
+    stream: &[u8],
+    start: usize,
+    mut visitor: Option<&mut dyn FnMut(Raw)>,
+) -> Result<Vec<Raw>> {
+    let mut records = Vec::new();
+    let mut visit = |record| match &mut visitor {
+        Some(callback) => callback(record),
+        None => records.push(record),
+    };
+    let end = begin(stream, start)?;
+    visit(Raw {
+        kind: BOF,
+        start,
+        end,
+    });
     let mut at = end;
     loop {
         let (kind, end) = header(stream, at)?;
         if kind == BOF {
             // Skip the embedded substream as one unit.
             let first = at;
-            let mut depth = 0_usize;
-            let mut cursor = at;
-            let last_end = loop {
-                let (kind, end) = header(stream, cursor)?;
-                match kind {
-                    BOF => depth += 1,
-                    EOF => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break end;
-                        }
-                    },
-                    _ => {},
-                }
-                cursor = end;
-            };
+            let last_end = embedded_end(stream, end)?;
             visit(Raw {
                 kind: BOF,
                 start: first,
@@ -287,7 +323,7 @@ pub(super) fn visit_substream(
         });
         at = end;
         if kind == EOF {
-            return Ok(());
+            return Ok(records);
         }
     }
 }
@@ -664,6 +700,8 @@ pub(super) fn splice(
 }
 
 /// Collect relocations against the original stream before applying any edits.
+// Two callers share this long loop. One copy keeps the program small.
+#[inline(never)]
 pub(super) fn offset_patches(
     stream: &[u8],
     globals: &Globals,

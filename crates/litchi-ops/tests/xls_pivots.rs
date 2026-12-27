@@ -224,6 +224,10 @@ fn a_failed_removal_keeps_output_cells_and_other_edits_still_apply() {
     assert_eq!(commit.file().query("pivot").unwrap().count(), 1);
 }
 
+#[path = "xls_pivots/bounds.rs"]
+mod bounds;
+#[path = "xls_pivots/moves.rs"]
+mod moves;
 #[path = "xls_pivots/removal.rs"]
 mod removal;
 
