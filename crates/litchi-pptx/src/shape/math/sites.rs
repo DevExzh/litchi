@@ -331,7 +331,11 @@ pub(crate) fn scan(xml: &[u8]) -> Result<(Vec<Site>, Vec<Block>)> {
                             record.preview_locks =
                                 [b"noTextEdit".as_slice(), b"noMove", b"noResize"]
                                     .iter()
-                                    .all(|key| integer_attribute(element, key) == Some(1));
+                                    .all(|key| {
+                                        text_attribute(element, key).is_some_and(|v| {
+                                            litchi_drawingml::text::parse_bool(&v) == Ok(true)
+                                        })
+                                    });
                         },
                         (Space::Dml, b"blipFill", Tag::ShapeProperties) => {
                             record.picture = true;

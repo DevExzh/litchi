@@ -56,3 +56,42 @@ fn another_shapes_locks_cannot_authorize_replacing_a_background() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn true_preview_locks_have_the_same_effect_as_numeric_locks() -> Result<()> {
+    let body = block(&format!("<a:p>{MATH}</a:p>"));
+    for lock in ["noTextEdit", "noMove", "noResize"] {
+        let xml = mixed_slide(&body.replace(&format!("{lock}=\"1\""), &format!("{lock}=\"true\"")));
+        let pkg = with_slide(HANDOUT, SLIDE, &xml);
+        let mut edit = pkg.edit()?;
+        edit.set_equation(1usize, 0, EquationSource::Latex("yz"))?;
+        let changed = edit.commit()?.into_package();
+        assert!(!has_part(&changed, "/ppt/media/image1.png"), "{lock}");
+        assert_eq!(image_targets(&changed, SLIDE).len(), 1);
+        let mut edit = pkg.edit()?;
+        edit.remove_equation(1usize, 0)?;
+        assert!(image_targets(&edit.commit()?.into_package(), SLIDE).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_previews_are_updated_independently_of_sibling_locks() -> Result<()> {
+    let label = neighbor(r#"<a:spLocks noGrp="1"/>"#);
+    let body = block(&format!("<a:p>{MATH}</a:p>"));
+    for before in [true, false] {
+        let pkg = with_slide(HANDOUT, SLIDE, &mixed_slide(&beside(&body, &label, before)));
+        let mut edit = pkg.edit()?;
+        edit.set_equation(1usize, 0, EquationSource::Latex("yz"))?;
+        let after = edit.commit()?.into_package();
+        assert_eq!(slide2(&after).matches(&label).count(), 2);
+        assert!(!has_part(&after, "/ppt/media/image1.png"));
+        assert_eq!(image_targets(&after, SLIDE).len(), 1);
+        let mut edit = after.edit()?;
+        edit.remove_equation(1usize, 0)?;
+        let removed = edit.commit()?.into_package();
+        assert_eq!(slide2(&removed).matches(&label).count(), 2);
+        assert!(image_targets(&removed, SLIDE).is_empty());
+    }
+    Ok(())
+}
