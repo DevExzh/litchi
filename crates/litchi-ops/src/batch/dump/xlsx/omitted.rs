@@ -6,9 +6,13 @@ use super::{BatchItem, Key};
 struct Omission {
     sheet: usize,
     what: &'static str,
-    /// Zero if the reader could not tell.
+    /// How many items are known to be left out, and the first of them.
     count: usize,
     first: String,
+    /// The rank of the first, if it came from the trial.
+    rank: u32,
+    /// Whether there are others that the reader did not count.
+    more: bool,
 }
 
 #[derive(Default)]
@@ -20,7 +24,7 @@ impl Omissions {
         self.count(sheet, what, 0, &String::new);
     }
 
-    #[inline(never)]
+    /// Add `count` items, or zero for an unknown number.
     pub(super) fn count(
         &mut self,
         sheet: usize,
@@ -28,14 +32,37 @@ impl Omissions {
         count: usize,
         first: &dyn Fn() -> String,
     ) {
+        self.count_ranked(u32::MAX, sheet, what, count, first);
+    }
+
+    /// Each try of a replay leaves out what stands before the items left out
+    /// so far, so the lowest rank names the first.
+    #[inline(never)]
+    pub(super) fn count_ranked(
+        &mut self,
+        rank: u32,
+        sheet: usize,
+        what: &'static str,
+        count: usize,
+        first: &dyn Fn() -> String,
+    ) {
         let mut known = self.0.iter_mut().rev();
         match known.find(|o| o.sheet == sheet && o.what == what) {
-            Some(omission) => omission.count += count,
+            Some(omission) => {
+                if rank < omission.rank || (omission.count == 0 && count != 0) {
+                    omission.first = first();
+                    omission.rank = rank;
+                }
+                omission.count += count;
+                omission.more |= count == 0;
+            },
             None => self.0.push(Omission {
                 sheet,
                 what,
                 count,
                 first: first(),
+                rank,
+                more: count == 0,
             }),
         }
     }
@@ -53,13 +80,19 @@ impl Omission {
             what,
             count,
             first,
+            more,
+            ..
         } = self;
         let mut text = format!("dump skipped XLSX {what}");
         if *sheet != 0 {
             text += &format!(" on /sheet[{sheet}]");
         }
-        if *count != 0 && !first.is_empty() {
-            text += &format!(" ({count}, first at {first})");
+        if *count != 0 {
+            text += &if *more {
+                format!(" (at least {count}, such as {first})")
+            } else {
+                format!(" ({count}, first at {first})")
+            };
         }
         Error::new(Code::UnsupportedProperty, text)
     }
@@ -153,5 +186,29 @@ fn merge_fallback_keeps_stored_anchors_and_names_the_first_empty_one() {
     assert_eq!(
         out.warnings[0].message(),
         "dump skipped XLSX merged ranges on /sheet[1] (2, first at /sheet[1]/D2:E2)"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn warnings_give_a_place_beside_uncounted_items_and_the_first_of_later_tries() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    let mut skipped = Omissions::default();
+    skipped.note(1, "data validations");
+    skipped.count_ranked(9, 1, "data validations", 1, &|| "/sheet[1]/A9".into());
+    skipped.count(1, "notes", 1, &|| "/sheet[1]/A99".into());
+    for row in [50, 51, 30, 31] {
+        skipped.count_ranked(row, 1, "notes", 1, &|| format!("/sheet[1]/A{row}"));
+    }
+    skipped.note(1, "panes");
+    skipped.emit(&mut out);
+    let texts: Vec<_> = out.warnings.iter().map(|w| w.message()).collect();
+    assert_eq!(
+        texts,
+        [
+            "dump skipped XLSX data validations on /sheet[1] (at least 1, such as /sheet[1]/A9)",
+            "dump skipped XLSX notes on /sheet[1] (5, first at /sheet[1]/A30)",
+            "dump skipped XLSX panes on /sheet[1]",
+        ]
     );
 }

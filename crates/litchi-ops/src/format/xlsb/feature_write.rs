@@ -820,6 +820,9 @@ impl Xlsb {
                 )?
                 .0
             },
+            Kind::PivotTable => {
+                self.set_pivot(sheet, feature, props, limits.max_snapshot_bytes())?
+            },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self
@@ -846,6 +849,11 @@ impl Xlsb {
             return Ok(None);
         };
         let sheet = node.sheet_position();
+        if feature.kind == Kind::PivotTable {
+            return self
+                .remove_pivot(sheet, feature.index as usize, limits.max_snapshot_bytes())
+                .map(Some);
+        }
         if feature.kind == Kind::Sparkline {
             return Ok(Some(
                 self.sparkline(sheet, Some(feature), None, limits.max_snapshot_bytes())?

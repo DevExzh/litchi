@@ -16,18 +16,28 @@ type Items = Vec<BatchItem<'static>>;
 /// only the required items are left.
 const MARGINS: [usize; 3] = [16, 4, 2];
 
-/// A coarse measure of what the replay of some items retains. Only its
-/// proportions matter here.
+/// A coarse measure of what the replay of some items retains, which grows with
+/// each item. Only its proportions matter here, so any unit will do.
 pub(super) type Weigh<'a> = &'a dyn Fn(&mut dyn Iterator<Item = &BatchItem<'static>>) -> usize;
 
 /// Leave optional items out of `items` until a new file of `format` takes
 /// the rest.
 ///
-/// `ranks` runs beside `items`: zero for a required item, and the numbers
-/// from one on for the optional items, the most important first. `near` says
-/// whether the replay can come near a limit; the item limit is always
-/// observed. `omit` receives each item left out with its rank, after its
-/// removal, and can change the remaining items but not their number.
+/// `ranks` runs beside `items`: zero for a required item, and for the optional
+/// items the numbers from one to their count, each of them once, the most
+/// important first. The items with the highest ranks go first, so an item
+/// needs a higher rank than every optional item that it depends on.
+///
+/// `near` says whether the replay can come near a limit. If it is false,
+/// nothing is tried, and only the item limit is observed. It has to follow
+/// what the replay writes and retains, not the number of commands: one
+/// command can write an element for each of 16,384 columns. A dump that is
+/// tried needlessly costs time, but one that is not tried can fail.
+///
+/// `omit` receives each item left out with its rank, after its removal. It
+/// can change the remaining items but not their number or order. It does not
+/// learn where the item stood, so an item may be optional only if no other
+/// item addresses something by a position that changes without it.
 ///
 /// Without its optional items a dump is what it is without this function, and
 /// is not tried again.
@@ -56,11 +66,12 @@ pub(super) fn settle(
         let Some(refusal) = refused(&blank, items, ranks, &mut single) else {
             return;
         };
-        kept = match refusal {
+        kept = match (margin, refusal) {
+            (None, _) => 0,
             // The items before the refused one show how much fits.
-            Some(at) => {
+            (Some(margin), Some(at)) => {
                 let fits = weigh(&mut items[..at].iter());
-                let fits = margin.map_or(0, |margin| fits - fits / margin);
+                let fits = fits - fits / margin;
                 let weight = |kept: usize| {
                     let items = items.iter().zip(&*ranks);
                     weigh(&mut items.filter(|i| *i.1 as usize <= kept).map(|i| i.0))
@@ -76,7 +87,7 @@ pub(super) fn settle(
                 }
                 low
             },
-            None => margin.map_or(0, |_| kept / 2),
+            (Some(_), None) => kept / 2,
         };
         cut(items, ranks, kept, omit);
         if kept == 0 {

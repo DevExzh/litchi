@@ -12,6 +12,7 @@ mod tables;
 struct Omissions {
     paint: bool,
     paragraphs: bool,
+    oversized_text: bool,
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
@@ -19,7 +20,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
     let mut slides = 0_usize;
-    let mut long_text = None;
     let mut skipped = Vec::new();
     #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
@@ -120,6 +120,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         props.push(crate::Key::wire("layout"), layout);
         #[cfg(feature = "pptx")]
         if let Some(slide) = child.as_pptx() {
+            if slide.has_equation_markup() {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedElement,
+                        format!("dump omitted equations on {}", child.positional_path()),
+                    )
+                    .with_format(FileFormat::Pptx),
+                );
+            }
             let (content, timing) = slide.replay_sizes().unwrap_or_default();
             sizes.push(history::Slide {
                 first: out.items.len(),
@@ -250,7 +259,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                             ),
                         ).with_property_wire("x"));
                     }
-                    let text = shape_text(&shape, &mut long_text)?;
+                    let text = shape_text(&shape, &mut omitted)?;
                     #[cfg(feature = "pptx")]
                     if let Some(targets) = &mut targets
                         && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
@@ -306,7 +315,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 &["text", "textOutline.color", "textOutline.width"],
             )?;
             count += 1;
-            let text = shape_text(&shape, &mut long_text)?;
+            let text = shape_text(&shape, &mut omitted)?;
             #[cfg(feature = "pptx")]
             if let Some(targets) = &mut targets
                 && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
@@ -375,6 +384,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 .with_format(FileFormat::Pptx),
             );
         }
+        if omitted.oversized_text {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("dump omitted text on {path} exceeding the slide string limit"),
+                )
+                .with_format(format)
+                .with_property_wire("text"),
+            );
+        }
         if omitted.paragraphs {
             out.warnings.push(
                 Error::new(
@@ -387,16 +406,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 .with_format(FileFormat::Pptx),
             );
         }
-    }
-    if let Some((first, count)) = long_text {
-        let plural = if count == 1 { "" } else { "s" };
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("dump omitted oversized text in {count} drawing{plural}, first at {first}"),
-            )
-            .with_property_wire("text"),
-        );
     }
     for (kind, path, count) in skipped {
         let mut message = format!("dump skipped the {kind} at {path}");
@@ -446,20 +455,13 @@ fn skip(skipped: &mut Vec<(ElementKind, String, usize)>, node: &Node<'_>) {
     }
 }
 
-/// The OPC publication audit bounds each XML token independently.
-const XML_TOKEN_BYTES: usize = 4 * 1024 * 1024;
-
-fn shape_text(shape: &Node<'_>, long_text: &mut Option<(String, usize)>) -> Result<String> {
+fn shape_text(shape: &Node<'_>, _omitted: &mut Omissions) -> Result<String> {
     let flat = text(shape)?;
-    // Joining individually valid runs can exceed the OPC publication
-    // limit for one XML token. Breaks and entity references split tokens.
-    if flat.len() > XML_TOKEN_BYTES
-        && flat
-            .split(['\n', '\r', '\u{b}', '&', '<', '>', '"', '\''])
-            .any(|s| s.len() > XML_TOKEN_BYTES)
-    {
-        let (_, count) = long_text.get_or_insert_with(|| (shape.positional_path().to_string(), 0));
-        *count += 1;
+    // A slide string cannot be split into runs to evade the aggregate
+    // limit. Keep the shape and warn once even for several such strings.
+    #[cfg(feature = "pptx")]
+    if flat.len() > 4 * 1024 * 1024 && shape.as_pptx().is_some() {
+        _omitted.oversized_text = true;
         return Ok(String::new());
     }
     #[cfg(feature = "pptx")]

@@ -300,7 +300,7 @@ fn protected_dimensions_name_the_callers_key() {
                 props! {Key::wire(key)=>value,Key::wire("HiDdEn")=>true},
             )
             .unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.code(), Code::DocumentProtected);
         assert_eq!(err.property_wire(), Some(key));
     }
 }

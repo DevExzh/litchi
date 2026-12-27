@@ -282,20 +282,32 @@ pub struct WorksheetRecords<'a> {
 impl Reader<'_> {
     /// Check a catalog tab for a chart without decoding drawings or chart contents.
     pub fn has_chart(&self, sheet: usize) -> bool {
+        self.chart_and_equation_presence(sheet).0
+    }
+
+    /// Whether the tab contains a chart and whether it contains an OLE
+    /// equation, respectively. Inspect the object class in the sheet
+    /// records without opening any embedded storage or preview.
+    #[must_use]
+    pub fn chart_and_equation_presence(&self, sheet: usize) -> (bool, bool) {
         let Some(bound) = self.globals.bounds.get(sheet) else {
-            return false;
+            return (false, false);
         };
         if bound.kind != 0 {
-            return bound.kind == 2;
+            return (bound.kind == 2, false);
         }
         let mut chart = false;
-        // Retain the presence flag even if a later record is damaged.
+        let mut equation = false;
+        // Retain the presence flags even if a later record is damaged.
         let _ = stream::visit_substream(&self.bytes, bound.position, |record| {
             if record.kind == stream::BOF && record.start != bound.position {
                 chart |= record.payload(&self.bytes).get(2..4) == Some(&[0x20, 0]);
+            } else if record.kind == stream::OBJ && !equation {
+                equation = drawing::ole_link(record.payload(&self.bytes), record.start)
+                    .is_some_and(|link| link.is_equation());
             }
         });
-        chart
+        (chart, equation)
     }
 
     /// The kinds of content a catalog tab stores, from one walk over its record types.
@@ -344,6 +356,15 @@ impl Reader<'_> {
 }
 
 impl WorksheetRecords<'_> {
+    /// Whether the sheet contains OfficeArt records, including comment
+    /// anchors and objects without a visible drawing projection.
+    pub fn has_drawing_records(&self) -> bool {
+        self.layout
+            .records
+            .iter()
+            .any(|r| r.kind == stream::MSO_DRAWING)
+    }
+
     /// Whether the worksheet contains an embedded chart substream.
     pub fn has_chart(&self) -> bool {
         self.layout.records.iter().skip(1).any(|r| {

@@ -3515,7 +3515,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series" | "pivottable"
+                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
@@ -4502,12 +4502,22 @@ const fn format_name(format: FileFormat) -> &'static str {
 
 impl Serialize for Capabilities {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut report = serializer.serialize_struct("Capabilities", 7)?;
+        let replay = cfg!(feature = "docx")
+            && self.format == Some(FileFormat::Docx)
+            && self.verb(Verb::Batch).is_supported();
+        let mut report = serializer.serialize_struct("Capabilities", 7 + usize::from(replay))?;
         report.serialize_field("format", &self.format.map(format_name))?;
         report.serialize_field("state", self.state.as_str())?;
         match self.retains_source {
             Some(retains) => report.serialize_field("retainsSource", &retains)?,
             None => report.skip_field("retainsSource")?,
+        }
+        #[cfg(feature = "docx")]
+        if replay {
+            report.serialize_field(
+                "batchReplay",
+                &crate::format::docx::stories::Stories::descriptor(),
+            )?;
         }
         report.serialize_field("verbs", &VerbsJson(self))?;
         report.serialize_field("views", &ViewsJson(self))?;

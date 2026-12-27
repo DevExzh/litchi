@@ -311,29 +311,36 @@ pub(super) fn load_part(
     Ok(part)
 }
 
-/// The bytes of an OLE equation's embedding part, refused before reading
-/// when its declared size exceeds the source's part limit or
-/// [`litchi_equation::MAX_EQUATION_OBJECT_BYTES`].
+/// Hold only the source and part name until a caller requests native bytes.
+/// A metadata-only reader does not need the embedding loader.
 #[cfg(feature = "equation")]
-fn load_embedding(owner: &SourceInner, uri: &PackURI) -> Result<Vec<u8>> {
-    with_fences(owner, || {
-        let view = owner.package.part(uri)?;
-        let declared = view.declared_uncompressed_size()?;
-        let maximum = owner
-            .limits
-            .max_part_bytes()
-            .min(litchi_equation::MAX_EQUATION_OBJECT_BYTES);
-        if declared > maximum {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::PartBytes),
-                observed: usize::try_from(declared).unwrap_or(usize::MAX),
-                maximum: usize::try_from(maximum).unwrap_or(usize::MAX),
-            });
-        }
-        Ok(view.data()?.as_bytes().to_vec())
-    })
-}
+pub(crate) struct DeferredEmbedding(Arc<SourceInner>, PackURI);
 
+#[cfg(feature = "equation")]
+impl DeferredEmbedding {
+    /// The bytes of an OLE equation's embedding part, refused before reading
+    /// when its declared size exceeds the source's part limit or
+    /// [`litchi_equation::MAX_EQUATION_OBJECT_BYTES`].
+    pub(crate) fn load(&self) -> Result<Vec<u8>> {
+        let Self(owner, uri) = self;
+        with_fences(owner, || {
+            let view = owner.package.part(uri)?;
+            let declared = view.declared_uncompressed_size()?;
+            let maximum = owner
+                .limits
+                .max_part_bytes()
+                .min(litchi_equation::MAX_EQUATION_OBJECT_BYTES);
+            if declared > maximum {
+                return Err(Error::Limit {
+                    kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::PartBytes),
+                    observed: usize::try_from(declared).unwrap_or(usize::MAX),
+                    maximum: usize::try_from(maximum).unwrap_or(usize::MAX),
+                });
+            }
+            Ok(view.data()?.as_bytes().to_vec())
+        })
+    }
+}
 /// Process one eager related part with the same XML and bounded-MCE policy
 /// used by [`load_part`]. The returned blob is suitable for a leaf parser;
 /// callers retain the original package part separately when they need raw
@@ -961,16 +968,14 @@ impl SourceSlide {
             crate::source_limits::validate_xml_limits(data.as_bytes(), self.owner.limits)?;
             ole::list(
                 data.as_bytes(),
-                |id| ole::resolve(rels.get(id)),
-                |target| {
+                &|id| ole::resolve(rels.get(id)),
+                &|target| {
                     #[cfg(feature = "equation")]
                     {
                         let embedding = match target.map(PackURI::new) {
                             Ok(Ok(uri)) => {
                                 let owner = Arc::clone(&self.owner);
-                                ole::Embedding::Deferred(Arc::new(move || {
-                                    load_embedding(&owner, &uri)
-                                }))
+                                ole::Embedding::Deferred(Arc::new(DeferredEmbedding(owner, uri)))
                             },
                             Ok(Err(_)) => ole::Embedding::Unavailable(
                                 "the embedding part name is invalid".to_owned(),
