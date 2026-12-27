@@ -160,6 +160,7 @@ pub(super) fn controls(
 fn write_paragraph(out: &mut BoundedVec, p: &Paragraph, align: bool) -> Result<(), Error> {
     let at = out.bytes.len();
     Writer::new(&mut *out)
+        .shared()
         .write_paragraph_properties(p)
         .map_err(|e| out.map_io_error(e))?;
     if !align

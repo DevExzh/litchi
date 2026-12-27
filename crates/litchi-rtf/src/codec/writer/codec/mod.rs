@@ -244,6 +244,12 @@ impl<W: Write> Writer<W> {
         }
     }
 
+    // Reuse the document serializer's formatting and escaping routines
+    // for the bounded buffers used by source edits.
+    pub(crate) fn shared(&mut self) -> &mut Writer<dyn Write + '_> {
+        self
+    }
+
     /// Serialize an immutable package snapshot.
     ///
     /// # Errors

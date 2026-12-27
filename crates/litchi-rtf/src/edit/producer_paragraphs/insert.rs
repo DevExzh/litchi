@@ -167,6 +167,7 @@ impl edit::Edit {
         group.append(b"{")?;
         group.append(&edit::encoded_run_format_controls(run, source.limits())?)?;
         edit::Writer::new(&mut group)
+            .shared()
             .write_text(text)
             .map_err(|error| group.map_io_error(error))?;
         group.append(br"}\par}")?;
@@ -179,6 +180,7 @@ impl edit::Edit {
             appearance::write_controls(&mut group, &p, base.new, &source)?;
             group.append(b"{")?;
             edit::Writer::new(&mut group)
+                .shared()
                 .write_text(text)
                 .map_err(|error| group.map_io_error(error))?;
             group.append(br"}\par}")?;

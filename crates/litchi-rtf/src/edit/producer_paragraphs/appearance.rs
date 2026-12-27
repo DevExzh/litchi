@@ -205,6 +205,7 @@ pub(in crate::edit) fn write_controls(
     source: &Package,
 ) -> Result<(), Error> {
     Writer::new(&mut *out)
+        .shared()
         .write_paragraph_properties(p)
         .map_err(|e| out.map_io_error(e))?;
     if !p.widow_control && source.model().document_widow_control {
