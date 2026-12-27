@@ -417,7 +417,7 @@ RULES: list[Rule] = [
         "the data URI made from one is empty (`unsupported_capability`)",
         lambda c, e: c.result == "file_not_found"
         or (c.result == "unsupported_capability" and c.kind == "picture"
-            and c.detail == "src"),
+            and c.detail == "src" and c.script.endswith("pictures-basic.sh")),
     ),
     When(
         "D8", "delta", "Formula with a leading `=`",
