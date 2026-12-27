@@ -155,10 +155,21 @@ fn shared_wave_has_two_frames_and_one_resource() {
 
 #[test]
 fn invalid_and_external_audio_are_individual_media_losses() {
+    // A package part name is not a playable movie path in a standalone PPT.
+    let mut movie = audio(2, b"RIFF\x04\0\0\0AVI ", None);
+    if let ShapeKind::Opaque {
+        payload: Some(payload),
+        ..
+    } = &mut movie.kind
+    {
+        payload.media_kind = Some(MediaKind::Video);
+        payload.content_type = "video/avi".into();
+    }
     let mut empty = WAV[..44].to_vec();
     empty[4] = 36;
     empty[40] = 0;
     for bad in [
+        movie,
         audio(2, &empty, None),
         audio(2, &[], Some("https://example.invalid/sound.wav")),
         audio(2, &[], None),
