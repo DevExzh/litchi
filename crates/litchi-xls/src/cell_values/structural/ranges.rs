@@ -86,11 +86,13 @@ fn patch_area(range: &mut [u8], shift: AxisShift, kind: Kind) -> Result<()> {
         let (start, count, insert, _) = axis;
         let other = 4 - at;
         let narrow = range[other..other + 2] == range[other + 2..other + 4];
-        if (insert && start <= first)
-            || (!insert
-                && start >= first
-                && start <= last
-                && (start == first || (narrow && count >= last - first)))
+        if insert && start <= first {
+            return Err(merge_overflow());
+        }
+        if !insert
+            && start >= first
+            && start <= last
+            && (start == first || (narrow && count >= last - first))
         {
             return Err(irreversible(kind));
         }
@@ -137,11 +139,15 @@ pub(super) fn check_restore(
                 .map(DiagnosticFingerprint::as_hex)
                 .as_deref()
     {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            "insertion would push a merged range outside the worksheet",
-        ));
+        return Err(merge_overflow());
     }
     Ok(fingerprint)
+}
+
+fn merge_overflow() -> Error {
+    Error::refused(
+        RefusalKind::UnsupportedOperation,
+        "edit cells",
+        "insertion would push a merged range outside the worksheet",
+    )
 }

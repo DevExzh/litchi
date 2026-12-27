@@ -112,7 +112,12 @@ fn merges_and_comments_follow_their_cells() {
         patch_merged_cells(&mut data, shift(rows, end - 3, true)).unwrap();
         assert_eq!(data, merged(end - 1, end));
         let error = patch_merged_cells(&mut data, shift(rows, end - 3, true)).unwrap_err();
-        assert!(error.to_string().contains("merged range"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("insertion would push a merged range outside the worksheet"),
+            "{error}"
+        );
 
         // The last two cells in a single line lose their merge in Excel.
         // Reinserting an empty line cannot reconstruct the removed record.
