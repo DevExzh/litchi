@@ -341,4 +341,68 @@ fn xlsb_survives_recompiling_a_retained_operand() {
             "{path} {key}"
         );
     }
+    let path = "/Sheet1/cf[1]";
+    let current = file
+        .get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "value2")
+        .unwrap()
+        .value()
+        .to_string();
+    assert_eq!(
+        file.set(path, props! {Key::wire("value2") => current})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn existing_operands_can_be_repeated_alongside_an_edit() {
+    let file = replace_sheet(
+        &create(FileFormat::Xlsx).unwrap(),
+        "/xl/worksheets/sheet1.xml",
+        |_| {
+            br#"
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData/>
+        <conditionalFormatting sqref="C1">
+            <cfRule type="expression" priority="1"><formula>SUM((A1,B1))</formula></cfRule>
+        </conditionalFormatting>
+        <dataValidations count="1"><dataValidation type="whole" operator="between" sqref="C2"><formula1>1</formula1><formula2>SUM((A1,B1))</formula2></dataValidation></dataValidations>
+        </worksheet>"#.to_vec()
+        },
+    );
+    for (path, key, other, value) in [
+        ("/Sheet1/cf[1]", "formula", "stopIfTrue", "true"),
+        ("/Sheet1/validation[1]", "formula2", "formula1", "2"),
+    ] {
+        let same = "SUM((A1,B1))";
+        let before = file.to_bytes().unwrap();
+        assert_eq!(
+            file.set(path, props! { Key::wire(key) => same })
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let expected = file
+            .set(path, props! { Key::wire(other) => value })
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        for assignments in [
+            props! { Key::wire(key) => same, Key::wire(other) => value },
+            props! { Key::wire(other) => value, Key::wire(key) => same },
+        ] {
+            assert_eq!(
+                file.set(path, assignments).unwrap().to_bytes().unwrap(),
+                expected
+            );
+        }
+    }
 }

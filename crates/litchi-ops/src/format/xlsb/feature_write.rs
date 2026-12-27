@@ -1927,12 +1927,30 @@ fn style_is_empty(style: &DifferentialStyle) -> bool {
     *style == DifferentialStyle::default()
 }
 
-fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
+fn cf_request(
+    operation: Operation,
+    props: &Props<'_>,
+    previous: Option<&Feature>,
+) -> Result<CfRequest> {
     let mut request = CfRequest::default();
     let admitted = admit(&features::CF_TABLE, operation, props)?;
     for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
-        if let Arg::Text(value) = &arg {
-            rule_formula::conditional(FileFormat::Xlsb, operation, wire.as_str(), name, value)?;
+        if let Arg::Text(value) = &arg
+            && rule_formula::conditional(
+                FileFormat::Xlsb,
+                operation,
+                wire.as_str(),
+                name,
+                value,
+                &|| {
+                    previous.and_then(|feature| match &feature.data {
+                        Data::Cf(cf) => features::cf_value(cf, key),
+                        _ => None,
+                    })
+                },
+            )?
+        {
+            continue;
         }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color_u32(name, &arg, ColorContext::Spreadsheet);
@@ -2366,7 +2384,7 @@ impl Xlsb {
         props: &Props<'_>,
         max_snapshot_bytes: usize,
     ) -> Result<(Commit, Path<'static>)> {
-        let mut request = cf_request(Operation::Add, props)?;
+        let mut request = cf_request(Operation::Add, props, None)?;
         let kind = match (
             request.kind.take(),
             implied.filter(|implied| !implied.is_empty()),
@@ -2511,7 +2529,7 @@ impl Xlsb {
                 },
             );
         }
-        let request = cf_request(Operation::Set, props)?;
+        let request = cf_request(Operation::Set, props, Some(feature))?;
         if request.bar != BarStyle::default() {
             return self.set_bar_style(sheet, feature, props, request.bar, limits);
         }
@@ -2641,7 +2659,16 @@ fn apply_validation(
         }
     }
     let list = validation.validation_type == 3;
-    rule_formula::validation(FileFormat::Xlsb, operation, props, list)?;
+    rule_formula::validation(
+        FileFormat::Xlsb,
+        operation,
+        props,
+        list,
+        [
+            validation.formula1.as_deref(),
+            validation.formula2.as_deref(),
+        ],
+    )?;
     let mut formula1_set = false;
     for (key, name, arg) in admitted {
         let text = || arg.text().unwrap_or_default();

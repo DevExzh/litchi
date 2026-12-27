@@ -18,27 +18,37 @@ pub(crate) const fn gap(element: &'static str) -> crate::node::spec::GapSpec {
     }
 }
 
-pub(crate) fn conditional(
+/// True if the caller repeated a restricted operand verbatim. Preserve
+/// its stored representation instead of recompiling its display text.
+pub(crate) fn conditional<'a>(
     format: FileFormat,
     operation: Operation,
     wire: &str,
     name: &str,
     value: &str,
-) -> Result<()> {
-    match name {
-        "formula" | "value" | "value2" => check(format, operation, wire, value),
+    previous: &dyn Fn() -> Option<crate::node::Value<'a>>,
+) -> Result<bool> {
+    let (operation, operand) = match name {
+        "formula" | "value" | "value2" => (operation, value),
         "min" | "max" | "midpoint" => {
-            if let Some((kind, expression)) = value.trim().split_once(':')
-                && kind.eq_ignore_ascii_case("formula")
-            {
-                // A threshold is optional. In warning mode the bar or scale
-                // can still be created with the default for that endpoint.
-                check(format, Operation::Set, wire, expression)?;
+            let Some((kind, expression)) = value.trim().split_once(':') else {
+                return Ok(false);
+            };
+            if !kind.eq_ignore_ascii_case("formula") {
+                return Ok(false);
             }
-            Ok(())
+            // A threshold is optional, so warning mode can use its default.
+            (Operation::Set, expression)
         },
-        _ => Ok(()),
+        _ => return Ok(false),
+    };
+    if let Err(error) = check(format, operation, wire, operand) {
+        if previous().as_ref().and_then(|v| v.as_str()) == Some(operand) {
+            return Ok(true);
+        }
+        return Err(error);
     }
+    Ok(false)
 }
 
 #[cfg(any(feature = "xls", feature = "xlsb"))]
@@ -47,6 +57,7 @@ pub(crate) fn validation(
     operation: Operation,
     props: &crate::Props<'_>,
     list: bool,
+    previous: [Option<&str>; 2],
 ) -> Result<()> {
     for (key, value) in props.iter() {
         let Some(text) = value.as_text() else {
@@ -57,7 +68,11 @@ pub(crate) fn validation(
         if name.eq_ignore_ascii_case("formula2")
             || (name.eq_ignore_ascii_case("formula1") && (!list || text.trim().starts_with('=')))
         {
-            check(format, operation, name, text)?;
+            let i = usize::from(name.eq_ignore_ascii_case("formula2"));
+            let formula = text.trim();
+            if previous[i] != Some(formula.strip_prefix('=').unwrap_or(formula)) {
+                check(format, operation, name, text)?;
+            }
         }
     }
     Ok(())

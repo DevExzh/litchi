@@ -1848,12 +1848,30 @@ struct CfRequest {
     style: DifferentialStyle,
 }
 
-fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
+fn cf_request(
+    operation: Operation,
+    props: &Props<'_>,
+    previous: Option<&Feature>,
+) -> Result<CfRequest> {
     let mut request = CfRequest::default();
     let admitted = admit(&features::CF_TABLE, operation, props)?;
     for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
-        if let Arg::Text(value) = &arg {
-            rule_formula::conditional(FileFormat::Xlsx, operation, wire.as_str(), name, value)?;
+        if let Arg::Text(value) = &arg
+            && rule_formula::conditional(
+                FileFormat::Xlsx,
+                operation,
+                wire.as_str(),
+                name,
+                value,
+                &|| {
+                    previous.and_then(|feature| match &feature.data {
+                        Data::Cf(cf) => features::cf_value(cf, key),
+                        _ => None,
+                    })
+                },
+            )?
+        {
+            continue;
         }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
@@ -2253,7 +2271,7 @@ impl Xlsx {
             let path = run.add(parent.sheet, parent.reference.as_deref(), props)?;
             return Ok((run.commit()?.1, path));
         }
-        let mut request = cf_request(Operation::Add, props)?;
+        let mut request = cf_request(Operation::Add, props, None)?;
         let kind = match (
             request.kind.take(),
             implied.filter(|implied| !implied.is_empty()),
@@ -2405,7 +2423,7 @@ impl Xlsx {
                 limits.max_snapshot_bytes(),
             );
         }
-        let request = cf_request(Operation::Set, props)?;
+        let request = cf_request(Operation::Set, props, Some(feature))?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
             &source,
@@ -2632,6 +2650,18 @@ pub(super) fn apply_validation(
             && let Arg::Text(text) = &mut arg
             && !(list && key == ValidationKey::Formula1 && !text.trim().starts_with('='))
         {
+            let current = if key == ValidationKey::Formula1 {
+                match validation.formula1() {
+                    Some(ListSource::Formula(f)) => Some(f.as_str()),
+                    _ => None,
+                }
+            } else {
+                validation.formula2().map(|f| f.as_str())
+            };
+            let value = text.trim();
+            if current == Some(value.strip_prefix('=').unwrap_or(value)) {
+                continue;
+            }
             if validation.validation_type() == ValidationType::Time {
                 rule_formula::time_bound(text, wire.as_str())?;
             }

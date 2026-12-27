@@ -1145,7 +1145,7 @@ pub(super) fn rule_type(formatting: &Formatting) -> &'static str {
     }
 }
 
-fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
+pub(super) fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
     use xlsb::conditional_formatting::RuleType;
     let rule = cf.formatting.rules.first()?;
     let dxf = cf.dxf.as_ref();

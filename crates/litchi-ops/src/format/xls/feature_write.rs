@@ -1950,12 +1950,30 @@ struct CfRequest {
     style: CfStyle,
 }
 
-fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
+fn cf_request(
+    operation: Operation,
+    props: &Props<'_>,
+    previous: Option<&Feature>,
+) -> Result<CfRequest> {
     let mut request = CfRequest::default();
     let admitted = admit(&features::CF_TABLE, operation, props)?;
     for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
-        if let Arg::Text(value) = &arg {
-            rule_formula::conditional(FileFormat::Xls, operation, wire.as_str(), name, value)?;
+        if let Arg::Text(value) = &arg
+            && rule_formula::conditional(
+                FileFormat::Xls,
+                operation,
+                wire.as_str(),
+                name,
+                value,
+                &|| {
+                    previous.and_then(|feature| match &feature.data {
+                        Data::Cf(cf) => features::cf_value(cf, key),
+                        _ => None,
+                    })
+                },
+            )?
+        {
+            continue;
         }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
@@ -2512,7 +2530,7 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, Path<'static>)> {
-        let mut request = cf_request(Operation::Add, props)?;
+        let mut request = cf_request(Operation::Add, props, None)?;
         let kind = match (
             request.kind.take(),
             implied.filter(|implied| !implied.is_empty()),
@@ -2592,7 +2610,7 @@ impl Xls {
             });
             return Ok(commit);
         }
-        let request = cf_request(Operation::Set, props)?;
+        let request = cf_request(Operation::Set, props, Some(feature))?;
         let index = feature.index as usize;
         // Ranges alone: the rules keep their bytes.
         let only_ranges = props.iter().all(|(key, _)| {
@@ -2747,6 +2765,7 @@ impl DvState {
         sheet: usize,
         props: &Props<'_>,
         operation: Operation,
+        previous: [Option<&str>; 2],
     ) -> Result<()> {
         let admitted = dropdown::admit_fields(file, sheet, props, operation)?;
         for (key, name, arg) in admitted {
@@ -2820,7 +2839,7 @@ impl DvState {
                 ValidationKey::ShowDropDown => self.dropdown = !arg.flag(),
             }
         }
-        rule_formula::validation(FileFormat::Xls, operation, props, self.kind == 3)?;
+        rule_formula::validation(FileFormat::Xls, operation, props, self.kind == 3, previous)?;
         for (formula, key) in [(&self.formula1, "formula1"), (&self.formula2, "formula2")] {
             if formula
                 .as_deref()
@@ -2953,7 +2972,7 @@ impl Xls {
             error_title: None,
             error: None,
         };
-        state.apply(self, parent.sheet, props, Operation::Add)?;
+        state.apply(self, parent.sheet, props, Operation::Add, [None; 2])?;
         let existing = self.features_of(parent.sheet, Kind::DataValidation)?;
         if existing.iter().any(|feature| match &feature.data {
             Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
@@ -2989,7 +3008,13 @@ impl Xls {
             ));
         };
         let mut state = DvState::of(current);
-        state.apply(self, sheet, props, Operation::Set)?;
+        state.apply(
+            self,
+            sheet,
+            props,
+            Operation::Set,
+            [current.formula1.as_deref(), current.formula2.as_deref()],
+        )?;
         if state.dropdown != current.suppress_dropdown
             && props.iter().all(|(k, _)| {
                 k.eq_ignore_ascii_case("showDropDown") || k.eq_ignore_ascii_case("inCellDropdown")
