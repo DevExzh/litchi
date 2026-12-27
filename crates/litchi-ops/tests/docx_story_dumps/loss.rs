@@ -147,43 +147,110 @@ fn references_to_missing_notes_are_counted() {
     }
 }
 
+const CANVAS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
+
+/// A document with `body` in front of its section.
+fn with_body(body: &str) -> litchi_ops::File {
+    modify(&blank(), "word/document.xml", |s| {
+        s.replace("<w:body>", &format!("<w:body>{body}"))
+    })
+}
+
+fn canvas(prefix: &str, uri: &str, inner: &str) -> String {
+    format!(
+        r#"<w:drawing><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="{uri}"><{prefix}:wpc xmlns:{prefix}="{uri}">{inner}</{prefix}:wpc></a:graphicData></a:graphic></w:drawing>"#
+    )
+}
+
+/// The shape for which a block travels with the stories.
+const SHAPE: &str =
+    r#"<s:wsp xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"/>"#;
+/// A link that keeps every story out.
+const REFUSED: &str = r#"<w:p><w:fldSimple w:instr="HYPERLINK &quot;file:///a.docx&quot;"/></w:p>"#;
+
+fn choice(needs: &str, chosen: &str, fallback: &str) -> String {
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:wpc="{CANVAS}" xmlns:c="{CANVAS}" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" Requires="{needs}">{chosen}</mc:Choice>{fallback}</mc:AlternateContent>"#
+    )
+}
+
 #[test]
 fn skipped_drawing_canvases_are_counted() {
-    let mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-    let uri = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
-    let file = |prefix: &str, alternative: bool, more: &str| {
-        let mut canvas =
-            format!(r#"<w:drawing><{prefix}:wpc xmlns:{prefix}="{uri}"/></w:drawing>"#);
-        if alternative {
-            canvas = format!(
-                r#"<mc:AlternateContent xmlns:mc="{mc}"><mc:Choice xmlns:{prefix}="{uri}" Requires="{prefix}">{canvas}</mc:Choice></mc:AlternateContent>"#
-            );
-        }
-        modify(&blank(), "word/document.xml", |s| {
-            s.replace(
-                "<w:body>",
-                &format!(
-                    r#"<w:body><w:p/><w:p><w:r><w:t>Text</w:t></w:r></w:p><w:p><w:r>{canvas}</w:r></w:p>{more}"#
-                ),
-            )
-        })
+    let third = |run: &str| {
+        format!("<w:p/><w:p><w:r><w:t>Text</w:t></w:r></w:p><w:p><w:r>{run}</w:r></w:p>")
     };
-    let expected = ["dump skipped 1 DOCX drawing canvases starting at /body/p[3]"];
+    let skipped = ["dump skipped 1 DOCX drawing canvases starting at /body/p[3]"];
     for prefix in ["wpc", "c"] {
-        assert_eq!(warned(&file(prefix, true, ""), "canvas"), expected);
-        // Such a link keeps every story out.
-        let link = r#"<w:p><w:fldSimple w:instr="HYPERLINK &quot;file:///a.docx&quot;"/></w:p>"#;
-        assert_eq!(warned(&file(prefix, false, link), "canvas"), expected);
+        let alone = canvas(prefix, CANVAS, SHAPE);
+        let hidden = third(&choice(prefix, &alone, ""));
+        assert_eq!(warned(&with_body(&hidden), "canvas"), skipped);
+        let refused = third(&alone) + REFUSED;
+        assert_eq!(warned(&with_body(&refused), "canvas"), skipped);
         // On its own a canvas travels with the stories.
-        let alone = file(prefix, false, "");
-        assert!(warned(&alone, "canvas").is_empty());
-        let dump = alone.dump().unwrap();
-        let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+        let file = with_body(&third(&alone));
+        assert!(warned(&file, "canvas").is_empty());
+        let replay = blank()
+            .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
         let body = super::parts(replay.file(), "word/document.xml");
         assert!(body.iter().any(|xml| {
             memchr::memmem::find(xml, format!("<{prefix}:wpc").as_bytes()).is_some()
         }));
+        // One travels, one does not: which one stays open.
+        assert_eq!(
+            warned(&with_body(&(third(&alone) + &hidden)), "canvas"),
+            ["dump skipped 1 DOCX drawing canvases"]
+        );
     }
+}
+
+#[test]
+fn a_canvas_removed_with_its_chart_is_counted() {
+    let chart = r#"<k:chart xmlns:k="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#;
+    let mark = r#"<w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/>"#;
+    let run = canvas("wpc", CANVAS, chart);
+    let file = with_body(&format!("<w:p>{mark}<w:r>{run}</w:r></w:p>"));
+    assert_eq!(
+        warned(&file, "canvas"),
+        ["dump skipped 1 DOCX drawing canvases starting at /body/p[1]"]
+    );
+    assert_eq!(
+        file.dump().unwrap().items().last().unwrap().command,
+        "import"
+    );
+}
+
+#[test]
+fn foreign_elements_named_like_a_canvas_change_nothing() {
+    let foreign = canvas("x", "urn:example:vendor", "");
+    let mark = r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/></w:p>"#;
+    let file = with_body(&format!("<w:p><w:r>{foreign}</w:r></w:p>{mark}"));
+    assert!(warned(&file, "canvas").is_empty());
+    assert_eq!(
+        file.dump().unwrap().items().last().unwrap().command,
+        "import"
+    );
+    // Nor do they hide a canvas that was not chosen.
+    let fallback = format!("<mc:Fallback>{foreign}</mc:Fallback>");
+    let hidden = choice("wpc", &canvas("wpc", CANVAS, SHAPE), &fallback);
+    let file = with_body(&format!("{mark}<w:p><w:r>{hidden}</w:r></w:p>"));
+    assert_eq!(
+        warned(&file, "canvas"),
+        ["dump skipped 1 DOCX drawing canvases starting at /body/p[2]"]
+    );
+}
+
+#[test]
+fn a_canvas_behind_alternative_blocks_has_no_path() {
+    let blocks = choice("w14", "<w:p/><w:p/>", "<mc:Fallback><w:p/></mc:Fallback>");
+    let paragraph = format!("<w:p><w:r>{}</w:r></w:p>", canvas("wpc", CANVAS, SHAPE));
+    let file = with_body(&format!("{blocks}{paragraph}"));
+    assert!(warned(&file, "canvas").is_empty());
+    let file = with_body(&format!("{blocks}{paragraph}{REFUSED}"));
+    assert_eq!(
+        warned(&file, "canvas"),
+        ["dump skipped 1 DOCX drawing canvases"]
+    );
 }
 
 #[test]

@@ -130,6 +130,8 @@ fn damaged_svg_falls_back_before_publication() {
 fn fields_and_foreign_xml_cannot_bypass_relationship_checks() {
     for inner in [
         r#"<w:fldSimple w:instr="HYPERLINK &quot;file:///doc.docx&quot;"/>"#,
+        r#"<w:fldSimple w:instr="HYPERL&#73;NK &quot;file:///doc.docx&quot;"/>"#,
+        r#"<w:r><w:instrText> </w:instrText><w:t>x</w:t><w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType="beg&#105;n"/><w:instrText>INCLUDETEXT x</w:instrText></w:r>"#,
         r#"<w:r><w:instrText>INCLUDE</w:instrText><w:instrText>TEXT x</w:instrText></w:r>"#,
         r#"<x:script xmlns:x="urn:no"/>"#,
         r#"<w:bookmarkStart w:id="1" w:name="A"/><w:bookmarkStart w:id="1" w:name="B"/>"#,

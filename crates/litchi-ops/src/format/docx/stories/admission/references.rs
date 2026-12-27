@@ -213,7 +213,11 @@ impl<'a> Graph<'a> {
                     ResolveResult::Bound(n) => namespace(n.into_inner())?,
                     _ => "",
                 };
-                let value = std::str::from_utf8(&a.value).ok()?;
+                // References in the text can spell any of the names below. Only
+                // a splice needs the value as it is written.
+                let written = std::str::from_utf8(&a.value).ok()?;
+                let value = quick_xml::escape::unescape(written).ok()?;
+                let value = &*value;
                 let replacement = if ns == REL || ns == OFFICE && attr == "relid" {
                     let &(_, _, expected, edge) = rule?;
                     if rid || !ncname(value) || !(attr == expected || attr == "relid" && uri == VML)
@@ -264,7 +268,7 @@ impl<'a> Graph<'a> {
                                 _ => None,
                             };
                             if let Some(new) = replacement {
-                                splice(xml, value, &new.to_string(), &mut copied, &mut rewrite)?;
+                                splice(xml, written, &new.to_string(), &mut copied, &mut rewrite)?;
                             }
                         },
                         _ => {},
@@ -283,7 +287,7 @@ impl<'a> Graph<'a> {
                     None
                 };
                 if let Some(new) = replacement {
-                    splice(xml, value, &new, &mut copied, &mut rewrite)?;
+                    splice(xml, written, &new, &mut copied, &mut rewrite)?;
                 }
             }
             if rule.is_some() && !(rid || name == "hyperlink" && anchor || name == "fill") {

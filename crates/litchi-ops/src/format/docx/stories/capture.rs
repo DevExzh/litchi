@@ -464,11 +464,6 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             b"endnoteReference" => ENDNOTE,
             b"commentRangeStart" | b"commentRangeEnd" | b"commentReference" => COMMENT,
             b"OLEObject" => OBJECT | DRAWING,
-            b"wpc" => {
-                losses.canvases.push((unit, index));
-                flags |= DRAWING;
-                0
-            },
             b"txbxContent" | b"wsp" | b"shape" | b"blip" | b"imagedata" => DRAWING,
             b"fldChar" | b"fldSimple" | b"instrText" | b"ffData" => FIELD,
             b"bookmarkStart" | b"bookmarkEnd" => BOOKMARK,
@@ -500,18 +495,16 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
 
 fn begins(tag: &[u8]) -> bool {
     let end = memchr::memchr(b'>', tag).unwrap_or(tag.len());
-    memchr::memmem::find(&tag[..end], b"begin").is_some()
+    // A reference could spell the word.
+    memchr::memmem::find(&tag[..end], b"begin").is_some() || tag[..end].contains(&b'&')
 }
 
 // Counts refer to source paths, independent of body insertions and of
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
-    kinds: [(usize, &'static str, usize); 14],
-    /// The places of the canvases that the blocks hold.
-    canvases: Vec<(&'static str, usize)>,
+    kinds: [(usize, &'static str, usize); 13],
 }
-const CANVAS: u16 = 8192;
 impl Losses {
     /// Whether references to footnotes and endnotes were counted.
     pub(crate) fn notes(&self) -> [bool; 2] {
@@ -533,19 +526,6 @@ impl Losses {
         kept: Option<&Stories>,
         warn: &mut dyn FnMut(String),
     ) {
-        // Word stores a drawing canvas as an alternative, mostly beside VML
-        // that takes its place. The blocks hold only what was chosen, and the
-        // stories only what the blocks hold.
-        if let Ok(xml) = main_xml(doc) {
-            let mut kept = kept.map_or_else(Vec::new, |_| std::mem::take(&mut self.canvases));
-            super::canvas::each(&xml, &mut |unit, index| match kept
-                .iter()
-                .position(|place| *place == (unit, index))
-            {
-                Some(at) => drop(kept.swap_remove(at)),
-                None => self.count(CANVAS, unit, index),
-            });
-        }
         for (flag, name) in [
             (HEADER, "headers and footers"),
             (FOOTNOTE, "footnotes"),
@@ -559,13 +539,37 @@ impl Losses {
             (FIELD, "fields"),
             (CHART, "charts"),
             (DIAGRAM, "SmartArt diagrams"),
-            (CANVAS, "drawing canvases"),
         ] {
             let (n, unit, index) = self.kinds[flag.trailing_zeros() as usize];
-            if n != 0 && (kept.is_none() || flag & (OTHER | CANVAS) != 0) {
+            if n != 0 && (kept.is_none() || flag & OTHER != 0) {
                 warn(format!(
                     "dump skipped {n} DOCX {name} starting at /body/{unit}[{index}]"
                 ));
+            }
+        }
+        // Word stores a drawing canvas as an alternative, mostly beside VML
+        // that takes its place, and the blocks hold only what was chosen. So
+        // the file is compared with what the stories take along in the end.
+        if let Ok(xml) = main_xml(doc) {
+            let (mut n, mut place) = super::canvas::find(&xml);
+            if n != 0
+                && let Some(kept) = kept
+            {
+                let blocks = kept.props.iter();
+                let taken: usize = blocks
+                    .filter(|(key, _)| key.as_str().starts_with("block/"))
+                    .filter_map(|(_, xml)| xml.as_text())
+                    .map(|xml| super::canvas::find(xml.as_bytes()).0)
+                    .sum();
+                n = n.saturating_sub(taken);
+                // Which one is missing would need a comparison of its own.
+                place = place.filter(|_| taken == 0);
+            }
+            if n != 0 {
+                let start = place.map_or_else(String::new, |(unit, index)| {
+                    format!(" starting at /body/{unit}[{index}]")
+                });
+                warn(format!("dump skipped {n} DOCX drawing canvases{start}"));
             }
         }
         use super::super::parts;

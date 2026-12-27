@@ -126,6 +126,14 @@ fn ranges_and_note_numbers_must_pair() {
     both["block/2"] = json!(format!(
         r#"<w:p {NS}><w:footnoteReference w:id="-1"/></w:p>"#
     ));
+    super::admission::refuses(both.clone(), "block/2", "reference");
+    // Spelled with a reference it is the same type.
+    both["footnotes/n"] = json!(
+        both["footnotes/n"]
+            .as_str()
+            .unwrap()
+            .replace("sepa", "sep&#97;")
+    );
     super::admission::refuses(both, "block/2", "reference");
     let control =
         r#"<w:sdt><w:sdtPr><w:id w:val="4"/></w:sdtPr><w:sdtContent><w:r/></w:sdtContent></w:sdt>"#;
