@@ -102,7 +102,7 @@ pub(super) fn unescape(raw: &[u8]) -> String {
 }
 
 /// The decoded value of the attribute whose local name is `wanted`.
-fn attribute(tag: &BytesStart<'_>, wanted: &[u8]) -> Option<String> {
+pub(super) fn attribute(tag: &BytesStart<'_>, wanted: &[u8]) -> Option<String> {
     raw_attributes(tag.as_ref())
         .find(|(name, _)| local(name) == wanted)
         .map(|(_, value)| unescape(value))

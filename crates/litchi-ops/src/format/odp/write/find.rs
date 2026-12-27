@@ -36,6 +36,34 @@ struct Key {
     story: StoryRef,
     paragraph: usize,
     run: usize,
+    piece: Option<usize>,
+}
+
+impl Key {
+    fn change(&self, text: String) -> Change {
+        let Self {
+            story,
+            paragraph,
+            run,
+            piece,
+        } = self;
+        if let Some(piece) = piece {
+            Change::SetLinkPiece {
+                story: story.clone(),
+                paragraph: *paragraph,
+                run: *run,
+                piece: *piece,
+                text,
+            }
+        } else {
+            Change::SetRunText {
+                story: story.clone(),
+                paragraph: *paragraph,
+                run: *run,
+                text,
+            }
+        }
+    }
 }
 
 /// Find and replace text below `target`.
@@ -68,15 +96,7 @@ pub(crate) fn find_replace(
         let (changes, matches) = surface::find(&runs, spec, replacement, FileFormat::Odp, limits)?;
         let changes: Vec<Change> = changes
             .into_iter()
-            .map(|change| {
-                let key = &keys[change.run];
-                Change::SetRunText {
-                    story: key.story.clone(),
-                    paragraph: key.paragraph,
-                    run: key.run,
-                    text: change.text,
-                }
-            })
+            .map(|change| keys[change.run].change(change.text))
             .collect();
         Ok((commit_changes(file, &changes, limits)?, matches))
     })()
@@ -106,15 +126,7 @@ pub(crate) fn merge(
         }
         let changes: Vec<Change> = changes
             .into_iter()
-            .map(|change| {
-                let key = &keys[change.run];
-                Change::SetRunText {
-                    story: key.story.clone(),
-                    paragraph: key.paragraph,
-                    run: key.run,
-                    text: change.text,
-                }
-            })
+            .map(|change| keys[change.run].change(change.text))
             .collect();
         Ok((Some(commit_changes(file, &changes, limits)?), summary))
     })()
@@ -297,16 +309,39 @@ impl<'s> Surface<'s, '_, '_> {
                         .iter()
                         .any(|scope| scope.start <= own.start && own.end <= scope.end)
                 });
-                self.runs.push(
-                    Run::new(run.text(), self.group)
-                        .scoped(scoped)
-                        .editable(editable),
-                );
-                self.keys.push(Key {
+                let key = |piece| Key {
                     story: at.clone(),
                     paragraph: index,
                     run: position,
-                });
+                    piece,
+                };
+                if alone
+                    && editable
+                    && let Some(parts) = run.inline_pieces(self.content)
+                {
+                    for (piece, text) in parts.into_iter().enumerate() {
+                        self.runs.push(Run::new(text, self.group).scoped(scoped));
+                        self.keys.push(key(Some(piece)));
+                    }
+                } else {
+                    // The run projection trims boundary spaces even when
+                    // the paragraph retains them between two styled spans.
+                    let text = if editable
+                        && !alone
+                        && let Some(mut parts) = run.inline_pieces(self.content)
+                    {
+                        std::borrow::Cow::Owned(if parts.len() == 1 {
+                            parts.pop().unwrap()
+                        } else {
+                            parts.concat()
+                        })
+                    } else {
+                        std::borrow::Cow::Borrowed(run.text())
+                    };
+                    self.runs
+                        .push(Run::new(text, self.group).scoped(scoped).editable(editable));
+                    self.keys.push(key(None));
+                }
                 if alone {
                     self.group += 1;
                 }

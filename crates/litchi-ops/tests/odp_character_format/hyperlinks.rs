@@ -385,3 +385,76 @@ fn replacement_of_a_mixed_link_and_plain_text_names_the_property() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("TeXt"));
 }
+
+fn replace(file: &File, old: &str, new: &str) -> File {
+    let mut item = litchi_ops::BatchItem::new("set");
+    item.path = Some("/".into());
+    item.props = Some(litchi_ops::Props::from_wire([
+        ("find", old),
+        ("replace", new),
+    ]));
+    let commit = file.apply(&item).unwrap();
+    assert_eq!(commit.value().matched(), Some(1));
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    reopen(commit.file())
+}
+
+#[test]
+fn find_keeps_impress_link_edge_spaces_and_piece_styles() {
+    let a = |s: &str| format!(r#"<text:a xlink:href="{URL}">{s}</text:a>"#);
+    let span = |name: &str, text: &str| {
+        format!(r#"<text:span text:style-name="{name}">{text}</text:span>"#)
+    };
+    let styles = format!(
+        r#"{STYLE}<style:style style:name="T2" style:family="text"><style:text-properties fo:font-style="italic" fo:font-size="16pt"/></style:style>"#
+    );
+    let p = "/slide[1]/shape[1]/p[1]";
+    for body in [
+        format!("{}{}", span("T1", &a("Read ")), span("T2", &a("docs"))),
+        format!(
+            "<text:span>{}<text:s/>{}</text:span>",
+            span("T1", &a("Read")),
+            span("T2", &a("docs"))
+        ),
+        a(&format!("{}{}", span("T1", "Read "), span("T2", "docs"))),
+        format!("{}{}", span("T1", "Read "), span("T2", "docs")),
+    ] {
+        let original = text_fixture(&styles, &format!("<text:p>{body}</text:p>"));
+        let first = replace(&original, "Read", "Show");
+        assert_eq!(
+            first.get(p).unwrap().view().text().unwrap().as_deref(),
+            Some("Show docs"),
+            "{body}"
+        );
+        let second = replace(&original, "docs", "guide");
+        let xml = markup(&second);
+        let paragraph = xml
+            .split_once("<text:p>")
+            .unwrap()
+            .1
+            .split_once("</text:p>")
+            .unwrap()
+            .0;
+        assert!(
+            paragraph
+                .split_once("style-name=\"T2\"")
+                .unwrap()
+                .1
+                .contains("guide"),
+            "{paragraph}"
+        );
+        assert_eq!(
+            second.get(p).unwrap().view().text().unwrap().as_deref(),
+            Some("Read guide")
+        );
+    }
+}

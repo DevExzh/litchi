@@ -219,6 +219,19 @@ pub enum Change {
         /// The new text.
         text: String,
     },
+    /// Replace a text piece of a link without changing the styles of other pieces.
+    SetLinkPiece {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based paragraph position.
+        paragraph: usize,
+        /// Zero-based link run.
+        run: usize,
+        /// Position in the link's text pieces, including controls.
+        piece: usize,
+        /// Plain replacement text for that piece.
+        text: String,
+    },
     /// Replace the displayed text of one field run (`text:page-number`,
     /// `text:date`, `text:title`, ...), keeping its element and attributes:
     /// a field refresh. Bookmarks and other markers are refused.
@@ -727,6 +740,24 @@ impl<'a> Planner<'a> {
                 run,
                 text,
             } => self.set_run_text(story, *paragraph, *run, text),
+            Change::SetLinkPiece {
+                story,
+                paragraph,
+                run,
+                piece,
+                text,
+            } => {
+                let run = self
+                    .paragraph(story, *paragraph)?
+                    .runs
+                    .get(*run)
+                    .ok_or_else(|| missing("link run"))?;
+                if run.kind != RunKind::Link {
+                    return Err(missing("link run"));
+                }
+                self.link_edit(run)?.pieces.push((*piece, text));
+                Ok(())
+            },
             Change::SetFieldText {
                 story,
                 paragraph,

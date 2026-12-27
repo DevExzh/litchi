@@ -8,6 +8,8 @@ use crate::scene::{
     parts::{link_title, raw_attributes, unescape},
 };
 use quick_xml::{Reader, events::Event};
+mod pieces;
+use pieces::rewrite_pieces;
 
 impl Run {
     /// Whether this run can be linked or its link rewritten without dropping inline objects.
@@ -22,6 +24,7 @@ pub(super) struct Edit<'a> {
     pub(super) inner_styles: Vec<String>,
     href: Option<&'a str>,
     title: Option<Option<&'a str>>,
+    pub(super) pieces: Vec<(usize, &'a str)>,
     pub(super) replacement: Option<&'a str>,
     pub(super) style: Option<String>,
 }
@@ -36,6 +39,7 @@ impl<'a> Planner<'a> {
             inner_styles: Vec::new(),
             href: run.href(),
             title: None,
+            pieces: Vec::new(),
             replacement: None,
             style: None,
         }))
@@ -190,6 +194,11 @@ impl<'a> Planner<'a> {
                 } else {
                     out.push_str(&outer.write(&attrs, false, false));
                 }
+            }
+            let rewritten;
+            if !edit.pieces.is_empty() {
+                rewritten = rewrite_pieces(body, text, &edit.pieces)?;
+                body = &rewritten;
             }
             writer.emit(
                 &mut out,
