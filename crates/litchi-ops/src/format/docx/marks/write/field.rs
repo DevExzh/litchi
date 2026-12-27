@@ -231,6 +231,7 @@ impl Docx {
         if items.iter().any(|(i, _)| !seen.insert(*i)) {
             return None;
         }
+        drop(seen);
         let editor = self.edit_with_snapshot_budget(budget).ok()?;
         let mut edit = self.eager_work(editor).ok()?;
         let WorkEdit::Eager(eager) = &mut edit else {
@@ -271,6 +272,8 @@ impl Docx {
         if eager.refresh_fields(&index, &updates).ok()?.fields() != updates.len() {
             return None;
         }
+        drop(updates);
+        drop(index);
         Some((edit.commit(self).ok()?, changed))
     }
 }

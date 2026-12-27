@@ -504,7 +504,10 @@ impl File {
                 {
                     let mut group = vec![item];
                     while let Some((_, mut next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations() && docx::independent(next, verb)
+                        // Release the first pass as soon as a second one starts.
+                        *n < limits.max_operations()
+                            && docx::independent(next, verb)
+                            && (verb != Verb::Set || next.path != group[0].path)
                     }) {
                         if let Some(lists) = &lists {
                             lists.rename(&mut next);

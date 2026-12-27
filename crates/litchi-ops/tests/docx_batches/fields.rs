@@ -626,3 +626,36 @@ fn remove_only_runs_emptied_by_a_field_cut() {
         );
     }
 }
+
+#[test]
+fn a_second_pass_can_release_the_first_group_before_collecting_more_fields() {
+    let xml = XML.replace(
+        "<w:sectPr/>",
+        &format!(
+            "<w:p>{}</w:p>",
+            r#"<w:fldSimple w:instr="PAGE"/>"#.repeat(5)
+        ),
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/field[1]","props":{"instruction":"NUMPAGES"}},
+        {"command":"set","path":"/field[2]","props":{"instruction":"NUMPAGES"}},
+        {"command":"set","path":"/field[1]","props":{"instruction":"PAGE"}},
+        {"command":"set","path":"/field[2]","props":{"instruction":"PAGE"}},
+        {"command":"set","path":"/field[3]","props":{"instruction":"SECTIONPAGES"}},
+        {"command":"set","path":"/field[4]","props":{"instruction":"SECTIONPAGES"}},
+        {"command":"set","path":"/field[5]","props":{"instruction":"SECTIONPAGES"}}
+    ]"#,
+    );
+    let done = file.batch(&commands, BatchMode::Atomic).unwrap();
+    assert_eq!(done.diagnostics().commits(), 2);
+    assert_eq!(
+        layout_value(done.file(), "/field[1]", "instruction").as_deref(),
+        Some("PAGE")
+    );
+    assert_eq!(
+        layout_value(done.file(), "/field[5]", "instruction").as_deref(),
+        Some("SECTIONPAGES")
+    );
+}
