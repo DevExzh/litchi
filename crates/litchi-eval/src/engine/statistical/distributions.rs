@@ -1,6 +1,4 @@
-use super::super::{
-    EvalCtx, evaluate_expression, flatten_range_expr, for_each_value_in_expr, to_bool, to_number,
-};
+use super::super::{EvalCtx, evaluate_expression, flatten_range_expr, to_bool, to_number};
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 use statrs::distribution::{
@@ -185,6 +183,9 @@ pub(crate) fn eval_beta_dist(
     };
 
     let scaled_x = (x - a) / (b - a);
+    if !scaled_x.is_finite() {
+        return Err(crate::UNSUPPORTED_FORMULA);
+    }
     let value = if cumulative {
         dist.cdf(scaled_x)
     } else {
@@ -840,6 +841,9 @@ pub(crate) fn eval_f_dist(
         true
     };
 
+    if cumulative && x > 0.0 && !(x * df1).is_finite() {
+        return Err(crate::UNSUPPORTED_FORMULA);
+    }
     let value = if cumulative { dist.cdf(x) } else { dist.pdf(x) };
     Ok(CellValue::Float(value))
 }
@@ -891,6 +895,9 @@ pub(crate) fn eval_f_dist_rt(
         },
     };
 
+    if x > 0.0 && !(x * df1).is_finite() {
+        return Err(crate::UNSUPPORTED_FORMULA);
+    }
     let value = dist.sf(x);
     Ok(CellValue::Float(value))
 }
@@ -1521,20 +1528,17 @@ pub(crate) fn eval_f_test(
     }
 
     let mut values1 = Vec::new();
-    for_each_value_in_expr(ctx, current_sheet, &args[0], |v| {
-        if let Some(n) = to_number(v) {
-            values1.push(n);
-        }
-        Ok(())
-    })?;
-
     let mut values2 = Vec::new();
-    for_each_value_in_expr(ctx, current_sheet, &args[1], |v| {
-        if let Some(n) = to_number(v) {
-            values2.push(n);
+    for (arg, values) in args.iter().zip([&mut values1, &mut values2]) {
+        if let Some(error) = super::super::aggregate::sum::for_each_number(
+            ctx,
+            current_sheet,
+            std::slice::from_ref(arg),
+            |n| values.push(n),
+        )? {
+            return Ok(error);
         }
-        Ok(())
-    })?;
+    }
 
     if values1.len() < 2 || values2.len() < 2 {
         return Ok(CellValue::Error("#DIV/0!".to_string()));
@@ -1566,6 +1570,11 @@ pub(crate) fn eval_f_test(
         )
     };
 
+    // The F distribution evaluates df1 * f / (df1 * f + df2).
+    // Overflow there would give the incomplete beta function a NaN.
+    if !(df1 * f).is_finite() {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
     let dist = match FisherSnedecor::new(df1, df2) {
         Ok(d) => d,
         Err(_) => return Ok(CellValue::Error("#NUM!".to_string())),

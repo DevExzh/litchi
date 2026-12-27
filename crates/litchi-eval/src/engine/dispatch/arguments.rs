@@ -46,3 +46,48 @@ fn negative_binomial_needs_at_least_one_success() {
         assert_eq!(result, CellValue::Error("#NUM!".into()), "{formula}");
     }
 }
+
+#[test]
+fn overflowing_distributions_do_not_pass_nan_to_statrs() {
+    use crate::engine::evaluate_expression;
+    let book = TestEngine::new();
+    book.set_cell("Data", 1, 1, CellValue::Float(1e308));
+    book.set_cell("Data", 2, 1, CellValue::Float(-1e308));
+    let eval = |f| evaluate_expression(book.ctx(), "Data", &parse_expression("Data", f).unwrap());
+    for formula in ["FTEST(A1:A2,A1:A2)", "TTEST(A1:A2,A1:A2,2,2)"] {
+        assert_eq!(
+            eval(formula),
+            Ok(CellValue::Error("#NUM!".into())),
+            "{formula}"
+        );
+    }
+    for formula in [
+        "F.DIST(A1,3,3,TRUE)",
+        "F.DIST.RT(A1,3,3)",
+        "BETA.DIST(A1,2,2,TRUE,A2,A1)",
+    ] {
+        assert_eq!(eval(formula), Err(crate::UNSUPPORTED_FORMULA), "{formula}");
+    }
+}
+
+#[test]
+fn ftest_keeps_errors_from_either_sample() {
+    let book = TestEngine::new();
+    book.add_range(
+        "Data",
+        1,
+        1,
+        3,
+        1,
+        vec![
+            CellValue::Int(1),
+            CellValue::Error("#N/A".into()),
+            CellValue::Int(2),
+        ],
+    );
+    for formula in ["FTEST(A1:A3,B1:B3)", "F.TEST(B1:B3,A1:A3)"] {
+        let expr = parse_expression("Data", formula).unwrap();
+        let value = crate::engine::evaluate_expression(book.ctx(), "Data", &expr).unwrap();
+        assert_eq!(value, CellValue::Error("#N/A".into()), "{formula}");
+    }
+}
