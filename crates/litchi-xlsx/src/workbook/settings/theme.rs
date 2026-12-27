@@ -226,7 +226,21 @@ impl Package {
         }
         let before = self.theme_owner()?;
         let main = self.opc().main_document_part()?.partname();
-        let output = patch.0.apply(self, OP)?;
+        let mut output = patch.0.apply(self, OP)?;
+        // Rebuilding the workbook part can leave a canonical relationship
+        // member unbound. Restore its source binding too, so the reverse
+        // patch sees the same member that the forward patch recorded.
+        if self.opc().retained_relationships_xml(main)?.is_some()
+            && output.opc().retained_relationships_xml(main)?.is_none()
+        {
+            let mut graph = output.opc().clone();
+            let limits = graph.read_limits();
+            let updated = graph.source_relationships(main, limits)?;
+            *graph.get_part_mut(main)?.rels_mut() = self.opc().get_part(main)?.rels().clone();
+            let current = graph.source_relationships(main, limits)?;
+            graph.try_replace_relationships(&current, &updated, limits)?;
+            output = self.derive(graph)?;
+        }
         let after = output.theme_owner()?;
         let name = before.as_ref().or(after.as_ref()).ok_or_else(ambiguous)?;
         if !patch.0.only_changes(&[name, main]) || after.as_ref().is_some_and(|n| n != name) {
@@ -244,11 +258,8 @@ impl Package {
 // from its XML (including a character reference in the attribute).
 fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Result<PackURI> {
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-    use litchi_opc::{BlobPart, TargetMode};
     use quick_xml::events::Event;
     let opc = staged.opc_mut()?;
-    let limits = opc.read_limits();
-    let types = opc.source_content_types(limits)?;
     // An unused override in an intact source would be discarded by
     // regenerating the manifest. A prior structural edit (such as adding
     // a sheet) can already have a generated manifest as its current view.
@@ -287,10 +298,6 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
         .map(|i| format!("rIdTheme{i}"))
         .find(|id| main.rels().get(id).is_none())
         .ok_or_else(ambiguous)?;
-    let updated = types
-        .with_part_overrides(&[(&name, ct::OFC_THEME)], limits.max_content_types_bytes())
-        .map_err(|_| ambiguous())?;
-    let links = opc.source_relationships(main.partname(), limits)?;
     let (kind, xml) = if opc
         .rels()
         .iter()
@@ -307,24 +314,7 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
     } else {
         (rt::THEME, xml)
     };
-    let added = links.with_relationship(
-        kind,
-        &name.relative_ref(main.partname().base_uri()),
-        &id,
-        TargetMode::Internal,
-        limits.max_relationship_xml_bytes(),
-    )?;
-    opc.try_add_parts_with_source_tokens(
-        types.bytes(),
-        &updated,
-        &links,
-        &added,
-        vec![Box::new(BlobPart::new(
-            name.clone(),
-            ct::OFC_THEME.to_owned(),
-            xml,
-        ))],
-    )?;
+    super::install_part(opc, main.partname(), &name, &id, ct::OFC_THEME, kind, xml)?;
     staged.touch(main.partname());
     staged.touch(&name);
     Ok(name)
@@ -336,15 +326,20 @@ mod tests {
 
     #[test]
     fn apply_and_reverse_theme_creation() {
-        let source = Package::new().unwrap();
-        assert!(!source.has_theme().unwrap());
-        let mut colors = Colors::default();
-        colors[0] = Some([255, 0, 0]);
-        let commit = source.set_theme_colors(colors, Default::default()).unwrap();
-        let after = source.apply_theme_colors(commit.patch()).unwrap();
-        assert_eq!(after.theme_colors().unwrap()[0], colors[0]);
-        let restored = after.apply_theme_colors(&commit.patch().inverse()).unwrap();
-        assert!(source.same_content(&restored).unwrap());
+        let blank = Package::new().unwrap();
+        for source in [
+            Package::from_bytes(&blank.to_bytes().unwrap()).unwrap(),
+            blank,
+        ] {
+            assert!(!source.has_theme().unwrap());
+            let mut colors = Colors::default();
+            colors[0] = Some([255, 0, 0]);
+            let commit = source.set_theme_colors(colors, Default::default()).unwrap();
+            let after = source.apply_theme_colors(commit.patch()).unwrap();
+            assert_eq!(after.theme_colors().unwrap()[0], colors[0]);
+            let restored = after.apply_theme_colors(&commit.patch().inverse()).unwrap();
+            assert!(source.same_content(&restored).unwrap());
+        }
     }
 
     #[test]

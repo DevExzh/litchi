@@ -293,8 +293,8 @@ fn create_app(
     id: &str,
     xml: &[u8],
 ) -> Result<()> {
+    use litchi_opc::PackURI;
     use litchi_opc::constants::{content_type, relationship_type};
-    use litchi_opc::{BlobPart, PackURI, TargetMode};
 
     // The shared planner creates a Transitional application part.
     if opc
@@ -306,11 +306,30 @@ fn create_app(
             "cannot add Transitional properties to a Strict workbook",
         ));
     }
-    let limits = opc.read_limits();
     let root = PackURI::new("/").map_err(|_| Error::Internal("invalid root URI"))?;
-    let ty = content_type::OFC_EXTENDED_PROPERTIES;
-    let kind = relationship_type::EXTENDED_PROPERTIES;
-    let path = part.as_str().trim_start_matches('/');
+    install_part(
+        opc,
+        &root,
+        part,
+        id,
+        content_type::OFC_EXTENDED_PROPERTIES,
+        relationship_type::EXTENDED_PROPERTIES,
+        xml.to_vec(),
+    )
+}
+
+fn install_part(
+    opc: &mut litchi_opc::OpcPackage,
+    owner: &litchi_opc::PackURI,
+    part: &litchi_opc::PackURI,
+    id: &str,
+    ty: &str,
+    kind: &str,
+    xml: Vec<u8>,
+) -> Result<()> {
+    use litchi_opc::{BlobPart, TargetMode};
+    let limits = opc.read_limits();
+    let path = part.relative_ref(owner.base_uri());
     // A newly authored graph has no producer manifests to splice.
     // Leave its canonical views unbound, including across patch replay.
     let types = if opc.retained_content_types_xml()?.is_some() {
@@ -321,28 +340,24 @@ fn create_app(
     } else {
         None
     };
-    opc.try_add_part(Box::new(BlobPart::new(
-        part.clone(),
-        ty.to_owned(),
-        xml.to_vec(),
-    )))?;
-    if opc.retained_relationships_xml(&root)?.is_some() {
-        let rels = opc.source_relationships(&root, limits)?;
-        let with_app = rels.with_relationship(
+    opc.try_add_part(Box::new(BlobPart::new(part.clone(), ty.to_owned(), xml)))?;
+    if opc.retained_relationships_xml(owner)?.is_some() {
+        let rels = opc.source_relationships(owner, limits)?;
+        let updated = rels.with_relationship(
             kind,
-            path,
+            &path,
             id,
             TargetMode::Internal,
             limits.max_relationship_xml_bytes(),
         )?;
-        opc.try_replace_relationships(&rels, &with_app, limits)?;
+        opc.try_replace_relationships(&rels, &updated, limits)?;
     } else {
-        opc.rels_mut().try_add_relationship(
-            kind.to_owned(),
-            path.to_owned(),
-            id.to_owned(),
-            TargetMode::Internal,
-        )?;
+        let links = if owner.as_str() == "/" {
+            opc.rels_mut()
+        } else {
+            opc.get_part_mut(owner)?.rels_mut()
+        };
+        links.try_add_relationship(kind.to_owned(), path, id.to_owned(), TargetMode::Internal)?;
     }
     if let Some(types) = types {
         let current = opc.source_content_types(limits)?;
