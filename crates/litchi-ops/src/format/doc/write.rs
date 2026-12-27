@@ -11,10 +11,10 @@
 //! and use the ordinary isolated setter.
 
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{CharacterProperty, ParagraphValue, TextTarget};
-use litchi_doc::{Edit, package::edit::ParagraphLayouts};
+use litchi_doc::body_text::{CharacterProperty, ParagraphValue};
 use std::mem::size_of;
 
+use super::edit::slot::{BodyEdit, NewParagraph, ParagraphLayouts};
 use super::{Doc, WriteCommit};
 use crate::error::{Code, Error, Result};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
@@ -220,7 +220,7 @@ impl Run {
         ))?;
         Ok(Self {
             base: base.clone(),
-            edit: ParagraphLayouts::new(edit),
+            edit: ParagraphLayouts::new(BodyEdit::new(edit)),
             items: Vec::new(),
             last_target: None,
             signed: base.signature() == crate::format::signature::Signature::Signed,
@@ -239,8 +239,7 @@ impl Run {
             .sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
         for (position, text, _index) in std::mem::take(&mut self.deferred_text) {
             self.edit
-                .edit_mut()?
-                .replace_displayed_paragraph(self.base.edit_position(position)?, &text)?;
+                .replace_displayed_paragraph(self.base.slot(position)?, &text)?;
         }
         Ok(())
     }
@@ -348,12 +347,10 @@ impl Run {
                     values.len() + usize::from(style.is_some()),
                     self.max_operations,
                 )?;
-                let slot = self.base.edit_position(plan.position)?;
-                match style {
-                    Some(_) => self.edit.set_with_style(slot, *style, values),
-                    None => self.edit.set(slot, values),
-                }
-                .map_err(|err| super::edit::decoration::layout_error(err, props))?
+                let slot = self.base.slot(plan.position)?;
+                self.edit
+                    .set(slot, *style, values)
+                    .map_err(|err| super::edit::decoration::layout_error(err, props))?
             },
             Change::Text(text) => {
                 let prior = self
@@ -380,10 +377,8 @@ impl Run {
                     self.deferred_text
                         .push((plan.position, text.clone(), index));
                 } else {
-                    self.edit.edit_mut()?.replace_displayed_paragraph(
-                        self.base.edit_position(plan.position)?,
-                        text,
-                    )?;
+                    self.edit
+                        .replace_displayed_paragraph(self.base.slot(plan.position)?, text)?;
                 }
                 changed
             },
@@ -411,8 +406,8 @@ impl Run {
                     })
                     .unwrap_or(*holds);
                 if !holds {
-                    self.edit.edit_mut()?.set_character_property(
-                        TextTarget::body_paragraph(plan.position),
+                    self.edit.set_character_property(
+                        self.base.slot(plan.position)?.text(),
                         *property,
                         *enabled,
                     )?;
@@ -610,11 +605,10 @@ fn logical_noop(base: &Doc, items: &[Item]) -> Result<bool> {
 pub(crate) struct Appends {
     pub(crate) first: usize,
     base: Doc,
-    edit: Edit<'static>,
+    edit: BodyEdit,
     limits: SemanticLimits,
-    start: usize,
-    /// The first text goes into the empty paragraph of a new final section.
-    fills: bool,
+    /// Where the first text goes.
+    place: NewParagraph,
     paragraphs: Vec<String>,
     runs: Vec<super::edit::AppendedRun>,
     operations: usize,
@@ -651,8 +645,7 @@ impl Appends {
             base: base.clone(),
             edit: base.native_edit(&limits)?,
             limits,
-            start: base.body_paragraph_count()?,
-            fills: false,
+            place: base.new_paragraph(None, "")?,
             paragraphs: Vec::new(),
             runs: Vec::new(),
             operations: 0,
@@ -686,11 +679,10 @@ impl Appends {
                     .saturating_mul(size_of::<litchi_doc::body_text::ChangeRef<'static>>()),
             ),
         )?;
-        if self.paragraphs.is_empty() && self.base.fills_section(text)? {
-            self.fills = true;
-            self.start -= 1;
+        if self.paragraphs.is_empty() {
+            self.place = self.base.new_paragraph(None, text)?;
         }
-        let position = self.start + self.paragraphs.len();
+        let position = self.place.view.get() + self.paragraphs.len();
         self.paragraphs.push(text.to_owned());
         self.operations += 1;
         self.staged_bytes = staged;
@@ -704,7 +696,7 @@ impl Appends {
         props: &Props<'_>,
         item: usize,
     ) -> Result<bool> {
-        let next = self.start + self.paragraphs.len();
+        let next = self.place.view.get() + self.paragraphs.len();
         let position = next - 1;
         if self.paragraphs.last().is_none_or(String::is_empty)
             || self
@@ -714,7 +706,7 @@ impl Appends {
             || spelling != Some(format!("/body/p[{next}]/r[1]").as_str())
             || self.operations.saturating_add(props.len()) > self.limits.max_operations()
             || self.limits.max_expanded_targets() == 0
-            || self.base.body_child_count()? != self.start
+            || self.base.body_child_count()? != self.place.view.get()
         {
             return Ok(false);
         }
@@ -741,19 +733,9 @@ impl Appends {
         Ok(true)
     }
 
-    fn insert(&mut self, start: Position) -> Result<()> {
-        let end = Position::new(start.get() + usize::from(self.fills));
-        self.edit.insert_paragraphs(end, &self.paragraphs)?;
-        if self.fills {
-            self.edit.remove_paragraph(start)?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn commit(mut self) -> Result<(WriteCommit, Vec<(usize, bool)>)> {
         self.base.check_source_for_write()?;
-        let start = Position::new(self.start);
-        self.insert(start)?;
+        self.edit.insert_paragraphs(self.place, &self.paragraphs)?;
         let mut operations = self.paragraphs.len();
         let mut reported = Vec::with_capacity(self.runs.len());
         if !self.runs.is_empty() {
@@ -761,7 +743,7 @@ impl Appends {
             // after all appends. Keep one reversible edit on the original.
             let preview = self.base.publish(self.edit, operations, &self.limits)?;
             self.edit = self.base.native_edit(&self.limits)?;
-            self.insert(start)?;
+            self.edit.insert_paragraphs(self.place, &self.paragraphs)?;
             if self.replay {
                 let (names, items): (Vec<_>, Vec<_>) = self
                     .runs

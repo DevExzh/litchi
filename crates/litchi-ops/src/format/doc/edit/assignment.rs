@@ -13,22 +13,17 @@ use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 impl Assignment {
     pub(super) fn format_initial_text(
         &self,
-        edit: &mut litchi_doc::Edit<'static>,
-        slot: litchi_core::Position,
+        edit: &mut super::BodyEdit,
+        slot: super::Slot,
         props: &Props<'_>,
     ) -> Result<()> {
-        use litchi_doc::body_text::TextTarget;
         if !self.formats.is_empty() {
             // The text can follow the break of the section before it.
             let end = edit
                 .body_paragraph_range(slot)
                 .map(|range| range.len())
                 .map_err(|_| invalid("DOC text is too long", "text"))?;
-            let span = TextTarget::BodySpan {
-                paragraph: slot,
-                start: 0,
-                end,
-            };
+            let span = slot.span(0, end);
             for format in &self.formats {
                 format
                     .stage(edit, span, false)

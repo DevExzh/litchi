@@ -3,7 +3,6 @@
 use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{
     CharacterEffect, CharacterProperty, CharacterValue, CharacterValueProperty, ScriptFont,
-    TextTarget,
 };
 use litchi_doc::parts::chp::{CharacterPosition, HighlightColor, UnderlineStyle};
 
@@ -228,7 +227,7 @@ impl Format {
 
     pub(super) fn stage(
         &self,
-        edit: &mut litchi_doc::Edit<'static>,
+        edit: &mut super::BodyEdit,
         target: impl Into<Span>,
         replay: bool,
     ) -> Result<()> {
@@ -276,12 +275,12 @@ impl Format {
 /// a footer or a note by its document character positions.
 #[derive(Clone, Copy)]
 pub(super) enum Span {
-    Body(TextTarget),
+    Body(super::TextTarget),
     Story(litchi_doc::CpRange),
 }
 
-impl From<TextTarget> for Span {
-    fn from(target: TextTarget) -> Self {
+impl From<super::TextTarget> for Span {
+    fn from(target: super::TextTarget) -> Self {
         Self::Body(target)
     }
 }
@@ -642,7 +641,7 @@ impl super::Assignment {
     pub(super) fn stage_run(
         &self,
         format: &Format,
-        edit: &mut litchi_doc::Edit<'static>,
+        edit: &mut super::BodyEdit,
         span: impl Into<Span>,
         run: &litchi_doc::Run,
         props: &crate::Props<'_>,
@@ -748,8 +747,8 @@ impl super::Assignment {
     pub(super) fn format_runs(
         &self,
         view: &super::Node<'_>,
-        edit: &mut litchi_doc::Edit<'static>,
-        paragraph: litchi_core::Position,
+        edit: &mut super::BodyEdit,
+        slot: super::Slot,
         runs: &[(litchi_doc::Run, Option<String>)],
         props: &crate::Props<'_>,
     ) -> Result<usize> {
@@ -768,11 +767,7 @@ impl super::Assignment {
             let end = offset
                 .checked_add(len)
                 .ok_or_else(super::effect_target_error)?;
-            let span = TextTarget::BodySpan {
-                paragraph,
-                start: offset,
-                end,
-            };
+            let span = slot.span(offset, end);
             offset = end;
             let switching = self
                 .formats

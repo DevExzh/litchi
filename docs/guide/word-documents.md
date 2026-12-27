@@ -582,6 +582,13 @@ change the text and its formatting, move it or remove it. `move` puts the
 break that ends `/section[N]` at another paragraph boundary, and `remove`
 joins the section with the following one, whose layout applies.
 
+A break added under a paragraph, as in `/body/p[3]`, goes to the end of its
+text. The paragraph mark then starts the new section as an empty line, and
+text added later follows below that line. Add the break under `/body` to avoid
+it. A break that stands directly before a table counts as a paragraph of its
+own, which you cannot edit. Find and replace and template merges search the
+text on each side of a break separately.
+
 New breaks can only be appended. The default `nextPage` break can leave a blank
 last page until you add more content. To change the existing layout without
 adding a break, set properties on `/section[N]`, where `N` is the one-based

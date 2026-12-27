@@ -30,6 +30,31 @@ pub(super) fn run_of_breaks(doc: &Doc, run: &litchi_doc::Run) -> Result<bool> {
     }
 }
 
+/// The stretches of the stored `text` of `run` between the breaks of sections,
+/// each with its UTF-16 offset. A break is no text to search or replace.
+pub(in crate::format::doc) fn unbroken<'t>(
+    doc: &Doc,
+    run: &litchi_doc::Run,
+    text: &'t str,
+) -> Result<Vec<(u32, &'t str)>> {
+    let Some(range) = run.cp_range().filter(|_| text.contains('\x0c')) else {
+        return Ok(vec![(0, text)]);
+    };
+    let sections = doc.reader()?.sections();
+    let mut parts = Vec::new();
+    let (mut from, mut offset, mut cp) = (0, 0, range.start());
+    for (at, character) in text.char_indices() {
+        cp += character.len_utf16() as u32;
+        if character == '\x0c' && sections.binary_search_by_key(&cp, |s| s.end_cp).is_ok() {
+            parts.push((offset, &text[from..at]));
+            from = at + 1;
+            offset = cp - range.start();
+        }
+    }
+    parts.push((offset, &text[from..]));
+    Ok(parts)
+}
+
 impl Doc {
     /// Whether appended `text` belongs in the empty paragraph that a section
     /// break leaves at the end of the document, which would show as a blank

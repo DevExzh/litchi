@@ -61,7 +61,7 @@ pub(super) fn add(
     let values = insertion_values(doc, props)?;
     let mut edit = doc.native_edit(limits).map_err(|e| state_error(e, key))?;
     let at = match paragraph {
-        Some(view) => edit.split_section(doc.edit_position(view)?, &values),
+        Some(view) => edit.split_section(doc.slot(view)?, &values),
         None => edit.append_section(&values),
     }
     .map_err(|e| layout_error(e, props, key))?;

@@ -482,7 +482,7 @@ impl Doc {
                 Source::Latex(_) | Source::Omml(_) => litchi_doc::EquationKind::MathType,
             };
             let mut edit = self.native_edit(limits)?;
-            edit.insert_equation(position, offset, kind, &content)?;
+            edit.insert_equation(self.slot(position)?, offset, kind, &content)?;
             let path = Path::from_steps([
                 Step::new("body"),
                 Step::new("p").with(Predicate::Index(position)),

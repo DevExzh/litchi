@@ -24,16 +24,19 @@ pub(super) mod notes;
 pub(crate) mod numbering;
 mod run;
 mod section_start;
+pub(super) mod slot;
 pub(super) mod story;
 pub(super) mod story_text;
 mod style;
 use run::{Format, fill};
 pub(super) use run::{color, unsupported as unsupported_property};
+pub(super) use section_start::unbroken;
 use section_start::{run_of_breaks, section_breaks};
+use slot::{BodyEdit, Slot, TextTarget};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{CharacterProperty, ParagraphValue, TextTarget};
+use litchi_doc::body_text::{CharacterProperty, ParagraphValue};
 
 use super::metadata::Change;
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
@@ -96,16 +99,16 @@ impl Assignment {
 
     fn stage_paragraph(
         &self,
-        edit: &mut litchi_doc::Edit<'static>,
-        position: Position,
+        edit: &mut BodyEdit,
+        slot: Slot,
         style: Option<u16>,
         props: &Props<'_>,
     ) -> Result<()> {
         match (style, self.layout.as_slice()) {
-            (Some(istd), []) => edit.set_paragraph_style(position, istd),
-            (Some(istd), values) => edit.set_paragraph_values_with_style(position, istd, values),
+            (Some(istd), []) => edit.set_paragraph_style(slot, istd),
+            (Some(istd), values) => edit.set_paragraph_values_with_style(slot, istd, values),
             (None, []) => return Ok(()),
-            (None, values) => edit.set_paragraph_values(position, values),
+            (None, values) => edit.set_paragraph_values(slot, values),
         }
         .map_err(|err| decoration::layout_error(err, props))
     }
@@ -543,12 +546,7 @@ impl AppendedRun {
         Ok(())
     }
 
-    pub(super) fn stage(
-        &self,
-        doc: &Doc,
-        edit: &mut litchi_doc::Edit<'static>,
-        replay: bool,
-    ) -> Result<usize> {
+    pub(super) fn stage(&self, doc: &Doc, edit: &mut BodyEdit, replay: bool) -> Result<usize> {
         use crate::IntoTarget;
         let path = format!("/body/p[{}]/r[1]", self.position + 1);
         let targets = resolve_targets(doc, &path.as_str().into_target()?, 1, true)?;
@@ -557,7 +555,7 @@ impl AppendedRun {
         for format in &self.formats {
             if format.is_effect() {
                 let before = edit.changes()?.len();
-                format.stage(edit, target.effect_target(doc)?, replay)?;
+                format.stage(edit, target.leaf(), replay)?;
                 count += usize::from(edit.changes()?.len() != before);
             } else if matches!(self.formats.first(), Some(Format::Style(_)))
                 || !target.holds(format, replay)
@@ -613,12 +611,15 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
 #[derive(Debug, Clone)]
 enum Target {
     Paragraph {
-        position: Position,
+        /// The number of the paragraph in the view, to read it back.
+        view: Position,
+        slot: Slot,
         /// The formatting of each run, read when the assignment formats.
         runs: Vec<(litchi_doc::Run, Option<String>)>,
     },
     Run {
-        paragraph: Position,
+        view: Position,
+        slot: Slot,
         start: u32,
         end: u32,
         run: Box<litchi_doc::Run>,
@@ -628,7 +629,8 @@ enum Target {
 
 impl Target {
     fn of(node: &Node<'_>, read_runs: bool) -> Result<Self> {
-        if let Some(position) = node.paragraph_position() {
+        if let Some(view) = node.paragraph_position() {
+            let slot = node.doc.slot(view)?;
             let mut runs = Vec::new();
             if read_runs && let Some(paragraph) = node.native_paragraph()? {
                 for run in paragraph.runs()? {
@@ -639,9 +641,9 @@ impl Target {
                     runs.push((run, font));
                 }
             }
-            return Ok(Self::Paragraph { position, runs });
+            return Ok(Self::Paragraph { view, slot, runs });
         }
-        if let (Some((paragraph, start, end)), Some(run)) = (node.body_run(), node.run()) {
+        if let (Some((view, start, end)), Some(run)) = (node.body_run(), node.run()) {
             if run_of_breaks(node.doc, run)? {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
@@ -651,7 +653,8 @@ impl Target {
                 .with_suggestion("select the paragraph or its next run"));
             }
             return Ok(Self::Run {
-                paragraph,
+                view,
+                slot: node.doc.slot(view)?,
                 start,
                 end,
                 font: font_name(node.doc, run)?,
@@ -668,46 +671,18 @@ impl Target {
 
     const fn order(&self) -> (usize, u32) {
         match self {
-            Self::Paragraph { position, .. } => (position.get(), 0),
-            Self::Run {
-                paragraph, start, ..
-            } => (paragraph.get(), *start),
+            Self::Paragraph { view, .. } => (view.get(), 0),
+            Self::Run { view, start, .. } => (view.get(), *start),
         }
     }
 
     const fn leaf(&self) -> TextTarget {
         match self {
-            Self::Paragraph { position, .. } => TextTarget::body_paragraph(*position),
+            Self::Paragraph { slot, .. } => slot.text(),
             Self::Run {
-                paragraph,
-                start,
-                end,
-                ..
-            } => TextTarget::BodySpan {
-                paragraph: *paragraph,
-                start: *start,
-                end: *end,
-            },
+                slot, start, end, ..
+            } => slot.span(*start, *end),
         }
-    }
-
-    /// The view includes standalone section marks. Translate to the native
-    /// editor's CR-terminated slots, keeping the original position for readback.
-    fn effect_target(&self, doc: &Doc) -> Result<TextTarget> {
-        let Self::Run {
-            paragraph,
-            start,
-            end,
-            ..
-        } = self
-        else {
-            return Err(effect_target_error());
-        };
-        Ok(TextTarget::BodySpan {
-            paragraph: doc.edit_position(*paragraph)?,
-            start: *start,
-            end: *end,
-        })
     }
 
     /// CHPX edits can join adjacent runs. Verify coverage of the saved CP
@@ -720,11 +695,11 @@ impl Target {
         replacement: Option<u32>,
         shift: &mut i64,
     ) -> Result<()> {
-        let Self::Run { paragraph, run, .. } = self else {
+        let Self::Run { view, run, .. } = self else {
             return Err(effect_target_error());
         };
         let expected = run.cp_range().ok_or_else(effect_target_error)?;
-        let node = Node::paragraph(doc, *paragraph);
+        let node = Node::paragraph(doc, *view);
         let native = node.native_paragraph()?.ok_or_else(effect_target_error)?;
         let lead = section_breaks(doc, expected, run.text()?)?;
         let mut cursor = u32::try_from(i64::from(expected.start() + lead) + *shift)
@@ -881,29 +856,29 @@ impl Doc {
         })
     }
 
-    pub(super) fn native_edit(&self, limits: &SemanticLimits) -> Result<litchi_doc::Edit<'static>> {
+    pub(super) fn native_edit(&self, limits: &SemanticLimits) -> Result<BodyEdit> {
         self.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 0)?;
         let source_bytes = self
             .retained_source_len()
             .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
-        Ok(self.edit_source()?.edit_with_options(super::edit_options(
-            super::body_transaction_limits_with_source(
+        Ok(BodyEdit::new(self.edit_source()?.edit_with_options(
+            super::edit_options(super::body_transaction_limits_with_source(
                 *limits,
                 source_bytes,
                 limits.max_snapshot_bytes(),
-            ),
-        ))?)
+            )),
+        )?))
     }
 
     /// Commit a staged native edit into a write step. An edit that changed
     /// no byte keeps this handle.
     pub(super) fn publish(
         &self,
-        edit: litchi_doc::Edit<'static>,
+        edit: BodyEdit,
         operations: usize,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        let commit = edit.commit()?;
+        let commit = edit.into_native().commit()?;
         let changed = commit.diagnostics().changed();
         let staged_snapshot_bytes = super::patch_snapshot_bytes(commit.patch());
         limit(
@@ -1123,38 +1098,23 @@ impl Doc {
                 .first()
                 .filter(|f| matches!(f, Format::Style(_)) && assignment.formats.len() > 1);
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
-            // Keep the original view positions even when the editor omits
-            // section marks from its paragraph numbering.
-            let mut view_positions = Vec::new();
-            if !assignment.layout.is_empty()
-                || mark.len() != 0
-                || character_style && matches!(targets.first(), Some(Target::Paragraph { .. }))
-                || mixed_style.is_some()
-                || per_run && matches!(targets.first(), Some(Target::Paragraph { .. }))
+            if (!assignment.layout.is_empty() || mark.len() != 0)
+                && targets
+                    .iter()
+                    .any(|target| matches!(target, Target::Run { .. }))
             {
-                // CR-terminated edit slots exclude section marks. Resolve once,
-                // including for styles and text in the same assignment.
-                for target in &mut targets {
-                    let Target::Paragraph { position, .. } = target else {
-                        if let Some((key, _)) =
-                            props.iter().find(|(k, _)| mark::paragraph_key(k.as_str()))
-                        {
-                            return Err(run::unsupported(
-                                key.as_str(),
-                                "a DOC run does not have this paragraph property",
-                            ));
-                        }
-                        return Err(Error::new(
-                            Code::UnsupportedCapability,
-                            "DOC paragraph layout requires an ordinary main-story paragraph",
-                        )
-                        .with_format(FileFormat::Doc));
-                    };
-                    if mixed_style.is_some() || underline.is_some() || per_run || mark.len() != 0 {
-                        view_positions.push(*position);
-                    }
-                    *position = self.edit_position(*position)?;
+                if let Some((key, _)) = props.iter().find(|(k, _)| mark::paragraph_key(k.as_str()))
+                {
+                    return Err(run::unsupported(
+                        key.as_str(),
+                        "a DOC run does not have this paragraph property",
+                    ));
                 }
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "DOC paragraph layout requires an ordinary main-story paragraph",
+                )
+                .with_format(FileFormat::Doc));
             }
             if paragraph_style.is_some()
                 && targets
@@ -1186,18 +1146,18 @@ impl Doc {
                 // reversible edit on the caller's original source.
                 let mut preview = self.native_edit(limits)?;
                 for target in &targets {
-                    if let Target::Paragraph { position, .. } = target {
-                        assignment.stage_paragraph(&mut preview, *position, Some(style), &props)?;
+                    if let Target::Paragraph { slot, .. } = target {
+                        assignment.stage_paragraph(&mut preview, *slot, Some(style), &props)?;
                         // Keep the original character style in the preview. A
                         // switch must be staged against the actual run below.
                     }
                 }
                 let proposed = self.publish(preview, targets.len(), limits)?;
-                for (target, &view) in targets.iter_mut().zip(&view_positions) {
-                    if let Target::Paragraph { runs, .. } = target
+                for target in &mut targets {
+                    if let Target::Paragraph { view, runs, .. } = target
                         && let Target::Paragraph {
                             runs: effective, ..
-                        } = Target::of(&Node::paragraph(&proposed.after, view), true)?
+                        } = Target::of(&Node::paragraph(&proposed.after, *view), true)?
                     {
                         *runs = effective;
                     }
@@ -1213,34 +1173,28 @@ impl Doc {
                     .collect::<Vec<_>>();
                 operations += usize::from(edit.register_fonts(&names)?);
             }
-            for (index, target) in targets.iter().enumerate() {
+            for target in &targets {
                 if character_style
                     && let Some(text) = &assignment.text
-                    && let Target::Paragraph { position, runs } = target
+                    && let Target::Paragraph { slot, runs, .. } = target
                     && runs.is_empty()
                 {
-                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
-                    edit.replace_displayed_paragraph(*position, text)?;
-                    assignment.format_initial_text(&mut edit, *position, &props)?;
+                    assignment.stage_paragraph(&mut edit, *slot, paragraph_style, &props)?;
+                    edit.replace_displayed_paragraph(*slot, text)?;
+                    assignment.format_initial_text(&mut edit, *slot, &props)?;
                     operations += assignment.len();
                     continue;
                 }
-                if per_run && let Target::Paragraph { position, runs } = target {
-                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
+                if per_run && let Target::Paragraph { view, slot, runs } = target {
+                    assignment.stage_paragraph(&mut edit, *slot, paragraph_style, &props)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
-                    let view = view_positions.get(index).copied().unwrap_or(*position);
-                    let view = Node::paragraph(self, view);
-                    operations +=
-                        assignment.format_runs(&view, &mut edit, *position, runs, &props)?;
+                    let view = Node::paragraph(self, *view);
+                    operations += assignment.format_runs(&view, &mut edit, *slot, runs, &props)?;
                     continue;
                 }
                 // A matching value might be inherited from the outgoing style.
                 let switching_style = run_style.is_some_and(|style| !target.holds(style, replay));
-                let leaf = if per_run {
-                    target.effect_target(self)?
-                } else {
-                    target.leaf()
-                };
+                let leaf = target.leaf();
                 for format in &assignment.formats {
                     // The native effect check also validates the CP span and
                     // style cascade for equal assignments on sensitive text.
@@ -1273,28 +1227,19 @@ impl Doc {
                     }
                     operations += 1;
                 }
-                if let Target::Paragraph { position, .. } = target {
-                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
+                if let Target::Paragraph { slot, .. } = target {
+                    assignment.stage_paragraph(&mut edit, *slot, paragraph_style, &props)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
                 }
                 if let Some(text) = &assignment.text {
                     match target {
-                        Target::Paragraph { position, .. } => {
-                            let slot = if assignment.layout.is_empty()
-                                && mixed_style.is_none()
-                                && mark.len() == 0
-                                && !character_style
-                            {
-                                self.edit_position(*position)?
-                            } else {
-                                *position
-                            };
-                            edit.replace_displayed_paragraph(slot, text)?;
+                        Target::Paragraph { slot, .. } => {
+                            edit.replace_displayed_paragraph(*slot, text)?;
                             operations += 1;
                         },
                         Target::Run { run, .. } => {
                             if run.text()? != text {
-                                edit.replace_text(target.leaf(), text)?;
+                                edit.replace_text(leaf, text)?;
                                 operations += 1;
                             }
                         },
@@ -1302,13 +1247,7 @@ impl Doc {
                 }
             }
             if mark.len() != 0 {
-                mark.stage_targets(
-                    self,
-                    &mut edit,
-                    &targets,
-                    &view_positions,
-                    assignment.text.is_some(),
-                )?;
+                mark.stage_targets(self, &mut edit, &targets, assignment.text.is_some())?;
                 operations += mark.len() * targets.len();
             }
             let candidate = self.publish(edit, operations, limits)?;
@@ -1321,13 +1260,11 @@ impl Doc {
                     .transpose()
                     .map_err(|_| effect_target_error())?;
                 // Targets were staged last-to-first. Check in document order.
-                for (i, target) in targets.iter().enumerate().rev() {
+                for target in targets.iter().rev() {
                     match target {
-                        Target::Paragraph { position, .. } => assignment.verify_paragraph(
-                            &candidate.after,
-                            view_positions.get(i).copied().unwrap_or(*position),
-                            mixed_style,
-                        )?,
+                        Target::Paragraph { view, .. } => {
+                            assignment.verify_paragraph(&candidate.after, *view, mixed_style)?;
+                        },
                         Target::Run { .. } => {
                             let formats = if per_run || run_style.is_some() {
                                 &assignment.formats
@@ -1447,6 +1384,7 @@ impl Doc {
             let text = add_text(node.props())?;
             let count = self.body_paragraph_count()?;
             let position = add_position(&nav, count, node.placement())?;
+            let place = self.new_paragraph_at(position, count, text)?;
             limit(LimitKind::Operations, 1, limits.max_operations())?;
             limit(
                 LimitKind::StagedBytes,
@@ -1454,13 +1392,11 @@ impl Doc {
                 limits.max_staged_bytes(),
             )?;
             let mut edit = self.native_edit(limits)?;
-            edit.insert_paragraph(Position::new(position), text)?;
-            let fills = position == count && self.fills_section(text)?;
-            if fills {
-                edit.remove_paragraph(Position::new(count - 1))?;
-            }
-            let position = position - usize::from(fills);
-            Ok((self.publish(edit, 1, limits)?, paragraph_path(position)))
+            edit.insert_paragraph(place, text)?;
+            Ok((
+                self.publish(edit, 1, limits)?,
+                paragraph_path(place.view.get()),
+            ))
         })();
         self.check_source()?;
         result.map_err(|e| run::target_error(node.props(), e))
@@ -1479,7 +1415,7 @@ impl Doc {
             )
             .with_format(FileFormat::Doc)
         })?;
-        let paragraph = self.edit_position(view)?;
+        let slot = self.slot(view)?;
         limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         limit(
             LimitKind::Operations,
@@ -1542,12 +1478,8 @@ impl Doc {
             .and_then(|count| start.checked_add(count))
             .ok_or_else(effect_target_error)?;
         let mut edit = self.native_edit(limits)?;
-        edit.insert_run(paragraph, start, text)?;
-        let span = TextTarget::BodySpan {
-            paragraph,
-            start,
-            end,
-        };
+        edit.insert_run(slot, start, text)?;
+        let span = slot.span(start, end);
         for format in &assignment.formats {
             format
                 .stage(&mut edit, span, false)
@@ -1643,25 +1575,15 @@ impl Doc {
             limits.max_staged_bytes(),
         )?;
         let mut edit = self.native_edit(limits)?;
-        let fills = position == count && self.fills_section(text)?;
-        let view = Position::new(position - usize::from(fills));
-        // A standalone section mark occupies a view position but no edit slot.
-        let slot = if position == count && position > 0 {
-            Position::new(self.edit_position(Position::new(position - 1))?.get() + 1)
-        } else {
-            self.edit_position(view)?
-        };
-        edit.insert_paragraph(slot, text)?;
-        let slot = Position::new(slot.get() - usize::from(fills));
-        if fills {
-            edit.remove_paragraph(slot)?;
-        }
+        let place = self.new_paragraph_at(position, count, text)?;
+        edit.insert_paragraph(place, text)?;
+        let slot = place.slot;
         assignment.stage_paragraph(&mut edit, slot, style, props)?;
         assignment.format_initial_text(&mut edit, slot, props)?;
         mark.stage(&mut edit, slot, None)?;
         let candidate = self.publish(edit, operations, limits)?;
-        assignment.verify_paragraph(&candidate.after, view, style)?;
-        Ok((candidate, paragraph_path(view.get())))
+        assignment.verify_paragraph(&candidate.after, place.view, style)?;
+        Ok((candidate, paragraph_path(place.view.get())))
     }
 
     pub(crate) fn is_print_target(target: &TargetArg<'_>) -> bool {
@@ -1717,7 +1639,7 @@ impl Doc {
             let mut edit = self.native_edit(limits)?;
             for target in &targets {
                 match target {
-                    Target::Paragraph { position, .. } => edit.remove_paragraph(*position)?,
+                    Target::Paragraph { slot, .. } => edit.remove_paragraph(*slot)?,
                     Target::Run { .. } => edit.replace_text(target.leaf(), "")?,
                 }
             }
@@ -1746,7 +1668,10 @@ impl Doc {
             let to = move_destination(&nav, from, count, &placement)?;
             limit(LimitKind::Operations, 1, limits.max_operations())?;
             let mut edit = self.native_edit(limits)?;
-            edit.move_paragraph(Position::new(from), Position::new(to))?;
+            edit.move_paragraph(
+                self.slot(Position::new(from))?,
+                self.slot(Position::new(to))?,
+            )?;
             self.publish(edit, 1, limits)
         })();
         self.check_source()?;
@@ -1766,12 +1691,12 @@ impl Doc {
             let nav = Nav::new(self);
             let left = paragraph_position(&crate::path::resolve::get(&nav, &left)?)?;
             let right = paragraph_position(&crate::path::resolve::get(&nav, &right)?)?;
-            let (first, second) = (left.min(right), left.max(right));
             limit(LimitKind::Operations, 2, limits.max_operations())?;
             let mut edit = self.native_edit(limits)?;
-            if first != second {
-                edit.swap_paragraphs(Position::new(first), Position::new(second))?;
-            }
+            edit.swap_paragraphs(
+                self.slot(Position::new(left))?,
+                self.slot(Position::new(right))?,
+            )?;
             self.publish(edit, 2, limits)
         })();
         self.check_source()?;

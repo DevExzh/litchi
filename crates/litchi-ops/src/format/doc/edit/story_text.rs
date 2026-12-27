@@ -15,7 +15,7 @@ use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{ParagraphValue, StoryParagraph};
 use litchi_doc::{CpRange, Paragraph};
 
-type Edit = litchi_doc::Edit<'static>;
+use super::BodyEdit as Edit;
 
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Doc)
@@ -418,23 +418,6 @@ impl Doc {
         let commit = self.publish(edit, 1, limits)?;
         let path = saved_run(&commit.after, parent, new)?;
         Ok((commit, path))
-    }
-}
-
-impl Doc {
-    /// The view position and the edit slot of a new body paragraph.
-    pub(in crate::format::doc) fn new_paragraph_slot(
-        &self,
-        placement: Option<&Placement<'_>>,
-    ) -> Result<(Position, Position)> {
-        let count = self.body_paragraph_count()?;
-        let position = super::add_position(&Nav::new(self), count, placement)?;
-        let slot = if position == count && position > 0 {
-            Position::new(self.edit_position(Position::new(position - 1))?.get() + 1)
-        } else {
-            self.edit_position(Position::new(position))?
-        };
-        Ok((Position::new(position), slot))
     }
 }
 

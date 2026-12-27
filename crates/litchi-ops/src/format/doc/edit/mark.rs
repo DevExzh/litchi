@@ -1,6 +1,6 @@
 //! Direct formatting of a body paragraph's terminating character.
 use super::super::spec::PARAGRAPH_PROPS;
-use super::{Assignment, Doc, Format, Position, Props, Result, run, story_text};
+use super::{Assignment, Doc, Format, Props, Result, run, story_text};
 use crate::{Code, Key};
 
 pub(super) fn named(key: &str) -> bool {
@@ -123,22 +123,21 @@ impl<'a> Mark<'a> {
     pub(super) fn stage_targets(
         &self,
         doc: &Doc,
-        edit: &mut litchi_doc::Edit<'static>,
+        edit: &mut super::BodyEdit,
         targets: &[super::Target],
-        views: &[Position],
         text_changed: bool,
     ) -> Result<()> {
         let blocks = doc.parsed().body_blocks()?;
-        for (target, &view) in targets.iter().zip(views) {
-            if let super::Target::Paragraph { position, .. } = target {
+        for target in targets {
+            if let super::Target::Paragraph { view, slot, .. } = target {
                 let mark = if text_changed {
                     None
                 } else {
                     blocks
-                        .get_kind(litchi_doc::StoryBlockKind::Paragraph, view)
+                        .get_kind(litchi_doc::StoryBlockKind::Paragraph, *view)
                         .and_then(|b| b.cp_range().end().checked_sub(1))
                 };
-                self.stage(edit, *position, mark)?;
+                self.stage(edit, *slot, mark)?;
             }
         }
         Ok(())
@@ -146,8 +145,8 @@ impl<'a> Mark<'a> {
 
     pub(super) fn stage(
         &self,
-        edit: &mut litchi_doc::Edit<'static>,
-        position: Position,
+        edit: &mut super::BodyEdit,
+        slot: super::Slot,
         existing: Option<u32>,
     ) -> Result<()> {
         let Some(first) = self.first() else {
@@ -156,7 +155,7 @@ impl<'a> Mark<'a> {
         let cp = match existing {
             Some(cp) => cp,
             None => edit
-                .body_paragraph_range(position)
+                .body_paragraph_range(slot)
                 .map_err(|e| story_text::named(e.into(), first))?
                 .end(),
         };
