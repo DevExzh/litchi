@@ -579,12 +579,8 @@ impl Edit {
                 error
             }
         })?;
-        let formula = CellFormula::new(
-            0x0002,
-            parsed.rgce,
-            parsed.rgcb,
-            self.base.raw_limits_value(),
-        )?;
+        let limits = self.base.raw_limits_value();
+        let formula = CellFormula::new(0x0002, parsed.rgce, parsed.rgcb, limits)?;
         self.raw_mut()?.scalar_assignment_guard(reference)?;
         if self.raw_mut()?.is_removed(reference) {
             return Err(Error::refused(
@@ -618,8 +614,7 @@ impl Edit {
             return Ok(true);
         };
         if let Some(stored) = current.formula() {
-            if stored == &formula
-                || formula::matches_display(stored, &formula, expression, self.base.raw_limits_value())
+            if stored == &formula || formula::matches_display(stored, &formula, expression, limits)
             {
                 return Ok(false);
             }
