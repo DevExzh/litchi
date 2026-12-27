@@ -41,7 +41,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
     let Some(lists) = lists else {
         return Ok(());
     };
-    let history = super::estimated_history(out, &Props::new(), &limits).bytes;
+    let history = super::estimated_history(out, &Props::new(), &limits);
     if lists.items.len() > left
         || history.saturating_add((items.len() + lists.items.len()) * 2048)
             > limits.max_snapshot_bytes()

@@ -72,6 +72,8 @@ type Slots = Vec<(usize, &'static str)>;
 pub(in crate::batch::dump) struct Marks {
     /// The replay of a first dump was too large.
     pub(in crate::batch::dump) skip: bool,
+    /// How many section breaks to write. Text runs on over the others.
+    pub(in crate::batch::dump) sections: usize,
     pub(in crate::batch::dump) lead: Option<Lead>,
     items: Vec<BatchItem<'static>>,
     paragraphs: super::paragraphs::Paragraphs,
@@ -378,7 +380,8 @@ fn pieces(
                     if c == '\u{c}' && read::ends_section(paragraph.doc(), cp)? {
                         let marks = &mut out.doc_marks;
                         let doc = paragraph.doc();
-                        if path.starts_with("/body/p[")
+                        if marks.breaks < marks.sections
+                            && path.starts_with("/body/p[")
                             && doc
                                 .parsed()
                                 .sections()
@@ -723,9 +726,10 @@ pub(in crate::batch::dump) fn group_trailing_breaks(out: &mut Out) {
     }
 }
 
-/// Add the commands to the dump, and return whether they fit in its replay.
+/// Add the commands to the dump. Without sections, return whether they fit in
+/// its replay. One with sections is tried by [`super::limits`] instead.
 pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
-    let mut marks = std::mem::take(&mut out.doc_marks);
+    let marks = std::mem::take(&mut out.doc_marks);
     if marks.skip {
         warn(
             out,
@@ -764,44 +768,17 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
             item.index = i32::try_from(index).ok();
         }
     }
-    if !stories.is_empty() || !marks.paragraphs.is_empty() {
-        let limits = SemanticLimits::default();
-        let checked = !stories.is_empty();
-        let fits = |out: &Out, history: &super::History, bytes: usize| {
-            out.items.len() <= limits.max_operations() && history.bytes <= bytes
-        };
-        // Without the sections, the rest replays closer to the limit.
-        let bytes = if marks.breaks == 0 {
-            limits.max_snapshot_bytes()
-        } else {
-            super::room(&limits)
-        };
-        let start = out.items.len();
-        out.items.append(&mut stories);
-        let mut history = super::estimated_history(out, &Props::new(), &limits);
-        if checked && !fits(out, &history, bytes) {
-            if marks.breaks == 0 {
-                return false;
-            }
-            // The sections give way to the fields, notes, headers and
-            // footers, and the extra formatting of paragraphs with them.
-            let stories = out.items.split_off(start);
-            let Some(mut stories) = super::sections::leave_out(out, stories) else {
-                return false;
-            };
-            out.items.append(&mut stories);
-            history = super::estimated_history(out, &Props::new(), &limits);
-            if !fits(out, &history, limits.max_snapshot_bytes()) {
-                return false;
-            }
-            marks.lost |= SECTION;
-            marks.paragraphs.leave_out(out);
-        } else {
-            marks
-                .paragraphs
-                .emit(out, &limits, history, start, appended);
-        }
+    let start = out.items.len();
+    let checked = marks.breaks == 0 && !stories.is_empty();
+    out.items.append(&mut stories);
+    let limits = SemanticLimits::default();
+    if checked
+        && (out.items.len() > limits.max_operations()
+            || super::estimated_history(out, &Props::new(), &limits) > limits.max_snapshot_bytes())
+    {
+        return false;
     }
+    marks.paragraphs.emit(out, start, appended);
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {
             warn(out, message);

@@ -39,7 +39,7 @@ mod omissions;
 mod pivots;
 #[cfg(feature = "xlsx")]
 mod sorts;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "doc", feature = "xlsx"))]
 mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -195,15 +195,21 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
-        self.dump_with(true, true)
+        let dump = self.dump_with(true, Some(usize::MAX))?;
+        #[cfg(feature = "doc")]
+        if self.format() == Some(FileFormat::Doc) {
+            return doc::limits::settle(dump, &|sections| self.dump_with(true, Some(sections)));
+        }
+        Ok(dump)
     }
 
     // A DOC dump over the batch item limit is repeated without styles, so
     // that the references to them go too, and one over the replay limits
-    // without fields, notes, headers and footers.
-    fn dump_with(&self, doc_styles: bool, doc_marks: bool) -> Result<Dump> {
+    // with fewer `doc_sections`. The last resort is `None`, without fields,
+    // notes, headers and footers.
+    fn dump_with(&self, doc_styles: bool, doc_sections: Option<usize>) -> Result<Dump> {
         #[cfg(not(feature = "doc"))]
-        let _ = (doc_styles, doc_marks);
+        let _ = (doc_styles, doc_sections);
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -222,7 +228,8 @@ impl File {
         #[cfg(feature = "doc")]
         {
             out.doc_styles = doc_styles && format == FileFormat::Doc;
-            out.doc_marks.skip = !doc_marks;
+            out.doc_marks.skip = doc_sections.is_none();
+            out.doc_marks.sections = doc_sections.unwrap_or(0);
         }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
@@ -263,7 +270,7 @@ impl File {
                     && out.items.len()
                         > crate::transaction::SemanticLimits::default().max_operations()
                 {
-                    return self.dump_with(false, doc_marks);
+                    return self.dump_with(false, doc_sections);
                 }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
@@ -291,14 +298,16 @@ impl File {
             // The text of headers and notes can name fonts that do not replay
             // beside those of the body.
             match doc_fonts(&mut out, doc) {
-                Err(error) if doc_marks && error.code() == Code::UnsupportedCapability => {
-                    return self.dump_with(doc_styles, false);
+                Err(error)
+                    if doc_sections.is_some() && error.code() == Code::UnsupportedCapability =>
+                {
+                    return self.dump_with(doc_styles, None);
                 },
                 result => result?,
             }
             doc::settings(&mut out, doc);
             if !doc::marks::finish(&mut out) {
-                return self.dump_with(doc_styles, false);
+                return self.dump_with(doc_styles, None);
             }
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(

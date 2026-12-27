@@ -5,11 +5,11 @@ use crate::format::doc;
 use crate::transaction::SemanticLimits;
 use litchi_doc::body_text::CharacterEffect;
 
+pub(super) mod limits;
 pub(super) mod lists;
 pub(super) mod marks;
 mod paragraphs;
 pub(super) mod runs;
-mod sections;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let (document, skipped) = doc::replay_document(source);
@@ -45,7 +45,7 @@ pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let limits = SemanticLimits::default();
     if out.items.len() + added > limits.max_operations() {
         warn(out, "dump skipped DOC settings at the batch item limit");
-    } else if estimated_history(out, &document, &limits).bytes > limits.max_snapshot_bytes() {
+    } else if estimated_history(out, &document, &limits) > limits.max_snapshot_bytes() {
         warn(
             out,
             "dump skipped DOC settings to keep replay within the snapshot budget",
@@ -59,22 +59,10 @@ pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     }
 }
 
-struct History {
-    bytes: usize,
-    image: usize,
-    operations: usize,
-}
-
-/// The snapshot budget for commands that can stay out of a dump. A best-effort
-/// replay keeps more history than the estimate, so they leave it some room.
-fn room(limits: &SemanticLimits) -> usize {
-    limits.max_snapshot_bytes() / 16 * 15
-}
-
 /// Estimate an upper working size from the emitted text, without reading
 /// the source again. Charge both endpoints of each replay edit and room
 /// for CFB allocation, formatting records and retained text descriptors.
-fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -> History {
+fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -> usize {
     let mut image =
         65536usize.saturating_add(out.items[0].doc_fonts.as_deref().map_or(0, str::len));
     for (_, v) in document.iter() {
@@ -89,21 +77,10 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
     // whether the settings fit.
     let settings = image.saturating_mul(4);
     let mut groups = 0usize;
-    let mut operations = 0usize;
     let mut append = 0;
     let mut layout = false;
     let mut following_add = false;
-    let mut section_group = false;
     for item in &out.items[1..] {
-        let path = item.path.as_deref().unwrap_or_default();
-        let targets = if path.starts_with("/body/p[") {
-            path.matches(", ").count() + 1
-        } else {
-            1
-        };
-        operations = operations.saturating_add(
-            targets.saturating_mul(item.props.as_ref().map_or(1, Props::len).max(1)),
-        );
         let parent = item.parent.as_deref().unwrap_or_default();
         if parent == "/styles"
             || parent.starts_with("/numbering")
@@ -122,11 +99,6 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
         image = image
             .saturating_add(text.map_or(0, str::len).saturating_mul(2))
             .saturating_add(192);
-        let section = parent == "/body" && item.kind.as_deref() == Some("section");
-        if section && section_group {
-            continue;
-        }
-        section_group = section;
         let path = item.path.as_deref().unwrap_or_default();
         let add = item.parent.as_deref() == Some("/body")
             && item.kind.as_deref() == Some("paragraph")
@@ -152,12 +124,7 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
             append = 0;
         }
     }
-    History {
-        bytes: settings
-            .saturating_add(image.saturating_mul(groups.saturating_mul(2).saturating_add(2))),
-        image,
-        operations,
-    }
+    settings.saturating_add(image.saturating_mul(groups.saturating_mul(2).saturating_add(2)))
 }
 
 /// A style or run can store both effects of an exclusive pair, but no

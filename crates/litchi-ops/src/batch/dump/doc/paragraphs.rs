@@ -1,12 +1,12 @@
-//! Budget the original DOC commands first. Extra paragraph units and
-//! character formatting on a mark must fit alongside every existing story.
-use super::{Out, Props, SemanticLimits, warn};
+//! Extra paragraph units and character formatting on a mark. They have
+//! commands of their own, which a dump near a limit can leave out.
+use super::super::BatchItem;
+use super::{Out, Props};
 use litchi_core::selector::limits::MAX_ALTERNATIVES;
 
 #[derive(Default)]
 pub(super) struct Paragraphs {
     groups: Vec<(Props<'static>, Vec<String>)>,
-    operations: usize,
     story_offsets: Vec<usize>,
 }
 
@@ -26,11 +26,15 @@ fn optional(key: &str) -> bool {
         )
 }
 
-impl Paragraphs {
-    pub(super) fn is_empty(&self) -> bool {
-        self.groups.is_empty()
-    }
+/// Whether a command writes nothing but the extra settings.
+pub(super) fn is_extra(item: &BatchItem<'_>) -> bool {
+    item.path.is_some()
+        && item.props.as_ref().is_some_and(|props| {
+            !props.is_empty() && props.iter().all(|(key, _)| optional(key.as_str()))
+        })
+}
 
+impl Paragraphs {
     pub(super) fn collect(
         &mut self,
         path: &str,
@@ -49,7 +53,6 @@ impl Paragraphs {
                 base.push(key, value);
             }
         }
-        self.operations += extra.len();
         // Bound the search even on documents with unique settings on every
         // mark. Only combine body paths. Story paths use local numbering.
         if let Some(step) = path.strip_prefix("/body/") {
@@ -72,43 +75,8 @@ impl Paragraphs {
         base
     }
 
-    pub(super) fn leave_out(self, out: &mut Out) {
-        if !self.groups.is_empty() {
-            warn(
-                out,
-                "dump skipped extra DOC paragraph formatting and marks to keep replay within its limits",
-            );
-        }
-    }
-
-    pub(super) fn emit(
-        self,
-        out: &mut Out,
-        limits: &SemanticLimits,
-        history: super::History,
-        story_start: usize,
-        appended: usize,
-    ) {
+    pub(super) fn emit(self, out: &mut Out, story_start: usize, appended: usize) {
         if self.groups.is_empty() {
-            return;
-        }
-        let commands = self
-            .groups
-            .iter()
-            .map(|(_, steps)| steps.len().div_ceil(MAX_ALTERNATIVES))
-            .sum::<usize>();
-        // A selector retains both snapshots. Later snapshots include all
-        // preceding changes to pieces, formatting pages and the table stream.
-        let tables = out.items.len().saturating_mul(64).saturating_mul(commands);
-        let growth = self.operations.saturating_mul(256).saturating_add(tables);
-        let image = history.image.saturating_add(growth);
-        let additional = image.saturating_mul(2).saturating_mul(commands);
-        if out.items.len().saturating_add(commands) > limits.max_operations()
-            || history.operations.saturating_add(self.operations) > limits.max_operations()
-            || growth > limits.max_staged_bytes()
-            || history.bytes.saturating_add(additional) > super::room(limits)
-        {
-            self.leave_out(out);
             return;
         }
         // Once fields, notes or runs split the paragraph, its layout may

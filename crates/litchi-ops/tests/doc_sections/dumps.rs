@@ -1,9 +1,10 @@
-//! Large files whose sections leave the dump. No text may leave with them.
+//! Files whose dumps come near the limits of a replay. Sections and extra
+//! paragraph settings can leave such a dump, but no text may leave with them.
 use super::edits::{run, texts};
 use super::*;
 
 /// The paragraphs without the breaks before them.
-fn plain(file: &File) -> Vec<String> {
+fn shown(file: &File) -> Vec<String> {
     let texts = texts(file).into_iter();
     texts.map(|t| t.trim_start().to_owned()).collect()
 }
@@ -20,14 +21,13 @@ fn paragraph(text: &str) -> String {
 fn replay(file: &File, case: &str) -> File {
     let dump = file.dump().unwrap();
     let skipped = |text: &str| dump.warnings().iter().any(|w| w.message().contains(text));
-    assert!(skipped("section settings"), "{case}: {:?}", dump.warnings());
     assert!(!skipped("cannot replay with this body"), "{case}");
     let blank = create(FileFormat::Doc).unwrap();
     let [copy, _] = [BatchMode::Atomic, BatchMode::BestEffort].map(|mode| {
         let copy = blank
             .batch(dump.items(), mode)
             .unwrap_or_else(|e| panic!("{case} {mode:?}: {e} {:?}", e.item()));
-        assert!(plain(copy.file()) == plain(file), "{case} {mode:?}");
+        assert!(shown(copy.file()) == shown(file), "{case} {mode:?}");
         copy.file().clone()
     });
     copy
@@ -45,11 +45,15 @@ fn sections_give_way_to_headers_and_notes_in_a_large_dump() {
         commands.push(section());
         commands.push(paragraph(&format!("Word {i}")));
     }
-    commands.resize_with(commands.len() + 40, || paragraph(&"a".repeat(25_000)));
+    commands.resize_with(commands.len() + 20, || paragraph(&"a".repeat(25_000)));
     let file = create(FileFormat::Doc).unwrap();
     let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
     let copy = replay(&file, "notes");
-    assert_eq!(texts(&copy)[1], "Word 0");
+    assert_eq!(shown(&copy)[1], "Word 0");
+    // As many sections stay as fit, the first ones.
+    let left = copy.query("section").unwrap().count();
+    assert!((2..81).contains(&left), "{left} sections");
+    assert_eq!(prop(&copy, "/section[1]", "columns").as_deref(), Some("2"));
     for kind in ["header", "footnote"] {
         assert_eq!(copy.query(kind).unwrap().count(), 1, "{kind}");
     }
@@ -59,7 +63,6 @@ fn sections_give_way_to_headers_and_notes_in_a_large_dump() {
 fn text_behind_a_break_stays_when_its_section_leaves_the_dump() {
     let first = |props: &str| format!(r#"{{"command":"set","path":"/body/p[1]","props":{props}}}"#);
     let start = |n: usize| format!(r#"{{"command":"move","path":"/section[{n}]","index":0}}"#);
-    let plain = first(r#"{"text":"Opening"}"#);
     let centered = first(r#"{"text":"Opening","align":"center"}"#);
     let bold = format!(
         r#"{centered},{{"command":"set","path":"/body/p[1]/r[1]","props":{{"bold":true}}}}"#
@@ -67,9 +70,6 @@ fn text_behind_a_break_stays_when_its_section_leaves_the_dump() {
     let empty = first(r#"{"align":"center"}"#);
     let long = "a".repeat(3_000_000);
     for (case, first, moves) in [
-        ("formatted, no break before it", &centered, 0),
-        ("plain, break at the start", &plain, 1),
-        ("formatted, break at the start", &centered, 1),
         ("bold, three breaks at the start", &bold, 3),
         ("empty, break at the start", &empty, 1),
     ] {
@@ -88,9 +88,28 @@ fn text_behind_a_break_stays_when_its_section_leaves_the_dump() {
         let file = create(FileFormat::Doc).unwrap();
         let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
         let copy = replay(&file, case);
-        let all = texts(&copy).join(" ");
+        let all = shown(&copy).join(" ");
         for i in 0..12 {
             assert!(all.contains(&format!("Chapter {i} ")), "{case} {i}");
         }
     }
+}
+
+#[test]
+fn extra_settings_give_way_when_a_replay_has_no_room_for_them() {
+    let file = create(FileFormat::Doc).unwrap();
+    let mut commands = Vec::new();
+    commands.resize_with(200, || paragraph("Text"));
+    // Each value needs a command of its own.
+    commands.extend((1..=160).map(|i| {
+        format!(r#"{{"command":"set","path":"/body/p[{i}]","props":{{"markRPr.size":"{i}pt"}}}}"#)
+    }));
+    let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
+    let dump = file.dump().unwrap();
+    let extra = |w: &litchi_ops::Error| w.message().contains("extra DOC paragraph formatting");
+    assert!(dump.warnings().iter().any(extra), "{:?}", dump.warnings());
+    let copy = replay(&file, "extras");
+    let size = |at: usize| prop(&copy, &format!("/body/p[{at}]"), "markRPr.size");
+    assert_eq!(size(1).as_deref(), Some("1pt"));
+    assert_eq!(size(160), None);
 }
