@@ -54,3 +54,31 @@ fn rtf_uses_footnotes_by_default_and_marks_endnotes_as_alternate() {
         assert_eq!(after.starts_with(r"\ftnalt"), alternate);
     }
 }
+
+#[test]
+#[cfg(feature = "rtf")]
+fn bottom_of_page_footnotes_round_trip_in_strict_mode() {
+    use litchi_convert::{OnLoss, Reason};
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let input = br"{\rtf1\ansi\ftnbj Body{\super\chftn}{\footnote\pard\plain {\super\chftn}Note}}";
+    let output = convert(input, FileFormat::Odt, &strict).unwrap();
+    let implicit = convert(
+        br"{\rtf1\ansi Body{\super\chftn}{\footnote\pard\plain {\super\chftn}Note}}",
+        FileFormat::Odt,
+        &strict,
+    )
+    .unwrap();
+    assert_eq!(output.output, implicit.output);
+    let styled = br"{\rtf1\ansi{\stylesheet{\*\cs1\additive\super footnote reference;}}\ftnbj Body{\cs1\super\chftn}{\footnote\pard\plain {\cs1\super\chftn}Note}}";
+    convert(styled, FileFormat::Odt, &strict).unwrap();
+    let other = br"{\rtf1\ansi\ftnbj\ftnstart3 Body{\footnote Note}}";
+    let result = convert(other, FileFormat::Odt, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.reason == Reason::NotYetSupported)
+    );
+    assert!(convert(other, FileFormat::Odt, &strict).is_err());
+}

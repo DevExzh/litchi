@@ -791,6 +791,7 @@ impl Tracker {
             (D::LatentStyles, "lsdlockedexcept") => D::LatentException,
             (D::Text, "colortbl") if body => D::Colors,
             (D::Text, "stylesheet") if body => D::Styles,
+            (D::Styles, "cs") if f.starred && self.stack.len() == 3 => D::Styles,
             (D::Text, "revtbl") if body => D::Authors,
             (D::Text, "listtable") if body => D::Lists,
             (D::Text, "listoverridetable") if body => D::Overrides,
@@ -895,7 +896,10 @@ impl Tracker {
                 if self.stack.len() == 1
                     && matches!(
                         (name, arg),
-                        ("viewkind", Some("4")) | ("nouicompat", None) | ("cbpat", Some("0"))
+                        ("viewkind", Some("4"))
+                            | ("nouicompat", None)
+                            | ("cbpat", Some("0"))
+                            | ("ftnbj", None)
                     ) =>
             {
                 true
@@ -1014,6 +1018,7 @@ impl Tracker {
                     || matches!(
                         name,
                         "s" | "cs"
+                            | "additive"
                             | "sbasedon"
                             | "snext"
                             | "slink"

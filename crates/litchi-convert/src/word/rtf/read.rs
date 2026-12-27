@@ -2048,7 +2048,13 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
     if layout != Default::default() {
         unsupported(rec, Category::Settings)?;
     }
-    nondefault!(Category::FootnotesEndnotes, note_options);
+    let mut notes = *t.note_options();
+    if notes.footnote_placement == Some(r::NotePlacement::BottomOfPage) {
+        notes.footnote_placement = None;
+    }
+    if !notes.is_empty() {
+        unsupported(rec, Category::FootnotesEndnotes)?;
+    }
     nondefault!(Category::Protection, write_reservations);
     nondefault!(Category::ExternalLinks, external_references);
     for (present, category) in [
