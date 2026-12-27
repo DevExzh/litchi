@@ -22,7 +22,7 @@ struct Target {
     sized: bool,
 }
 
-/// The text targets in the payload of a slide, by shape.
+/// The text targets in the payload of a slide.
 fn targets(page: &[u8]) -> Result<Vec<Target>> {
     let mut found = Vec::new();
     walk(page, 0, &mut |atom| {
@@ -40,7 +40,6 @@ fn targets(page: &[u8]) -> Result<Vec<Target>> {
         });
         Ok(())
     })?;
-    found.sort_by_key(|t| t.shape);
     Ok(found)
 }
 
@@ -53,13 +52,14 @@ fn adjust(
     id: u32,
     units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
 ) -> Result<()> {
-    let targets = of_shape(targets, id);
-    if targets.is_empty() {
+    let ranges = ranges(targets, id);
+    if ranges.is_empty() {
         return Ok(());
     }
     let (old, new) = units();
-    let places = paragraphs::follow(&old, &new, &ranges(targets));
-    for (target, range) in targets.iter().zip(places) {
+    let places = paragraphs::follow(&old, &new, &ranges);
+    let own = targets.iter().filter(|t| t.shape == id);
+    for (target, range) in own.zip(places) {
         let (left, right) = range.ok_or_else(unsafe_range)?;
         if (left, right) == target.range {
             continue;
@@ -91,7 +91,7 @@ impl TextEffects {
     /// `before` becomes `after`.
     #[must_use]
     pub fn survive(&self, shape: u32, before: &str, after: &str) -> bool {
-        let ranges = ranges(of_shape(&self.0, shape));
+        let ranges = ranges(&self.0, shape);
         ranges.is_empty() || {
             let units = |s: &str| s.replace('\n', "\u{b}").encode_utf16().collect::<Vec<_>>();
             paragraphs::follow(&units(before), &units(after), &ranges)
@@ -101,14 +101,9 @@ impl TextEffects {
     }
 }
 
-fn of_shape(targets: &[Target], id: u32) -> &[Target] {
-    let from = targets.partition_point(|t| t.shape < id);
-    let to = targets.partition_point(|t| t.shape <= id);
-    &targets[from..to]
-}
-
-fn ranges(targets: &[Target]) -> Vec<(usize, usize)> {
-    targets.iter().map(|t| t.range).collect()
+fn ranges(targets: &[Target], shape: u32) -> Vec<(usize, usize)> {
+    let own = targets.iter().filter(|t| t.shape == shape);
+    own.map(|t| t.range).collect()
 }
 
 fn walk(payload: &[u8], depth: usize, visit: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {

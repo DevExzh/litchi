@@ -12,6 +12,9 @@ const MARK: u16 = 13;
 /// those are matched by their text alone.
 const MAX_CELLS: usize = 1 << 20;
 
+/// The end of a list of paragraphs.
+const NONE: usize = usize::MAX;
+
 /// A paragraph without its mark, and the position where it starts.
 #[derive(Clone, Copy)]
 struct Part<'a> {
@@ -46,59 +49,61 @@ pub(super) fn follow(
     ranges: &[(usize, usize)],
 ) -> Vec<Option<(usize, usize)>> {
     let (old, new) = (parts(old), parts(new));
-    // The first and last paragraph of each range.
-    let ends: Vec<_> = ranges
-        .iter()
-        .map(|&(a, b)| {
-            let at = |pos| old.partition_point(|p| p.end() <= pos);
-            (a < b && at(b - 1) < old.len()).then(|| (at(a), at(b - 1)))
-        })
-        .collect();
+    // The first and last paragraph of a range.
+    let ends = |&(a, b): &(usize, usize)| {
+        let k = old.partition_point(|p| p.end() < b);
+        (a < b && k < old.len()).then(|| (old[..k].partition_point(|p| p.end() <= a), k))
+    };
     let mut timed = vec![false; old.len()];
-    for &(i, k) in ends.iter().flatten() {
-        timed[i] = true;
-        timed[k] = true;
+    for range in ranges {
+        if let Some((i, k)) = ends(range) {
+            timed[i] = true;
+            timed[k] = true;
+        }
     }
-    let matches = Matches::new(&old, &new);
+    let mut matches = Matches {
+        old: &old,
+        to: vec![None; old.len()],
+        free: vec![true; new.len()],
+    };
+    matches.find(&new);
     let mut places = matches.to.clone();
     for i in 0..old.len() {
         if timed[i] && places[i].is_none() {
             places[i] = matches.replacement(i).or_else(|| {
                 // Which one of several equal neighbours was removed cannot
                 // be seen. Let one without an effect go.
-                let same = |k: &usize| old[*k].text == old[i].text;
-                let spare = |k: &usize| !timed[*k] && matches.to[*k].is_some();
-                let k = (0..i)
-                    .rev()
-                    .take_while(same)
-                    .find(spare)
-                    .or_else(|| (i + 1..old.len()).take_while(same).find(spare))?;
+                let same = |k: usize| old[k].text == old[i].text;
+                let mut first = i;
+                while first > 0 && same(first - 1) {
+                    first -= 1;
+                }
+                let k = (first..old.len())
+                    .take_while(|&k| same(k))
+                    .find(|&k| !timed[k] && matches.to[k].is_some())?;
                 timed[k] = true;
                 matches.to[k]
             });
         }
     }
-    ranges
-        .iter()
-        .zip(ends)
-        .map(|(&(a, b), ends)| {
-            let (i, k) = ends?;
-            let (first, last) = (&new[places[i]?], &new[places[k]?]);
-            let (from, to) = (&old[i], &old[k]);
-            let whole = (first.start, last.end());
-            let (left, right) = if i == k {
-                inside(from, first, a, b).unwrap_or(whole)
-            } else {
-                // An unchanged paragraph can keep a range that starts or
-                // ends within it.
-                (
-                    inside(from, first, a, from.end()).unwrap_or(whole).0,
-                    inside(to, last, to.start, b).unwrap_or(whole).1,
-                )
-            };
-            (left < right).then_some((left, right))
-        })
-        .collect()
+    let place = |range: &(usize, usize)| {
+        let (a, b) = *range;
+        let (i, k) = ends(range)?;
+        let (first, last) = (&new[places[i]?], &new[places[k]?]);
+        let (from, to) = (&old[i], &old[k]);
+        // An unchanged paragraph can keep a range that starts or ends
+        // within it.
+        let (left, right) = (
+            inside(from, first, a, b.min(from.end())),
+            inside(to, last, a.max(to.start), b),
+        );
+        let (left, right) = (
+            left.map_or(first.start, |r| r.0),
+            right.map_or(last.end(), |r| r.1),
+        );
+        (left < right).then_some((left, right))
+    };
+    ranges.iter().map(place).collect()
 }
 
 /// The place of `a..b` within its paragraph if that text did not change.
@@ -128,48 +133,100 @@ struct Matches<'a> {
     free: Vec<bool>,
 }
 
-impl<'a> Matches<'a> {
-    fn new(old: &'a [Part<'a>], new: &[Part<'_>]) -> Self {
-        let equal = |(l, r): &(&Part<'_>, &Part<'_>)| l.text == r.text;
-        let start = old.iter().zip(new).take_while(equal).count();
-        let end = old[start..]
-            .iter()
-            .rev()
-            .zip(new[start..].iter().rev())
-            .take_while(equal)
-            .count();
-        let (n, m) = (old.len() - end, new.len() - end);
-        let mut pairs: Vec<_> = (0..start)
-            .map(|i| (i, i))
-            .chain((0..end).map(|i| (n + i, m + i)))
-            .collect();
-        common(&old[start..n], &new[start..m], start, &mut pairs);
-        let mut found = Self {
-            old,
-            to: vec![None; old.len()],
-            free: vec![true; new.len()],
-        };
-        for (i, j) in pairs {
-            found.to[i] = Some(j);
-            found.free[j] = false;
+impl Matches<'_> {
+    fn pair(&mut self, i: usize, j: usize) {
+        self.to[i] = Some(j);
+        self.free[j] = false;
+    }
+
+    fn find(&mut self, new: &[Part<'_>]) {
+        let old = self.old;
+        let (mut start, mut n, mut m) = (0, old.len(), new.len());
+        while start < n.min(m) && old[start].text == new[start].text {
+            self.pair(start, start);
+            start += 1;
         }
-        // The others with an equal text moved. The sort is stable, so
-        // repeated ones keep their sequence.
-        let mut left: Vec<_> = (start..n)
-            .filter(|&i| found.to[i].is_none() && !old[i].text.is_empty())
-            .collect();
-        let mut right: Vec<_> = (start..m).filter(|&j| found.free[j]).collect();
-        left.sort_by_key(|&i| old[i].text);
-        right.sort_by_key(|&j| new[j].text);
-        let mut right = right.into_iter().peekable();
-        for i in left {
-            while right.next_if(|&j| new[j].text < old[i].text).is_some() {}
-            if let Some(j) = right.next_if(|&j| new[j].text == old[i].text) {
-                found.to[i] = Some(j);
-                found.free[j] = false;
+        while start < n.min(m) && old[n - 1].text == new[m - 1].text {
+            n -= 1;
+            m -= 1;
+            self.pair(n, m);
+        }
+        if start == n || start == m {
+            return;
+        }
+        self.common(&old[start..n], &new[start..m], start);
+        // The others with an equal text moved. Each list holds the free new
+        // paragraphs of one hash in their sequence, so repeated texts are
+        // taken in that sequence too. The heads of the lists follow the
+        // links of the paragraphs.
+        let slots = m - start;
+        let mut links = vec![NONE; new.len() + slots];
+        let head = |text: &[u16]| {
+            let mix = |h: usize, &c: &u16| h.wrapping_mul(31).wrapping_add(usize::from(c));
+            new.len() + text.iter().fold(0, mix) % slots
+        };
+        for j in (start..m).rev() {
+            if self.free[j] {
+                let head = head(new[j].text);
+                links[j] = links[head];
+                links[head] = j;
             }
         }
-        found
+        for i in start..n {
+            let text = old[i].text;
+            if self.to[i].is_some() || text.is_empty() {
+                continue;
+            }
+            let mut link = head(text);
+            while let Some(part) = new.get(links[link]) {
+                let j = links[link];
+                if part.text == text {
+                    links[link] = links[j];
+                    self.pair(i, j);
+                    break;
+                }
+                link = j;
+            }
+        }
+    }
+
+    /// The longest common subsequence. Of several, take the one that leaves
+    /// the most changed paragraphs with a counterpart between two matches.
+    fn common(&mut self, old: &[Part<'_>], new: &[Part<'_>], at: usize) {
+        let width = new.len() + 1;
+        let cells = (old.len() + 1).saturating_mul(width);
+        if cells > MAX_CELLS {
+            return;
+        }
+        let equal = old.len() as u32 + 1;
+        let mut score = vec![0u32; cells];
+        let step = |i: usize, j: usize| {
+            if old[i].text == new[j].text { equal } else { 1 }
+        };
+        for i in (0..old.len()).rev() {
+            for j in (0..new.len()).rev() {
+                let cell = i * width + j;
+                score[cell] = (score[cell + width + 1] + step(i, j))
+                    .max(score[cell + width])
+                    .max(score[cell + 1]);
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() && j < new.len() {
+            let cell = i * width + j;
+            let gain = step(i, j);
+            if score[cell] == score[cell + width + 1] + gain {
+                if gain == equal {
+                    self.pair(at + i, at + j);
+                }
+                i += 1;
+                j += 1;
+            } else if score[cell] == score[cell + width] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
     }
 
     /// Pair a changed paragraph by its position between the nearest
@@ -177,68 +234,43 @@ impl<'a> Matches<'a> {
     fn replacement(&self, i: usize) -> Option<usize> {
         // Blank lines are weak evidence. Look past them if nothing is left
         // between them.
-        [false, true].into_iter().find_map(|past_blank| {
-            let fixed =
-                |k: &usize| self.to[*k].is_some() && !(past_blank && self.old[*k].text.is_empty());
-            let before = (0..i).rev().find(fixed);
-            let after = (i + 1..self.old.len()).find(fixed);
-            let first = before.map_or(0, |k| k + 1);
-            let rank = (first..i).filter(|&k| self.to[k].is_none()).count();
-            let low = before.and_then(|k| self.to[k]).map_or(0, |j| j + 1);
-            let high = after.and_then(|k| self.to[k]).unwrap_or(self.free.len());
-            if low <= high {
-                return self.pick(low..high, rank);
+        self.between(i, false).or_else(|| self.between(i, true))
+    }
+
+    fn between(&self, i: usize, past_blank: bool) -> Option<usize> {
+        let fixed = |k: usize| self.to[k].filter(|_| !(past_blank && self.old[k].text.is_empty()));
+        let (mut low, mut rank) = (0, 0);
+        for k in (0..i).rev() {
+            if let Some(j) = fixed(k) {
+                low = j + 1;
+                break;
             }
-            // The neighbours changed places. Stay next to one of them.
-            let run = |j: &usize| self.free[*j];
-            let end = low + (low..self.free.len()).take_while(run).count();
-            let start = high - (0..high).rev().take_while(run).count();
-            self.pick(low..end, rank)
-                .or_else(|| self.pick(start..high, rank))
-        })
+            rank += usize::from(self.to[k].is_none());
+        }
+        let high = (i + 1..self.old.len())
+            .find_map(fixed)
+            .unwrap_or(self.free.len());
+        if low <= high {
+            return self.pick(low..high, rank);
+        }
+        // The neighbours changed places. Stay next to one of them.
+        let run = |j: &usize| self.free[*j];
+        let end = low + (low..self.free.len()).take_while(run).count();
+        let start = high - (0..high).rev().take_while(run).count();
+        self.pick(low..end, rank)
+            .or_else(|| self.pick(start..high, rank))
     }
 
     fn pick(&self, range: Range<usize>, rank: usize) -> Option<usize> {
-        range.filter(|&j| self.free[j]).take(rank + 1).last()
-    }
-}
-
-/// The longest common subsequence. Of several, take the one that leaves the
-/// most changed paragraphs with a counterpart between two matches.
-fn common(old: &[Part<'_>], new: &[Part<'_>], at: usize, pairs: &mut Vec<(usize, usize)>) {
-    let width = new.len() + 1;
-    let cells = (old.len() + 1).saturating_mul(width);
-    if old.is_empty() || new.is_empty() || cells > MAX_CELLS {
-        return;
-    }
-    let equal = old.len() as u32 + 1;
-    let mut score = vec![0u32; cells];
-    let step = |i: usize, j: usize| {
-        if old[i].text == new[j].text { equal } else { 1 }
-    };
-    for i in (0..old.len()).rev() {
-        for j in (0..new.len()).rev() {
-            let cell = i * width + j;
-            score[cell] = (score[cell + width + 1] + step(i, j))
-                .max(score[cell + width])
-                .max(score[cell + 1]);
-        }
-    }
-    let (mut i, mut j) = (0, 0);
-    while i < old.len() && j < new.len() {
-        let cell = i * width + j;
-        let gain = step(i, j);
-        if score[cell] == score[cell + width + 1] + gain {
-            if gain == equal {
-                pairs.push((at + i, at + j));
+        let mut found = None;
+        let mut seen = 0;
+        for j in range {
+            if self.free[j] && seen <= rank {
+                found = Some(j);
+                seen += 1;
             }
-            i += 1;
-            j += 1;
-        } else if score[cell] == score[cell + width] {
-            i += 1;
-        } else {
-            j += 1;
         }
+        found
     }
 }
 
