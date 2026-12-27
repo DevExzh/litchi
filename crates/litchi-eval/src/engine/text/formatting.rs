@@ -178,9 +178,17 @@ pub(crate) fn eval_text(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     let value = match value {
         CellValue::Empty => CellValue::Int(0),
         CellValue::Error(_) => return Ok(value),
-        CellValue::String(ref text) if !format_text.contains('@') => {
+        CellValue::String(ref text) if format_text == "@" || !format_text.contains('@') => {
             crate::engine::bin_op::numeric_text(text, ctx.is_1904_date_system())?
-                .map(CellValue::DateTime)
+                .map(|n| {
+                    // Under @, a fraction below one has nine decimal
+                    // places available after the leading "0.".
+                    if format_text == "@" && (1e-9..1.0).contains(&n) {
+                        CellValue::Float(round_to_decimal_places(n, 9))
+                    } else {
+                        CellValue::DateTime(n)
+                    }
+                })
                 .unwrap_or(value)
         },
         CellValue::Bool(_) => return Ok(CellValue::String(to_text(&value))),

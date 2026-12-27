@@ -613,3 +613,18 @@ fn numeric_lookup_of_date_text_respects_both_epochs() {
         );
     }
 }
+
+#[test]
+fn text_converts_numeric_strings_before_the_text_placeholder() {
+    check(
+        &mixed(),
+        &[
+            (r#"TEXT("05","@")"#, text("5")),
+            (r#"TEXT("50%","@")"#, text("0.5")),
+            (r#"TEXT("$5","@")"#, text("5")),
+            (r#"TEXT("1 1/2","@")"#, text("1.5")),
+            (r#"TEXT("1/2/2024","@")"#, text("45293")),
+            (r#"TEXT("12:30","@")"#, text("0.520833333")),
+        ],
+    );
+}
