@@ -7,6 +7,7 @@ use super::validation::{
     MAX_ANNOTATIONS, MAX_EVENTS, MAX_FRAGMENT_BYTES, MAX_XML_BYTES, bounds, invalid,
     validate_anchor, validate_annotation,
 };
+use crate::attributes::Bindings;
 use crate::core::OwnedPackage;
 use crate::scene::Fragment;
 use litchi_core::{Error, Result};
@@ -164,9 +165,11 @@ pub(crate) fn add(
     let index = parsed
         .records
         .iter()
-        .filter(|record| record.span.start < site.span.start)
+        .filter(|record| record.span.start < site.span.end)
         .count();
-    scan(&updated, limits)?;
+    if scan(&updated, limits)?.records.len() != parsed.records.len() + 1 {
+        return invalid("added ODP annotation is missing");
+    }
     rebuild(package, &updated).map(|bytes| (bytes, index))
 }
 
@@ -196,7 +199,9 @@ pub(crate) fn replace(
             replacement: serialize_like(annotation, limits, Some(record))?,
         }],
     )?;
-    scan(&updated, limits)?;
+    if scan(&updated, limits)?.records.len() != parsed.records.len() {
+        return invalid("replaced ODP annotation is missing");
+    }
     rebuild(package, &updated)
 }
 
@@ -644,16 +649,26 @@ fn serialize_like(
     let uri = model
         .and_then(|r| r.annotation.namespaces().get(prefix))
         .map_or(OFFICE, String::as_str);
-    let end = xml.len() - "office:annotation>".len();
-    xml.replace_range(end..xml.len() - 1, name);
-    xml.replace_range(1..1 + "office:annotation".len(), name);
-    let binding = if prefix.is_empty() {
-        " xmlns=".to_owned()
+    // The serialized children may need the old annotation prefix for
+    // Dublin Core, SVG or text. Reserve the element's name after writing them.
+    let mut scope = Bindings::default();
+    scope.enter(
+        &xml[..=xml
+            .find('>')
+            .ok_or_else(|| invalid_error("missing annotation tag"))?],
+    );
+    let prefix = scope.available(prefix, uri);
+    let (name, binding) = if prefix.is_empty() {
+        ("annotation".to_owned(), "xmlns".to_owned())
     } else {
-        format!(" xmlns:{prefix}=")
+        (format!("{prefix}:annotation"), format!("xmlns:{prefix}"))
     };
-    if !xml.split('>').next().unwrap_or_default().contains(&binding) {
-        xml.insert_str(1 + name.len(), &format!(r#"{binding}"{uri}""#));
+    let needs_binding = scope.uri(&prefix) != Some(uri);
+    let end = xml.len() - "office:annotation>".len();
+    xml.replace_range(end..xml.len() - 1, &name);
+    xml.replace_range(1..1 + "office:annotation".len(), &name);
+    if needs_binding {
+        xml.insert_str(1 + name.len(), &format!(r#" {binding}="{uri}""#));
     }
     Ok(xml)
 }

@@ -19,7 +19,9 @@
 use std::ops::Range;
 
 use litchi_core::FileFormat;
-use litchi_odp::scene::{Change, Object, ObjectRef, RunKind, Scene, Scope, Story, StoryRef};
+use litchi_odp::scene::{
+    Change, InlineText, Object, ObjectRef, RunKind, Scene, Scope, Story, StoryRef,
+};
 
 use super::super::node::{Item, Node};
 use super::super::{Nav, Odp};
@@ -36,6 +38,34 @@ struct Key {
     story: StoryRef,
     paragraph: usize,
     run: usize,
+    piece: Option<usize>,
+}
+
+impl Key {
+    fn change(&self, text: String) -> Change {
+        let Self {
+            story,
+            paragraph,
+            run,
+            piece,
+        } = self;
+        if let Some(piece) = piece {
+            Change::SetLinkPiece {
+                story: story.clone(),
+                paragraph: *paragraph,
+                run: *run,
+                piece: *piece,
+                text,
+            }
+        } else {
+            Change::SetRunText {
+                story: story.clone(),
+                paragraph: *paragraph,
+                run: *run,
+                text,
+            }
+        }
+    }
 }
 
 /// Find and replace text below `target`.
@@ -68,15 +98,7 @@ pub(crate) fn find_replace(
         let (changes, matches) = surface::find(&runs, spec, replacement, FileFormat::Odp, limits)?;
         let changes: Vec<Change> = changes
             .into_iter()
-            .map(|change| {
-                let key = &keys[change.run];
-                Change::SetRunText {
-                    story: key.story.clone(),
-                    paragraph: key.paragraph,
-                    run: key.run,
-                    text: change.text,
-                }
-            })
+            .map(|change| keys[change.run].change(change.text))
             .collect();
         Ok((commit_changes(file, &changes, limits)?, matches))
     })()
@@ -106,15 +128,7 @@ pub(crate) fn merge(
         }
         let changes: Vec<Change> = changes
             .into_iter()
-            .map(|change| {
-                let key = &keys[change.run];
-                Change::SetRunText {
-                    story: key.story.clone(),
-                    paragraph: key.paragraph,
-                    run: key.run,
-                    text: change.text,
-                }
-            })
+            .map(|change| keys[change.run].change(change.text))
             .collect();
         Ok((Some(commit_changes(file, &changes, limits)?), summary))
     })()
@@ -191,6 +205,7 @@ fn surface_of<'s>(
     ranges: Option<&[Range<usize>]>,
 ) -> (Vec<Run<'s>>, Vec<Key>) {
     let mut out = Surface {
+        inline: InlineText::new(content),
         content,
         ranges,
         runs: Vec::new(),
@@ -219,6 +234,7 @@ fn surface_of<'s>(
 
 struct Surface<'s, 'c, 'r> {
     content: &'c str,
+    inline: InlineText<'c>,
     ranges: Option<&'r [Range<usize>]>,
     runs: Vec<Run<'s>>,
     keys: Vec<Key>,
@@ -271,6 +287,9 @@ impl<'s> Surface<'s, '_, '_> {
                 continue;
             }
             self.group += 1;
+            // Impress can split one link into sibling runs with the same
+            // target, sometimes with a separate span for explicit spaces.
+            let mut previous_link = None;
             for (position, run) in paragraph.runs().iter().enumerate() {
                 let own = run.range();
                 let (editable, alone) = match run.kind() {
@@ -285,29 +304,69 @@ impl<'s> Surface<'s, '_, '_> {
                     // Fields (page numbers, dates) are computed, as PPTX
                     // fields: a boundary, never searched.
                     _ => {
+                        previous_link = None;
                         self.group += 1;
                         continue;
                     },
                 };
                 if alone {
-                    self.group += 1;
+                    if let Some((href, group, after)) = previous_link
+                        && editable
+                        && run.href() == Some(href)
+                    {
+                        for gap in &mut self.runs[after..] {
+                            gap.group = group;
+                        }
+                        self.group = group;
+                    } else {
+                        self.group += 1;
+                    }
+                } else if !editable || !run.text().trim().is_empty() {
+                    previous_link = None;
                 }
                 let scoped = self.ranges.is_none_or(|ranges| {
                     ranges
                         .iter()
                         .any(|scope| scope.start <= own.start && own.end <= scope.end)
                 });
-                self.runs.push(
-                    Run::new(run.text(), self.group)
-                        .scoped(scoped)
-                        .editable(editable),
-                );
-                self.keys.push(Key {
+                let key = |piece| Key {
                     story: at.clone(),
                     paragraph: index,
                     run: position,
-                });
+                    piece,
+                };
+                if alone
+                    && editable
+                    && let Some(parts) = self.inline.pieces(run)
+                {
+                    for (piece, text) in parts.into_iter().enumerate() {
+                        self.runs.push(Run::new(text, self.group).scoped(scoped));
+                        self.keys.push(key(Some(piece)));
+                    }
+                } else {
+                    // The run projection trims boundary spaces even when
+                    // the paragraph retains them between two styled spans.
+                    let text = if editable
+                        && !alone
+                        && let Some(mut parts) = self.inline.pieces(run)
+                    {
+                        std::borrow::Cow::Owned(if parts.len() == 1 {
+                            parts.pop().unwrap()
+                        } else {
+                            parts.concat()
+                        })
+                    } else {
+                        std::borrow::Cow::Borrowed(run.text())
+                    };
+                    self.runs
+                        .push(Run::new(text, self.group).scoped(scoped).editable(editable));
+                    self.keys.push(key(None));
+                }
                 if alone {
+                    previous_link = run
+                        .href()
+                        .filter(|_| editable)
+                        .map(|href| (href, self.group, self.runs.len()));
                     self.group += 1;
                 }
             }

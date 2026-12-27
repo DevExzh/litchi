@@ -34,26 +34,59 @@ impl Projection {
     }
 }
 
-impl Scanner<'_> {
-    // Remember the actual qualified names while the reader still has all
-    // inherited bindings. A producer may also use extension attributes
-    // with the same local names.
-    fn link_keys(&self, element: &BytesStart<'_>) -> Result<Box<[Option<String>; 3]>> {
-        let mut keys = Box::new([None, None, None]);
-        for attr in element.attributes() {
-            let attr = attr.map_err(|e| invalid(e.to_string()))?;
-            let (uri, local) = self.reader.resolver().resolve_attribute(attr.key);
-            let i = match (super::namespace(&uri), local.as_ref()) {
-                (Some(XLINK_NS), b"href") => 0,
-                (Some(TEXT_NS), b"style-name") => 1,
-                (Some(super::OFFICE_NS), b"title") => 2,
-                _ => continue,
-            };
-            keys[i] = Some(String::from_utf8_lossy(attr.key.as_ref()).into_owned());
-        }
-        Ok(keys)
-    }
+#[derive(Default)]
+struct Link {
+    href: Option<std::sync::Arc<str>>,
+    style: Option<String>,
+    title: Option<std::ops::Range<usize>>,
+}
 
+impl Scanner<'_> {
+    // One pass for the displayed properties. Names and edit-specific
+    // namespace bindings are resolved only when rewriting the link.
+    fn read_link(&mut self, tag: &BytesStart<'_>, start: usize) -> Result<Link> {
+        let mut link = Link::default();
+        for attr in tag.attributes() {
+            let attr = attr.map_err(|e| invalid(e.to_string()))?;
+            if attr.key.as_ref().ends_with(b":type") {
+                continue;
+            }
+            let (uri, local) = self.reader.resolver().resolve_attribute(attr.key);
+            match (super::namespace(&uri), local.as_ref()) {
+                (Some(XLINK_NS), b"href") => {
+                    let value = attr
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            self.reader.decoder(),
+                        )
+                        .map_err(|e| invalid(e.to_string()))?;
+                    if self.last_href.as_deref() != Some(value.as_ref()) {
+                        self.last_href = Some(std::sync::Arc::from(value.as_ref()));
+                    }
+                    link.href = self.last_href.clone();
+                },
+                (Some(TEXT_NS), b"style-name") => {
+                    link.style = Some(
+                        attr.decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            self.reader.decoder(),
+                        )
+                        .map_err(|e| invalid(e.to_string()))?
+                        .into_owned(),
+                    );
+                },
+                (Some(super::OFFICE_NS), b"title") => {
+                    // Attribute values borrowed from a source event start
+                    // after the opening '<' and retain their original escapes.
+                    let offset = attr.value.as_ptr() as usize - tag.as_ref().as_ptr() as usize;
+                    let at = start + 1 + offset;
+                    link.title = Some(at..at + attr.value.len());
+                },
+                _ => {},
+            }
+        }
+        Ok(link)
+    }
     pub(super) fn open_run_child(
         &mut self,
         ns: Option<&[u8]>,
@@ -65,21 +98,18 @@ impl Scanner<'_> {
         let link = ns == Some(TEXT_NS) && local == b"a";
         let span = ns == Some(TEXT_NS) && local == b"span";
         let control = self.is_control(ns, local);
-        let keys = if link {
-            Some(self.link_keys(element)?)
+        let Link { href, style, title } = if link {
+            self.read_link(element, start)?
+        } else if span {
+            Link {
+                style: self.attribute(element, TEXT_NS, b"style-name")?,
+                ..Default::default()
+            }
         } else {
-            None
+            Link::default()
         };
-        let href = if link {
-            self.attribute(element, XLINK_NS, b"href")?
-        } else {
-            None
-        };
-        let style = if span || link {
-            self.attribute(element, TEXT_NS, b"style-name")?
-        } else {
-            None
-        };
+        let direct = self.parent() == Some(Frame::Run);
+        let field = !(span || link || control || is_opaque(ns, local));
         if let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut()) {
             run.protected |= !(link || span || control);
             if link {
@@ -92,21 +122,29 @@ impl Scanner<'_> {
                     run.outside = true;
                 } else {
                     run.link_depth = self.frames.len() + 1;
-                    run.href = href;
-                    run.link_keys = keys;
-                    run.first_link.get_or_insert(WrappedInline {
-                        range: start..0,
-                        start_tag: start..end,
-                        content: end..end,
+                    if run.href.is_none() {
+                        run.href = href;
+                        run.title = title;
+                    }
+                }
+            }
+            if direct {
+                if run.children == 0 {
+                    run.child = Some(Child {
+                        field,
+                        span,
+                        start,
+                        tag_end: end,
+                        content_end: None,
+                        end: None,
+                        style_name: style.clone(),
                     });
                 }
+                run.children = run.children.saturating_add(1);
             }
             if let Some(name) = style {
                 run.inline_styles.push(name);
             }
-        }
-        if self.parent() == Some(Frame::Run) {
-            self.note_run_child(ns, local, element, start, end)?;
         }
         if control {
             self.push_control(element, start, end, false)?;
@@ -120,43 +158,6 @@ impl Scanner<'_> {
         }
         Ok(Frame::InRun)
     }
-    fn note_run_child(
-        &mut self,
-        ns: Option<&[u8]>,
-        local: &[u8],
-        element: &BytesStart<'_>,
-        start: usize,
-        end: usize,
-    ) -> Result<()> {
-        let span = ns == Some(TEXT_NS) && local == b"span";
-        let link = ns == Some(TEXT_NS) && local == b"a";
-        let field = !(span || link || self.is_control(ns, local) || is_opaque(ns, local));
-        let style_name = if span || link {
-            self.attribute(element, TEXT_NS, b"style-name")?
-        } else {
-            None
-        };
-        if let Some(run) = self
-            .paragraph
-            .as_mut()
-            .and_then(|paragraph| paragraph.run.as_mut())
-        {
-            if run.children == 0 {
-                run.child = Some(Child {
-                    field,
-                    span,
-                    start,
-                    tag_end: end,
-                    content_end: None,
-                    end: None,
-                    style_name,
-                });
-            }
-            run.children = run.children.saturating_add(1);
-        }
-        Ok(())
-    }
-
     /// Record inline content of the open paragraph that is not text: a
     /// frame, a note, an annotation, a field or a hyperlink.
     fn note_object(&mut self, element: &BytesStart<'_>, start: usize) {
@@ -236,31 +237,24 @@ impl Scanner<'_> {
         if is_opaque(ns, local) {
             return Ok(Frame::Opaque);
         }
-        let (kind, style_name, href) = if ns == Some(TEXT_NS) && local == b"span" {
+        let (kind, attrs) = if ns == Some(TEXT_NS) && local == b"span" {
             (
                 RunKind::Span,
-                self.attribute(element, TEXT_NS, b"style-name")?,
-                None,
+                Link {
+                    style: self.attribute(element, TEXT_NS, b"style-name")?,
+                    ..Default::default()
+                },
             )
         } else if ns == Some(TEXT_NS) && local == b"a" {
-            (
-                RunKind::Link,
-                self.attribute(element, TEXT_NS, b"style-name")?,
-                self.attribute(element, XLINK_NS, b"href")?,
-            )
+            (RunKind::Link, self.read_link(element, start)?)
         } else {
-            (RunKind::Field, None, None)
-        };
-        let keys = if kind == RunKind::Link {
-            Some(self.link_keys(element)?)
-        } else {
-            None
+            (RunKind::Field, Link::default())
         };
         if let Some(paragraph) = &mut self.paragraph {
             let mut run = RunBuilder::new(kind, start, end, end);
-            run.style_name = style_name;
-            run.link_keys = keys;
-            run.href = href;
+            run.style_name = attrs.style;
+            run.href = attrs.href;
+            run.title = attrs.title;
             paragraph.run = Some(run);
         }
         let _ = empty;
@@ -276,7 +270,6 @@ impl Scanner<'_> {
                 Run {
                     kind: RunKind::Text,
                     protected: false,
-                    link_keys: None,
                     range: plain.start..plain.content_end,
                     content: plain.content_start..plain.content_end,
                     start_tag: plain.start..plain.start,
@@ -309,12 +302,22 @@ impl Scanner<'_> {
             });
             let text = run.text.finish();
             let mut kind = run.kind;
-            let mut wrapped = None;
+            let mut wrapped = if kind == RunKind::Link {
+                Some(WrappedInline::Link {
+                    title: run.title.clone(),
+                    outer: false,
+                })
+            } else {
+                None
+            };
             let mut inner_span = None;
             match sole {
                 _ if kind == RunKind::Span && run.href.is_some() && !run.outside => {
                     kind = RunKind::Link;
-                    wrapped = run.first_link;
+                    wrapped = Some(WrappedInline::Link {
+                        title: run.title,
+                        outer: true,
+                    });
                     // A directly styled link inside the wrapping span has the
                     // same precedence as the span inside an older link.
                     if let Some((false, false, tag, _, _, Some(name))) = sole {
@@ -323,15 +326,11 @@ impl Scanner<'_> {
                     }
                 },
                 // A span holding one field is that field, formatted.
-                Some((true, _, tag, content, range, _))
+                Some((true, _, _, content, range, _))
                     if kind == RunKind::Span && !text.is_empty() =>
                 {
                     kind = RunKind::Field;
-                    wrapped = Some(WrappedInline {
-                        range,
-                        start_tag: tag,
-                        content,
-                    });
+                    wrapped = Some(WrappedInline::Field { range, content });
                 },
                 // A link holding one span carries that span's
                 // formatting.
@@ -354,7 +353,6 @@ impl Scanner<'_> {
                     &mut paragraph.runs,
                     Run {
                         kind,
-                        link_keys: run.link_keys,
                         protected: run.protected || (kind != RunKind::Link && run.href.is_some()),
                         range: run.start..end,
                         content: run.content_start..run.content_end.max(run.content_start),

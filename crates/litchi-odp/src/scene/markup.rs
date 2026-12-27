@@ -3,6 +3,20 @@
 use litchi_core::xml::is_xml_char;
 use litchi_core::{Error, Result};
 pub(super) use litchi_odf_common::drawing::style::{StartTag, escape_attribute};
+use std::ops::Range;
+
+/// Source locations retained for fields and link tooltips.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WrappedInline {
+    Field {
+        range: Range<usize>,
+        content: Range<usize>,
+    },
+    Link {
+        title: Option<Range<usize>>,
+        outer: bool,
+    },
+}
 
 /// Inline ODF content for one paragraph's text.
 pub(super) struct Encoded {

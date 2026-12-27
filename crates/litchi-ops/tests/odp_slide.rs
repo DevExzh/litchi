@@ -480,6 +480,20 @@ fn setting_the_projected_fill_keeps_the_original_colour_spelling() {
 }
 
 #[test]
+fn comment_attribute_fallbacks_resolve_the_office_namespace() {
+    let alias = r#"<c:annotation xmlns:c="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:office="urn:private" office:author="private" c:author="Jane" c:create-date="2026-03-12T01:00:00Z" office:create-date="other"><text:p>Body</text:p></c:annotation>"#;
+    for file in presentations(&FLAT.replace("</d:page>", &format!("{alias}</d:page>"))) {
+        check(&file, "/slide[1]/comment[1]", "author", "Jane");
+        check(
+            &file,
+            "/slide[1]/comment[1]",
+            "date",
+            "2026-03-12T01:00:00Z",
+        );
+    }
+}
+
+#[test]
 fn speaker_notes_creation_replacement_and_undo() {
     use litchi_ops::{Key, NewNode, props};
     let path = "/slide[2]/notes";

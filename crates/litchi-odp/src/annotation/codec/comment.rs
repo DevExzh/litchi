@@ -1,5 +1,6 @@
 //! Edit only the known direct children of an ODP annotation.
 use super::{DC, Info, LOEXT, META, Record, Result, SVG, TEXT, invalid_error};
+use crate::attributes::Bindings;
 use crate::scene::Fragment;
 use litchi_odf_common::{
     XmlStreamLimits,
@@ -59,21 +60,25 @@ impl Info {
             .find(|child| field(a, child) == Some(kind))
             .map(Element::plain_text)
     }
+    fn attribute(&self, uri: &str, local: &str) -> Option<&str> {
+        let scope = Bindings::from_map(self.annotation.namespaces());
+        self.annotation
+            .attributes()
+            .iter()
+            .find_map(|(k, v)| scope.matches(k, uri, local).then_some(v.as_str()))
+    }
+
     /// Author recorded in Dublin Core metadata or the ODF author attribute.
     #[must_use]
     pub fn author(&self) -> Option<String> {
-        self.metadata(AUTHOR).or_else(|| {
-            self.annotation
-                .attribute("office:author")
-                .map(str::to_owned)
-        })
+        self.metadata(AUTHOR)
+            .or_else(|| self.attribute(super::OFFICE, "author").map(str::to_owned))
     }
     /// Creation date recorded in Dublin Core metadata or the ODF creation date attribute.
     #[must_use]
     pub fn date(&self) -> Option<String> {
         self.metadata(DATE).or_else(|| {
-            self.annotation
-                .attribute("office:create-date")
+            self.attribute(super::OFFICE, "create-date")
                 .map(str::to_owned)
         })
     }

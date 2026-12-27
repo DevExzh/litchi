@@ -385,3 +385,211 @@ fn replacement_of_a_mixed_link_and_plain_text_names_the_property() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("TeXt"));
 }
+
+fn replace(file: &File, old: &str, new: &str) -> File {
+    let mut item = litchi_ops::BatchItem::new("set");
+    item.path = Some("/".into());
+    item.props = Some(litchi_ops::Props::from_wire([
+        ("find", old),
+        ("replace", new),
+    ]));
+    let commit = file.apply(&item).unwrap();
+    assert_eq!(commit.value().matched(), Some(1));
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    reopen(commit.file())
+}
+
+#[test]
+fn find_keeps_impress_link_edge_spaces_and_piece_styles() {
+    let a = |s: &str| format!(r#"<text:a xlink:href="{URL}">{s}</text:a>"#);
+    let span = |name: &str, text: &str| {
+        format!(r#"<text:span text:style-name="{name}">{text}</text:span>"#)
+    };
+    let styles = format!(
+        r#"{STYLE}<style:style style:name="T2" style:family="text"><style:text-properties fo:font-style="italic" fo:font-size="16pt"/></style:style>"#
+    );
+    let p = "/slide[1]/shape[1]/p[1]";
+    for body in [
+        format!("{}{}", span("T1", &a("Read ")), span("T2", &a("docs"))),
+        format!(
+            "<text:span>{}<text:s/>{}</text:span>",
+            span("T1", &a("Read")),
+            span("T2", &a("docs"))
+        ),
+        a(&format!("{}{}", span("T1", "Read "), span("T2", "docs"))),
+        format!("{}{}", span("T1", "Read "), span("T2", "docs")),
+    ] {
+        let original = text_fixture(&styles, &format!("<text:p>{body}</text:p>"));
+        let first = replace(&original, "Read", "Show");
+        assert_eq!(
+            first.get(p).unwrap().view().text().unwrap().as_deref(),
+            Some("Show docs"),
+            "{body}"
+        );
+        let second = replace(&original, "docs", "guide");
+        let xml = markup(&second);
+        let paragraph = xml
+            .split_once("<text:p>")
+            .unwrap()
+            .1
+            .split_once("</text:p>")
+            .unwrap()
+            .0;
+        assert!(
+            paragraph
+                .split_once("style-name=\"T2\"")
+                .unwrap()
+                .1
+                .contains("guide"),
+            "{paragraph}"
+        );
+        assert_eq!(
+            second.get(p).unwrap().view().text().unwrap().as_deref(),
+            Some("Read guide")
+        );
+    }
+}
+
+#[test]
+fn split_links_keep_each_identity_tooltip_prefix_and_target() {
+    let file = deck(
+        r#"<text:span xmlns:j="urn:private"><text:a xml:id="one" j:id='A' xlink:href="https://example.org" office:title="First">Read</text:a><text:s/><text:a xmlns:l="http://www.w3.org/1999/xlink" xml:id="two" j:id='B' l:href="https://example.org" office:title="Second">docs</text:a></text:span>"#,
+    );
+    let next = file.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap();
+    visible(&next, "Read docs", TARGET);
+    let xml = markup(&next);
+    assert!(!xml.contains(URL));
+    for part in [
+        r#"xml:id="one""#,
+        r#"xml:id="two""#,
+        "j:id='A'",
+        "j:id='B'",
+        r#"office:title="First""#,
+        r#"office:title="Second""#,
+        r#"l:href="https://example.net/a?x=2&amp;b=4""#,
+    ] {
+        assert_eq!(xml.matches(part).count(), 1, "{part}");
+    }
+    let saved = next
+        .set(LINK, props! {Key::wire("tooltip")=>"First"})
+        .unwrap();
+    assert_eq!(markup(&saved).matches(r#"office:title="First""#).count(), 2);
+    let again = saved
+        .set(LINK, props! {Key::wire("tooltip")=>"First"})
+        .unwrap();
+    assert_eq!(again.to_bytes().unwrap(), saved.to_bytes().unwrap());
+    let changed = replace(&saved, "docs", "guide");
+    assert!(markup(&changed).contains(r#"xml:id="two""#));
+    visible(&changed, "Read guide", TARGET);
+}
+
+#[test]
+fn style_lookup_obeys_inherited_prefixes_and_ignores_extension_attributes() {
+    let bindings =
+        r#"xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:z="urn:custom""#;
+    for body in [
+        r#"<t:span t:style-name="T1" z:style-name="retain">Read docs</t:span>"#,
+        r#"<text:span z:style-name="retain">Read </text:span><t:span t:style-name="T1">docs</t:span>"#,
+    ] {
+        let f = deck(&format!(
+            r#"<text:a {bindings} xlink:href="{URL}">{body}</text:a>"#
+        ));
+        let next = f.set(FIRST, props! {Key::wire("size")=>"20pt"}).unwrap();
+        let xml = markup(&next);
+        assert!(xml.contains(r#"z:style-name="retain""#));
+        assert!(!xml.contains(r#" t:style-name="T1""#));
+        assert_eq!(prop(&next, FIRST, "size").as_deref(), Some("20pt"));
+    }
+}
+
+#[test]
+fn setting_tooltip_cannot_rebind_a_private_office_prefix() {
+    let f = deck(
+        r#"<text:a xlink:href="https://example.org" xmlns:office="urn:other" office:title="private">Read docs</text:a>"#,
+    );
+    let changed = f.set(LINK, props! {Key::wire("tooltip")=>"Visit"}).unwrap();
+    assert_eq!(prop(&changed, LINK, "tooltip").as_deref(), Some("Visit"));
+    let xml = markup(&changed);
+    assert!(xml.contains(r#"xmlns:office="urn:other" office:title="private""#));
+}
+
+#[test]
+fn find_spans_adjacent_impress_pieces_of_one_target() {
+    for gap in [" ", "   "] {
+        let middle = if gap.len() == 1 {
+            ""
+        } else {
+            r#"<text:span><text:s text:c="3"/></text:span>"#
+        };
+        let first = if gap.len() == 1 { "Read " } else { "Read" };
+        let body = format!(
+            r#"<text:span text:style-name="T1"><text:a xlink:href="{URL}">{first}</text:a></text:span>{middle}<text:span><text:a xlink:href="{URL}">docs</text:a></text:span>"#
+        );
+        let result = replace(&deck(&body), &format!("Read{gap}docs"), "New");
+        assert_eq!(
+            result
+                .get("/slide[1]/shape[1]/p[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("New")
+        );
+        visible(&result, "New", URL);
+        assert_eq!(prop(&result, FIRST, "size").as_deref(), Some("26pt"));
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some("/".into());
+        item.props = Some(litchi_ops::Props::from_wire([
+            ("find", format!("Read{gap}docs")),
+            ("replace", "New".to_string()),
+        ]));
+        let different = deck(&body.replacen(URL, "https://example.net", 1));
+        assert_eq!(different.apply(&item).unwrap().value().matched(), Some(0));
+    }
+}
+
+#[test]
+fn retarget_and_replace_keep_styles_applied_to_each_anchor() {
+    let src = deck(&format!(
+        r#"<text:span><text:a xlink:href="{URL}" text:style-name="T1">Read</text:a><text:s/><text:a xlink:href="{URL}" text:style-name="T2">docs</text:a></text:span>"#
+    ));
+    for (file, word) in [
+        (replace(&src, "docs", "guide"), "guide"),
+        (
+            src.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+            "docs",
+        ),
+    ] {
+        let xml = markup(&file);
+        for (style, word) in [("T1", "Read"), ("T2", word)] {
+            let prefix = format!(r#"<text:span text:style-name="{style}">"#);
+            assert!(
+                xml.split_once(&prefix)
+                    .and_then(|(_, v)| v.split_once("</text:span>"))
+                    .is_some_and(|(v, _)| v.contains(word)),
+                "{xml}"
+            );
+        }
+    }
+}
+
+#[test]
+fn find_matches_projected_space_counts_and_consumes_whole_controls() {
+    for control in [r#"<t:s z:c="7" t:c="2"/>"#, r#"<t:s t:c="2"></t:s>"#] {
+        let body = format!(
+            r#"<text:span xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:z="urn:private"><text:a xlink:href="{URL}">Read</text:a>{control}<text:a xlink:href="{URL}">docs</text:a></text:span>"#
+        );
+        let saved = replace(&deck(&body), "Read  docs", "New");
+        visible(&saved, "New", URL);
+    }
+}

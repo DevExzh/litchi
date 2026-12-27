@@ -40,7 +40,9 @@
 
 mod change;
 mod markup;
+pub use change::links::InlineText;
 pub(crate) use change::links::linked_text;
+use markup::WrappedInline;
 pub mod parts;
 mod scan;
 mod styles;
@@ -803,27 +805,18 @@ pub enum RunKind {
 pub struct Run {
     pub(crate) kind: RunKind,
     pub(crate) protected: bool,
-    pub(crate) link_keys: Option<Box<[Option<String>; 3]>>,
     pub(crate) range: Range<usize>,
     pub(crate) content: Range<usize>,
     /// The start tag of the run's element; empty for a plain-text run.
     pub(crate) start_tag: Range<usize>,
     pub(crate) style_name: Option<String>,
-    pub(crate) href: Option<String>,
+    pub(crate) href: Option<std::sync::Arc<str>>,
     pub(crate) text: String,
     /// The link or field element inside its formatting span.
     pub(crate) wrapped: Option<WrappedInline>,
     pub(crate) nested_styles: Box<[String]>,
     /// The start tag and style of the one span a link's content is.
     pub(crate) inner_span: Option<(Range<usize>, Option<String>)>,
-}
-
-/// An inline element inside a formatting span.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WrappedInline {
-    pub(crate) range: Range<usize>,
-    pub(crate) start_tag: Range<usize>,
-    pub(crate) content: Range<usize>,
 }
 
 impl Run {
