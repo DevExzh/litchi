@@ -194,6 +194,58 @@ impl Plan {
         b
     }
 
+    /// When interleaved sheet creation and values run out of history, put
+    /// the tabs first. Scalar values across all these tabs then share one
+    /// native run. If even the catalog cannot fit, retain whole tabs only.
+    #[cold]
+    pub(super) fn group_tabs(&self, out: &mut super::Out) -> bool {
+        if self.budget.room != 0 || self.sheets.len() < 3 {
+            return false;
+        }
+        if !out.items.iter().all(|i| {
+            i.props.as_ref().is_none_or(
+                |p| matches!(p.as_slice(),[(k,_)] if matches!(k.as_str(),"name"|"value")),
+            )
+        }) {
+            return false;
+        }
+        let mut remaining = Budget::new(part_limit());
+        let mut book = 8192;
+        let mut first = 0;
+        for (i, item) in out.items.iter().enumerate() {
+            let Some(props) = &item.props else { continue };
+            let size = payload(props);
+            let mut cost = Cost::default();
+            if item.kind.as_deref() == Some("sheet") {
+                first = i;
+                let tab = 1024 + Patch::sheet_entry_overhead() + size;
+                book += tab;
+                cost.history = 2 * book + 2 * tab + 2048;
+            } else {
+                cost.patch = 4 * (size + 96) + size_of::<Change>();
+            }
+            // Reserve the endpoints of the final scalar run as well.
+            if !remaining.admits(
+                Xml::default(),
+                Cost {
+                    history: cost.history + 2 * book,
+                    ..cost
+                },
+            ) {
+                if first > 0 {
+                    out.items.truncate(first);
+                    out.warnings.push(crate::Error::new(
+                        crate::Code::UnsupportedProperty,
+                        "dump skipped XLSX sheets at the history limit",
+                    ));
+                }
+                break;
+            }
+            remaining.reserve(cost);
+        }
+        true
+    }
+
     /// Tab-local columns can be written before the grid grows. Charge their
     /// markup in both endpoints of all remaining edits, and again in
     /// subsequent worksheet patches. Other optional items follow the grid.
@@ -417,7 +469,7 @@ mod tests {
         let limit = SemanticLimits::default().max_snapshot_bytes();
         let blank = create(FileFormat::Xlsx).unwrap();
         for text in [8, 3000] {
-            let mut items = vec![item("/sheet[1]".into(), "name", "Data")];
+            let items = vec![item("/sheet[1]".into(), "name", "Data")];
             let mut out = Out::new(FileFormat::Xlsx);
             out.items = items;
             let mut budget = Plan::new(&mut out, 1, &[]);
@@ -440,5 +492,32 @@ mod tests {
             assert!(actual <= estimate, "{text}: {actual} > {estimate}");
             assert!(estimate < 3 * actual, "{text}: {actual} << {estimate}");
         }
+    }
+}
+
+#[test]
+#[cfg(test)]
+fn short_tabs_do_not_break_the_scalar_run_at_the_history_limit() {
+    use super::super::{ElementKind, FileFormat, Out};
+    for count in [350, 500] {
+        let mut out = Out::new(FileFormat::Xlsx);
+        for tab in 1..=count {
+            let props = Props::new().with(Key::wire("name"), format!("Sheet{tab}"));
+            if tab == 1 {
+                out.set("/sheet[1]", props);
+            } else {
+                out.add("/", ElementKind::Sheet, props);
+            }
+            out.set(
+                &format!("/sheet[{tab}]/A1"),
+                Props::new().with(Key::wire("value"), 1),
+            );
+        }
+        super::Sheets::default().finish(&mut out, count, Default::default(), Default::default());
+        let kept = out.items.len() / 2;
+        assert!(kept >= 350);
+        assert_eq!(out.warnings.is_empty(), count == 350);
+        assert_eq!(out.items[kept - 1].kind.as_deref(), Some("sheet"));
+        assert_eq!(out.items[kept].path.as_deref(), Some("/sheet[1]/A1"));
     }
 }

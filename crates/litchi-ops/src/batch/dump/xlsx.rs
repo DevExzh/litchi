@@ -554,6 +554,7 @@ impl Sheets {
                             })
                 });
             let mut budget = history::Plan::new(out, sheets, &grid);
+            order |= budget.group_tabs(out);
             tables.emit(out, &mut budget);
             let mut names_full = false;
             for Pending {
