@@ -33,6 +33,7 @@
 
 pub(crate) mod coalesce;
 mod commit;
+mod typed;
 pub(crate) use commit::commit_cells;
 pub(crate) mod import;
 
@@ -134,7 +135,7 @@ pub(crate) const TABLE_PROPS: &[PropSpec] = &[
 ];
 
 pub(crate) const CELL_PROPS: &[PropSpec] = &[
-    PropSpec::new("type", ValueType::Text),
+    writable("type", ValueType::Text),
     writable("value", ValueType::Scalar),
     writable("formula", ValueType::Text),
     writable("cachedValue", ValueType::Scalar),
@@ -1441,6 +1442,8 @@ pub(crate) fn set(
         };
     match targets {
         Targets::EmptyCell(address) => {
+            let prepared = typed::prepare(package, address, props, None)?;
+            let props = prepared.as_ref().unwrap_or(props);
             for (index, (key, value)) in props.iter().enumerate() {
                 operations += 1;
                 bound(LimitKind::Operations, operations, limits.max_operations())?;
@@ -1449,6 +1452,17 @@ pub(crate) fn set(
         },
         Targets::Nodes(nodes) => {
             for node in &nodes {
+                let prepared = if node.item().type_name() == "cell" {
+                    typed::prepare(
+                        package,
+                        cell_address(node),
+                        props,
+                        node.item().value("value"),
+                    )?
+                } else {
+                    None
+                };
+                let props = prepared.as_ref().unwrap_or(props);
                 for (index, (key, value)) in props.iter().enumerate() {
                     operations += 1;
                     bound(LimitKind::Operations, operations, limits.max_operations())?;
