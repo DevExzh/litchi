@@ -35,7 +35,7 @@ struct Key {
     paragraph: usize,
     run: usize,
     piece: usize,
-    collapsed: bool,
+    literal: bool,
 }
 
 impl Key {
@@ -51,23 +51,23 @@ impl Key {
 }
 
 fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<Change> {
-    // When a match consumes a projected space, remove any source spaces
-    // folded into it at the start of following pieces. Otherwise that
-    // hidden prefix becomes visible as soon as the first space disappears.
+    // Encoding the previous piece can turn a literal end space into
+    // text:s, or leave a gap at the start of the paragraph. Rewrite the
+    // other side of that boundary from the same projection so Impress
+    // neither doubles the gap nor drops it.
     let mut out = Vec::with_capacity(changes.len());
     let mut changes = changes.into_iter().peekable();
     while let Some(change) = changes.next() {
         let i = change.run;
-        let consumed = runs[i].text.ends_with(char::is_whitespace)
-            && !change.text.ends_with(char::is_whitespace);
+        let boundary = runs[i].text.ends_with(char::is_whitespace) || change.text.is_empty();
         out.push(keys[i].change(change.text));
-        if consumed {
+        if boundary {
             let end = changes.peek().map_or(keys.len(), |next| next.run);
             for j in i + 1..end {
-                if runs[j].group != runs[i].group || !runs[j].editable {
+                if runs[j].group != runs[i].group || !runs[j].editable || !runs[j].scoped {
                     break;
                 }
-                if keys[j].collapsed {
+                if keys[j].literal {
                     out.push(keys[j].change(runs[j].text.to_string()));
                 }
                 if !runs[j].text.is_empty() {
@@ -337,7 +337,7 @@ impl<'s> Surface<'s, '_, '_> {
                         .any(|scope| scope.start <= own.start && own.end <= scope.end)
                 });
                 if let Some(parts) = parts {
-                    for (piece, (text, collapsed)) in parts.into_iter().enumerate() {
+                    for (piece, (text, literal)) in parts.into_iter().enumerate() {
                         self.runs
                             .push(Run::new(text, self.group).scoped(scoped).editable(editable));
                         self.keys.push(Key {
@@ -345,7 +345,7 @@ impl<'s> Surface<'s, '_, '_> {
                             paragraph: index,
                             run: position,
                             piece,
-                            collapsed,
+                            literal,
                         });
                     }
                 } else {
@@ -359,7 +359,7 @@ impl<'s> Surface<'s, '_, '_> {
                         paragraph: index,
                         run: position,
                         piece: 0,
-                        collapsed: false,
+                        literal: false,
                     });
                 }
                 if alone {

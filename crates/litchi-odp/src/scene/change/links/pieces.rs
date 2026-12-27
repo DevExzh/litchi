@@ -81,7 +81,7 @@ impl<'a> InlineText<'a> {
     }
 
     /// For each editable source range, return its visible text and whether
-    /// leading source whitespace collapsed against the preceding piece.
+    /// it starts with collapsible source whitespace.
     pub fn projected_pieces(&mut self, run: &Run) -> Option<Vec<(String, bool)>> {
         let body = self.xml.get(run.content.clone())?;
         let mut result = Vec::new();
@@ -89,7 +89,7 @@ impl<'a> InlineText<'a> {
             let start = run.content.start + at.start;
             let raw = &body[at];
             let old = self.projected.value.len();
-            let mut collapsed = false;
+            let mut literal = false;
             match kind {
                 Piece::Data | Piece::Text => {
                     let decoded;
@@ -99,8 +99,7 @@ impl<'a> InlineText<'a> {
                         decoded = unescape(raw.as_bytes());
                         &decoded
                     };
-                    collapsed = text.starts_with(char::is_whitespace)
-                        && self.projected.value.ends_with(char::is_whitespace);
+                    literal = text.starts_with(char::is_whitespace);
                     self.projected.push_text(text);
                 },
                 Piece::Tab => self.projected.push_explicit('\t', 1),
@@ -120,7 +119,7 @@ impl<'a> InlineText<'a> {
             }
             let end = self.length.min(self.projected.value.len());
             let value = self.projected.value.get(old.min(end)..end)?;
-            result.push((value.to_owned(), collapsed));
+            result.push((value.to_owned(), literal));
         }
         Some(result)
     }

@@ -866,3 +866,26 @@ fn relocated_link_and_span_end_tags_retain_legal_spacing() {
         assert_eq!(displayed(&changed), "Show docs");
     }
 }
+
+#[test]
+fn edits_preserve_one_visible_gap_in_impress_and_in_the_paragraph() {
+    let a = |text: &str| format!(r#"<text:a xlink:href="{URL}">{text}</text:a>"#);
+    for body in [
+        format!("{}{}", a("Read "), a(" docs")),
+        format!(
+            "<text:span>{}</text:span><text:span>{}</text:span>",
+            a("Read "),
+            a(" docs")
+        ),
+        "<text:span>Read </text:span><text:span> docs</text:span>".to_string(),
+        a("<text:span>Read </text:span><text:span> docs</text:span>"),
+    ] {
+        let saved = replace(&deck(&body), "Read", "Show");
+        assert_eq!(displayed(&saved), "Show docs");
+        // Impress counts a leading literal space independently from the
+        // preceding explicit space, even across a formatting boundary.
+        assert!(!markup(&saved).contains("> docs"), "{}", markup(&saved));
+    }
+    let file = deck(&format!("{} {}!", a("Read"), a("docs")));
+    assert_eq!(displayed(&replace(&file, "Read", "")), " docs!");
+}
