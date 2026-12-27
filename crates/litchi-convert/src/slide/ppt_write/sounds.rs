@@ -21,8 +21,6 @@ struct Playback {
 
 struct Resource<'a> {
     data: &'a [u8],
-    name: String,
-    location: Location,
     wave: super::super::wave::Wave,
     frames: usize,
     id: u32,
@@ -41,6 +39,7 @@ pub(super) struct Sounds<'a> {
     pending: HashMap<(usize, u32), Vec<SoundCue>>,
     index: HashMap<String, Option<usize>>,
     resources: Vec<Resource<'a>>,
+    owners: Vec<(usize, String, Location)>,
     frames: Vec<(usize, Frame)>,
     cues: Vec<Playback>,
 }
@@ -52,6 +51,7 @@ impl<'a> Sounds<'a> {
             media,
             index: HashMap::new(),
             resources: Vec::new(),
+            owners: Vec::new(),
             frames: Vec::new(),
             cues: Vec::new(),
         }
@@ -78,8 +78,6 @@ impl<'a> Sounds<'a> {
                 let index = self.resources.len();
                 self.resources.push(Resource {
                     data,
-                    name: name.into(),
-                    location,
                     wave,
                     frames: 0,
                     id: 0,
@@ -89,7 +87,9 @@ impl<'a> Sounds<'a> {
             self.index.insert(target.into(), index);
             index
         };
-        if index.is_none() {
+        if let Some(index) = index {
+            self.owners.push((index, name.to_owned(), location));
+        } else {
             recorder.unmapped(Category::Media, location, &format!("{name} (invalid WAV)"))?;
         }
         Ok(index)
@@ -132,7 +132,12 @@ impl<'a> Sounds<'a> {
                 recorder.unmapped(Category::Media, location, &cue.name)?;
                 continue;
             };
-            let Some(index) = self.reference(key, &cue.name, location, recorder)? else {
+            let name = if owner.is_some() {
+                format!("{} (shape {id})", cue.name)
+            } else {
+                cue.name
+            };
+            let Some(index) = self.reference(key, &name, location, recorder)? else {
                 continue;
             };
             self.cues.push(Playback {
@@ -173,24 +178,28 @@ impl<'a> Sounds<'a> {
         }
         let mut slots = builder.fitting_waves(&sizes).map_err(write_error)?;
         for entry in &mut self.resources {
-            let loss = if entry.data.len() > MAX_SOUND_BYTES {
-                "WAV exceeds 64 MiB"
-            } else if slots == 0 {
-                "PPT sound collection or document limit"
-            } else {
-                entry.wave.report(&entry.name, entry.location, recorder)?;
+            if entry.data.len() <= MAX_SOUND_BYTES && slots != 0 {
                 slots -= 1;
                 entry.id = builder
                     .add_embedded_sound("media.wav", entry.data.to_vec())
                     .map_err(write_error)?
                     .get();
+            }
+        }
+        // The budget is per resource, but each use has its own source
+        // location and can be interleaved with references to other sounds.
+        for (index, name, location) in self.owners.drain(..) {
+            let entry = &self.resources[index];
+            if entry.id != 0 {
+                entry.wave.report(&name, location, recorder)?;
                 continue;
+            }
+            let loss = if entry.data.len() > MAX_SOUND_BYTES {
+                "WAV exceeds 64 MiB"
+            } else {
+                "PPT sound collection or document limit"
             };
-            recorder.unmapped(
-                Category::Media,
-                entry.location,
-                &format!("{} ({loss})", entry.name),
-            )?;
+            recorder.unmapped(Category::Media, location, &format!("{name} ({loss})"))?;
         }
         for cue in &self.cues {
             let id = self.resources[cue.index].id;

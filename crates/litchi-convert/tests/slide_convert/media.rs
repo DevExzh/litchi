@@ -263,3 +263,6 @@ mod placement;
 
 #[path = "media/actions.rs"]
 mod actions;
+
+#[path = "media/limits.rs"]
+mod limits;
