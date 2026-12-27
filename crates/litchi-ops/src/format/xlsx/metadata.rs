@@ -220,7 +220,27 @@ impl Xlsx {
         if edit_theme {
             let options =
                 xlsx::EditOptions::default().with_max_retained_bytes(maximum.saturating_sub(bytes));
-            let commit = target.set_theme_fields(theme.colors, theme.fonts, options)?;
+            let commit = target
+                .set_theme_fields(theme.colors, theme.fonts, options)
+                .map_err(|e| {
+                    let error = Error::from(e);
+                    if error.code() == Code::UnsupportedCapability
+                        && matches!(target.has_theme(), Ok(false))
+                        && let Some((key, _)) = props.iter().find(|(k, _)| {
+                            k.as_str()
+                                .get(..6)
+                                .is_some_and(|s| s.eq_ignore_ascii_case("theme."))
+                        })
+                    {
+                        return Error::new(
+                            Code::UnsupportedProperty,
+                            "cannot add a theme to this workbook",
+                        )
+                        .with_property(key.clone().into_owned())
+                        .with_format(FileFormat::Xlsx);
+                    }
+                    error
+                })?;
             changed |= commit.diagnostics().changed();
             bytes = bytes.saturating_add(commit.patch().retained_bytes());
             target = commit.into_package();

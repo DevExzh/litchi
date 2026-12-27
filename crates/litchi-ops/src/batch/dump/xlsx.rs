@@ -319,6 +319,28 @@ impl Sheets {
         self.push(index, what, Some(kind), props);
     }
 
+    pub(super) fn theme(&mut self, props: Props<'static>) {
+        let mut direct = Props::new();
+        let mut colors = 0;
+        for (key, value) in props {
+            if key.as_str().starts_with("theme.font.") {
+                if !value.as_text().is_some_and(|v| {
+                    litchi_xlsx::workbook::settings::theme::validate_typeface(0, v).is_ok()
+                }) {
+                    self.skipped.note(0, "theme fonts");
+                    continue;
+                }
+            } else if key.as_str().starts_with("theme.color.") {
+                colors += 1;
+            }
+            direct.push(key, value);
+        }
+        if colors < 12 {
+            self.skipped.note(0, "unreadable palette entries");
+        }
+        self.set(0, "theme", direct);
+    }
+
     #[cold]
     pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
         let items = &mut self.items;
@@ -468,6 +490,7 @@ impl Sheets {
                     out.add("/", ElementKind::NamedRange, pending.props);
                 },
                 Some(kind) => out.add(&format!("/sheet[{sheet}]"), kind, pending.props),
+                None if sheet == 0 => out.set("/", pending.props),
                 None => out.set(&format!("/sheet[{sheet}]"), pending.props),
             }
         }

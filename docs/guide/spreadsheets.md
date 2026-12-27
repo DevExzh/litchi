@@ -465,7 +465,8 @@ the replay limits.
 | Property | Value |
 |---|---|
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
-| `theme.color.accent1` through `theme.color.accent6` | Opaque RGB colour such as `#1177AA` |
+| `theme.color.dk1`, `lt1`, `dk2`, `lt2`, `accent1` through `accent6` | Opaque RGB colour such as `#1177AA` |
+| `theme.font.major.latin`, `theme.font.minor.latin` | Heading and body typefaces. Use `eastAsia` in place of `latin` for East Asian text. |
 | `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
@@ -477,14 +478,14 @@ workbooks, the application-properties part must already exist to set
 `extended.*` statistics. Setting the iteration count or threshold leaves
 `calc.iterate` unchanged.
 
-Editing a theme requires an existing, uniquely owned theme whose eight
-slots use direct RGB colours without transforms. Changing a slot changes
-the colour displayed everywhere it is referenced, including in cell styles,
+The first theme edit on a workbook without a theme installs the Office
+palette and fonts. For example, `litchi set book.xlsx / --prop
+theme.color.accent1=1177AA --prop theme.font.major.latin=Georgia` changes
+the first accent and the heading font. Existing themes must have a single
+owner. Colours must be direct RGB values or system colours with a stored RGB
+value. Changing a slot affects every reference to it, including cell styles,
 charts, drawings and `&K` header and footer codes. The references stay intact.
-
-A new XLSX workbook has no theme. A batch dump checks for a theme part
-without opening it and warns when it skips the palette. Read the workbook
-properties directly to inspect its colours.
+A dump includes readable theme colours and typefaces.
 
 The dump omits default iteration and precision values. When these are the
 only workbook settings to restore, their command goes immediately after

@@ -1,5 +1,6 @@
 //! Excel shows its own theme if the workbook names a default theme version.
 
+use super::settings::modify;
 use super::*;
 use litchi_ops::{Key, Props};
 
@@ -63,6 +64,68 @@ fn a_changed_theme_replaces_the_default_theme() {
                 );
                 let undone = edit.patch().inverse().apply(edit.file()).unwrap();
                 assert_eq!(undone.to_bytes().unwrap(), bytes, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn first_color_or_font_installs_a_reversible_theme() {
+    use litchi_ops::BatchMode;
+    let blank = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let input = modify(&blank, |parts| {
+        assert!(!parts.contains_key("xl/theme/theme1.xml"));
+        for part in ["xl/_rels/workbook.xml.rels", "[Content_Types].xml"] {
+            let xml = parts.get_mut(part).unwrap();
+            xml.insert_str(xml.rfind("</").unwrap(), "<!--keep-->");
+        }
+    });
+    for eager in [true, false] {
+        let file = open_bytes_owner(input.clone(), eager);
+        for (key, value) in [
+            ("theme.color.accent1", "#4472C4"),
+            ("theme.font.major.latin", "Georgia"),
+        ] {
+            let props = || Props::new().with(Key::wire(key), value);
+            let tx = file.edit(|edit| edit.set("/", props())).unwrap();
+            let saved = tx.file().to_bytes().unwrap();
+            let reopened = open_bytes_owner(saved.clone(), eager);
+            assert_eq!(
+                reopened.set("/", props()).unwrap().to_bytes().unwrap(),
+                saved
+            );
+            assert_eq!(
+                tx.patch()
+                    .inverse()
+                    .apply(tx.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                input
+            );
+            for part in ["xl/styles.xml", "xl/worksheets/sheet1.xml"] {
+                assert_eq!(member(&saved, part), member(&input, part));
+            }
+            for part in ["xl/_rels/workbook.xml.rels", "[Content_Types].xml"] {
+                let xml = String::from_utf8(member(&saved, part)).unwrap();
+                assert!(xml.contains("<!--keep-->") && xml.contains("theme/theme1.xml"));
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let dump = reopened.dump().unwrap();
+                let replay = create(FileFormat::Xlsx)
+                    .unwrap()
+                    .batch(dump.items(), mode)
+                    .unwrap();
+                assert!(
+                    replay
+                        .file()
+                        .root()
+                        .unwrap()
+                        .view()
+                        .format()
+                        .unwrap()
+                        .any(|p| p.key() == key && p.to_string() == value)
+                );
             }
         }
     }
