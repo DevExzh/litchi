@@ -241,11 +241,8 @@ pub(super) fn character_targets(
         .chain(mark)
 }
 
-pub(super) fn uniform_character<'a>(
-    paragraphs: impl IntoIterator<Item = &'a Paragraph>,
-    key: RunKey,
-) -> Option<Value<'a>> {
-    let mut targets = paragraphs.into_iter().flat_map(character_targets);
+pub(super) fn uniform_character<'a>(paragraphs: &'a [Paragraph], key: RunKey) -> Option<Value<'a>> {
+    let mut targets = paragraphs.iter().flat_map(character_targets);
     let first = targets.next()??;
     let reported = run_value(first, key)?;
     targets
