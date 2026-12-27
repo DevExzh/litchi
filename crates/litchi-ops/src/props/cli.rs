@@ -23,7 +23,8 @@ impl<'a> Props<'a> {
         Ok(props)
     }
 
-    /// An untyped decimal token. Check for an explicit type in either order.
+    /// A command-line decimal. Even an explicitly typed number may need
+    /// the original spelling of an equal stored value.
     #[cfg(any(
         feature = "xls",
         feature = "xlsx",
@@ -36,14 +37,15 @@ impl<'a> Props<'a> {
             .iter()
             .find(|(key, _)| matches!(key.0, KeyRepr::CliValue(_) | KeyRepr::OwnedCliValue(_)))?;
         let text = value.as_text()?;
-        (crate::import::number_syntax(text)
-            && !self.iter().any(|(key, _)| key.eq_ignore_ascii_case("type")))
-        .then_some(text)
+        crate::import::number_syntax(text).then_some(text)
     }
 
     #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
     pub(crate) fn cell_number(&self) -> Option<(f64, &str)> {
         let token = self.cell_decimal()?;
+        if self.iter().any(|(key, _)| key.eq_ignore_ascii_case("type")) {
+            return None;
+        }
         Some((crate::import::workbook_number(token.parse().ok()?)?, token))
     }
 }

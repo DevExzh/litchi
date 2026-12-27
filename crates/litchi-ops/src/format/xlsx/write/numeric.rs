@@ -67,7 +67,7 @@ pub(super) fn set(
             content: xlsx::Cell::Value(Value::Number(stored)),
             ..
         } = sheet.state(at).map_err(native_error)?
-        && number.as_f64() == stored.as_f64()
+        && crate::import::same_decimal(number.as_str().trim(), stored.as_str().trim())
     {
         return Ok(());
     }

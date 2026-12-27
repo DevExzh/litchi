@@ -403,8 +403,8 @@ impl CellAssignments {
         };
         if let Some((new_value, mut new_text)) = replacement {
             if cell.value == new_value
-                && let CellValue::Number(n) = &new_value
-                && cell.text.parse::<f64>().is_ok_and(|stored| stored == *n)
+                && matches!(new_value, CellValue::Number(_))
+                && crate::import::same_decimal(&cell.text, &new_text)
             {
                 new_text.clone_from(&cell.text);
             }

@@ -32,6 +32,9 @@ fn cell_values_distinguish_cli_numbers_from_text_and_json() {
         set("A1", &["value=+3"]);
         assert_eq!(kind("A1"), "number", "{ext}");
         let before = std::fs::read(file).unwrap();
+        for pair in [["type=number", "value=3.00"], ["value=3.00", "type=number"]] {
+            assert_eq!(set("A1", &pair)["results"][0]["changed"], false, "{ext}");
+        }
         let report = set("A1", &["value=3.00"]);
         assert_eq!(report["results"][0]["changed"], false, "{ext}: {report}");
         assert_eq!(before, std::fs::read(file).unwrap(), "{ext}");

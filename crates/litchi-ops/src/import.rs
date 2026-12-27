@@ -92,6 +92,10 @@ use crate::error::{Error as UnifiedError, Result};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use litchi_sheet_text::delimited::{Dialect, Tokenizer, declared_delimiter};
 
+#[cfg(any(feature = "numbers", feature = "ods", feature = "xlsx"))]
+mod decimal;
+#[cfg(any(feature = "numbers", feature = "ods", feature = "xlsx"))]
+pub(crate) use decimal::same_decimal;
 #[cfg(test)]
 mod tests;
 
@@ -903,7 +907,7 @@ fn matches_decimal(token: &str, value: f64, allow_exact: bool) -> bool {
         return false;
     }
     let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
-    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
+    let mantissa = unsigned.split_once(['e', 'E']).map_or(unsigned, |(m, _)| m);
     if value == 0.0 {
         return mantissa.bytes().all(|b| matches!(b, b'.' | b'0'));
     }
@@ -912,35 +916,10 @@ fn matches_decimal(token: &str, value: f64, allow_exact: bool) -> bool {
     if value.is_normal() && mantissa.len() <= f64::DIGITS as usize {
         return true;
     }
-    let Ok(exponent) = exponent.parse::<i64>() else {
-        return false;
-    };
-    let integer_digits = mantissa.find('.').unwrap_or(mantissa.len());
-    let leading = mantissa
-        .bytes()
-        .filter(|&b| b != b'.')
-        .take_while(|&b| b == b'0')
-        .count();
-    let matches = |spelling: &str| {
-        let Some((digits, power)) = spelling.split_once('e') else {
-            return false;
-        };
-        // The callers bound the token length before parsing.
-        exponent.checked_add(integer_digits as i64 - leading as i64 - 1) == power.parse().ok()
-            && mantissa
-                .trim_end_matches(['.', '0'])
-                .bytes()
-                .filter(|&b| b != b'.')
-                .skip(leading)
-                .eq(digits
-                    .trim_end_matches(['.', '0'])
-                    .bytes()
-                    .filter(|&b| b != b'.'))
-    };
     // Every finite binary64 is a multiple of 2^-1074. This fixed precision
     // covers its exact expansion independently of the input length.
-    matches(&format!("{:e}", value.abs()))
-        || (allow_exact && matches(&format!("{:.1074e}", value.abs())))
+    same_decimal(unsigned, &format!("{:e}", value.abs()))
+        || (allow_exact && same_decimal(unsigned, &format!("{:.1074e}", value.abs())))
 }
 
 fn digits(bytes: &[u8], index: &mut usize) -> usize {
