@@ -643,6 +643,15 @@ fn array_members_keep_their_distinct_caches_in_the_dump() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/microsoft-office/excel/excel-formula-owners.xls");
     let file = litchi_ops::open(path).unwrap();
+    for (at, owner) in [
+        ("A4", "SEQUENCE(3,2,10,2)"),
+        ("D4", "FILTER(Sheet1!A4:B7,Sheet1!A4:A7>=4)"),
+    ] {
+        assert_eq!(
+            property(&file, &format!("/sheet[2]/{at}"), "formula").as_deref(),
+            Some(owner)
+        );
+    }
     let dump = file.dump().unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let replay = create(FileFormat::Xls)
