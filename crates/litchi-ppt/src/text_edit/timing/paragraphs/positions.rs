@@ -66,10 +66,6 @@ impl Positions {
     /// Unicode scalars using the same budget for the entire edit.
     pub(super) fn align(old: &Part<'_>, new: &Part<'_>, budget: &mut usize) -> Self {
         let mut map = Self::default();
-        if old.text == new.text {
-            map.copy(old.start..old.end(), new.start);
-            return map;
-        }
         map.align_parts(*old, *new, budget, true);
         map.copy(old.end() - 1..old.end(), new.end() - 1);
         map

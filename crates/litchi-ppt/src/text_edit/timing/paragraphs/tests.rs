@@ -465,3 +465,15 @@ fn replacements_are_included_only_between_two_surviving_characters() {
         );
     }
 }
+
+#[test]
+fn a_trailing_mark_alone_cannot_keep_an_erased_word_alive() {
+    let old = units(&["head red"]);
+    let new = units(&["head"]);
+    for edits in [vec![], vec![(4, 8, 4)]] {
+        assert_eq!(
+            super::follow_matches(&old, &new, &[(5, 9), (0, 9)], &edits).unwrap(),
+            [None, Some((0, 5))]
+        );
+    }
+}

@@ -75,21 +75,37 @@ pub(super) fn follow_matches(
     } else {
         destinations(&old, &new, &mut timed, &mut budget)
     };
-    // Reuse a single map for each affected paragraph.
-    // A missing paragraph is still an unsafe edit. A missing range
-    // within a surviving paragraph removes just that effect.
+    // The mark is storage for a paragraph effect, not a surviving
+    // character. PowerPoint drops effects on newly emptied paragraphs.
     let mut aligned = Vec::new();
     aligned.resize_with(old.len(), std::cell::OnceCell::new);
     let mut inside = |i: usize, a, b| {
         let from = &old[i];
         let to = new.get(places[i]?)?;
-        if from.text != to.text && a == from.start && b + 1 >= from.end() {
+        if from.text == to.text {
+            return Some(Some((
+                to.start + (a - from.start),
+                to.start + (b - from.start),
+            )));
+        }
+        if to
+            .text
+            .iter()
+            .all(|&u| char::from_u32(u32::from(u)).is_some_and(char::is_whitespace))
+        {
+            return Some(None);
+        }
+        if a == from.start && b + 1 >= from.end() {
             return Some(Some((to.start, to.end())));
         }
         let map = exact
             .as_ref()
             .unwrap_or_else(|| aligned[i].get_or_init(|| Positions::align(from, to, &mut budget)));
-        Some(map.project(a, b))
+        let mark = b == from.end() && a + 1 < b;
+        Some(
+            map.project(a, b - usize::from(mark))
+                .map(|(x, y)| (x, y + usize::from(mark && y + 1 == to.end()))),
+        )
     };
     ranges
         .iter()
@@ -163,8 +179,8 @@ impl<'a> Matches<'a> {
 
     fn find(&mut self, new: &[Part<'_>], budget: &mut usize, moves: bool) {
         let old = self.old;
-        // A cleared body keeps one blank line for every effect. No old blank
-        // line may claim it.
+        // When the entire body is cleared, no old blank line can claim
+        // the sole remaining paragraph ahead of the other paragraphs.
         if let [part] = new
             && part.text.is_empty()
         {

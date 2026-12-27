@@ -128,7 +128,6 @@ fn a_new_body_text_takes_over_the_effects_of_the_replaced_paragraphs() {
     for (value, expected) in [
         ("text=Fruit", [(0, 6); 3]),
         ("text=Fruit\rTea", [(0, 6), (6, 10), (6, 10)]),
-        ("text=", [(0, 1); 3]),
         ("text=1\r2\r3\r4", [(0, 2), (2, 4), (4, 6)]),
     ] {
         assert_eq!(ranges(&set(&source, BODY, &[value])), expected, "{value}");
@@ -377,4 +376,28 @@ fn an_erased_word_loses_its_effect_in_every_text_path() {
     }
     let lost = targeted("alpha beta gamma", [(6, 10); 3]);
     assert!(ranges(&set(&lost, FIRST, &["text=alpha gamma"])).is_empty());
+}
+
+#[test]
+fn clearing_visible_text_drops_the_effect_even_when_the_mark_remains() {
+    let source = open(TEXT);
+    // PowerPoint keeps these two effects after deleting the first
+    // paragraph's characters without deleting its mark.
+    let surviving = [(1, 22), (22, 40)];
+    replace_and_check(&source, "First bullet: apples", "", &surviving);
+    for path in [FIRST, "/slide[2]/shape[2]/paragraph[1]/run[1]"] {
+        assert_eq!(ranges(&set(&source, path, &["text="])), surviving);
+    }
+    let same = set(&source, BODY, &["text=gone\rgone\rgone"]);
+    replace_and_check(&same, "gone", "", &[]);
+    assert!(ranges(&set(&source, BODY, &["text="])).is_empty());
+}
+
+#[test]
+fn a_preexisting_empty_effect_survives_an_edit_of_another_paragraph() {
+    let source = targeted(
+        "\rFirst bullet: apples\rSecond bullet: pears\rThird bullet: tea",
+        [(0, 1), (1, 22), (22, 43)],
+    );
+    replace_and_check(&source, "First bullet: apples", "", &[(0, 1), (2, 23)]);
 }
