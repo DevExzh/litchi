@@ -244,6 +244,7 @@ enum CellOperation {
 #[derive(Debug, Default)]
 struct CellAssignments {
     payload: Option<CellOperation>,
+    inferred: Option<Box<numeric::Inferred>>,
     cell_type: Option<CellType>,
     runs: Option<xlsx::RichText>,
     bold: Option<Option<bool>>,
@@ -538,10 +539,13 @@ impl PreparedCells {
         limits: &SemanticLimits,
         editor: Option<&xlsx::Package>,
     ) -> Result<Self> {
-        let operation = admit_properties_with_limits(props, limits)?;
+        let mut operation = admit_properties_with_limits(props, limits)?;
         let per_target = per_target_charge(&operation, limits)?;
         let targets = admit_targets(file, target, per_target, limits, editor)?;
         let charge = targets.len().saturating_mul(per_target);
+        if let Some(number) = props.cell_number() {
+            operation.inferred = numeric::prepare(file, &targets, &operation, number)?;
+        }
         let fill_changes = prepare_fill_changes(file, &targets, &operation)?;
         let border_change = prepare_border_change(file, &targets, &operation)?;
         Ok(Self {
@@ -2892,9 +2896,13 @@ fn apply_operation(
         while let Some(target) = targets.get(index).filter(|target| target.sheet == sheet) {
             match &operation.payload {
                 Some(CellOperation::Set(content)) => {
-                    worksheet
-                        .set(target.address, content.clone())
-                        .map_err(native_error)?;
+                    numeric::set(
+                        &mut worksheet,
+                        target.address,
+                        operation.inferred.as_deref(),
+                        index,
+                        content,
+                    )?;
                 },
                 Some(CellOperation::Clear) => {
                     worksheet.clear(target.address).map_err(native_error)?;
@@ -3131,6 +3139,7 @@ pub(crate) mod dump;
 mod find;
 pub(crate) mod import;
 pub(crate) mod merge;
+mod numeric;
 #[cfg(feature = "eval")]
 pub(crate) mod refresh;
 
@@ -3258,6 +3267,9 @@ pub(crate) mod coalesce {
                             .lookup(key.as_str())
                             .is_some()
                 }) {
+                    return Ok(None);
+                }
+                if props.cell_decimal().is_some() {
                     return Ok(None);
                 }
                 let assignments = admit_properties_with_limits(props, limits)?;

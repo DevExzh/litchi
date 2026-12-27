@@ -89,7 +89,7 @@ impl Ods {
             sheet,
             at: (row, column),
             drawing: None,
-            cell: assignments.apply(existing, &node.sheet()?.name)?,
+            cell: assignments.apply(existing, &node.sheet()?.name, None)?,
             bytes: assignments.charge(),
         }))
     }

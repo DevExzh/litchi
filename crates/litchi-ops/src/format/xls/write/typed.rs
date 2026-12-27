@@ -1,25 +1,32 @@
-//! Convert an explicitly typed value before creating the BIFF cell.
+//! Convert explicitly typed BIFF cells on insertion and assignment.
 
 use super::super::runs::Runs;
-use super::{CellAssignment, CellPlan, Code, Error, NativeValue as V, Result, Xls};
+use super::{
+    CellAppearance, CellAssignment, CellPlan, Code, Error, NativeValue as V, Reference, Result,
+    SemanticLimits, WriteCommit, Xls, admit_cell_property, snapshot_limit,
+};
 use crate::format::workbook::cell_type::{self as types, CellType};
-use crate::value::Scalar;
-use crate::{Key, Props};
+use crate::{Key, PropValue, Props};
 use litchi_xls::cell_values::CellError;
+
+pub(super) fn parse(key: &str, value: &PropValue<'_>) -> Result<CellType> {
+    let (_, entry) = super::CELL_WRITE_TABLE.resolve("type")?;
+    entry
+        .prepare(super::Operation::Set, value, |_, value| {
+            CellType::of(value).ok_or_else(|| Error::new(Code::InvalidValue, types::UNKNOWN))
+        })
+        .map_err(|error| error.with_property_wire(key))
+}
 
 pub(super) fn convert(
     file: &Xls,
     key: &str,
-    kind: &str,
+    kind: CellType,
     payload: &mut CellPlan,
     format: &mut Props<'_>,
 ) -> Result<()> {
     let invalid = |message| Error::new(Code::InvalidValue, message).with_property_wire(key);
     let conflict = |message| Error::new(Code::InvalidArgument, message).with_property_wire(key);
-    let token = types::CELL_TYPE
-        .parse(kind)
-        .map_err(|_| invalid(types::UNKNOWN))?;
-    let kind = CellType::of(Some(Scalar::Token(token))).ok_or_else(|| invalid(types::UNKNOWN))?;
     let value = match std::mem::replace(&mut payload.assignment, CellAssignment::Noop) {
         CellAssignment::Value(value) => value,
         CellAssignment::Runs(runs) if kind == CellType::RichText => {
@@ -74,6 +81,7 @@ pub(super) fn convert(
         },
         (CellType::Boolean, V::Number(v)) if v == 1.0 || v == 0.0 => V::Boolean(v == 1.0),
         (CellType::Boolean, _) => return Err(bad_bool()),
+        (CellType::Error, v @ V::Error(_)) => v,
         (CellType::Error, V::Text(s)) => {
             let err = litchi_sheet::formula::ErrorValue::from_text(s.trim())
                 .and_then(|v| CellError::new(v.code()).ok())
@@ -118,4 +126,107 @@ pub(super) fn convert(
         .saturating_add(super::native_value_bytes(&result));
     payload.assignment = CellAssignment::Value(result);
     Ok(())
+}
+
+pub(super) fn text_format(file: &Xls, xf: u16) -> bool {
+    super::super::node::styles(file)
+        .is_ok_and(|styles| crate::view::sheet::display::xls(styles.formatting, xf) == "@")
+}
+
+/// Keep a simultaneous number format separate from the scalar edit, as on add.
+pub(super) fn prepare(
+    file: &Xls,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<(CellPlan, Option<CellAppearance>)> {
+    if props.get(Key::wire("type")).is_none()
+        && !(props.get(Key::wire("numberformat")).is_some()
+            && props.get(Key::wire("value")).is_some())
+    {
+        return Ok((admit_cell_property(props, limits)?, None));
+    }
+    let mut kind = None;
+    let mut values = Props::new();
+    let mut format = Props::new();
+    for (key, value) in props.iter() {
+        if key.eq_ignore_ascii_case("type") {
+            let parsed = parse(key.as_str(), value)?;
+            if kind.replace((key.as_str(), parsed)).is_some() {
+                return Err(super::duplicate_cell_property("type"));
+            }
+        } else if key.eq_ignore_ascii_case("numberformat") {
+            format.push(key.reborrow(), value.reborrow());
+        } else {
+            values.push(key.reborrow(), value.reborrow());
+        }
+    }
+    let mut plan = admit_cell_property(&values, limits)?;
+    if let Some((key, ty)) = kind {
+        if ty == CellType::RichText {
+            return Err(
+                Error::new(Code::UnsupportedProperty, "use runs to write XLS rich text")
+                    .with_property_wire(key),
+            );
+        }
+        if values.is_empty() {
+            plan.assignment = CellAssignment::Retype(ty);
+        } else {
+            convert(file, key, ty, &mut plan, &mut format)?;
+        }
+    }
+    let change = admit_cell_property(&format, limits)?;
+    plan.staged_bytes = plan.staged_bytes.saturating_add(change.staged_bytes);
+    let format = match change.assignment {
+        CellAssignment::Format(change) => Some(change),
+        _ => None,
+    };
+    Ok((plan, format))
+}
+
+pub(super) fn retype(
+    file: &Xls,
+    value: V,
+    kind: CellType,
+    format: &mut Option<CellAppearance>,
+) -> Result<V> {
+    if matches!(value, V::FormulaCache(_)) {
+        return Err(
+            Error::new(Code::UnsupportedProperty, types::STORED_FORMULA).with_property_wire("type")
+        );
+    }
+    let mut plan = CellPlan {
+        assignment: CellAssignment::Value(value),
+        staged_bytes: 0,
+    };
+    let mut style = Props::new();
+    convert(file, "type", kind, &mut plan, &mut style)?;
+    // Include the time if any value in a retyped range has one.
+    if let Some(code) = style
+        .get(Key::wire("numberformat"))
+        .and_then(|v| v.as_text())
+        && (format.is_none() || code.contains("hh"))
+    {
+        format.get_or_insert_default().number_format = Some(code.to_owned());
+    }
+    let CellAssignment::Value(next) = plan.assignment else {
+        unreachable!("scalar conversion")
+    };
+    Ok(next)
+}
+
+pub(super) fn publish(
+    file: &Xls,
+    native: litchi_xls::Commit,
+    cells: &[(usize, Reference)],
+    change: &CellAppearance,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let charge = native.patch().retained_bytes();
+    if charge > limits.max_snapshot_bytes() {
+        return Err(snapshot_limit(charge, limits.max_snapshot_bytes()));
+    }
+    let styled = native
+        .with_cell_appearance(cells, change)
+        .map_err(super::super::feature_write::native)?;
+    file.publish_features(styled, limits)
 }
