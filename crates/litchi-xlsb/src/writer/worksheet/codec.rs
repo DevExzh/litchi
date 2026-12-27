@@ -105,10 +105,17 @@ impl Worksheet {
             }
         }
 
+        // Excel groups all selected sheets, and an edit then goes to each.
+        let plain = litchi_sheet::view::View {
+            tab_selected: self.active.unwrap_or(true),
+            ..Default::default()
+        };
+        let first = self.view.as_ref().unwrap_or(&plain);
+
         writer.write_record(kind::BEGIN_WS_VIEWS, &[])?;
         writer.write_record(
             kind::BEGIN_WS_VIEW,
-            &crate::package::sheet_view::write_view_payload(self.view.as_ref(), writer.limits())?,
+            &crate::package::sheet_view::write_view_payload(Some(first), writer.limits())?,
         )?;
         if let Some(view) = &self.view {
             if let Some(pane) = &view.pane {

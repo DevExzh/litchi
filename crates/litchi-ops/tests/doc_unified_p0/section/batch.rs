@@ -531,3 +531,40 @@ fn protected_settings_keep_authorization_suggestions() {
         );
     }
 }
+
+#[test]
+fn warned_section_add_keeps_the_break_and_uses_the_staged_layout() {
+    let doc = create(FileFormat::Doc).unwrap();
+    let commands = from_bytes(
+        br#"[
+        {"command":"set","path":"/section[1]","props":{"marginLeft":"32pt"}},
+        {"command":"add","parent":"/body","type":"section","props":{"Columns":"45","titlePage":true}},
+        {"command":"set","path":"/section[1]","props":{"titlePage":true}},
+        {"command":"set","path":"/body/section[1]","props":{"marginLeft":"42pt"}}
+        ]"#,
+        &SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = doc
+            .batch_with(
+                &commands,
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        let ItemResult::Applied(item) = &commit.value()[1] else {
+            panic!("expected a section break with a warning");
+        };
+        assert!(item.changed);
+        assert_eq!(item.warnings[0].item(), Some(1));
+        assert_eq!(item.warnings[0].property_wire(), Some("Columns"));
+        let saved = reopen(commit.file());
+        assert_eq!(prop(&saved, FIRST, "marginLeft").as_deref(), Some("32pt"));
+        assert_eq!(prop(&saved, FIRST, "titlePage").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&saved, "/section[2]", "marginLeft").as_deref(),
+            Some("42pt")
+        );
+        assert_eq!(prop(&saved, "/section[2]", "titlePage"), None);
+    }
+}

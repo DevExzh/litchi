@@ -4090,7 +4090,7 @@ def audit_pages_table_hidden_axes_facade_source_topology(
             )
 
     # Keep the Buffa sidecar wholly behind the protos crate's hidden module.
-    # The generated module must be private and use the expected OUT_DIR file;
+    # The generated module must be hidden and use the expected OUT_DIR file.
     # downstream Pages code may import the strict codec, never generated
     # archive types or Prost's eager message API.
     owner_code = code[owner_path]

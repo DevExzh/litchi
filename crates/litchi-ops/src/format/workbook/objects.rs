@@ -5,7 +5,7 @@ use crate::value::ValueType;
 use std::borrow::Cow;
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
-pub(crate) mod pivot;
+pub(crate) use super::pivot;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod sparkline;
 
@@ -21,12 +21,13 @@ pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
 pub(crate) static PIVOT: &[PropSpec] = &{
-    // Keep the same property indexes and types as XLSX, without advertising edits.
-    let mut props = [pivot::PROPS[0]; 32];
+    // XLSB creation uses the XLSX property table. Existing reports remain read-only.
+    let mut props = [pivot::PROPS[0]; pivot::PROPS.len()];
     let mut i = 0;
     while i < props.len() {
         let p = &pivot::PROPS[i];
-        props[i] = PropSpec::new(p.name, p.ty);
+        props[i] = *p;
+        props[i].access.set = false;
         i += 1;
     }
     props

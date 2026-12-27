@@ -78,6 +78,7 @@ impl Span {
 
 #[derive(Clone, Debug)]
 struct ListData {
+    explicit: std::sync::OnceLock<bool>,
     part: StylePart,
     span: Span,
     levels: Vec<LevelData>,
@@ -155,6 +156,9 @@ pub struct Parts {
     stories: std::sync::OnceLock<Option<Box<super::Tree>>>,
     style_prefixes: Prefixes,
     lists: Vec<ListData>,
+    master_lists: Vec<ListData>,
+    master_position: usize,
+    label_faces: [std::sync::OnceLock<xml::Faces>; 2],
     list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     masters: Vec<MasterData>,
     regions: Vec<RegionData>,
@@ -200,7 +204,38 @@ impl Parts {
     pub fn build(body: Body<'_>) -> Result<Self> {
         let mut parts = Self::master_pages(body)?;
         scan_content(body.content, body.prefixes(), &mut parts)?;
+        // Generated body lists are appended to content.xml. Keep the
+        // master-page definitions at their original public positions.
+        if !parts.master_lists.is_empty() {
+            let view = parts.view(body);
+            let mut at = parts.lists.len();
+            while at > 0 {
+                let style = ListStyle {
+                    view,
+                    index: at - 1,
+                };
+                if style.part() != StylePart::Automatic
+                    || !style.name().is_some_and(|name| {
+                        name.starts_with(super::numbering::LIST_PREFIX)
+                            || matches!(
+                                name.trim_end_matches('_'),
+                                "litchi_Decimal" | "litchi_Bullet"
+                            )
+                    })
+                {
+                    break;
+                }
+                at -= 1;
+            }
+            parts.master_position = at;
+        }
         Ok(parts)
+    }
+
+    /// Exclude the second projection of a flat document's shared styles.
+    #[doc(hidden)]
+    pub fn shared_automatic_styles(&mut self) {
+        self.master_lists.clear()
     }
 
     /// Index the master pages without scanning any body content.
@@ -258,12 +293,17 @@ fn scan_styles(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> 
                 match (&resolved, &parent) {
                     (Some((Ns::Text, local)), Some((Ns::Office, container)))
                         if local == b"list-style"
-                            && container == b"styles"
+                            && matches!(&**container, b"styles" | b"automatic-styles")
                             && depth == 2
                             && list.is_none() =>
                     {
                         list = Some(ListData {
-                            part: StylePart::Common,
+                            explicit: Default::default(),
+                            part: if container == b"styles" {
+                                StylePart::Common
+                            } else {
+                                StylePart::Automatic
+                            },
                             span,
                             levels: Vec::new(),
                         });
@@ -395,8 +435,13 @@ fn finish_open(
             if done.span.end == u32::MAX {
                 done.span.close(start, end);
             }
-            bounded(&parts.lists, "list styles")?;
-            parts.lists.push(done);
+            let target = if done.part == StylePart::Automatic {
+                &mut parts.master_lists
+            } else {
+                &mut parts.lists
+            };
+            bounded(target, "list styles")?;
+            target.push(done);
         }
     }
     Ok(())
@@ -460,6 +505,7 @@ enum Open {
     List,
     /// A level of that list style.
     Level,
+    LevelProperties,
     /// A table of contents (index into `tocs`).
     Toc(u32),
     /// `text:index-title-template` of the open table of contents.
@@ -532,6 +578,7 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
                 },
                 Some((Ns::Text, b"list-style")) if parent == Open::AutomaticStyles => {
                     list = Some(ListData {
+                        explicit: Default::default(),
                         part: StylePart::Automatic,
                         span,
                         levels: Vec::new(),
@@ -545,9 +592,17 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
                     },
                     _ => Open::Plain,
                 },
-                Some((Ns::Style, local)) if parent == Open::Level => {
+                Some((Ns::Style, local))
+                    if parent == Open::Level
+                        || parent == Open::LevelProperties
+                            && local == b"list-level-label-alignment" =>
+                {
                     record_level_property(level.as_mut(), local, start, end);
-                    Open::Plain
+                    if local == b"list-level-properties" {
+                        Open::LevelProperties
+                    } else {
+                        Open::Plain
+                    }
                 },
                 _ if !in_body => Open::Plain,
                 Some((Ns::Text, b"tracked-changes")) => Open::Skipped,
@@ -757,6 +812,7 @@ fn close_content(
         | Open::NestedShape
         | Open::Table(_)
         | Open::ColumnGroup
+        | Open::LevelProperties
         | Open::Skipped => {},
     }
     Ok(())
@@ -775,6 +831,27 @@ impl<'a> PartsView<'a> {
     /// automatic ones of `content.xml`, each in declaration order.
     pub fn list_styles(self) -> impl ExactSizeIterator<Item = ListStyle<'a>> + 'a {
         (0..self.parts.lists.len()).map(move |index| ListStyle { view: self, index })
+    }
+
+    /// Body lists, with master-page definitions before the generated tail.
+    /// Paragraph bindings continue to use the body-only style index.
+    #[doc(hidden)]
+    pub fn definitions(self) -> impl ExactSizeIterator<Item = ListStyle<'a>> + 'a {
+        (0..self.parts.lists.len() + self.parts.master_lists.len()).map(move |i| self.definition(i))
+    }
+
+    #[inline(never)]
+    fn definition(self, i: usize) -> ListStyle<'a> {
+        let at = self.parts.master_position;
+        let masters = self.parts.master_lists.len();
+        let index = if i < at {
+            i
+        } else if i < at + masters {
+            self.parts.lists.len() + (i - at)
+        } else {
+            i - masters
+        };
+        ListStyle { view: self, index }
     }
 
     /// The list style named `name`, automatic styles first (the lookup
@@ -891,12 +968,41 @@ impl std::fmt::Debug for ListStyle<'_> {
 }
 
 impl<'a> ListStyle<'a> {
+    // A generic style is recreated by paragraph adds only while its
+    // declaration still matches the default. Check that once per style.
+    pub(in crate::body) fn edited_default(self, name: &str) -> bool {
+        matches!(
+            name.trim_end_matches('_'),
+            "litchi_Decimal" | "litchi_Bullet"
+        ) && *self
+            .data()
+            .explicit
+            .get_or_init(|| !self.view.body.implicit_list(name))
+    }
+
     fn data(self) -> &'a ListData {
-        &self.view.parts.lists[self.index]
+        let parts = self.view.parts;
+        if self.master() {
+            &parts.master_lists[self.index - parts.lists.len()]
+        } else {
+            &parts.lists[self.index]
+        }
+    }
+
+    fn storage(self) -> StylePart {
+        if self.master() {
+            StylePart::Common
+        } else {
+            self.part()
+        }
+    }
+
+    fn master(self) -> bool {
+        self.index >= self.view.parts.lists.len()
     }
 
     fn source(self) -> (&'a str, &'a Prefixes) {
-        match self.data().part {
+        match self.storage() {
             StylePart::Common => (self.view.styles_xml(), &self.view.parts.style_prefixes),
             StylePart::Automatic => (self.view.content_xml(), self.view.body.prefixes()),
         }
@@ -1093,13 +1199,27 @@ impl<'a> ListLevel<'a> {
         self.tag_attribute(self.data().properties.as_ref(), Ns::Text, "min-label-width")
     }
 
-    /// The label's font: `style:font-name`, else `fo:font-family`.
+    /// The label font family, resolving a face reference in its own part.
     #[must_use]
     pub fn font(self) -> Option<Cow<'a, str>> {
         let text = self.data().text.as_ref();
         self.tag_attribute(text, Ns::Style, "font-name")
-            .or_else(|| self.tag_attribute(text, Ns::Fo, "font-family"))
-            .or_else(|| self.tag_attribute(self.data().properties.as_ref(), Ns::Style, "font-name"))
+            .map(|name| self.resolve_font(name, self.style.storage()))
+            .or_else(|| {
+                self.tag_attribute(text, Ns::Fo, "font-family")
+                    .map(|value| {
+                        let plain = super::properties::scripts::unquote(&value);
+                        if plain.len() == value.len() {
+                            value
+                        } else {
+                            Cow::Owned(plain.to_owned())
+                        }
+                    })
+            })
+            .or_else(|| {
+                self.tag_attribute(self.data().properties.as_ref(), Ns::Style, "font-name")
+                    .map(|name| self.resolve_font(name, self.style.storage()))
+            })
     }
 
     /// `fo:font-size` of the label.
@@ -1941,6 +2061,7 @@ pub fn formula_text(mathml: &str) -> Option<String> {
     }
 }
 
+mod level_tags;
 mod regions;
 
 impl Region<'_> {

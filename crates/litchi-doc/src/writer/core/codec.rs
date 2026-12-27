@@ -90,7 +90,7 @@ pub(super) fn write_textbox_story(
 pub(super) fn build_chpx_grpprl(
     fmt: &CharacterFormatting,
     font_builder: &mut FontTableBuilder,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, WriteError> {
     let mut grp = Vec::with_capacity(16);
 
     #[inline]
@@ -187,8 +187,13 @@ pub(super) fn build_chpx_grpprl(
         push_byte(&mut grp, SPRM_C_SFXT_TEXT, effect.into());
     }
     append_extended_character_sprms(&mut grp, fmt, font_builder);
+    for value in &fmt.values {
+        let sprms = crate::body_text::plain_fragment(*value)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        grp.extend(sprms);
+    }
 
-    grp
+    Ok(grp)
 }
 
 /// The SPRMs of the extended character properties.
@@ -298,10 +303,10 @@ pub(super) fn build_revision_chpx_grpprl(
         let mut grp = build_revision_chpx_grpprl(previous, font_builder, revisions)?;
         grp.extend_from_slice(&SPRM_C_WALL.to_le_bytes());
         grp.push(1);
-        grp.extend_from_slice(&build_chpx_grpprl(fmt, font_builder));
+        grp.extend_from_slice(&build_chpx_grpprl(fmt, font_builder)?);
         grp
     } else {
-        build_chpx_grpprl(fmt, font_builder)
+        build_chpx_grpprl(fmt, font_builder)?
     };
     let Some(revisions) = revisions else {
         return Ok(grp);
@@ -476,6 +481,14 @@ pub(super) fn build_papx_grpprl(fmt: &ParagraphFormatting) -> Vec<u8> {
     }
     if let Some(position) = fmt.legacy_border_position {
         push_byte(&mut grp, SPRM_P_BRCP, position as u8);
+    }
+    // List level and list format override. Like Word, before the indents: the
+    // paragraph's own indents then replace those of the list level.
+    if let Some(ilvl) = fmt.ilvl {
+        push_byte(&mut grp, SPRM_P_ILVL, ilvl);
+    }
+    if let Some(ilfo) = fmt.ilfo {
+        push_u16(&mut grp, SPRM_P_ILFO, ilfo);
     }
     // Indents (twips). Emit legacy and modern variants. Values are signed twips.
     if let Some(dxa_left) = fmt.left_indent {
@@ -705,13 +718,6 @@ pub(super) fn build_papx_grpprl(fmt: &ParagraphFormatting) -> Vec<u8> {
         push_bool(&mut grp, SPRM_P_F_NUM_RM_INS, applied);
     }
 
-    // List numbering: ilvl (list level) and ilfo (list format override)
-    if let Some(ilvl) = fmt.ilvl {
-        push_byte(&mut grp, SPRM_P_ILVL, ilvl);
-    }
-    if let Some(ilfo) = fmt.ilfo {
-        push_u16(&mut grp, SPRM_P_ILFO, ilfo);
-    }
     if let Some(autonumbering) = &fmt.legacy_autonumbering {
         append_legacy_autonumbering(&mut grp, autonumbering);
     }

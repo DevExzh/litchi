@@ -44,6 +44,7 @@ pub(crate) struct Run {
     first_index: Option<usize>,
     styles: Vec<bool>,
     added_styles: std::collections::HashSet<String>,
+    definitions: usize,
     /// Number of children after sequential appends, by parent and kind.
     appended: [BTreeMap<NodeId, usize>; 6],
     frames: BTreeMap<NodeId, usize>,
@@ -80,6 +81,7 @@ impl Run {
             first_index: None,
             styles: Vec::new(),
             added_styles: Default::default(),
+            definitions: 0,
             appended: Default::default(),
             frames: BTreeMap::new(),
             formatting: None,
@@ -105,7 +107,10 @@ impl Run {
     }
 
     pub(crate) fn has_appends(&self) -> bool {
-        !self.frames.is_empty() || self.has_children() || !self.added_styles.is_empty()
+        self.definitions > 0
+            || !self.frames.is_empty()
+            || self.has_children()
+            || !self.added_styles.is_empty()
     }
 
     /// Only end insertions preserve the source ordinals. A later operation
@@ -129,6 +134,39 @@ impl Run {
                 Ok(EnvelopeKind::Plain)
             )
         {
+            return Ok(None);
+        }
+        if super::add_kind(node.kind_name()) == Some(Kind::AbstractNum) {
+            let cost = node.props().iter().fold(16384usize, |n, (_, v)| {
+                n.saturating_add(v.as_text().map_or(0, str::len).saturating_mul(6))
+            });
+            if self.operations != self.definitions
+                || self.base.is_flat()
+                || cost > MAX_APPEND_AUTHORED
+                || self.authored.saturating_add(cost) > MAX_RUN_AUTHORED
+            {
+                return Ok(None);
+            }
+            let path = match super::definitions::append(
+                &self.base,
+                &mut self.edit,
+                parent,
+                node,
+                self.definitions,
+                &self.limits,
+            ) {
+                // Unsupported assignments are diagnosed before any level is staged.
+                // The ordinary command can retry the remaining keys in warning mode.
+                Err(error) if error.code() == crate::Code::UnsupportedProperty => return Ok(None),
+                result => result?,
+            };
+            self.definitions += 1;
+            self.operations += 1;
+            self.authored += cost;
+            self.first_index.get_or_insert(index);
+            return Ok(Some(path));
+        }
+        if self.definitions > 0 {
             return Ok(None);
         }
         if super::add_kind(node.kind_name()) == Some(Kind::Style) {
@@ -335,6 +373,9 @@ impl Run {
     /// earlier set replaces, replaces content an earlier set edits, or
     /// would exceed the run's ceilings.
     pub(crate) fn requires_barrier(&self, plan: &Planned) -> bool {
+        if self.definitions > 0 {
+            return true;
+        }
         let plan = match plan {
             Planned::Body(p) => p,
             Planned::Style(p) => {

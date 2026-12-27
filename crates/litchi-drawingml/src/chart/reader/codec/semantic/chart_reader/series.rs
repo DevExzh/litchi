@@ -121,7 +121,7 @@ pub(crate) fn parse_series<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Result
                         series.order = required_u32_attr(e, "chart series order")?;
                     },
                     b"tx" => {
-                        series.title = parse_series_title(reader)?;
+                        series.title = parse_series_title(reader, series.index)?;
                     },
                     b"invertIfNegative" => {
                         series.invert_if_negative = parse_bool_attr(e)?;
@@ -1442,13 +1442,14 @@ fn parse_values<R: BufRead>(
 
 pub(crate) fn parse_series_title<R: BufRead>(
     reader: &mut ChartXmlReader<R>,
+    index: u32,
 ) -> Result<Option<TitleText>> {
     let mut title = None;
     let mut buf = Vec::new();
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref element)) if element.local_name().as_ref() == b"strRef" => {
-                let formula = parse_series_title_reference(reader)?;
+                let formula = parse_series_title_reference(reader, index)?;
                 set_title(
                     &mut title,
                     TitleText::Reference(DataSourceRef::new(formula)),
@@ -1483,7 +1484,8 @@ pub(crate) fn parse_series_title<R: BufRead>(
     Ok(title)
 }
 
-/// Read a series title reference and ignore its optional cached string data.
+/// Read a series title reference; its optional cached string is a detail of
+/// the source ([`crate::chart::reader::Header::series_names`]).
 ///
 /// Spreadsheet applications commonly emit both `<c:f>` and a `<c:strCache>`
 /// under `<c:strRef>`. The cache is a derived value, not a second title source;
@@ -1491,6 +1493,7 @@ pub(crate) fn parse_series_title<R: BufRead>(
 /// valid Office-produced chart as a duplicate title.
 pub(crate) fn parse_series_title_reference<R: BufRead>(
     reader: &mut ChartXmlReader<R>,
+    index: u32,
 ) -> Result<String> {
     let mut formula = None;
     let mut buf = Vec::new();
@@ -1503,6 +1506,10 @@ pub(crate) fn parse_series_title_reference<R: BufRead>(
                     ));
                 }
                 formula = Some(parse_text_element(reader, b"f")?);
+            },
+            Ok(Event::Start(ref element)) if element.local_name().as_ref() == b"v" => {
+                let text = parse_text_element(reader, b"v")?;
+                reader.series_names.push((index, text));
             },
             Ok(Event::End(ref element)) if element.local_name().as_ref() == b"strRef" => break,
             Ok(Event::Eof) => {
