@@ -1665,6 +1665,12 @@ pub(crate) fn eval_t_test(
         return Ok(CellValue::Error("#NUM!".to_string()));
     }
 
+    for sample in [&array1.values, &array2.values] {
+        if let Some(error) = sample.iter().find(|v| matches!(v, CellValue::Error(_))) {
+            return Ok(error.clone());
+        }
+    }
+
     let (vals1, vals2): (Vec<_>, Vec<_>) = if test_type == 1 {
         // A paired test drops the whole pair when either member is nonnumeric.
         if array1.values.len() != array2.values.len() {
@@ -1683,35 +1689,30 @@ pub(crate) fn eval_t_test(
         )
     };
 
-    if vals1.is_empty() || vals2.is_empty() {
+    if vals1.len() < 2 || vals2.len() < 2 {
         return Ok(CellValue::Error("#DIV/0!".to_string()));
     }
 
     let n1 = vals1.len() as f64;
     let n2 = vals2.len() as f64;
 
-    let p_val = match test_type {
+    let (t_stat, df) = match test_type {
         1 => {
             // Paired
-            if vals1.len() < 2 {
-                return Ok(CellValue::Error("#DIV/0!".into()));
-            }
             let diffs: Vec<f64> = vals1.iter().zip(vals2.iter()).map(|(a, b)| a - b).collect();
             let n = diffs.len() as f64;
             let mean_diff = diffs.iter().sum::<f64>() / n;
             let sum_sq_diff: f64 = diffs.iter().map(|&d| (d - mean_diff).powi(2)).sum();
             let var_diff = sum_sq_diff / (n - 1.0);
+            if !var_diff.is_finite() {
+                return Ok(CellValue::Error("#NUM!".into()));
+            }
             if var_diff == 0.0 {
                 return Ok(CellValue::Error("#DIV/0!".to_string()));
             }
             let t_stat = mean_diff / (var_diff / n).sqrt();
             let df = n - 1.0;
-            let dist = match StudentsT::new(0.0, 1.0, df) {
-                Ok(d) => d,
-                Err(_) => return Ok(CellValue::Error("#NUM!".to_string())),
-            };
-            let p1 = dist.sf(t_stat.abs());
-            if tails == 1 { p1 } else { 2.0 * p1 }
+            (t_stat, df)
         },
         2 => {
             // Two-sample equal variance (homoscedastic)
@@ -1722,16 +1723,14 @@ pub(crate) fn eval_t_test(
 
             let df = n1 + n2 - 2.0;
             let pooled_var = ((n1 - 1.0) * var1 + (n2 - 1.0) * var2) / df;
+            if !pooled_var.is_finite() {
+                return Ok(CellValue::Error("#NUM!".into()));
+            }
             if pooled_var == 0.0 {
                 return Ok(CellValue::Error("#DIV/0!".to_string()));
             }
             let t_stat = (mean1 - mean2) / (pooled_var * (1.0 / n1 + 1.0 / n2)).sqrt();
-            let dist = match StudentsT::new(0.0, 1.0, df) {
-                Ok(d) => d,
-                Err(_) => return Ok(CellValue::Error("#NUM!".to_string())),
-            };
-            let p1 = dist.sf(t_stat.abs());
-            if tails == 1 { p1 } else { 2.0 * p1 }
+            (t_stat, df)
         },
         3 => {
             // Two-sample unequal variance (heteroscedastic)
@@ -1747,17 +1746,20 @@ pub(crate) fn eval_t_test(
             }
             let t_stat = (mean1 - mean2) / (se1 + se2).sqrt();
             let df = (se1 + se2).powi(2) / (se1.powi(2) / (n1 - 1.0) + se2.powi(2) / (n2 - 1.0));
-            let dist = match StudentsT::new(0.0, 1.0, df) {
-                Ok(d) => d,
-                Err(_) => return Ok(CellValue::Error("#NUM!".to_string())),
-            };
-            let p1 = dist.sf(t_stat.abs());
-            if tails == 1 { p1 } else { 2.0 * p1 }
+            (t_stat, df)
         },
         _ => return Ok(CellValue::Error("#NUM!".to_string())),
     };
 
-    Ok(CellValue::Float(p_val))
+    // Overflow in the variance can leave a non-finite argument for
+    // the incomplete beta function used by StudentsT.
+    if !t_stat.is_finite() || !df.is_finite() {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
+    let Ok(dist) = StudentsT::new(0.0, 1.0, df) else {
+        return Ok(CellValue::Error("#NUM!".into()));
+    };
+    Ok(CellValue::Float(dist.sf(t_stat.abs()) * f64::from(tails)))
 }
 
 pub(crate) fn eval_binom_inv(

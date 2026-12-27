@@ -288,3 +288,21 @@ fn mround_uses_an_absolute_tolerance_at_decimal_halves() {
         }
     }
 }
+
+#[test]
+fn ttest_rejects_small_samples_and_keeps_errors() {
+    let book = mixed();
+    book.set_cell("Data", 2, 3, error("#N/A"));
+    book.set_cell("Data", 1, 3, Int(2));
+    book.set_cell("Data", 3, 3, Int(5));
+    check(
+        &book,
+        &[
+            ("TTEST(B1,B1:B3,2,2)", error("#DIV/0!")),
+            ("T.TEST(B1:B3,B1,2,3)", error("#DIV/0!")),
+            ("TTEST(C1:C3,B1:B3,2,1)", error("#N/A")),
+            ("T.TEST(B1:B3,C1:C3,2,2)", error("#N/A")),
+            ("TTEST(C1:C3,B1:B3,1,3)", error("#N/A")),
+        ],
+    );
+}
