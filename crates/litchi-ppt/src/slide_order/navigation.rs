@@ -177,16 +177,15 @@ impl Transaction {
         Ok(first)
     }
 
-    /// Return the link definitions whose targets leave the presentation.
-    /// The object scan determines whether any surviving action uses one.
-    pub(super) fn update_navigation(&self, cleanup: &mut Option<Vec<u8>>) -> Result<HashSet<u32>> {
-        let mut gone = HashSet::new();
+    /// Only locations that could change need a search for live actions.
+    pub(super) fn navigation(&self) -> Result<Navigation> {
+        let mut plan = Navigation::default();
         if self
             .structural
             .iter()
             .all(|c| matches!(c, StructuralChange::Document(..)))
         {
-            return Ok(gone);
+            return Ok(plan);
         }
         let doc = &self.working.document;
         let removing = self
@@ -201,28 +200,50 @@ impl Transaction {
         {
             return Err(Error::Refused(Refusal::SharedSlideOwner));
         }
-        let mut replacements = HashMap::new();
+
         let mut links = locations(doc).peekable();
         if links.peek().is_none() {
-            return Ok(gone);
+            return Ok(plan);
         }
         let mut order = HashMap::new();
         for (index, slide) in self.document.slides()?.iter().enumerate() {
             order.insert(slide.slide_id(), index + 1);
         }
         let original: HashSet<_> = doc.slides().iter().map(|s| s.slide_id()).collect();
+        let mut excluded = HashSet::new();
+        if let Ok(tags) = doc
+            .record()
+            .versioned_binary_tag_records(9, &self.source.limits)
+        {
+            for tag in tags
+                .iter()
+                .filter(|r| r.record_type == T::ExternalHyperlink9)
+            {
+                if let Ok((id, extension)) =
+                    crate::HyperlinkExtension::parse(tag, &self.source.limits)
+                    && extension.location_is_named_show
+                {
+                    excluded.insert(id);
+                }
+            }
+        }
+        let mut seen = HashSet::new();
         for Location {
             link: id,
             slide: target,
             number,
         } in links
         {
+            if excluded.contains(&id) || !seen.insert(id) {
+                plan.links.remove(&id);
+                continue;
+            }
             // PowerPoint leaves the ordinal unchanged for ID-based links.
             if target.is_some_and(|key| order.contains_key(&key)) {
                 continue;
             }
-            if target.is_some_and(|key| original.contains(&key)) {
-                gone.insert(id);
+            if let Some(target) = target.filter(|key| original.contains(key)) {
+                plan.links.insert(id, Change::Removed(target));
                 continue;
             }
             if target != Some(1) {
@@ -239,12 +260,64 @@ impl Transaction {
             let target = old.slide_id();
             match order.get(&target) {
                 None => {
-                    gone.insert(id);
+                    plan.links.insert(id, Change::Removed(target));
                 },
                 Some(&new) if Some(new) != number => {
-                    replacements.insert(id, (target, new));
+                    plan.links.insert(id, Change::Moved(target, new));
                 },
                 _ => {},
+            }
+        }
+        Ok(plan)
+    }
+}
+
+enum Change {
+    Removed(u32),
+    Moved(u32, usize),
+}
+
+#[derive(Default)]
+pub(super) struct Navigation {
+    links: HashMap<u32, Change>,
+    owners: HashMap<u32, u32>,
+}
+
+impl Navigation {
+    pub(super) fn is_empty(&self) -> bool {
+        self.links.is_empty()
+    }
+
+    pub(super) fn observe(&mut self, id: u32, data: &[u8], owner: u32) {
+        if !self.links.contains_key(&id) {
+            return;
+        }
+        if crate::InteractiveInfoAtom::parse_payload(data).is_ok_and(|atom| {
+            atom.action == crate::InteractionAction::Hyperlink
+                && atom.link_target == crate::InteractionLinkTarget::SlideNumber
+        }) {
+            self.owners.entry(id).or_insert(owner);
+        } else {
+            // A shared definition with conflicting actions is ambiguous.
+            self.links.remove(&id);
+        }
+    }
+
+    pub(super) fn finish(
+        self,
+        doc: &document_structure::Snapshot,
+        cleanup: &mut Option<Vec<u8>>,
+    ) -> Result<()> {
+        let mut replacements = HashMap::new();
+        for (id, change) in self.links {
+            if !self.owners.contains_key(&id) {
+                continue;
+            }
+            match change {
+                Change::Removed(_target) => return Err(Error::Refused(Refusal::SharedSlideOwner)),
+                Change::Moved(target, new) => {
+                    replacements.insert(id, (target, new));
+                },
             }
         }
         if !replacements.is_empty()
@@ -253,7 +326,7 @@ impl Transaction {
         {
             *cleanup = Some(updated);
         }
-        Ok(gone)
+        Ok(())
     }
 }
 

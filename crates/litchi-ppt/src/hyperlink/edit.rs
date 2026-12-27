@@ -161,6 +161,17 @@ impl Click {
 
 /// The slide a slide link's location (`slideId,slideNumber,title`) names.
 fn slide_of(definition: &Hyperlink, slide_ids: &[u32]) -> Option<Position> {
+    if definition
+        .extension
+        .as_ref()
+        .is_some_and(|e| e.location_is_named_show)
+        || definition
+            .target
+            .as_ref()
+            .is_some_and(|target| !target.is_empty())
+    {
+        return None;
+    }
     let location = definition.location.as_deref()?;
     let mut fields = location.split(',');
     let id = fields.next()?.trim().parse::<u32>().ok()?;

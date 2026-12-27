@@ -26,6 +26,8 @@ pub(super) fn tag_version(mut payload: &[u8]) -> Option<u8> {
 
 #[derive(Default)]
 struct Uses {
+    navigation: super::navigation::Navigation,
+    owner: u32,
     objects: HashSet<u32>,
     links: HashSet<u32>,
     sounds: HashSet<u32>,
@@ -34,12 +36,19 @@ struct Uses {
 }
 
 impl Uses {
+    fn action(&mut self, data: &[u8]) -> Result<()> {
+        let id = read_payload_u32(data, 4)?;
+        self.links.insert(id);
+        self.sounds.insert(read_payload_u32(data, 0)?);
+        self.navigation.observe(id, data, self.owner);
+        Ok(())
+    }
+
     fn outline(&mut self, record: &crate::Record) -> Result<()> {
         if record.record_type == T::InteractiveInfo {
             for atom in &record.children {
                 if atom.record_type == T::InteractiveInfoAtom {
-                    self.links.insert(read_payload_u32(&atom.data, 4)?);
-                    self.sounds.insert(read_payload_u32(&atom.data, 0)?);
+                    self.action(&atom.data)?;
                 }
             }
         }
@@ -61,9 +70,7 @@ impl Uses {
                 return Ok(());
             },
             T::InteractiveInfoAtom => {
-                self.sounds.insert(read_payload_u32(data, 0)?);
-                self.links.insert(read_payload_u32(data, 4)?);
-                return Ok(());
+                return self.action(data);
             },
             T::SSSlideInfoAtom => {
                 self.sounds.insert(read_payload_u32(data, 4)?);
@@ -127,7 +134,7 @@ impl Transaction {
         }
         let mut editor = None;
         let mut cleanup = self.without_orphaned_notes(&mut editor)?;
-        let destinations = self.update_navigation(&mut cleanup)?;
+        let navigation = self.navigation()?;
         if !doc
             .record()
             .children
@@ -136,7 +143,10 @@ impl Transaction {
         {
             return self.publish_cleanup(cleanup);
         }
-        let mut live = Uses::default();
+        let mut live = Uses {
+            navigation,
+            ..Uses::default()
+        };
         let mut gone = Uses::default();
         let depth = self.working.limits.max_depth().min(64);
         let mut kept: HashSet<_> = self
@@ -168,6 +178,7 @@ impl Transaction {
         // have equal standing with those of slides already on disk.
         for change in &self.structural {
             if let StructuralChange::Insert(insert) = change {
+                live.owner = read_payload_u32(&insert.payload.group[0].data, 0)?;
                 for r in &insert.payload.group {
                     live.outline(r)?;
                 }
@@ -178,7 +189,8 @@ impl Transaction {
             None => super::records_of(&self.working)?,
         };
         let mut pages: Vec<_> = Vec::new();
-        for page in self.inserted_records.values() {
+        for (&id, page) in &self.inserted_records {
+            live.owner = id;
             live.scan(page, depth)?;
         }
         for id in editor.persist_ids() {
@@ -204,7 +216,8 @@ impl Transaction {
             let mut active = true;
             for r in &list.children {
                 if r.record_type == T::SlidePersistAtom && matches!(list.instance, 0 | 2) {
-                    active = kept.contains(&read_payload_u32(&r.data, 0)?);
+                    live.owner = read_payload_u32(&r.data, 0)?;
+                    active = kept.contains(&live.owner);
                 }
                 if active {
                     live.outline(r)?;
@@ -259,8 +272,9 @@ impl Transaction {
         // Most edits keep every reference on the page they change. Look
         // there first and at the other pages only for those still missing.
         pages.sort_by_key(|(id, _)| !touched.contains(id));
-        for (_, page) in pages {
-            if destinations.is_empty()
+        for (id, page) in pages {
+            live.owner = id;
+            if live.navigation.is_empty()
                 && gone.objects.is_subset(&live.objects)
                 && gone.links.is_subset(&live.links)
                 && gone.sounds.is_subset(&live.sounds)
@@ -269,10 +283,7 @@ impl Transaction {
             }
             live.scan(page, depth)?;
         }
-        if !destinations.is_disjoint(&live.links) {
-            return Err(super::Error::Refused(super::Refusal::SharedSlideOwner));
-        }
-        gone.links.extend(destinations);
+        live.navigation.finish(doc, &mut cleanup)?;
         gone.objects.retain(|id| !live.objects.contains(id));
         gone.links.retain(|id| !live.links.contains(id));
         // Actions, animations and transitions refer directly to the sound

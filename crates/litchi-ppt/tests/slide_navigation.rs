@@ -234,3 +234,50 @@ fn dangling_and_unknown_subaddresses_do_not_follow_ordinals() {
         edit.commit().unwrap();
     }
 }
+
+fn after_move(bytes: &[u8]) -> Package {
+    let source = Package::from_bytes(bytes).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.move_slide(Position::new(4), Position::new(0)).unwrap();
+    edit.commit().unwrap().into_package()
+}
+
+#[test]
+fn unused_ordinal_definition_and_stale_cache_are_opaque() {
+    let bytes = with_location("001", true);
+    let source = Package::from_bytes(&bytes).unwrap();
+    let moved = after_move(&bytes);
+    assert_eq!(
+        moved.presentation().unwrap().hyperlinks().unwrap(),
+        source.presentation().unwrap().hyperlinks().unwrap()
+    );
+}
+
+#[test]
+fn named_show_flag_or_non_slide_action_excludes_a_numeric_location() {
+    for flag in [false, true] {
+        let mut bytes = with_location("001", false);
+        // The active text link is definition 31. Change either its action
+        // target or its PowerPoint 9 named-show bit, independently.
+        let key: &[u8] = if flag {
+            &[
+                0, 0, 211, 15, 4, 0, 0, 0, 31, 0, 0, 0, 0, 0, 24, 16, 4, 0, 0, 0,
+            ]
+        } else {
+            &[
+                0, 0, 243, 15, 16, 0, 0, 0, 0, 0, 0, 0, 31, 0, 0, 0, 4, 0, 0, 0,
+            ]
+        };
+        let at = bytes.windows(key.len()).position(|b| b == key).unwrap() + key.len();
+        bytes[at] = if flag { 3 } else { 6 };
+        let source = Package::from_bytes(&bytes).unwrap();
+        let moved = after_move(&bytes);
+        assert_eq!(
+            moved.presentation().unwrap().hyperlinks().unwrap(),
+            source.presentation().unwrap().hyperlinks().unwrap()
+        );
+        let mut edit = source.edit().unwrap();
+        edit.remove_slide(Position::new(4)).unwrap();
+        edit.commit().unwrap();
+    }
+}
