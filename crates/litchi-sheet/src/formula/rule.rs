@@ -1,5 +1,5 @@
 //! Excel formula restrictions for conditional formatting and data validation.
-use super::{BinaryOp, Expr, Function, Target, functions, text};
+use super::{BinaryOp, Expr, Function, SheetScope, Target, functions, text};
 use litchi_core::FileFormat;
 
 /// Why a rule containing this expression would be rejected on opening.
@@ -27,9 +27,13 @@ pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
                         && matches!(&**right, Expr::Paren(_))) => {
                     Some("Excel does not accept an intersection in this rule formula")
                 },
+                // Sheet2!A1:A5 is an area. A sheet qualifier after
+                // the colon requires Excel to evaluate a range operator.
                 Expr::Binary(BinaryOp::Range, first, last)
                     if (format == FileFormat::Xlsx || (format == FileFormat::Xlsb && restricted))
-                        && !(cell(first) && cell(last)) =>
+                        && (!(cell(first) && cell(last))
+                            || (format == FileFormat::Xlsx
+                                && matches!(&**last, Expr::Reference(r) if r.scope != SheetScope::Local))) =>
                 {
                     Some("Excel does not accept this range operator in a rule formula")
                 },
@@ -76,4 +80,28 @@ pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
         return Some("write the function name immediately before its opening parenthesis");
     }
     refusal(format, &expr)
+}
+
+#[test]
+fn xlsx_area_and_range_operator_have_different_sheet_qualifiers() {
+    use litchi_core::FileFormat::Xlsx;
+    for text in [
+        "A1:Sheet2!A5",
+        "Sheet2!A1:Sheet1!A5",
+        "Sheet2!A1:Sheet2!A5",
+        "SUM(Sheet2!A1:Sheet2!A5)>1",
+        "'My Sheet'!A1:'My Sheet'!A5",
+    ] {
+        assert!(text_refusal(Xlsx, text).is_some(), "{text}");
+    }
+    for text in [
+        "Sheet2!A1 : A5",
+        "A1 : B1",
+        "Sheet2!A1:A5",
+        "SUM('My Sheet'!$A$1:$A$5)>1",
+        "A1:B5",
+        "COUNTIF(Sheet2!$A:$A,A1)>1",
+    ] {
+        assert_eq!(text_refusal(Xlsx, text), None, "{text}");
+    }
 }
