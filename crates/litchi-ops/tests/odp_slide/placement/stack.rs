@@ -246,3 +246,71 @@ fn mixed_indices_follow_impress_when_moving_the_last_drawing_to_the_back() {
         assert_eq!(actual, expected, "{indices}");
     }
 }
+
+fn tree(file: &File) -> String {
+    fn names(objects: &[litchi_odp::scene::Object]) -> String {
+        objects
+            .iter()
+            .map(|obj| {
+                let mut name = obj.name().unwrap().to_owned();
+                if !obj.children().is_empty() {
+                    name.push_str(&format!("({})", names(obj.children())));
+                }
+                name
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+    let reopened = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    let scene = litchi_odp::scene::Scene::parse(&xml(&reopened)).unwrap();
+    names(scene.pages()[1].objects())
+}
+
+fn group(name: &'static str, shapes: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/slide[2]".into());
+    item.kind = Some("group".into());
+    item.props = Some(Props::from_wire([("shapes", shapes), ("name", name)]));
+    item
+}
+
+#[test]
+fn grouping_indexed_siblings_is_independent_of_failed_neighbors() {
+    let body: String = [3, 2, 0, 1]
+        .into_iter()
+        .enumerate()
+        .map(|(i, z)| drawing(&i.to_string(), Some(z)))
+        .collect();
+    let deck = page(&body);
+    let p = group("P", "3,4");
+    let q = group("Q", "1,2");
+    let mut meta = BatchItem::new("meta");
+    meta.dump_version = Some(2);
+    let first = deck.apply(p.clone()).unwrap();
+    let single = first.file().apply(q.clone()).unwrap();
+    let expected = "Q(P(2,3),1),0";
+    assert_eq!(tree(single.file()), expected);
+    for between in [
+        None,
+        Some(group("junk", "1,1")),
+        Some(set("/slide[2]/shape[9]", &[("name", "bad")])),
+    ] {
+        let mut items = vec![meta.clone(), p.clone()];
+        items.extend(between);
+        items.push(q.clone());
+        for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+            let result = deck.batch(&items, mode);
+            if items.len() == 4 && mode == BatchMode::Atomic {
+                assert_eq!(result.err().unwrap().item(), Some(2));
+                continue;
+            }
+            let commit = result.unwrap();
+            if items.len() == 4 {
+                assert!(
+                    matches!(&commit.value()[2],litchi_ops::ItemResult::Failed(e) if e.item()==Some(2))
+                );
+            }
+            assert_eq!(tree(commit.file()), expected);
+        }
+    }
+}

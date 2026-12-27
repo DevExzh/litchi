@@ -320,7 +320,9 @@ impl Run {
         let Item::Slide(page) = *slide.item() else {
             return None;
         };
-        if !replay
+        // Grouping normalizes all indexed siblings. Later positions must
+        // resolve against that result even in a dump-version batch.
+        if (!replay || kind == Kind::Group)
             && (node.props().get(crate::Key::wire("zorder")).is_some()
                 || self.append.is_none()
                     && slide
