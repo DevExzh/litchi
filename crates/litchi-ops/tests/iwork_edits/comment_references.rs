@@ -1,6 +1,6 @@
 //! Change only comment links in native packages. Their headers remain intact.
 
-use super::{File, fixture, open_bytes};
+use super::{File, fixture, open_bytes, property};
 use litchi_iwa_archive::{
     Limits, SourceCatalog,
     iwa::{Archive, SnappyStream},
@@ -142,4 +142,21 @@ fn roots_may_share_an_author_or_reply() {
         0xc7,
     );
     assert!(file.validate().unwrap().is_valid());
+}
+
+#[test]
+fn a_missing_author_does_not_hide_another_cells_comment() {
+    let file = alter(
+        "numbers/comment-compat-native-multiroot.numbers",
+        "Index/Tables/DataList.iwa",
+        905277,
+        b"\x1a\x04\x08\x9b\xa0\x37",
+        5,
+        0x17,
+    );
+    assert_eq!(property(&file, "/sheet[1]/table[1]/B2", "comment"), None);
+    assert_eq!(
+        property(&file, "/sheet[1]/table[1]/B3", "comment").as_deref(),
+        Some("Native second root")
+    );
 }

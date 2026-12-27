@@ -734,7 +734,7 @@ pub(crate) struct Cells {
     axis_items: std::sync::OnceLock<Box<[super::tree::Item]>>,
     /// The table's cell comments, read on the first cell item:
     /// `(position, text)` in row-major order.
-    comments: std::sync::OnceLock<Box<[(At, String)]>>,
+    comments: std::sync::OnceLock<Option<Box<[(At, String)]>>>,
 }
 
 impl Cells {
@@ -758,28 +758,30 @@ impl Cells {
         }
     }
 
-    /// The comment text of the cell at `position`, if any. A table whose
-    /// comment list is empty costs one model and list decode; a comment
-    /// graph the leaf cannot read lists no comment.
-    fn comment(&self, package: &Package, position: At) -> Option<&str> {
+    /// A broken link can invalidate the table-wide inventory. Only then
+    /// resolve individual comments as their cached cell items are built.
+    fn comment(&self, package: &Package, position: At) -> Option<Value<'static>> {
         let comments = self.comments.get_or_init(|| {
-            package
-                .table_cell_comments(
-                    SheetSelector::index(self.sheet),
-                    TableSelector::index(self.table),
-                )
-                .map(|comments| {
-                    comments
-                        .into_iter()
-                        .map(|(at, comment)| (at, comment.text().to_owned()))
-                        .collect()
-                })
-                .unwrap_or_default()
+            match package.table_cell_comments(self.sheet, self.table) {
+                Ok(all) => Some(
+                    all.into_iter()
+                        .map(|(at, c)| (at, c.text().to_owned()))
+                        .collect(),
+                ),
+                Err(litchi_numbers::cell::comment::Error::InvalidSource { .. }) => None,
+                Err(_) => Some(Box::default()),
+            }
         });
-        comments
-            .binary_search_by(|(at, _)| at.cmp(&position))
-            .ok()
-            .map(|index| comments[index].1.as_str())
+        let Some(comments) = comments else {
+            let comment = package
+                .table_cell_comment(self.sheet, self.table, position)
+                .ok()??;
+            return text(Some(comment.text()));
+        };
+        let index = comments
+            .binary_search_by_key(&position, |(at, _)| *at)
+            .ok()?;
+        text(Some(&comments[index].1))
     }
 
     /// The first row slot.
@@ -932,7 +934,7 @@ impl Cells {
             .prop("value", value)
             .prop("formula", formula)
             .prop("cachedValue", cell.formula_cache().and_then(stored_result))
-            .prop("comment", text(comment))
+            .prop("comment", comment)
             .prop("merge", region.map(|region| region_ref(*region).into()))
             .prop(
                 "mergeAnchor",
