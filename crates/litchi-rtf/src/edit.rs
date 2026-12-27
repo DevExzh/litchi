@@ -8749,7 +8749,9 @@ fn scan_run_sources(
                     ));
                 }
                 paragraph = paragraph.saturating_add(1);
-                position = paragraphs.get(paragraph).map_or(0, |p| p.text_range().start);
+                position = paragraphs
+                    .get(paragraph)
+                    .map_or(0, |p| p.text_range().start);
                 run = 0;
                 run_offset = 0;
                 run_source_start = None;
@@ -8763,7 +8765,10 @@ fn scan_run_sources(
                 unicode_skip = (*value).max(0) as usize;
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
-                if inline_anchor && run_offset == 0 => position += 1,
+                if inline_anchor && run_offset == 0 =>
+            {
+                position += 1
+            },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineBreak(_))
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineHeight(_)) => {

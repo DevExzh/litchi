@@ -724,3 +724,14 @@ proptest::proptest! {
         }
     }
 }
+
+#[test]
+fn resolved_comment_ends_follow_paragraphs_line_breaks_and_unicode() {
+    let file = open(br"{\rtf1\ansi\pard {\*\bkmkstart Prev}First{\*\bkmkend Prev}\par\pard {\*\bkmkstart A}Next\line {\b \u937?}{\*\atrfstart 07}{\*\bkmkend A}{\*\atrfend 7} Last{\*\atnid AM}\chatn{\*\annotation{\*\atnref 7}Old}\par}");
+    let next = run(
+        &file,
+        r#"[{"command":"add","parent":"/body/p[2]/r[2]","type":"pagebreak"}]"#,
+    );
+    assert_eq!(ranges(&next), ranges(&file));
+    assert!(source(&next).contains(r"{\*\atrfend 7}{\page}"));
+}
