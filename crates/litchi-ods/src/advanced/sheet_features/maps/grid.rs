@@ -257,6 +257,40 @@ pub(super) fn check(
     Ok(())
 }
 
+fn default_change(
+    styles: &mut Styles,
+    xml: &str,
+    span: &super::Span,
+    name: &str,
+    changes: &mut Vec<Change>,
+) -> Result<()> {
+    let ordinary = styles.select(name, "", "")?;
+    if ordinary != name {
+        changes.push(splice::assignment(
+            xml,
+            span,
+            "table:default-cell-style-name",
+            true,
+            &ordinary,
+        )?);
+    }
+    Ok(())
+}
+
+fn value_field(key: &str) -> bool {
+    key == "table:formula" || key.starts_with("office:") || key == "calcext:value-type"
+}
+
+fn cell_text<'a>(
+    (xml, spans, i): (&'a str, &'a [super::Span], usize),
+) -> impl Iterator<Item = &'a str> {
+    super::super::drawing::descendants(spans, i)
+        .filter(move |(_, s)| {
+            s.parent == Some(i) && s.namespace.as_deref() == Some(super::super::TEXT)
+        })
+        .map(|(_, s)| &xml[s.start..s.end])
+}
+
 // Splitting a run may move its drawings or notes. Only compare actual
 // cell values, formulas and their text, once per physical interval.
 fn same_payload(
@@ -268,19 +302,10 @@ fn same_payload(
     }
     let attrs = |tag: &str| -> Result<_> {
         let (_, mut attrs, _) = super::super::tag_parts(tag)?;
-        attrs.retain(|(name, _)| name == "table:formula" || name.starts_with("office:"));
+        attrs.retain(|(name, _)| value_field(name));
         Ok(attrs)
     };
-    fn text<'a>(
-        (xml, spans, i): (&'a str, &'a [super::Span], usize),
-    ) -> impl Iterator<Item = &'a str> {
-        super::super::drawing::descendants(spans, i)
-            .filter(move |(_, s)| {
-                s.parent == Some(i) && s.namespace.as_deref() == Some(super::super::TEXT)
-            })
-            .map(|(_, s)| &xml[s.start..s.end])
-    }
-    Ok((tag(a) == tag(b) || attrs(tag(a))? == attrs(tag(b))?) && text(a).eq(text(b)))
+    Ok((tag(a) == tag(b) || attrs(tag(a))? == attrs(tag(b))?) && cell_text(a).eq(cell_text(b)))
 }
 
 #[cold]
@@ -328,14 +353,7 @@ fn walk(
         let span = &spans[c.span];
         if let Some(name) = attribute(xml, span, DEFAULT)? {
             if !measure && !inspect && styles.mapped(&name) {
-                let ordinary = styles.select(&name, "", "")?;
-                edits.edits.push(splice::assignment(
-                    xml,
-                    span,
-                    "table:default-cell-style-name",
-                    true,
-                    &ordinary,
-                )?);
+                default_change(styles, xml, span, &name, &mut edits.edits)?;
             }
             defaults.push((c.first, c.first.saturating_add(c.repeat), name));
         }
@@ -419,11 +437,25 @@ fn walk(
                 })
                 .unwrap_or("");
             let key = "table:style-name";
-            let current = s
-                .map(|s| attribute(xml, s, key.as_bytes()))
-                .transpose()?
-                .flatten()
-                .unwrap_or_default();
+            let current = if let Some(cell) = cell {
+                let span = &spans[cell.span];
+                if let Some(cells) = &mut edits.cells {
+                    // Record only populated intervals while reading the assignment.
+                    // A style name can itself contain "value" or "formula".
+                    let (_, attrs, _) = super::super::tag_parts(&xml[span.start..span.tag_end])?;
+                    if attrs.iter().any(|(k, _)| value_field(k))
+                        || cell_text((xml, spans, cell.span)).next().is_some()
+                    {
+                        cells.push(((first, col, end, next), cell.span));
+                    }
+                    attrs.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+                } else {
+                    attribute(xml, span, key.as_bytes())?
+                }
+            } else {
+                None
+            }
+            .unwrap_or_default();
             if measure {
                 let mut count = u64::from(next - col) * u64::from(end - first);
                 let occupied = if let Some(s) = s {
@@ -468,18 +500,6 @@ fn walk(
                 }
                 continue;
             }
-            if let Some(cells) = &mut edits.cells
-                && let Some(cell) = cell
-            {
-                let span = &spans[cell.span];
-                let tag = &xml[span.start..span.tag_end];
-                if tag.contains(":formula")
-                    || tag.contains("value")
-                    || xml[span.tag_end..span.close_start].contains("<text:")
-                {
-                    cells.push(((first, col, end, next), cell.span));
-                }
-            }
             let mut maps = String::new();
             if let Mode::Coverage(covered) = &mut mode {
                 let mut remaining = styles.actual(&current, default);
@@ -523,17 +543,12 @@ fn walk(
                     changes.push(splice::assignment(xml, s, key, !current.is_empty(), &name)?);
                 }
                 let original = col == cell.first && run.is_some_and(|r| first == r.first);
-                split(
-                    grid,
-                    edits,
-                    &mut changes,
-                    at,
-                    cell,
-                    next - col,
-                    COLS,
-                    original,
-                    &mut copies,
-                )?;
+                if !original {
+                    for item in super::super::drawing::anchor::objects(grid.spans, cell.span) {
+                        changes.push((item.start..item.end, Fragment::deletion()));
+                    }
+                }
+                split(grid, edits, &mut changes, at, cell, next - col, &mut copies)?;
                 if cell.first.saturating_add(cell.repeat) == next {
                     if !copies.bytes().is_empty() {
                         changes.push((
@@ -559,14 +574,7 @@ fn walk(
         }
         if let (Some(s), Some(run)) = (row, run) {
             if let Some(parent) = parent.as_deref().filter(|name| styles.mapped(name)) {
-                let ordinary = styles.select(parent, "", "")?;
-                changes.push(splice::assignment(
-                    xml,
-                    s,
-                    "table:default-cell-style-name",
-                    true,
-                    &ordinary,
-                )?);
+                default_change(styles, xml, s, parent, &mut changes)?;
             }
             if let Some((a, b)) = trimmed {
                 changes.push((a..b, Fragment::deletion()));
@@ -586,8 +594,6 @@ fn walk(
                 0,
                 run,
                 end - first,
-                ROWS,
-                true,
                 &mut replacement,
             )?;
             edits.edits.append(&mut changes);
@@ -619,7 +625,6 @@ fn walk(
 
 // Split only where a rule actually crosses a run boundary. On a later
 // occurrence the anchor belongs to the first physical copy.
-#[allow(clippy::too_many_arguments)]
 fn split(
     grid: &Grid<'_>,
     plan: &mut Plan,
@@ -627,16 +632,10 @@ fn split(
     at: usize,
     run: &RowRun,
     n: u32,
-    key: &str,
-    original: bool,
     copies: &mut Fragment,
 ) -> Result<()> {
     let s = &grid.spans[run.span];
-    if !original {
-        for item in super::super::drawing::anchor::objects(grid.spans, run.span) {
-            changes.push((item.start..item.end, Fragment::deletion()));
-        }
-    }
+    let key = if s.local == "table-row" { ROWS } else { COLS };
     if n == run.repeat {
         return Ok(());
     }

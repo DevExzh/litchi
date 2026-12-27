@@ -221,3 +221,32 @@ fn equivalent_producer_spellings_preserve_every_byte_outside_rule_edits() {
         }
     }
 }
+
+#[test]
+fn removing_a_map_keeps_the_exact_default_reference() {
+    let seed = source(
+        &mapped("ce1", MAP),
+        r#"<table:table-row><table:table-cell office:value-type="float" office:value="5"/></table:table-row>"#,
+    );
+    for owner in ["<table:table-row", "<table:table-column"] {
+        let text = xml(&seed).replacen(
+            owner,
+            &format!("{owner} table:default-cell-style-name = 'ce&#49;'"),
+            1,
+        );
+        let f = raw_parts(&text, &part(&seed, "styles.xml"));
+        let removed = apply(&f, &commands()[3], None);
+        assert_eq!(xml(&removed), text.replace(MAP, ""));
+    }
+}
+
+#[test]
+fn a_style_name_is_not_a_value_in_the_publication_check() {
+    let f = source(
+        &mapped("LitchiMap1_value", MAP),
+        r#"<table:table-row><table:table-cell table:style-name="LitchiMap1_value"/></table:table-row>"#,
+    );
+    let removed = apply(&f, &commands()[3], None);
+    assert_eq!(removed.query("cf").must().count(), 0);
+    assert_eq!(prop(&removed, "/S/A1", "value"), None);
+}
