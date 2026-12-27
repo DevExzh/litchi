@@ -815,10 +815,7 @@ fn infer(
                 lexical: store(field)?,
             });
         }
-        // BIFF cannot store subnormal values. Other workbook adapters
-        // use the same inference and canonicalize either sign of zero.
-        if let Some(number) = parsed.filter(|v| v.is_normal() || *v == 0.0) {
-            let value = if number == 0.0 { 0.0 } else { number };
+        if let Some(value) = parsed.and_then(workbook_number) {
             let lexical = if canonical_number(field) {
                 store(field)?
             } else {
@@ -848,9 +845,19 @@ fn infer(
     Ok(Value::Text(store(field)?))
 }
 
+/// BIFF cannot store subnormal values. The other workbook adapters
+/// use the same inference and canonicalize either sign of zero.
+pub(crate) fn workbook_number(number: f64) -> Option<f64> {
+    if number == 0.0 {
+        Some(0.0)
+    } else {
+        number.is_normal().then_some(number)
+    }
+}
+
 /// The number grammar: `[+-]? (digits ('.' digits*)? | '.' digits)
 /// ([eE] [+-]? digits)?`.
-fn number_syntax(field: &str) -> bool {
+pub(crate) fn number_syntax(field: &str) -> bool {
     let bytes = field.as_bytes();
     let mut index = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let integer = digits(bytes, &mut index);
@@ -966,7 +973,7 @@ fn canonical_number(field: &str) -> bool {
 
 /// Parse an ISO 8601 date or date-time: days from 1970-01-01, seconds of
 /// the day, and whether a time was present.
-fn date(field: &str) -> Option<(i64, f64, bool)> {
+pub(crate) fn date(field: &str) -> Option<(i64, f64, bool)> {
     let bytes = field.as_bytes();
     if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
