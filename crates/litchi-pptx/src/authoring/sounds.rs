@@ -31,7 +31,10 @@ pub enum SoundTrigger {
     /// Mouse over a shape.
     Hover,
     /// Slide transition.
-    Transition,
+    Transition {
+        /// Repeat until the next sound.
+        loop_sound: bool,
+    },
     /// A trigger without a matching target operation, such as animation audio.
     Unsupported,
 }

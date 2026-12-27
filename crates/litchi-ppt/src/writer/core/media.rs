@@ -5,6 +5,7 @@ use crate::{Interaction, InteractionAction, InteractionLinkTarget, InteractionTr
 
 impl Builder {
     /// Play an embedded sound on a shape action or, with no shape, on transition.
+    /// Only a transition can repeat until the next sound.
     ///
     /// # Errors
     ///
@@ -14,6 +15,7 @@ impl Builder {
         slide: usize,
         shape: Option<(usize, InteractionTrigger)>,
         sound: u32,
+        loop_sound: bool,
     ) -> Result<(), WriteError> {
         let missing = || WriteError::InvalidData("unknown sound or playback target".into());
         if !self.sound_resources.contains_key(&sound) {
@@ -21,7 +23,7 @@ impl Builder {
         }
         let slide = self.slides.get_mut(slide).ok_or_else(missing)?;
         let Some((index, trigger)) = shape else {
-            slide.transition.get_or_insert_default();
+            slide.transition.get_or_insert_default().loop_sound = loop_sound;
             slide.transition_sound = Some(sound);
             return Ok(());
         };

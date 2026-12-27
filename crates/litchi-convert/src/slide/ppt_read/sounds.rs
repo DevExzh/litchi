@@ -86,7 +86,15 @@ impl Reader<'_, '_, '_> {
             && info.data[10] & 16 != 0
         {
             let id = u32::from_le_bytes([info.data[4], info.data[5], info.data[6], info.data[7]]);
-            self.cue(index, 0, id, SoundTrigger::Transition, location)?;
+            self.cue(
+                index,
+                0,
+                id,
+                SoundTrigger::Transition {
+                    loop_sound: info.data[10] & 64 != 0,
+                },
+                location,
+            )?;
         }
         if let Ok(animations) = slide.animations() {
             for a in animations {

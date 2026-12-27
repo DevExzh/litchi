@@ -80,13 +80,16 @@ fn unsupported_text_click_sound_reports_its_name() {
     );
 }
 
-#[test]
-fn grouped_button_retains_its_click_and_hover_sounds() {
-    let input = rewrite_slide(&with_cues(), |xml| {
+fn grouped_button() -> Vec<u8> {
+    rewrite_slide(&with_cues(), |xml| {
         xml.replacen("<p:sp>",r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="7" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3000000" cy="3000000"/><a:chOff x="0" y="0"/><a:chExt cx="3000000" cy="3000000"/></a:xfrm></p:grpSpPr><p:sp>"#,1)
             .replacen("</p:sp>","</p:sp></p:grpSp>",1)
-    });
-    let ppt = convert_ok(&input, FileFormat::Ppt, "grouped button");
+    })
+}
+
+#[test]
+fn grouped_button_retains_its_click_and_hover_sounds() {
+    let ppt = convert_ok(&grouped_button(), FileFormat::Ppt, "grouped button");
     let back = convert_ok(&ppt.output, FileFormat::Pptx, "read button");
     assert_eq!(slide_xml(&back.output, 1).matches("<a:snd ").count(), 2);
     assert_eq!(wave_parts(&back.output), [WAV, WAV]);
@@ -129,4 +132,63 @@ fn default_namespace_cues_keep_all_three_triggers() {
     let xml = slide_xml(&back.output, 1);
     assert_eq!(xml.matches("<a:snd ").count(), 2);
     assert!(xml.contains("<p:snd "));
+}
+
+#[test]
+fn playback_and_poster_survive_both_directions() {
+    for (label, src, slide, cues, looping) in [
+        ("click and hover", with_cues(), 1, true, false),
+        (
+            "group and loop",
+            rewrite_slide(&grouped_button(), |s| {
+                s.replace("<p:stSnd>", r#"<p:stSnd loop="1">"#)
+            }),
+            1,
+            true,
+            true,
+        ),
+        (
+            "poster",
+            fixture("powerpoint-media-objects.pptx"),
+            3,
+            false,
+            false,
+        ),
+    ] {
+        let ppt = convert_ok(&src, FileFormat::Ppt, label);
+        let pres = litchi_ppt::Package::from_bytes(&ppt.output)
+            .unwrap()
+            .presentation()
+            .unwrap();
+        let original = &wave_parts(&src)[0];
+        assert_eq!(
+            pres.embedded_sounds()
+                .unwrap()
+                .unwrap()
+                .get(1)
+                .unwrap()
+                .data,
+            original.as_slice()
+        );
+        if cues {
+            assert_eq!(ppt.report.converted(Category::Media), 4);
+            let transition = pres.slides().unwrap()[0].transition().unwrap().unwrap();
+            assert_eq!(transition.loop_sound, looping, "{label}");
+        }
+        let back = convert_ok(&ppt.output, FileFormat::Pptx, label);
+        let xml = slide_xml(&back.output, slide);
+        let sounds = wave_parts(&back.output);
+        assert_eq!(sounds.len(), if cues { 2 } else { 1 });
+        assert!(sounds.iter().all(|part| part == original));
+        assert!(xml.contains("ppaction://media") && xml.contains("<a:audioFile "));
+        if cues {
+            for tag in ["<a:hlinkClick", "<a:hlinkHover", "<p:stSnd"] {
+                let action = xml.split_once(tag).unwrap().1.split_once("</").unwrap().0;
+                assert!(action.contains(":snd r:embed="), "{label} {tag}");
+            }
+            assert_eq!(xml.contains(r#"<p:stSnd loop="1">"#), looping);
+        } else {
+            assert!(xml.contains("<a:blip r:embed="));
+        }
+    }
 }

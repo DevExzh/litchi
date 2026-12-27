@@ -16,6 +16,7 @@ struct Playback {
     index: usize,
     slide: usize,
     shape: Option<(usize, InteractionTrigger)>,
+    loop_sound: bool,
 }
 
 struct Resource<'a> {
@@ -102,7 +103,7 @@ impl<'a> Sounds<'a> {
             let owner = match (cue.trigger, shape) {
                 (SoundTrigger::Click, Some(s)) => Some((s, InteractionTrigger::Click)),
                 (SoundTrigger::Hover, Some(s)) => Some((s, InteractionTrigger::MouseOver)),
-                (SoundTrigger::Transition, _) => None,
+                (SoundTrigger::Transition { .. }, _) => None,
                 _ => {
                     recorder.unmapped(Category::Media, location, &cue.name)?;
                     continue;
@@ -117,6 +118,7 @@ impl<'a> Sounds<'a> {
                 index,
                 slide,
                 shape: owner,
+                loop_sound: matches!(cue.trigger, SoundTrigger::Transition { loop_sound: true }),
             });
         }
         Ok(())
@@ -162,7 +164,7 @@ impl<'a> Sounds<'a> {
             let id = self.resources[cue.index].id;
             if id != 0 {
                 builder
-                    .attach_sound(cue.slide, cue.shape, id)
+                    .attach_sound(cue.slide, cue.shape, id, cue.loop_sound)
                     .map_err(write_error)?;
                 recorder.converted(Category::Media, 1);
             }

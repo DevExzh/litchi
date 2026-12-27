@@ -114,7 +114,9 @@ impl crate::authoring::MediaAssets {
             let trigger = match node.name.as_str() {
                 "hlinkClick" if shape != 0 => SoundTrigger::Click,
                 "hlinkHover" if shape != 0 => SoundTrigger::Hover,
-                "stSnd" => SoundTrigger::Transition,
+                "stSnd" => SoundTrigger::Transition {
+                    loop_sound: node.attr_bool("loop") == Some(true),
+                },
                 _ => SoundTrigger::Unsupported,
             };
             let name = child

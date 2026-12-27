@@ -106,7 +106,8 @@ impl Writer<'_> {
             let id = part.relate(rt::AUDIO, target, false);
             let name = super::escape(&cue.name);
             match cue.trigger {
-                SoundTrigger::Transition => {
+                SoundTrigger::Transition { loop_sound } => {
+                    let repeat = if loop_sound { r#" loop="1""# } else { "" };
                     if xml.is_empty() {
                         xml.push_str("<p:transition>");
                     } else if xml.ends_with("</p:transition>") {
@@ -114,7 +115,7 @@ impl Writer<'_> {
                     }
                     let _ = write!(
                         xml,
-                        r#"<p:sndAc><p:stSnd><p:snd r:embed="{id}" name="{name}"/></p:stSnd></p:sndAc></p:transition>"#
+                        r#"<p:sndAc><p:stSnd{repeat}><p:snd r:embed="{id}" name="{name}"/></p:stSnd></p:sndAc></p:transition>"#
                     );
                 },
                 SoundTrigger::Click | SoundTrigger::Hover => {
