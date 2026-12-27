@@ -52,7 +52,15 @@ fn slide_copy_reports_the_same_invalid_relationship() {
 fn inverse_restores_unused_smartart_declarations() {
     // The producer declared three diagram drawings absent from the ZIP.
     let bytes = include_bytes!("../../../test-data/ooxml/pptx/smartart-autoTxRot.pptx");
-    let package = Package::from_bytes(bytes).unwrap();
+    let source = Package::from_reader(bytes.as_slice()).unwrap();
+    assert!(source.to_bytes().unwrap() == bytes.as_slice());
+    for package in [source, Package::from_bytes(bytes).unwrap()] {
+        check_undo(&package);
+    }
+}
+
+fn check_undo(package: &Package) {
+    let before = package.to_bytes().unwrap();
     let snapshot = package.opened_presentation().unwrap();
     for remove in [false, true] {
         let mut edit = snapshot.edit();
@@ -67,6 +75,6 @@ fn inverse_restores_unused_smartart_declarations() {
         let replay = package.apply(&patch).unwrap();
         assert!(replay.package().to_bytes().unwrap() == commit.package().to_bytes().unwrap());
         let undo = replay.package().apply(&patch.inverse()).unwrap();
-        assert!(undo.package().to_bytes().unwrap() == bytes.as_slice());
+        assert!(undo.package().to_bytes().unwrap() == before);
     }
 }
