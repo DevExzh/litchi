@@ -11,18 +11,13 @@
 //! Every row holds one `a:tc` per grid column, merged ones included
 //! (`gridSpan` on a merge's first cell, `hMerge` on the cells it covers to
 //! the right, `rowSpan` and `vMerge` likewise downwards), so a cell's grid
-//! column is its position in its row. Merges stay consistent where that is
-//! safe:
-//!
-//! - a column is inserted at a boundary no horizontal merge crosses;
-//! - removing a column shrinks the horizontal merges it is part of (the
-//!   merge's next cell becomes its first when the first goes); cells that
-//!   take part in a merge spanning both rows and columns are refused;
-//! - a row is inserted at a boundary no vertical merge crosses;
-//! - removing a row shrinks the vertical merges it is part of the same way.
+//! column is its position in its row. Inserting within a merge extends it.
+//! Removing a row or column shrinks each affected span on the leading edge.
 //!
 //! Tables whose rows do not hold one cell per grid column are refused for
 //! every structural edit.
+
+mod merges;
 
 use std::ops::Range;
 
@@ -823,7 +818,7 @@ fn expanded(tag: &[u8], child: &str) -> Result<Vec<u8>> {
     .concat())
 }
 
-fn new_cell(prefix: &str, text: &str) -> String {
+fn new_cell(prefix: &str, text: &str, attrs: &str) -> String {
     let p = if prefix.is_empty() {
         String::new()
     } else {
@@ -838,7 +833,7 @@ fn new_cell(prefix: &str, text: &str) -> String {
         )
     };
     format!(
-        "<{p}tc><{p}txBody><{p}bodyPr/><{p}lstStyle/><{p}p>{paragraph}</{p}p></{p}txBody><{p}tcPr/></{p}tc>"
+        "<{p}tc{attrs}><{p}txBody><{p}bodyPr/><{p}lstStyle/><{p}p>{paragraph}</{p}p></{p}txBody><{p}tcPr/></{p}tc>"
     )
 }
 
@@ -982,19 +977,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                     "the requested column position lies beyond a row’s cells",
                 ));
             }
-            // A merge covering the column at the position started left of
-            // it: the new column would cut it.
-            if grid
-                .rows
-                .iter()
-                .any(|row| row.cells.get(position).is_some_and(|cell| cell.h_merge))
-            {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedTarget,
-                    "insert_table_column",
-                    "the position cuts through cells merged across columns",
-                ));
-            }
             let width = match width {
                 Some(width) => width,
                 None if widths.is_empty() => 914_400,
@@ -1028,11 +1010,12 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             };
             insertion = Some((range.start, inner));
             edits.push((range, replacement));
-            for row in &grid.rows {
+            for (r, row) in grid.rows.iter().enumerate() {
                 let tag = &xml[row.tag.clone()];
                 let row_name = tag_name(tag)?;
                 let row_prefix = row_name.rsplit_once(':').map_or("", |(p, _)| p);
-                let cell = new_cell(row_prefix, text);
+                let attrs = grid.inserted_markers(xml, (r, position), false, &mut edits)?;
+                let cell = new_cell(row_prefix, text, &attrs);
                 if tag.ends_with(b"/>") {
                     edits.push((row.tag.clone(), expanded(tag, &cell)?));
                     continue;
@@ -1063,13 +1046,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                     .cells
                     .get(column)
                     .ok_or_else(|| invalid("a row has no cell at the column position"))?;
-                if cell.horizontal() && cell.vertical() {
-                    return Err(Error::refused(
-                        litchi_core::edit::RefusalKind::UnsupportedTarget,
-                        "remove_table_column",
-                        "the column takes part in a merge spanning rows and columns",
-                    ));
-                }
                 if cell.h_merge {
                     // A covered cell: its merge's first cell spans one
                     // column less.
@@ -1079,13 +1055,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                         .rev()
                         .find(|(_, cell)| !cell.h_merge)
                         .ok_or_else(|| invalid("a covered cell has no merge to its left"))?;
-                    if first.vertical() {
-                        return Err(Error::refused(
-                            litchi_core::edit::RefusalKind::UnsupportedTarget,
-                            "remove_table_column",
-                            "the column takes part in a merge spanning rows and columns",
-                        ));
-                    }
                     if first.grid_span as usize + anchor > column {
                         edits.push((
                             first.tag.clone(),
@@ -1100,7 +1069,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                     let next = row
                         .cells
                         .get(column + 1)
-                        .filter(|next| next.h_merge && !next.vertical())
+                        .filter(|next| next.h_merge && next.v_merge == cell.v_merge)
                         .ok_or(Error::refused(
                             litchi_core::edit::RefusalKind::UnsupportedTarget,
                             "remove_table_column",
@@ -1136,19 +1105,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             if texts.len() > widths.len() {
                 return Err(invalid("the row has more seed texts than grid columns"));
             }
-            // A vertical merge covering the row at the position started
-            // above it: the new row would cut it.
-            if grid
-                .rows
-                .get(position)
-                .is_some_and(|row| row.cells.iter().any(|cell| cell.v_merge))
-            {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedTarget,
-                    "insert_table_row",
-                    "the position cuts through cells merged across rows",
-                ));
-            }
             let mut heights = row_heights(grid)?;
             let height = match height {
                 Some(height) => height,
@@ -1163,7 +1119,12 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             }
             let mut row = format!("<{} h=\"{height}\">", qualified("tr"));
             for column in 0..widths.len() {
-                row.push_str(&new_cell(&prefix, texts.get(column).copied().unwrap_or("")));
+                let attrs = grid.inserted_markers(xml, (position, column), true, &mut edits)?;
+                row.push_str(&new_cell(
+                    &prefix,
+                    texts.get(column).copied().unwrap_or(""),
+                    &attrs,
+                ));
             }
             row.push_str(&format!("</{}>", qualified("tr")));
             let at = match (grid.rows.get(position), grid.rows.last(), grid.table_end) {
@@ -1709,19 +1670,19 @@ mod tests {
     }
 
     #[test]
-    fn column_insertion_keeps_out_of_merges() {
+    fn column_insertion_extends_only_crossing_merges() {
         let xml = merged();
-        assert!(matches!(
-            apply(
-                &xml,
-                Change::Insert {
-                    position: 2,
-                    width: None,
-                    text: ""
-                }
-            ),
-            Err(Error::Refused(_))
-        ));
+        let through = apply(
+            &xml,
+            Change::Insert {
+                position: 2,
+                width: None,
+                text: "",
+            },
+        )
+        .unwrap();
+        assert!(through.contains(r#"gridSpan="3""#));
+        assert_eq!(through.matches("hMerge=").count(), 2);
         let inserted = apply(
             &xml,
             Change::Insert {
@@ -1761,18 +1722,17 @@ mod tests {
         .unwrap();
         assert!(tall.find(r#"<a:tr h="80">"#) < tall.find(r#"<a:tr h="50">"#));
         assert!(tall.contains(r#"<a:tr h="80">"#) && tall.contains(r#"cy="230""#));
-        // A new row cannot cut the vertical merge of the first column.
-        assert!(matches!(
-            apply(
-                &xml,
-                Change::InsertRow {
-                    position: 1,
-                    height: None,
-                    texts: &[]
-                }
-            ),
-            Err(Error::Refused(_))
-        ));
+        let through = apply(
+            &xml,
+            Change::InsertRow {
+                position: 1,
+                height: None,
+                texts: &[],
+            },
+        )
+        .unwrap();
+        assert!(through.contains(r#"rowSpan="3""#));
+        assert_eq!(through.matches("vMerge=").count(), 2);
         // The covered row goes: the merge spans one row.
         let covered = apply(&xml, Change::RemoveRow { row: 1 }).unwrap();
         assert!(!covered.contains("rowSpan") && !covered.contains("vMerge"));

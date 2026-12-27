@@ -5,8 +5,8 @@
 //! columns; seed `text` for its cells) at a start, end or position
 //! placement; `set width` resizes it; `remove` deletes it with its cell in
 //! every row. The frame's width follows the sum of the column widths, as
-//! OfficeCLI keeps it. Tables with cells merged across columns refuse
-//! insertion and removal.
+//! OfficeCLI keeps it. Horizontal merges grow or shrink when columns
+//! change inside them.
 //!
 //! Source owners are promoted to an eager package, as for theme writes.
 

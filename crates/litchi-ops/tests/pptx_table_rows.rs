@@ -743,3 +743,50 @@ fn overlaps_name_the_requested_axis_and_warning_mode_keeps_the_rest() {
         );
     }
 }
+
+#[test]
+fn inserting_and_removing_inside_a_rectangle_updates_both_edges() {
+    use litchi_core::Position;
+    use litchi_ops::Key;
+    let file = open(&fixture(), false);
+    let anchor = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let merged = file
+        .set(
+            anchor,
+            props! {Key::wire("rowspan")=>2,Key::wire("gridspan")=>2},
+        )
+        .unwrap();
+    let insert = |file: &File, kind| {
+        file.add(
+            TABLE,
+            NewNode::wire(kind).at(Placement::Position(Position::new(1))),
+        )
+        .unwrap()
+        .file
+    };
+    let wide = insert(&merged, "col");
+    let tall = insert(&wide, "tr");
+    for (path, key) in [
+        ("/slide[1]/table[1]/tr[1]/tc[2]", "rowspan"),
+        ("/slide[1]/table[1]/tr[2]/tc[1]", "colspan"),
+    ] {
+        assert_eq!(prop(&tall, path, key).as_deref(), Some("3"));
+    }
+    for marker in ["vmerge", "hmerge"] {
+        assert_eq!(
+            prop(&tall, "/slide[1]/table[1]/tr[2]/tc[2]", marker).as_deref(),
+            Some("true")
+        );
+    }
+    for n in 1..=3 {
+        let smaller = tall.remove(format!("{TABLE}/col[{n}]").as_str()).unwrap();
+        let smaller = smaller.remove(format!("{TABLE}/tr[{n}]").as_str()).unwrap();
+        let split = smaller
+            .set(
+                anchor,
+                props! {Key::wire("colspan")=>1,Key::wire("rowspan")=>1},
+            )
+            .unwrap();
+        assert_eq!(prop(&split, anchor, "rowspan"), None);
+    }
+}

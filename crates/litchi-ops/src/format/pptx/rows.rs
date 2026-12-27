@@ -5,8 +5,7 @@
 //! `cols` check; seed texts `c1`…`c20`) at a start, end or position
 //! placement or beside a sibling row; `set height` resizes it; `remove`
 //! deletes it. The frame's height follows the sum of the row heights, as
-//! OfficeCLI keeps it, and vertical merges stay consistent: a row is not
-//! inserted inside one, and removing a row shrinks the merges it is part of.
+//! OfficeCLI keeps it, and vertical merges grow or shrink when rows change inside them.
 //!
 //! `add(/slide[N], table, {rows, cols, data, x, y, width, height, name})`
 //! inserts a table (OfficeCLI's defaults: three by three, `data` rows split

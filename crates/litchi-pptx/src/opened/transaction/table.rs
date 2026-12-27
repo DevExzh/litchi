@@ -101,8 +101,7 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a missing slide or shape, a position past the
-    /// column count, a position inside cells merged across columns, invalid
-    /// text, or markup-compatibility content.
+    /// column count, invalid text, or markup-compatibility content.
     pub fn insert_table_column<'s, 'k>(
         &mut self,
         slide: impl Into<crate::slide::Selector<'s>>,
@@ -156,9 +155,8 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns an error for a missing slide, shape or column, a column that
-    /// takes part in a merge spanning rows and columns, a table with one
-    /// column, or markup-compatibility content.
+    /// Returns an error for a missing slide, shape or column, a table with
+    /// one column, or markup-compatibility content.
     pub fn remove_table_column<'s, 'k>(
         &mut self,
         slide: impl Into<crate::slide::Selector<'s>>,
@@ -195,8 +193,8 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a missing slide or shape, a position past the
-    /// row count, a position inside cells merged across rows, more seed
-    /// texts than columns, invalid text, or markup-compatibility content.
+    /// row count, more seed texts than columns, invalid text, or
+    /// markup-compatibility content.
     pub fn insert_table_row<'s, 'k>(
         &mut self,
         slide: impl Into<crate::slide::Selector<'s>>,
