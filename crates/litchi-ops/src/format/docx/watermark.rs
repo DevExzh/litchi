@@ -72,11 +72,10 @@ fn resolve_color(value: &str) -> Option<String> {
     }
 }
 
-/// The watermark of the first header from story `start` on that has one, with
-/// the index of its story and the name of its part.
-fn find(docx: &Docx, start: usize) -> Result<Option<(WatermarkShape, usize, &str)>> {
+/// Visit watermark shapes in story order. Stop when the reader has enough.
+fn visit(docx: &Docx, take: &mut dyn FnMut(WatermarkShape, &str) -> Result<bool>) -> Result<()> {
     for (index, story) in parts::stories(docx)?.iter().enumerate() {
-        if index < start || story.part().role() != Role::Header {
+        if story.part().role() != Role::Header {
             continue;
         }
         let xml = parts::story_xml(docx, index)?;
@@ -89,16 +88,23 @@ fn find(docx: &Docx, start: usize) -> Result<Option<(WatermarkShape, usize, &str
         }) {
             continue;
         }
-        if let Some(mut mark) = WatermarkShape::first(&xml)? {
+        for mut mark in WatermarkShape::all(&xml)? {
             mark.color = mark.color.as_deref().and_then(resolve_color);
-            return Ok(Some((mark, index, story.part().name())));
+            if take(mark, story.part().name())? {
+                return Ok(());
+            }
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 pub(super) fn read(docx: &Docx) -> Result<Option<WatermarkShape>> {
-    Ok(find(docx, 0)?.map(|(shape, ..)| shape))
+    let mut first = None;
+    visit(docx, &mut |mark, _| {
+        first = Some(mark);
+        Ok(true)
+    })?;
+    Ok(first)
 }
 
 pub(super) fn value<'a>(mark: &WatermarkShape, index: usize) -> Option<Value<'a>> {
@@ -301,37 +307,31 @@ impl Docx {
         edit.commit(self)
     }
 
-    /// The next watermark from story `next` on, with its picture in place of
-    /// the relationship, which each header names on its own.
-    #[inline(never)]
-    fn next_watermark(&self, next: &mut usize) -> Result<Option<(WatermarkShape, Picture)>> {
-        let Some((mut mark, index, part)) = find(self, *next)? else {
-            return Ok(None);
-        };
-        *next = index + 1;
-        let Some(id) = mark.image_id.take() else {
-            return Ok(Some((mark, None)));
-        };
-        // Every dump has the owning package by now.
-        let package = match self.owner() {
-            DocxOwner::Eager(package) => package.clone(),
-            DocxOwner::Source(package) => self.promoted(package)?,
-        };
-        let picture = package.related_part_payload(Some(part), &id)?;
-        Ok(Some((mark, Some(picture))))
-    }
-
-    /// The first watermark, and whether another header has a different one.
+    /// Compare pictures by content because relationship identifiers are local to a header.
     pub(crate) fn dump_watermark(&self) -> Result<Option<(Props<'static>, bool)>> {
-        let mut next = 0;
-        let Some(first) = self.next_watermark(&mut next)? else {
+        let mut first = None;
+        let mut others = false;
+        visit(self, &mut |mut mark, part| {
+            let picture: Picture = if let Some(id) = mark.image_id.take() {
+                let package = match self.owner() {
+                    DocxOwner::Eager(package) => package.clone(),
+                    DocxOwner::Source(package) => self.promoted(package)?,
+                };
+                Some(package.related_part_payload(Some(part), &id)?)
+            } else {
+                None
+            };
+            let current = (mark, picture);
+            if let Some(previous) = &first {
+                others = previous != &current;
+            } else {
+                first = Some(current);
+            }
+            Ok(others)
+        })?;
+        let Some((mark, picture)) = first else {
             return Ok(None);
         };
-        let mut others = false;
-        while !others && let Some(other) = self.next_watermark(&mut next)? {
-            others = other != first;
-        }
-        let (mark, picture) = first;
         let is_picture = picture.is_some();
         let mut props = Props::new();
         for (i, spec) in PROPS.iter().enumerate() {

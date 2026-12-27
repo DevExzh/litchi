@@ -491,6 +491,14 @@ fn a_dump_says_when_it_leaves_out_other_watermarks() {
     };
     for (headers, warnings) in [
         ([mark(1, "X"), mark(2, "X"), "<w:p/>".to_owned()], 0),
+        (
+            [
+                mark(1, "X") + &mark(2, "Y"),
+                mark(3, "X"),
+                "<w:p/>".to_owned(),
+            ],
+            1,
+        ),
         ([mark(1, "X"), "<w:p/>".to_owned(), mark(2, "Y")], 1),
         ([mark(1, "X"), mark(2, "X"), mark(3, "Y")], 1),
     ] {
