@@ -531,19 +531,20 @@ impl File {
                     lists.rename(&mut item);
                 }
                 #[cfg(feature = "rtf")]
-                if coalesce
-                    && unsupported == Unsupported::Warn
-                    && matches!(self, File::Rtf(_))
-                    && rtf::candidate(&item)
-                {
+                if matches!(self, File::Rtf(_)) && rtf::candidate(&item, options, edit.rtf_replay) {
                     edit.flush_pending()?;
                     let mut group = vec![item];
-                    while let Some((_, next)) = items
-                        .next_if(|(n, next)| *n < limits.max_operations() && rtf::candidate(next))
-                    {
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations()
+                            && rtf::candidate(next, options, edit.rtf_replay)
+                    }) {
                         group.push(next);
                     }
-                    rtf::apply(edit, &group, results)?;
+                    if coalesce {
+                        rtf::apply(edit, &group, results)?;
+                    } else {
+                        rtf::replay(edit, &group, results, unsupported)?;
+                    }
                     continue;
                 }
                 #[cfg(feature = "ppt")]

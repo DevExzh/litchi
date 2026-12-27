@@ -7,8 +7,15 @@ use super::{
 };
 use litchi_core::FileFormat;
 
-pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
-    Verb::of(item) == Verb::Set
+pub(super) fn candidate(item: &BatchItem<'_>, options: &super::Options, replay: bool) -> bool {
+    if options.mode == super::BatchMode::BestEffort {
+        return replay
+            && options.edit.semantic_limits_value()
+                == crate::transaction::SemanticLimits::default()
+            && body_add(item);
+    }
+    options.unsupported == Unsupported::Warn
+        && Verb::of(item) == Verb::Set
         && item
             .props
             .as_ref()
@@ -84,4 +91,70 @@ pub(super) fn apply(
         },
         Err(e) => Err(e),
     }
+}
+
+/// Body commands written by the RTF dump. A paragraph carries its own
+/// alignment and runs or, for a compact dump, the text and list properties.
+fn body_add(item: &BatchItem<'_>) -> bool {
+    Verb::of(item) == Verb::Add
+        && item.index.is_none()
+        && match item.kind.as_deref() {
+            Some("paragraph") => {
+                item.parent.as_deref() == Some("/body")
+                    && item.props.as_ref().is_some_and(|p| {
+                        p.get(crate::Key::wire("align")).is_some()
+                            || p.get(crate::Key::wire("listStyle")).is_some()
+                    })
+            },
+            Some("run") => item
+                .parent
+                .as_deref()
+                .is_some_and(|s| s.starts_with("/body/p[")),
+            _ => false,
+        }
+}
+
+/// Keep the history of a large best-effort replay bounded. Only publish
+/// when every command was admitted in order and validated on readback.
+/// Otherwise roll back to the prior document and isolate each command.
+pub(super) fn replay(
+    edit: &mut Edit,
+    items: &[BatchItem<'_>],
+    results: &mut Vec<ItemResult>,
+    unsupported: Unsupported,
+) -> Result<()> {
+    let first = results.len();
+    let format = Some(FileFormat::Rtf);
+    let attempted = edit.isolated(|edit| {
+        for item in items {
+            let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, item, format)?
+            else {
+                unreachable!("add admission returned a different command")
+            };
+            let path = edit
+                .coalesce_add(parent, node, results.len())?
+                .ok_or_else(|| super::pending("RTF addition needs individual replay"))?;
+            results.push(ItemResult::Applied(Applied {
+                path: Some(Box::new(path)),
+                changed: true,
+                warnings: Box::default(),
+                found: 0,
+            }));
+        }
+        Ok(())
+    });
+    if attempted.is_err() {
+        results.truncate(first);
+        for item in items {
+            let index = results.len();
+            results.push(
+                match apply_item(format, edit, Verb::Add, item, unsupported, index) {
+                    Ok(applied) => ItemResult::Applied(applied),
+                    Err(e) if super::fatal(&e) => return Err(e.with_item(index)),
+                    Err(e) => ItemResult::Failed(e.with_item(index)),
+                },
+            );
+        }
+    }
+    Ok(())
 }
