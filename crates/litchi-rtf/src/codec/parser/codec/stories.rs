@@ -495,6 +495,22 @@ impl<'a> Parser<'a> {
         let encoding = self.effective_text_encoding(state)?;
         let skip = state.unicode_skip.max(0) as usize;
         let mut utf16 = super::unicode::UnicodeRun::default();
+        if skip == 0 {
+            // A story consumes text in bounded chunks. With no fallback
+            // characters to skip, the next chunk can start at any scalar.
+            // Keep the wire sequence intact for the editable run view.
+            let limit = crate::parser::STORY_UNITS;
+            while let Some(Token::Control(ControlWord::Unicode(code))) = self.tokens.get(self.pos) {
+                let unit = *code as u16;
+                let left = limit - utf16.len();
+                if left == 0 || (left == 1 && (0xd800..=0xdbff).contains(&unit)) {
+                    break;
+                }
+                utf16.push(unit, self.pos);
+                self.pos += 1;
+            }
+            return self.decode_bounded_utf16(&utf16, "RTF destination Unicode");
+        }
         let awaiting = self.collect_unicode_run(first_code, skip, &mut utf16, true)?;
         let remainder = self
             .story_fallback(skip.saturating_mul(awaiting), true)?

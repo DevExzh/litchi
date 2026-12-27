@@ -6242,9 +6242,6 @@ fn terminal_paragraph_becomes_empty(source: &Package, operations: &[Operation]) 
     has_run
 }
 
-// Destination stories charge four bytes for each buffered UTF-16 unit.
-const STORY_UNITS: usize = crate::parser::MAX_TEXT_INTERMEDIATE_BYTES / 4;
-
 fn encoded_run_insertion(
     text: &str,
     format: RunFormatPatch,
@@ -6253,7 +6250,7 @@ fn encoded_run_insertion(
 ) -> Result<Vec<u8>, Error> {
     // A long ASCII run can exhaust the event budget if emitted as a
     // Unicode control per byte. The span writer escapes its delimiters.
-    let encoded = if text.len() > STORY_UNITS && text.is_ascii() {
+    let encoded = if text.len() > crate::parser::STORY_UNITS && text.is_ascii() {
         encoded_body_text(text, limits)?
     } else {
         encoded_unicode_run_text(text, limits)?
@@ -6370,58 +6367,24 @@ fn validate_run_insert_candidate(
             expected.push((text.clone(), *after));
             operation_index = operation_index.saturating_add(1);
         }
-        let mut expected_index = 0usize;
-        let mut expected_offset = 0usize;
-        for target_run in target_paragraph.runs() {
-            let mut remaining = target_run.text();
-            while !remaining.is_empty() {
-                let (expected_text, expected_format) =
-                    expected
-                        .get(expected_index)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-insertion publication has excess text",
-                        ))?;
-                if *expected_format != *target_run.format().raw() {
-                    return Err(Error::unsupported_source(
-                        "candidate run-insertion publication changed character formatting",
-                    ));
-                }
-                let expected_remaining =
-                    expected_text
-                        .get(expected_offset..)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-insertion expected text boundary is invalid",
-                        ))?;
-                let common_limit = expected_remaining.len().min(remaining.len());
-                let common = expected_remaining
-                    .char_indices()
-                    .map(|(offset, _)| offset)
-                    .chain(std::iter::once(expected_remaining.len()))
-                    .take_while(|offset| *offset <= common_limit)
-                    .last()
-                    .unwrap_or(0);
-                if common == 0
-                    || expected_remaining
-                        .get(..common)
-                        .is_none_or(|prefix| !remaining.starts_with(prefix))
-                {
-                    return Err(Error::unsupported_source(
-                        "candidate run-insertion publication changed run text",
-                    ));
-                }
-                expected_offset = expected_offset.saturating_add(common);
-                remaining = remaining.get(common..).ok_or(Error::unsupported_source(
-                    "candidate run-insertion suffix is not a character boundary",
-                ))?;
-                if expected_offset == expected_text.len() {
-                    expected_index = expected_index.saturating_add(1);
-                    expected_offset = 0;
-                }
+        // Each insertion returns a run path. Matching only the joined text
+        // would allow a split to redirect every later path and inline mark.
+        let mut actual = target_paragraph.runs();
+        for (text, format) in expected {
+            let Some(run) = actual.next() else {
+                return Err(Error::unsupported_source(
+                    "candidate run-insertion publication dropped expected text",
+                ));
+            };
+            if format != *run.format().raw() || run.text() != text {
+                return Err(Error::unsupported_source(
+                    "candidate run-insertion publication changed a run or its boundary",
+                ));
             }
         }
-        if expected_index != expected.len() || expected_offset != 0 {
+        if actual.next().is_some() {
             return Err(Error::unsupported_source(
-                "candidate run-insertion publication dropped expected text",
+                "candidate run-insertion publication has excess runs",
             ));
         }
     }
@@ -12372,15 +12335,7 @@ fn encoded_body_text(text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>,
 
 fn encoded_unicode_run_text(text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
-    let mut left = STORY_UNITS;
     for unit in text.encode_utf16() {
-        // A redundant fallback setting ends the parser's Unicode sequence
-        // without introducing a new character or splitting a surrogate pair.
-        if left == 0 || (left == 1 && (0xd800..=0xdbff).contains(&unit)) {
-            output.append(br"\uc0")?;
-            left = STORY_UNITS;
-        }
-        left -= 1;
         output.append(br"\u")?;
         let signed = unit as i16;
         output.append(signed.to_string().as_bytes())?;

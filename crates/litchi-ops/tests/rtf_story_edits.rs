@@ -467,6 +467,63 @@ fn long_story_runs_replay_on_both_sides_of_the_unicode_buffer_boundary() {
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let replay = blank.batch(dump.items(), mode).unwrap();
             assert_eq!(text(replay.file(), "/header[1]"), long);
+            assert!(text(replay.file(), "/header[1]/p[1]/r[1]") == long);
+        }
+    }
+}
+
+#[test]
+fn long_unicode_insertions_keep_the_returned_run_paths_editable() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    for (n, suffix) in [(16384, "é"), (16383, "😀"), (32768, "表😀")] {
+        let first = format!("{}{suffix}", "x".repeat(n));
+        let json = r#"[
+          {"command":"meta","dumpVersion":2},
+          {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left"}},
+          {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"FIRST"}},
+          {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"Z","bold":true}}
+        ]"#
+        .replace("FIRST", &first);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let created = blank.batch(commands(&json), mode).unwrap();
+            for (i, expected) in [(2, first.as_str()), (3, "Z")] {
+                let litchi_ops::ItemResult::Applied(add) = &created.value()[i] else {
+                    panic!("failed to insert run")
+                };
+                let path = add.path.as_ref().unwrap().to_string();
+                assert!(text(created.file(), &path) == expected);
+                let updated = run(
+                    created.file(),
+                    &format!(r#"[{{"command":"set","path":"{path}","props":{{"text":"Q"}}}}]"#),
+                );
+                assert_eq!(text(&updated, &path), "Q");
+                assert_eq!(updated.get("/body/p[1]").unwrap().children().count(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn replay_keeps_breaks_and_notes_after_the_entire_unicode_run() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    for marker in [r"\line ", r"\page ", r"{\footnote Here}"] {
+        let input = format!(
+            r"{{\rtf1\ansi\ansicpg1252 \pard {}\'e9tail{marker}{{\b Z}}\par}}",
+            "x".repeat(16384)
+        );
+        let original = open(input.as_bytes());
+        let dump = original.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = blank.batch(dump.items(), mode).unwrap();
+            let written = source(replay.file());
+            let anchor = marker
+                .trim_start_matches('{')
+                .split_whitespace()
+                .next()
+                .unwrap();
+            let at = written.find(anchor).unwrap();
+            assert!(written[..at].contains(r"\u108 "), "{marker}");
+            assert!(written[at..].contains(r"\u90 "), "{marker}");
         }
     }
 }
