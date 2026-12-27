@@ -784,3 +784,46 @@ fn first_object_reapplication_keeps_the_embedding() {
         }
     }
 }
+
+#[test]
+fn inline_math_dump_keeps_the_surrounding_text_within_the_batch_budget() {
+    let paragraph = format!("<w:p><w:r><w:t>item </w:t></w:r>{INLINE}</w:p>");
+    let file = open(false, package(&paragraph.repeat(5200)));
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() <= 10_000);
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|item| item
+                .props
+                .as_ref()
+                .and_then(|p| p.get(litchi_ops::Key::wire("text")))
+                .and_then(|v| v.as_text())
+                == Some("item "))
+            .count(),
+        5200
+    );
+}
+
+#[test]
+fn inline_math_dump_splits_text_larger_than_one_xml_token() {
+    let value = "漢".repeat(1_750_000);
+    let file = open(
+        false,
+        package(&format!("<w:p><w:r><w:t>{value}</w:t></w:r>{INLINE}</w:p>")),
+    );
+    let dump = file.dump().unwrap();
+    let chunks: Vec<_> = dump
+        .items()
+        .iter()
+        .filter_map(|item| {
+            item.props
+                .as_ref()?
+                .get(litchi_ops::Key::wire("text"))?
+                .as_text()
+        })
+        .collect();
+    assert!(chunks.iter().all(|s| s.len() < 4 * 1024 * 1024));
+    assert_eq!(chunks.concat().len(), value.len());
+    assert!(chunks.concat() == value);
+}

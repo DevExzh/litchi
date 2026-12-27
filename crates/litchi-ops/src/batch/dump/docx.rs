@@ -121,6 +121,26 @@ pub(super) fn finish(
     }
     // Display blocks already receive their own skipped-element warning.
     if has_element(body, &[b"oMath"], &[b"oMathPara", b"del", b"moveFrom"]) {
+        // Inline math leaves the surrounding text. A plain first run can
+        // share the paragraph add without moving subsequent run addresses.
+        if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+            out.items.dedup_by(|run, paragraph| {
+                if paragraph.kind.as_deref() == Some("paragraph")
+                    && paragraph.parent.as_deref() == Some("/body")
+                    && paragraph.props.is_none()
+                    && run.kind.as_deref() == Some("run")
+                    && run
+                        .props
+                        .as_ref()
+                        .is_some_and(|p| p.len() == 1 && p.get(Key::wire("text")).is_some())
+                {
+                    paragraph.props = run.props.take();
+                    true
+                } else {
+                    false
+                }
+            });
+        }
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped inline math in the DOCX body",
@@ -551,4 +571,49 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
         .filter(|p| p.get(Key::wire("vmerge")).is_some() && p.get(Key::wire("valign")).is_some())
         .count();
     assert_eq!(count, 100);
+}
+
+/// XML publication limits a token to 4 MiB. Split a long run on character
+/// boundaries, allowing for expansion of the escaped text in each token.
+pub(super) fn split_run(
+    out: &mut Out,
+    path: &str,
+    text: &str,
+    add: &crate::Props<'static>,
+    rest: &crate::Props<'static>,
+    runs: &mut usize,
+) -> bool {
+    const TOKEN: usize = 4 * 1024 * 1024;
+    if text.len() <= TOKEN / 6 {
+        return false;
+    }
+    let mut start = 0;
+    let mut bytes = 0;
+    for (at, c) in text.char_indices() {
+        let n = match c {
+            '&' => 5,
+            '<' | '>' => 4,
+            '"' | '\'' => 6,
+            _ => c.len_utf8(),
+        };
+        if bytes + n > TOKEN {
+            let mut props = add.clone();
+            props.push(Key::wire("text"), super::break_lines(&text[start..at]));
+            out.add(path, crate::ElementKind::Run, props);
+            *runs += 1;
+            out.set(&format!("{path}/r[{runs}]"), rest.clone());
+            bytes = 0;
+            start = at;
+        }
+        bytes += n;
+    }
+    if start == 0 {
+        return false;
+    }
+    let mut props = add.clone();
+    props.push(Key::wire("text"), super::break_lines(&text[start..]));
+    out.add(path, crate::ElementKind::Run, props);
+    *runs += 1;
+    out.set(&format!("{path}/r[{runs}]"), rest.clone());
+    true
 }
