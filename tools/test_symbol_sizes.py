@@ -4,6 +4,15 @@ from tools.symbol_sizes import function_name, groups
 
 
 class SymbolSizesTests(unittest.TestCase):
+    def test_qualified_receivers_stay_distinct(self):
+        for receiver in ("a::A as p::Item", "b::B as q::Item"):
+            method = f"<<{receiver}>::Type as core::fmt::Debug>::fmt"
+            self.assertEqual(function_name(method), method)
+        self.assertEqual(
+            function_name("a::<impl <b::Reader<T> as io::Input<U>>::Stream>::read::<V>"),
+            "a::<impl <b::Reader as io::Input>::Stream>::read",
+        )
+
     def test_method_keeps_receiver_and_trait(self):
         self.assertEqual(
             function_name("<a::Reader<Vec<u8>> as io::Read>::read::h0123456789abcdef"),
