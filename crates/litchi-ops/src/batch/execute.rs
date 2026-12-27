@@ -401,12 +401,12 @@ impl File {
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
         let mut results = Vec::new();
+        #[cfg(not(feature = "xlsx"))]
+        let mut items = source.peekable();
         let mut execute = |edit: &mut Edit, #[cfg(feature = "ppt")] links: &mut SlideRemovals| {
             let results = &mut results;
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
-            #[cfg(not(feature = "xlsx"))]
-            let mut items = source.peekable();
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
             #[cfg(feature = "pptx")]
