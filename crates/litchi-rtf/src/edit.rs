@@ -6238,7 +6238,13 @@ fn encoded_run_insertion(
     plain: bool,
     limits: crate::SourceLimits,
 ) -> Result<Vec<u8>, Error> {
-    let encoded = encoded_unicode_run_text(text, limits)?;
+    // A long ASCII run can exhaust the event budget if emitted as a
+    // Unicode control per byte. The span writer escapes its delimiters.
+    let encoded = if text.len() >= crate::SourceLimits::DEFAULT_MAX_EVENTS / 2 && text.is_ascii() {
+        encoded_body_text(text, limits)?
+    } else {
+        encoded_unicode_run_text(text, limits)?
+    };
     let controls = encoded_run_format_controls(format, limits)?;
     let total = 7usize
         .saturating_add(controls.len())
@@ -12324,7 +12330,7 @@ fn validate_opaque_preservation(
 
 fn encoded_body_text(text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
-    match Writer::new(&mut output).write_text(text) {
+    match Writer::new(&mut output).shared().write_text(text) {
         Ok(()) => Ok(output.into_inner()),
         Err(error) => Err(output.map_io_error(error)),
     }
@@ -12422,7 +12428,9 @@ fn encoded_body_with_properties(
                 "paragraph-structure and property changes cannot compose safely",
             ))?;
         output.append(br"\plain ")?;
-        let result = Writer::new(&mut output).write_formatting(&baseline);
+        let result = Writer::new(&mut output)
+            .shared()
+            .write_formatting(&baseline);
         if let Err(error) = result {
             return Err(output.map_io_error(error));
         }
@@ -12720,7 +12728,7 @@ fn encoded_body_with_paragraph_properties(
             write_bounded(&mut output, br"\plain\pard ")?;
             let result = {
                 let mut writer = Writer::new(&mut output);
-                writer.write_paragraph_properties(properties)
+                writer.shared().write_paragraph_properties(properties)
             };
             if let Err(error) = result {
                 return Err(output.map_io_error(error));
@@ -12756,6 +12764,7 @@ fn encoded_body_with_paragraph_properties(
                 write_bounded(&mut output, br"\plain\pard ")?;
                 let result = {
                     let mut writer = Writer::new(&mut output);
+                    let writer = writer.shared();
                     writer
                         .write_formatting(run.format().raw())
                         .and_then(|()| writer.write_paragraph_properties(properties))
@@ -13030,7 +13039,7 @@ fn write_text_with_body_opaque(
                                 "bookmark metadata references a missing bookmark",
                             ))?;
                     let mut writer = Writer::new(&mut *output);
-                    writer.write_bookmark_start(bookmark)
+                    writer.shared().write_bookmark_start(bookmark)
                 },
                 BodyLayoutEventKind::BookmarkEnd(index) => {
                     let bookmark =
@@ -13041,7 +13050,7 @@ fn write_text_with_body_opaque(
                                 "bookmark metadata references a missing bookmark",
                             ))?;
                     let mut writer = Writer::new(&mut *output);
-                    writer.write_bookmark_end(bookmark.name.as_ref())
+                    writer.shared().write_bookmark_end(bookmark.name.as_ref())
                 },
                 BodyLayoutEventKind::PageBreak => {
                     let mut writer = Writer::new(&mut *output);
@@ -13161,7 +13170,7 @@ fn write_encoded_fragment(
     let fragment = text.get(range).ok_or(Error::unsupported_source(
         "property span is not a UTF-8 text boundary",
     ))?;
-    match Writer::new(&mut *output).write_text(fragment) {
+    match Writer::new(&mut *output).shared().write_text(fragment) {
         Ok(()) => Ok(()),
         Err(error) => Err(output.map_io_error(error)),
     }

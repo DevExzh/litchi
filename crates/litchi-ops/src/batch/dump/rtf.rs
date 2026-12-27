@@ -363,10 +363,34 @@ pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
     true
 }
 
-/// One Unicode control per UTF-16 unit, plus the surrounding groups
-/// and formatting controls for each replay item.
+/// Reserve space for paragraph and character controls as well as the
+/// emitted items. Only long ASCII runs use literal spans on replay.
 fn fits_events(file: &crate::format::rtf::Rtf, items: usize) -> bool {
-    let limit =
-        litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS.saturating_sub(items.saturating_mul(32));
-    file.package().text().encode_utf16().count() < limit.min(file.replay_text_capacity())
+    let events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
+    let limit = events
+        .saturating_sub(items.saturating_mul(32))
+        .min(file.replay_text_capacity());
+    let body = file.package().body();
+    // Count the replay actions alongside their text as for table rows.
+    if body.len().saturating_add(items.saturating_mul(512))
+        > SemanticLimits::default().max_staged_bytes()
+    {
+        return false;
+    }
+    body.runs()
+        .map(|r| {
+            let text = r.text();
+            if text.len() >= events / 2 && text.is_ascii() {
+                // Each escape can end a literal span and emit its own control.
+                let escaped = text
+                    .bytes()
+                    .filter(|b| matches!(*b, b'{' | b'}' | b'\\' | 0..=31))
+                    .count();
+                (2 * escaped + 1).min(text.len())
+            } else {
+                text.encode_utf16().count()
+            }
+        })
+        .sum::<usize>()
+        < limit
 }
