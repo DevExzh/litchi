@@ -98,7 +98,7 @@ impl Rule {
         let checkpoint = edits.0.len();
         if !steps.is_empty() {
             for range in self.formulas {
-                edits.formula(xml, range, &steps, sheet, Some(true))?;
+                edits.formula(xml, range, &steps, sheet, Some(true), true)?;
             }
         }
         if new.is_empty() {

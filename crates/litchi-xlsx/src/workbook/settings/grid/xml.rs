@@ -153,7 +153,11 @@ fn scan(
                             rule.formulas.push(from..start);
                         }
                     } else {
-                        edits.formula(xml, from..start, &steps, sheet, local)?;
+                        let is_rule = matches!(
+                            tag.local_name().as_ref(),
+                            b"formula" | b"formula1" | b"formula2"
+                        ) || (extended && tag.local_name().as_ref() == b"f");
+                        edits.formula(xml, from..start, &steps, sheet, local, is_rule)?;
                     }
                     continue;
                 }
@@ -311,7 +315,7 @@ fn scan(
                 if let Some(rule) = &mut rule {
                     rule.formulas.push(val);
                 } else {
-                    edits.formula(xml, val, &steps, sheet, Some(selected))?;
+                    edits.formula(xml, val, &steps, sheet, Some(selected), true)?;
                 }
             }
         }
@@ -352,7 +356,7 @@ fn scan(
             if !remove {
                 let loc = attr.span(b"location")?;
                 if !loc.is_empty() {
-                    edits.formula(xml, loc, &steps, sheet, Some(selected))?;
+                    edits.formula(xml, loc, &steps, sheet, Some(selected), false)?;
                 }
             }
         }

@@ -131,6 +131,26 @@ fn replace(
     if before == values {
         return Ok(worksheet_xml.to_vec());
     }
+    // An edit can remove earlier groups or change a rule's style while
+    // retaining its operands. Match retained inputs in worksheet order.
+    let mut original = before.iter();
+    for group in values {
+        if original.as_slice().first() == Some(group) {
+            original.next();
+        } else if let Err(error) = group.rules.iter().try_for_each(check_formulas)
+            && !original.any(|old| {
+                old.ranges == group.ranges
+                    && old.rules.len() == group.rules.len()
+                    && old
+                        .rules
+                        .iter()
+                        .zip(&group.rules)
+                        .all(|(a, b)| a.formulas == b.formulas && a.payload == b.payload)
+            })
+        {
+            return Err(error);
+        }
+    }
     let replacement = write_collections(values, layout.namespace)?;
     let replacement = if root_prefix {
         in_root_prefix(&replacement, layout.namespace, &layout.prefix)
@@ -248,6 +268,32 @@ pub(crate) fn validate_authored(
         return Err(invalid(
             "conditional-formatting authored state does not round-trip",
         ));
+    }
+    Ok(())
+}
+
+fn check_formulas(rule: &Rule) -> Result<()> {
+    let check = |formula: &str| match litchi_sheet::formula::rule::text_refusal(
+        litchi_core::FileFormat::Xlsx,
+        formula,
+    ) {
+        Some(reason) => Err(invalid(reason)),
+        None => Ok(()),
+    };
+    for text in &rule.formulas {
+        check(text)?;
+    }
+    let thresholds = match &rule.payload {
+        Some(Payload::ColorScale(scale)) => &scale.thresholds,
+        Some(Payload::DataBar(bar)) => &bar.thresholds,
+        Some(Payload::IconSet(icons)) => &icons.thresholds,
+        Some(Payload::IconSet14(icons)) => &icons.thresholds,
+        None => return Ok(()),
+    };
+    for t in thresholds {
+        if let Some(text) = t.value.as_deref().or(t.formula.as_deref()) {
+            check(text)?;
+        }
     }
     Ok(())
 }

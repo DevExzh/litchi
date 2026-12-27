@@ -42,13 +42,14 @@ impl Edits {
         steps: &[super::references::Step<'_>],
         sheet: &str,
         local: Option<bool>,
+        rule: bool,
     ) -> GridResult<()> {
         let raw = xml.get(range.clone()).ok_or(INVALID)?;
         if raw.contains('<') {
             return Err("formula contains nested XML markup");
         }
         let input = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
-        if let Some(out) = Shift::formula(&input, sheet, local, steps)? {
+        if let Some(out) = Shift::formula(&input, sheet, local, steps, rule)? {
             self.push((range, litchi_core::xml::escape_xml(&out)));
         }
         Ok(())

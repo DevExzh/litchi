@@ -434,3 +434,34 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
         }
     }
 }
+
+#[test]
+fn only_rewritten_rule_operands_are_checked() {
+    let test = "SUM((A5,B5))";
+    for rule in [
+        format!(
+            r#"<conditionalFormatting sqref="C1"><cfRule><formula>{test}</formula></cfRule></conditionalFormatting>"#
+        ),
+        format!(
+            r#"<dataValidations count="1"><dataValidation sqref="C1"><formula1>{test}</formula1></dataValidation></dataValidations>"#
+        ),
+        format!(
+            r#"<conditionalFormatting sqref="C1"><cfRule><iconSet><cfvo type="formula" val="{test}"/></iconSet></cfRule></conditionalFormatting>"#
+        ),
+    ] {
+        let body = format!("<sheetData/>{rule}");
+        assert!(delete_group(&body, true, &[7]).unwrap().contains(test));
+        assert!(
+            delete_group(&body, true, &[2])
+                .unwrap_err()
+                .to_string()
+                .contains("union")
+        );
+    }
+    let cell = format!(r#"<sheetData><row r="1"><c r="C1"><f>{test}</f></c></row></sheetData>"#);
+    assert!(
+        delete_group(&cell, true, &[2])
+            .unwrap()
+            .contains("SUM((A4,B4))")
+    );
+}
