@@ -265,6 +265,8 @@ pub enum Refusal {
     SlideNotFound { position: Position },
     /// Reviewer diff trees associate their slide entries by list position.
     ReviewHistoryDependency,
+    /// A retained action or an active slide range depends on a removed slide.
+    SharedSlideOwner,
     /// A slide depends on notes, drawings, media, or another owner whose
     /// identifiers cannot yet be rewritten as a closed transfer unit.
     UnsupportedSlideDependency { dependency: TransferDependency },
@@ -323,6 +325,15 @@ impl fmt::Display for Refusal {
             ),
             Self::RepairedUserEditChain => formatter
                 .write_str("PPT source contains a repaired UserEdit chain and is read-only"),
+            Self::SharedSlideOwner => write!(
+                formatter,
+                "PPT {}",
+                litchi_core::edit::Refusal::new(
+                    self.kind(),
+                    "slide_removal",
+                    "the selected slide has a shared owner"
+                )
+            ),
             Self::SlideNotFound { position } => {
                 write!(
                     formatter,
@@ -415,6 +426,7 @@ impl Refusal {
             | Self::DualFormatSource
             | Self::RepairedUserEditChain
             | Self::ReviewHistoryDependency
+            | Self::SharedSlideOwner
             | Self::UnsupportedSlideDependency { .. }
             | Self::UnsupportedElement { .. } => RefusalKind::UnsupportedContent,
         }

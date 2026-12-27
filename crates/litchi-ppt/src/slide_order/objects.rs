@@ -126,14 +126,15 @@ impl Transaction {
             return Ok(());
         }
         let mut editor = None;
-        let notes = self.without_orphaned_notes(&mut editor)?;
+        let mut cleanup = self.without_orphaned_notes(&mut editor)?;
+        let destinations = self.update_navigation(&mut cleanup)?;
         if !doc
             .record()
             .children
             .iter()
             .any(|r| matches!(r.record_type, T::ExObjList | T::SoundCollection))
         {
-            return self.publish_cleanup(notes);
+            return self.publish_cleanup(cleanup);
         }
         let mut live = Uses::default();
         let mut gone = Uses::default();
@@ -150,7 +151,7 @@ impl Transaction {
         if let Some(info) = doc.record().extract_document_info() {
             kept.insert(info.notes_master_persist_id_ref);
         }
-        for list in wire::children(notes.as_deref().unwrap_or(doc.bytes()))? {
+        for list in wire::children(cleanup.as_deref().unwrap_or(doc.bytes()))? {
             let list = list?;
             if wire::record_type(list)? == T::SlideListWithText.as_u16()
                 && wire::record_instance(list)? == 2
@@ -259,27 +260,32 @@ impl Transaction {
         // there first and at the other pages only for those still missing.
         pages.sort_by_key(|(id, _)| !touched.contains(id));
         for (_, page) in pages {
-            if gone.objects.is_subset(&live.objects)
+            if destinations.is_empty()
+                && gone.objects.is_subset(&live.objects)
                 && gone.links.is_subset(&live.links)
                 && gone.sounds.is_subset(&live.sounds)
             {
-                return self.publish_cleanup(notes);
+                return self.publish_cleanup(cleanup);
             }
             live.scan(page, depth)?;
         }
+        if !destinations.is_disjoint(&live.links) {
+            return Err(super::Error::Refused(super::Refusal::SharedSlideOwner));
+        }
+        gone.links.extend(destinations);
         gone.objects.retain(|id| !live.objects.contains(id));
         gone.links.retain(|id| !live.links.contains(id));
         // Actions, animations and transitions refer directly to the sound
         // collection. A media object can also keep the same sound alive.
         let mut sounds = gone.sounds;
         if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
-            return self.publish_cleanup(notes);
+            return self.publish_cleanup(cleanup);
         }
         let mut removed = BTreeSet::new();
         let mut retained = HashSet::new();
         let mut tips = HashSet::new();
         let before = doc.bytes();
-        let mut after = filter(notes.as_deref().unwrap_or(before), &mut |r| {
+        let mut after = filter(cleanup.as_deref().unwrap_or(before), &mut |r| {
             if wire::record_type(r)? != T::ExObjList.as_u16() {
                 return Ok(None);
             }
@@ -307,7 +313,7 @@ impl Transaction {
             })?;
             Ok(list.map(|list| if list.len() == 20 { Vec::new() } else { list }))
         })?;
-        after = after.or(notes);
+        after = after.or(cleanup);
         sounds.retain(|id| !live.sounds.contains(id));
         if (!tips.is_empty() || !sounds.is_empty())
             && let Some(cleaned) =

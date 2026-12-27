@@ -68,6 +68,53 @@ fn replacement_after_reopen_is_not_a_show_member() {
 }
 
 #[test]
+fn a_text_link_blocks_only_removal_of_its_destination() {
+    let source = Package::from_bytes(NAV).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(Position::new(4)).unwrap();
+    assert!(matches!(
+        edit.commit(),
+        Err(litchi_ppt::package::edit::Error::Native(
+            litchi_ppt::slide_order::Error::Refused(
+                litchi_ppt::slide_order::Refusal::SharedSlideOwner
+            )
+        ))
+    ));
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(Position::new(1)).unwrap();
+    edit.remove_slide(Position::new(3)).unwrap();
+    let deleted = edit.commit().unwrap().into_package();
+    assert_eq!(shows(&deleted).shows[0].slide_ids, Some(vec![256]));
+}
+
+#[test]
+fn an_ordinal_shape_link_follows_a_moved_slide() {
+    let mut writer = writer::Builder::new();
+    let link = writer.add_hyperlink(writer::Hyperlink::slide(2));
+    for title in ["source", "target", "other"] {
+        let slide = writer.add_slide().unwrap();
+        writer.add_textbox(slide, 10, 10, 200, 40, title).unwrap();
+        if title == "source" {
+            writer.set_last_shape_hyperlink(slide, link).unwrap();
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut bytes).unwrap();
+    let source = Package::from_bytes(bytes.get_ref()).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.move_slide(Position::new(1), Position::new(2)).unwrap();
+    let moved = edit.commit().unwrap().into_package();
+    let links = moved.presentation().unwrap().hyperlinks().unwrap();
+    assert_eq!(
+        links.hyperlinks[0].location.as_deref(),
+        Some("257,3,Slide 2")
+    );
+    let mut edit = moved.edit().unwrap();
+    edit.remove_slide(Position::new(2)).unwrap();
+    assert!(edit.commit().is_err());
+}
+
+#[test]
 fn every_occurrence_is_removed_but_the_show_and_its_order_survive() {
     let mut writer = writer::Builder::new();
     for _ in 0..3 {
@@ -85,4 +132,21 @@ fn every_occurrence_is_removed_but_the_show_and_its_order_survive() {
     assert_eq!(named.shows[0].slide_ids, Some(vec![258, 256, 258]));
     assert_eq!(named.shows[1].name, "empty");
     assert_eq!(named.shows[1].slide_ids, None);
+}
+
+#[test]
+fn moving_a_link_target_keeps_the_show_order() {
+    let source = Package::from_bytes(NAV).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.move_slide(Position::new(4), Position::new(1)).unwrap();
+    let moved = edit.commit().unwrap().into_package();
+    assert_eq!(shows(&moved), shows(&source));
+    let view = moved.presentation().unwrap();
+    let named = view.custom_shows().unwrap();
+    assert_eq!(named[0].slide_indices, [0, 2, 1]);
+    assert_eq!(named[1].slide_indices, [5, 4, 0]);
+    assert_eq!(
+        view.hyperlinks().unwrap(),
+        source.presentation().unwrap().hyperlinks().unwrap()
+    );
 }

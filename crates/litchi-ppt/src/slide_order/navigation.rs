@@ -1,7 +1,9 @@
 //! The slide IDs in named shows and in internal hyperlink locations.
-use super::{Result, StructuralChange, Transaction, blank, objects::filter, read_payload_u32};
+use super::{
+    Error, Refusal, Result, StructuralChange, Transaction, blank, objects::filter, read_payload_u32,
+};
 use crate::{RecordType as T, document_structure, record_wire as wire};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Publish show membership with the slide order, including during patch replay.
 /// A named show can exist without its optional list of slide IDs.
@@ -149,5 +151,103 @@ impl Transaction {
             first = id + 1;
         }
         Ok(first)
+    }
+
+    /// Return the link definitions whose targets leave the presentation.
+    /// The object scan determines whether any surviving action uses one.
+    pub(super) fn update_navigation(&self, cleanup: &mut Option<Vec<u8>>) -> Result<HashSet<u32>> {
+        let mut gone = HashSet::new();
+        if self.structural.is_empty() {
+            return Ok(gone);
+        }
+        let doc = &self.working.document;
+        let removing = self
+            .structural
+            .iter()
+            .any(|c| matches!(c, StructuralChange::Remove(_)));
+        if removing
+            && crate::SlideShowSettings::parse(doc.record())
+                .ok()
+                .flatten()
+                .is_some_and(|show| show.flags.use_slide_range)
+        {
+            return Err(Error::Refused(Refusal::SharedSlideOwner));
+        }
+        let mut replacements = HashMap::new();
+        let mut links = doc
+            .record()
+            .children
+            .iter()
+            .filter(|r| r.record_type == T::ExObjList)
+            .flat_map(|r| &r.children)
+            .filter_map(location)
+            .peekable();
+        if links.peek().is_none() {
+            return Ok(gone);
+        }
+        let mut order = HashMap::new();
+        for (index, slide) in self.document.slides()?.iter().enumerate() {
+            order.insert(slide.slide_id(), index + 1);
+        }
+        let original: HashSet<_> = doc.slides().iter().map(|s| s.slide_id()).collect();
+        for (id, link) in links {
+            let mut fields = link.splitn(3, ',');
+            let target = fields.next().and_then(|s| s.trim().parse::<u32>().ok());
+            let number = fields.next().and_then(|s| s.trim().parse::<usize>().ok());
+            // PowerPoint leaves the ordinal unchanged for ID-based links.
+            if target.is_some_and(|key| order.contains_key(&key)) {
+                continue;
+            }
+            if target.is_some_and(|key| key >= 256 && original.contains(&key)) {
+                gone.insert(id);
+                continue;
+            }
+            // Some writers put 1 in place of the slide ID. Bind the
+            // original ordinal before another slide can occupy its slot.
+            let Some(old) = number
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|n| doc.slides().get(n))
+            else {
+                continue;
+            };
+            let target = old.slide_id();
+            match order.get(&target) {
+                None => {
+                    gone.insert(id);
+                },
+                Some(&new) if Some(new) != number => {
+                    let suffix = fields.next().unwrap_or_default();
+                    replacements.insert(id, wire::utf16(&format!("{target},{new},{suffix}")));
+                },
+                _ => {},
+            }
+        }
+        if !replacements.is_empty() {
+            let updated = filter(cleanup.as_deref().unwrap_or(doc.bytes()), &mut |list| {
+                if wire::record_type(list)? != T::ExObjList.as_u16() {
+                    return Ok(None);
+                }
+                filter(list, &mut |link| {
+                    if wire::record_type(link)? != T::ExternalHyperlink.as_u16() {
+                        return Ok(None);
+                    }
+                    let Some(data) = replacements.get(&read_payload_u32(link, 16)?) else {
+                        return Ok(None);
+                    };
+                    filter(link, &mut |field| {
+                        if wire::record_type(field)? == T::CString.as_u16()
+                            && wire::record_instance(field)? == 3
+                        {
+                            return Ok(Some(wire::rebuild(field, data)?));
+                        }
+                        Ok(None)
+                    })
+                })
+            })?;
+            if updated.is_some() {
+                *cleanup = updated;
+            }
+        }
+        Ok(gone)
     }
 }
