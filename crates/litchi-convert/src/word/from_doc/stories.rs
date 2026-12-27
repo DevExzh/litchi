@@ -410,20 +410,22 @@ impl Reader<'_, '_, '_> {
                         Reason::NotRepresentable,
                     )?;
                 }
-                let character_style = run.properties().style_index;
-                let own = super::props::run_props(run.properties(), &*self);
-                let mut run_props = match self.run_bases.get(&(style_index, character_style)) {
-                    Some(base) => own.minus(base),
-                    None => own.minus(&self.run_base(style_index, character_style)),
-                };
-                run_props.style = run
-                    .properties()
-                    .style_index
-                    .and_then(|index| self.styles.get(&index).copied());
-                // The last run supplies formatting for the paragraph
-                // mark. Its revision only applies to the run itself.
+                let mut run_props = self.direct_format(style_index, run.properties());
                 if index + 1 == run_count {
-                    mark.clone_from(&run_props);
+                    // References are special characters with their own styles.
+                    // The following paragraph mark belongs to the host text.
+                    if run.properties().is_spec
+                        && run
+                            .text()
+                            .map_err(read_error)?
+                            .ends_with(['\u{2}', '\u{5}'])
+                    {
+                        if let Some(end) = self.document.paragraph_mark_for_conversion(paragraph) {
+                            mark = self.direct_format(style_index, &end);
+                        }
+                    } else {
+                        mark.clone_from(&run_props);
+                    }
                 }
                 run_props.revision = revision(run);
                 run_props.emphasis = run.emphasis().and_then(super::props::emphasis);

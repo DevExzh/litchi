@@ -3,16 +3,16 @@ doc	docx	word-bidi-eastasia	4825	d53d61f06e724fb2
 doc	docx	word-document-protection	5024	268734d49a59b240
 doc	docx	word-embedded-fonts	4335	12ea1cf7faf89edb
 doc	docx	word-encrypted	error	cannot read the Doc source
-doc	docx	word-layout-extensions	5671	51398ecefc434368
+doc	docx	word-layout-extensions	5668	f5b440a446087e9e
 doc	docx	word-legacy-form	4457	bebaa9d35d0a9d78
 doc	docx	word-mailmerge-fields	4503	5c4764adb1825463
 doc	docx	word-mailmerge-source	4600	f07d997f52f916ad
 doc	docx	word-master-native	4257	06919170971a85a3
 doc	docx	word-math-navigation	31128	1a36ac33ea6de2da
 doc	docx	word-recorded-macro	9154	a6cd0ec155bd609e
-doc	docx	word-review-controls	5934	1be62e791aecaca3
-doc	docx	word-tables-layout	7457	bd0b3df765e2cc40
-doc	docx	word-text-structure	6857	7a693bfc308e870f
+doc	docx	word-review-controls	5927	b6be70b78b22f577
+doc	docx	word-tables-layout	7451	440d8f33b5169574
+doc	docx	word-text-structure	6850	368549614d28b19a
 doc	docx	word-tracked-moves	4399	4ced5fc7e097b30e
 doc	docx	word-vector-diagram	27105	8de1b156d6654479
 doc	docx	word-visual-objects	152971	cf9b32e0668d0cd9

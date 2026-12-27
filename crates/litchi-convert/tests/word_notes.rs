@@ -147,3 +147,137 @@ fn direct_footnote_sizes_need_the_note_kind_declaration_in_word() {
     )
     .unwrap();
 }
+
+#[test]
+fn doc_round_trip_separates_citations_numbers_and_paragraph_marks() {
+    use litchi_docx::compose::{
+        self, Block, Document, Inline, Note, NoteKind, Paragraph, RunProps, VerticalAlign,
+    };
+    let mut doc = Document::default();
+    let props = |size, bold, vertical| RunProps {
+        size: Some(size),
+        bold: Some(bold),
+        vertical: Some(vertical),
+        ..Default::default()
+    };
+    for i in 0..96 {
+        let (kind, notes) = if i % 2 == 0 {
+            (NoteKind::Footnote, &mut doc.footnotes)
+        } else {
+            (NoteKind::Endnote, &mut doc.endnotes)
+        };
+        doc.body.push(Block::Paragraph(Paragraph {
+            mark: props(
+                20 + i % 3 * 2,
+                i % 7 == 1,
+                if i % 5 == 1 {
+                    VerticalAlign::Subscript
+                } else {
+                    VerticalAlign::Baseline
+                },
+            ),
+            inlines: vec![
+                Inline::Text {
+                    text: "Body".into(),
+                    props: RunProps::default(),
+                },
+                Inline::NoteReference {
+                    kind,
+                    index: notes.len(),
+                    props: props(26, i % 4 < 2, VerticalAlign::Superscript),
+                },
+            ],
+            ..Default::default()
+        }));
+        notes.push(Note {
+            blocks: vec![Block::Paragraph(Paragraph {
+                inlines: vec![
+                    Inline::NoteMark {
+                        kind,
+                        props: props(18, i % 3 == 0, VerticalAlign::Superscript),
+                    },
+                    Inline::Text {
+                        text: "Note".into(),
+                        props: RunProps::default(),
+                    },
+                ],
+                ..Default::default()
+            })],
+        });
+    }
+    let source = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+    let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+    let binary = convert(&source, FileFormat::Doc, &strict).unwrap().output;
+    let output = convert(&binary, FileFormat::Docx, &strict).unwrap().output;
+    let back = compose::read(&litchi_docx::Package::from_bytes(&output).unwrap())
+        .unwrap()
+        .0;
+    let format = |r: &RunProps| {
+        (
+            r.size,
+            r.bold.unwrap_or(false),
+            r.vertical.unwrap_or(VerticalAlign::Baseline),
+        )
+    };
+    for i in 0..96 {
+        let Block::Paragraph(host) = &back.body[i] else {
+            panic!()
+        };
+        let Inline::NoteReference { kind, index, props } = host.inlines.last().unwrap() else {
+            panic!()
+        };
+        let notes = if i % 2 == 0 {
+            assert_eq!(*kind, NoteKind::Footnote);
+            &back.footnotes
+        } else {
+            assert_eq!(*kind, NoteKind::Endnote);
+            &back.endnotes
+        };
+        assert_eq!(*index, i / 2);
+        let Block::Paragraph(note) = &notes[*index].blocks[0] else {
+            panic!()
+        };
+        let Inline::NoteMark { props: number, .. } = &note.inlines[0] else {
+            panic!()
+        };
+        assert_eq!(
+            format(props),
+            (Some(26), i % 4 < 2, VerticalAlign::Superscript)
+        );
+        assert_eq!(
+            format(number),
+            (Some(18), i % 3 == 0, VerticalAlign::Superscript)
+        );
+        let Block::Paragraph(original) = &doc.body[i] else {
+            panic!()
+        };
+        assert_eq!(format(&host.mark), format(&original.mark), "host {i}");
+    }
+}
+
+#[test]
+fn a_comment_reference_does_not_style_the_host_paragraph_mark() {
+    let source =
+        std::fs::read("../../test-data/microsoft-office/word/word-review-controls.doc").unwrap();
+    let output = convert(&source, FileFormat::Docx, &Options::new())
+        .unwrap()
+        .output;
+    let doc = litchi_docx::compose::read(&litchi_docx::Package::from_bytes(&output).unwrap())
+        .unwrap()
+        .0;
+    use litchi_docx::compose::{Block, Inline};
+    let host = doc
+        .body
+        .iter()
+        .find_map(|block| match block {
+            Block::Paragraph(p)
+                if matches!(p.inlines.last(), Some(Inline::CommentReference { .. })) =>
+            {
+                Some(p)
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(host.mark.style, None);
+    assert_eq!(host.mark.size, None);
+}
