@@ -116,9 +116,19 @@ fn admit<'p, 'v, const N: usize, const A: usize>(
     operation: Operation,
     props: &'p Props<'v>,
 ) -> Result<Vec<Assignment<'p, 'v>>> {
+    admit_parts(&|key| table.resolve(key), operation, props)
+}
+
+// The six part registries differ only in how they look a key up.
+#[inline(never)]
+fn admit_parts<'p, 'v, 'r>(
+    resolve: &dyn Fn(&str) -> Result<(usize, &'r Entry<PartSetter>)>,
+    operation: Operation,
+    props: &'p Props<'v>,
+) -> Result<Vec<Assignment<'p, 'v>>> {
     let mut admitted = Vec::with_capacity(props.len());
     for (key, value) in props.iter() {
-        let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
+        let (_, entry) = resolve(key.as_str()).map_err(|error| {
             error
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
@@ -144,7 +154,18 @@ fn admit<'p, 'v, const N: usize, const A: usize>(
 fn stage<T>(
     assignment: &Assignment<'_, '_>,
     operation: Operation,
-    stage: impl FnOnce(PartSetter, Option<Scalar<'_>>) -> Result<T>,
+    mut stage: impl FnMut(PartSetter, Option<Scalar<'_>>) -> Result<T>,
+) -> Result<T> {
+    stage_part(assignment, operation, &mut stage)
+}
+
+// Header, footer, note, style and numbering assignments share coercion
+// and wire-name diagnostics even when the setters differ.
+#[inline(never)]
+fn stage_part<T>(
+    assignment: &Assignment<'_, '_>,
+    operation: Operation,
+    stage: &mut dyn FnMut(PartSetter, Option<Scalar<'_>>) -> Result<T>,
 ) -> Result<T> {
     assignment
         .entry
