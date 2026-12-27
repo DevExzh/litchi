@@ -280,3 +280,19 @@ fn retried_assignments_do_not_publish_speculative_list_definitions() {
     let separate = file.batch(&items, BatchMode::BestEffort).unwrap();
     assert!(result.file().to_bytes().unwrap() == separate.file().to_bytes().unwrap());
 }
+
+#[test]
+fn repeated_removal_reports_the_first_unknown_survivor() {
+    let json =
+        br#"[{"command":"remove","path":"/body/p[1]"},{"command":"remove","path":"/body/p[1]"}]"#;
+    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    for (first, index) in [(r"\unknownkeep", 0), ("", 1)] {
+        let file = inherited(&format!(
+            r"\pard{first} A\par\pard\unknownkeep B\par\pard C\par"
+        ));
+        assert_eq!(
+            file.batch(&items, BatchMode::Atomic).unwrap_err().item(),
+            Some(index)
+        );
+    }
+}

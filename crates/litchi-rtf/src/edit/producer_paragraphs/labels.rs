@@ -77,8 +77,9 @@ pub(super) fn after_structure(
 }
 
 impl crate::edit::Edit {
-    /// Remove a sorted selection from a formatted list document. The
-    /// ordinary text-only removal map cannot represent numbered paragraphs.
+    /// Remove paragraph ranks in reverse order from a formatted list document.
+    /// Each rank addresses the survivors of the previous removals, so a
+    /// repeated rank selects the next paragraph at that position.
     ///
     /// # Errors
     /// Refuses incomplete paragraph segments, mixed edits, unknown content
@@ -88,7 +89,7 @@ impl crate::edit::Edit {
         positions: &[usize],
     ) -> Result<crate::edit::Commit, Error> {
         self.ensure_lifecycle_room_for(positions.len())?;
-        if positions.is_empty() || !positions.is_sorted_by(|a, b| a < b) {
+        if positions.is_empty() || !positions.is_sorted() {
             return Err(Error::PatchConflict);
         }
         let options = self.options();
@@ -123,17 +124,30 @@ impl crate::edit::Edit {
         let source = self.source;
         crate::edit::ensure_changed_publication_allowed(&source)?;
         let (bytes, cut) = super::paragraph_segments(&source)?;
-        let mut removed = positions.iter().peekable();
-        let mut order = Vec::new();
-        let mut edits = Vec::new();
-        for (i, range) in cut.ranges.into_iter().enumerate() {
-            if removed.next_if(|&&n| n == i).is_some() {
+        if !cut.unknown.is_empty() {
+            // Validate in command order. As ranks never increase, only
+            // the next survivor at the requested rank needs updating.
+            let mut next: Vec<_> = (0..=cut.ranges.len()).collect();
+            for (item, &rank) in positions.iter().enumerate().rev() {
+                let i = *next.get(rank).ok_or(Error::PatchConflict)?;
+                let range = cut.ranges.get(i).ok_or(Error::PatchConflict)?;
                 let start = cut.unknown.partition_point(|&at| at < range.start);
                 if cut.unknown.get(start).is_some_and(|at| range.contains(at)) {
                     return Err(Error::unsupported_source(
                         "the removed paragraph contains unknown controls",
-                    ));
+                    )
+                    .at_update(item));
                 }
+                let survivor = *next.get(i + 1).ok_or(Error::PatchConflict)?;
+                *next.get_mut(rank).ok_or(Error::PatchConflict)? = survivor;
+            }
+        }
+        let mut removed = positions.iter().peekable();
+        let mut order = Vec::new();
+        let mut edits = Vec::new();
+        for (i, range) in cut.ranges.into_iter().enumerate() {
+            // Resolve equal ranks to consecutive unselected source slots.
+            if removed.next_if(|&&n| n <= i).is_some() {
                 edits.push((range, Vec::new()));
             } else {
                 order.push(Slot::Source(i));
