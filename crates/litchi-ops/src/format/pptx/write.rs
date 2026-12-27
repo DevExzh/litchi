@@ -1,4 +1,5 @@
 //! Immutable native shape writes; no XML editing in the facade.
+mod capacity;
 pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
@@ -159,10 +160,13 @@ impl Commit {
     }
 }
 impl Editable {
-    pub(crate) fn same_content(&self, other: &Self) -> Result<bool> {
+    pub(crate) fn same_content(&self, other: &Self, resumed: bool) -> Result<bool> {
         match (self, other) {
             (Self::Source(left), Self::Source(right)) => Ok(left.same_content(right)?),
             (Self::Eager(left), Self::Eager(right)) => Ok(left.same_content(right)?),
+            (Self::Source(left), Self::Eager(right)) if resumed => {
+                Ok(left.same_eager_content(right)?)
+            },
             _ => Ok(false),
         }
     }
@@ -322,7 +326,8 @@ impl Pptx {
         } else {
             self.check_source()?;
         }
-        let result = (|| self.set_any(target, Props::from_props(props)?, limits))()
+        let result = Props::from_props(props)
+            .and_then(|props| self.set_across_slides(target, props, limits))
             .map_err(|error| error.with_format(FileFormat::Pptx));
         result.and_then(|commit| {
             // Every native proof retains source/target endpoints, including
