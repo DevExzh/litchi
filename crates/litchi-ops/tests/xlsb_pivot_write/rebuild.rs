@@ -280,3 +280,23 @@ fn unreadable_fields_do_not_hide_the_reason_for_an_unsupported_rebuild() {
         after.get_part(&uri).unwrap().blob()
     );
 }
+
+#[test]
+fn xlsx_options_are_not_silently_accepted_on_xlsb_changes() {
+    let file = reports();
+    for (key, value) in [
+        ("SoRT", "asc"),
+        ("ToPn", ""),
+        ("labelFilter", "Region:equals:West"),
+        ("ShowDataAs", "percentOfTotal"),
+        ("mergeLabels", "true"),
+        ("VALUES", "Amount:max:percentOfTotal"),
+    ] {
+        let error = file
+            .set(FIRST, props! {Key::wire(key)=>value})
+            .err()
+            .unwrap_or_else(|| panic!("accepted {key}"));
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
+    }
+}

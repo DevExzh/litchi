@@ -44,6 +44,7 @@ fn refusal(e: PackageError, props: &Props<'_>, first: Option<&str>) -> crate::Er
         wanted.and_then(find).or_else(|| match key {
             "colGrandTotals" | "rowGrandTotals" => find(13),
             "subtotals" => find(32),
+            "showDataAs" => find(21),
             "style" => names
                 .clone()
                 .find(|k| matches!(index(k, false), Some(2..=6))),
@@ -125,6 +126,18 @@ impl Xlsb {
             matches!(i, 17..=21 | 33..=34).then_some(key.as_str())
         });
         let request = parse(FileFormat::Xlsb, props, false, Some(report))?;
+        // The shared parser also recognizes XML-only options. An edit
+        // must not acknowledge a setting that has no binary representation.
+        if let Some((key, _)) = props.iter().find(|(key, _)| {
+            index(key.as_str(), false)
+                .is_some_and(|i| i >= crate::format::workbook::objects::PIVOT.len())
+        }) {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "this pivot option cannot be written to an XLSB workbook",
+            )
+            .with_property_wire(key.as_str()));
+        }
         let first = fields.or_else(|| props.iter().next().map(|(k, _)| k.as_str()));
         let base = self.editor_for_write()?;
         let options = xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum);

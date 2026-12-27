@@ -52,6 +52,7 @@ impl Package {
         fields: bool,
         options: EditOptions,
     ) -> Result<Commit> {
+        super::encodable(&request, false)?;
         let mut stage = Staged::of_package(self)?;
         let book = stage.workbook()?;
         let mut old = Existing::load(&stage, &book, sheet, index)?;
@@ -85,6 +86,10 @@ impl Package {
                 change.default_subtotal = change.subtotals.take();
             }
             let s = &mut request.settings;
+            // Blank rows and repetitions are applied by the binary
+            // presentation patch, including an explicit clear.
+            s.blank_rows = None;
+            s.repeat_labels = None;
             s.layout = change.layout.or(s.layout);
             s.subtotals = change.subtotals;
             s.default_subtotal = change.default_subtotal;

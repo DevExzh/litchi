@@ -37,14 +37,17 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 /// The writer has no records for the options that follow a standard report.
-fn encodable(request: &Create) -> Result<()> {
+fn encodable(request: &Create, adding: bool) -> Result<()> {
     let (s, by) = (&request.settings, &request.selection);
     for (key, set) in [
-        ("blankRows", s.blank_rows.is_some()),
-        ("repeatLabels", s.repeat_labels.is_some()),
+        ("blankRows", adding && s.blank_rows.is_some()),
+        (
+            "repeatLabels",
+            (adding && s.repeat_labels.is_some()) || s.repeat_inner,
+        ),
         ("mergeLabels", s.merge_labels.is_some()),
         ("sort", by.order.is_some()),
-        ("topN", by.top_n.is_some()),
+        ("topN", by.top_n.is_some() || by.clear_top),
         ("labelFilter", by.label_filter.is_some()),
         (
             "showDataAs",
@@ -84,7 +87,7 @@ impl Package {
         options: EditOptions,
     ) -> Result<(Commit, usize)> {
         request.validate()?;
-        encodable(request)?;
+        encodable(request, true)?;
         let mut stage = Staged::of_package(self)?;
         let uri = stage.worksheet(sheet)?;
         let book = stage.workbook()?;
