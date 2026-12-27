@@ -552,7 +552,7 @@ impl ParagraphTail {
         let index = edit.operations.len() - self.first_operation;
         let position = Position::new(self.first_paragraph + index);
         let conformance = edit.projected.conformance;
-        let xml = paragraph_markup(
+        let mut xml = paragraph_markup(
             self.prefix.as_deref(),
             conformance,
             paragraph,
@@ -594,6 +594,11 @@ impl ParagraphTail {
                 maximum: super::MAX_DOCUMENT_NODES,
                 observed: super::MAX_DOCUMENT_NODES + 1,
             });
+        }
+        // The serializer reserves space for every run and paragraph property.
+        // Only an append can still grow a paragraph with subsequent run edits.
+        if self.first_paragraph < edit.projected.paragraph_count() {
+            xml.shrink_to_fit();
         }
         edit.operations.push(Operation::InsertParagraphFragment {
             child: Position::new(self.first_child + index),
