@@ -20,18 +20,26 @@ pub(super) fn read(
     package: &litchi_pptx::Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Deck> {
-    let deck = if target == FileFormat::Ppt {
-        authoring::read_slide_content(package)
+) -> Result<authoring::SourceDeck> {
+    let (deck, media) = if target == FileFormat::Ppt {
+        authoring::read_slide_content_with_media(package)
     } else {
-        authoring::read(package)
+        authoring::read(package).map(|deck| (deck, Default::default()))
     }
     .map_err(|error| Error::read(FileFormat::Pptx, error))?;
+    record_deck(&deck, recorder)?;
+    Ok(authoring::SourceDeck {
+        media,
+        ..deck.into()
+    })
+}
+
+pub(super) fn record_deck(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<()> {
     for issue in &deck.issues {
         record(issue, recorder)?;
     }
-    count(&deck, recorder);
-    Ok(deck)
+    count(deck, recorder);
+    Ok(())
 }
 
 /// Writes `deck`, preparing its pictures for PPTX and applying its document
@@ -51,6 +59,7 @@ pub(super) fn assemble(
 ) -> Result<litchi_opc::OpcPackage> {
     let authoring::SourceDeck {
         mut deck,
+        media: _,
         document_summary,
         thumbnail,
     } = source;

@@ -357,6 +357,7 @@ pub(crate) fn read(
     deck.metadata = Some(metadata);
     Ok(super::model::SourceDeck {
         deck,
+        media: Default::default(),
         document_summary,
         thumbnail,
     })

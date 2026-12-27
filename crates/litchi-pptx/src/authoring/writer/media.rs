@@ -17,6 +17,7 @@ impl Writer<'_> {
         };
         if payload.bytes.is_empty()
             && let Some(target) = &payload.target
+            && !target.starts_with("/ppt/media/")
         {
             let id = part.relate(rel_type, target.clone(), true);
             return format!(r#"<a:{tag} r:link="{id}"/>"#);

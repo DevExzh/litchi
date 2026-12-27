@@ -38,7 +38,7 @@ mod tests;
 
 pub use model::*;
 pub(crate) use reader::placeholder_family;
-pub use reader::{adjust_hsl, read, read_slide_content};
+pub use reader::{adjust_hsl, read, read_slide_content, read_slide_content_with_media};
 pub use writer::{assemble, write};
 
 /// DrawingML chart data and appearance for native chart frames.

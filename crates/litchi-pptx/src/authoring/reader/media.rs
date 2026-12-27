@@ -2,15 +2,33 @@
 
 use super::{HashMap, OpaquePayload, OpcPackage, PackURI};
 use crate::authoring::MediaKind;
-use crate::media_parts::{Kind, Picture, package};
+use crate::media_parts::{Data, Kind, Picture, package};
 
-#[derive(Default)]
-pub(super) struct SlideMedia {
-    owner: Option<PackURI>,
-    pictures: HashMap<u32, Picture>,
+/// Read the selected slide content with a separate table of embedded audio and video.
+///
+/// Each media payload names its table entry in [`OpaquePayload::target`] and
+/// has empty `bytes`. This avoids a copy per frame when a part is reused.
+/// Use [`super::read_slide_content`] for a self-contained deck to write back.
+///
+/// # Errors
+///
+/// Returns an error when the presentation part cannot be read.
+pub fn read_slide_content_with_media(
+    package: &crate::Package,
+) -> crate::Result<(crate::authoring::Deck, HashMap<String, Data>)> {
+    let mut shared = HashMap::new();
+    let deck = super::read_deck(package, true, Some(&mut shared))?;
+    Ok((deck, shared))
 }
 
-impl SlideMedia {
+#[derive(Default)]
+pub(super) struct SlideMedia<'a> {
+    pub(super) shared: Option<&'a mut HashMap<String, Data>>,
+    pub(super) owner: Option<PackURI>,
+    pub(super) pictures: HashMap<u32, Picture>,
+}
+
+impl SlideMedia<'_> {
     pub(super) fn payload(
         &mut self,
         opc: &OpcPackage,
@@ -26,9 +44,17 @@ impl SlideMedia {
         }
         let picture = self.pictures.remove(&shape_id)?;
         let resource = picture.resource?;
+        let bytes = if let Some(shared) = &mut self.shared {
+            shared
+                .entry(resource.part_name.clone())
+                .or_insert(resource.data);
+            Vec::new()
+        } else {
+            resource.data.as_slice().to_vec()
+        };
         Some(OpaquePayload {
             content_type: resource.content_type,
-            bytes: resource.data.as_slice().to_vec(),
+            bytes,
             media_kind: Some(match picture.kind {
                 Kind::Audio => MediaKind::Audio,
                 Kind::Video => MediaKind::Video,

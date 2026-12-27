@@ -21,6 +21,7 @@ use super::model::{
 };
 use super::tree::Element;
 mod media;
+pub use media::read_slide_content_with_media;
 mod table_style;
 use crate::{Error, Result};
 
@@ -46,7 +47,7 @@ fn read_error(message: impl Into<String>) -> Error {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read(package: &crate::Package) -> Result<Deck> {
-    read_deck(package, false)
+    read_deck(package, false, None)
 }
 
 /// Read slides with their masters and the contents of their selected layouts.
@@ -57,16 +58,23 @@ pub fn read(package: &crate::Package) -> Result<Deck> {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read_slide_content(package: &crate::Package) -> Result<Deck> {
-    read_deck(package, true)
+    read_deck(package, true, None)
 }
 
-fn read_deck(package: &crate::Package, used_layouts_only: bool) -> Result<Deck> {
+fn read_deck(
+    package: &crate::Package,
+    used_layouts_only: bool,
+    shared: Option<&mut HashMap<String, crate::media_parts::Data>>,
+) -> Result<Deck> {
     let opc = package.opc()?;
     let mut reader = Reader {
         opc,
         issues: Vec::new(),
         images: HashMap::new(),
-        media: media::SlideMedia::default(),
+        media: media::SlideMedia {
+            shared,
+            ..Default::default()
+        },
         deck_images: Vec::new(),
         theme: Theme::default(),
         slide_parts: Vec::new(),
@@ -137,7 +145,7 @@ struct Reader<'p> {
     opc: &'p OpcPackage,
     issues: Vec<Issue>,
     images: HashMap<String, Option<ImageRef>>,
-    media: media::SlideMedia,
+    media: media::SlideMedia<'p>,
     deck_images: Vec<Image>,
     theme: Theme,
     slide_parts: Vec<String>,

@@ -2,40 +2,54 @@
 
 use crate::report::{Reason, TargetLimit};
 use litchi_ppt::external_media::{EmbeddedWav, Media, Object};
-use litchi_ppt::sound_collection::{MAX_AGGREGATE_SOUND_BYTES, MAX_SOUND_BYTES};
+use litchi_ppt::sound_collection::MAX_SOUND_BYTES;
 use litchi_ppt::writer::Builder;
 use litchi_pptx::authoring::{MediaKind, OpaquePayload};
+use litchi_pptx::media_parts::Data;
 use std::collections::HashMap;
 
-#[derive(Default)]
-pub(super) struct Sounds {
+pub(super) struct Sounds<'a> {
+    media: &'a HashMap<String, Data>,
+    budget: usize,
     parts: HashMap<String, EmbeddedWav>,
     pub(super) bytes: usize,
 }
 
-impl Sounds {
+impl<'a> Sounds<'a> {
+    pub(super) fn new(media: &'a HashMap<String, Data>, budget: usize) -> Self {
+        Self {
+            media,
+            budget,
+            bytes: 0,
+            parts: HashMap::new(),
+        }
+    }
+
     pub(super) fn frame(
         &mut self,
         builder: &mut Builder,
         payload: &OpaquePayload,
-        budget: usize,
     ) -> Result<Object, Reason> {
         if payload.media_kind != Some(MediaKind::Audio)
             || !matches!(payload.content_type.as_str(), "audio/wav" | "audio/x-wav")
         {
             return Err(Reason::NotRepresentable);
         }
-        if let Some(target) = &payload.target
-            && let Some(wave) = self.parts.get(target)
-        {
+        let target = payload.target.as_deref().ok_or(Reason::UnreadableSource)?;
+        let data = self
+            .media
+            .get(target)
+            .ok_or(Reason::UnreadableSource)?
+            .as_slice();
+        if let Some(wave) = self.parts.get(target) {
             return Ok(Object::EmbeddedWav(*wave));
         }
-        let total = self.bytes.saturating_add(payload.bytes.len());
-        check_size(payload.bytes.len(), MAX_SOUND_BYTES)?;
-        check_size(total, budget.min(MAX_AGGREGATE_SOUND_BYTES))?;
-        let duration_ms = duration(&payload.bytes).ok_or(Reason::UnreadableSource)?;
+        let total = self.bytes.saturating_add(data.len());
+        check_size(data.len(), MAX_SOUND_BYTES)?;
+        check_size(total, self.budget)?;
+        let duration_ms = duration(data).ok_or(Reason::UnreadableSource)?;
         let id = builder
-            .add_embedded_sound("media.wav", payload.bytes.clone())
+            .add_embedded_sound("media.wav", data.to_vec())
             .map_err(|_| Reason::NotRepresentable)?;
         self.bytes = total;
         let wave = EmbeddedWav {
@@ -49,9 +63,7 @@ impl Sounds {
             sound_id: Some(id.get()),
             duration_ms,
         };
-        if let Some(target) = &payload.target {
-            self.parts.insert(target.clone(), wave);
-        }
+        self.parts.insert(target.to_owned(), wave);
         Ok(Object::EmbeddedWav(wave))
     }
 }

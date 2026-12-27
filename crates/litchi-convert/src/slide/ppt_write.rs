@@ -38,7 +38,43 @@ pub(super) fn write_error(error: litchi_ppt::writer::WriteError) -> Error {
 }
 
 /// Writes `deck` as a PPT presentation.
-pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_ppt::Package> {
+pub(crate) fn write(
+    source: &super::model::SourceDeck,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_ppt::Package> {
+    use litchi_ppt::{SourceLimitKind, SourceLimits};
+    let deck = &source.deck;
+    let limit = litchi_ppt::sound_collection::MAX_AGGREGATE_SOUND_BYTES
+        .min(SourceLimits::DEFAULT_MAX_RECORD_PAYLOAD_BYTES);
+    let (mut builder, bytes) = assemble(source, recorder, limit)?;
+    let result = builder.build();
+    drop(builder);
+    // The complete Document record also contains drawings and metadata. If
+    // these consume part of the sound budget, retry with the measured space
+    // left in that record and report only the final pass.
+    let result = match result {
+        Err(litchi_ppt::Error::Limit {
+            kind: SourceLimitKind::RecordPayloadBytes,
+            observed,
+            maximum,
+        }) if bytes > 0 && !source.media.is_empty() => {
+            *recorder = Recorder::new(recorder.options());
+            super::pptx::record_deck(deck, recorder)?;
+            let budget = bytes.saturating_sub(observed.saturating_sub(maximum));
+            assemble(source, recorder, budget)?.0.build()
+        },
+        result => result,
+    };
+    let package = result.map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    finish(package, deck, recorder)
+}
+
+fn assemble(
+    source: &super::model::SourceDeck,
+    recorder: &mut Recorder<'_>,
+    budget: usize,
+) -> Result<(Builder, usize)> {
+    let deck = &source.deck;
     let width = i32::try_from(deck.width).unwrap_or(i32::MAX);
     let height = i32::try_from(deck.height).unwrap_or(i32::MAX);
     let mut writer = Writer {
@@ -47,16 +83,11 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
-        sounds: sounds::Sounds::default(),
+        sounds: sounds::Sounds::new(&source.media, budget),
     };
     let masters = writer.masters()?;
     writer.write(&masters)?;
-    let Writer { mut builder, .. } = writer;
-    let package = builder
-        .build()
-        .map_err(|error| Error::write(FileFormat::Ppt, error))?;
-    drop(builder);
-    finish(package, deck, recorder)
+    Ok((writer.builder, writer.sounds.bytes))
 }
 
 fn verify_shapes(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -> Result<()> {
@@ -291,7 +322,7 @@ struct Writer<'d, 'r, 'o> {
     recorder: &'r mut Recorder<'o>,
     builder: Builder,
     fonts: HashMap<String, u16>,
-    sounds: sounds::Sounds,
+    sounds: sounds::Sounds<'d>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
 }
 
@@ -1105,7 +1136,7 @@ impl Writer<'_, '_, '_> {
                         )?;
                         return Ok(());
                     };
-                    let object = match self.sounds.frame(&mut self.builder, payload, usize::MAX) {
+                    let object = match self.sounds.frame(&mut self.builder, payload) {
                         Ok(object) => object,
                         Err(reason) => {
                             self.recorder.dropped(Category::Media, location, reason)?;
