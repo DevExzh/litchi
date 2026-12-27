@@ -822,7 +822,7 @@ fn point_lookup_finds_common_styles_without_masking_escaped_automatic_names() {
 }
 
 #[test]
-fn automatic_cell_style_can_use_a_common_text_data_style() {
+fn automatic_cell_style_can_use_a_common_text_data_style() -> Result<(), Error> {
     let limits = XmlStreamLimits::owner_default_value();
     let common = format!(
         r#"<o:document-styles xmlns:o="{OFFICE}" xmlns:s="{STYLE}" xmlns:n="{}"><o:styles><n:text-style s:name="N30"><n:text-content/></n:text-style></o:styles></o:document-styles>"#,
@@ -831,7 +831,10 @@ fn automatic_cell_style_can_use_a_common_text_data_style() {
     let content = format!(
         r#"<o:document-content xmlns:o="{OFFICE}" xmlns:s="{STYLE}"><o:automatic-styles><s:style s:family="table-cell" s:name="ce3" s:data-style-name="N30"/></o:automatic-styles><o:body/></o:document-content>"#
     );
-    let styles = CellFormats::selected(&content, Some(&common), limits, "ce3")
-        .unwrap_or_else(|| CellFormats::read(&content, Some(&common), limits).unwrap());
+    let styles = match CellFormats::selected(&content, Some(&common), limits, "ce3") {
+        Some(styles) => styles,
+        None => CellFormats::read(&content, Some(&common), limits)?,
+    };
     assert_eq!(styles.number_format("ce3"), Some("@"));
+    Ok(())
 }
