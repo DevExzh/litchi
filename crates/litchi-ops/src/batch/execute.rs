@@ -14,6 +14,8 @@ pub(crate) use doc::{ListChange as DocListChange, Skip as DocSkip, StyleChange a
 mod pptx;
 #[cfg(feature = "rtf")]
 mod rtf;
+#[cfg(feature = "xlsx")]
+mod shift;
 mod text;
 mod warnings;
 #[cfg(feature = "xls")]
@@ -972,7 +974,7 @@ fn dispatch(
         && format == Some(FileFormat::Xlsx)
         && let Some(props) = &item.props
     {
-        xlsx::shift(edit, item, props)?;
+        shift::shift(edit, item, props)?;
         return Ok(None);
     }
     let op = admit(verb, item, format)?;
