@@ -47,4 +47,32 @@ impl Edit {
         self.operations += count;
         Ok(Some(results))
     }
+
+    /// A selector may include editable boxes as well as one whose text
+    /// cannot change. Resolve the entire selection before retrying it.
+    pub(crate) fn retry_box_text(
+        &mut self,
+        item: &crate::BatchItem<'_>,
+    ) -> Result<Option<(Vec<crate::Error>, bool)>> {
+        let (File::Docx(base), Some(path), Some(props)) =
+            (&self.current, item.path.as_deref(), item.props.as_ref())
+        else {
+            return Ok(None);
+        };
+        let target = crate::TargetArg::parse(path)?;
+        if !target.is_selector() {
+            return Ok(None);
+        }
+        let budget = self
+            .limits
+            .max_snapshot_bytes()
+            .saturating_sub(self.snapshot_bytes);
+        let mut warnings = Vec::new();
+        let Some(commit) = base.retry_box_text(&target, props, budget, &mut warnings)? else {
+            return Ok(None);
+        };
+        let step = docx_step(base, commit, false);
+        self.isolated(|edit| edit.execute(|_| Ok((step, warnings))))
+            .map(Some)
+    }
 }

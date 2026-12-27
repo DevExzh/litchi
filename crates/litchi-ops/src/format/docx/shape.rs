@@ -391,6 +391,33 @@ impl Docx {
         nodes: &[Node<'_>],
         props: &Props<'_>,
     ) -> Result<Commit> {
+        self.apply_shapes(editor, nodes, props, None)
+    }
+
+    pub(crate) fn retry_box_text(
+        &self,
+        target: &crate::TargetArg<'_>,
+        props: &Props<'_>,
+        budget: usize,
+        warnings: &mut Vec<Error>,
+    ) -> Result<Option<Commit>> {
+        let nodes = self.resolve_targets(target)?;
+        if nodes.len() < 2 || nodes.iter().any(|node| node.kind != Kind::TextBox) {
+            return Ok(None);
+        }
+        let editor = self.edit_for_write_with_snapshot_budget(budget)?;
+        self.owner()
+            .finish(self.apply_shapes(editor, &nodes, props, Some(warnings)))
+            .map(Some)
+    }
+
+    fn apply_shapes(
+        &self,
+        editor: DocxEditor,
+        nodes: &[Node<'_>],
+        props: &Props<'_>,
+        mut warnings: Option<&mut Vec<Error>>,
+    ) -> Result<Commit> {
         let (change, _) = prepare(nodes[0].kind, props, Operation::Set)?;
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
         let WorkEdit::Eager(owner) = &mut edit else {
@@ -464,7 +491,7 @@ impl Docx {
                     }
                 }
             }
-            owner.set_shape(id, &adjusted).map_err(|error| {
+            let result = owner.set_shape(id, &adjusted).map_err(|error| {
                 // Name the property, so that a caller who allows unsupported
                 // properties still gets the others applied.
                 if node.kind == Kind::TextBox
@@ -493,7 +520,18 @@ impl Docx {
                 } else {
                     error.into()
                 }
-            })?;
+            });
+            if let Err(error) = result {
+                if error.code() != Code::UnsupportedProperty || adjusted.text.is_none() {
+                    return Err(error);
+                }
+                let Some(skipped) = warnings.as_deref_mut() else {
+                    return Err(error);
+                };
+                skipped.push(error);
+                adjusted.to_mut().text = None;
+                owner.set_shape(id, &adjusted)?;
+            }
         }
         edit.commit(self)
     }

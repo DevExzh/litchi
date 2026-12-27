@@ -255,6 +255,23 @@ fn apply_skipping(
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
             && verb == Verb::Set
+            && error.code() == Code::UnsupportedProperty
+            && error
+                .property_wire()
+                .is_some_and(|k| k.eq_ignore_ascii_case("text"))
+            && let Some((skipped, changed)) = edit.retry_box_text(attempt)?
+        {
+            warnings.extend(skipped.into_iter().map(|e| e.with_item(index)));
+            return Ok(Applied {
+                path: None,
+                changed,
+                warnings: warnings.into_boxed_slice(),
+                found: 0,
+            });
+        }
+        #[cfg(feature = "docx")]
+        if format == Some(litchi_core::FileFormat::Docx)
+            && verb == Verb::Set
             && let Some(rest) =
                 crate::format::docx::warnings::retry(attempt, &error, index, &mut warnings)
         {

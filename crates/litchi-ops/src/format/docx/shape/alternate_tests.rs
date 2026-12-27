@@ -617,3 +617,42 @@ fn check_box_warning(file: &crate::File) -> String {
         .file(),
     )
 }
+
+#[test]
+fn a_warning_skips_only_the_blocked_box_of_a_selection() {
+    let linked = alternate_box().replace(
+        "<w:txbxContent><w:p>",
+        "<w:txbxContent><w:p><w:hyperlink w:anchor=\"here\"><w:r><w:t>link</w:t></w:r></w:hyperlink>",
+    );
+    let file = open(&linked, false)
+        .add(
+            "/body",
+            crate::NewNode::wire("textbox").prop(Key::wire("text"), "plain"),
+        )
+        .unwrap()
+        .into_file();
+    let items = crate::batch::from_bytes(
+        br#"[{"command":"set","path":"/body/textbox[text!=new]","props":{"alt":"Note","TeXt":"new"}}]"#,
+        &Default::default(),
+    ).unwrap();
+    let options = crate::batch::Options::new().unsupported(crate::batch::Unsupported::Warn);
+    let commit = file.apply_with(&items[0], &options).unwrap();
+    let [issue] = &*commit.value().warnings else {
+        panic!("expected one warning")
+    };
+    assert_eq!(issue.property_wire(), Some("TeXt"));
+    assert!(issue.message().contains(BOX_PATH));
+    let xml = doc_xml(commit.file());
+    assert!(xml.contains(">link<") && xml.contains(">new<") && !xml.contains(">plain<"));
+    assert_eq!(xml.matches(r#"descr="Note""#).count(), 2);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}
