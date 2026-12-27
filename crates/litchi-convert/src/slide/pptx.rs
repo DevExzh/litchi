@@ -20,18 +20,43 @@ pub(super) fn read(
     package: &litchi_pptx::Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Deck> {
-    let deck = if target == FileFormat::Ppt {
-        authoring::read_slide_content(package)
+) -> Result<authoring::SourceDeck> {
+    let (deck, mut media) = if target == FileFormat::Ppt {
+        authoring::read_slide_content_with_media(package)
     } else {
-        authoring::read(package)
+        authoring::read(package).map(|deck| (deck, Default::default()))
     }
     .map_err(|error| Error::read(FileFormat::Pptx, error))?;
+    // Report the named frame before any generic animation finding.
+    for (slide, description) in media.playback_losses.drain(..) {
+        recorder.unmapped(Category::Media, Location::Slide { slide }, &description)?;
+    }
+    record_deck(&deck, recorder)?;
+    Ok(authoring::SourceDeck {
+        media,
+        ..deck.into()
+    })
+}
+
+pub(super) fn record_deck(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<()> {
     for issue in &deck.issues {
+        // A slide media frame remains in the deck even without a payload.
+        // Report it once at the same model index as a malformed payload.
+        if matches!(issue.subject, Subject::Media)
+            && matches!(
+                issue.location,
+                authoring::Location::Shape {
+                    container: Container::Slide(_),
+                    ..
+                }
+            )
+        {
+            continue;
+        }
         record(issue, recorder)?;
     }
-    count(&deck, recorder);
-    Ok(deck)
+    count(deck, recorder);
+    Ok(())
 }
 
 /// Writes `deck`, preparing its pictures for PPTX and applying its document
@@ -51,6 +76,7 @@ pub(super) fn assemble(
 ) -> Result<litchi_opc::OpcPackage> {
     let authoring::SourceDeck {
         mut deck,
+        media,
         document_summary,
         thumbnail,
     } = source;
@@ -96,7 +122,8 @@ pub(super) fn assemble(
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;
     }
     let metadata = deck.metadata.take();
-    let opc = authoring::assemble(deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
+    let opc = authoring::assemble_with_media(deck, media)
+        .map_err(|error| Error::write(FileFormat::Pptx, error))?;
     let audit = xml_minifier::audit::Limits::builder()
         .attributes(recorder.options().limits.max_xml_attributes)
         .map_err(|e| Error::LimitExceeded {

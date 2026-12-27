@@ -1,5 +1,7 @@
 //! PPT OLE2 package and stream assembly.
 
+mod document;
+
 use super::super::escher::{
     ChildAnchor, GroupShape, UserShapeData, append_dg_container_with_charts_and_groups,
 };
@@ -7,16 +9,11 @@ use super::super::master_drawing::build_master_ppdrawing_with_ordered_content;
 use super::super::notes::{NotesContainerBuilder, NotesPage};
 use super::super::persist::{PersistPtrBuilder, UserEditAtom};
 use super::super::records::{
-    InPlaceRecord, RecordBuilder, create_document_atom_with_font_embedding, create_end_document,
-    create_environment_minimal, create_environment_with_font_collection,
-    create_main_master_container, create_slide_list_with_text_master, record_type,
-    wrap_dgg_into_ppdrawing_group,
+    InPlaceRecord, RecordBuilder, create_environment_minimal,
+    create_environment_with_font_collection, create_main_master_container, record_type,
 };
 use super::super::spec::{ColorScheme, SlideLayoutType, Tag10, slide_flags};
-use super::codec::{
-    append_child_to_built_container, build_writer_sound_collection,
-    convert_shape_to_escher_with_sound_mapping,
-};
+use super::codec::{append_child_to_built_container, convert_shape_to_escher_with_sound_mapping};
 use super::model::{Builder, WritableGroup, WritableGroupChild, WritableSlide, WriteError};
 #[cfg(feature = "encryption")]
 use crate::encryption::{encrypt_pictures_for_write, encrypt_powerpoint_document_for_write};
@@ -251,11 +248,21 @@ fn stream_offset(ppt_stream: &[u8]) -> Result<u32, WriteError> {
 /// A transition owns this record when set; per-slide timing is emitted only
 /// when the slide has no transition. The hidden flag from the timing model is
 /// preserved in either case.
-fn build_slide_info_atom(slide: &WritableSlide) -> Result<Option<Vec<u8>>, WriteError> {
+fn build_slide_info_atom(
+    slide: &WritableSlide,
+    ids: &std::collections::HashMap<u32, u32>,
+) -> Result<Option<Vec<u8>>, WriteError> {
     if let Some(ref transition) = slide.transition {
         // A valid transition is an 8-byte header plus a 16-byte payload.
         let mut record = crate::transition::writer::write_transition(transition)
             .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        if let Some(id) = slide.transition_sound {
+            let sound = ids
+                .get(&id)
+                .ok_or_else(|| WriteError::InvalidData("missing transition sound".into()))?;
+            record[12..16].copy_from_slice(&sound.to_le_bytes());
+            record[18] |= 1 << 4;
+        }
         if slide.timing.as_ref().is_some_and(|timing| timing.hidden) {
             // fHidden is bit 2 of effectTransitionFlags (payload offset 10)
             let flags = u16::from_le_bytes([record[18], record[19]]) | (1 << 2);
@@ -366,199 +373,23 @@ impl Builder {
         let encryption_entropy = self.take_encryption_entropy()?;
         self.validate_encryption()?;
         self.validate_references()?;
-        let font_plan = self.font_publication_plan()?;
-        let modify_password_atom = self.build_modify_password_atom()?;
-        let header_footers = self.serialize_header_footers()?;
-        // Encode the complete staged state into the caller-owned sink.
         let mut ppt_stream = self.reserved_document_stream()?;
-        let mut persist_builder = PersistPtrBuilder::new();
-
-        let doc_persist_id = persist_builder.allocate_id();
-        persist_builder.set_offset(doc_persist_id, 0);
-        let master_count = self.master_count.max(1);
-        let master_persist_ids: Vec<u32> = (0..master_count)
-            .map(|_| persist_builder.allocate_id())
-            .collect();
-        let vba_persist_id = self
-            .vba_project
-            .as_ref()
-            .map(|_| persist_builder.allocate_id());
-
-        let mut doc_container = RecordBuilder::new(0x0F, 0, record_type::DOCUMENT);
-
-        let slide_count = wire_index(self.slides.len())?;
-        let doc_atom = create_document_atom_with_font_embedding(
-            self.slide_width.cast_unsigned(),
-            self.slide_height.cast_unsigned(),
-            slide_count,
-            0,
-            0,
-            font_plan.save_with_fonts,
-        )?;
-        doc_container.write_child(&doc_atom);
-        // 2.2) Environment (with FontCollection)
-        doc_container.write_child(&font_plan.environment);
-
-        // Animation, shape and text actions and embedded WAV media refer to this
-        // table. PowerPoint refuses the file unless it follows the environment.
-        let (sound_collection, sound_id_mapping) =
-            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
-        if !sound_collection.is_empty() {
-            doc_container.write_child(&sound_collection);
-        }
-
-        // 2.3) PPDrawingGroup wrapping Dgg Escher
-        // Calculate per-slide shape counts (group + background + user shapes)
-        let master_shape_counts: Vec<u32> = (0..master_count)
-            .map(|index| {
-                self.master_shapes[index]
-                    .as_ref()
-                    .map_or(6, |shapes| 1 + shapes.len() as u32)
-                    .saturating_add(
-                        u32::try_from(self.master_content.get(index).map_or(0, Vec::len))
-                            .unwrap_or(u32::MAX),
-                    )
-            })
-            .collect();
-        let slide_shape_counts: Vec<u32> = self
-            .slides
-            .iter()
-            .map(WritableSlide::escher_shape_count)
-            .collect();
-        // Build DggContainer with BStore if pictures are present
-        let picture_store = if self.blip_store.is_empty() {
-            None
-        } else {
-            Some(self.blip_store.builder()?)
-        };
-        let mut bstore = Vec::new();
-        if let Some(store) = &picture_store {
-            store.write_store(&mut bstore, Default::default())?;
-        }
-        let dgg = super::super::escher::build_dgg_container(
-            &master_shape_counts,
-            &slide_shape_counts,
-            self.master_drawings
-                .iter()
-                .copied()
-                .chain(self.slides.iter().map(|s| s.drawing_id)),
-            Some(&bstore),
-        )?;
-        drop(bstore);
-        let pp_dgg = wrap_dgg_into_ppdrawing_group(&dgg)?;
-        doc_container.write_child(&pp_dgg);
-
-        // 2.3.1) SlideListWithText for masters (instance=1)
-        let master_entries: Vec<_> = master_persist_ids
-            .iter()
-            .enumerate()
-            .map(|(index, persist_id)| (*persist_id, 0x8000_0000u32.saturating_add(index as u32)))
-            .collect();
-        let slwt_master = create_slide_list_with_text_master(&master_entries)?;
-        doc_container.write_child(&slwt_master);
-
-        // DocInfo List before SlideListWithText (slides), matching POI empty_textbox.ppt
-        let docinfo = self.build_docinfo_list(
+        let document::Plan {
+            doc_container,
+            mut persist_builder,
+            doc_persist_id,
+            master_persist_ids,
+            slide_persist_ids,
+            notes_persist_ids,
             vba_persist_id,
-            &font_plan.powerpoint10_records,
-            modify_password_atom.as_deref(),
-        )?;
-        doc_container.write_child(&docinfo);
-
-        if let Some(value) = &header_footers.presentation_slides {
-            doc_container.write_child(value);
-        }
-        if let Some(value) = &header_footers.notes_and_handouts {
-            doc_container.write_child(value);
-        }
-
-        // SlideListWithText (SLIDES) for non-empty presentations
-        let mut slide_persist_ids = Vec::with_capacity(self.slides.len());
-        let mut slwt_entries = Vec::with_capacity(self.slides.len());
-        for (i, _slide) in self.slides.iter().enumerate() {
-            let pid = persist_builder.allocate_id();
-            slide_persist_ids.push(pid);
-            let slide_identifier = wire_index(256 + i)?;
-            slwt_entries.push((pid, slide_identifier));
-        }
-        if !slwt_entries.is_empty() {
-            use super::super::records::create_slide_list_with_text_slides;
-            let slwt = create_slide_list_with_text_slides(&slwt_entries)?;
-            doc_container.write_child(&slwt);
-        }
-
-        // Pre-allocate notes persist IDs and advertise notes through the
-        // instance=2 SlideListWithText. The notes and their owning slides use
-        // the same slide identifier, which is how PowerPoint and the reader
-        // associate a NotesAtom with its slide.
-        let mut notes_persist_ids: Vec<Option<u32>> = vec![None; self.slides.len()];
-        let mut notes_slwt_entries = Vec::new();
-        for (i, slide) in self.slides.iter().enumerate() {
-            let has_notes = slide.notes.as_ref().is_some_and(|notes| !notes.is_empty())
-                || slide.notes_page.is_some();
-            if has_notes {
-                let notes_pid = persist_builder.allocate_id();
-                notes_persist_ids[i] = Some(notes_pid);
-                let slide_identifier = wire_index(256 + i)?;
-                notes_slwt_entries.push((notes_pid, slide_identifier));
-            }
-        }
-        if !notes_slwt_entries.is_empty() {
-            use super::super::records::create_slide_list_with_text_notes;
-            let slwt_notes = create_slide_list_with_text_notes(&notes_slwt_entries)?;
-            doc_container.write_child(&slwt_notes);
-        }
-
-        // ExObjList for hyperlinks, charts, OLE objects and media.
-        let chart_plans = self.plan_charts(&mut persist_builder)?;
-        let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
-        let media_plans = Self::plan_media_objects(
-            &mut self.slides,
-            self.hyperlinks.id_seed(),
-            chart_plans.len(),
-            &ole_plans,
-            &sound_id_mapping,
-        )?;
-        let mut ole_records: Vec<Vec<u8>> = ole_plans
-            .iter()
-            .map(|plan| {
-                plan.embed_container_bytes(&self.slides[plan.slide].ole_objects[plan.object])
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ole_records.extend(
-            media_plans
-                .iter()
-                .map(|plan| {
-                    self.slides[plan.slide].media_objects[plan.object]
-                        .object
-                        .to_record_bytes()
-                        .map_err(|error| WriteError::InvalidData(error.to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        );
-        let ex_obj_list = super::super::chart::build_ex_obj_list_with_ole(
-            &self.hyperlinks,
-            &chart_plans,
-            &ole_records,
-            media_plans
-                .last()
-                .map(|plan| plan.ex_obj_id)
-                .or_else(|| ole_plans.last().map(|plan| plan.ex_obj_id)),
-        )?;
-        if !ex_obj_list.is_empty() {
-            doc_container.write_child(&ex_obj_list);
-        }
-
-        // NamedShows (custom slide shows) in Document container
-        if !self.custom_shows.is_empty() {
-            let named_shows = super::super::custom_shows::build_named_shows(&self.custom_shows)?;
-            if !named_shows.is_empty() {
-                doc_container.write_child(&named_shows);
-            }
-        }
-
-        let end_doc = create_end_document()?;
-        doc_container.write_child(&end_doc);
+            slide_count,
+            chart_plans,
+            ole_plans,
+            media_plans,
+            sound_id_mapping,
+            picture_store,
+            header_footers,
+        } = self.document_plan()?;
 
         // Write finalized DocumentContainer
         let doc_bytes = doc_container.build()?;
@@ -668,7 +499,7 @@ impl Builder {
                 ppt_stream.extend_from_slice(&slide_atom.build()?);
 
                 // SSSlideInfoAtom (MS-PPT 2.6.6) for the transition and/or per-slide timing
-                if let Some(record) = build_slide_info_atom(slide)? {
+                if let Some(record) = build_slide_info_atom(slide, &sound_id_mapping)? {
                     ppt_stream.extend_from_slice(&record);
                 }
 
@@ -713,25 +544,32 @@ impl Builder {
                 let mut ole_frames = Vec::new();
                 for plan in ole_plans.iter().filter(|plan| plan.slide == i) {
                     let object = &slide.ole_objects[plan.object];
-                    ole_frames.push(super::super::chart::ChartFrame::new(
+                    let mut frame = super::super::chart::ChartFrame::new(
                         object.x,
                         object.y,
                         object.width,
                         object.height,
                         plan.ex_obj_id,
-                    )?);
+                    )?;
+                    frame.ole = true;
+                    ole_frames.push(frame);
                 }
                 let mut object_frames = chart_frames;
                 object_frames.extend(ole_frames);
                 for plan in media_plans.iter().filter(|plan| plan.slide == i) {
                     let object = &slide.media_objects[plan.object];
-                    object_frames.push(super::super::chart::ChartFrame::new(
+                    let mut frame = super::super::chart::ChartFrame::new(
                         object.x,
                         object.y,
                         object.width,
                         object.height,
                         plan.ex_obj_id,
-                    )?);
+                    )?;
+                    frame.media = true;
+                    frame.position = object.position;
+                    frame.preview = object.preview;
+                    frame.hidden = object.hidden;
+                    object_frames.push(frame);
                 }
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {
                     append_dg_container_with_charts_and_groups(

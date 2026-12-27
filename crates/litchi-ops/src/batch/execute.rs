@@ -401,12 +401,12 @@ impl File {
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
         let mut results = Vec::new();
-        let commit = self.edit_group(edit_options, coalesce, |edit| {
+        #[cfg(not(feature = "xlsx"))]
+        let mut items = source.peekable();
+        let mut execute = |edit: &mut Edit| {
             let results = &mut results;
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
-            #[cfg(not(feature = "xlsx"))]
-            let mut items = source.peekable();
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
             #[cfg(feature = "pptx")]
@@ -425,6 +425,8 @@ impl File {
                 #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
                 let next = items.next();
                 let Some((index, item)) = next else { break };
+                #[cfg(feature = "ppt")]
+                edit.advance_ppt_removals()?;
                 #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
                 let mut item = item;
                 if index >= limits.max_operations() {
@@ -634,6 +636,19 @@ impl File {
                 // pending native run; an item the run declines falls through
                 // to its own isolated dispatch.
                 let joined = match verb {
+                    #[cfg(feature = "ppt")]
+                    Verb::Remove if coalesce && matches!(self, File::Ppt(_)) => {
+                        edit.flush_pending()?;
+                        let BatchOp::Remove { target } =
+                            admit(verb, &item, self.format()).map_err(|e| e.with_item(index))?
+                        else {
+                            unreachable!()
+                        };
+                        Some(
+                            edit.remove_ppt(target, index)
+                                .map_err(|e| e.with_item(index))?,
+                        )
+                    },
                     #[cfg(feature = "docx")]
                     Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
                         let command = match admit(verb, &item, self.format()) {
@@ -794,6 +809,14 @@ impl File {
                 }
             }
             Ok(())
+        };
+        let commit = self.edit_group(edit_options, coalesce, |edit| {
+            let outcome = execute(edit);
+            // A later command may itself fail because a link has just
+            // lost its target. Report the earlier unresolved removal.
+            #[cfg(feature = "ppt")]
+            edit.check_ppt_removals()?;
+            outcome
         });
         let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
         let diagnostics = *commit.diagnostics();
