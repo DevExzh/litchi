@@ -34,6 +34,8 @@ pub enum Aspect {
     Metadata,
     /// Section properties, including page numbering.
     Sections,
+    /// Tables.
+    Tables,
 }
 
 /// Whether the construct was approximated or left out.
@@ -61,6 +63,14 @@ pub enum Cause {
     Flattened,
     /// Only its picture was kept.
     ReplacedByPicture,
+    /// The model has no place for the formatting property `name`, which
+    /// `count` places in the document use.
+    Property {
+        /// The property.
+        name: &'static str,
+        /// The number of places.
+        count: u32,
+    },
 }
 
 /// A story of a document.

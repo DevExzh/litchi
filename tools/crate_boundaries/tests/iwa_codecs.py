@@ -1,11 +1,13 @@
 """Check that moving a wire codec never opens a semantic API boundary."""
 
 import importlib
+import inspect
 import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.crate_boundaries import common, iwa_codecs, keynote, numbers
 from tools.crate_boundary_fixtures import copy_numbers_table_merge_reader_fixture
@@ -262,6 +264,148 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         self.assertEqual(len(violations), len(forbidden), violations)
         for path in forbidden:
             self.assertTrue(any(str(Path(path)) in message for message in violations), path)
+
+    def test_schema_projections_are_checked_without_a_formula_codec(self):
+        from tools import check_crate_boundaries as boundaries
+
+        self.assertIn("+ audit_iwa_schema_projections()", inspect.getsource(boundaries.main))
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        audit = iwa_codecs.audit_iwa_schema_projections
+        self.assertEqual(audit(self.root), [])
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        source = schema.read_text(encoding="utf-8")
+        for extra in (
+            "#[doc(hidden)]\npub mod buffa_unlisted_generated {}",
+            "pub use buffa_formula_generated as projection;",
+        ):
+            schema.write_text(source + extra, encoding="utf-8")
+            self.assertTrue(audit(self.root), extra)
+
+    def test_schema_rejects_grouped_projection_exports(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        source = schema.read_text(encoding="utf-8")
+        for export in (
+            "pub use self::{\n    buffa_archive_header_generated as archive,\n"
+            "    buffa_formula_generated as projection,\n};",
+            "pub use self::{Message as Other, /* ; } */ buffa_formula_generated::{\n"
+            "    self as projection, // ;\n    LitchiIwaFormulaProjection::{FormulaArchive},\n}};",
+            "pub use {crate::{Message as Other, r#buffa_formula_generated as view}};",
+        ):
+            with self.subTest(export=export):
+                schema.write_text(source + export, encoding="utf-8")
+                line = source.count("\n") + 1
+                self.assertEqual(
+                    iwa_codecs.audit_iwa_schema_projections(self.root),
+                    [f"schema re-exports a generated view: {common.IWA_PROTOS_FACADE_SOURCE}:{line}"],
+                )
+
+    def test_projection_imports_track_only_the_generated_branches(self):
+        imports = (
+            "use self::{buffa_formula_generated::{self as inner,\n"
+            "    LitchiIwaFormulaProjection::{FormulaArchive as Record}},\n"
+            "    Message as Ordinary};\n"
+        )
+        views = common.IWA_CODEC_EXPOSED_VIEWS
+        leaks = common._rust_root_generated_public_leaks
+        for export in (
+            "pub use self::{inner as exposed};",
+            "pub type Exposed = Record;",
+            "use inner as next; pub use next as exposed;",
+        ):
+            with self.subTest(export=export):
+                self.assertEqual(leaks(imports + export, views), (4,))
+        self.assertEqual(leaks("pub use self::Record as Exposed;\n" + imports, views), (1,))
+        safe = imports + (
+            "pub use self::{Ordinary as Public, /* inner */ DecodeError};\n"
+            "pub fn helper() { let _ = inner::LitchiIwaFormulaProjection::FormulaArchive::default(); }"
+        )
+        self.assertEqual(leaks(safe, views), ())
+
+    def test_schema_accepts_crate_private_projection_import(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        with schema.open("a", encoding="utf-8") as source:
+            source.write(
+                "pub(crate) use buffa_formula_generated as internal;\n"
+                "const _: usize = std::mem::size_of::<"
+                "internal::LitchiIwaFormulaProjection::FormulaArchive>();\n"
+            )
+        self.assertEqual(iwa_codecs.audit_iwa_schema_projections(self.root), [])
+
+    def test_restricted_projection_aliases_still_reveal_public_exports(self):
+        views = common.IWA_CODEC_EXPOSED_VIEWS
+        leaks = common._rust_root_generated_public_leaks
+        message = "internal::LitchiIwaFormulaProjection::FormulaArchive"
+        for visibility in ("pub(crate)", "pub(self)", "pub(super)", "pub(in crate::codec)"):
+            with self.subTest(visibility=visibility):
+                source = (
+                    f"{visibility} use self::"
+                    "{buffa_formula_generated as internal, Message as Other};\n"
+                    f"{visibility} type Local = {message};\n"
+                    f"{visibility} fn read() -> {message} {{ todo!() }}\n"
+                )
+                self.assertEqual(leaks(source, views), ())
+                self.assertEqual(
+                    leaks(source + "pub use internal::{LitchiIwaFormulaProjection as view};", views),
+                    (4,),
+                )
+                self.assertEqual(leaks(source + f"pub type Exposed = {message};", views), (4,))
+
+    def test_duration_facade_rejects_grouped_transaction_exports(self):
+        semantic = numbers.NUMBERS_TABLE_CELL_DURATION_FORMAT_SEMANTIC_SOURCE
+        self.copy_sources(
+            semantic,
+            numbers.NUMBERS_TABLE_CELL_DURATION_FORMAT_OWNER_SOURCE,
+            numbers.NUMBERS_PACKAGE_SOURCE,
+            numbers.NUMBERS_SOURCE_ROOT / "cell/data_format.rs",
+            Path("crates/litchi-iwa-common/src/table/cell/data_format/duration.rs"),
+        )
+        self.assert_rejected(
+            numbers.audit_numbers_table_cell_duration_format_facade_source_topology,
+            semantic,
+            "pub use self::{transaction::{Edit, Error as TransactionError}};",
+            "flat transaction export Edit",
+        )
+
+    def test_each_codec_view_requires_one_hidden_inline_projection(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        for name in common.IWA_CODEC_EXPOSED_VIEWS:
+            declaration = (
+                f"pub mod {name} {{\n"
+                '    include!(concat!(env!("OUT_DIR"), "/buffa-view/generated.rs"));\n}'
+            )
+            hidden = "#[doc(hidden)]\n" + declaration
+            with self.subTest(view=name), patch.object(
+                iwa_codecs, "IWA_CODEC_EXPOSED_VIEWS", frozenset([name])
+            ):
+                schema.write_text(hidden, encoding="utf-8")
+                self.assertEqual(iwa_codecs.audit_iwa_schema_projections(self.root), [])
+                for invalid in (
+                    declaration, hidden + "\n" + hidden, "#[cfg(test)]\n" + hidden,
+                    "mod nested {\n" + hidden + "\n}", hidden.replace("include!", "fake!"),
+                ):
+                    schema.write_text(invalid, encoding="utf-8")
+                    self.assertTrue(iwa_codecs.audit_iwa_schema_projections(self.root), invalid)
+
+    def test_provenance_checks_require_definition_and_call_in_their_own_sources(self):
+        base = common.IWA_SCHEMA_BUILD / "provenance"
+        for module, projection in (
+            ("drawables", "drawable_container"),
+            ("media", "keynote_media_creation"),
+            ("charts", "keynote_chart_axis_value_settings"),
+        ):
+            for target in ("mod.rs", f"{module}.rs"):
+                self.copy_sources(base / "mod.rs", base / f"{module}.rs")
+                check = common._check_projection_provenance
+                self.assertEqual(check(self.root, module, projection, projection), [])
+                path = self.root / base / target
+                source = path.read_text(encoding="utf-8")
+                path.write_text("/*" + source + "*/", encoding="utf-8")
+                (self.root / "crates/litchi-iwa-protos/build.rs").write_text(source, encoding="utf-8")
+                failures = check(self.root, module, projection, projection)
+                self.assertTrue(any(target in msg for msg in failures), failures)
 
     def test_chart_view_is_hidden_in_schema_and_never_reexported(self):
         self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)

@@ -212,8 +212,11 @@ pub(crate) fn new_chart(
         let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
         edits.source(index as u32, key, cache);
     }
-    if let Some(binding) = binding {
-        spec = spec.with_binding(binding).with_shared_x();
+    if let Some((binding, headers)) = binding {
+        spec = spec
+            .with_binding(binding)
+            .with_shared_x()
+            .with_series_name_references(headers);
         spec.validate().map_err(|error| {
             Error::new(Code::InvalidValue, error.to_string()).with_property_wire("dataRange")
         })?;

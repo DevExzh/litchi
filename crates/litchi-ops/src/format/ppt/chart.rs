@@ -176,7 +176,7 @@ fn series(plot: &Plot) -> Vec<Series> {
 pub(crate) struct ChartSummary {
     pub(super) frame_index: Option<usize>,
     zorder: Option<usize>,
-    shape_id: u32,
+    pub(super) shape_id: u32,
     alt: Option<String>,
     name: Option<String>,
     pub(super) bounds: Option<(i32, i32, i32, i32)>,

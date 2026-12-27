@@ -803,12 +803,12 @@ impl<'f> Node<'f> {
         Ok(info)
     }
 
-    pub(crate) fn dump_omissions(&self) -> Result<(bool, bool, bool)> {
+    pub(crate) fn dump_omissions(&self) -> Result<(bool, bool)> {
         let Item::Sheet(sheet) = &self.item else {
-            return Ok((false, false, false));
+            return Ok((false, false));
         };
         if !sheet.handle.is_grid() {
-            return Ok((false, false, false));
+            return Ok((false, false));
         }
         let grid = sheet.grid()?;
         let worksheet = grid.leaf.worksheet();
@@ -832,11 +832,7 @@ impl<'f> Node<'f> {
                     || row.extra_ascender
                     || row.extra_descender
             });
-        Ok((
-            sparklines,
-            layout,
-            !worksheet.conditional_formattings().is_empty(),
-        ))
+        Ok((sparklines, layout))
     }
 
     pub(super) fn props(&self) -> Result<Format<'_>> {
@@ -850,7 +846,10 @@ impl<'f> Node<'f> {
             .finish(|| self.props_unfenced(requested, None))
     }
 
-    pub(crate) fn dump_sheet_props(&self, omitted: &mut bool) -> Result<Format<'_>> {
+    pub(crate) fn dump_sheet_props(
+        &self,
+        omitted: &mut litchi_sheet::content::Content,
+    ) -> Result<Format<'_>> {
         self.file
             .0
             .owner
@@ -860,7 +859,7 @@ impl<'f> Node<'f> {
     fn props_unfenced(
         &self,
         requested: Option<&str>,
-        omitted: Option<&mut bool>,
+        omitted: Option<&mut litchi_sheet::content::Content>,
     ) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
             Item::Workbook => (WORKBOOK_PROPS, workbook_props(self.file, requested)?),

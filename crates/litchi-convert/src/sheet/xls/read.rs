@@ -2015,9 +2015,7 @@ fn read_features(
                     .unwrap_or(crate::sheet::formula::Expr::Missing),
             ),
             RuleType::ColorScale | RuleType::DataBar | RuleType::IconSet
-                if (target == FileFormat::Xlsx
-                    || (target == FileFormat::Xlsb
-                        && matches!(rule.rule_type, RuleType::IconSet)))
+                if (target == FileFormat::Xlsx || target == FileFormat::Xlsb)
                     && formulas.is_empty() =>
             {
                 let visual = match super::visual::rule(&rule, &details) {
@@ -2028,16 +2026,14 @@ fn read_features(
                     },
                 };
                 if target == FileFormat::Xlsb {
-                    if let litchi_xlsx::authoring::VisualRule::IconSet(set) = visual
-                        && let Some(mut group) = crate::sheet::xlsb::rules::icons(
-                            &set,
-                            &format.ranges.iter().map(area).collect::<Vec<_>>(),
-                            rule.stop_if_true,
-                        )
-                    {
+                    if let Some(mut group) = crate::sheet::xlsb::visual::to_binary(
+                        &visual,
+                        &format.ranges.iter().map(area).collect::<Vec<_>>(),
+                        rule.stop_if_true,
+                    ) {
                         group.rules[0].priority =
-                            (sheet.conditional_formats.len() + storage.icons.len() + 1) as u32;
-                        storage.icons.push(group);
+                            (sheet.conditional_formats.len() + storage.visuals.len() + 1) as u32;
+                        storage.visuals.push(group);
                     } else {
                         recorder.dropped(
                             Category::ConditionalFormatting,
@@ -2096,7 +2092,7 @@ fn read_features(
         if target == FileFormat::Xlsb {
             storage
                 .priorities
-                .push((sheet.conditional_formats.len() + storage.icons.len() + 1) as u32);
+                .push((sheet.conditional_formats.len() + storage.visuals.len() + 1) as u32);
         }
         sheet.conditional_formats.push(ConditionalFormat {
             ranges: format.ranges.iter().map(area).collect(),
