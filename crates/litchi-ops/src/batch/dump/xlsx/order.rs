@@ -109,19 +109,22 @@ fn refers_to_sheet(item: &BatchItem<'_>) -> bool {
 
 /// Whether a replay can come near a limit. A quarter of the history leaves
 /// room for what the coarse measure does not see.
-pub(super) fn near_limit(items: &[BatchItem<'static>]) -> bool {
+pub(super) fn near_limit(items: &[BatchItem<'static>], grid_only: bool) -> bool {
     const MANY_ROWS: usize = 30_000;
     const LONG_TEXT: usize = 4 * 1024 * 1024;
     let rows = items.iter().filter(|item| {
         let path = item.path.as_deref();
         path.is_some_and(|path| path.contains(':') && row_sheet(path).is_some())
     });
-    let mut block_cells = 0;
+    let mut fields = 0;
     let mut text = 0;
     for item in items {
         let Some(props) = &item.props else { continue };
-        if item.kind.as_deref() == Some("cells") {
-            block_cells += props.len();
+        if matches!(
+            item.kind.as_deref(),
+            Some("cells" | "conditionalFormatting")
+        ) {
+            fields += props.len();
         }
         for (_, v) in props.iter() {
             text += v.as_text().map_or(0, str::len);
@@ -140,9 +143,16 @@ pub(super) fn near_limit(items: &[BatchItem<'static>]) -> bool {
                     || memchr::memchr2(b'\'', b'"', s.as_bytes()).is_some()
             })
     };
-    block_cells > MANY_ROWS
+    // A long scalar run fits as one mutation. Reserve the lower
+    // threshold for the final trial with the optional edits attached.
+    fields > MANY_ROWS
         || rows.map(extent).sum::<usize>() > MANY_ROWS
-        || text > LONG_TEXT
+        || text
+            > if grid_only {
+                SemanticLimits::default().max_staged_bytes() / 2
+            } else {
+                LONG_TEXT
+            }
         || (text > LONG_TEXT / 8 && escaped())
         || history(&mut items.iter()) > SemanticLimits::default().max_snapshot_bytes() / 4
 }
@@ -159,6 +169,7 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
     let (mut book, mut part, mut history) = (8 * 1024, 0, 0_usize);
     let (mut sheet, mut cells) = (0, 0);
     let mut joins = false;
+    let mut rules = false;
     for item in items {
         let Some(props) = &item.props else { continue };
         let path = item.path.as_deref().or(item.parent.as_deref());
@@ -166,6 +177,7 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
         if index != sheet {
             sheet = index;
             part = 0;
+            rules = false;
         }
         let mut bytes = 0;
         let mut plain = props.len() == 1 && item.kind.is_none();
@@ -214,9 +226,16 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
         };
         book += bytes;
         part += bytes;
-        if !joins || !(plain || row && cells < STRETCH) {
+        // Classic additions on one sheet share their endpoints. A new
+        // worksheet or a priority or extension edit ends that run.
+        let classic = item.kind.as_deref() == Some("conditionalFormatting")
+            && props.get(Key::wire("type")).is_some();
+        if rules && classic {
+            history = history.saturating_add(4 * bytes);
+        } else if !joins || !(plain || row && cells < STRETCH) {
             history = history.saturating_add(2 * (book + part));
         }
+        rules = classic;
         joins = plain || row;
         cells = if row { 0 } else { cells + 1 };
     }

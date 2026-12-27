@@ -20,7 +20,7 @@ pub(super) fn prepare(
 ) -> Option<usize> {
     let limit = SemanticLimits::default().max_operations();
     let crowded = out.items.len() + extra > limit;
-    if !crowded && !order::near_limit(&out.items) {
+    if !crowded && !order::near_limit(&out.items, true) {
         return None;
     }
     if !out.items.iter().any(|i| cell(i.path.as_deref()).is_some()) {
@@ -34,7 +34,7 @@ pub(super) fn prepare(
         return None;
     }
     pack(out);
-    if !order::near_limit(&out.items) || trial::accepts(out.format, &out.items) {
+    if !order::near_limit(&out.items, true) || trial::accepts(out.format, &out.items) {
         return None;
     }
     separate_styles(out, styles);
@@ -296,4 +296,38 @@ fn a_verified_cell_prefix_requires_only_its_own_tabs() {
         Some(1),
     );
     assert_eq!(ranks, [0, 1, 0]);
+}
+
+#[cfg(test)]
+#[test]
+fn trial_distinguishes_single_runs_from_separate_edits() {
+    use super::super::ElementKind;
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=200 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), "x".repeat(25_000)),
+        );
+    }
+    assert!(!order::near_limit(&out.items, true));
+    assert!(order::near_limit(&out.items, false));
+    out.items.clear();
+    for _ in 0..500 {
+        out.add(
+            "/sheet[1]",
+            ElementKind::ConditionalFormatting,
+            Props::from_wire([("type", "formula"), ("ref", "A1"), ("formula", "A1>0")]),
+        );
+    }
+    assert!(!order::near_limit(&out.items, false));
+    for i in 1..=500 {
+        out.add(
+            "/",
+            ElementKind::NamedRange,
+            Props::new()
+                .with(Key::wire("name"), format!("Test_{i}"))
+                .with(Key::wire("ref"), "1"),
+        );
+    }
+    assert!(order::near_limit(&out.items, false));
 }

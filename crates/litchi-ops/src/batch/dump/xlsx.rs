@@ -625,7 +625,7 @@ impl Sheets {
         );
         // Rows that main content needs the room of come first in `labels`.
         let rows = labels.len() - (out.items.len() - required);
-        let near = grid.is_some() || order::near_limit(&out.items);
+        let near = grid.is_some() || order::near_limit(&out.items, false);
         let reduce = near || out.items.len() > SemanticLimits::default().max_operations();
         let mut referenced_tables = std::collections::HashSet::new();
         let used = if reduce {
