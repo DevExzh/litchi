@@ -364,22 +364,20 @@ pub(super) struct RowRun {
 /// One cell run of a row.
 type CellRun = RowRun;
 
-fn repeat_of(xml: &str, spans: &[Span], i: usize, local: &str) -> Result<u32> {
-    let s = &spans[i];
-    if !xml[s.start..s.tag_end].contains(local) {
+fn repeat_of(xml: &str, spans: &[Span], i: usize, key: &str) -> Result<u32> {
+    let span = &spans[i];
+    if !xml[span.start..span.tag_end].contains("repeated") {
         return Ok(1);
     }
-    Ok(
-        match super::resolved_attribute(xml, spans, i, TABLE, local)? {
-            Some(value) => value
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|value| *value > 0)
-                .ok_or_else(|| invalid_error("ODS repeat count is invalid"))?,
-            None => 1,
-        },
-    )
+    let Some(value) = drawing::fields::read(xml, spans, i, key)? else {
+        return Ok(1);
+    };
+    value
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|v| *v > 0)
+        .ok_or_else(|| invalid_error("ODS repeat count is invalid"))
 }
 
 /// The row runs of a table, through row groups and header rows.
@@ -396,9 +394,9 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
     let mut first = 0u32;
     let mut walk = crate::worksheet::lines::Lines::new(table, rows);
     let key = if rows {
-        "number-rows-repeated"
+        "table:number-rows-repeated"
     } else {
-        "number-columns-repeated"
+        "table:number-columns-repeated"
     };
     for (index, span) in spans.iter().enumerate().skip(table + 1) {
         if span.start >= spans[table].end {
@@ -469,7 +467,7 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
         {
             continue;
         }
-        let repeat = repeat_of(xml, spans, index, "number-columns-repeated")?;
+        let repeat = repeat_of(xml, spans, index, "table:number-columns-repeated")?;
         out.push(CellRun {
             span: index,
             first: next,

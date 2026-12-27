@@ -37,8 +37,20 @@ pub(in crate::advanced::sheet_features) fn read(
 ) -> Result<Option<String>> {
     let (uri, local) = parts(key)?;
     let s = &spans[i];
-    if !xml[s.start..s.tag_end].contains(local) {
+    let tag = &xml[s.start..s.tag_end];
+    if !tag.contains(local) {
         return Ok(None);
+    }
+    // The element was already resolved by the worksheet scan. A named
+    // attribute with the very same prefix has that namespace too.
+    if s.namespace.as_deref() == Some(uri)
+        && let Some((prefix, _)) = key.split_once(':')
+        && tag[1..]
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with(':'))
+        && let Some(value) = super::attribute(xml, s, key.as_bytes())?
+    {
+        return Ok(Some(value));
     }
     resolved_attribute(xml, spans, i, uri, local)
 }
@@ -67,7 +79,7 @@ pub(in crate::advanced::sheet_features) fn attributes(
             .iter()
             .find(|(_, uri)| field.namespace.as_deref() == Some(*uri))
         {
-            if !key.split_once(':').is_some_and(|(p, _)| p == *prefix) {
+            if key.split_once(':').is_none_or(|(p, _)| p != *prefix) {
                 *key = format!("{prefix}:{}", field.local);
             }
         } else {
@@ -102,7 +114,7 @@ fn binding(
         }
         owner = s.parent;
     }
-    let mut prefix = key.split_once(':').unwrap().0.to_owned();
+    let mut prefix = key.split(':').next().unwrap_or_default().to_owned();
     while bound.contains(&prefix) {
         prefix.push('_');
     }
@@ -127,7 +139,7 @@ pub(in crate::advanced::sheet_features) fn change(
         if let Some(uri) = declare {
             *tag = set_attr(
                 tag,
-                &format!("xmlns:{}", key.split_once(':').unwrap().0),
+                &format!("xmlns:{}", key.split(':').next().unwrap_or_default()),
                 Some(uri),
             )?;
         }
