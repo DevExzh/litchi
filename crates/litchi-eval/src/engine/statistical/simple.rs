@@ -210,7 +210,7 @@ pub(crate) fn eval_harmean(
     }
 
     if numbers.is_empty() {
-        return Ok(CellValue::Error("#NUM!".to_string()));
+        return Ok(CellValue::Error("#N/A".to_string()));
     }
 
     let mut sum_inv = 0.0;

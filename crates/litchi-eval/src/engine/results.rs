@@ -170,3 +170,21 @@ fn legacy_lookups_coerce_the_key_and_propagate_expression_errors() {
         ],
     );
 }
+
+#[test]
+fn statistical_functions_use_numeric_pairs_and_sample_deviation() {
+    let book = mixed();
+    check(
+        &book,
+        &[
+            ("HARMEAN(A3:A4)", error("#N/A")),
+            ("PERCENTRANK(B1:B10,7)", Float(0.666)),
+            ("ZTEST(B1:B10,5)", Float(0.3007540672202949)),
+            ("ZTEST(A1:A10,1)", Float(0.27898812661229005)),
+            ("ZTEST(A1:A1,1,2)", error("#DIV/0!")),
+            ("ZTEST(A4:A4,1)", error("#N/A")),
+            ("ZTEST(B1:B10,1,1/0)", error("#DIV/0!")),
+            ("TTEST(A1:A10,B1:B10,1,1)", Float(0.05143777296286506)),
+        ],
+    );
+}

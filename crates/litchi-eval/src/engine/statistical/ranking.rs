@@ -437,7 +437,7 @@ fn percentrank_function(
         Err(err) => return Ok(err),
     };
 
-    let rounded = round_to_significance(rank, significance);
+    let rounded = truncate_to_significance(rank, significance);
     Ok(CellValue::Float(rounded))
 }
 
@@ -732,9 +732,9 @@ fn inclusive_position(values: &[f64], x: f64) -> Option<f64> {
     }
 }
 
-fn round_to_significance(value: f64, significance: u32) -> f64 {
+fn truncate_to_significance(value: f64, significance: u32) -> f64 {
     let factor = 10f64.powi(significance as i32);
-    (value * factor).round() / factor
+    (value * factor).trunc() / factor
 }
 
 #[cfg(test)]

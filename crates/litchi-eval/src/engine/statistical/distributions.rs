@@ -1469,34 +1469,42 @@ pub(crate) fn eval_z_test(
     }
 
     let mut values = Vec::new();
-    for_each_value_in_expr(ctx, current_sheet, &args[0], |v| {
-        if let Some(n) = to_number(v) {
-            values.push(n);
-        }
-        Ok(())
-    })?;
-
+    if let Some(error) =
+        super::super::aggregate::sum::for_each_number(ctx, current_sheet, &args[..1], |n| {
+            values.push(n)
+        })?
+    {
+        return Ok(error);
+    }
     if values.is_empty() {
-        return Ok(CellValue::Error("#DIV/0!".to_string()));
+        return Ok(CellValue::Error("#N/A".into()));
+    }
+    if values.len() == 1 {
+        return Ok(CellValue::Error("#DIV/0!".into()));
     }
 
-    let x = match number_arg(ctx, current_sheet, &args[1])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-
+    let mut params = [0.0; 2];
+    for (expr, param) in args[1..].iter().zip(&mut params) {
+        let value = evaluate_expression(ctx, current_sheet, expr)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(value);
+        }
+        let Some(n) = to_number(&value) else {
+            return Ok(CellValue::Error("#VALUE!".into()));
+        };
+        *param = n;
+    }
+    let [x, sigma] = params;
     let n = values.len() as f64;
     let mean = values.iter().sum::<f64>() / n;
-
     let sigma = if args.len() == 3 {
-        match number_arg(ctx, current_sheet, &args[2])? {
-            Some(v) if v > 0.0 => v,
-            Some(_) => return Ok(CellValue::Error("#NUM!".to_string())),
-            None => return Ok(CellValue::Error("#VALUE!".to_string())),
+        if sigma <= 0.0 {
+            return Ok(CellValue::Error("#NUM!".into()));
         }
+        sigma
     } else {
         let sum_sq_diff: f64 = values.iter().map(|&v| (v - mean).powi(2)).sum();
-        (sum_sq_diff / n).sqrt()
+        (sum_sq_diff / (n - 1.0)).sqrt()
     };
 
     if sigma == 0.0 {
@@ -1657,19 +1665,23 @@ pub(crate) fn eval_t_test(
         return Ok(CellValue::Error("#NUM!".to_string()));
     }
 
-    let mut vals1 = Vec::new();
-    for v in array1.values {
-        if let Some(n) = to_number(&v) {
-            vals1.push(n);
+    let (vals1, vals2): (Vec<_>, Vec<_>) = if test_type == 1 {
+        // A paired test drops the whole pair when either member is nonnumeric.
+        if array1.values.len() != array2.values.len() {
+            return Ok(CellValue::Error("#N/A".into()));
         }
-    }
-
-    let mut vals2 = Vec::new();
-    for v in array2.values {
-        if let Some(n) = to_number(&v) {
-            vals2.push(n);
-        }
-    }
+        array1
+            .values
+            .iter()
+            .zip(&array2.values)
+            .filter_map(|(a, b)| Some((to_number(a)?, to_number(b)?)))
+            .unzip()
+    } else {
+        (
+            array1.values.iter().filter_map(to_number).collect(),
+            array2.values.iter().filter_map(to_number).collect(),
+        )
+    };
 
     if vals1.is_empty() || vals2.is_empty() {
         return Ok(CellValue::Error("#DIV/0!".to_string()));
@@ -1681,8 +1693,8 @@ pub(crate) fn eval_t_test(
     let p_val = match test_type {
         1 => {
             // Paired
-            if vals1.len() != vals2.len() {
-                return Ok(CellValue::Error("#N/A".to_string()));
+            if vals1.len() < 2 {
+                return Ok(CellValue::Error("#DIV/0!".into()));
             }
             let diffs: Vec<f64> = vals1.iter().zip(vals2.iter()).map(|(a, b)| a - b).collect();
             let n = diffs.len() as f64;
