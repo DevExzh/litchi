@@ -441,6 +441,7 @@ pub(crate) fn eval_xnpv(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
 
     for v in dates_range.values {
         if let Some(n) = to_number(&v) {
+            let n = n.trunc();
             if dates.first().is_some_and(|first| n < *first) {
                 return Ok(CellValue::Error("#NUM!".into()));
             }

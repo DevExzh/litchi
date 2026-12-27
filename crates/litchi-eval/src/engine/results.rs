@@ -442,3 +442,20 @@ fn ttest_distinguishes_a_single_blank_and_a_blank_area() {
         ],
     );
 }
+
+#[test]
+fn xnpv_ignores_time_of_day() {
+    let book = mixed();
+    book.add_range(
+        "Data",
+        1,
+        4,
+        3,
+        1,
+        vec![Int(43831), Float(43862.75), Float(45293.5)],
+    );
+    check(
+        &book,
+        &[("XNPV(0.1,B1:B3,D1:D3)", Float(5.031846214704219))],
+    );
+}
