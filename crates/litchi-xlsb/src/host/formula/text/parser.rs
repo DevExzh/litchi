@@ -75,6 +75,10 @@ impl<'a> Compiler<'a> {
             if self.consume("!") {
                 return self.parse_qualified_reference(&identifier, Some(&last_sheet));
             }
+            if let Some((first, last)) = super::references::whole_columns(&identifier, &last_sheet)
+            {
+                return Ok(CompileExpr::Area(first, last));
+            }
             self.offset = sheet_range_checkpoint;
         }
         if self.consume("!") {
@@ -821,6 +825,16 @@ impl<'a> Compiler<'a> {
         last_sheet: Option<&str>,
     ) -> Result<CompileExpr> {
         let first_text = self.parse_identifier()?;
+        if parse_a1_reference(&first_text).is_none() && self.consume(":") {
+            let last_text = self.parse_identifier()?;
+            if let Some((first, last)) = super::references::whole_columns(&first_text, &last_text) {
+                return Ok(CompileExpr::Area3d(
+                    self.resolve_sheet_range(first_sheet, last_sheet)?,
+                    first,
+                    last,
+                ));
+            }
+        }
         let first = parse_a1_reference(&first_text)
             .ok_or_else(|| self.error("invalid sheet-qualified cell reference"))?;
         let second = if self.consume(":") {
