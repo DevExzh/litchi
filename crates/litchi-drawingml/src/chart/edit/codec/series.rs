@@ -101,15 +101,6 @@ impl Update<'_> {
                 body = color(v);
                 "marker spPr solidFill"
             },
-            F::AreaColor(value) => {
-                // Match the compact series fill emitted by chart authoring.
-                body = Self {
-                    worksheet: false,
-                    ..*self
-                }
-                .solid_fill(drawing, value);
-                "spPr solidFill"
-            },
             F::SliceColor(index, value) => {
                 body = self.solid_fill(drawing, value);
                 for point in self.children(ser) {

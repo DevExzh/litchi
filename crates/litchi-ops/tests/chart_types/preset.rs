@@ -224,7 +224,7 @@ fn presets_color_single_series_pies_by_slice() {
 }
 
 #[test]
-fn stock_presets_update_the_authored_fills_without_adding_outlines() {
+fn stock_presets_leave_series_paint_alone() {
     let chart = litchi_ops::NewNode::wire("chart")
         .prop(Key::wire("chartType"), "stock")
         .prop(Key::wire("data"), "High:3,4;Low:1,2;Close:2,3")
@@ -236,8 +236,6 @@ fn stock_presets_update_the_authored_fills_without_adding_outlines() {
         .set(&path, props! {keys::chart::PRESET => "corporate"}));
     assert!(again.to_bytes().unwrap() == added.file.to_bytes().unwrap());
     let dark = ok(again.set(&path, props! {keys::chart::PRESET => "dark"}));
-    assert_eq!(
-        prop(&dark, &path, "colors").as_deref(),
-        Some("60A5FA,34D399,FBBF24")
-    );
+    assert_eq!(prop(&dark, &path, "chartFill").as_deref(), Some("#1F2937"));
+    assert_eq!(prop(&dark, &path, "colors"), None);
 }

@@ -197,7 +197,8 @@ impl AddProps {
         )? {
             self.format(key, Some(value))?;
         }
-        if self.appearance.colors.is_empty() {
+        // Excel removes series area fills when it saves a stock chart.
+        if kind != Kind::Stock && self.appearance.colors.is_empty() {
             self.appearance.colors = preset.colors(&self.requested)?;
         }
         Ok(())
@@ -221,6 +222,9 @@ impl ChartEdit {
         let title = self.title.as_ref().unwrap_or(&summary.title).is_some();
         for (key, value) in preset.fields(kind, title, &mut self.legend, &self.requested)? {
             self.format(summary, key, admission::property(key), Some(value))?;
+        }
+        if kind == Kind::Stock {
+            return Ok(());
         }
         let mut colors = self.preset_palette(summary, preset)?;
         if colors.is_empty() {
@@ -263,22 +267,7 @@ impl ChartEdit {
             }
         } else {
             for (series, color) in summary.series.iter().zip(colors) {
-                let explicit = self
-                    .series_colors
-                    .iter()
-                    .position(|(i, _)| *i == series.index);
-                if kind == Kind::Stock {
-                    // A stock palette paints series fills. The ordinary
-                    // series color setter paints their lines.
-                    let color = explicit
-                        .and_then(|at| self.series_colors.remove(at).1)
-                        .unwrap_or(color);
-                    self.formats.push((
-                        Some(series.index),
-                        "preset",
-                        super::SeriesFormat::AreaColor(color),
-                    ));
-                } else if explicit.is_none() {
+                if !self.series_colors.iter().any(|(i, _)| *i == series.index) {
                     self.series_colors.push((series.index, Some(color)));
                 }
             }

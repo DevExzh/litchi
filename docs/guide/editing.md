@@ -269,8 +269,9 @@ litchi set sales.xlsx '/Sheet1/chart[1]' --prop legend=right --prop preset=minim
 The second command keeps a right-hand legend even though `minimal` normally
 hides it. Explicit properties take precedence in either order. A preset
 sets a palette for the first six series or, on a single-series pie or
-doughnut chart, the first six slices. It also sets legend placement, the font
-of an existing title and, where present, axis fonts and gridlines. Classic charts
+doughnut chart, the first six slices. Stock charts keep their series colors.
+A preset also sets legend placement, the font of an existing title and,
+where present, axis fonts and gridlines. Classic charts
 also get chart and plot fills, a hidden chart border and a legend font.
 Use `get` or `query` to read the resulting properties. The preset name is
 not stored.
