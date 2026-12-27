@@ -217,7 +217,15 @@ fn test_build_ptg_for_value_quoted_string() {
 #[test]
 fn test_write_biff12_formula_empty() {
     let mut buf = Vec::new();
-    write_biff12_formula(&mut buf, CellRange::new(0, 0, 0, 0), None, None, false).unwrap();
+    write_biff12_formula(
+        &mut buf,
+        CellRange::new(0, 0, 0, 0),
+        None,
+        None,
+        false,
+        None,
+    )
+    .unwrap();
     assert_eq!(buf.len(), 8); // cb_ptg(4) + cb_adddata(4) both zeros
     assert_eq!(i32::from_le_bytes(buf[0..4].try_into().unwrap()), 0);
     assert_eq!(i32::from_le_bytes(buf[4..8].try_into().unwrap()), 0);
@@ -232,6 +240,7 @@ fn test_write_biff12_formula_with_equals() {
         None,
         Some("=A1+B1"),
         false,
+        None,
     )
     .unwrap();
     // Should strip leading '=' and write as string
@@ -247,6 +256,7 @@ fn test_write_biff12_formula_number() {
         None,
         Some("100"),
         false,
+        None,
     )
     .unwrap();
     assert!(!buf.is_empty());
