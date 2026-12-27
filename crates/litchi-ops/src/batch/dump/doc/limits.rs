@@ -133,12 +133,12 @@ fn near_limit(items: &[BatchItem<'static>]) -> (bool, bool) {
     let bytes = limits.max_snapshot_bytes();
     let all = history(&mut items.iter());
     let needed = |item: &&BatchItem<'_>| !is_break(item) && !paragraphs::is_extra(item);
-    // The limit is met where the measure for best effort shows 1.1 to 1.9
-    // times its size, and that for one step the size itself or more.
-    let single = history(&mut items.iter().filter(needed)).best_effort > 2 * bytes;
+    // A replay is refused where the measure for best effort shows 1.05 to 1.21
+    // times the limit, and that for one step the limit itself or more.
+    let single = history(&mut items.iter().filter(needed)).best_effort > bytes / 2 * 3;
     let near = all.atomic > bytes / 2
         || all.operations > limits.max_operations() / 2
-        || !single && all.best_effort > bytes / 10 * 9;
+        || !single && all.best_effort > bytes / 5 * 4;
     (near, single)
 }
 
@@ -154,17 +154,22 @@ struct History {
 /// As one step, commands of the same kind in a row share an edit.
 fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> History {
     let mut all = History::default();
-    let (mut single, mut joined) = (48_000, 48_000);
+    let (mut single, mut joined) = (24_000, 48_000);
     let mut last = Kind::Other;
     for item in items {
         let props = item.props.as_ref();
         let text = props.into_iter().flat_map(Props::iter);
         let text = 2 * text
             .map(|(_, v)| v.as_text().map_or(0, str::len))
-            .sum::<usize>();
+            .sum::<usize>()
+            + item.doc_fonts.as_deref().map_or(0, str::len);
         let kind = Kind::of(item, last);
-        single += text + if kind == Kind::Style { 200 } else { 4_500 };
-        all.best_effort = all.best_effort.saturating_add(2 * single);
+        if kind == Kind::Definition {
+            single += text + 300;
+        } else {
+            single += text + 4_500;
+            all.best_effort = all.best_effort.saturating_add(2 * single);
+        }
         joined += text;
         let mut kept = text;
         if !kind.joins(last) {
@@ -183,7 +188,8 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> History {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Style,
+    /// A style or a list definition. In both modes they share an edit.
+    Definition,
     Paragraph,
     /// The first run, written with its new paragraph.
     FirstRun,
@@ -200,7 +206,12 @@ impl Kind {
         match item.kind.as_deref() {
             Some("paragraph") if body => Self::Paragraph,
             Some("section") if body => Self::Section,
-            _ if parent == Some("/styles") || path.starts_with("/styles/") => Self::Style,
+            _ if [parent.unwrap_or_default(), path]
+                .iter()
+                .any(|place| place.starts_with("/styles") || place.starts_with("/numbering")) =>
+            {
+                Self::Definition
+            },
             None if last == Self::Paragraph && path.ends_with("/r[1]") => Self::FirstRun,
             // A run or several paragraphs take an edit of their own.
             None if path.starts_with("/body/p[")

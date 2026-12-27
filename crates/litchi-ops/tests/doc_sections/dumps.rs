@@ -113,3 +113,33 @@ fn extra_settings_give_way_when_a_replay_has_no_room_for_them() {
     assert_eq!(size(1).as_deref(), Some("1pt"));
     assert_eq!(size(160), None);
 }
+
+#[test]
+fn list_definitions_do_not_hide_that_a_replay_comes_near_its_limit() {
+    let add = |kind: &str, props: &str| {
+        format!(r#"{{"command":"add","parent":"/numbering","type":"{kind}","props":{{{props}}}}}"#)
+    };
+    let mut commands = Vec::new();
+    for list in 1..=16 {
+        commands.push(add(
+            "abstractNum",
+            r#""format":"decimal","type":"multilevel""#,
+        ));
+        commands.push(add("num", &format!(r#""abstractNumId":"{}""#, list - 1)));
+        commands.extend((1..=9).map(|level| {
+            format!(
+                r#"{{"command":"set","path":"/numbering/abstractNum[{list}]/level[{level}]","props":{{"lvlText":"{list}.%1"}}}}"#
+            )
+        }));
+    }
+    // In best effort, these paragraphs fit without the sections alone.
+    for i in 0..238 {
+        if i % 40 == 39 {
+            commands.push(section());
+        }
+        commands.push(paragraph(&format!("Text {i}")));
+    }
+    let file = create(FileFormat::Doc).unwrap();
+    let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
+    replay(&file, "lists");
+}
