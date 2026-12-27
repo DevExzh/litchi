@@ -4,6 +4,36 @@ use super::{Edit, Error, Result};
 use crate::cell_values;
 
 impl Edit {
+    /// Store a column layout record if absent, keeping the worksheet defaults.
+    ///
+    /// # Errors
+    ///
+    /// Returns a selector, layout, axis-overlap or bound error.
+    pub fn ensure_column<'a>(
+        &mut self,
+        selector: impl Into<cell_values::Selector<'a>>,
+        column: u8,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .ensure_column(selector.into(), column)
+            .map_err(Error::from)
+    }
+
+    /// Store a row layout record if absent, keeping the worksheet defaults.
+    ///
+    /// # Errors
+    ///
+    /// Returns a selector, layout, axis-overlap or bound error.
+    pub fn ensure_row<'a>(
+        &mut self,
+        selector: impl Into<cell_values::Selector<'a>>,
+        row: u16,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .ensure_row(selector.into(), row)
+            .map_err(Error::from)
+    }
+
     /// Apply a row's layout fields together and report whether this call changed the row.
     ///
     /// Height is in twips. An omitted field keeps its current value.

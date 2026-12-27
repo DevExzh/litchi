@@ -169,10 +169,10 @@ fn added_names_are_validated_with_caseless_identity() {
     let error = owner
         .add(
             "/",
-            NewNode::wire("sheet").prop(litchi_ops::Key::wire("hidden"), true),
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("hidden"), "invalid"),
         )
         .unwrap_err();
-    assert_ne!(error.code(), Code::InternalError);
+    assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(owner.to_bytes().unwrap(), fixture());
 }
 
@@ -422,8 +422,8 @@ fn rows_and_columns_are_inserted_and_empty_ones_deleted() {
         // Deleting a row that holds cells is refused by the native owner.
         let error = owner.remove("/Data/row[1]").unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
-        let error = owner.add("/Data", NewNode::wire("row")).unwrap_err();
-        assert_eq!(error.code(), Code::MissingArgument);
+        let appended = owner.add("/Data", NewNode::wire("row")).unwrap();
+        assert_eq!(appended.path.to_string(), "/sheet[1]/row[3]");
         assert_eq!(owner.to_bytes().unwrap(), bytes);
     }
 }
