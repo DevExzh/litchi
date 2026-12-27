@@ -1,7 +1,7 @@
 //! Placement of slides and drawing objects.
 use super::{
-    Change, Code, Error, FileFormat, Item, Kind, Nav, Odp, PathArg, Placement, Position, Result,
-    Scope, SemanticLimits, WriteCommit, commit_changes, out_of_range, unsupported_target,
+    Change, Code, Error, FileFormat, Item, Nav, Odp, PathArg, Placement, Position, Result, Scope,
+    SemanticLimits, WriteCommit, commit_changes, out_of_range, unsupported_target,
 };
 
 /// Move a slide, or a top-level object within its slide's z-order.
@@ -18,19 +18,38 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     let change = match node.item() {
         Item::Slide(page) => {
             let count = scene.pages().len();
-            let to = destination(file, *page, count, &placement, Kind::Slide)?;
+            let to = destination(file, *page, count, &placement, None)?;
             Change::MovePage { page: *page, to }
         },
         Item::Object(object, _) if object.scope == Scope::Page && object.path.len() == 1 => {
-            let count = scene
-                .page(object.page)
-                .map_or(0, |page| page.objects().len());
+            let objects = scene.pages()[object.page].objects();
             let from = object.path[0];
-            let to = destination(file, from, count, &placement, Kind::Shape)?;
-            Change::MoveObject {
+            let to = destination(file, from, objects.len(), &placement, Some(object.page))?;
+            let movement = Change::MoveObject {
                 object: object.clone(),
                 to,
+            };
+            // Impress honors explicit z-indices ahead of XML order. Apply the
+            // new indices after relocation so both representations agree.
+            if from != to && objects.iter().any(|o| o.z_index().is_some()) {
+                let mut indices = Vec::new();
+                for (i, item) in objects.iter().enumerate() {
+                    let slot = if i == from {
+                        to
+                    } else if (from..=to).contains(&i) {
+                        i - 1
+                    } else if (to..from).contains(&i) {
+                        i + 1
+                    } else {
+                        i
+                    };
+                    if item.z_index().and_then(|s| s.parse::<usize>().ok()) != Some(slot) {
+                        indices.push(super::connector::stack(object.page, slot, slot as u32));
+                    }
+                }
+                return super::commit_scene(file, &[movement], &indices, limits);
             }
+            movement
         },
         _ => {
             return Err(unsupported_target(
@@ -46,14 +65,18 @@ fn destination(
     from: usize,
     count: usize,
     placement: &Placement<'_>,
-    kind: Kind,
+    page: Option<usize>,
 ) -> Result<usize> {
     let last = count.saturating_sub(1);
     let anchor = |path: &PathArg<'_>| -> Result<usize> {
         let node = crate::path::resolve::get(&Nav::new(file), path)?;
-        match (node.item(), kind) {
-            (Item::Slide(page), Kind::Slide) => Ok(*page),
-            (Item::Object(object, _), Kind::Shape) if object.path.len() == 1 => Ok(object.path[0]),
+        match (node.item(), page) {
+            (Item::Slide(page), None) => Ok(*page),
+            (Item::Object(object, _), Some(page))
+                if object.page == page && object.scope == Scope::Page && object.path.len() == 1 =>
+            {
+                Ok(object.path[0])
+            },
             _ => Err(Error::new(
                 Code::UnsupportedType,
                 "the ODP move anchor is not a sibling of the moved element",
@@ -71,7 +94,7 @@ fn destination(
         },
         Placement::After(path) => {
             let anchor = anchor(path)?;
-            if from < anchor { anchor } else { anchor + 1 }
+            if from <= anchor { anchor } else { anchor + 1 }
         },
         Placement::Into(_, position) => position.map_or(last, Position::get),
     };

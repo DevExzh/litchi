@@ -362,3 +362,37 @@ fn turned_boxes_replay() {
     }
     assert_eq!(replay.file().dump().unwrap().items(), dump.items());
 }
+
+#[test]
+fn moving_a_shape_resynchronizes_explicit_stacking_order() {
+    use litchi_ops::Placement;
+    let frames = (0..3)
+        .map(|i| format!(r#"<d:rect d:name="Box{i}" d:z-index="{i}"/>"#))
+        .collect::<String>();
+    let src = FLAT.replace("<d:g><d:rect><text:p>Body</text:p></d:rect></d:g>", &frames);
+    for file in presentations(&src) {
+        let path = "/slide[1]/shape[2]";
+        for (placement, ordinal) in [
+            (Placement::Start, 1),
+            (Placement::End, 4),
+            (Placement::before("/slide[1]/shape[4]").unwrap(), 3),
+            (Placement::after("/slide[1]/shape[4]").unwrap(), 4),
+        ] {
+            let moved = file.move_to(path, placement).unwrap();
+            check(
+                &moved,
+                &format!("/slide[1]/shape[{ordinal}]"),
+                "name",
+                "Box0",
+            );
+            for i in 1..=4 {
+                check(
+                    &moved,
+                    &format!("/slide[1]/shape[{i}]"),
+                    "zorder",
+                    &(i - 1).to_string(),
+                );
+            }
+        }
+    }
+}
