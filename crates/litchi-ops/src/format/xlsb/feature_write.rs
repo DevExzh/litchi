@@ -820,7 +820,9 @@ impl Xlsb {
                 )?
                 .0
             },
-            Kind::PivotTable => self.set_pivot(sheet, feature, props, limits.max_snapshot_bytes())?,
+            Kind::PivotTable => {
+                self.set_pivot(sheet, feature, props, limits.max_snapshot_bytes())?
+            },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self
