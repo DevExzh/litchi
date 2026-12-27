@@ -21,26 +21,11 @@ pub(super) fn name(pkg: &OpcPackage, requested: Option<&str>) -> Result<String> 
             &crate::workbook::worksheet::parse_pivot(xml)?.name,
         ));
     }
-    if let Some(name) = requested {
-        if name.trim().is_empty()
-            || name.encode_utf16().count() > 255
-            || name.chars().any(char::is_control)
-            || names.contains(&crate::sheet::key(name))
-        {
-            return Err(bad(
-                "name",
-                "expected a unique pivot name of at most 255 characters",
-            ));
-        }
-        return Ok(name.to_owned());
-    }
-    for i in 1..=names.len() + 1 {
-        let name = format!("PivotTable{i}");
-        if !names.contains(&crate::sheet::key(&name)) {
-            return Ok(name);
-        }
-    }
-    Err(bad("name", "no available pivot name"))
+    Ok(litchi_sheet::pivot::name(
+        &names,
+        requested,
+        crate::sheet::key,
+    )?)
 }
 
 fn part(stage: &mut Staged, prefix: &str, ty: &str, xml: String) -> Result<PackURI> {
@@ -81,8 +66,8 @@ pub(in crate::pivot) fn cache(
             "pivot creation requires a transitional workbook",
         ));
     }
-    let definition = write_pivot_cache_definition(&source.cache)?;
-    let records = write_pivot_cache_records(&source.records)?;
+    let definition = write_pivot_cache_definition(source.definition())?;
+    let records = write_pivot_cache_records(source.records())?;
     let mut id = 0;
     for cache in book.pivot_caches() {
         id = id.max(cache.cache_id);

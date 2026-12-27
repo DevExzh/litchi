@@ -41,6 +41,7 @@ pub(super) struct SheetObjects {
     pub(super) drawings: Vec<Drawing>,
     pub(super) code_name: Option<String>,
     pub(super) visuals: BTreeMap<usize, Vec<VisualFormat>>,
+    pub(super) note_boxes: Option<Arc<super::NoteBoxes>>,
 }
 
 pub(super) enum Format<'a> {
@@ -190,6 +191,18 @@ impl ObjectParts {
     #[must_use]
     pub fn first_page_number(&self, sheet: usize) -> Option<litchi_sheet::print::PageNumber> {
         self.sheets.get(&sheet)?.first_page
+    }
+
+    /// Place the boxes of the sheet's notes; a note without a place gets
+    /// Excel's default box beside its cell.
+    pub fn set_note_boxes(&mut self, sheet: usize, boxes: super::NoteBoxes) {
+        self.sheets.entry(sheet).or_default().note_boxes = Some(boxes.into());
+    }
+
+    /// The boxes given to the notes of a sheet.
+    #[must_use]
+    pub fn note_boxes(&self, sheet: usize) -> Option<&Arc<super::NoteBoxes>> {
+        self.sheets.get(&sheet)?.note_boxes.as_ref()
     }
 
     /// Render a cell formula now so its expression tree can be dropped.

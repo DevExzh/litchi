@@ -274,3 +274,19 @@ fn retained_differential_markup_resolves_standalone() {
     }
     assert!(String::from_utf8_lossy(value.raw_xml()).contains(r#"xmlns:p="urn:payload""#));
 }
+
+#[test]
+fn styles_that_end_inside_a_format_are_refused() {
+    let whole = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dxfs count="1"><dxf><font><b/></font></dxf></dxfs></styleSheet>"#;
+    assert_eq!(
+        parse_differential_formats(whole.as_bytes()).unwrap().len(),
+        1
+    );
+    let start = whole.find("<dxfs").unwrap();
+    for end in start + 5..whole.find("</dxfs").unwrap() + 7 {
+        assert!(
+            parse_differential_formats(&whole.as_bytes()[..end]).is_err(),
+            "{end}"
+        );
+    }
+}

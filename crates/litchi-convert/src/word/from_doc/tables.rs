@@ -2,8 +2,8 @@
 
 use litchi_doc::Paragraph as DocParagraph;
 use litchi_doc::parts::tap::{
-    CellMergeStatus, TableJustification, TableProperties, TextDirection, VerticalAlignment,
-    VerticalMergeStatus, WidthType,
+    CellMergeStatus, TableJustification, TableProperties, TableWidth, TextDirection,
+    VerticalAlignment, VerticalMergeStatus, WidthType,
 };
 
 use super::stories::Context;
@@ -98,6 +98,12 @@ impl Reader<'_, '_, '_> {
             .map(|pair| pair[1] - pair[0])
             .filter(|width| *width > 0)
             .collect();
+        let props = rows
+            .first()
+            .map(|row| self.table_props(row.properties.unwrap_or(&default_properties)))
+            .unwrap_or_default();
+        // Only a line of the table can be switched off.
+        let lined = props.borders != TableBorders::default();
         let mut model_rows = Vec::with_capacity(rows.len());
         for row in &rows {
             let properties = row.properties.unwrap_or(&default_properties);
@@ -125,6 +131,8 @@ impl Reader<'_, '_, '_> {
                     && let Some(previous) = model_cells.last_mut()
                 {
                     previous.props.grid_span = previous.props.grid_span.saturating_add(span);
+                    previous.props.borders.right =
+                        cell_properties.borders.right.and_then(props::table_border);
                     if let (Some(width), Some(extra)) =
                         (previous.props.width, cell_width(properties, column))
                     {
@@ -134,7 +142,7 @@ impl Reader<'_, '_, '_> {
                 }
                 let blocks = self.cell_blocks(cell_paragraphs, depth, context)?;
                 model_cells.push(Cell {
-                    props: cell_props(properties, column, &cell_properties, span),
+                    props: cell_props(properties, column, &cell_properties, span, lined),
                     blocks,
                 });
             }
@@ -156,10 +164,6 @@ impl Reader<'_, '_, '_> {
             });
         }
         self.recorder.converted(Category::Tables, 1);
-        let props = rows
-            .first()
-            .map(|row| self.table_props(row.properties.unwrap_or(&default_properties)))
-            .unwrap_or_default();
         Ok(Table {
             props,
             grid,
@@ -236,7 +240,14 @@ impl Reader<'_, '_, '_> {
                 .cell_boundaries
                 .first()
                 .map(|left| i32::from(*left) + gap)
-                .filter(|indent| *indent != 0),
+                .filter(|indent| *indent != 0)
+                .or(match properties.preferred_indent {
+                    Some(TableWidth {
+                        value,
+                        width_type: WidthType::Twips,
+                    }) if value != 0 => Some(i32::from(value)),
+                    _ => None,
+                }),
             borders: TableBorders {
                 top: border(properties.border_top),
                 left: border(properties.border_left),
@@ -247,9 +258,9 @@ impl Reader<'_, '_, '_> {
             },
             cell_margins: CellMargins {
                 top: None,
-                left: Some(gap).filter(|gap| *gap > 0),
+                left: Some(gap.max(0)),
                 bottom: None,
-                right: Some(gap).filter(|gap| *gap > 0),
+                right: Some(gap.max(0)),
             },
             cell_spacing: properties
                 .cell_spacing
@@ -262,7 +273,7 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-fn width(width: litchi_doc::parts::tap::TableWidth) -> Option<Width> {
+fn width(width: TableWidth) -> Option<Width> {
     match width.width_type {
         WidthType::Auto => Some(Width::Auto),
         WidthType::Twips => Some(Width::Twips(i32::from(width.value))),
@@ -281,9 +292,15 @@ fn cell_props(
     column: usize,
     cell: &litchi_doc::parts::tap::CellProperties,
     span: u16,
+    lined: bool,
 ) -> CellProps {
-    let border =
-        |border: Option<litchi_doc::parts::tap::BorderStyle>| border.and_then(props::table_border);
+    // A line that the cell states without having it is switched off.
+    let border = |border: Option<litchi_doc::parts::tap::BorderStyle>, direct: bool| {
+        border
+            .and_then(props::table_border)
+            .or((direct && lined).then_some(props::NO_BORDER))
+    };
+    let direct = cell.direct_style;
     CellProps {
         width: cell_width(properties, column),
         grid_span: span,
@@ -293,10 +310,10 @@ fn cell_props(
             VerticalMergeStatus::Merged => Some(VerticalMerge::Continue),
         },
         borders: TableBorders {
-            top: border(cell.borders.top),
-            left: border(cell.borders.left),
-            bottom: border(cell.borders.bottom),
-            right: border(cell.borders.right),
+            top: border(cell.borders.top, direct.border_top),
+            left: border(cell.borders.left, direct.border_left),
+            bottom: border(cell.borders.bottom, direct.border_bottom),
+            right: border(cell.borders.right, direct.border_right),
             inside_horizontal: None,
             inside_vertical: None,
         },

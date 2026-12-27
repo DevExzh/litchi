@@ -648,7 +648,7 @@ impl Edit {
 }
 
 /// The modifiers of a value that names neither a font nor a style.
-pub(super) fn plain_fragment(value: CharacterValue<'_>) -> Result<Vec<u8>> {
+pub(crate) fn plain_fragment(value: CharacterValue<'_>) -> Result<Vec<u8>> {
     let mut fragment = Vec::new();
     let ops = value.property().opcodes();
     match value {

@@ -1042,6 +1042,7 @@ pub(crate) fn generate_workbook_stream(
                         &mut stream,
                         &rule.format_type,
                         rule.pattern.as_ref(),
+                        super::super::conditional_format::origin(&group.ranges),
                     )?;
                 }
             }
