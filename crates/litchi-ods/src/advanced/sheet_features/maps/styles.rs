@@ -152,10 +152,15 @@ impl Styles {
         Ok(styles)
     }
 
-    pub(super) fn plain_map(&mut self, name: &str, default: &str) -> bool {
+    // In a generated tail an inherited style came from the row or column,
+    // so its ordinary properties are not cell content. A recorded direct
+    // assignment, even an empty style, must stay on the cell.
+    pub(super) fn padding_map(&mut self, name: &str) -> bool {
         if let Some(&i) = lookup(&self.mapped, name)
-            && default.is_empty()
-            && self.bindings[i].plain_parent.as_deref() == Some("")
+            && source_name(name).map_or_else(
+                || self.bindings[i].plain_parent.as_deref() == Some(""),
+                str::is_empty,
+            )
         {
             self.bindings[i].touched = true;
             return true;
@@ -213,7 +218,10 @@ impl Styles {
             if let Some(original) = source {
                 return Ok(original.to_owned());
             }
-            if self.plain_map(current, default) {
+            if default.is_empty()
+                && lookup(&self.mapped, current)
+                    .is_some_and(|&i| self.bindings[i].plain_parent.as_deref() == Some(""))
+            {
                 return Ok(String::new());
             }
         }

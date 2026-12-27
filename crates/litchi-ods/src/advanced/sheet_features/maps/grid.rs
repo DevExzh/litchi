@@ -34,7 +34,7 @@ fn padding(grid: &Grid<'_>, run: &RowRun, styles: &mut Styles, row: bool) -> Res
         }
         let mut bare = repeated(tag, COLS, 1)?;
         if let Some(name) = attribute(xml, s, b"table:style-name")? {
-            if !styles.plain_map(&name, "") {
+            if !styles.padding_map(&name) {
                 return Ok(false);
             }
             bare = set_attr(&bare, "table:style-name", None)?;

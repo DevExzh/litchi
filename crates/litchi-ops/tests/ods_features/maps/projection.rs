@@ -163,3 +163,41 @@ fn moving_and_removing_rules_restores_direct_styles_over_random_defaults() {
         check(&last.remove("/S/cf[1]").must(), true);
     }
 }
+
+#[test]
+fn generated_cells_with_column_defaults_do_not_retain_obsolete_padding() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let style = r#"<style:style style:name="Bold" style:family="table-cell"><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:font-weight="bold"/></style:style>"#;
+    let seed = input(
+        style,
+        "",
+        r#"<table:table-row><table:table-cell/></table:table-row>"#,
+        "",
+        "",
+    );
+    let file = with_parts(
+        &xml(&seed).replace(
+            r#"<table:table-column table:number-columns-repeated="4"/>"#,
+            r#"<table:table-column table:default-cell-style-name="Bold"/>"#,
+        ),
+        &part(&seed, "styles.xml"),
+    );
+    let items=["A6:D8","D2:D3"].map(|area|{
+        let mut item=BatchItem::new("add");
+        item.kind=Some("cellIs".into());
+        item.parent=Some("/S".into());
+        item.props=Some(Props::from_props(props!{Key::wire("ref")=>area,Key::wire("value")=>"1",Key::wire("fill")=>"#112233"}).must());
+        item
+    });
+    let first = file.apply(&items[0]).must();
+    let seq = first.file().apply(&items[1]).must();
+    let batch = file.batch(&items, BatchMode::Atomic).must();
+    assert_eq!(xml(seq.file()), xml(batch.file()));
+    let removed = seq
+        .file()
+        .remove("/S/cf[1]")
+        .must()
+        .remove("/S/cf[1]")
+        .must();
+    assert!(!xml(&removed).contains("cfpad"));
+}
