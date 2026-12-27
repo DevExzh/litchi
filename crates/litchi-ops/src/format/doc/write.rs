@@ -11,10 +11,10 @@
 //! and use the ordinary isolated setter.
 
 use litchi_core::{FileFormat, Position};
-use litchi_doc::body_text::{CharacterProperty, ParagraphValue, TextTarget};
-use litchi_doc::{Edit, package::edit::ParagraphLayouts};
+use litchi_doc::body_text::{CharacterProperty, ParagraphValue};
 use std::mem::size_of;
 
+use super::edit::slot::{BodyEdit, NewParagraph, ParagraphLayouts, Slot};
 use super::{Doc, WriteCommit};
 use crate::error::{Code, Error, Result};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
@@ -66,7 +66,7 @@ pub(crate) struct Run {
     /// in descending paragraph order avoids moving later piece-table offsets
     /// for every replacement while preserving each operation's authored
     /// value and item index.
-    deferred_text: Vec<(Position, String, usize)>,
+    deferred_text: Vec<(Slot, String, usize)>,
     defer_text: bool,
 }
 
@@ -144,6 +144,7 @@ impl Doc {
                 return Ok(None);
             }
             super::edit::decoration::check_keys(props)?;
+            super::edit::decoration::spacing(&mut layout, props)?;
             let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
             return Ok(node.paragraph_position().map(|position| Plan {
                 position,
@@ -219,7 +220,7 @@ impl Run {
         ))?;
         Ok(Self {
             base: base.clone(),
-            edit: ParagraphLayouts::new(edit),
+            edit: ParagraphLayouts::new(BodyEdit::new(edit)),
             items: Vec::new(),
             last_target: None,
             signed: base.signature() == crate::format::signature::Signature::Signed,
@@ -235,13 +236,18 @@ impl Run {
             return Ok(());
         }
         self.deferred_text
-            .sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
-        for (position, text, _index) in std::mem::take(&mut self.deferred_text) {
-            self.edit
-                .edit_mut()?
-                .replace_displayed_paragraph(self.base.edit_position(position)?, &text)?;
+            .sort_by_key(|(slot, ..)| std::cmp::Reverse(*slot));
+        // Of several refusals, the one of the first item is reported.
+        let mut refusal: Option<(usize, Error)> = None;
+        for (slot, text, index) in std::mem::take(&mut self.deferred_text) {
+            if refusal.as_ref().is_some_and(|(first, _)| *first < index) {
+                continue;
+            }
+            if let Err(error) = self.edit.replace_displayed_paragraph(slot, &text) {
+                refusal = Some((index, error.into()));
+            }
         }
-        Ok(())
+        refusal.map_or(Ok(()), |(index, error)| Err(error.with_item(index)))
     }
 
     /// Resolve another direct path against the immutable base. Paragraph
@@ -347,12 +353,10 @@ impl Run {
                     values.len() + usize::from(style.is_some()),
                     self.max_operations,
                 )?;
-                let slot = self.base.edit_position(plan.position)?;
-                match style {
-                    Some(_) => self.edit.set_with_style(slot, *style, values),
-                    None => self.edit.set(slot, values),
-                }
-                .map_err(|err| super::edit::decoration::layout_error(err, props))?
+                let slot = self.base.slot(plan.position)?;
+                self.edit
+                    .set(slot, *style, values)
+                    .map_err(|err| super::edit::decoration::layout_error(err, props))?
             },
             Change::Text(text) => {
                 let prior = self
@@ -375,14 +379,12 @@ impl Run {
                         .with_format(FileFormat::Doc)
                     })?;
                 let changed = prior != text;
+                // A place that takes no text is refused here, by its own item.
+                let slot = self.base.slot(plan.position)?;
                 if self.defer_text {
-                    self.deferred_text
-                        .push((plan.position, text.clone(), index));
+                    self.deferred_text.push((slot, text.clone(), index));
                 } else {
-                    self.edit.edit_mut()?.replace_displayed_paragraph(
-                        self.base.edit_position(plan.position)?,
-                        text,
-                    )?;
+                    self.edit.replace_displayed_paragraph(slot, text)?;
                 }
                 changed
             },
@@ -410,8 +412,8 @@ impl Run {
                     })
                     .unwrap_or(*holds);
                 if !holds {
-                    self.edit.edit_mut()?.set_character_property(
-                        TextTarget::body_paragraph(plan.position),
+                    self.edit.set_character_property(
+                        self.base.slot(plan.position)?.text(),
                         *property,
                         *enabled,
                     )?;
@@ -609,9 +611,10 @@ fn logical_noop(base: &Doc, items: &[Item]) -> Result<bool> {
 pub(crate) struct Appends {
     pub(crate) first: usize,
     base: Doc,
-    edit: Edit<'static>,
+    edit: BodyEdit,
     limits: SemanticLimits,
-    start: usize,
+    /// Where the first text goes.
+    place: NewParagraph,
     paragraphs: Vec<String>,
     runs: Vec<super::edit::AppendedRun>,
     operations: usize,
@@ -648,7 +651,7 @@ impl Appends {
             base: base.clone(),
             edit: base.native_edit(&limits)?,
             limits,
-            start: base.body_paragraph_count()?,
+            place: base.new_paragraph(None, "")?,
             paragraphs: Vec::new(),
             runs: Vec::new(),
             operations: 0,
@@ -682,7 +685,10 @@ impl Appends {
                     .saturating_mul(size_of::<litchi_doc::body_text::ChangeRef<'static>>()),
             ),
         )?;
-        let position = self.start + self.paragraphs.len();
+        if self.paragraphs.is_empty() {
+            self.place = self.base.new_paragraph(None, text)?;
+        }
+        let position = self.place.view.get() + self.paragraphs.len();
         self.paragraphs.push(text.to_owned());
         self.operations += 1;
         self.staged_bytes = staged;
@@ -696,7 +702,7 @@ impl Appends {
         props: &Props<'_>,
         item: usize,
     ) -> Result<bool> {
-        let next = self.start + self.paragraphs.len();
+        let next = self.place.view.get() + self.paragraphs.len();
         let position = next - 1;
         if self.paragraphs.last().is_none_or(String::is_empty)
             || self
@@ -706,7 +712,7 @@ impl Appends {
             || spelling != Some(format!("/body/p[{next}]/r[1]").as_str())
             || self.operations.saturating_add(props.len()) > self.limits.max_operations()
             || self.limits.max_expanded_targets() == 0
-            || self.base.body_child_count()? != self.start
+            || self.base.body_child_count()? != self.place.view.get()
         {
             return Ok(false);
         }
@@ -735,8 +741,7 @@ impl Appends {
 
     pub(crate) fn commit(mut self) -> Result<(WriteCommit, Vec<(usize, bool)>)> {
         self.base.check_source_for_write()?;
-        let start = Position::new(self.start);
-        self.edit.insert_paragraphs(start, &self.paragraphs)?;
+        self.edit.insert_paragraphs(self.place, &self.paragraphs)?;
         let mut operations = self.paragraphs.len();
         let mut reported = Vec::with_capacity(self.runs.len());
         if !self.runs.is_empty() {
@@ -744,7 +749,7 @@ impl Appends {
             // after all appends. Keep one reversible edit on the original.
             let preview = self.base.publish(self.edit, operations, &self.limits)?;
             self.edit = self.base.native_edit(&self.limits)?;
-            self.edit.insert_paragraphs(start, &self.paragraphs)?;
+            self.edit.insert_paragraphs(self.place, &self.paragraphs)?;
             if self.replay {
                 let (names, items): (Vec<_>, Vec<_>) = self
                     .runs

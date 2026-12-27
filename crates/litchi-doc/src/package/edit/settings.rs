@@ -59,6 +59,45 @@ impl Edit<'_> {
         self.inner_mut()?.append_section(values).map_err(Into::into)
     }
 
+    /// Split the final section immediately before the specified paragraph mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses positions outside the final section and tracked or protected content.
+    pub fn split_section(
+        &mut self,
+        position: super::Position,
+        values: &[super::body_text::SectionValue],
+    ) -> Result<super::Position> {
+        let cp = self.body_paragraph_range(position)?.end();
+        self.inner_mut()?
+            .split_section(cp, values)
+            .map_err(Into::into)
+    }
+
+    /// Remove the break ending a section. Its text joins the following section.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the final section, protected or tracked text and anchored stories.
+    pub fn remove_section_break(&mut self, section: super::Position) -> Result<()> {
+        self.inner_mut()?
+            .change_section_break(section, None)
+            .map_err(Into::into)
+    }
+
+    /// Move a break to a main-story character position at a paragraph boundary.
+    /// The end of the story places the break before the final mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the final section, invalid positions and unsafe changes to stories.
+    pub fn move_section_break(&mut self, section: super::Position, gap: u32) -> Result<()> {
+        self.inner_mut()?
+            .change_section_break(section, Some(gap))
+            .map_err(Into::into)
+    }
+
     /// Apply the selected document settings in one native operation.
     ///
     /// # Errors

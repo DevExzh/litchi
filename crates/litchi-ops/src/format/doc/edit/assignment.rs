@@ -18,7 +18,15 @@ impl crate::NewNode<'_> {
         }
         let props = self.props();
         if props.iter().any(|(k, _)| !k.eq_ignore_ascii_case("text")) {
-            Assignment::for_add(props).map(drop)
+            // Mark formatting needs the document's styles and fonts.
+            if props
+                .iter()
+                .any(|(key, _)| super::mark::named(key.as_str()))
+            {
+                return Ok(());
+            }
+            Assignment::check_add_keys(props)
+                .and_then(|()| Assignment::parse(props, false).map(drop))
         } else {
             super::add_text(props).map(|_| ())
         }
@@ -27,11 +35,12 @@ impl crate::NewNode<'_> {
 }
 
 impl Assignment {
-    pub(super) fn for_add(props: &Props<'_>) -> Result<Self> {
+    pub(super) fn check_add_keys(props: &Props<'_>) -> Result<()> {
         for (key, _) in props.iter() {
-            if !super::super::spec::PARAGRAPH_PROPS
-                .iter()
-                .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
+            if !super::mark::named(key.as_str())
+                && !super::super::spec::PARAGRAPH_PROPS
+                    .iter()
+                    .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
             {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
@@ -41,8 +50,43 @@ impl Assignment {
                 .with_format(FileFormat::Doc));
             }
         }
-        decoration::check_keys(props)?;
-        Self::parse(props, false)
+        decoration::check_keys(props)
+    }
+
+    pub(super) fn format_initial_text(
+        &self,
+        edit: &mut super::BodyEdit,
+        slot: super::Slot,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        if !self.formats.is_empty() {
+            // The text can follow the break of the section before it.
+            let end = edit
+                .body_paragraph_range(slot)
+                .map(|range| range.len())
+                .map_err(|_| invalid("DOC text is too long", "text"))?;
+            let span = slot.span(0, end);
+            for format in &self.formats {
+                format
+                    .stage(edit, span, false)
+                    .map_err(|e| format.named_error(e, props))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_text_styles(
+        &mut self,
+        doc: &super::Doc,
+        props: &Props<'_>,
+    ) -> Result<Option<u16>> {
+        self.resolve_styles(doc).map_err(|error| {
+            if error.property_wire() == Some("rStyle") && error.code() == Code::NotFound {
+                run::refused(props, "rStyle", error.message())
+            } else {
+                error
+            }
+        })
     }
 
     pub(super) fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
@@ -220,6 +264,7 @@ impl Assignment {
                 !matches!(format, Format::Effect(_, false))
             });
         }
+        decoration::spacing(&mut assignment.layout, props)?;
         Ok(assignment)
     }
 
@@ -262,7 +307,7 @@ impl Format {
         }
     }
 
-    fn same_property(&self, other: &Self) -> bool {
+    pub(super) fn same_property(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Effect(a, _), Self::Effect(b, _)) => a == b,
             (Self::Character(a), Self::Character(b)) => a.property() == b.property(),

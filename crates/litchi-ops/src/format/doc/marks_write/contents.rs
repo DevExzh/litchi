@@ -9,8 +9,8 @@ use crate::format::toc::{TocSwitches, toc_instruction};
 use crate::new_node::NewNode;
 use crate::props::Props;
 use crate::transaction::{LimitKind, SemanticLimits};
+use litchi_core::FileFormat;
 use litchi_core::selector::Path;
-use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CONTENTS_TITLE, FieldInsert, ParagraphValue, StyleUpdate};
 use litchi_doc::parts::styles::StyleKind;
 
@@ -101,10 +101,10 @@ impl Doc {
             instruction.len() + PLACEHOLDER.len() + title.as_ref().map_or(0, String::len),
             limits.max_staged_bytes(),
         )?;
-        let (_, slot) = self.new_paragraph_slot(node.placement())?;
+        let place = self.new_paragraph(node.placement(), "")?;
         let mut edit = self.native_edit(limits)?;
-        edit.insert_paragraph(slot, "")?;
-        let mut start = edit.body_paragraph_range(slot)?.start();
+        edit.insert_paragraph(place, "")?;
+        let mut start = edit.body_paragraph_range(place.slot)?.start();
         edit.insert_field(start, &FieldInsert::new(instruction, PLACEHOLDER), &[])?;
         if let Some(title) = title {
             let mut styles = edit.styles()?;
@@ -130,12 +130,14 @@ impl Doc {
                 },
             };
             styles.finish()?;
-            edit.insert_paragraph(slot, &title)?;
+            edit.insert_paragraph(place, &title)?;
             // The title is no heading, whatever paragraph it follows.
-            edit.set_paragraph_values_with_style(slot, index, &[ParagraphValue::OutlineLevel(9)])?;
-            start = edit
-                .body_paragraph_range(Position::new(slot.get() + 1))?
-                .start();
+            edit.set_paragraph_values_with_style(
+                place.slot,
+                index,
+                &[ParagraphValue::OutlineLevel(9)],
+            )?;
+            start = edit.body_paragraph_range(place.slot.next())?.start();
         }
         let commit = self.publish(edit, 1, limits)?;
         let index = marks::tocs(&commit.after)?
