@@ -317,19 +317,21 @@ fn run_anchors_follow_their_closing_ranges() {
             r"{\*\atnid AM}\chatn{\*\annotation{\*\atnref 7}Msg}",
         ),
     ] {
-        let raw = format!(
-            r"{{\rtf1\ansi\sectd\pard {start}{{\b FIRST}}{end}{annotation}{{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}} Tail\par}}"
-        );
-        let next = run(
-            &open(raw.as_bytes()),
-            r#"[{"command":"add","parent":"/body/p[1]/r[1]","type":"footnote","props":{"text":"A"}}]"#,
-        );
-        let raw = source(&next);
-        let pos = raw.find(r"\chftn").unwrap();
-        assert!(
-            raw.find(end).unwrap() < pos && pos < raw.find(r"\field").unwrap(),
-            "{raw}"
-        );
+        for separator in ["", "\r\n"] {
+            let raw = format!(
+                r"{{\rtf1\ansi\sectd\pard {start}{{\b FIRST}}{separator}{end}{annotation}{{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}} Tail\par}}"
+            );
+            let next = run(
+                &open(raw.as_bytes()),
+                r#"[{"command":"add","parent":"/body/p[1]/r[1]","type":"footnote","props":{"text":"A"}}]"#,
+            );
+            let raw = source(&next);
+            let pos = raw.find(r"\chftn").unwrap();
+            assert!(
+                raw.find(end).unwrap() < pos && pos < raw.find(r"\field").unwrap(),
+                "{raw}"
+            );
+        }
     }
 }
 
