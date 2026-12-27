@@ -615,5 +615,11 @@ pub(crate) fn refresh(
     if edits.is_empty() {
         return Ok(None);
     }
-    splice_sheet(&package.shared_bytes_owner(), edits, max).map(Some)
+    let result = super::content::project(package, edits, max)?;
+    if result.is_none() {
+        // The compact writer could not reproduce the producer markup.
+        notice.skipped = true;
+        notice.displaced.clear();
+    }
+    Ok(result)
 }

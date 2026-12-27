@@ -254,3 +254,27 @@ fn fallback_compares_named_styles_with_the_original_spelling() {
         assert_ne!(part(&equal_fill, "styles.xml"), styles);
     }
 }
+
+#[test]
+fn a_noncompact_property_child_cannot_block_a_threshold_edit() {
+    let style = mapped(
+        "a",
+        &format!(
+            r#"<style:text-properties xmlns:fo = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:font-weight="bold"/>{MAP}"#
+        ),
+    );
+    let file = input(&mapped("a", MAP), "", ROWS, EXT, "");
+    let source = xml(&file).replace(&mapped("a", MAP), &style);
+    let file = raw_parts(&source, &part(&file, "styles.xml"));
+    let mut set = BatchItem::new("set");
+    set.path = Some("/S/cf[1]".into());
+    set.props = Some(Props::from_props(props! {Key::wire("value")=>"10"}).must());
+    let next = file.apply(&set).must();
+    let content = xml(next.file());
+    assert!(content.contains("calcext:value=\"&gt;10\""));
+    assert_eq!(next.file().query("cf").must().count(), 1);
+    assert!(content.contains("fo:font-weight=\"bold\""));
+    if content.contains(MAP) {
+        assert_eq!(next.value().warnings.len(), 1);
+    }
+}
