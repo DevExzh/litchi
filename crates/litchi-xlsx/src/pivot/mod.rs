@@ -7,7 +7,7 @@
 pub use litchi_sheet::pivot::{AxisType, ItemType, cache, fields};
 mod create;
 mod edit;
-pub use create::Create;
+pub use litchi_sheet::pivot::{Create, Display, Order, Selection};
 pub mod chart;
 pub mod filters;
 #[path = "server_formats/mod.rs"]
