@@ -13,12 +13,12 @@ pub(super) fn remove_generated_author_if_unshared<P: TableLeaf>(
     removed_storages: &[u64],
     removed: &mut Vec<u64>,
 ) -> FaultResult<()> {
-    let remaining_referrers = census
+    let mut remaining = census
         .referrers(author)
         .iter()
-        .filter(|identifier| !removed_storages.contains(identifier))
-        .count();
-    if remaining_referrers != 0 && remaining_referrers != 1 {
+        .filter(|identifier| !removed_storages.contains(identifier));
+    let referrer = remaining.next().copied();
+    if remaining.next().is_some() {
         return Ok(());
     }
     let author_object = working.object(author)?;
@@ -66,7 +66,9 @@ pub(super) fn remove_generated_author_if_unshared<P: TableLeaf>(
             }
         }
     }
-    if remaining_referrers != 0 && storage.is_none() {
+    // Keynote can record the registry link only in its payload. A lone
+    // header reference can therefore belong to a surviving comment.
+    if referrer.is_some() && referrer != storage.as_ref().map(|(_, id)| *id) {
         return Ok(());
     }
     if let Some((storage_component, storage_identifier)) = storage {
