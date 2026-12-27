@@ -495,3 +495,6 @@ fn a_list_and_a_foreign_paragraph_have_distinct_comment_roles() {
         check(&file, "/slide[1]/comment[1]", "text", "Item");
     }
 }
+
+#[path = "odp_slide/group_history.rs"]
+mod group_history;

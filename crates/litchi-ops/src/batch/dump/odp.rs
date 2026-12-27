@@ -1,5 +1,6 @@
 //! Replay top-level ODP drawings. Shape references must point at the new
 //! slide's positions, since its XML identifiers are allocated on attachment.
+mod replay;
 use super::{Code, ElementKind, Error, Out, Props, Result};
 use crate::{
     Key, PropValue,
@@ -8,6 +9,7 @@ use crate::{
     value::{Length, compare::DIMENSION_TOLERANCE},
 };
 use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
+use replay::Layer;
 use std::collections::HashMap;
 
 #[inline(never)]
@@ -106,6 +108,10 @@ fn put_end(props: &mut Props<'static>, index: usize, target: usize, site: Option
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
+    replay::presentation(out, root)
+}
+
+fn project(out: &mut Out, root: &Node<'_>, layer: Layer, optional: &mut Vec<usize>) -> Result<()> {
     let file = root.file();
     file.check_source()?;
     let scene = root.scene();
@@ -118,7 +124,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     }
     let xml = file.content_xml()?;
     let mut names = std::collections::HashSet::new();
-    let mut budget = Budget::default();
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
     let mut paint_flags = None;
@@ -148,9 +153,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             put(&mut props, "name", name.into());
             omitted = true;
         }
-        if !budget.admit(out, &props, true) {
-            break;
-        }
         if index == 0 {
             out.set(&path, props)
         } else {
@@ -158,14 +160,14 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         }
         let mut targets = Targets::default();
         let mut number = 0usize;
-        let mut runs = [0u8; 2];
         // Attachments may refer to later shapes. Publish the boxes first.
         let objects = page.objects();
         let mut groups: Vec<(&Object, usize, usize)> = Vec::new();
         let boxes = objects.iter().filter(|o| !is_connector(o)).flat_map(|o| {
             // Emit members as ordinary text boxes. Unsupported group geometry
             // is still reported as omitted, just like other drawing types.
-            let group = (o.kind() == ObjectKind::Group
+            let group = (layer == Layer::Groups
+                && o.kind() == ObjectKind::Group
                 && o.children().len() >= 2
                 && scene.can_ungroup(xml, o)
                 && !o.children().iter().any(is_connector))
@@ -281,7 +283,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                             &style,
                             &mut paint,
                             outlines,
-                            fills && !line,
+                            layer != Layer::Base && fills && !line,
                             line.then_some(&mut effects),
                         );
                         styled_shape |= shape_style
@@ -335,14 +337,20 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
-            // The fixed drawing allowance covers a connector's short
-            // route and stroke properties. Charge its label and name once.
-            let count = &mut runs[usize::from(line)];
-            if line && !budget.admit(out, &props, *count < 2) {
-                return file.check_source();
-            }
             if let Some(direct) = direct {
                 for (key, value) in direct.iter() {
+                    if layer < Layer::Lines
+                        && (if line {
+                            !matches!(key.as_str(), "color" | "lineWidth")
+                        } else {
+                            matches!(
+                                key.as_str(),
+                                "headEndWidth" | "tailEndWidth" | "lineDashPattern"
+                            )
+                        })
+                    {
+                        continue;
+                    }
                     let key = if reverse_markers {
                         match key.as_str() {
                             "headEnd" => Key::canonical("tailEnd"),
@@ -357,7 +365,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     props.push(key, value.clone());
                 }
             }
-            if let Some(z) = object.z_index() {
+            if layer >= Layer::Lines
+                && let Some(z) = object.z_index()
+            {
                 match z.trim().parse::<u32>() {
                     Ok(z) => put(&mut props, "zorder", PropValue::Int(i64::from(z))),
                     Err(_) => omitted = true,
@@ -373,15 +383,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     }
                 }
             }
-            // The first insertion can expand an empty page or publish
-            // the preceding run. Subsequent appends of that kind share a splice.
-            if !line && !budget.admit(out, &props, *count < 2) {
-                return file.check_source();
-            }
-            *count = count.saturating_add(1);
             if !line {
                 number += 1;
                 if let Some(group) = group {
+                    optional.push(out.items.len());
                     if let Some((previous, _, last)) = groups.last_mut()
                         && std::ptr::eq(*previous, group)
                     {
@@ -400,7 +405,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             out.add(&path, ElementKind::Connector, props);
         }
         // Close groups from the end so earlier member positions stay valid.
-        for (i, (group, first, last)) in groups.into_iter().rev().enumerate() {
+        for (group, first, last) in groups.into_iter().rev() {
             if last - first + 1 != group.children().len() {
                 omitted = true;
                 continue;
@@ -415,9 +420,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             if let Some(name) = group.name().filter(|n| !n.is_empty()) {
                 put(&mut props, "name", name.to_owned().into());
             }
-            if !budget.admit(out, &props, i < 2) {
-                return file.check_source();
-            }
+            optional.push(out.items.len());
             out.add(&path, ElementKind::Group, props);
         }
         for (skip, what) in lost.into_iter().zip([
@@ -465,55 +468,4 @@ fn warn(out: &mut Out, what: &str, path: &str) {
         Code::UnsupportedProperty,
         format!("ODP dump omitted {what} on {path}"),
     ));
-}
-
-// Replay retains a before and after package at each splice. Charge the blank
-// ZIP, the growing document, and the expanded XML of authored text separately.
-#[derive(Default)]
-struct Budget {
-    xml: usize,
-    package: usize,
-    retained: usize,
-}
-
-impl Budget {
-    #[inline(never)]
-    fn admit(&mut self, out: &mut Out, props: &Props<'_>, new_step: bool) -> bool {
-        let limits = crate::transaction::SemanticLimits::default();
-        let mut text = 0;
-        for (_, v) in props.iter() {
-            if let Some(value) = v.as_text() {
-                text += value.len();
-                for byte in value.bytes() {
-                    if byte <= b'>' {
-                        text += match byte {
-                            b'&' | b'<' | b'>' | b'"' => 5,
-                            b'\t' | b'\n' | b'\r' | b' ' => 23,
-                            _ => 0,
-                        };
-                    }
-                }
-            }
-        }
-        // Allow for a route, references, and a new automatic style. The
-        // repeated tag and attribute names compress within the ZIP member.
-        self.xml += 1280 + text;
-        self.package += 160 + text;
-        self.retained += if new_step {
-            2 * (4096 + self.package)
-        } else {
-            2 * (160 + text)
-        };
-        if out.items.len() >= limits.max_operations()
-            || self.xml + 8192 > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
-            || self.retained > limits.max_snapshot_bytes()
-        {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "ODP dump omitted remaining drawings and slides to stay within replay limits",
-            ));
-            return false;
-        }
-        true
-    }
 }

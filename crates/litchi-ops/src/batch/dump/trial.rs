@@ -120,12 +120,22 @@ fn cut(
     }
 }
 
+/// Some formats attach optional formatting to a required add. Check a
+/// projection with those fields removed without manufacturing extra edits.
+#[cfg(feature = "odp")]
+pub(super) fn accepts(format: FileFormat, items: &[BatchItem<'static>], both: bool) -> bool {
+    let Ok(blank) = create(format) else {
+        return false;
+    };
+    refused(&blank, items, &[], &mut Some(both)).is_none()
+}
+
 /// Where a replay is refused: at an item, or as a whole when it is
 /// published. Best effort counts unless the required items fail in it alone,
 /// which `single` remembers.
 fn refused(
     blank: &File,
-    items: &Items,
+    items: &[BatchItem<'static>],
     ranks: &[u32],
     single: &mut Option<bool>,
 ) -> Option<Option<usize>> {
