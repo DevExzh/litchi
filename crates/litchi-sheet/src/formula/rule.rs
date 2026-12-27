@@ -69,13 +69,22 @@ fn cell(expr: &Expr) -> bool {
 
 // Test only parsed names. RC1, R1 and C1 are valid A1-style cells.
 fn r1c1(name: &str) -> bool {
+    if matches!(name, "R" | "r" | "C" | "c") {
+        return true;
+    }
     let Some(rest) = name.strip_prefix(['R', 'r']) else {
         return false;
     };
     let Some((row, column)) = rest.split_once(['C', 'c']) else {
         return false;
     };
-    row.bytes().all(|c| c.is_ascii_digit()) && column.bytes().all(|c| c.is_ascii_digit())
+    let component = |part: &str, max: u32| {
+        part.is_empty()
+            || part
+                .parse::<u32>()
+                .is_ok_and(|n| (1..=max + 1).contains(&n))
+    };
+    component(row, super::MAX_ROW) && component(column, super::MAX_COLUMN)
 }
 
 /// Check recognized Excel rule syntax, leaving other syntax to the format's
@@ -88,7 +97,7 @@ pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
 /// The reason Excel rejects a rule operand and a suggested correction.
 #[must_use]
 pub fn diagnose(format: FileFormat, formula: &str) -> Option<(&'static str, &'static str)> {
-    if !(format == FileFormat::Xlsx && formula.contains(['r', 'R']) && formula.contains(['c', 'C']))
+    if !(format == FileFormat::Xlsx && formula.contains(['r', 'R', 'c', 'C']))
         && !formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r'])
     {
         return None;
@@ -187,7 +196,7 @@ fn spaced_calls_are_distinct_from_intersections() {
 
 #[test]
 fn rule_names_cannot_be_r1c1_references() {
-    for formula in ["R1C1>1", "RC>1", "SUM(R2C3)", "rc"] {
+    for formula in ["R1C1>1", "RC>1", "SUM(R2C3)", "rc", "R", "C"] {
         assert!(
             text_refusal(FileFormat::Xlsx, formula).is_some(),
             "{formula}"
@@ -197,6 +206,8 @@ fn rule_names_cannot_be_r1c1_references() {
         "R1>1",
         "C1",
         "RC1",
+        "R1048577C1>1",
+        "R0C3>1",
         "RCost",
         r#"A1="R1C1""#,
         "'RC'!A1",
