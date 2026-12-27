@@ -520,7 +520,7 @@ fn numeric_stacking_equality_preserves_spelling_and_observes_staged_changes() {
 }
 
 #[test]
-fn grouping_preserves_the_link_of_each_member_or_names_the_unsafe_key() {
+fn grouping_a_wrapped_link_names_the_unsafe_key() {
     for position in [0, 1] {
         let linked = r#"<d:a xlink:type="simple" xlink:href="https://example.net/"><d:rect d:name="Linked"/></d:a>"#;
         let plain = r#"<d:rect d:name="Plain"/>"#;
@@ -528,25 +528,22 @@ fn grouping_preserves_the_link_of_each_member_or_names_the_unsafe_key() {
         members.swap(0, position);
         let input = FLAT.replace("<p:notes>", &format!("{}<p:notes>", members.concat()));
         for file in presentations(&input) {
-            let edit = file
+            let original = file.to_bytes().unwrap();
+            let err = file
                 .add(
                     FIRST,
                     NewNode::wire("group").prop(Key::wire("sHaPes"), "3,4"),
                 )
-                .unwrap()
-                .file;
-            let group = "/slide[1]/group[2]";
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("sHaPes"));
+            assert_eq!(file.to_bytes().unwrap(), original);
             check(
-                &edit,
-                &format!("{group}/shape[{}]", position + 1),
+                &file,
+                &format!("/slide[1]/shape[{}]", position + 2),
                 "link",
                 "https://example.net/",
             );
-            assert!(xml(&edit).contains(linked));
-            let loose = edit
-                .set(group, Props::from_wire([("ungroup", "true")]))
-                .unwrap();
-            assert_eq!(xml(&loose), xml(&file));
         }
     }
 }

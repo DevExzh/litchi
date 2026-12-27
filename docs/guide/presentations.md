@@ -302,7 +302,10 @@ Add a `group` under a slide with `shapes=1,3` to group the first and third
 drawings. You can also give a comma-separated list of drawing paths.
 The group replaces the last member in drawing order. Address a member
 with a path such as `/slide[1]/group[1]/shape[1]`. Set `ungroup=true`
-on its own to dissolve a plain group. A dump can recreate plain groups
+on its own to dissolve a plain group. Grouping refuses drawings wrapped
+in hyperlinks because PowerPoint drops those members. A group with its
+own title, description, listener or glue point cannot be dissolved safely.
+A dump can recreate plain groups
 of text boxes.
 
 Use `zorder` on shapes and connectors or move a drawing before or after

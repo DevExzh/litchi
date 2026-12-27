@@ -52,7 +52,9 @@ impl Scene {
         let mut ids = std::collections::HashSet::new();
         let mut descendants = Vec::new();
         while let Some(member) = descendants.pop().or_else(|| members.next()) {
-            if member.drawing_range(xml).is_none() {
+            // PowerPoint drops a draw:a and its child inside draw:g, even
+            // when the wrapper travels with precisely its original child.
+            if member.wrapped {
                 return false;
             }
             if let Some(id) = member.id() {
@@ -151,6 +153,14 @@ impl Planner<'_> {
             return Err(invalid("a group needs distinct objects in drawing order"));
         }
         let last = objects.get(top).ok_or_else(|| missing("group member"))?;
+        if !self
+            .scene
+            .can_reparent(self.xml, &mut members.iter().map(|&i| &objects[i]))
+        {
+            return Err(unsupported(
+                "grouping would change a drawing hyperlink or animation",
+            ));
+        }
         let mut xml = format!("<{draw}:g");
         if let Some(label) = name {
             xml.push_str(&format!(r#" {draw}:name="{}""#, escape_attribute(label)));
@@ -183,7 +193,11 @@ impl Planner<'_> {
 
     pub(super) fn ungroup(&mut self, at: &ObjectRef) -> Result<()> {
         let object = self.object(at)?;
-        if !self.scene.can_ungroup(self.xml, object) {
+        if !self.scene.can_ungroup(self.xml, object)
+            || !self
+                .scene
+                .can_reparent(self.xml, &mut object.children().iter())
+        {
             return Err(unsupported("cannot discard attributes of the group"));
         }
         let inner = &self.xml[object.start_tag.end..object.range.end];

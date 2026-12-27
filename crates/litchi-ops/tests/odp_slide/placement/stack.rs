@@ -19,7 +19,7 @@ fn shuffled_groups_keep_member_links_and_connector_identity() {
                 )
             } else {
                 format!(
-                    r#"<d:a xlink:type="simple" xlink:href="https://example.net/{id}"><d:rect d:id="a{id}" d:z-index="{z}" d:name="Box{id}" svg:x="{id}cm" svg:y="1cm" svg:width="1cm" svg:height="1cm"/></d:a>"#
+                    r#"<d:rect d:id="a{id}" d:z-index="{z}" d:name="Box{id}" svg:x="{id}cm" svg:y="1cm" svg:width="1cm" svg:height="1cm"><office:event-listeners><p:event-listener script:event-name="dom:click" p:action="show" xlink:type="simple" xlink:href="https://example.net/{id}"/></office:event-listeners></d:rect>"#
                 )
             };
             body.push_str(&xml);
