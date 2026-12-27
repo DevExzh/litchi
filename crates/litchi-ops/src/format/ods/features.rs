@@ -405,7 +405,11 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         let mut drawings: [Vec<Data>; 2] = Default::default();
         let mut source = Default::default();
         for (mut drawing, format) in data.drawings.drain(..).zip(formats) {
-            let image = super::drawing::Image::read(file, &mut drawing, &format, &mut source);
+            let image = if file.standard_drawings() {
+                super::drawing::Image::read(file, &mut drawing, &format, &mut source)
+            } else {
+                Default::default()
+            };
             drawings[usize::from(drawing.kind == DrawingKind::Picture)].push(Data::Drawing(
                 Arc::new(super::drawing::Frame {
                     drawing,

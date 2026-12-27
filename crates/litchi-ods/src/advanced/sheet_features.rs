@@ -364,27 +364,16 @@ pub(super) struct RowRun {
 /// One cell run of a row.
 type CellRun = RowRun;
 
-// Layout edits use the writer's original literal run boundaries. Only
-// picture navigation needs a position from alternate namespace bindings.
-fn repeat_of(xml: &str, spans: &[Span], i: usize, key: &str, resolved: bool) -> Result<u32> {
-    let span = &spans[i];
-    if !xml[span.start..span.tag_end].contains("repeated") {
-        return Ok(1);
-    }
-    let count = if resolved {
-        drawing::fields::read(xml, spans, i, key)?
-    } else {
-        attribute(xml, span, key.as_bytes())?
-    };
-    match count {
+fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
+    Ok(match attribute(xml, span, name)? {
         Some(value) => value
             .trim()
             .parse::<u32>()
             .ok()
             .filter(|value| *value > 0)
-            .ok_or_else(|| invalid_error("ODS repeat count is invalid")),
-        None => Ok(1),
-    }
+            .ok_or_else(|| invalid_error("ODS repeat count is invalid"))?,
+        None => 1,
+    })
 }
 
 /// The row runs of a table, through row groups and header rows.
@@ -397,23 +386,13 @@ fn column_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
 }
 
 fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<RowRun>> {
-    lines(xml, spans, table, rows, false)
-}
-
-fn lines(
-    xml: &str,
-    spans: &[Span],
-    table: usize,
-    rows: bool,
-    resolved: bool,
-) -> Result<Vec<RowRun>> {
     let mut out = Vec::new();
     let mut first = 0u32;
     let mut walk = crate::worksheet::lines::Lines::new(table, rows);
-    let key = if rows {
-        "table:number-rows-repeated"
+    let key: &[u8] = if rows {
+        b"table:number-rows-repeated"
     } else {
-        "table:number-columns-repeated"
+        b"table:number-columns-repeated"
     };
     for (index, span) in spans.iter().enumerate().skip(table + 1) {
         if span.start >= spans[table].end {
@@ -422,7 +401,7 @@ fn lines(
         if span.namespace.as_deref() == Some(TABLE)
             && walk.visit(span.parent, index, span.local.as_bytes())
         {
-            let repeat = repeat_of(xml, spans, index, key, resolved)?;
+            let repeat = repeat_of(xml, span, key)?;
             out.push(RowRun {
                 span: index,
                 first,
@@ -472,10 +451,6 @@ pub(super) fn physical_line(
 
 /// The cell runs of a row (covered cells included).
 fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
-    cells(xml, spans, row, false)
-}
-
-fn cells(xml: &str, spans: &[Span], row: usize, resolved: bool) -> Result<Vec<CellRun>> {
     let mut out = Vec::new();
     let mut next = 0u32;
     for (index, span) in spans.iter().enumerate().skip(row + 1) {
@@ -488,7 +463,7 @@ fn cells(xml: &str, spans: &[Span], row: usize, resolved: bool) -> Result<Vec<Ce
         {
             continue;
         }
-        let repeat = repeat_of(xml, spans, index, "table:number-columns-repeated", resolved)?;
+        let repeat = repeat_of(xml, span, b"table:number-columns-repeated")?;
         out.push(CellRun {
             span: index,
             first: next,
@@ -502,8 +477,8 @@ fn cells(xml: &str, spans: &[Span], row: usize, resolved: bool) -> Result<Vec<Ce
 /// The logical cell of every table-cell span of a table.
 fn cell_positions(xml: &str, spans: &[Span], table: usize) -> Result<BTreeMap<usize, (u32, u32)>> {
     let mut out = BTreeMap::new();
-    for run in lines(xml, spans, table, true, true)? {
-        for cell in cells(xml, spans, run.span, true)? {
+    for run in row_runs(xml, spans, table)? {
+        for cell in cell_runs(xml, spans, run.span)? {
             out.insert(cell.span, (run.first, cell.first));
         }
     }
@@ -604,11 +579,11 @@ fn read_spans(
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
     let positions = cell_positions(xml, spans, table)?;
-    let mut scope = drawing::fields::Scope::default();
-    for (index, kind, cell) in drawing::locations(spans, table, &positions) {
+    let mut graphics = None;
+    for (index, kind, cell) in drawing::locations(xml, spans, table, &positions) {
         drawings.push(index);
         out.drawings
-            .push(drawing(xml, spans, index, kind, cell, &mut scope)?);
+            .push(drawing(xml, spans, index, kind, cell, &mut graphics)?);
     }
     // Conditional formats.
     for container in children(spans, table, CALCEXT, "conditional-formats") {
@@ -768,12 +743,12 @@ fn drawing(
     index: usize,
     kind: DrawingKind,
     cell: Option<(u32, u32)>,
-    scope: &mut drawing::fields::Scope,
+    graphics: &mut Option<BTreeMap<String, String>>,
 ) -> Result<Drawing> {
     let span = &spans[index];
     // Read the frame tag once. Its name, style, end cell and geometry
     // would otherwise each open another XML reader on the same bytes.
-    let attributes = scope.attributes(xml, spans, index)?;
+    let (_, attributes, _) = tag_parts(&xml[span.start..span.tag_end])?;
     let field = |key: &str| {
         attributes
             .iter()
@@ -785,23 +760,12 @@ fn drawing(
         .map(|(_, rect)| (rect.0, rect.1));
     let image = drawing::direct(spans, index, DRAW, "image")
         .first()
-        .and_then(|image| {
-            let child = &spans[*image];
-            if field("xmlns:xlink") == Some(XLINK)
-                && !xml[child.start..child.tag_end].contains("xmlns:")
-            {
-                attribute(xml, child, b"xlink:href")
-            } else {
-                drawing::fields::read(xml, spans, *image, "xlink:href")
-            }
-            .ok()
-            .flatten()
-        });
+        .and_then(|image| attribute(xml, &spans[*image], b"xlink:href").ok().flatten());
     let geometry = match span.local.as_str() {
         "custom-shape" => drawing::direct(spans, index, DRAW, "enhanced-geometry")
             .first()
             .and_then(|geometry| {
-                drawing::fields::read(xml, spans, *geometry, "draw:type")
+                attribute(xml, &spans[*geometry], b"draw:type")
                     .ok()
                     .flatten()
             }),
@@ -823,9 +787,8 @@ fn drawing(
     let mut line = None;
     if kind == DrawingKind::Shape
         && let Some(name) = field("draw:style-name")
-        && let Some(tag) = scope
-            .graphics
-            .get_or_insert_with(|| drawing::fields::graphics(xml, spans))
+        && let Some(tag) = graphics
+            .get_or_insert_with(|| style_properties(xml, spans, "graphic", "graphic-properties"))
             .get(name)
     {
         fill = match attr_in(tag, "draw:fill").as_deref() {
@@ -2664,7 +2627,7 @@ fn drawing_cm(value: f64, standard: bool) -> String {
 fn drawing_spans(xml: &str, spans: &[Span], sheet: &str, kind: DrawingKind) -> Result<Vec<usize>> {
     let table = select_sheet(xml, spans, sheet)?;
     let positions = cell_positions(xml, spans, table)?;
-    Ok(drawing::locations(spans, table, &positions)
+    Ok(drawing::locations(xml, spans, table, &positions)
         .filter_map(|(index, this, _)| (kind == this).then_some(index))
         .collect())
 }
@@ -2690,11 +2653,7 @@ fn drawing_names(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<String>> 
         .filter(|(index, span)| {
             span.namespace.as_deref() == Some(DRAW) && super::is_descendant(spans, *index, table)
         })
-        .filter_map(|(i, _)| {
-            drawing::fields::read(xml, spans, i, "draw:name")
-                .ok()
-                .flatten()
-        })
+        .filter_map(|(_, span)| attribute(xml, span, b"draw:name").ok().flatten())
         .collect())
 }
 
@@ -2869,7 +2828,6 @@ pub(crate) fn set_drawing(
     let at = *drawings
         .get(index)
         .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
-    drawing::check_owner(&spans, at, standard)?;
     let span = &spans[at];
     let mut tag = xml
         .get(span.start..span.tag_end)
@@ -2878,7 +2836,7 @@ pub(crate) fn set_drawing(
     let original = tag.clone();
     let mut set = |key: &str, value: Option<&str>| -> Result<()> {
         let present = attribute(&xml, span, key.as_bytes())?.is_some();
-        if !standard && !present && drawing::fields::read(&xml, &spans, at, key)?.is_some() {
+        if !standard && !present && drawing::fields::has_alias(&xml, &spans, at, key)? {
             // Appending a second spelling of the same attribute corrupts XML.
             return Err(drawing::unsupported_prefixes());
         }
@@ -2908,7 +2866,7 @@ pub(crate) fn set_drawing(
         }
     }
     if let Some(name) = &change.name {
-        let current = drawing::fields::read(&xml, &spans, at, "draw:name")?;
+        let current = attribute(&xml, span, b"draw:name")?;
         if name.is_empty()
             || (current.as_deref() != Some(name.as_str())
                 && drawing_names(&xml, &spans, sheet)?.contains(name))
@@ -3004,7 +2962,6 @@ pub(crate) fn remove_drawing(
     let at = *drawings
         .get(index)
         .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
-    drawing::check_owner(&spans, at, standard)?;
     let span = &spans[at];
     let mut images = Vec::new();
     if !standard {

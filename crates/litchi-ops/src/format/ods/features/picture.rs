@@ -143,6 +143,13 @@ pub(super) fn picture_value<'a>(
     index: usize,
 ) -> Option<Value<'a>> {
     let key = *PICTURE_KEYS.get(index)?;
+    if matches!(
+        key,
+        PictureKey::Src | PictureKey::Brightness | PictureKey::Contrast | PictureKey::Hyperlink
+    ) && !file.standard_drawings()
+    {
+        return None;
+    }
     match key {
         PictureKey::Name => drawing.name.as_deref().map(text),
         PictureKey::Alt => drawing.description.as_deref().map(text),

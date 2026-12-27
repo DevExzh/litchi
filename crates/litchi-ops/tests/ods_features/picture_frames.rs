@@ -728,7 +728,7 @@ fn aliased_repeats_do_not_change_the_layout_splitter() {
 }
 
 #[test]
-fn unusual_prefixes_are_readable_but_new_properties_are_refused() {
+fn unusual_prefixes_keep_legacy_reads_and_refuse_new_properties() {
     let original = anchored()
         .set(PIC, props! {Key::wire("cropLeft")=>20})
         .must();
@@ -738,9 +738,10 @@ fn unusual_prefixes_are_readable_but_new_properties_are_refused() {
         .replace(" fo:clip=",r#" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" f:clip="#)
         .replace("</table:table>",r#"<table:table-row><table:table-cell xmlns:aa="urn:other"/></table:table-row></table:table>"#)
     });
-    for key in ["src", "fileSize", "cropLeft", "anchorMode", "width"] {
-        assert_eq!(prop(&file, PIC, key), prop(&original, PIC, key));
+    for key in ["src", "fileSize", "cropLeft", "crop", "contentType"] {
+        assert_eq!(prop(&file, PIC, key), None, "{key}");
     }
+    assert_eq!(prop(&file, PIC, "anchorMode").as_deref(), Some("oneCell"));
     let before = file.to_bytes().must();
     for (key, value) in [
         ("X", "0"),
@@ -809,5 +810,7 @@ fn conflicting_table_binding_cannot_hide_new_cells_or_end_markers() {
     assert_eq!(file.to_bytes().must(), before);
 }
 
+#[path = "picture_frames/numbering.rs"]
+mod numbering;
 #[path = "picture_frames/relocation.rs"]
 mod relocation;

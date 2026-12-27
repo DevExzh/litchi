@@ -14,6 +14,20 @@ use litchi_ods::advanced::sheet_features::drawing::{Attr as A, Format};
 pub(super) use picture::{Effects, Image, extent};
 use std::borrow::Cow;
 
+impl super::Ods {
+    pub(super) fn standard_drawings(&self) -> bool {
+        *self
+            .cache()
+            .drawing_prefixes
+            .get_or_init(|| match self.owner() {
+                super::OdsOwner::Eager { package, .. } => package.standard_drawing_prefixes(),
+                _ => self
+                    .format_xml()
+                    .is_ok_and(litchi_ods::advanced::sheet_features::drawing::standard_prefixes),
+            })
+    }
+}
+
 /// Query nodes share the cached drawing, its frame metadata and style.
 pub(crate) struct Frame {
     pub(super) drawing: litchi_ods::advanced::sheet_features::Drawing,

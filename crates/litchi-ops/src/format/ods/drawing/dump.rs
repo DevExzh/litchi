@@ -24,7 +24,7 @@ impl Pictures {
         let file = node.file();
         if let Some(layout) = file.layout_index() {
             let (count, _) = layout.drawing_counts(index - 1);
-            if count != 0 {
+            if count != 0 && file.standard_drawings() {
                 self.sheets.push((file.clone(), index, count));
             }
         }
