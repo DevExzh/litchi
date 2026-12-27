@@ -1,5 +1,8 @@
 //! Map DOC table properties to direct formatting on existing row marks.
 
+mod add;
+pub(super) use add::add;
+
 use litchi_doc::body_text::TableValue as V;
 use litchi_doc::parts::tap::{
     BorderStyle, BorderType, TableJustification as Align, TextDirection as Flow,
@@ -45,19 +48,31 @@ fn distance(value: &PropValue<'_>, key: &str) -> Result<i16> {
         })
 }
 
+static STYLES: &[(&str, BorderType)] = &[
+    ("none", BorderType::None),
+    ("nil", BorderType::None),
+    ("single", BorderType::Single),
+    ("solid", BorderType::Single),
+    ("double", BorderType::Double),
+    ("thick", BorderType::Thick),
+    ("dashed", BorderType::Dashed),
+    ("dash", BorderType::Dashed),
+    ("dotted", BorderType::Dotted),
+    ("dot", BorderType::Dotted),
+];
+pub(crate) fn replay_border(b: BorderStyle) -> Option<String> {
+    let name = STYLES.iter().find(|(_, style)| *style == b.border_type)?.0;
+    if !(2..=96).contains(&b.width) || b.spacing > 31 {
+        return None;
+    }
+    let color = b
+        .color
+        .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))
+        .unwrap_or_default();
+    Some(format!("{name};{};{color};{}", b.width, b.spacing))
+}
+
 fn border(s: &str, key: &str) -> Result<BorderStyle> {
-    static STYLES: &[(&str, BorderType)] = &[
-        ("none", BorderType::None),
-        ("nil", BorderType::None),
-        ("single", BorderType::Single),
-        ("solid", BorderType::Single),
-        ("double", BorderType::Double),
-        ("thick", BorderType::Thick),
-        ("dashed", BorderType::Dashed),
-        ("dash", BorderType::Dashed),
-        ("dotted", BorderType::Dotted),
-        ("dot", BorderType::Dotted),
-    ];
     let bad = || invalid("use a DOC border such as single;8;#336699", key);
     let mut parts = ["", "", "", "0"];
     for (i, part) in s.split(';').enumerate() {
@@ -101,6 +116,12 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
     let mut values = Vec::new();
     for (name, v) in props.iter() {
         if matches!(v, PropValue::Null) {
+            if kind == Kind::Table && name.eq_ignore_ascii_case("layout") {
+                return Err(edit::unsupported_property(
+                    name.as_str(),
+                    "DOC table layout cannot be cleared with null",
+                ));
+            }
             return Err(
                 unsupported("DOC table formatting cannot be cleared with null")
                     .with_property_wire(name.as_str().to_owned()),
@@ -150,6 +171,15 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
                 _ => Align::Right,
             }),
             (Kind::Table, 4) => V::Indent(number()?),
+            (Kind::Table, 17) => {
+                if values.iter().any(|v| matches!(v, V::AutoFit(_))) {
+                    return Err(edit::unsupported_property(
+                        name.as_str(),
+                        "specify DOC table layout once",
+                    ));
+                }
+                V::AutoFit(token(v, p.ty, name.as_str())? == "autofit")
+            },
             (Kind::Table, 5) => {
                 let mut widths = Vec::new();
                 for s in literal()?.split(',').take(64) {
@@ -163,7 +193,7 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
                 V::Style(super::super::parts::find_style(doc, literal()?).ok_or_else(bad)?)
             },
             (Kind::Cell, 14..=20) | (Kind::Table, 9..=15) => {
-                let mask = match index + 7 - specs.len() {
+                let mask = match index - if kind == Kind::Table { 9 } else { 14 } {
                     0 if kind == Kind::Table => 63,
                     0 => 15,
                     n => 1 << (n - 1),

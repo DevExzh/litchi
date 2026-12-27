@@ -2056,7 +2056,7 @@
         "tbl"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2076,19 +2076,19 @@
       "properties": {
         "rows": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "cols": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "width": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2099,32 +2099,32 @@
             "center",
             "right"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "indent": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "colWidths": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "cellSpacing": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding": {
           "type": "length",
           "unit": "twip",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -2136,45 +2136,61 @@
         },
         "border.all": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.top": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.left": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.bottom": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.right": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.horizontal": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.vertical": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
+        },
+        "data": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "layout": {
+          "type": "enum",
+          "values": [
+            "fixed",
+            "autofit"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
