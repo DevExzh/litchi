@@ -908,3 +908,27 @@ fn relocation_retains_local_drawing_namespaces() {
     assert_drawing_namespaces(&moved);
     assert_eq!(prop(&moved, PIC, "src"), prop(&file, PIC, "src"));
 }
+
+#[test]
+fn changing_drawing_labels_keeps_their_language_and_prefix() {
+    let source = modify(&aliased_drawings(), |xml| {
+        xml.replace("<v:desc>", r#"<v:desc xml:lang="fr">"#)
+            .replace("</v:desc>", r#"</v:desc><v:title xml:lang="en"/>"#)
+    });
+    let changed = source
+        .set(
+            PIC,
+            props! {Key::wire("alt")=>"Été",Key::wire("title")=>"A & B"},
+        )
+        .must();
+    assert_drawing_namespaces(&changed);
+    let xml = part(&changed, "content.xml");
+    assert!(
+        xml.contains(r#"<v:desc xml:lang="fr">Été</v:desc>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<v:title xml:lang="en">A &amp; B</v:title>"#),
+        "{xml}"
+    );
+}

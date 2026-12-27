@@ -190,7 +190,8 @@ impl<'a> Styles<'a> {
     fn new(xml: &'a str, spans: &'a [Span]) -> Self {
         let mut by_name = BTreeMap::new();
         let tags = StyleTags::read(xml, ["style", "draw", "fo", "presentation"]);
-        let style_attribute = |s: &Span, key: &str| {
+        let style_attribute = |i: usize, key: &str| {
+            let s = &spans[i];
             if let Some(tag) = tags.get(s.start) {
                 tag_parts(tag)
                     .ok()?
@@ -199,21 +200,21 @@ impl<'a> Styles<'a> {
                     .find(|(k, _)| k == key)
                     .map(|(_, v)| v)
             } else {
-                attribute(xml, s, key.as_bytes()).ok().flatten()
+                fields::read(xml, spans, i, key).ok().flatten()
             }
         };
         for (i, s) in spans.iter().enumerate() {
             if is_element(s, STYLE, "style")
                 && s.parent
                     .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
-                && let Some(family) = style_attribute(s, "style:family")
-                && let Some(name) = style_attribute(s, "style:name")
+                && let Some(family) = style_attribute(i, "style:family")
+                && let Some(name) = style_attribute(i, "style:name")
             {
                 by_name.insert(format!("{family}:{name}"), i);
             } else if is_element(s, STYLE, "font-face")
                 && s.parent
                     .is_some_and(|p| is_element(&spans[p], OFFICE, "font-face-decls"))
-                && let Some(name) = style_attribute(s, "style:name")
+                && let Some(name) = style_attribute(i, "style:name")
             {
                 by_name.insert(format!("face:{name}"), i);
             }

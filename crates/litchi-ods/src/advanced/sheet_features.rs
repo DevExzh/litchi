@@ -2866,24 +2866,32 @@ pub(crate) fn set_drawing(
     for (local, change) in [("title", &picture.title), ("desc", &change.description)] {
         let Some(value) = change else { continue };
         let existing = drawing::direct(&spans, at, SVG, local).first().copied();
-        let markup = value
-            .as_ref()
-            .map(|text| {
-                bind(
-                    format!("<svg:{local}>{}</svg:{local}>", escape_xml(text)),
-                    &xml,
-                    "svg",
-                    SVG,
-                )
-            })
-            .unwrap_or_default();
         if let Some(i) = existing {
-            edits.push((spans[i].start..spans[i].end, markup.into_bytes()));
-        } else if !markup.is_empty() {
+            let child = &spans[i];
+            edits.push(match value {
+                None => (child.start..child.end, Vec::new()),
+                Some(text) if is_self_closing_span(&xml, child)? => {
+                    drawing::insert(&xml, child, child.close_start, escape_xml(text))?
+                },
+                Some(text) => (
+                    child.start..child.end,
+                    format!(
+                        "{}{}{}",
+                        &xml[child.start..child.tag_end],
+                        escape_xml(text),
+                        &xml[child.close_start..child.end]
+                    )
+                    .into_bytes(),
+                ),
+            });
+        } else if let Some(text) = value {
             if is_self_closing_span(&xml, span)? {
                 return invalid("ODS drawing element is empty");
             }
-            append.push_str(&markup);
+            append.push_str(&format!(
+                r#"<svg:{local} xmlns:svg="{SVG}">{}</svg:{local}>"#,
+                escape_xml(text)
+            ));
         }
     }
     if !append.is_empty() {
