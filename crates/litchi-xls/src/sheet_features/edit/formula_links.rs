@@ -91,6 +91,7 @@ pub(crate) struct CellLinks {
     books: Vec<u16>,
     xti: Vec<[u16; 3]>,
     error: Option<String>,
+    undo: bool,
 }
 
 impl CellLinks {
@@ -110,6 +111,7 @@ impl CellLinks {
                 books: vec![],
                 xti: vec![],
                 error: None,
+                undo: false,
             },
         };
         links.sheet = sheet;
@@ -167,14 +169,102 @@ impl CellLinks {
         Some(NameToken::NameX(u16::try_from(at).ok()?, ordinal))
     }
 
-    pub(crate) fn publish(self, bytes: &mut Vec<u8>) -> Result<()> {
+    // A semantic patch retains only the new symbols and their book markers.
+    // Never accept raw record bytes from a serialized patch.
+    pub(crate) fn additions(&self) -> (bool, serde_json::Value) {
+        (
+            self.undo,
+            serde_json::json!([self.future, self.add_ins, self.books, self.xti]),
+        )
+    }
+
+    pub(crate) fn restore(
+        bytes: &[u8],
+        undo: bool,
+        value: &serde_json::Value,
+    ) -> Result<Box<Self>> {
+        let [future, add_ins, books, xti] = value.as_array().ok_or_else(stale)?.as_slice() else {
+            return Err(stale());
+        };
+        let names = |v: &serde_json::Value| {
+            v.as_array()
+                .ok_or_else(stale)?
+                .iter()
+                .map(|name| name.as_str().map(str::to_owned).ok_or_else(stale))
+                .collect::<Result<Vec<_>>>()
+        };
+        let (future, add_ins) = (names(future)?, names(add_ins)?);
+        let words = |v: &serde_json::Value| {
+            v.as_array()
+                .ok_or_else(stale)?
+                .iter()
+                .map(|word| {
+                    word.as_u64()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .ok_or_else(stale)
+                })
+                .collect::<Result<Vec<_>>>()
+        };
+        let books = words(books)?;
+        let mut entries = Vec::new();
+        for entry in xti.as_array().ok_or_else(stale)? {
+            entries.push(<[u16; 3]>::try_from(words(entry)?).map_err(|_| stale())?);
+        }
+        let xti = entries;
+        let mut source = Catalog::read(bytes)?;
+        if undo {
+            if !source.xti.ends_with(&xti) || !source.books.ends_with(&books) {
+                return Err(stale());
+            }
+            source.xti.truncate(source.xti.len() - xti.len());
+            source.books.truncate(source.books.len() - books.len());
+        }
+        let valid = |n: &str| crate::formula_expr::extension::signature(n).is_some();
+        if future
+            .iter()
+            .any(|n| !n.strip_prefix("_xlfn.").is_some_and(valid))
+            || add_ins
+                .iter()
+                .any(|n| !crate::formula_expr::extension::toolpak(n))
+            || books.iter().any(|&kind| !matches!(kind, INTERNAL | ADD_IN))
+            || books.len() > 2
+            || xti.iter().any(|&[book, first, last]| {
+                first != 0xfffe
+                    || last != 0xfffe
+                    || usize::from(book) >= source.books.len() + books.len()
+            })
+            || xti.len() > 2
+        {
+            return Err(stale());
+        }
+        Ok(Box::new(Self {
+            source: Arc::new(source),
+            sheet: 0,
+            future,
+            add_ins,
+            books,
+            xti,
+            error: None,
+            undo,
+        }))
+    }
+
+    pub(crate) fn publish(&self, bytes: &mut Vec<u8>) -> Result<()> {
         if self.future.is_empty() && self.add_ins.is_empty() && self.xti.is_empty() {
             return Ok(());
         }
         let g = Globals::parse(bytes)?;
         // Work backwards through globals. A splice leaves earlier offsets intact.
+        let replace = |bytes: &mut Vec<u8>, end: usize, old: &[u8], new: &[u8]| {
+            let (from, to) = if self.undo { (new, old) } else { (old, new) };
+            let at = end.checked_sub(from.len()).ok_or_else(stale)?;
+            if bytes.get(at..end) != Some(from) {
+                return Err(stale());
+            }
+            stream::splice(bytes, at, end, to)
+        };
         let mut labels = Vec::new();
-        for name in self.future {
+        for name in &self.future {
             let mut p = vec![0; 15];
             p[0] = 0x0b; // hidden function and procedure
             p[3] = u8::try_from(name.len())
@@ -187,10 +277,10 @@ impl CellLinks {
         if !labels.is_empty() {
             let at =
                 names::append_position(&g).map_err(|e| Error::InvalidFormula(e.to_string()))?;
-            stream::splice(bytes, at, at, &labels)?;
+            replace(bytes, at, &[], &labels)?;
         }
         let mut external = Vec::new();
-        for name in self.add_ins {
+        for name in &self.add_ins {
             let mut p = vec![0; 6];
             p.extend([name.len() as u8, 0]);
             p.extend(name.as_bytes());
@@ -199,7 +289,7 @@ impl CellLinks {
         }
         if !self.xti.is_empty() {
             let mut records = Vec::new();
-            for kind in self.books {
+            for &kind in &self.books {
                 let count = if kind == INTERNAL {
                     g.bounds.len() as u16
                 } else {
@@ -222,14 +312,18 @@ impl CellLinks {
                 }
             }
             records.extend(stream::record(stream::EXTERN_SHEET, &data)?);
-            let (at, end) = if let Some(i) = g.first(stream::EXTERN_SHEET) {
-                (g.records[i].start, g.records[i].end)
-            } else {
-                let at = names::first_link_position(&g)
-                    .map_err(|e| Error::InvalidFormula(e.to_string()))?;
-                (at, at)
+            let end = match g.first(stream::EXTERN_SHEET) {
+                Some(i) => g.records[i].end,
+                None => names::first_link_position(&g)
+                    .map_err(|e| Error::InvalidFormula(e.to_string()))?,
             };
-            stream::splice(bytes, at, end, &records)?;
+            let mut old = Vec::new();
+            if !self.source.xti.is_empty() {
+                data.truncate(2 + 6 * self.source.xti.len());
+                data[..2].copy_from_slice(&(self.source.xti.len() as u16).to_le_bytes());
+                old = stream::record(stream::EXTERN_SHEET, &data)?;
+            }
+            replace(bytes, end, &old, &records)?;
         }
         if !external.is_empty() {
             let at = g
@@ -245,9 +339,16 @@ impl CellLinks {
                 .take_while(|r| matches!(r.kind, EXTERN_NAME | stream::CONTINUE))
                 .last()
                 .map_or(at, |r| r.end);
-            stream::splice(bytes, end, end, &external)?;
+            replace(bytes, end, &[], &external)?;
         }
         Ok(())
+    }
+}
+
+fn stale() -> Error {
+    Error::PatchConflict {
+        operation: "edit cells",
+        reason: "the formula links differ from their expected records",
     }
 }
 
