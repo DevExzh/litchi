@@ -4,17 +4,18 @@ use super::{COLUMNS, NAMES, PROTECTION};
 
 /// Bring `items` into the order of their replay. Those from `required` on are
 /// the optional ones, whose labels follow the `rows` labels of the row
-/// commands. Also keep an interleaved order if any tab moved ahead.
+/// commands. A formula waits for the last tab on which it depends.
 pub(super) fn arrange(
     items: &mut [BatchItem<'static>],
     required: usize,
     rows: usize,
     labels: &[Label],
     used: &[bool],
-) -> (Vec<u32>, Vec<usize>) {
+) -> (Vec<u32>, bool) {
     const LONG_BAND: usize = 500;
     let optional = &labels[rows..];
-    let (slots, ready) = slots(items, required, optional);
+    let mut delay = Vec::new();
+    let (slots, ready) = slots(items, required, optional, &mut delay);
     let has_names = optional.iter().any(|l| l.what == NAMES);
     let tab_count = slots.len();
     let mut moved = false;
@@ -31,7 +32,6 @@ pub(super) fn arrange(
         let mut part = 2;
         if sheet {
             tab += 1;
-            moved |= slots[tab] != i;
             keys.push((part, slots[tab], tab));
             continue;
         }
@@ -53,6 +53,10 @@ pub(super) fn arrange(
         }
         moved |= part > 2;
         keys.push((part, i, usize::MAX));
+    }
+    for (i, at) in delay {
+        keys[i].1 = at;
+        moved = true;
     }
     for (i, label) in optional.iter().enumerate() {
         tags[required + i] = (rows + i + 1) as u32;
@@ -84,35 +88,8 @@ pub(super) fn arrange(
     }
     let mut from: Vec<_> = (0..items.len()).collect();
     from.sort_by_key(|&i| keys[i]);
-    let back = if moved {
-        // Restore the grid's interleaving without declaring a name
-        // after its first user. A scoped name still needs its own tab.
-        let mut old = vec![0, slots[1]];
-        old.extend(
-            items[..required]
-                .iter()
-                .enumerate()
-                .filter_map(|(i, item)| (item.kind.as_deref() == Some("sheet")).then_some(i)),
-        );
-        from.iter()
-            .map(|&i| {
-                if keys[i].0 == 5 {
-                    return usize::MAX;
-                }
-                if i >= required {
-                    let label = &optional[i - required];
-                    if matches!(label.what, NAMES | COLUMNS | super::AREA | super::TITLES) {
-                        return old.get(label.sheet.max(1)).copied().unwrap_or(0) * 2 + 1;
-                    }
-                }
-                i * 2
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
     permute(items, &mut tags, from);
-    (tags, back)
+    (tags, moved)
 }
 
 pub(super) fn permute(items: &mut [BatchItem<'static>], tags: &mut [u32], mut from: Vec<usize>) {
@@ -131,9 +108,14 @@ pub(super) fn permute(items: &mut [BatchItem<'static>], tags: &mut [u32], mut fr
 }
 
 /// The original slots of the tabs and the earliest tab on which each
-/// declaration is legal. A declaration can wait for its sheet. Only a use
-/// before then needs to move that sheet (and its predecessors) forward.
-fn slots(items: &[BatchItem<'_>], required: usize, labels: &[Label]) -> (Vec<usize>, Vec<usize>) {
+/// declaration is legal. A forward reference delays its cell or block,
+/// leaving every other sheet interleaved with its own cells.
+fn slots(
+    items: &[BatchItem<'_>],
+    required: usize,
+    labels: &[Label],
+    delay: &mut Vec<(usize, usize)>,
+) -> (Vec<usize>, Vec<usize>) {
     use litchi_sheet::formula::{Expr, SheetScope, text};
     use std::collections::HashMap;
 
@@ -221,17 +203,17 @@ fn slots(items: &[BatchItem<'_>], required: usize, labels: &[Label]) -> (Vec<usi
             continue;
         };
         let Some(props) = &item.props else { continue };
+        let mut at = i;
         for (key, value) in props.iter() {
             if (key.as_str() == "formula" || key.as_str().ends_with(".formula"))
                 && let Some(formula) = value.as_text()
             {
-                let target = need(sheet, formula, &names);
-                tabs[target] = tabs[target].min(i);
+                at = at.max(tabs[need(sheet, formula, &names)]);
             }
         }
-    }
-    for i in (2..tabs.len()).rev() {
-        tabs[i - 1] = tabs[i - 1].min(tabs[i]);
+        if at > i {
+            delay.push((i, at));
+        }
     }
     (tabs, ready)
 }

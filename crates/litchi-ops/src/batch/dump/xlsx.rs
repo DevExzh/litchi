@@ -635,10 +635,10 @@ impl Sheets {
         } else {
             Vec::new()
         };
-        let (tags, back) = order::arrange(&mut out.items, required, rows, &labels, &used);
+        let (tags, moved) = order::arrange(&mut out.items, required, rows, &labels, &used);
         // An unchanged grid has already passed the grid check. Measure
         // any new or reordered sequence in its actual replay order.
-        let changed = !labels.is_empty() || !back.is_empty();
+        let changed = !labels.is_empty() || moved;
         let near = grid.is_some() || changed && order::near_limit(&out.items, false);
         if near || crowded {
             let used = if dependencies && !check_uses {
@@ -659,7 +659,7 @@ impl Sheets {
                 by_rank: &by_rank,
                 sheets: &mut self,
             }
-            .settle(out, ranks, near, protected, back);
+            .settle(out, ranks, near, protected);
         }
         self.skipped.emit(out);
         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);

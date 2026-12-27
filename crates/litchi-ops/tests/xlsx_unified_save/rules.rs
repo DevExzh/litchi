@@ -783,3 +783,70 @@ fn validation_survives_a_large_hidden_catalog() {
             .any(|i| i.kind.as_deref() == Some("namedrange"))
     );
 }
+
+#[test]
+fn a_forward_local_name_delays_only_the_using_cell() {
+    use litchi_ops::{Key, NewNode};
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let book = blank
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(Key::wire("name"), "Middle"),
+        )
+        .unwrap()
+        .file
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Last"))
+        .unwrap()
+        .file
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("scope"), "Last")
+                .prop(Key::wire("name"), "LocalName")
+                .prop(Key::wire("ref"), "Last!$A$1"),
+        )
+        .unwrap()
+        .file
+        .set(
+            "/Sheet1/A1",
+            props! { Key::wire("formula")=>"Last!LocalName" },
+        )
+        .unwrap()
+        .set("/Middle/A1", props! { Key::wire("value")=>7 })
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("dataValidation")
+                .prop(Key::wire("type"), "whole")
+                .prop(Key::wire("ref"), "A1:A2")
+                .prop(Key::wire("operator"), "greaterThan")
+                .prop(Key::wire("formula1"), "0"),
+        )
+        .unwrap()
+        .file;
+    let dump = book.dump().unwrap();
+    let items = dump.items();
+    let middle = items
+        .iter()
+        .position(|i| i.path.as_deref() == Some("/sheet[2]/A1"))
+        .unwrap();
+    let last = items
+        .iter()
+        .rposition(|i| i.kind.as_deref() == Some("sheet"))
+        .unwrap();
+    let name = items
+        .iter()
+        .position(|i| i.kind.as_deref() == Some("namedrange"))
+        .unwrap();
+    let dependent = items
+        .iter()
+        .position(|i| i.path.as_deref() == Some("/sheet[1]/A1"))
+        .unwrap();
+    assert!(middle < last && last < name && name < dependent);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(items, mode).unwrap();
+        let reopened = open_bytes_owner(replay.file().to_bytes().unwrap(), false);
+        assert!(reopened.get("/namedrange[1]").is_ok());
+        assert!(reopened.get("/Sheet1/dataValidation[1]").is_ok());
+    }
+}

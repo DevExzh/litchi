@@ -22,14 +22,9 @@ impl Plan<'_> {
         mut ranks: Vec<u32>,
         near: bool,
         protected: u32,
-        mut back: Vec<usize>,
     ) {
         // Save only the ranks, never a copy of the commands. If the first
         // trial refuses its required sequence, exactly that sequence remains.
-        if !back.is_empty() {
-            let mut old = ranks.iter();
-            back.retain(|_| *old.next().unwrap() <= protected);
-        }
         let mut base = Vec::with_capacity(ranks.len());
         for rank in &mut ranks {
             if *rank <= protected {
@@ -39,11 +34,6 @@ impl Plan<'_> {
         }
         if self.attempt(out, &mut ranks, near, protected) {
             return;
-        }
-        if !back.is_empty() {
-            let mut positions: Vec<_> = (0..back.len()).collect();
-            positions.sort_by_key(|&i| back[i]);
-            order::permute(&mut out.items, &mut base, positions);
         }
         // The indexed updates need every preceding addition. When even
         // that prefix is too expensive, switch to standalone linked bars.
