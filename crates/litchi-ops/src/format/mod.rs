@@ -44,7 +44,7 @@ pub mod docx;
     feature = "xls",
     feature = "xlsx"
 ))]
-mod equation;
+pub(crate) mod equation;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(crate) mod field_code;
 #[cfg(any(feature = "doc", feature = "docx"))]
