@@ -792,6 +792,7 @@ fn write_workbook(
                             range,
                             formula,
                             always_calculate: false,
+                            unused_flags: 0,
                         })
                         .is_ok()
                 });

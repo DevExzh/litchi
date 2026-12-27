@@ -1167,27 +1167,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_malformed_ptg_exp_and_array_flags() {
+    fn rejects_malformed_ptg_exp() {
         let malformed = ParsedFormula {
             rgce: vec![ptg_types::PTG_EXP, 0, 0],
             rgcb: vec![],
         };
         assert!(matches!(
             malformed.exp_cell(),
-            Err(crate::formula::Error::InvalidFormula(_))
-        ));
-
-        let mut array = Group {
-            kind: GroupKind::Array,
-            range: Range::new(0, 0, 0, 0).unwrap(),
-            formula: text::Compiler::compile("1+1").unwrap(),
-            always_calculate: false,
-        }
-        .to_record_data(crate::raw::Limits::DEFAULT)
-        .unwrap();
-        array[16] = 0x80;
-        assert!(matches!(
-            Group::parse_array(&array, crate::raw::Limits::DEFAULT),
             Err(crate::formula::Error::InvalidFormula(_))
         ));
     }

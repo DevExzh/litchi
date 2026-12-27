@@ -652,6 +652,7 @@ fn writes_unsupported_group_definition_losslessly() {
             rgcb: Vec::new(),
         },
         always_calculate: true,
+        unused_flags: 0,
     };
     let expected = group.to_record_data(crate::raw::Limits::DEFAULT).unwrap();
     let mut sheet = Worksheet::new("Sheet1");

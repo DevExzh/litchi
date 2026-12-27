@@ -340,6 +340,7 @@ impl Worksheet {
                     crate::package::formula::text::Compiler::compile_array(formula, None)?
                 },
                 always_calculate: cached_value.is_none(),
+                unused_flags: 0,
             });
         }
 
