@@ -908,6 +908,7 @@ mod tests {
             range: Range::new(1, 2, 3, 4).unwrap(),
             formula: text::Compiler::compile("1+1").unwrap(),
             always_calculate: true,
+            unused_flags: 0,
         };
         let resolved_placeholder = ParsedFormula::exp(1, 3).unwrap();
         let resolved_cached = CellValue::Int(2);
@@ -961,6 +962,7 @@ mod tests {
                 rgcb: Vec::new(),
             },
             always_calculate: false,
+            unused_flags: 0,
         };
         let opaque_placeholder = ParsedFormula::exp(4, 0).unwrap();
         let opaque_cached = CellValue::String("group cache".to_string());

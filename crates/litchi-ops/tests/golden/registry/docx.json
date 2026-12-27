@@ -1,5 +1,10 @@
 {
   "format": "docx",
+  "batchReplay": {
+    "command": "import",
+    "path": "/",
+    "type": "wordStories"
+  },
   "elements": [
     {
       "format": "docx",

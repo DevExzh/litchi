@@ -6,10 +6,7 @@
 //! the functions around it. Excel documents only part of this; the rules follow
 //! the classes Excel writes when it saves formulas as XLS.
 
-use litchi_sheet::formula::functions::{Biff8Function, Class};
-
-#[cfg(test)]
-mod tests;
+use super::functions::{Biff8Function, Class};
 
 /// Ftab indices of functions with rules of their own.
 mod ftab {
@@ -31,11 +28,14 @@ mod ftab {
     pub(super) const CHOOSE: u16 = 100;
     pub(super) const HLOOKUP: u16 = 101;
     pub(super) const VLOOKUP: u16 = 102;
+    pub(super) const CELL: u16 = 125;
     pub(super) const T: u16 = 130;
     pub(super) const N: u16 = 131;
     pub(super) const INDIRECT: u16 = 148;
     pub(super) const FREQUENCY: u16 = 252;
     pub(super) const MODE: u16 = 330;
+    pub(super) const HYPERLINK: u16 = 359;
+    pub(super) const IFERROR: u16 = 480;
 }
 
 /// What a place in a formula takes.
@@ -61,7 +61,8 @@ enum Takes {
 
 /// A place in a formula.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Slot {
+#[must_use]
+pub struct Slot {
     takes: Takes,
     /// Whether a function around the place goes through many values. It
     /// keeps array constants whole where one value is taken.
@@ -73,7 +74,7 @@ pub(super) struct Slot {
 impl Slot {
     /// The place of a whole formula: a reference for a name or the source of
     /// a list, one value otherwise.
-    pub(super) const fn root(reference: bool, arrays: bool) -> Self {
+    pub const fn root(reference: bool, arrays: bool) -> Self {
         let takes = if reference {
             Takes::Reference
         } else {
@@ -87,7 +88,8 @@ impl Slot {
     }
 
     /// The class of a reference or a name here.
-    pub(super) const fn reference_class(self) -> Class {
+    #[must_use]
+    pub const fn reference_class(self) -> Class {
         match self.takes {
             Takes::Value => Class::Value,
             Takes::Reference | Takes::Single | Takes::Vector | Takes::Inner => Class::Reference,
@@ -96,7 +98,8 @@ impl Slot {
     }
 
     /// The class of an array constant or of a function that gives an array.
-    pub(super) const fn array_class(self) -> Class {
+    #[must_use]
+    pub const fn array_class(self) -> Class {
         match self.takes {
             Takes::Value | Takes::Single if !self.many => Class::Value,
             _ => Class::Array,
@@ -104,7 +107,8 @@ impl Slot {
     }
 
     /// The class of a function that gives `returns`.
-    pub(super) const fn function_class(self, returns: Class) -> Class {
+    #[must_use]
+    pub const fn function_class(self, returns: Class) -> Class {
         match (returns, self.takes) {
             (Class::Array, _) => self.array_class(),
             (Class::Reference, _) => self.reference_class(),
@@ -116,12 +120,12 @@ impl Slot {
 
     /// The operands of a reference operator, or the arguments of a function
     /// that a name calls.
-    pub(super) const fn references(self) -> Self {
+    pub const fn references(self) -> Self {
         self.with(Takes::Reference)
     }
 
     /// The operands of an operator that calculates.
-    pub(super) const fn operand(self) -> Self {
+    pub const fn operand(self) -> Self {
         self.with(match self.takes {
             Takes::Value | Takes::Single => Takes::Value,
             Takes::Reference if !self.arrays => Takes::Value,
@@ -135,10 +139,14 @@ impl Slot {
     }
 
     /// Argument `index` of `function`, whose token here has `class`.
-    pub(super) fn argument(self, function: &Biff8Function, class: Class, index: usize) -> Self {
+    pub fn argument(self, function: &Biff8Function, class: Class, index: usize) -> Self {
         let id = function.index;
-        let keeps_arrays =
-            index == 0 && matches!(id, ftab::IF | ftab::CHOOSE | ftab::TRANSPOSE | ftab::TYPE);
+        let keeps_arrays = (index == 0
+            && matches!(
+                id,
+                ftab::IF | ftab::CHOOSE | ftab::TRANSPOSE | ftab::TYPE | ftab::IFERROR
+            ))
+            || (index == 1 && id == ftab::HYPERLINK);
         let mut takes = takes(function, index);
         if self.passes_arrays(function, class) {
             takes = match takes {
@@ -172,7 +180,7 @@ impl Slot {
     }
 
     /// Argument of a function that the workbook calls by name.
-    pub(super) fn named_argument(self, class: Class) -> Self {
+    pub fn named_argument(self, class: Class) -> Self {
         let takes = if class == Class::Array && self.calculates_arrays() {
             Takes::Inner
         } else {
@@ -188,7 +196,7 @@ impl Slot {
     /// Whether `function` calculates once for each value of an array.
     fn passes_arrays(self, function: &Biff8Function, class: Class) -> bool {
         match function.index {
-            ftab::VLOOKUP | ftab::HLOOKUP => false,
+            ftab::VLOOKUP | ftab::HLOOKUP | ftab::CELL | ftab::HYPERLINK | ftab::IFERROR => false,
             ftab::OFFSET | ftab::INDIRECT => {
                 matches!(self.takes, Takes::Array | Takes::Inner | Takes::Operand)
             },
@@ -221,7 +229,17 @@ fn takes(function: &Biff8Function, index: usize) -> Takes {
         | (ftab::MATCH, 2)
         | (ftab::LINEST | ftab::LOGEST, _)
         | (ftab::TREND | ftab::GROWTH, _) => Takes::Single,
-        (_, 1) if database(function) => Takes::Single,
+        (_, 1 | 2) if database(function) => Takes::Single,
+        (358, 0 | 1) => Takes::Single, // GETPIVOTDATA
+        // Analysis ToolPak functions take individual values except for
+        // series, schedules, collections and holiday calendars.
+        (412 | 413 | 473..=475, _)
+        | (414, 3)
+        | (429, 0 | 1)
+        | (430, 1 | 2)
+        | (471 | 472, 2)
+        | (476, 1) => Takes::Reference,
+        (384..=476, _) => Takes::Single,
         (ftab::MODE, _) => Takes::Array,
         (ftab::TRANSPOSE, _) => Takes::Value,
         _ => match function.param(index) {

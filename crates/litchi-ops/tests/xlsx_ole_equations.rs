@@ -71,6 +71,31 @@ mod with_equation {
             .map(|prop| prop.value().to_string())
     }
 
+    #[test]
+    fn first_object_reapplication_keeps_the_embedding() {
+        let file = owners(&blank())[0]
+            .add(
+                "/Sheet1/C3",
+                NewNode::wire("equation")
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                    .prop(litchi_ops::Key::wire("latex"), r"\frac{a}{b}"),
+            )
+            .unwrap()
+            .file;
+        let bytes = file.to_bytes().unwrap();
+        let path = "/Sheet1/equation[1]";
+        for file in owners(&bytes) {
+            for key in ["latex", "formula", "mtef"] {
+                let value =
+                    prop(&file, path, if key == "formula" { "latex" } else { key }).unwrap();
+                let same = file
+                    .set(path, props! {litchi_ops::Key::wire(key)=>value.as_str()})
+                    .unwrap();
+                assert!(same.to_bytes().unwrap() == bytes, "{key}");
+            }
+        }
+    }
+
     fn compact(text: Option<String>) -> Option<String> {
         text.map(|text| text.replace([' ', '{', '}'], ""))
     }

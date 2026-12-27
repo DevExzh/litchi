@@ -1758,5 +1758,6 @@ pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "autofilter",
     "rowbreak",
     "colbreak",
+    #[cfg(feature = "equation")]
     "equation",
 ];

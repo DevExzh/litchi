@@ -84,7 +84,8 @@ fn writes_need_the_equation_feature() {
                 props! { litchi_ops::Key::wire("latex") => "x" },
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
         let error = file.remove("/Basic features/equation[1]").unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
@@ -93,7 +94,8 @@ fn writes_need_the_equation_feature() {
                 NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
     }
 }
 
@@ -141,6 +143,15 @@ fn equations_are_added_at_a_cell_and_round_trip() {
         prop(&read, "/Sheet1/equation[2]", "omml").as_deref(),
         Some(raw)
     );
+    let before = read.to_bytes().unwrap();
+    let latex = prop(&read, "/Sheet1/equation[2]", "latex").unwrap();
+    let same = read
+        .set(
+            "/Sheet1/equation[2]",
+            props! {litchi_ops::Key::wire("formula") => latex.as_str()},
+        )
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == before);
     assert_eq!(
         prop(&read, "/Sheet1/equation[2]", "anchor").as_deref(),
         Some("B9")

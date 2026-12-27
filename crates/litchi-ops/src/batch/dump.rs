@@ -7,9 +7,11 @@
 //! `add`) already made, and `remove` for the ones the source does not have.
 //! Each command carries the node's readable properties that the registry
 //! marks as writable by that command, so a dump never names a property the
-//! replay would refuse. Content the commands cannot rebuild (pictures,
-//! charts, SmartArt, comments, fields, resources such as styles and
-//! masters) is skipped and reported in [`Dump::warnings`].
+//! replay would refuse. A DOCX dump may end with a batch-only `import`
+//! of type `wordStories` for the document's related parts and the blocks
+//! containing pictures, fields, comments and other anchors. Keep this item
+//! with its preceding commands and replay it once on a new document.
+//! [`Dump::warnings`] lists content the batch cannot rebuild.
 
 #[cfg(feature = "doc")]
 mod doc;
@@ -248,6 +250,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
+                    docx::prepare(&mut out, docx, doc_marks)?;
                     document(&mut out, &root, format)
                 };
                 owner.ensure_current()?;
@@ -257,6 +260,12 @@ impl File {
                 }
             },
             (Plan::Document, _) => {
+                #[cfg(feature = "docx")]
+                if let File::Signed(signed) = self
+                    && let File::Docx(docx) = signed.file()
+                {
+                    docx::prepare(&mut out, docx, doc_marks)?;
+                }
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "doc")]
                 if out.doc_styles
@@ -310,6 +319,10 @@ impl File {
                     .with_property_wire(key),
                 );
             }
+        }
+        #[cfg(feature = "docx")]
+        if !docx::publish(&mut out) {
+            return self.dump_with(doc_styles, false);
         }
         Ok(Dump {
             items: out.items,
@@ -415,6 +428,11 @@ struct Out {
     docx_breaks: docx::Breaks,
     #[cfg(feature = "docx")]
     docx_lists: docx::Lists,
+    #[cfg(feature = "docx")]
+    docx_stories: Option<Box<crate::format::docx::stories::Stories>>,
+    /// Whether footnotes and endnotes travel or are in a warning already.
+    #[cfg(feature = "docx")]
+    docx_notes: [bool; 2],
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -497,6 +515,10 @@ impl Out {
             docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "docx")]
             docx_lists: docx::Lists::default(),
+            #[cfg(feature = "docx")]
+            docx_stories: None,
+            #[cfg(feature = "docx")]
+            docx_notes: [false; 2],
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -1160,6 +1182,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {
+            #[cfg(feature = "docx")]
+            if out.docx_notes[usize::from(child.kind() == ElementKind::Endnotes)] {
+                continue;
+            }
             out.skip(&child);
         }
         #[cfg(feature = "doc")]
@@ -1376,37 +1402,18 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut tables = 0_usize;
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
-    #[cfg(feature = "docx")]
-    let mut fields = (out.format == FileFormat::Docx).then(|| memchr::memmem::Finder::new(b"fld"));
-    #[cfg(feature = "docx")]
-    let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
         #[cfg(feature = "docx")]
-        if let Some(finder) = &fields
+        if let Some(stories) = &mut out.docx_stories
             && let Some(native) = child.as_docx()
             && let Some(block) = native.block()?
-            && finder.find_iter(block.xml_bytes()).any(|i| {
-                let bytes = block.xml_bytes();
-                i > 0
-                    && matches!(bytes[i - 1], b'<' | b':')
-                    && (bytes[i..].starts_with(b"fldSimple") || bytes[i..].starts_with(b"fldChar"))
-            })
+            && stories.take(block.position().get(), paragraphs + tables)
         {
-            fields = None;
-            out.warnings.push(Error::new(Code::UnsupportedElement,
-                "dump keeps the displayed text of DOCX fields where possible and omits their instructions"));
+            continue;
         }
         match child.kind() {
             ElementKind::Paragraph => {
-                #[cfg(feature = "docx")]
-                if !warned_controls && child.as_docx().is_some_and(|p| p.has_inline_controls()) {
-                    out.warnings.push(Error::new(
-                        Code::UnsupportedElement,
-                        "dump does not preserve inline content controls",
-                    ));
-                    warned_controls = true;
-                }
                 let paragraph_path = format!("{path}/p[{}]", paragraphs + 1);
                 #[cfg(feature = "doc")]
                 if let Node::Doc(node) = &child
@@ -1429,8 +1436,9 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             #[cfg(feature = "rtf")]
             ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
             ElementKind::Table => {
-                tables += 1;
-                table(out, &child, path, tables, doc)?;
+                let before = out.items.len();
+                table(out, &child, path, tables + 1, doc)?;
+                tables += usize::from(out.format != FileFormat::Docx || out.items.len() != before);
             },
             #[cfg(feature = "odt")]
             ElementKind::List if out.format == FileFormat::Odt => {
@@ -1465,6 +1473,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "docx")]
+    if let Some(stories) = &mut out.docx_stories {
+        stories.take(usize::MAX, paragraphs + tables);
     }
     #[cfg(feature = "rtf")]
     if !out.rtf_tables.pending.is_empty() {
@@ -1865,6 +1877,13 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     && odt::plain_link(out, &child, path, &add, &text)
                 {
                     runs += 1;
+                    continue;
+                }
+                #[cfg(feature = "docx")]
+                if kind == ElementKind::Run
+                    && out.format == FileFormat::Docx
+                    && docx::split_run(out, path, &text, &add, &rest, &mut runs)
+                {
                     continue;
                 }
                 if !text.is_empty() {

@@ -3362,7 +3362,11 @@ pub(super) const EQUATION_WRITE_TABLE: crate::registry::Table<
     EQUATION_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(equation_write_entries(), []);
-pub(crate) const EQUATION_CAPABILITY_PROPS: &[PropSpec] = &EQUATION_WRITE_TABLE.readable();
+pub(crate) const EQUATION_CAPABILITY_PROPS: &[PropSpec] =
+    &crate::format::equation::projection::<EQUATION_WRITE_COUNT>(
+        litchi_core::FileFormat::Pptx,
+        &EQUATION_WRITE_TABLE.readable(),
+    );
 
 /// Group assignments: its click action.
 const fn group_write_entries() -> [crate::registry::Entry<ClickKey>; LINKED_FRAME_PROPS.len()] {
