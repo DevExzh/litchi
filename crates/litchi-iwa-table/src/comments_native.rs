@@ -28,7 +28,7 @@ use litchi_iwa_core::{ArchiveObject, RawMessage};
 
 use crate::structure::{self, Fault as StructureFault, TableLeaf, Working, metadata};
 
-mod author;
+pub(crate) mod author;
 #[doc(hidden)]
 pub mod read;
 mod thread;
@@ -2267,8 +2267,12 @@ fn author_storage_message_index(object: &ArchiveObject) -> FaultResult<usize> {
 fn author_storage_references(data: &[u8], max_references: usize) -> FaultResult<Vec<u64>> {
     let view = WireView::parse(data, WireLimits::DEFAULT).map_err(map_wire_error)?;
     let mut references = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for field in view.fields() {
-        if field.number() != 1 || field.wire_type() != 2 {
+        if field.number() != 1 {
+            continue;
+        }
+        if field.wire_type() != 2 {
             return Err(Fault::Unsupported);
         }
         let nested =
@@ -2281,7 +2285,9 @@ fn author_storage_references(data: &[u8], max_references: usize) -> FaultResult<
             identifier = Some(read_varint(inner.payload())?);
         }
         let identifier = identifier.ok_or(Fault::Invalid)?;
-        if identifier == 0 || references.contains(&identifier) {
+        seen.try_reserve(1)
+            .map_err(|_| Fault::Allocation { amount: 1 })?;
+        if identifier == 0 || !seen.insert(identifier) {
             return Err(Fault::Dependency);
         }
         if references.len() >= max_references {
@@ -2335,8 +2341,8 @@ fn append_author_storage<P: TableLeaf>(
     structure::reserve(&mut after, present.len().saturating_add(1))?;
     after.extend_from_slice(&present);
     after.push(author);
-    if present.is_empty() {
-        if !info.object_references.is_empty() || !info.field_infos.is_empty() {
+    if present.is_empty() && info.field_infos.is_empty() {
+        if !info.object_references.is_empty() {
             return Err(Fault::Dependency);
         }
         object

@@ -34,11 +34,12 @@ impl PackageMetadataMediaVisitor for Files<'_> {
     }
 }
 
-/// Check materialized data entries against the retained package catalog.
+/// Check author registrations and materialized data in the retained catalog.
 ///
 /// # Errors
 /// Reports malformed metadata, missing members or a resource failure.
 pub fn validate(source: &dyn TableSource) -> Result<()> {
+    crate::comments_native::author::validate(source)?;
     let Some(catalog) = source.physical() else {
         return Err(Error::Unsupported("no physical iWork package".into()));
     };

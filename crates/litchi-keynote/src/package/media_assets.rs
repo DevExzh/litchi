@@ -301,11 +301,11 @@ impl Package {
 }
 
 impl Package {
-    /// Check that each data file declared as stored has a package member.
+    /// Check registered authors and the data files declared as stored.
     ///
     /// # Errors
     /// Reports missing members, invalid metadata or a resource failure.
-    pub fn validate_data_files(&self) -> litchi_core::Result<()> {
+    pub fn validate_package_references(&self) -> litchi_core::Result<()> {
         litchi_iwa_table::structure::data_files::validate(self)
     }
 }

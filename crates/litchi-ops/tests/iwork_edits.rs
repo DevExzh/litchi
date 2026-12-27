@@ -412,3 +412,60 @@ fn first_reply_survives_a_native_numbers_reopen() {
     undo.package().write_to(&mut restored).unwrap();
     assert!(restored == bytes);
 }
+
+#[test]
+fn removing_an_author_from_a_native_registry_allows_new_comments() {
+    let file = fixture("numbers/comment-metadata-native-resaved.numbers");
+    let first = "/sheet[1]/table[1]/A1";
+    let second = "/sheet[1]/table[1]/B2";
+    let start = file
+        .set(
+            first,
+            Props::from_wire([("comment", "Focused source comment")]),
+        )
+        .unwrap();
+    let cleared = start
+        .edit(|tx| {
+            for cell in [second, first] {
+                tx.set(cell, Props::from_wire([("comment", PropValue::Null)]))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let reopened = open_bytes(cleared.file().to_bytes().unwrap()).unwrap();
+    assert!(reopened.validate().unwrap().is_valid());
+    let edited = reopened
+        .set(second, Props::from_wire([("comment", "new root")]))
+        .unwrap();
+    assert_eq!(
+        property(&edited, second, "comment").as_deref(),
+        Some("new root")
+    );
+    let undo = cleared.patch().inverse().apply(&reopened).unwrap();
+    assert!(undo.to_bytes().unwrap() == start.to_bytes().unwrap());
+}
+
+#[test]
+fn validation_finds_a_missing_registered_author() {
+    use litchi_iwa_archive::{Limits, SourceCatalog, iwa::SnappyStream, package::EntryEdit};
+    let bytes =
+        include_bytes!("../../../test-data/iwork/numbers/comment-metadata-native-resaved.numbers");
+    let name = "Index/AnnotationAuthorStorage-128.iwa";
+    let limits = Limits::default();
+    let catalog = SourceCatalog::from_bytes(bytes, limits).unwrap();
+    let mut archive = catalog.components().get(name).unwrap().archive().clone();
+    // Change only the second author link, leaving the comment's own author intact.
+    let data = &mut archive.object_mut(128).unwrap().messages[0].data;
+    assert_eq!(&data[5..], &[10, 3, 8, 231, 1]);
+    data[8] = 232;
+    let payload = archive
+        .to_bytes(limits.effective_archive_limits().unwrap())
+        .unwrap();
+    let compressed = SnappyStream::compress(&payload, limits.snappy_limits().unwrap()).unwrap();
+    let broken = catalog
+        .package()
+        .reassemble_to_bytes(&[EntryEdit::new(name, &compressed)], limits)
+        .unwrap();
+    let file = open_bytes(broken).unwrap();
+    assert!(!file.validate().unwrap().is_valid());
+}

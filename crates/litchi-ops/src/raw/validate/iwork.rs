@@ -91,7 +91,7 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
                     _ => Err(error),
                 };
             }
-            package.validate_data_files()
+            package.validate_package_references()
         },
         #[cfg(feature = "keynote")]
         Owner::Keynote(package) => {
@@ -103,20 +103,20 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
                 ))
                 .map(|v| v.report);
             }
-            package.validate_data_files()
+            package.validate_package_references()
         },
         // Numbers validates the full workbook at open under the caller's limits.
         #[cfg(feature = "numbers")]
-        Owner::Numbers(package) => package.validate_data_files(),
+        Owner::Numbers(package) => package.validate_package_references(),
     };
     match data {
         Ok(()) => report(None),
         Err(litchi_core::Error::ComponentNotFound(_)) => {
             report(Some("A declared iWork data file is missing."))
         },
-        Err(litchi_core::Error::InvalidFormat(_)) => {
-            report(Some("The iWork media inventory is invalid."))
-        },
+        Err(litchi_core::Error::InvalidFormat(_)) => report(Some(
+            "The iWork package has an invalid author or media reference.",
+        )),
         Err(error) => Err(crate::Error::from(error).with_format(format)),
     }
 }
