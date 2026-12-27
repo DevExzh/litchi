@@ -234,7 +234,7 @@ fn dependency_ranks_precede_unreferenced_items_and_rule_updates() {
     }
     items[7].path = Some("/sheet[1]/A1".into());
     items[7].props = Some(Props::new().with(Key::wire("value"), ""));
-    let (ranks, by_rank) = rank(
+    let (ranks, by_rank, _) = rank(
         &items,
         vec![1, 2, 3, 4, 5, 6, 7, 0],
         &mut labels,
@@ -287,7 +287,7 @@ fn a_verified_cell_prefix_requires_only_its_own_tabs() {
     items[1].kind = Some("sheet".into());
     items[2].kind = Some("cells".into());
     items[2].path = Some("/sheet[2]".into());
-    let (ranks, _) = rank(
+    let (ranks, _, _) = rank(
         &items,
         vec![0; 3],
         &mut Vec::new(),

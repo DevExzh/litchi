@@ -56,7 +56,7 @@ impl Tables {
     }
 
     pub(super) fn len(&self) -> usize {
-        self.items.len() + usize::from(self.truncated)
+        self.items.len()
     }
 
     pub(super) fn emit(self, out: &mut Out, label: &mut dyn FnMut(usize)) {

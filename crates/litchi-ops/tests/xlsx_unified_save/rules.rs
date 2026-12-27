@@ -708,3 +708,78 @@ fn only_forward_references_move_the_needed_sheets_ahead_of_cells() {
         }
     }
 }
+
+#[test]
+fn linked_bar_extension_has_a_slot_at_the_operation_limit() {
+    use litchi_ops::{Key, NewNode};
+    let source = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/C2", props! {Key::wire("value")=>-3})
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("databar")
+                .prop(Key::wire("ref"), "C1:C10")
+                .prop(Key::wire("negativeColor"), "#C80064")
+                .prop(Key::wire("axisPosition"), "middle")
+                .prop(Key::wire("direction"), "rightToLeft"),
+        )
+        .unwrap()
+        .file;
+    let bytes = settings::modify(&source.to_bytes().unwrap(), |parts| {
+        let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+        let mut rules = String::new();
+        for i in 2..=9_997 {
+            rules.push_str(&format!(r#"<conditionalFormatting sqref="A{i}"><cfRule type="expression" priority="{i}"><formula>A{i}&gt;0</formula></cfRule></conditionalFormatting>"#));
+        }
+        sheet.insert_str(sheet.find("<conditionalFormatting ").unwrap(), &rules);
+    });
+    let dump = open_bytes_owner(bytes, false).dump().unwrap();
+    assert_eq!(dump.items().len(), 10_000);
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("conditionalFormatting"))
+            .count(),
+        9_997
+    );
+    let extension = dump.items().last().unwrap();
+    assert_eq!(extension.path.as_deref(), Some("/sheet[1]/cf[1]"));
+    assert_eq!(
+        extension
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("negativeColor"))
+            .unwrap()
+            .as_text(),
+        Some("#C80064")
+    );
+}
+
+#[test]
+fn validation_survives_a_large_hidden_catalog() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>
+        <dataValidations count="1"><dataValidation type="whole" operator="greaterThan" sqref="A1:A9"><formula1>0</formula1></dataValidation></dataValidations></worksheet>"#
+    );
+    let mut names = String::from("<definedNames>");
+    for i in 1..=900 {
+        names.push_str(&format!(
+            r#"<definedName name="Test_{i}" hidden="1">Data!$A${i}</definedName>"#
+        ));
+    }
+    names.push_str("</definedNames>");
+    let file = open_bytes_owner(package_with_parts(false, &xml, &names, ""), false);
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("dataValidation"))
+    );
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("namedrange"))
+    );
+}

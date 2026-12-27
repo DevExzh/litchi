@@ -4,19 +4,20 @@ use super::{COLUMNS, NAMES, PROTECTION};
 
 /// Bring `items` into the order of their replay. Those from `required` on are
 /// the optional ones, whose labels follow the `rows` labels of the row
-/// commands. Returns the number of each item's label, or zero.
+/// commands. Also keep an interleaved order if any tab moved ahead.
 pub(super) fn arrange(
     items: &mut [BatchItem<'static>],
     required: usize,
     rows: usize,
     labels: &[Label],
     used: &[bool],
-) -> Vec<u32> {
+) -> (Vec<u32>, Vec<usize>) {
     const LONG_BAND: usize = 500;
     let optional = &labels[rows..];
     let (slots, ready) = slots(items, required, optional);
     let has_names = optional.iter().any(|l| l.what == NAMES);
     let tab_count = slots.len();
+    let mut moved = false;
     let mut tab = 1;
     let mut row = 0;
     let mut tags = vec![0_u32; items.len()];
@@ -30,6 +31,7 @@ pub(super) fn arrange(
         let mut part = 2;
         if sheet {
             tab += 1;
+            moved |= slots[tab] != i;
             keys.push((part, slots[tab], tab));
             continue;
         }
@@ -49,6 +51,7 @@ pub(super) fn arrange(
                 part = 3;
             }
         }
+        moved |= part > 2;
         keys.push((part, i, usize::MAX));
     }
     for (i, label) in optional.iter().enumerate() {
@@ -81,6 +84,38 @@ pub(super) fn arrange(
     }
     let mut from: Vec<_> = (0..items.len()).collect();
     from.sort_by_key(|&i| keys[i]);
+    let back = if moved {
+        // Restore the grid's interleaving without declaring a name
+        // after its first user. A scoped name still needs its own tab.
+        let mut old = vec![0, slots[1]];
+        old.extend(
+            items[..required]
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| (item.kind.as_deref() == Some("sheet")).then_some(i)),
+        );
+        from.iter()
+            .map(|&i| {
+                if keys[i].0 == 5 {
+                    return usize::MAX;
+                }
+                if i >= required {
+                    let label = &optional[i - required];
+                    if matches!(label.what, NAMES | COLUMNS | super::AREA | super::TITLES) {
+                        return old.get(label.sheet.max(1)).copied().unwrap_or(0) * 2 + 1;
+                    }
+                }
+                i * 2
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    permute(items, &mut tags, from);
+    (tags, back)
+}
+
+pub(super) fn permute(items: &mut [BatchItem<'static>], tags: &mut [u32], mut from: Vec<usize>) {
     // Follow the cycles in place. A second list would hold the whole batch
     // twice.
     for i in 0..from.len() {
@@ -93,7 +128,6 @@ pub(super) fn arrange(
         }
         from[at] = at;
     }
-    tags
 }
 
 /// The original slots of the tabs and the earliest tab on which each

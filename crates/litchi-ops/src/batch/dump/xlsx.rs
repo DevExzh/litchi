@@ -6,6 +6,7 @@ mod blocks;
 mod filter;
 mod omitted;
 mod order;
+mod plan;
 mod rows;
 
 use omitted::Omissions;
@@ -545,13 +546,6 @@ impl Sheets {
         if !pivots.is_empty() {
             self.omit_pivot_merges(pivots);
         }
-        let extra =
-            bars.len() + tables.len() + self.items.iter().filter(|p| p.name.is_some()).count();
-        if extra + out.items.len() > SemanticLimits::default().max_operations() {
-            crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
-        }
-        let mut styles = Vec::new();
-        let grid = blocks::prepare(out, extra, &mut styles);
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
             self.add(
                 index,
@@ -565,16 +559,21 @@ impl Sheets {
             );
         }
         out.warnings.append(&mut self.warnings);
-        let mut labels = Vec::new();
-        self.make_room(out, &mut labels);
         for index in std::mem::take(&mut self.protect) {
             let props = Props::new().with(Key::wire("protect"), true);
             self.set(index, PROTECTION, props);
         }
+        let extra = bars.len() + tables.len() + self.items.len() + self.columns.len();
+        if extra + out.items.len() > SemanticLimits::default().max_operations() {
+            crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
+        }
+        let mut styles = Vec::new();
+        let grid = blocks::prepare(out, extra, &mut styles);
+        let mut labels = Vec::new();
+        self.make_room(out, &mut labels);
         let required = out.items.len();
-        out.items
-            .reserve_exact(self.columns.len() + self.items.len());
-        for band in self.columns {
+        out.items.reserve_exact(extra + styles.len());
+        for band in std::mem::take(&mut self.columns) {
             labels.push(Label {
                 sheet: band.sheet,
                 what: COLUMNS,
@@ -597,7 +596,7 @@ impl Sheets {
                 name: None,
             })
         });
-        for pending in self.items {
+        for pending in std::mem::take(&mut self.items) {
             let sheet = pending.index;
             labels.push(Label {
                 sheet,
@@ -615,30 +614,39 @@ impl Sheets {
         bars.emit(
             out,
             &mut |sheet| self.skipped.note(sheet, RULES),
-            &mut |sheet| {
+            &mut |sheet, what| {
                 labels.push(Label {
                     sheet,
-                    what: RULES,
+                    what,
                     name: None,
                 })
             },
         );
         // Rows that main content needs the room of come first in `labels`.
         let rows = labels.len() - (out.items.len() - required);
-        let near = grid.is_some() || order::near_limit(&out.items, false);
-        let reduce = near || out.items.len() > SemanticLimits::default().max_operations();
+        let crowded = out.items.len() > SemanticLimits::default().max_operations();
+        let dependencies = labels.iter().any(|l| l.name.is_some() || l.what == TABLES);
+        let check_uses =
+            dependencies && (crowded || grid.is_some() || order::near_limit(&out.items, false));
         let mut referenced_tables = std::collections::HashSet::new();
-        let used = if reduce {
+        let used = if check_uses {
             let collect = labels.iter().any(|l| l.what == TABLES);
             book.dump_name_uses(&out.items, collect.then_some(&mut referenced_tables))
         } else {
             Vec::new()
         };
-        let tags = order::arrange(&mut out.items, required, rows, &labels, &used);
-        let skipped = &mut self.skipped;
-        let unnamed = &mut self.unnamed;
-        if reduce {
-            let (mut ranks, by_rank) = rank(
+        let (tags, back) = order::arrange(&mut out.items, required, rows, &labels, &used);
+        // An unchanged grid has already passed the grid check. Measure
+        // any new or reordered sequence in its actual replay order.
+        let changed = !labels.is_empty() || !back.is_empty();
+        let near = grid.is_some() || changed && order::near_limit(&out.items, false);
+        if near || crowded {
+            let used = if dependencies && !check_uses {
+                book.dump_name_uses(&out.items, Some(&mut referenced_tables))
+            } else {
+                used
+            };
+            let (ranks, by_rank, protected) = rank(
                 &out.items,
                 tags,
                 &mut labels,
@@ -646,35 +654,12 @@ impl Sheets {
                 &referenced_tables,
                 grid,
             );
-            trial::settle(
-                out.format,
-                &mut out.items,
-                &mut ranks,
-                near,
-                &order::history,
-                &mut |items, rank, item| {
-                    let label = &labels[by_rank[rank as usize - 1]];
-                    unnamed.extend(label.name);
-                    let list = item.props.as_ref().and_then(|p| p.get(Key::wire("merge")));
-                    if let Some(list) = list.and_then(crate::PropValue::as_text) {
-                        // A populated anchor has a command that can take its
-                        // merge, though a list for the sheet does not fit.
-                        fallback(items, label.sheet, list, skipped);
-                    } else {
-                        let count = if item.kind.as_deref() == Some("cells") {
-                            blocks::count(&item)
-                        } else {
-                            extent(&item)
-                        };
-                        let what = if label.what == USED_TABLES {
-                            TABLES
-                        } else {
-                            label.what
-                        };
-                        skipped.count_ranked(rank, label.sheet, what, count, &|| place(&item));
-                    }
-                },
-            );
+            plan::Plan {
+                labels: &labels,
+                by_rank: &by_rank,
+                sheets: &mut self,
+            }
+            .settle(out, ranks, near, protected, back);
         }
         self.skipped.emit(out);
         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
@@ -684,10 +669,6 @@ impl Sheets {
     /// commands become optional if every single row would not fit as one.
     fn make_room(&mut self, out: &mut Out, labels: &mut Vec<Label>) {
         let limit = SemanticLimits::default().max_operations();
-        let added = self.items.len() + self.columns.len() + self.protect.len();
-        if out.items.len() + added > limit {
-            crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
-        }
         let rows = |item: &BatchItem<'_>| item.path.as_deref().and_then(row_sheet);
         let expanded: usize = out
             .items
@@ -740,7 +721,11 @@ const USED_TABLES: &str = "tables used by formulas";
 const TABLES: &str = "tables";
 const AREA: &str = "print area";
 const TITLES: &str = "print titles";
-const RULES: &str = "conditional formatting details";
+pub(super) const LINKED: &str = "linked data bars";
+pub(super) const PREFIX: &str = "rules preceding linked bars";
+pub(super) const EXTENSION: &str = "data bar extensions";
+const HIDDEN: &str = "hidden names";
+pub(super) const RULES: &str = "conditional formatting details";
 const FORMATTING: &str = "cell formatting";
 const CACHES: &str = "empty text caches";
 const CELLS: &str = "cells at the worksheet XML or history limit";
@@ -759,7 +744,7 @@ fn rank(
     used: &[bool],
     tables: &std::collections::HashSet<String>,
     grid: Option<usize>,
-) -> (Vec<u32>, Vec<usize>) {
+) -> (Vec<u32>, Vec<usize>, u32) {
     // The verified prefix needs its own sheets, not every tab in the
     // source. Sheet creation alone can exhaust the history on large books.
     let required_tab = grid.map_or(usize::MAX, |prefix| {
@@ -804,6 +789,15 @@ fn rank(
         *tag = labels.len() as u32;
     }
     for (item, tag) in items.iter().zip(&tags) {
+        if *tag != 0
+            && labels[*tag as usize - 1].what == NAMES
+            && item
+                .props
+                .as_ref()
+                .is_some_and(|p| p.get(Key::wire("hidden")).is_some())
+        {
+            labels[*tag as usize - 1].what = HIDDEN;
+        }
         if item.kind.as_deref() == Some("table")
             && *tag != 0
             && item
@@ -816,22 +810,29 @@ fn rank(
             labels[*tag as usize - 1].what = USED_TABLES;
         }
     }
+    // Preserve the commands of an ordinary worksheet replay together.
+    // If that alone fails, their order here is also their fallback priority.
+    const OPTIONAL: u8 = 13;
     let class = |label: &Label| match label.what {
         "sheets" => 0,
         USED_TABLES => 1,
-        NAMES | AREA | TITLES if label.name.is_some_and(|name| used[name]) => 1,
-        CELLS => 2,
-        CACHES => 3,
-        FORMATTING | TABLES | "merged ranges" => 4,
-        AREA | TITLES | "print settings" | PROTECTION => 5,
+        NAMES | HIDDEN | AREA | TITLES if label.name.is_some_and(|name| used[name]) => 1,
+        LINKED => 2,
+        TABLES => 3,
+        "merged ranges" => 4,
         NAMES => 6,
         "data validations" => 7,
         COLUMNS => 8,
         "page breaks" => 9,
         "notes" => 10,
         ROWS => 11,
-        RULES => 12,
-        "pictures" | "shapes" => 13,
+        PREFIX | EXTENSION => 12,
+        CELLS => OPTIONAL,
+        CACHES => 14,
+        FORMATTING => 15,
+        HIDDEN => 16,
+        RULES => 17,
+        "pictures" | "shapes" => 18,
         _ => 5,
     };
     let mut by_rank: Vec<_> = (0..labels.len()).collect();
@@ -847,7 +848,8 @@ fn rank(
             tag => ranks[tag as usize - 1],
         })
         .collect();
-    (tags, by_rank)
+    let protected = by_rank.partition_point(|&i| class(&labels[i]) < OPTIONAL);
+    (tags, by_rank, protected as u32)
 }
 
 fn sheet_number(path: &str) -> Option<usize> {
