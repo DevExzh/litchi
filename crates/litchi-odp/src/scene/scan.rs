@@ -77,6 +77,8 @@ enum Frame {
     Run,
     /// An element inside a tracked run or a text control.
     InRun,
+    /// An explicit space, tab or break owns both its start and end tag.
+    Control,
     /// A subtree whose text the projection excludes.
     Opaque,
     /// An object's `svg:title`.
@@ -573,7 +575,7 @@ impl Scanner<'_> {
             Some(Frame::Run | Frame::InRun) => {
                 return self.open_run_child(ns, local, element, start, end);
             },
-            Some(Frame::Opaque) => return Ok(Frame::Opaque),
+            Some(Frame::Opaque | Frame::Control) => return Ok(Frame::Opaque),
             Some(Frame::Title | Frame::Description) => return Ok(Frame::Opaque),
             _ => {},
         }
@@ -1258,6 +1260,16 @@ impl Scanner<'_> {
                         object.object.title = text;
                     } else {
                         object.object.description = text;
+                    }
+                }
+            },
+            Frame::Control => {
+                if !empty {
+                    if let Some(piece) = self.inline.as_mut().and_then(|v| v.pieces.last_mut()) {
+                        piece.source.end = end;
+                    }
+                    if let Some(plain) = self.paragraph.as_mut().and_then(|p| p.plain.as_mut()) {
+                        plain.content_end = end;
                     }
                 }
             },

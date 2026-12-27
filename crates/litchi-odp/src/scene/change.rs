@@ -776,18 +776,7 @@ impl<'a> Planner<'a> {
                 run,
                 piece,
                 text,
-            } => {
-                let run = self
-                    .paragraph(story, *paragraph)?
-                    .runs
-                    .get(*run)
-                    .ok_or_else(|| missing("link run"))?;
-                if run.kind == RunKind::Field {
-                    return Err(unsupported("ODP field runs are computed and cannot be set"));
-                }
-                self.link_edit(run)?.pieces.push((*piece, text));
-                Ok(())
-            },
+            } => self.set_piece(story, *paragraph, *run, *piece, text),
             Change::SetFieldText {
                 story,
                 paragraph,

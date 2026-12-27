@@ -1,74 +1,60 @@
-//! Apply edits using the very same source ranges that contributed text
-//! during scanning. No offsets are inferred from decoded string lengths.
-use super::{Fragment, Result, Run, encode};
-use crate::scene::scan::Piece;
+//! Use the scanner's source ranges for direct splices and for linked
+//! text that needs to move under a formatting span.
+use super::{Fragment, Result, RunKind, StoryRef, encode, missing, unsupported};
 use std::ops::Range;
 
-fn range(parts: &[Piece], index: usize, xml: &str) -> Result<Range<usize>> {
-    let mut range = parts
-        .get(index)
-        .ok_or_else(|| super::super::missing("text piece"))?
-        .source
-        .clone();
-    // A producer may spell an empty whitespace control with a closing tag.
-    let raw = &xml[range.clone()];
-    if raw.starts_with('<')
-        && !raw.starts_with("<!")
-        && !raw.ends_with("/>")
-        && xml[range.end..].starts_with("</")
-    {
-        range.end += xml[range.end..]
-            .find('>')
-            .ok_or_else(|| super::super::invalid("missing control end tag"))?
-            + 1;
-    }
-    Ok(range)
-}
-
 impl super::Planner<'_> {
-    pub(super) fn replace_pieces(
+    pub(in crate::scene::change) fn set_piece(
         &mut self,
-        run: &Run,
-        prefix: &str,
-        edits: &[(usize, &str)],
+        story: &StoryRef,
+        paragraph: usize,
+        run: usize,
+        index: usize,
+        text: &str,
     ) -> Result<()> {
-        let parts = self.scene.sources(run);
-        for &(index, text) in edits {
-            let at = range(parts, index, self.xml)?;
-            let encoded = encode(prefix, text)?;
-            let fragment = if encoded.markup.is_empty() {
-                Fragment::Delete
-            } else if encoded.plain {
-                Fragment::Text(encoded.markup)
-            } else {
-                Fragment::Markup(encoded.markup)
-            };
-            self.push(at, fragment);
+        let para = self.paragraph(story, paragraph)?;
+        let run = para.runs.get(run).ok_or_else(|| missing("run"))?;
+        if run.kind == RunKind::Field {
+            return Err(unsupported("ODP field runs are computed and cannot be set"));
         }
+        let range = self
+            .scene
+            .sources(run)
+            .get(index)
+            .ok_or_else(|| missing("text piece"))?
+            .source
+            .clone();
+        let tag = if run.kind == RunKind::Text {
+            &para.start_tag
+        } else {
+            &run.start_tag
+        };
+        let value = encode(self.inline_prefix(tag)?, text)?;
+        let fragment = if value.markup.is_empty() {
+            Fragment::Delete
+        } else if value.plain {
+            Fragment::Text(value.markup)
+        } else {
+            Fragment::Markup(value.markup)
+        };
+        self.link_edit(run)?.pieces.push((range, fragment));
         Ok(())
     }
+}
 
-    pub(super) fn rewrite_pieces(
-        &self,
-        run: &Run,
-        body: &str,
-        prefix: &str,
-        edits: &[(usize, &str)],
-    ) -> Result<String> {
-        let parts = self.scene.sources(run);
-        let mut out = String::new();
-        let mut cursor = body.as_ptr() as usize - self.xml.as_ptr() as usize;
-        let end = cursor + body.len();
-        for &(index, text) in edits {
-            let at = range(parts, index, self.xml)?;
-            if at.start < cursor || at.end > end {
-                return Err(super::super::invalid("overlapping ODP link edits"));
-            }
-            out.push_str(&self.xml[cursor..at.start]);
-            out.push_str(&encode(prefix, text)?.markup);
-            cursor = at.end;
+pub(super) fn rewrite(
+    body: &str,
+    xml: &str,
+    mut edits: Vec<(Range<usize>, Fragment)>,
+) -> Result<String> {
+    let base = body.as_ptr() as usize - xml.as_ptr() as usize;
+    let mut cursor = base;
+    for (range, _) in &mut edits {
+        if range.start < cursor || range.end > base + body.len() {
+            return Err(super::super::invalid("overlapping ODP link edits"));
         }
-        out.push_str(&self.xml[cursor..end]);
-        Ok(out)
+        cursor = range.end;
+        *range = range.start - base..range.end - base;
     }
+    Ok(super::super::Plan { edits }.assemble(body))
 }

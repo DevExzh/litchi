@@ -148,7 +148,7 @@ impl Scanner<'_> {
         }
         if control {
             self.push_control(element, start, end, false)?;
-            return Ok(Frame::InRun);
+            return Ok(Frame::Control);
         }
         if !(ns == Some(TEXT_NS) && local == b"span") {
             self.note_object(element, start);
@@ -239,7 +239,7 @@ impl Scanner<'_> {
     ) -> Result<Frame> {
         if self.is_control(ns, local) {
             self.push_control(element, start, end, true)?;
-            return Ok(Frame::InRun);
+            return Ok(Frame::Control);
         }
         self.finish_plain();
         if !(ns == Some(TEXT_NS) && local == b"span") {

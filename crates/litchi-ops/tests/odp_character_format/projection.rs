@@ -226,3 +226,15 @@ fn multiple_replacements_preserve_their_original_boundaries() {
         assert_eq!(displayed(&replace(&saved, "  End ", "!")), "First!");
     }
 }
+
+#[test]
+fn a_control_with_a_separate_close_owns_its_entire_range() {
+    let control = r#"<text:s text:c="2"> </text:s>"#;
+    for body in forms(&format!("Read{control}docs")) {
+        let f = deck(&body);
+        let before = displayed(&f);
+        let next = replace(&f, &before, "New");
+        assert_eq!(displayed(&next), "New");
+        assert!(!markup(&next).contains("</text:s>"));
+    }
+}

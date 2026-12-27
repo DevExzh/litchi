@@ -25,7 +25,7 @@ pub(super) struct Edit<'a> {
     pub(super) inner_styles: Vec<String>,
     href: Option<&'a str>,
     title: Option<Option<&'a str>>,
-    pub(super) pieces: Vec<(usize, &'a str)>,
+    pub(super) pieces: Vec<(std::ops::Range<usize>, Fragment)>,
     pub(super) replacement: Option<&'a str>,
     pub(super) style: Option<String>,
 }
@@ -87,22 +87,17 @@ impl<'a> Planner<'a> {
         for edit in edits {
             let run = edit.run;
             let text = self.text_prefix()?;
-            // A match addresses the paragraph projection. In particular a
-            // whitespace-only run can contribute a visible space even when
-            // its own trimmed text equals the requested empty replacement.
+            // A plain splice keeps the producer's anchor spelling, even
+            // when it contains whitespace or character references.
             if !edit.pieces.is_empty()
                 && (run.kind != RunKind::Link
                     || (!self.xml[run.content.clone()].contains('<')
-                        && edit.pieces.iter().all(|(_, s)| {
-                            !s.starts_with(' ')
-                                && !s.ends_with(' ')
-                                && !s.contains(['\t', '\n', '\r'])
-                                && !s.contains("  ")
-                        })))
+                        && edit
+                            .pieces
+                            .iter()
+                            .all(|(_, f)| !matches!(f, Fragment::Markup(_)))))
             {
-                let scope = cursor.before(run.content.start)?;
-                let prefix = scope.prefix_for(TEXTNS).unwrap_or(text);
-                self.replace_pieces(run, prefix, &edit.pieces)?;
+                self.edits.extend(edit.pieces);
                 continue;
             }
             let mut scope = cursor.before(run.range.start)?;
@@ -207,7 +202,7 @@ impl<'a> Planner<'a> {
             }
             let rewritten;
             if !edit.pieces.is_empty() {
-                rewritten = self.rewrite_pieces(run, body, text, &edit.pieces)?;
+                rewritten = pieces::rewrite(body, self.xml, edit.pieces)?;
                 body = &rewritten;
             }
             writer.emit(
