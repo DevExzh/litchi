@@ -71,7 +71,7 @@ pub(crate) fn write_data_validations<W: Write>(
                 }
                 writer.write_record(
                     kind::D_VAL,
-                    &serialize_classic(rule, limits, &ranges, None)?,
+                    &serialize_classic(rule, limits, &ranges, [false; 2])?,
                 )?;
             },
             RecordKind::Extension14 => {
@@ -127,7 +127,7 @@ pub(crate) fn prepare_classic(rule: &Validation) -> Result<Vec<u8>> {
         return Err(invalid("a compiled classic rule is required"));
     }
     let ranges = validate_rule(rule)?;
-    serialize_classic(rule, crate::raw::Limits::DEFAULT, &ranges, None)
+    serialize_classic(rule, crate::raw::Limits::DEFAULT, &ranges, [false; 2])
 }
 
 pub(crate) fn write_prepared<W: Write>(
@@ -149,7 +149,7 @@ pub(crate) fn write_prepared<W: Write>(
 pub(crate) fn encode_classic_records(
     dv: &Validation,
     limits: crate::raw::Limits,
-    original: Option<&Validation>,
+    retained: [bool; 2],
 ) -> Result<Vec<u8>> {
     let ranges = validate_rule(dv)?;
     let mut out = Vec::new();
@@ -159,7 +159,7 @@ pub(crate) fn encode_classic_records(
     }
     writer.write_record(
         kind::D_VAL,
-        &serialize_classic(dv, limits, &ranges, original)?,
+        &serialize_classic(dv, limits, &ranges, retained)?,
     )?;
     Ok(out)
 }
@@ -222,14 +222,14 @@ thread_local! {
 #[cfg(test)]
 fn serialize_data_validation(dv: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
     let ranges = parse_range_list(&dv.cell_ranges)?;
-    serialize_classic(dv, limits, &ranges, None)
+    serialize_classic(dv, limits, &ranges, [false; 2])
 }
 
 fn serialize_classic(
     dv: &Validation,
     limits: crate::raw::Limits,
     ranges: &[CellRange],
-    original: Option<&Validation>,
+    retained: [bool; 2],
 ) -> Result<Vec<u8>> {
     #[cfg(test)]
     SERIALIZED_RULES.set(SERIALIZED_RULES.get() + 1);
@@ -257,7 +257,7 @@ fn serialize_classic(
         formula1_text,
         dv.string_list,
         dv.validation_type == 3,
-        original.and_then(|v| v.formula1_binary.as_ref()),
+        retained[0],
     )?;
 
     // --- formula2 ---
@@ -268,7 +268,7 @@ fn serialize_classic(
         dv.formula2.as_deref(),
         false,
         false,
-        original.and_then(|v| v.formula2_binary.as_ref()),
+        retained[1],
     )?;
 
     finish_payload(buf, limits)
@@ -342,10 +342,10 @@ fn write_biff12_formula(
     formula: Option<&str>,
     string_list: bool,
     list_source: bool,
-    previous: Option<&ParsedFormula>,
+    retained: bool,
 ) -> Result<()> {
     if let Some(binary) = compile_formula(base, binary, formula, string_list, list_source)? {
-        if previous != Some(binary.as_ref()) {
+        if !retained {
             crate::rule_formula::check(&binary).map_err(Error::InvalidFormula)?;
         }
         buf.extend_from_slice(&(binary.rgce.len() as u32).to_le_bytes());

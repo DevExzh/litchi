@@ -590,6 +590,7 @@ impl Edit {
         {
             return Err(invalid("a rule priority is already used on the worksheet"));
         }
+        let request = format;
         let mut format = format.clone();
         let base = origin(&format)?;
         for rule in &mut format.rules {
@@ -608,7 +609,10 @@ impl Edit {
             }
         }
         format
-            .classic_bytes(self.staged.raw_limits(), original.as_ref())
+            .classic_bytes(
+                self.staged.raw_limits(),
+                original.as_ref().map(|old| (old, request)),
+            )
             .map_err(map_authoring_error)
     }
 

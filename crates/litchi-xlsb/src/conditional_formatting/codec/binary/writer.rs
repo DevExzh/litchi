@@ -67,15 +67,16 @@ impl Formatting {
         Ok(out)
     }
 
-    /// Keep the binary operands of an existing rule on a style-only edit.
-    pub(crate) fn classic_bytes(&self, limits: Limits, original: Option<&Self>) -> Result<Vec<u8>> {
+    /// Compare with the existing operands before any text was recompiled
+    /// relative to a new origin.
+    pub(crate) fn classic_bytes(
+        &self,
+        limits: Limits,
+        original: Option<(&Self, &Self)>,
+    ) -> Result<Vec<u8>> {
         Self::validate_collection(std::slice::from_ref(self))?;
         let mut out = Vec::new();
-        write_single_cond_formatting(
-            &mut Encoder::new(&mut out, limits),
-            self,
-            original.filter(|old| old.ranges == self.ranges),
-        )?;
+        write_single_cond_formatting(&mut Encoder::new(&mut out, limits), self, original)?;
         Ok(out)
     }
 
@@ -90,21 +91,22 @@ impl Formatting {
 fn write_single_cond_formatting<W: Write>(
     writer: &mut Encoder<W>,
     formatting: &Formatting,
-    original: Option<&Formatting>,
+    original: Option<(&Formatting, &Formatting)>,
 ) -> Result<()> {
     writer.write_record(
         kind::BEGIN_COND_FORMATTING,
         &serialize_cond_formatting_header(formatting, writer.limits())?,
     )?;
     for (index, rule) in formatting.rules.iter().enumerate() {
-        let old = original
-            .and_then(|g| g.rules.get(index))
-            .filter(|r| r.rule_type == rule.rule_type);
+        let old = original.and_then(|(group, request)| {
+            let previous = group.rules.get(index)?;
+            Some((previous, request.rules.get(index)?))
+        });
         writer.write_record(
             kind::BEGIN_CF_RULE,
             &serialize_cf_rule(rule, writer.limits(), old)?,
         )?;
-        write_rule_visualization(writer, rule, old)?;
+        write_rule_visualization(writer, rule, old.map(|(r, _)| r))?;
         if let Some(guid) = rule.classic_extension_guid {
             writer.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0])?;
             writer.write_record(kind::CF_RULE_EXT, &serialize_rule_extension_guid(guid))?;
@@ -163,7 +165,7 @@ pub(crate) fn serialize_cond_formatting_header(
 pub(crate) fn serialize_cf_rule(
     rule: &Rule,
     limits: Limits,
-    old: Option<&Rule>,
+    old: Option<(&Rule, &Rule)>,
 ) -> Result<Vec<u8>> {
     validate_rule_metadata(rule)?;
     let parameter = effective_rule_parameter(rule)?;
@@ -180,7 +182,14 @@ pub(crate) fn serialize_cf_rule(
         0
     };
     for (index, formula) in formulas.iter().enumerate() {
-        if !old.is_some_and(|r| {
+        if !old.is_some_and(|(r, request)| {
+            // The reader may have supplied extra grouping parentheses.
+            // Trust the displayed text only for an operand we compiled.
+            if request.formulas.is_empty()
+                && let Some(text) = request.formula_texts.get(index)
+            {
+                return r.formula_texts.get(index) == Some(text);
+            }
             r.formulas.get(index) == Some(&formula.rgce)
                 && r.formula_extras.get(index).map_or(&[][..], Vec::as_slice) == formula.rgcb
         }) {

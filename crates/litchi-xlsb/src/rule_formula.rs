@@ -43,7 +43,7 @@ pub(crate) fn check_threshold(formula: &ParsedFormula) -> Result<(), &'static st
 #[test]
 fn existing_operands_survive_flag_edits_but_cannot_be_added_or_replaced() {
     use crate::conditional_formatting::{Formatting, Rule, RuleType};
-    use crate::data_validation::Validation;
+    use crate::data_validation::{Validation, edit::retained_operands};
     use crate::package::formula::text::Compiler;
     use crate::raw::Limits;
     use crate::writer::data_validation::encode_classic_records;
@@ -57,12 +57,12 @@ fn existing_operands_survive_flag_edits_but_cannot_be_added_or_replaced() {
     changed.rules[0].stop_if_true = true;
     assert!(changed.to_bytes(Limits::DEFAULT).is_err());
     changed
-        .classic_bytes(Limits::DEFAULT, Some(&source))
+        .classic_bytes(Limits::DEFAULT, Some((&source, &changed)))
         .unwrap();
     changed.rules[0].formulas[0] = operand("(A1,A2)").rgce;
     assert!(
         changed
-            .classic_bytes(Limits::DEFAULT, Some(&source))
+            .classic_bytes(Limits::DEFAULT, Some((&source, &changed)))
             .is_err()
     );
 
@@ -70,10 +70,22 @@ fn existing_operands_survive_flag_edits_but_cannot_be_added_or_replaced() {
     source.formula1_binary = Some(operand("(A1,B1)"));
     let mut changed = source.clone();
     changed.allow_blank = !source.allow_blank;
-    assert!(encode_classic_records(&changed, Limits::DEFAULT, None).is_err());
-    encode_classic_records(&changed, Limits::DEFAULT, Some(&source)).unwrap();
+    assert!(encode_classic_records(&changed, Limits::DEFAULT, [false; 2]).is_err());
+    encode_classic_records(
+        &changed,
+        Limits::DEFAULT,
+        retained_operands(&source, &changed),
+    )
+    .unwrap();
     changed.formula1_binary = Some(operand("(A1,A2)"));
-    assert!(encode_classic_records(&changed, Limits::DEFAULT, Some(&source)).is_err());
+    assert!(
+        encode_classic_records(
+            &changed,
+            Limits::DEFAULT,
+            retained_operands(&source, &changed)
+        )
+        .is_err()
+    );
 }
 
 #[test]

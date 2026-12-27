@@ -296,3 +296,49 @@ fn xlsx_checks_only_changed_operands_inside_a_group() {
         .unwrap_err();
     assert_eq!(err.property_wire(), Some("value2"));
 }
+
+#[test]
+fn xlsb_survives_recompiling_a_retained_operand() {
+    use litchi_xlsb::package::formula::text::Compiler;
+
+    let mut file = create(FileFormat::Xlsb).unwrap();
+    let placeholder = r#""abcdefgh""#;
+    for node in [
+        NewNode::wire("cf")
+            .prop(Key::wire("type"), "cellIs")
+            .prop(Key::wire("operator"), "between")
+            .prop(Key::wire("value"), "1")
+            .prop(Key::wire("value2"), placeholder),
+        NewNode::wire("dataValidation")
+            .prop(Key::wire("type"), "custom")
+            .prop(Key::wire("formula1"), placeholder),
+    ] {
+        file = file.add("/Sheet1/C1:C3", node).unwrap().file;
+    }
+    // Both token sequences have the same length, so the headers stay valid.
+    let file = replace_sheet(&file, "/xl/worksheets/sheet1.bin", |sheet| {
+        let original = Compiler::compile_shared(placeholder, 0, 2).unwrap().rgce;
+        let union = Compiler::compile_shared("(A1,B1)", 0, 2).unwrap().rgce;
+        let mut bytes = sheet.to_vec();
+        for _ in 0..2 {
+            let pos = bytes
+                .windows(original.len())
+                .position(|v| v == original)
+                .unwrap();
+            bytes[pos..pos + original.len()].copy_from_slice(&union);
+        }
+        bytes
+    });
+    for (path, key, value) in [
+        ("/Sheet1/cf[1]", "value", "2"),
+        ("/Sheet1/cf[1]", "operator", "notBetween"),
+        ("/Sheet1/cf[1]", "ref", "H2:H8"),
+        ("/Sheet1/validation[1]", "ref", "H2:H8"),
+    ] {
+        let out = file.set(path, props! {Key::wire(key) => value}).unwrap();
+        assert!(
+            out.to_bytes().unwrap() != file.to_bytes().unwrap(),
+            "{path} {key}"
+        );
+    }
+}
