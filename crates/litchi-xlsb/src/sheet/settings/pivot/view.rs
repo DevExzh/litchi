@@ -4,7 +4,7 @@ use crate::raw::{Encoder, Kind, Limits, kind::*};
 use litchi_sheet::{
     Rect,
     pivot::{
-        AxisType, Create, ItemType, View,
+        AxisType, Create, ItemType, Layout, Settings, SortType, View,
         fields::{AxisField, AxisItem, Subtotal},
     },
 };
@@ -95,51 +95,97 @@ fn axis(out: &mut Writer, fields: &[AxisField], items: &[AxisItem], row: bool) -
     }
     Ok(())
 }
-pub(super) fn root(
-    name: &str,
-    id: u32,
-    request: &Create,
-    compact: bool,
-    outline: bool,
-) -> Result<Vec<u8>> {
-    let settings = &request.settings;
-    // BrtBeginSXView. Excel uses version 3 with data on columns,
-    // a default data position, a single page field per line and indent 1.
-    let mut payload = vec![
-        3, 81, 64, 0, 240, 5, 11, 0, 208, 0, 0, 0, 2, 0, 8, 3, 255, 255, 255, 255, 1, 0, 0, 0, 0,
-        0, 0, 0,
-    ];
-    payload[2] |= u8::from(!request.show_drill.unwrap_or(true)) << 4;
-    payload[5] |= (u8::from(settings.row_grand_totals.unwrap_or(true)) << 5)
-        | (u8::from(settings.col_grand_totals.unwrap_or(true)) << 6);
-    payload[6] |= u8::from(settings.grand_total_caption.is_some()) << 4;
-    payload[8] |= (u8::from(compact) * 9) | (u8::from(outline) * 6);
-    word(&mut payload, id);
-    wide(&mut payload, name)?;
-    wide(&mut payload, "Values")?;
-    if let Some(g) = &settings.grand_total_caption {
-        wide(&mut payload, g)?
+/// The members of a report that do not follow from its fields.
+pub(super) struct Frame {
+    /// The fixed members of BrtBeginSXView before the cache number.
+    pub(super) head: [u8; 28],
+    /// The heading of several values.
+    pub(super) caption: Option<String>,
+    /// The encoded texts after the caption of the grand total.
+    pub(super) tail: Vec<u8>,
+    /// The complete style record of a stored report.
+    pub(super) style: Vec<u8>,
+    /// Complete records that follow the style.
+    pub(super) extensions: Vec<u8>,
+    /// The caption of the grand total is only that of the saved cells.
+    pub(super) shown_total: bool,
+}
+
+impl Default for Frame {
+    /// Excel uses version 3 with data on columns, a default data position, a
+    /// single page field per line and indent 1.
+    fn default() -> Self {
+        Self {
+            head: [
+                3, 81, 64, 0, 240, 5, 11, 0, 208, 0, 0, 0, 2, 0, 8, 3, 255, 255, 255, 255, 1, 0, 0,
+                0, 0, 0, 0, 0,
+            ],
+            caption: Some("Values".into()),
+            tail: Vec::new(),
+            style: Vec::new(),
+            extensions: Vec::new(),
+            shown_total: false,
+        }
     }
-    Ok(payload)
+}
+
+impl Frame {
+    pub(super) fn new(request: &Create) -> Self {
+        let mut frame = Self::default();
+        frame.head[2] |= u8::from(!request.show_drill.unwrap_or(true)) << 4;
+        frame.set_layout(request.settings.layout.unwrap_or(Layout::Compact));
+        frame
+    }
+
+    /// Whether new fields are compact or outlined, and the drop zones.
+    pub(super) fn set_layout(&mut self, layout: Layout) {
+        self.head[8] = (self.head[8] & !31) | layout_bits(layout);
+    }
+
+    fn root(&self, name: &str, id: u32, settings: &Settings) -> Result<Vec<u8>> {
+        let mut head = self.head;
+        head[5] = (head[5] & !0x60)
+            | (u8::from(settings.row_grand_totals.unwrap_or(true)) << 5)
+            | (u8::from(settings.col_grand_totals.unwrap_or(true)) << 6);
+        let total = settings
+            .grand_total_caption
+            .as_ref()
+            .filter(|_| !self.shown_total);
+        head[6] = (head[6] & !0x18)
+            | (u8::from(self.caption.is_some()) << 3)
+            | (u8::from(total.is_some()) << 4);
+        let mut payload = head.to_vec();
+        word(&mut payload, id);
+        wide(&mut payload, name)?;
+        for text in self.caption.iter().chain(total) {
+            wide(&mut payload, text)?;
+        }
+        payload.extend_from_slice(&self.tail);
+        Ok(payload)
+    }
+}
+
+pub(super) fn layout_bits(layout: Layout) -> u8 {
+    match layout {
+        Layout::Classic => 0,
+        Layout::Compact => 31,
+        Layout::Outline => 22,
+        Layout::Tabular => 16,
+    }
 }
 
 pub(super) fn encode(
     name: &str,
     id: u32,
     view: &View,
+    frame: &Frame,
     request: &Create,
     area: Rect,
     limits: Limits,
 ) -> Result<Vec<u8>> {
     let range = super::bounds(area);
     let mut out = Writer::new(vec![], limits);
-    let mut payload = root(
-        name,
-        id,
-        request,
-        view.fields[0].compact,
-        view.fields[0].outline,
-    )?;
+    let mut payload = frame.root(name, id, &request.settings)?;
     add(&mut out, BEGIN_SX_VIEW, &payload)?;
     payload.clear();
     for n in range {
@@ -167,14 +213,29 @@ pub(super) fn encode(
                 _ => 0,
             } | (u8::from(f.data_field.unwrap_or(false)) * 8),
         );
-        payload.extend([u8::from(f.default_subtotal), 0, u8::from(f.compact) << 4]);
+        payload.extend([
+            u8::from(f.default_subtotal),
+            0,
+            (u8::from(f.compact) << 4) | (u8::from(f.name.is_some()) << 5),
+        ]);
         for n in [
             f.num_fmt_id.unwrap_or(0),
-            0x0004_801f | (u32::from(f.outline) << 6) | (u32::from(f.subtotal_top) << 8),
+            0x801f
+                | (u32::from(f.outline) << 6)
+                | (u32::from(f.subtotal_top) << 8)
+                | match f.sort_type {
+                    SortType::Manual => 0,
+                    SortType::Ascending => 0x3000,
+                    SortType::Descending => 0x1000,
+                }
+                | (u32::from(f.include_new_items_in_filter != Some(true)) << 18),
             10,
             u32::MAX,
         ] {
             word(&mut payload, n);
+        }
+        if let Some(name) = &f.name {
+            wide(&mut payload, name)?;
         }
         add(&mut out, BEGIN_SXVD, &payload)?;
         if !f.items.is_empty() {
@@ -239,7 +300,7 @@ pub(super) fn encode(
         pair(&mut out, BEGIN_SXDI, &payload, END_SXDI)?;
     }
     add(&mut out, END_SXDIS, &[])?;
-    {
+    if frame.style.is_empty() {
         let s = request.style();
         payload.clear();
         let mut flags = 0;
@@ -262,6 +323,10 @@ pub(super) fn encode(
         )?;
         add(&mut out, TABLE_STYLE_CLIENT, &payload)?;
     }
-    add(&mut out, END_SX_VIEW, &[])?;
-    Ok(out.finish())
+    // The stored records are complete, with their headers.
+    let mut out = out.finish();
+    out.extend_from_slice(&frame.style);
+    out.extend_from_slice(&frame.extensions);
+    Encoder::new(&mut out, limits).write_record(END_SX_VIEW, &[])?;
+    Ok(out)
 }

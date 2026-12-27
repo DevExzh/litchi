@@ -5,8 +5,9 @@ use super::{
     remove::Existing, settings, source, target, unsupported, view,
 };
 
+use litchi_ooxml_common::excel_key;
 use litchi_opc::constants::relationship_type as rt;
-use litchi_sheet::pivot::{PivotFieldRole, Settings};
+use litchi_sheet::pivot::Settings;
 
 impl Package {
     /// Change a worksheet report at the zero-based sheet and pivot indexes.
@@ -63,7 +64,7 @@ impl Package {
         }
         settings::validate(&book, &old, &request.settings)?;
         if old.report.settings.layout.is_none()
-            && (rebuild || !settings::style_only(&request.settings))
+            && (fields || !settings::style_only(&request.settings))
         {
             return Err(unsupported(
                 "pivot field records or cache headings are missing, invalid or too large to read",
@@ -80,9 +81,19 @@ impl Package {
             let table = &old.report.table;
             let limits = stage.raw_limits();
             let mut change = std::mem::replace(&mut request.settings, old.report.settings.clone());
-            let kept = stored::read(&stage, &book, &old, request, &change)?;
+            let (kept, mut frame) = stored::read(&stage, &book, &grid, &old, request, &change)?;
             let mut source = source::read(&book, sheet, request)?;
-            source.set_refresh(old.report.refresh_on_load.unwrap_or(false), [3, 8, 3]);
+            let versions = book.pivot_cache_definition(table.cache_id).map(|cache| {
+                [
+                    cache.version_created,
+                    cache.version_last_refresh,
+                    cache.version_refreshable_min,
+                ]
+            });
+            source.set_refresh(
+                old.report.refresh_on_load.unwrap_or(false),
+                versions.unwrap_or(super::NEW),
+            );
             if old.changed_axes(request) && change.default_subtotal.is_none() {
                 change.default_subtotal = change.subtotals.take();
             }
@@ -91,13 +102,17 @@ impl Package {
             // presentation patch, including an explicit clear.
             s.blank_rows = None;
             s.repeat_labels = None;
-            s.layout = change.layout.or(s.layout);
+            if let Some(layout) = change.layout {
+                s.layout = Some(layout);
+                frame.set_layout(layout);
+            }
             s.subtotals = change.subtotals;
             s.default_subtotal = change.default_subtotal;
             s.row_grand_totals = change.row_grand_totals.or(s.row_grand_totals);
             s.col_grand_totals = change.col_grand_totals.or(s.col_grand_totals);
             if change.grand_total_caption.is_some() {
                 s.grand_total_caption = change.grand_total_caption.take();
+                frame.shown_total = false;
             }
             let new = Grid::build(&source, request, &kept, request.position.unwrap_or(anchor))?;
             let source_area = (source.sheet == sheet).then_some(source.area);
@@ -145,7 +160,15 @@ impl Package {
                 stage.touch(&old.uri);
                 old.release_cache(&mut stage, &book)?;
             }
-            let encoded = view::encode(&table.name, id, &new.view, request, new.areas[0], limits)?;
+            let encoded = view::encode(
+                &table.name,
+                id,
+                &new.view,
+                &frame,
+                request,
+                new.areas[0],
+                limits,
+            )?;
             stage.replace_blob(&old.uri, encoded)?;
             let presentation = Settings {
                 name: change.name,
@@ -174,31 +197,21 @@ impl Package {
     }
 }
 
+/// Whether two names are those of one field.
+fn same(a: &str, b: &str) -> bool {
+    a == b || excel_key(a) == excel_key(b)
+}
+
 impl Existing {
     #[inline(never)]
     fn changed_axes(&self, r: &Create) -> bool {
-        let t = &self.report.table;
-        let different = |names: &[String], fields: &[PivotFieldRole]| {
-            names.len() != fields.len() || names.iter().zip(fields).any(|(n, f)| *n != f.field_name)
-        };
-
-        different(&r.rows, &t.row_fields)
-            || different(&r.cols, &t.column_fields)
-            || different(&r.filters, &t.filter_fields)
+        !r.same_axes(&self.report.table, same)
     }
 
     fn changed(&self, r: &Create) -> bool {
-        let t = &self.report.table;
         !r.source.is_empty()
             || r.position
                 .is_some_and(|p| !self.report.occupied_area().is_ok_and(|a| a.start() == p))
-            || self.changed_axes(r)
-            || r.values.len() != t.data_fields.len()
-            || r.values
-                .iter()
-                .zip(&t.data_fields)
-                .any(|((name, sub), old)| {
-                    *name != old.field_name || sub.to_pivot_value_function() != old.function
-                })
+            || !r.same_fields(&self.report.table, same)
     }
 }

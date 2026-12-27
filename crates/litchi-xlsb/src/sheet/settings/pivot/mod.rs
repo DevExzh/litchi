@@ -67,6 +67,9 @@ fn encodable(request: &Create, adding: bool) -> Result<()> {
     Ok(())
 }
 
+/// The versions that create, refresh and may refresh a new cache.
+const NEW: [u8; 3] = [3, 8, 3];
+
 fn bounds(area: Rect) -> [u32; 4] {
     [
         area.start().row().get(),
@@ -94,7 +97,8 @@ impl Package {
         let uri = stage.worksheet(sheet)?;
         let book = stage.workbook()?;
         let (target, ordinal) = target(&book, sheet)?;
-        let source = source::read(&book, sheet, request)?;
+        let mut source = source::read(&book, sheet, request)?;
+        source.set_refresh(false, NEW);
         let anchor = request.anchor(sheet, &source)?;
         let mut names = std::collections::HashSet::new();
         for view in book.pivot_views() {
@@ -118,6 +122,7 @@ impl Package {
             &name,
             id,
             &grid.view,
+            &view::Frame::new(request),
             request,
             grid.areas[0],
             stage.raw_limits(),

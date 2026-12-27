@@ -301,6 +301,12 @@ fn controls(
     name: &str,
     id: u32,
 ) -> Result<Option<&'static str>> {
+    // Slicers and timelines name a cache by a number of their own, if it has one.
+    let own = book
+        .pivot_cache_definition(id)
+        .and_then(|cache| cache.ext14.as_ref())
+        .map_or(0, |ext| ext.cache_id.cast_unsigned());
+    let id = if own == 0 { id } else { own };
     let mut control = None;
     let wanted = super::excel_key(name);
     let tab = uses::tab(stage, book, sheet)?;

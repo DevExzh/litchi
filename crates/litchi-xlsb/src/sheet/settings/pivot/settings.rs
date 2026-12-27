@@ -274,13 +274,7 @@ impl Existing {
                     bit(&mut payload[5], 32, change.row_grand_totals);
                     bit(&mut payload[5], 64, change.col_grand_totals);
                     if let Some(layout) = change.layout {
-                        payload[8] = (b[8] & !31)
-                            | match layout {
-                                Layout::Classic => 0,
-                                Layout::Compact => 31,
-                                Layout::Outline => 22,
-                                Layout::Tabular => 16,
-                            };
+                        payload[8] = (b[8] & !31) | super::view::layout_bits(layout);
                     }
                     if b[5] != payload[5] || b[8] != payload[8] {
                         refresh = Some(if b[8] != payload[8] {
