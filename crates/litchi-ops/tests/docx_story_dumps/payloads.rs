@@ -134,7 +134,38 @@ fn ranges_and_note_numbers_must_pair() {
             .unwrap()
             .replace("sepa", "sep&#97;")
     );
-    super::admission::refuses(both, "block/2", "reference");
+    super::admission::refuses(both.clone(), "block/2", "reference");
+    // The entry that refers is at fault wherever it stands.
+    for order in [
+        ["block/1", "block/2", "footnotes/n"],
+        ["block/1", "footnotes/n", "block/2"],
+        ["footnotes/n", "block/2", "block/1"],
+    ] {
+        let mut items = import(both.clone());
+        let mut props = litchi_ops::Props::new();
+        for key in order {
+            props = props.with(
+                litchi_ops::Key::wire(key),
+                both[key].as_str().unwrap().to_owned(),
+            );
+        }
+        items.last_mut().unwrap().props = Some(props);
+        let error = blank().batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.property_wire(), Some("block/2"), "{order:?}");
+    }
+    for order in [["block/1", "block/2"], ["block/2", "block/1"]] {
+        let mut items = import(block(note));
+        let mut props = litchi_ops::Props::new();
+        for key in order {
+            props = props.with(
+                litchi_ops::Key::wire(key),
+                block(note)["block/1"].as_str().unwrap().to_owned(),
+            );
+        }
+        items.last_mut().unwrap().props = Some(props);
+        let error = blank().batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.property_wire(), Some("block/1"), "{order:?}");
+    }
     let control =
         r#"<w:sdt><w:sdtPr><w:id w:val="4"/></w:sdtPr><w:sdtContent><w:r/></w:sdtContent></w:sdt>"#;
     for props in [
