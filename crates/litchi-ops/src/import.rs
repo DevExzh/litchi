@@ -954,7 +954,7 @@ fn digits(bytes: &[u8], index: &mut usize) -> usize {
 /// Whether a number field is already the canonical `xsd:double` spelling a
 /// workbook stores verbatim: no `+`, no superfluous leading zero, digits on
 /// both sides of a point, and not negative zero.
-fn canonical_number(field: &str) -> bool {
+pub(crate) fn canonical_number(field: &str) -> bool {
     let unsigned = field.strip_prefix('-').unwrap_or(field);
     let mantissa = unsigned
         .split_once(['e', 'E'])
