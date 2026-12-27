@@ -330,3 +330,29 @@ fn cut_array_is_named_at_the_failing_item() {
         Some("B8:C9")
     );
 }
+
+#[test]
+fn intact_shared_formulas_rebase_the_mixed_reference() {
+    use litchi_xls::formula_metadata::{Cell, Range};
+    let mut builder = litchi_xls::Builder::new();
+    let index = builder.add_worksheet("Data").unwrap();
+    let cells = [Cell::new(1, 1), Cell::new(2, 1)];
+    builder
+        .write_shared_formula(
+            index,
+            Range::try_new(1, 1, 2, 1).unwrap(),
+            cells[0],
+            "$A2*2",
+            &cells,
+        )
+        .unwrap();
+    let source = open_owner(&builder.build().unwrap().to_bytes().unwrap(), true);
+    let result = source.apply(shift("/Data/B2", "down")).unwrap();
+    let book = reopen(result.file());
+    for (path, reference) in [("/Data/B3", "$A2"), ("/Data/B4", "$A3")] {
+        let expression = property(&book, path, "formula").unwrap();
+        assert!(expression.contains(reference), "{path} {expression}");
+    }
+    let error = source.apply(shift("/Data/B3", "down")).unwrap_err();
+    assert!(error.message().contains("shared formula"));
+}

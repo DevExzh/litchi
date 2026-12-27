@@ -110,32 +110,38 @@ impl Band {
         Ok(())
     }
 
-    // A shared formula has one template for every cell. A relative
-    // reference is safe when its whole target moves by the same distance.
-    fn shared(self, tokens: &[u8], span: Span, owner: Area) -> Result<()> {
+    // One template serves the entire group. Rebase an offset only when
+    // the targets of all its instances move together (or all stay put).
+    fn shared(self, tokens: &mut [u8], span: Span, owner: Area) -> Result<()> {
         let fail = || refused("shift cannot preserve a relative shared formula");
         let Span::Cell { row, column } = span else {
             return Err(fail());
         };
         let r = binary::read_u16_le_at(tokens, row)?;
         let c = binary::read_u16_le_at(tokens, column)?;
-        if c & 0xc000 != 0xc000 {
+        let target =
+            |a, b| crate::formula::resolve_shared_reference(r, c, Some((a, b))).map_err(|_| fail());
+        let (a, x) = target(owner.first_row, owner.first_column)?;
+        let (b, y) = target(owner.last_row, owner.last_column)?;
+        let refs = Area::new(a, x & 255, b, y & 255);
+        if a > b || x > y || (self.touches(refs) && !self.whole(refs)) {
             return Err(fail());
         }
-        let target = Area {
-            first_row: owner.first_row.wrapping_add(r),
-            last_row: owner.last_row.wrapping_add(r),
-            first_column: (owner.first_column + c % 256) % 256,
-            last_column: (owner.last_column + c % 256) % 256,
+        self.moved(Area::cell(b, y & 255))?.ok_or_else(fail)?;
+        let origin = self.moved(owner)?.ok_or_else(fail)?;
+        let dest = self.moved(refs)?.ok_or_else(fail)?;
+        let row_value = if c & 0x8000 == 0 {
+            dest.first_row
+        } else {
+            dest.first_row.wrapping_sub(origin.first_row)
         };
-        if target.first_row > target.last_row
-            || target.first_column > target.last_column
-            || self.touches(target) != self.touches(owner)
-            || (self.touches(target) && !self.whole(target))
-        {
-            return Err(fail());
-        }
-        Ok(())
+        let col_value = if c & 0x4000 == 0 {
+            dest.first_column
+        } else {
+            dest.first_column.wrapping_sub(origin.first_column) & 255
+        };
+        write_formula_u16(tokens, row, row_value)?;
+        write_formula_u16(tokens, column, c & 0xff00 | col_value)
     }
 
     fn whole(self, area: Area) -> bool {

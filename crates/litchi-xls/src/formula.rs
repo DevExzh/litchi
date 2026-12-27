@@ -1426,7 +1426,7 @@ fn write_quoted_char(out: &mut impl fmt::Write, character: char) -> Result<(), (
     .map_err(|_error| ())
 }
 
-fn resolve_shared_reference(
+pub(crate) fn resolve_shared_reference(
     row: u16,
     column_flags: u16,
     origin: Option<(u16, u16)>,
