@@ -12,7 +12,7 @@ use std::ops::Range;
 
 mod dimensions;
 mod table;
-pub use dimensions::{FormulaResult, Layout, Line, Resize, ResultCell};
+pub use dimensions::{FormulaResult, Layout, Line, OutdatedResult, Resize, ResultCell};
 mod page;
 mod pivot;
 pub(crate) mod print;
@@ -63,7 +63,7 @@ pub struct Edit {
     staged: Staged,
     options: EditOptions,
     /// Formulas that need a new result, in tab, row and column order.
-    outdated: Vec<ResultCell>,
+    outdated: Vec<OutdatedResult>,
     /// Worksheets and tables whose records were copied without reading them fully.
     copied: Vec<litchi_opc::PackURI>,
 }

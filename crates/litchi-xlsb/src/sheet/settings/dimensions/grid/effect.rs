@@ -42,8 +42,13 @@ pub(super) struct Name {
 // Functions of [MS-XLS] 2.5.198.17, which [MS-XLSB] shares. The first group
 // skips blank cells and ignores the order of its arguments. The second also
 // pairs the cells of several areas, which must keep the same shape.
-const AGGREGATES: [u16; 13] = [0, 4, 5, 6, 7, 12, 46, 169, 183, 227, 325, 326, 344];
-const PAIRED: [u16; 5] = [228, 345, 482, 483, 484];
+const AGGREGATES: [u16; 13] = [0, 4, 5, 6, 7, 12, 46, 169, 183, 227, LARGE, SMALL, SUBTOTAL];
+const PAIRED: [u16; 5] = [228, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS];
+const LARGE: u16 = 325;
+const SMALL: u16 = 326;
+const SUBTOTAL: u16 = 344;
+const SUMIFS: u16 = 482;
+const AVERAGEIFS: u16 = 484;
 const SUMIF: u16 = 345;
 const AVERAGEIF: u16 = 483;
 const HLOOKUP: u16 = 101;
@@ -88,8 +93,7 @@ const FUTURE: &str = "\
 
 /// Those that skip blank cells and ignore the order.
 const FUTURE_AGGREGATES: &str = "\
-    AGGREGATE PERCENTILE.EXC PERCENTILE.INC QUARTILE.EXC QUARTILE.INC RANK.AVG RANK.EQ SKEW.P \
-    STDEV.P STDEV.S VAR.P VAR.S";
+    SKEW.P STDEV.P STDEV.S VAR.P VAR.S";
 
 /// The name of a newer function that a token stands for.
 pub(super) fn future<'a>(context: &'a Context, token: &Token) -> Option<&'a str> {
@@ -434,8 +438,14 @@ impl Shift<'_> {
         if own > count {
             return false;
         }
+        // The operands from the area on are one argument each.
+        let position = count - own;
         if AGGREGATES.contains(&index) {
-            return true;
+            return match index {
+                LARGE | SMALL => position == 0,
+                SUBTOTAL => position > 0,
+                _ => true,
+            };
         }
         let args: Vec<_> = tokens[..end]
             .iter()
@@ -453,15 +463,32 @@ impl Shift<'_> {
         if index == NAMED {
             // The first operand is the name of the function.
             let name = future(self.context, first).unwrap_or_default();
-            return FUTURE_AGGREGATES.split(' ').any(|n| n == name)
-                || !moves && matches!(name, "CONCAT" | "MODE.SNGL");
+            return match name {
+                "PERCENTILE.EXC" | "PERCENTILE.INC" | "QUARTILE.EXC" | "QUARTILE.INC" => {
+                    position == 1
+                },
+                "RANK.AVG" | "RANK.EQ" => position == 2,
+                // The next one can be the position to look for.
+                "AGGREGATE" => position == 3,
+                "CONCAT" | "MODE.SNGL" => !moves,
+                _ => FUTURE_AGGREGATES.split(' ').any(|n| n == name),
+            };
         }
         if args.iter().any(|((t, _), _)| matches!(t, Token::Name(_))) {
             return false;
         }
         if index == if self.rows { VLOOKUP } else { HLOOKUP } {
             // Only the searched line grows; the picked one keeps its number.
-            return !moves;
+            return !moves && position == 1;
+        }
+        // A blank condition matches other cells than none does.
+        let is_condition = |position: usize| match index {
+            SUMIF | AVERAGEIF => position == 1,
+            SUMIFS | AVERAGEIFS => position > 0 && position.is_multiple_of(2),
+            _ => false,
+        };
+        if (args.iter().rev().enumerate()).any(|(i, ((t, _), _))| is_area(t) && is_condition(i)) {
+            return false;
         }
         let mut areas = args.iter().filter(|((t, _), _)| is_area(t)).map(|(_, u)| u);
         PAIRED.contains(&index)

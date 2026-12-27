@@ -68,6 +68,8 @@ pub(crate) fn eval_lcm(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
             }
             let number = match to_number(value) {
                 Some(n) => n,
+                // Excel takes a blank cell as 0.
+                None if matches!(value, CellValue::Empty) => 0.0,
                 None => return Ok(()),
             };
             if number < 0.0 {
@@ -514,6 +516,10 @@ mod tests {
         let args = vec![num_expr(4.0), num_expr(6.0)];
         let result = eval_lcm(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Int(12));
+        // A blank cell counts as 0.
+        let args = vec![num_expr(4.0), Expr::Literal(CellValue::Empty)];
+        let result = eval_lcm(ctx, "Sheet1", &args).unwrap();
+        assert_eq!(result, CellValue::Int(0));
     }
 
     #[test]

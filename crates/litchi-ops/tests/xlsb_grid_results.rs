@@ -77,7 +77,8 @@ fn book(cells: &[(&str, &str, Option<f64>)]) -> File {
                 .flatten();
             if let Some((_, _, result)) = result {
                 let tail = 12 + 2 * word(8) as usize;
-                let p = [&p[..8], &result.to_le_bytes(), &p[tail..]].concat();
+                // Excel does not mark formulas for a calculation on load.
+                let p = [&p[..8], &result.to_le_bytes(), &[0, 0], &p[tail + 2..]].concat();
                 writer.write_record(kind::FMLA_NUM, &p).unwrap();
             } else {
                 writer.write_record(r.kind(), p).unwrap();
@@ -199,11 +200,74 @@ fn an_edit_that_changes_an_unreadable_formula_names_its_cell() {
     let before = seed.to_bytes().unwrap();
     let error = seed.remove("/Sheet1/row[2]").unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
-    assert!(error.message().contains("Sheet1!C2,"), "{error}");
+    assert!(error.message().contains("Sheet1!C3,"), "{error}");
     assert_eq!(seed.to_bytes().unwrap(), before);
     // The formula itself can leave with its row.
     let after = seed.remove("/Sheet1/row[3]").unwrap();
     assert_eq!(cached(&after, "/Sheet1/C1").as_deref(), Some("5"));
+}
+
+#[test]
+fn an_edit_replaces_only_results_that_the_calculation_reproduces() {
+    let cells = [("A1", "2", None), ("A2", "3", None)];
+    // The stored result is not the sum, so the calculation cannot be trusted.
+    let seed = book(&[&cells[..], &[("C5", "SUM(A1:A2)", Some(6.))]].concat());
+    let error = seed.remove("/Sheet1/row[2]").unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+    assert!(error.message().contains("Sheet1!C5,"), "{error}");
+    assert!(error.message().contains("differs"), "{error}");
+    // The edit cannot change this one, so nothing is compared.
+    let after = seed.add("/Sheet1", row(1)).unwrap().into_file();
+    assert_eq!(cached(&after, "/Sheet1/C6").as_deref(), Some("6"));
+    // A formula without a result yet, and one that Excel calculates anyway.
+    let new = book(&cells)
+        .set("/Sheet1/C5", props! {Key::wire("formula") => "SUM(A1:A2)"})
+        .unwrap()
+        .set("/Sheet1/D5", props! {Key::wire("value") => 6.0})
+        .unwrap()
+        .set("/Sheet1/D5", props! {Key::wire("formula") => "SUM(A1:A2)"})
+        .unwrap();
+    let after = new.remove("/Sheet1/row[2]").unwrap();
+    assert_eq!(cached(&after, "/Sheet1/C4").as_deref(), Some("2"));
+    assert_eq!(cached(&after, "/Sheet1/D4").as_deref(), Some("2"));
+}
+
+#[test]
+fn new_blank_and_deleted_cells_change_results_as_in_excel() {
+    let cells = [
+        ("A1", "2", None),
+        ("A2", "3", None),
+        ("A3", "1", None),
+        ("B2", "1", None),
+    ];
+    for (formula, result, at_column, want) in [
+        ("LCM(A1:A3)", 6., false, Some("0")),
+        ("LOOKUP(1,B1:B3,A1:A3)", 3., true, Some("#REF!")),
+        // The engine does not calculate it before the edit.
+        ("LOOKUP(2,1/(B1:B3=1),A1:A3)", 3., true, None),
+        ("SUMPRODUCT(LARGE(A1:A3,1))", 3., false, Some("3")),
+        // A blank position is an error, which is not calculated here.
+        ("SUMPRODUCT(LARGE(A1:A3,A1:A3))", 6., false, None),
+        ("SUMPRODUCT(SMALL(A1:A3,A1:A3))", 6., false, None),
+    ] {
+        let seed = book(&[&cells[..], &[("F9", formula, Some(result))]].concat());
+        let after = if at_column {
+            seed.remove("/Sheet1/col[B]")
+        } else {
+            seed.add("/Sheet1", row(1)).map(|v| v.into_file())
+        };
+        let found = after.as_ref().ok().and_then(|file| {
+            cached(
+                file,
+                if at_column {
+                    "/Sheet1/E9"
+                } else {
+                    "/Sheet1/F10"
+                },
+            )
+        });
+        assert_eq!(found.as_deref(), want, "{formula}");
+    }
 }
 
 #[test]
@@ -245,7 +309,7 @@ fn a_changed_name_only_matters_to_formulas_that_use_it() {
         Some("SUM(Data)")
     );
     let error = used.remove("/Sheet1/row[2]").unwrap_err();
-    assert!(error.message().contains("Sheet1!C4"), "{error}");
+    assert!(error.message().contains("Sheet1!C5"), "{error}");
 }
 
 #[test]

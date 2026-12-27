@@ -915,6 +915,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.
+- `LCM` counts a blank cell as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
 - `SUMIF` and `AVERAGEIF` accept an area to add up that has another size than the area with the criteria. As in Excel, only its first cell counts.
 - XLSX row and column edits are refused when a shape or picture links to a cell that moves, instead of leaving that link at the old cell.
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.

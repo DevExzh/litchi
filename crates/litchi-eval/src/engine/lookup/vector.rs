@@ -95,6 +95,14 @@ pub(crate) fn eval_lookup(
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
+    // A calculated error is no vector, unlike a cell that contains one.
+    if !matches!(
+        args[1],
+        Expr::Reference { .. } | Expr::Range(_) | Expr::Name(_)
+    ) && let [CellValue::Error(_)] = lookup_vector.values.as_slice()
+    {
+        return Ok(lookup_vector.values[0].clone());
+    }
     let result = result_vector.as_ref().unwrap_or(&lookup_vector);
     let keys = &lookup_vector.values;
     if !is_1d(&lookup_vector) || !is_1d(result) || result.values.len() != keys.len() {
@@ -324,6 +332,17 @@ mod tests {
         match result {
             CellValue::Error(e) => assert_eq!(e, "#DIV/0!"),
             _ => panic!("Expected #DIV/0!, got {:?}", result),
+        }
+        // An error in place of the vector, but not one inside it.
+        let error = CellValue::Error("#REF!".to_string());
+        engine.add_range("Sheet1", 5, 1, 5, 1, vec![error.clone()]);
+        for (vector, want) in [
+            (Expr::Literal(error), "#REF!"),
+            (range_expr("Sheet1", 5, 1, 5, 1), "#N/A"),
+        ] {
+            let args = vec![Expr::Literal(CellValue::Int(1)), vector];
+            let result = eval_lookup(ctx, "Sheet1", &args).unwrap();
+            assert_eq!(result, CellValue::Error(want.to_string()));
         }
     }
 

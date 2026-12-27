@@ -194,21 +194,36 @@ impl Xlsb {
 
     /// Give the formulas whose results the edit changes their new results.
     /// The others keep theirs, whether or not they can be calculated here.
+    ///
+    /// The engine must first calculate the result that such a formula had
+    /// before the edit. If it does not, it would not give the result that
+    /// Excel gives after the edit either.
     fn settle(&self, edit: &mut Edit) -> Result<()> {
-        let cells = edit.outdated_results();
-        if cells.is_empty() {
+        let outdated = edit.outdated_results();
+        if outdated.is_empty() {
             return Ok(());
         }
         #[cfg(feature = "eval")]
         let results = {
+            use crate::calc::Trust;
+            // Excel itself does not rely on the results of marked formulas.
+            let mut known: Vec<_> = outdated.iter().filter(|v| !v.is_marked).collect();
+            known.sort_unstable_by_key(|v| v.former);
+            let cells: Vec<_> = known.iter().map(|v| v.former).collect();
+            let trust = crate::calc::compare(&crate::File::Xlsb(self.clone()), &cells)?;
+            let mut pairs = known.iter().zip(trust);
+            if let Some((v, trust)) = pairs.find(|(_, trust)| *trust != Trust::Agrees) {
+                return Err(grid_error(edit.result_error(**v, trust == Trust::Differs)));
+            }
+            let cells: Vec<_> = outdated.iter().map(|v| v.cell).collect();
             let preview = self.adopt_package(edit.preview().map_err(grid_error)?)?;
-            crate::calc::results(&crate::File::Xlsb(preview), cells)?
+            crate::calc::results(&crate::File::Xlsb(preview), &cells)?
                 .iter()
                 .map(|value| value.as_ref().and_then(write::refresh::cache_value))
                 .collect::<Vec<_>>()
         };
         #[cfg(not(feature = "eval"))]
-        let results = vec![None; cells.len()];
+        let results = vec![None; outdated.len()];
         edit.store_results(&results).map_err(grid_error)
     }
 

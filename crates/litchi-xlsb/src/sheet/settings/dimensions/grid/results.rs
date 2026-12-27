@@ -8,7 +8,7 @@
 )]
 
 use super::effect::{ANCHOR, Name, OFFSET, future, is_own_name};
-use super::{Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
+use super::{Action, Edit, Encoder, Error, Records, Result, Shift, get, kind, outside, refused};
 use crate::cell_values::CellError;
 use crate::formula::{BinaryOperator, Parser, TableColumns, TableRowType, Token, ptg_types};
 use crate::package::formula::SupportingLink;
@@ -19,6 +19,19 @@ use std::ops::Range;
 
 /// A formula cell: zero-based tab, row and column.
 pub type ResultCell = (usize, u32, u32);
+
+/// A formula whose stored result an edit of whole lines made outdated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OutdatedResult {
+    /// The cell of the formula.
+    pub cell: ResultCell,
+    /// The same cell before the edit.
+    pub former: ResultCell,
+    /// The formula was already marked to be recalculated when the workbook
+    /// opens, so its stored result says nothing.
+    pub is_marked: bool,
+}
 
 /// The result to store with a formula.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,12 +64,47 @@ pub(super) struct Effects {
     texts: BTreeSet<u64>,
     /// Formulas that need a new result, see [`pack`].
     cells: BTreeSet<u64>,
+    /// Formulas that are recalculated when the workbook opens.
+    marked: BTreeSet<u64>,
 }
 
 impl Shift<'_> {
     #[cold]
-    pub(super) fn unknown_result(&self, (sheet, row, column): ResultCell) -> Error {
-        unknown_result(self.context.worksheet_names.get(sheet), row, column)
+    pub(super) fn unknown_result(&self, cell: ResultCell) -> Error {
+        result_error(&self.context.worksheet_names, self.former(cell), false)
+    }
+
+    /// Where a cell was before the edit.
+    fn former(&self, (sheet, mut row, mut column): ResultCell) -> ResultCell {
+        let line = if self.rows { &mut row } else { &mut column };
+        let n = *line;
+        if sheet == self.sheet {
+            *line = match self.action {
+                Action::Insert if n >= self.at => n.saturating_sub(self.count),
+                Action::Delete if n >= self.at => n + self.count,
+                Action::Move(to) if n == to => self.at,
+                Action::Move(to) if (self.at..to).contains(&n) => n + 1,
+                Action::Move(to) if n > to && n <= self.at => n - 1,
+                _ => n,
+            };
+        }
+        (sheet, row, column)
+    }
+
+    /// The noted formulas by tab, row and column.
+    pub(super) fn outdated(&self, effects: Effects) -> Vec<OutdatedResult> {
+        let mut cells: Vec<_> = (effects.cells.iter())
+            .map(|&packed| {
+                let cell = unpack(packed);
+                OutdatedResult {
+                    cell,
+                    former: self.former(cell),
+                    is_marked: effects.marked.contains(&packed),
+                }
+            })
+            .collect();
+        cells.sort_unstable_by_key(|v| v.cell);
+        cells
     }
 
     /// Add every formula that reads a cell or name with a new result.
@@ -87,9 +135,10 @@ impl Shift<'_> {
                 break;
             }
         }
-        self.collect(edit.staged.blob(book)?, usize::MAX, &mut graph)?;
+        let marked = &mut effects.marked;
+        self.collect(edit.staged.blob(book)?, usize::MAX, &mut graph, marked)?;
         for (uri, sheet) in sheets {
-            self.collect(edit.staged.blob(uri)?, *sheet, &mut graph)?;
+            self.collect(edit.staged.blob(uri)?, *sheet, &mut graph, marked)?;
         }
         graph.spread(effects);
         for node in &graph.nodes {
@@ -102,7 +151,15 @@ impl Shift<'_> {
         Ok(())
     }
 
-    fn collect(&self, data: &[u8], sheet: usize, graph: &mut Graph) -> Result<()> {
+    fn collect(
+        &self,
+        data: &[u8],
+        sheet: usize,
+        graph: &mut Graph,
+        marked: &mut BTreeSet<u64>,
+    ) -> Result<()> {
+        /// Bit fAlwaysCalc of GrbitFmla, [MS-XLSB] 2.5.97.3.
+        const ALWAYS_CALC: u8 = 2;
         let mut row = 0;
         let mut names = 0;
         for record in Records::new(data, self.limits) {
@@ -121,7 +178,12 @@ impl Shift<'_> {
                 },
                 kind::SHR_FMLA | kind::ARR_FMLA => Target::Group((sheet, get(p, 0)?, get(p, 8)?)),
                 kind::FMLA_NUM | kind::FMLA_STRING | kind::FMLA_BOOL | kind::FMLA_ERROR => {
-                    Target::Cell((sheet, row, get(p, 0)?))
+                    let column = get(p, 0)?;
+                    let flags = flags_at(k, p)?.and_then(|at| p.get(at));
+                    if flags.is_some_and(|flags| flags & ALWAYS_CALC != 0) {
+                        marked.insert(pack(sheet, row, column));
+                    }
+                    Target::Cell((sheet, row, column))
                 },
                 _ => continue,
             };
@@ -426,41 +488,31 @@ impl Effects {
     pub(super) fn any(&self) -> bool {
         !self.cells.is_empty() || !self.texts.is_empty() || self.names.iter().any(|n| n.changed)
     }
+}
 
-    /// The noted formulas by tab, row and column.
-    pub(super) fn into_cells(self) -> Vec<ResultCell> {
-        let mut cells: Vec<u64> = self
-            .cells
-            .into_iter()
-            .map(|cell| {
-                let (sheet, row, column) = unpack(cell);
-                ((sheet as u64) << 34) + (u64::from(row) << 14) + u64::from(column)
-            })
-            .collect();
-        cells.sort_unstable();
-        cells
-            .into_iter()
-            .map(|n| {
-                (
-                    (n >> 34) as usize,
-                    (n >> 14) as u32 & 0xf_ffff,
-                    n as u32 & 0x3fff,
-                )
-            })
-            .collect()
-    }
+/// The offset of the flags in a record of a formula cell, `None` for others.
+fn flags_at(k: crate::raw::Kind, p: &[u8]) -> Result<Option<usize>> {
+    Ok(match k {
+        kind::FMLA_STRING => Some(12usize.saturating_add((get(p, 8)? as usize).saturating_mul(2))),
+        kind::FMLA_NUM => Some(16),
+        kind::FMLA_BOOL | kind::FMLA_ERROR => Some(9),
+        _ => None,
+    })
 }
 
 #[cold]
-fn unknown_result(sheet: Option<&String>, row: u32, column: u32) -> Error {
-    let sheet = sheet.map_or("", String::as_str);
+fn result_error(names: &[String], (sheet, row, column): ResultCell, differs: bool) -> Error {
+    let sheet = names.get(sheet).map_or("", String::as_str);
     let cell =
         litchi_sheet::Cell::at(row, column).map_or_else(|_| String::new(), |c| c.to_string());
+    let why = if differs {
+        "whose stored result differs from the one calculated here; refresh the stored results first if they are out of date"
+    } else {
+        "which cannot be calculated here"
+    };
     Error::GridDependency {
-        reason: format!(
-            "the edit changes the result of the formula in {sheet}!{cell}, which cannot be calculated here"
-        )
-        .into_boxed_str(),
+        reason: format!("the edit changes the result of the formula in {sheet}!{cell}, {why}")
+            .into_boxed_str(),
         placement: false,
     }
 }
@@ -470,8 +522,22 @@ impl Edit {
     ///
     /// Give each a new result with [`Self::store_results`] before committing.
     #[must_use]
-    pub fn outdated_results(&self) -> &[ResultCell] {
+    pub fn outdated_results(&self) -> &[OutdatedResult] {
         &self.outdated
+    }
+
+    /// The refusal for one of [`Self::outdated_results`] that cannot be
+    /// calculated, or whose result before the edit `differs` from the stored one.
+    #[must_use]
+    pub fn result_error(&self, outdated: OutdatedResult, differs: bool) -> Error {
+        match self.staged.workbook() {
+            Ok(book) => result_error(
+                &book.formula_context.worksheet_names,
+                outdated.former,
+                differs,
+            ),
+            Err(error) => error,
+        }
     }
 
     /// The edited package with its outdated results, to calculate them.
@@ -492,7 +558,7 @@ impl Edit {
         }
         let mut results = self.outdated.iter().zip(results).peekable();
         let mut parts = Vec::new();
-        while let Some(&(&(sheet, ..), _)) = results.peek() {
+        while let Some(sheet) = results.peek().map(|(v, _)| v.cell.0) {
             let uri = self.staged.worksheet(sheet)?;
             let data = self.staged.blob(&uri)?;
             let limits = self.staged.raw_limits();
@@ -502,20 +568,14 @@ impl Edit {
             while let Some(record) = records.next() {
                 let r = record?;
                 let p = r.payload();
-                let flags = match r.kind() {
-                    kind::ROW_HDR => {
-                        row = get(p, 0)?;
-                        continue;
-                    },
-                    kind::FMLA_STRING => {
-                        12usize.saturating_add((get(p, 8)? as usize).saturating_mul(2))
-                    },
-                    kind::FMLA_NUM => 16,
-                    kind::FMLA_BOOL | kind::FMLA_ERROR => 9,
-                    _ => continue,
+                if r.kind() == kind::ROW_HDR {
+                    row = get(p, 0)?;
+                }
+                let Some(flags) = flags_at(r.kind(), p)? else {
+                    continue;
                 };
                 let cell = (sheet, row, get(p, 0)?);
-                let Some((_, result)) = results.next_if(|(c, _)| **c == cell) else {
+                let Some((outdated, result)) = results.next_if(|(v, _)| v.cell == cell) else {
                     continue;
                 };
                 let mut value = p.get(..8).ok_or_else(outside)?.to_vec();
@@ -543,21 +603,14 @@ impl Edit {
                         value.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
                         kind::FMLA_STRING
                     },
-                    _ => {
-                        let book = self.staged.workbook()?;
-                        return Err(unknown_result(
-                            book.formula_context.worksheet_names.get(sheet),
-                            cell.1,
-                            cell.2,
-                        ));
-                    },
+                    _ => return Err(self.result_error(*outdated, false)),
                 };
                 value.extend_from_slice(p.get(flags..).ok_or_else(outside)?);
                 out.extend_from_slice(&data[from..r.offset()]);
                 Encoder::new(&mut out, limits).write_record(k, &value)?;
                 from = records.offset();
             }
-            if results.peek().is_some_and(|(cell, _)| cell.0 == sheet) {
+            if results.peek().is_some_and(|(v, _)| v.cell.0 == sheet) {
                 return Err(refused("a formula with an outdated result is missing"));
             }
             out.extend_from_slice(&data[from..]);
@@ -600,8 +653,9 @@ mod tests {
                 "{first} {last} {area:?}"
             );
         }
+        let cells: BTreeSet<_> = effects.cells.into_iter().map(unpack).collect();
         assert_eq!(
-            effects.into_cells(),
+            Vec::from_iter(cells),
             [(0, 4, 7), (0, row, column), (2, 3, 0)]
         );
     }

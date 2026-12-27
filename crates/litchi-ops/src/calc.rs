@@ -84,7 +84,7 @@ mod attempts;
 #[cfg(feature = "xlsb")]
 mod outdated;
 #[cfg(feature = "xlsb")]
-pub(crate) use outdated::results;
+pub(crate) use outdated::{Trust, compare, results};
 #[cfg(test)]
 mod tests;
 

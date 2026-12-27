@@ -1,6 +1,6 @@
 //! New results for formulas whose stored ones an edit made outdated.
 
-use super::{Grid, Options, Value, strip_prefix};
+use super::{Grid, Options, Stored, Value, strip_prefix};
 use crate::{File, Result};
 use std::sync::{Mutex, PoisonError};
 
@@ -39,6 +39,40 @@ impl Outdated<'_> {
 /// column order. The other formulas supply the results they store. A formula
 /// the engine cannot calculate has none.
 pub(crate) fn results(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Option<Value>>> {
+    Ok(calculate(file, cells)?.1)
+}
+
+/// How the engine fares with a formula and its stored result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Trust {
+    /// It calculates the stored result, or there is none to compare with.
+    Agrees,
+    Differs,
+    /// It cannot calculate the formula.
+    Unknown,
+}
+
+/// Compare the stored results of formulas, given as for [`results`], with
+/// calculated ones. Only where they agree can the engine give the formula a
+/// new result that Excel gives too.
+pub(crate) fn compare(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Trust>> {
+    let (grid, values) = calculate(file, cells)?;
+    let tolerance = Options::new().tolerance;
+    let mut found = Vec::with_capacity(cells.len());
+    for (&cell, value) in cells.iter().zip(values) {
+        found.push(match (value, grid.cached(cell)?) {
+            (None, _) => Trust::Unknown,
+            (Some(value), Some(stored)) if !value.agrees(stored, tolerance) => Trust::Differs,
+            _ => Trust::Agrees,
+        });
+    }
+    Ok(found)
+}
+
+fn calculate<'f>(
+    file: &'f File,
+    cells: &'f [(usize, u32, u32)],
+) -> Result<(Grid<'f>, Vec<Option<Value>>)> {
     let mut grid = Grid::new(file, &Options::new().max_cells(MAX_CELLS), false)?;
     let mut rows = 1;
     if let File::Xlsb(book) = file {
@@ -54,12 +88,9 @@ pub(crate) fn results(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Op
         let (values, last) = &mut *progress;
         for &cell in &cells[values.len()..] {
             // The reader gives some formulas as their stored values only.
-            match grid.is_formula(cell).and_then(|known| {
-                if known {
-                    grid.resolve(&evaluator, cell, *last)
-                } else {
-                    Ok(None)
-                }
+            match grid.formula(cell).and_then(|known| match known {
+                Some(_) => grid.resolve(&evaluator, cell, *last),
+                None => Ok(None),
             }) {
                 Ok(value) => values.push(value),
                 Err(_) if !*last => break,
@@ -72,15 +103,19 @@ pub(crate) fn results(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Op
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
     values.resize(cells.len(), None);
-    Ok(values)
+    drop(evaluator);
+    Ok((grid, values))
 }
 
 impl Grid<'_> {
-    fn is_formula(&self, (sheet, row, column): (usize, u32, u32)) -> Result<bool> {
+    fn formula(&self, (sheet, row, column): (usize, u32, u32)) -> Result<Option<&Stored>> {
         let formulas = &self.sheet(sheet)?.formulas;
-        Ok(formulas
-            .binary_search_by_key(&(row, column), |(row, column, _)| (*row, *column))
-            .is_ok())
+        let found = formulas.binary_search_by_key(&(row, column), |(r, c, _)| (*r, *c));
+        Ok(found.ok().map(|at| &formulas[at].2))
+    }
+
+    fn cached(&self, cell: (usize, u32, u32)) -> Result<Option<&Value>> {
+        Ok(self.formula(cell)?.and_then(|v| v.cached.as_ref()))
     }
 }
 
@@ -112,30 +147,36 @@ fn lost(formula: &str) -> Option<String> {
         let mut quote = None;
         let mut word = 0;
         // The name of each open call and whether it has a deleted argument.
+        // An operator between areas passes the error on.
         let mut calls: Vec<(usize, usize, bool)> = Vec::new();
-        let mut argument = 0;
         for (at, ch) in formula.char_indices() {
             if quote == Some(ch) {
                 quote = None;
             } else if quote.is_none() {
                 match ch {
                     '"' | '\'' => quote = Some(ch),
-                    '(' => {
-                        calls.push((word, at, false));
-                        argument = at + 1;
-                    },
-                    ',' | ')' => {
-                        let is_lost = formula[argument..at].trim().ends_with(LOST);
-                        argument = at + 1;
+                    '(' => calls.push((word, at, false)),
+                    '#' if formula[at..].starts_with(LOST) => {
                         if let Some(call) = calls.last_mut() {
-                            call.2 |= is_lost;
+                            call.2 = true;
                         }
-                        if ch == ')'
-                            && let Some((start, open, true)) = calls.pop()
-                            && is_in(AREA_FUNCTIONS, &formula[start..open])
-                        {
-                            formula.replace_range(start..=at, LOST);
-                            continue 'again;
+                    },
+                    ')' => {
+                        if let Some((start, open, true)) = calls.pop() {
+                            let name = &formula[start..open];
+                            if is_in(AREA_FUNCTIONS, name) {
+                                formula.replace_range(start..=at, LOST);
+                                continue 'again;
+                            }
+                            if let Some(call) = calls.last_mut() {
+                                // It can return an array with errors in it.
+                                if name.eq_ignore_ascii_case("IF")
+                                    && is_in(AREA_FUNCTIONS, &formula[call.0..call.1])
+                                {
+                                    return None;
+                                }
+                                call.2 |= name.is_empty();
+                            }
                         }
                     },
                     _ => {},
@@ -238,6 +279,13 @@ mod tests {
                 "IF(COUNTIF(A1:A3,\"#REF!\"),#REF!,1)",
                 Some("IF(COUNTIF(A1:A3,\"#REF!\"),#REF!,1)"),
             ),
+            ("LOOKUP(2,1/((#REF!=\"a\")*1),A1:A3)", Some("#REF!")),
+            (
+                "MATCH(SUM(#REF!),A1:A3,0)",
+                Some("MATCH(SUM(#REF!),A1:A3,0)"),
+            ),
+            ("MATCH(1,IF(#REF!=2,1),0)", None),
+            ("IF((#REF!),\"#REF!\",1)", Some("IF((#REF!),\"#REF!\",1)")),
             ("FILTER(#REF!,A1:A3)", None),
         ] {
             assert_eq!(lost(formula).as_deref(), want, "{formula}");

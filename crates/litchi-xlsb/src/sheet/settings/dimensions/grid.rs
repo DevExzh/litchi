@@ -8,7 +8,7 @@ mod records;
 mod reorder;
 mod results;
 use results::Effects;
-pub use results::{FormulaResult, ResultCell};
+pub use results::{FormulaResult, OutdatedResult, ResultCell};
 
 use super::{
     Edit, Encoder, Error, Limits, Records, Result, column_slot, emit, height, kind, read_u32_le_at,
@@ -474,7 +474,7 @@ impl Shift<'_> {
             }
             if effects.any() {
                 self.spread(edit, &sheets, &tables, &main, &mut effects)?;
-                edit.outdated = effects.into_cells();
+                edit.outdated = self.outdated(effects);
             }
             let mut calc = edit.staged.workbook()?.calc().clone();
             calc.set_opt(crate::calc::Opts::FULL_ON_LOAD, true)?;
