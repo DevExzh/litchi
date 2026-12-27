@@ -18,8 +18,6 @@
 //! span. Collapsed bookmarks, ambiguous interactions
 //! and replacements that erase a metacharacter raise typed refusals.
 
-mod timing;
-
 use super::{Error, Refusal, Result, TextKind, drawing_payload, record_type};
 use crate::consts::RecordType;
 use crate::package::Error as PackageError;

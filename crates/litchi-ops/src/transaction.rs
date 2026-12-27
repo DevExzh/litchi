@@ -3289,10 +3289,17 @@ impl Edit {
                 RunState::PptShapes(run) => run.shape_plan(_target, _props, &self.limits),
                 _ => handle.shape_plan(_target, _props, &self.limits),
             };
-            if planned.is_err() {
+            let planned = if planned.is_err() {
                 // Preserve an earlier deferred native failure's wire index.
                 self.flush_pending()?;
-            }
+                // The run can have changed the text that this command replaces.
+                let File::Ppt(handle) = &self.current else {
+                    return Err(pending());
+                };
+                handle.shape_plan(_target, _props, &self.limits)
+            } else {
+                planned
+            };
             let Some(mut plan) = planned? else {
                 return Ok(None);
             };

@@ -79,6 +79,7 @@ pub use runs::language::TextLanguage;
 pub use runs::{
     CharacterRun, ParagraphFormat, RunFormat, TextLink, TextRuns, TextStyle, paragraphs,
 };
+pub use timing::TextEffects;
 
 const PPT_HEADER_LEN: usize = 8;
 const OFFICEART_SP_CONTAINER: u16 = 0xF004;

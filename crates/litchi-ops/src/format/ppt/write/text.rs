@@ -25,6 +25,15 @@ pub(super) fn property_error(key: &str, fallback: Error) -> Error {
         .with_property_wire(key.to_owned())
 }
 
+pub(super) fn lost_effect() -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "the text edit would lose an animation target",
+    )
+    .with_property_wire("text")
+    .with_format(FileFormat::Ppt)
+}
+
 pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Error {
     use litchi_ppt::package::edit::Error::Native;
     use litchi_ppt::slide_order::{Error::Refused, Refusal};
@@ -39,11 +48,7 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
                 )
             ) =>
         {
-            (
-                "text",
-                "the text edit would lose an animation target",
-                Code::UnsupportedProperty,
-            )
+            return lost_effect();
         },
         Native(Refused(Refusal::UnsupportedElement {
             element:

@@ -13,6 +13,9 @@ mod paragraphs;
 #[path = "ppt_property_roundtrip/timing.rs"]
 mod timing;
 
+#[path = "ppt_property_roundtrip/effect_edits.rs"]
+mod effect_edits;
+
 #[path = "ppt_property_roundtrip/repeated_keys.rs"]
 mod repeated_keys;
 

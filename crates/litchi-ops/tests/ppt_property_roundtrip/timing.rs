@@ -1,10 +1,10 @@
 //! The Office fixture has three effects, one per body paragraph.
 use super::{TEXT, open, set};
 use litchi_ops::{BatchItem, File, Key, NewNode, Placement, Props};
-const BODY: &str = "/slide[2]/shape[2]";
+pub(super) const BODY: &str = "/slide[2]/shape[2]";
 const FIRST: &str = "/slide[2]/shape[2]/paragraph[1]";
 
-fn ranges(file: &File) -> Vec<(u32, u32)> {
+pub(super) fn ranges(file: &File) -> Vec<(u32, u32)> {
     let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
     let pres = package.presentation().unwrap();
     let slide = pres.slide_at(1).unwrap().unwrap();
@@ -67,8 +67,10 @@ fn changed_paragraph_lengths_move_the_corresponding_effects() {
     let source = open(TEXT);
     let shorter = set(&source, FIRST, &["text=Short"]);
     assert_eq!(ranges(&shorter), [(0, 6), (6, 27), (27, 45)]);
+    // PowerPoint cannot play an effect on two paragraphs. The first part of
+    // a split paragraph keeps it.
     let split = set(&source, FIRST, &["text=One\nTwo"]);
-    assert_eq!(ranges(&split), [(0, 8), (8, 29), (29, 47)]);
+    assert_eq!(ranges(&split), [(0, 4), (8, 29), (29, 47)]);
     let other = set(
         &source,
         "/slide[2]/shape[1]/paragraph[1]",

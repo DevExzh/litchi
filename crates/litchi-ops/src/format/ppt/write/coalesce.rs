@@ -54,6 +54,7 @@ pub(crate) struct SceneCache {
     pictures: Box<[Option<usize>]>,
     fills: Option<Arc<[Fill]>>,
     images: Option<Arc<litchi_ppt::presentation::PictureIndex>>,
+    effects: Arc<litchi_ppt::text_edit::TextEffects>,
 }
 
 /// One direct shape or placeholder assignment admitted for a coalesced run.
@@ -448,6 +449,7 @@ pub(crate) fn shape_plan(
             placeholders: placeholders.into_boxed_slice(),
             pictures: pictures.into_boxed_slice(),
             fills: None,
+            effects: Arc::new(litchi_ppt::text_edit::TextEffects::read(&selected)),
         });
     }
     let Some(cached) = scene.as_mut() else {
@@ -632,6 +634,14 @@ pub(crate) fn shape_plan(
         .text
         .as_deref()
         .is_some_and(|text| current_text.as_deref() != Some(text));
+    // Refuse the text before the command joins a run. Warning mode can then
+    // leave out this property alone.
+    if text_changed
+        && let Some((before, after)) = current_text.as_deref().zip(values.text.as_deref())
+        && !cached.effects.survive(shape.id(), before, after)
+    {
+        return Err(super::text::authored_key(super::text::lost_effect(), props));
+    }
     let original_text = (file.signature() == crate::format::signature::Signature::Signed)
         .then(|| current_text.map(|text| text.into_owned()))
         .flatten();

@@ -916,6 +916,9 @@ fn rewrite_outline(
     rebuild(document, &data).map(Some).map_err(Into::into)
 }
 
+/// A rewritten body, and its text before and after the change.
+type Spliced = (Vec<u8>, (Vec<u16>, Vec<u16>));
+
 /// The UTF-16 length of a body's text.
 pub(crate) fn text_units(records: &[&[u8]]) -> Result<usize> {
     for record in records {
@@ -951,18 +954,18 @@ pub(crate) fn splice(
     text: &str,
     limits: InteractionLimits,
 ) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
-    let mapping = std::cell::OnceCell::new();
+    let texts = std::cell::OnceCell::new();
     let (mut slide, document) = rewrite(source, document, persist_id, id, &|records| {
         let Some((bytes, change)) = splice_body(records, range.clone(), text, limits)? else {
             return Ok(None);
         };
-        mapping
+        texts
             .set(change)
             .map_err(|_| Error::Refused(Refusal::AmbiguousTextbox))?;
         Ok(Some(bytes))
     })?;
-    if let Some(change) = mapping.get() {
-        super::timing::single(source, &mut slide, id, change)?;
+    if let Some(texts) = texts.get() {
+        super::timing::single(source, &mut slide, id, texts)?;
     }
     Ok((slide, document))
 }
@@ -972,7 +975,7 @@ fn splice_body(
     range: std::ops::Range<usize>,
     value: &str,
     limits: InteractionLimits,
-) -> Result<Option<(Vec<u8>, super::body::TextChange)>> {
+) -> Result<Option<Spliced>> {
     let body = parse_body(records.iter().copied(), limits)?;
     let old = body.text.encode_utf16().collect::<Vec<_>>();
     let selected = old
@@ -1037,7 +1040,7 @@ fn splice_body(
         &encoded,
         &change,
     )
-    .map(|data| Some((data, change)))
+    .map(|data| Some((data, (old, units))))
 }
 
 /// Apply a direct style without disturbing other atoms or shortening the

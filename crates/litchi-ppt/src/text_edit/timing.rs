@@ -3,7 +3,8 @@
 //! levels, not offsets. Only VisualShapeAtom text targets have positions.
 use super::{Error, Refusal, Result, ShapeTextRewrite, body::TextChange};
 use crate::{RecordType as T, record_wire as wire};
-use std::collections::{BTreeMap, HashMap};
+
+mod paragraphs;
 
 fn unsafe_range() -> Error {
     Error::Refused(Refusal::TextRangeDependency {
@@ -11,15 +12,19 @@ fn unsafe_range() -> Error {
     })
 }
 
-/// Borrow the original if only outline text changed. Copy the slide only
-/// when there is a field to patch. This preserves producer-specific tags.
-pub(super) fn adjust(
-    source: &[u8],
-    staged: &mut Option<Vec<u8>>,
-    lookup: &mut dyn FnMut(u32, usize, usize) -> Result<Option<(usize, usize)>>,
-) -> Result<()> {
-    let page = staged.as_deref().unwrap_or(source);
-    let mut patches = Vec::new();
+/// A text target of the slide: its shape, where the range is stored in
+/// the slide record, and the range.
+#[derive(Debug)]
+struct Target {
+    shape: u32,
+    at: usize,
+    range: (usize, usize),
+    sized: bool,
+}
+
+/// The text targets in the payload of a slide, by shape.
+fn targets(page: &[u8]) -> Result<Vec<Target>> {
+    let mut found = Vec::new();
     walk(page, 0, &mut |atom| {
         // Other target kinds use the same fields for chart indices, sound
         // references or reserved data.
@@ -27,45 +32,101 @@ pub(super) fn adjust(
             return Ok(());
         }
         let word = |i| litchi_core::binary::read_u32_le(atom, i).map_err(|_| unsafe_range());
-        let id = word(8)?;
-        let (a, b) = (word(12)? as usize, word(16)? as usize);
-        if let Some((left, right)) = lookup(id, a, b)?
-            && (left, right) != (a, b)
-        {
-            if atom.len() != 20 || right > i32::MAX as usize {
-                return Err(unsafe_range());
-            }
-            patches.push((
-                atom.as_ptr().addr() - page.as_ptr().addr() + 12,
-                left as u32,
-                right as u32,
-            ));
-        }
+        found.push(Target {
+            shape: word(8)?,
+            at: atom.as_ptr().addr() - page.as_ptr().addr() + 12 + wire::HEADER_LEN,
+            range: (word(12)? as usize, word(16)? as usize),
+            sized: atom.len() == 20,
+        });
         Ok(())
     })?;
-    for (at, left, right) in patches {
+    found.sort_by_key(|t| t.shape);
+    Ok(found)
+}
+
+/// Copy the slide only when there is a field to patch. This preserves
+/// producer-specific tags.
+fn adjust(
+    source: &[u8],
+    staged: &mut Option<Vec<u8>>,
+    targets: &[Target],
+    id: u32,
+    units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
+) -> Result<()> {
+    let targets = of_shape(targets, id);
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let (old, new) = units();
+    let places = paragraphs::follow(&old, &new, &ranges(targets));
+    for (target, range) in targets.iter().zip(places) {
+        let (left, right) = range.ok_or_else(unsafe_range)?;
+        if (left, right) == target.range {
+            continue;
+        }
+        if !target.sized || right > i32::MAX as usize {
+            return Err(unsafe_range());
+        }
         let slide = staged.get_or_insert_with(|| source.to_vec());
-        slide[at..at + 4].copy_from_slice(&left.to_le_bytes());
-        slide[at + 4..at + 8].copy_from_slice(&right.to_le_bytes());
+        let at = target.at;
+        slide[at..at + 4].copy_from_slice(&(left as u32).to_le_bytes());
+        slide[at + 4..at + 8].copy_from_slice(&(right as u32).to_le_bytes());
     }
     Ok(())
 }
 
-fn walk(record: &[u8], depth: usize, visit: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
+/// The text effects of one slide, to see whether they can follow a new text
+/// before it is written.
+#[derive(Debug, Default)]
+pub struct TextEffects(Vec<Target>);
+
+impl TextEffects {
+    /// Read the effects of `slide`. Damaged timing records count as none.
+    #[must_use]
+    pub fn read(slide: &crate::Slide<'_>) -> Self {
+        Self(targets(slide.record().data.as_slice()).unwrap_or_default())
+    }
+
+    /// Whether every effect on the text of `shape` has a paragraph left when
+    /// `before` becomes `after`.
+    #[must_use]
+    pub fn survive(&self, shape: u32, before: &str, after: &str) -> bool {
+        let ranges = ranges(of_shape(&self.0, shape));
+        ranges.is_empty() || {
+            let units = |s: &str| s.replace('\n', "\u{b}").encode_utf16().collect::<Vec<_>>();
+            paragraphs::follow(&units(before), &units(after), &ranges)
+                .iter()
+                .all(Option::is_some)
+        }
+    }
+}
+
+fn of_shape(targets: &[Target], id: u32) -> &[Target] {
+    let from = targets.partition_point(|t| t.shape < id);
+    let to = targets.partition_point(|t| t.shape <= id);
+    &targets[from..to]
+}
+
+fn ranges(targets: &[Target]) -> Vec<(usize, usize)> {
+    targets.iter().map(|t| t.range).collect()
+}
+
+fn walk(payload: &[u8], depth: usize, visit: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
     if depth > 128 {
         return Err(unsafe_range());
     }
-    for r in wire::children(record)? {
-        let r = r?;
+    for r in wire::sequence(payload)? {
         let ty = wire::record_type(r)?;
         match T::from(ty) {
             T::VisualShapeAtom => visit(wire::payload(r)?)?,
-            T::ProgTags | T::BinaryTagData | T::AnimationInfo => walk(r, depth + 1, visit)?,
+            T::ProgTags | T::BinaryTagData | T::AnimationInfo => {
+                walk(wire::payload(r)?, depth + 1, visit)?
+            },
             T::ProgBinaryTag if crate::slide_order::tag_version(wire::payload(r)?) == Some(10) => {
-                walk(r, depth + 1, visit)?
+                walk(wire::payload(r)?, depth + 1, visit)?
             },
             _ if (0xf125..=0xf145).contains(&ty) && wire::record_version(r)? == 15 => {
-                walk(r, depth + 1, visit)?
+                walk(wire::payload(r)?, depth + 1, visit)?
             },
             _ => {},
         }
@@ -73,110 +134,34 @@ fn walk(record: &[u8], depth: usize, visit: &mut dyn FnMut(&[u8]) -> Result<()>)
     Ok(())
 }
 
-/// A whole-body replacement can move a complete paragraph. When the
-/// paragraphs form a permutation, keep the effects in their original
-/// sequence and point each one at its new position.
-enum Mapping {
-    Changes(TextChange, Vec<u16>),
-    Moved(Vec<(usize, usize, usize)>),
-}
-
-impl Mapping {
-    fn new(item: &ShapeTextRewrite<'_>) -> Self {
-        let old = TextChange::units(item.kind, item.before);
-        let new = TextChange::units(item.after_kind, item.after);
-        if old.len() == new.len()
-            && old.contains(&13)
-            && let Some(moved) = permutation(&old, &new)
-        {
-            return Self::Moved(moved);
-        }
-        Self::Changes(TextChange::for_timing(&old, new), old)
-    }
-
-    fn bounds(&self, a: usize, b: usize) -> Option<(usize, usize)> {
-        match self {
-            Self::Changes(change, old) => change
-                .replaced_paragraph(old, a, b)
-                .or_else(|| change.animation(a, b)),
-            Self::Moved(moved) => {
-                let &(start, end, to) =
-                    moved.get(moved.partition_point(|&(_, end, _)| end <= a))?;
-                (a < b && b <= end).then(|| (to + (a - start), to + (b - start)))
-            },
-        }
-    }
-}
-
-fn permutation(old: &[u16], new: &[u16]) -> Option<Vec<(usize, usize, usize)>> {
-    let mut positions = HashMap::new();
-    let mut at = 0;
-    for part in new.split(|&c| c == 13) {
-        if positions.insert(part, at).is_some() {
-            return None;
-        }
-        at += part.len() + 1;
-    }
-    let mut moved: Vec<(usize, usize, usize)> = Vec::new();
-    at = 0;
-    for part in old.split(|&c| c == 13) {
-        let to = positions.remove(part)?;
-        let end = at + part.len() + 1;
-        if let Some((prev, last, base)) = moved.last_mut()
-            && *base + (at - *prev) == to
-        {
-            *last = end;
-        } else {
-            moved.push((at, end, to));
-        }
-        at = end;
-    }
-    positions.is_empty().then_some(moved)
-}
-
 pub(super) fn grouped(
     source: &[u8],
     staged: &mut Option<Vec<u8>>,
     updates: &[ShapeTextRewrite<'_>],
 ) -> Result<()> {
-    // Most slides have no timed text. Only index edits when a text
-    // target is found, and build each shape's mapping at most once.
-    let mut index = None;
-    adjust(source, staged, &mut |id, a, b| {
-        let (ids, mappings) = index.get_or_insert_with(|| {
-            let mut ids = BTreeMap::new();
-            for (i, item) in updates.iter().enumerate() {
-                ids.insert(item.shape_id, i);
-            }
-            let mut mappings = Vec::new();
-            mappings.resize_with(updates.len(), || None);
-            (ids, mappings)
-        });
-        let Some(&i) = ids.get(&id) else {
-            return Ok(None);
-        };
-        let item = &updates[i];
-        let cache = &mut mappings[i];
-        let range = match item.mapping {
-            Some(change) => change.animation(a, b),
-            None => cache.get_or_insert_with(|| Mapping::new(item)).bounds(a, b),
-        };
-        range.map(Some).ok_or_else(unsafe_range)
-    })
+    let targets = targets(wire::payload(staged.as_deref().unwrap_or(source))?)?;
+    // Most slides have no timed text.
+    if targets.is_empty() {
+        return Ok(());
+    }
+    for item in updates {
+        adjust(source, staged, &targets, item.shape_id, &|| {
+            (
+                TextChange::units(item.kind, item.before),
+                TextChange::units(item.after_kind, item.after),
+            )
+        })?;
+    }
+    Ok(())
 }
 
-/// A run or paragraph insertion has an exact boundary, even between
-/// repeated words. Reuse the mapping that moved the text annotations.
+/// Follow the change of one shape's text from `old` to `new`.
 pub(super) fn single(
     source: &[u8],
     staged: &mut Option<Vec<u8>>,
     id: u32,
-    change: &TextChange,
+    (old, new): &(Vec<u16>, Vec<u16>),
 ) -> Result<()> {
-    adjust(source, staged, &mut |shape, a, b| {
-        if id != shape {
-            return Ok(None);
-        }
-        change.animation(a, b).map(Some).ok_or_else(unsafe_range)
-    })
+    let targets = targets(wire::payload(staged.as_deref().unwrap_or(source))?)?;
+    adjust(source, staged, &targets, id, &|| (old.clone(), new.clone()))
 }
