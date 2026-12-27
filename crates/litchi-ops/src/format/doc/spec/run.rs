@@ -72,7 +72,7 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
         ValueType::Length(SIGNED_POINTS),
         READ_SET_ADD,
     ),
-    prop("vertAlign", ValueType::Token(&VERT_ALIGN), SET_ADD_ONLY),
+    prop("vertAlign", ValueType::Token(&VERT_ALIGN), READ_SET_ADD),
     prop("rtl", ValueType::Bool, READ_SET_ADD),
     prop("bold.cs", ValueType::Bool, READ_SET_ADD),
     prop("italic.cs", ValueType::Bool, READ_SET_ADD),

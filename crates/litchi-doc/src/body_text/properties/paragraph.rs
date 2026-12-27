@@ -121,10 +121,21 @@ impl ParagraphValue {
         group: &[u8],
         height: Option<i16>,
     ) -> Result<(&'static [u16], Vec<u8>)> {
-        if self.decoration() {
-            return Err(Error::Refused(Refusal::InvalidProperty));
-        }
         let mut bytes = Vec::new();
+        match self {
+            Self::LineSpacing(n, None) => {
+                let p = ParagraphProperties::from_sprm(group).map_err(Error::Invalid)?;
+                return Self::LineSpacing(n, Some(line_rule(None, &p))).style_fragment(group);
+            },
+            Self::LineSpacing(..) | Self::SnapToGrid(_) => {},
+            Self::Shading(shade) => {
+                let ops = Self::Fill([0; 3]).opcodes();
+                decoration::shading_pair(&mut bytes, ops[0], ops[1], shade);
+                return Ok((ops, bytes));
+            },
+            _ if self.decoration() => return Err(Error::Refused(Refusal::InvalidProperty)),
+            _ => {},
+        }
         self.encode_physical(&mut bytes);
         let line = if height.is_some() {
             height

@@ -130,6 +130,7 @@ pub(crate) struct StyleView {
     flags: std::sync::OnceLock<litchi_doc::parts::pap::ParagraphFlags>,
     pagination: [bool; 3],
     underline: bool,
+    position: bool,
     color: bool,
     paragraph: Option<ParagraphProperties>,
     character: Option<CharacterProperties>,
@@ -140,14 +141,16 @@ impl StyleView {
         let paragraph = style
             .paragraph_sprms()
             .and_then(|group| ParagraphProperties::from_sprm(group).ok());
-        let (character, underline, color) = match sheet.character_settings(style.index) {
-            Some((p, u, c)) => (Some(p), u, c),
-            None => (None, false, false),
-        };
+        let (character, underline, color, position) =
+            match sheet.character_settings_with_position(style.index) {
+                Some((p, u, c, v)) => (Some(p), u, c, v),
+                None => (None, false, false, false),
+            };
         Self {
             flags: std::sync::OnceLock::new(),
             pagination: style.pagination_settings(),
             underline,
+            position,
             color,
             paragraph,
             character,
@@ -226,6 +229,8 @@ keys! { spec::STYLE_PROPS;
     S_LEFT = "leftIndent", S_RIGHT = "rightIndent", S_OUTLINE = "outlineLvl",
     S_KEEP_NEXT = "keepNext", S_KEEP_LINES = "keepLines",
     S_PAGE_BREAK = "pageBreakBefore", S_WIDOW = "widowControl",
+    S_VERTICAL = "vertAlign", S_SHADING = "shading", S_LINE = "lineSpacing",
+    S_GRID = "snapToGrid", S_BIDI = "bidi", S_DIRECTION = "direction",
     S_LINE_RULE = "lineRule", S_BASE_PATH = "basedOn.path",
 }
 
@@ -379,31 +384,6 @@ impl Doc {
             })
         }))
     }
-
-    /// The root assignment runs on the blank template before other styles
-    /// exist. A later style assignment can replay a rule but not its height.
-    pub(crate) fn loses_default_spacing(&self) -> bool {
-        let Some(defaults) = self.document_defaults() else {
-            return false;
-        };
-        if defaults.conflicts.contains(&"docDefaults.lineSpacing") {
-            return true;
-        }
-        defaults
-            .view
-            .paragraph
-            .as_ref()
-            .and_then(|p| p.line_spacing)
-            .is_some_and(|height| height.unsigned_abs() != 240)
-            && self.parsed().stylesheet().is_some_and(|sheet| {
-                sheet
-                    .styles()
-                    .iter()
-                    .skip(1)
-                    .flatten()
-                    .any(|s| s.kind == StyleKind::Paragraph && s.base_style.is_none())
-            })
-    }
 }
 
 /// Font defaults come from STSHI, independently of the faces in Normal.
@@ -514,6 +494,35 @@ pub(super) fn style_value<'a>(
         S_SUPERSCRIPT => character(CharacterKey::Superscript),
         S_SUBSCRIPT => character(CharacterKey::Subscript),
         S_CHAR_SPACING => character(CharacterKey::Spacing),
+        S_VERTICAL => view
+            .position
+            .then_some(vertical(view.character.as_ref()?.vertical_position)),
+        S_SHADING => {
+            let shade = if style.kind == StyleKind::Paragraph {
+                paragraph?.shading?
+            } else {
+                view.character.as_ref()?.shading?.shading()?
+            };
+            super::node::shading_value(shade)
+        },
+        S_LINE => paragraph_layout(paragraph.filter(|p| p.line_spacing != Some(0))?, 23),
+        S_GRID => paragraph?.use_page_setup_settings.map(Value::Bool),
+        S_BIDI | S_DIRECTION => {
+            let flags = view.flags.get_or_init(|| {
+                litchi_doc::parts::pap::ParagraphFlags::from_sprm(
+                    style.paragraph_sprms().unwrap_or_default(),
+                )
+            });
+            let rtl = flags.get(
+                litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+                paragraph?,
+            )?;
+            Some(if index == S_BIDI {
+                Value::Bool(rtl)
+            } else {
+                Value::Token(if rtl { "rtl" } else { "ltr" })
+            })
+        },
         S_LANG..=S_LANG_CS => {
             let p = view.character.as_ref()?;
             let lid = [p.language_id, p.language_id_fe, p.language_id_bidi][index - S_LANG]?;
@@ -840,6 +849,14 @@ pub(super) fn width_value(width: litchi_doc::parts::tap::TableWidth) -> Value<'s
         WidthType::Twips => format!("{}dxa", width.value),
         WidthType::Percentage => format!("{}%", f64::from(width.value) / 50.0),
     }))
+}
+
+pub(super) fn vertical(position: VerticalPosition) -> Value<'static> {
+    Value::Token(match position {
+        VerticalPosition::Superscript => "superscript",
+        VerticalPosition::Subscript => "subscript",
+        VerticalPosition::Normal => "baseline",
+    })
 }
 
 fn line_rule(p: &ParagraphProperties) -> &'static str {

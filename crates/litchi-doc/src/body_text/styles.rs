@@ -48,6 +48,16 @@ pub enum StyleSetting {
     Locked(bool),
     /// Ordering in the styles UI, from 0 to 99.
     Priority(u16),
+    /// Inherit the vertical character position from the parent.
+    ClearVerticalPosition,
+    /// Inherit the paragraph spacing and its rule.
+    ClearLineSpacing,
+    /// Inherit paragraph direction.
+    ClearDirection,
+    /// Inherit paragraph grid snapping.
+    ClearSnapToGrid,
+    /// Inherit shading of the style's own kind.
+    ClearShading,
 }
 
 fn word(data: &[u8], offset: usize) -> u16 {
@@ -346,9 +356,37 @@ impl StyleEdits<'_> {
             stylesheet::serialize_style(&style, index, base, None).map_err(|_error| INVALID)?
         };
         let mut priority = None;
+        let mut clear_pap = Vec::new();
+        let mut clear_chp = Vec::new();
         for &setting in settings {
             // [MS-DOC] 2.9.112 GRFSTD. Preserve all unrelated and reserved bits.
+            use crate::sprm_operations as op;
             let (mask, on) = match setting {
+                StyleSetting::ClearVerticalPosition => {
+                    clear_chp.push(op::SPRM_C_ISS);
+                    continue;
+                },
+                StyleSetting::ClearShading if kind == StyleKind::Character => {
+                    clear_chp.extend([op::SPRM_C_SHD80, op::SPRM_C_SHD]);
+                    continue;
+                },
+                StyleSetting::ClearShading => {
+                    clear_pap.extend([op::SPRM_P_SHD80, op::SPRM_P_SHD]);
+                    continue;
+                },
+                StyleSetting::ClearDirection => {
+                    clear_pap
+                        .extend_from_slice(crate::parts::pap::ParagraphFlag::RightToLeft.opcodes());
+                    continue;
+                },
+                StyleSetting::ClearLineSpacing => {
+                    clear_pap.push(op::SPRM_P_DYA_LINE);
+                    continue;
+                },
+                StyleSetting::ClearSnapToGrid => {
+                    clear_pap.push(op::SPRM_P_F_USE_PGSU_SETTINGS);
+                    continue;
+                },
                 StyleSetting::QuickFormat(on) => (0x1000, on),
                 StyleSetting::SemiHidden(on) => (0x0100, on),
                 StyleSetting::UnhideWhenUsed(on) => (0x0800, on),
@@ -400,13 +438,19 @@ impl StyleEdits<'_> {
         let changing_base = change
             .based_on
             .is_some_and(|i| original.and_then(|s| s.base_style) != Some(i));
-        if kind == StyleKind::Paragraph
-            && (line.is_some() || !change.paragraph.is_empty() || !change.character.is_empty())
-        {
+        if kind != StyleKind::Paragraph && !clear_pap.is_empty() {
+            return Err(INVALID);
+        }
+        let edit_pap = line.is_some() || !change.paragraph.is_empty() || !clear_pap.is_empty();
+        let edit_chp = !change.character.is_empty() || !clear_chp.is_empty();
+        if kind == StyleKind::Paragraph && (edit_pap || edit_chp) {
             let mut pap = original
                 .and_then(StyleDefinition::paragraph_sprms)
                 .unwrap_or_default()
                 .to_vec();
+            if !clear_pap.is_empty() {
+                pap = super::properties::grpprl_without(&pap, &clear_pap)?;
+            }
             for &v in change.paragraph {
                 let (ops, fragment) = v.style_fragment(&pap)?;
                 replace(&mut pap, ops, &fragment, None)?;
@@ -436,18 +480,21 @@ impl StyleEdits<'_> {
             rewrite_set(
                 &mut record,
                 &mut offset,
-                ((line.is_some() || !change.paragraph.is_empty())
+                (edit_pap
                     && original.and_then(StyleDefinition::paragraph_sprms) != Some(&set[2..]))
                 .then_some(&set),
             )?;
         }
-        if !change.character.is_empty() {
+        if edit_chp {
             let start = offset + 2;
             let length = record
                 .get(offset..start)
                 .map(|b| usize::from(word(b, 0)))
                 .ok_or(INVALID)?;
             let mut chp = record.get(start..start + length).ok_or(INVALID)?.to_vec();
+            if !clear_chp.is_empty() {
+                chp = super::properties::grpprl_without(&chp, &clear_chp)?;
+            }
             let parent = change
                 .based_on
                 .or_else(|| original.and_then(|s| s.base_style));

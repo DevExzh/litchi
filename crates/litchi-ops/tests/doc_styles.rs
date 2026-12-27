@@ -235,6 +235,16 @@ fn invalid_and_unrepresentable_values_are_distinct() {
         (HEADING, ("LiNkEd", "Normal")),
         (HEADING, ("NaMe", "Normal")),
         (HEADING, ("CoLoR", "accent1")),
+        (HEADING, ("hIgHlIgHt", "yellow")),
+        (HEADING, ("RtL", "true")),
+        (HEADING, ("Font.asciiTheme", "majorAscii")),
+        (HEADING, ("font.eaTheme", "majorEastAsia")),
+        (HEADING, ("font.csTheme", "majorBidi")),
+        (HEADING, ("font.hAnsiTheme", "majorHAnsi")),
+        (HEADING, ("LINEspacing", "150x")),
+        (HEADING, ("ShADing", "nil;auto;auto")),
+        ("/styles/Heading1Char", ("BIDI", "true")),
+        ("/styles/Heading1Char", ("SnapToGrid", "true")),
         ("/styles/Heading1Char", ("ALign", "center")),
     ] {
         for props in [[bad, ("italic", "true")], [("italic", "true"), bad]] {
@@ -368,3 +378,6 @@ mod defaults;
 
 #[path = "doc_styles/roots.rs"]
 mod roots;
+
+#[path = "doc_styles/settings.rs"]
+mod settings;

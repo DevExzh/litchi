@@ -10,8 +10,8 @@
 mod paragraph;
 mod run;
 mod table;
-pub(super) use run::run_fill;
 use run::run_props;
+pub(super) use run::{run_fill, shading_value};
 
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
@@ -817,7 +817,7 @@ impl<'a> NodeProps<'a> {
                 }
             },
             Self::Run { run, doc, replay } => {
-                if replay && matches!(index, 15 | 30..=34 | 36 | 37 | 47..=49) {
+                if replay && matches!(index, 15 | 22 | 30..=34 | 36 | 37 | 47..=49) {
                     return None;
                 }
                 run::value(run, doc, index)

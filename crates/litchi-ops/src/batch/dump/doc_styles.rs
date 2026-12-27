@@ -101,7 +101,7 @@ pub(super) fn emit(
             } else {
                 Command::Add
             },
-            &["basedOn", "next", "linked"],
+            &["basedOn", "next", "linked", "direction"],
         )?;
         let separate = props.get(Key::wire("font.hAnsi")) != props.get(Key::wire("font"));
         // The reader accepts duplicate display names and disambiguates
