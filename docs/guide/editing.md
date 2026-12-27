@@ -47,6 +47,12 @@ macro. Typed keys such as `litchi::keys::TEXT` and
 OfficeCLI or other wire name uses `Key::wire`, `NewNode::wire` and
 `Props::from_wire` explicitly at that boundary.
 
+For spreadsheet cells, `props! { litchi::keys::cell::VALUE => 3 }` writes
+a number and `props! { litchi::keys::cell::VALUE => "3" }` writes text.
+Only [command-line cell values](../cli.md#spreadsheet-cell-values) infer
+a number from a string of digits. Use the cell's `type` property to
+request a conversion explicitly.
+
 ```rust
 use litchi::{FileFormat, NewNode, Placement, props};
 
