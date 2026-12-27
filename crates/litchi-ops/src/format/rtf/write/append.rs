@@ -96,12 +96,14 @@ fn numbered(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         && matches!(parent.path().steps(), [s] if coalesce::body_step(s))
         && (node.kind() == Some(ElementKind::Paragraph) || super::name_eq(node.kind_name(), "p"))
         && matches!(node.placement(), None | Some(super::Placement::End))
-        && node.props().iter().any(|(k, _)| {
-            matches!(
-                super::appearance::field(k.as_str()),
-                Some((11 | 12 | 31 | 32, _))
-            )
-        })
+        && node
+            .props()
+            .iter()
+            .any(|(k, _)| match super::appearance::field(k.as_str()) {
+                Some((11 | 12 | 31 | 32, _)) => true,
+                Some((1, _)) => node.props().get(Key::wire("text")).is_some(),
+                _ => false,
+            })
         && node
             .props()
             .iter()
@@ -358,7 +360,7 @@ impl Appends {
                 self.paragraphs.len()
             };
             let mut binding = None;
-            if !fields.appearance.is_empty() {
+            if direct || !fields.appearance.is_empty() {
                 let mut patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
                 if super::lists::requested(&fields) {
                     let level = super::lists::requested_level(&fields);

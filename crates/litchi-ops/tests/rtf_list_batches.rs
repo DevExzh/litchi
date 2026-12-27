@@ -189,3 +189,24 @@ fn mixed_paragraph_encoding_matches_separate_additions() {
         }
     }
 }
+
+#[test]
+fn aligned_appends_and_list_changes_join_in_either_direction() {
+    let items: Vec<_> = (0..10)
+        .map(|i| {
+            add(
+                i,
+                if i % 2 == 0 {
+                    r#","align":"left""#
+                } else {
+                    r#","align":"right","listStyle":"ordered""#
+                },
+            )
+        })
+        .collect();
+    matches_separate(&create(FileFormat::Rtf).unwrap(), &items);
+    let mut changes: Vec<_>=(1..=10).map(|i|format!(r#"{{"command":"set","path":"/body/p[{i}]","props":{{"align":"center","listStyle":"bullet"}}}}"#)).collect();
+    matches_separate(&numbered(), &changes);
+    changes.reverse();
+    matches_separate(&numbered(), &changes);
+}

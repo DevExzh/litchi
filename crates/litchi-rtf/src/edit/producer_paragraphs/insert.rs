@@ -197,8 +197,12 @@ impl edit::Edit {
             let (p, base) = patch
                 .apply(&source, &default, None)
                 .map_err(|e| e.at_update(i + 1))?;
-            group.append(br"{\pard\plain\uc1")?;
-            appearance::write_controls(&mut group, &p, base.new, &source)?;
+            if patch.has_appearance() {
+                group.append(br"{\pard\plain\uc1")?;
+                appearance::write_controls(&mut group, &p, base.new, &source)?;
+            } else {
+                paragraph_start(&mut group, &source, patch.alignment, patch.layout)?;
+            }
             group.append(b"{")?;
             write_item(&mut group, text, false)?;
         }

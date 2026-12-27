@@ -267,11 +267,11 @@ pub(super) fn set(
     batch.commit(file, limits)
 }
 
-/// Strictly increasing exact paragraph paths can use the same publication
-/// as a selection. A repeated or earlier target needs the published state.
+/// Distinct monotone paragraph paths can share a publication. Resolve
+/// continuations in command order before visiting targets in source order.
 pub(super) struct Batch {
     pub(super) first: usize,
-    bindings: Vec<Option<Binding>>,
+    bindings: Vec<(Option<Binding>, litchi_rtf::Alignment)>,
     planner: Planner,
     tables: RunTables,
     positions: Vec<Position>,
@@ -287,7 +287,7 @@ impl Batch {
                 .package()
                 .body()
                 .paragraphs()
-                .map(|p| binding(p.format()))
+                .map(|p| (binding(p.format()), p.format().alignment()))
                 .collect(),
             planner: Planner::default(),
             tables: RunTables::new(file.package()),
@@ -298,8 +298,15 @@ impl Batch {
     }
 
     pub(super) fn accepts(&self, position: Position, limits: &SemanticLimits) -> bool {
-        self.positions.last().is_none_or(|&p| p < position)
-            && self.positions.len() < limits.max_expanded_targets()
+        if self.positions.len() >= limits.max_expanded_targets() {
+            return false;
+        }
+        match self.positions.as_slice() {
+            [] => true,
+            [p] => *p != position,
+            [first, .., last] if first < last => *last < position,
+            [.., last] => *last > position,
+        }
     }
 
     pub(super) fn add(
@@ -313,9 +320,8 @@ impl Batch {
         let previous = index
             .checked_sub(1)
             .and_then(|i| self.bindings.get(i))
-            .copied()
-            .flatten();
-        let current = self
+            .and_then(|b| b.0);
+        let (current, alignment) = self
             .bindings
             .get_mut(index)
             .ok_or_else(|| Error::new(Code::PathNotFound, "RTF paragraph does not exist"))?;
@@ -344,14 +350,19 @@ impl Batch {
                     .map_or("listStyle", |f| f.1),
             );
         }
-        let changed = patch.numbering.flatten() != *current;
+        let changed = patch.numbering.flatten() != *current
+            || patch.alignment.is_some_and(|a| a != *alignment);
         *current = patch.numbering.flatten();
         self.positions.push(position);
         self.patches.push(patch);
         Ok(changed)
     }
 
-    pub(super) fn commit(self, file: &Rtf, limits: &SemanticLimits) -> Result<Commit> {
+    pub(super) fn commit(mut self, file: &Rtf, limits: &SemanticLimits) -> Result<Commit> {
+        if self.positions.first() > self.positions.last() {
+            self.positions.reverse();
+            self.patches.reverse();
+        }
         let native = self
             .tables
             .commit(native_edit(file, limits)?, |edit| {
