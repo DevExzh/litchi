@@ -167,7 +167,7 @@ impl<'a> Planner<'a> {
                 out = if span_raw.is_empty() {
                     format!("<{span_name}>")
                 } else {
-                    opening(span_raw)
+                    super::open_tag(span_raw)?
                 };
                 carry_bindings(raw, span_raw, &mut out);
                 if let Some(style) = style
@@ -206,17 +206,6 @@ impl<'a> Planner<'a> {
         }
         Ok(())
     }
-}
-
-// Normalize just the tag delimiter, without reserializing the attributes.
-fn opening(raw: &str) -> String {
-    let mut out = raw
-        .strip_suffix("/>")
-        .unwrap_or(&raw[..raw.len() - 1])
-        .trim_end()
-        .to_owned();
-    out.push('>');
-    out
 }
 
 fn carry_bindings(link: &str, outer: &str, tag: &mut String) {
@@ -261,7 +250,7 @@ impl Pieces<'_> {
         let Some(href) = target.href else {
             return Ok(());
         };
-        self.open = opening(raw);
+        self.open = super::open_tag(raw)?;
         scope.set(&mut self.open, XLINKNS, "xlink", "href", Some(href));
         if let Some(title) = target.title {
             target.changed |= scope
@@ -363,12 +352,9 @@ impl Pieces<'_> {
                             self.text(out, "")?;
                         }
                     } else if !replacing || local == b"span" {
-                        let mut tag = opening(raw);
+                        let mut tag = raw.to_owned();
                         if let Some(style) = derived {
                             scope.set(&mut tag, TEXTNS, prefix, "style-name", Some(style));
-                        }
-                        if empty {
-                            tag.insert(tag.len() - 1, '/');
                         }
                         out.push_str(&tag);
                     }

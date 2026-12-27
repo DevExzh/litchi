@@ -45,6 +45,7 @@ pub(crate) use change::links::linked_text;
 use markup::WrappedInline;
 pub mod parts;
 mod scan;
+mod source_tags;
 mod styles;
 #[cfg(test)]
 mod tests;
@@ -78,7 +79,7 @@ pub(crate) fn apply_changes(
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
     let scene = Scene::parse(content)?;
-    let plan = change::plan(content, &scene, changes)?;
+    let mut plan = change::plan(content, &scene, changes)?;
     if plan.is_empty() {
         return Ok(None);
     }
@@ -98,7 +99,11 @@ pub(crate) fn apply_changes(
         change::frame::check_inline_size(updated.len(), limit)?;
     }
     let mut publication = XmlSplicePublication::new(part.clone());
-    for (range, fragment) in &plan.edits {
+    let mut layout = source_tags::Layout::default();
+    let (mut read, mut written) = (0, 0);
+    for (range, fragment) in &mut plan.edits {
+        written += range.start - read;
+        read = range.end;
         let expected = content.as_bytes().get(range.clone()).ok_or_else(|| {
             litchi_core::Error::InvalidFormat("invalid ODP scene splice range".to_string())
         })?;
@@ -109,23 +114,32 @@ pub(crate) fn apply_changes(
                 // Inline edits can start with escaped text before the first
                 // explicit whitespace control. Audit the two kinds in order.
                 let first = markup.find('<').unwrap_or(0);
-                let nodes = AuthoredXmlFragment::markup(markup.as_bytes()[first..].to_vec())?;
                 if first == 0 {
-                    nodes
+                    layout.audit(markup, written, AuthoredXmlFragment::markup)?
                 } else {
-                    AuthoredXmlFragment::text(markup.as_bytes()[..first].to_vec())?
-                        .followed_by(nodes)
+                    AuthoredXmlFragment::text(markup.as_bytes()[..first].to_vec())?.followed_by(
+                        AuthoredXmlFragment::markup(markup.as_bytes()[first..].to_vec())?,
+                    )
                 }
             },
-            Fragment::StartTag(tag) => AuthoredXmlFragment::start_tag(tag.as_bytes().to_vec())?,
+            Fragment::StartTag(tag) => {
+                layout.audit(tag, written, AuthoredXmlFragment::start_tag)?
+            },
             Fragment::EndTag(tag) => AuthoredXmlFragment::end_tag(tag.as_bytes().to_vec())?,
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
             Fragment::Delete => AuthoredXmlFragment::deletion(),
         };
+        written += fragment.bytes().len();
         publication.replace(proof, fragment)?;
     }
-    let bytes =
-        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?;
+    let bytes = if layout.is_empty() {
+        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?
+    } else {
+        let compact = plan.assemble(content);
+        let stage =
+            litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
+        layout.finish(stage, &updated)?
+    };
     change::frame::embed(bytes, changes).map(Some)
 }
 

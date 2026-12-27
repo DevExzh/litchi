@@ -728,3 +728,34 @@ fn moving_inline_text_never_expands_indentation_between_spans() {
         assert_eq!(displayed(&replace(&f, "Read docs", "New")), "New!");
     }
 }
+
+#[test]
+fn source_attribute_layout_survives_link_and_run_edits() {
+    let private = "  xmlns:z = 'urn:other'\n z:extra = 'Keep &amp;  me'  ";
+    for sep in ["  ", "\t", "\r\n "] {
+        let anchor = format!(
+            "<text:a xlink:href = '{URL}'{sep}xlink:type='simple'{private}>Read docs</text:a>"
+        );
+        for body in [
+            anchor.clone(),
+            format!("<text:span{private}>{anchor}</text:span>"),
+            format!(
+                "<text:a xlink:href='{URL}'><text:span{private}>Read docs</text:span></text:a>"
+            ),
+        ] {
+            let file = deck(&body);
+            for changed in [
+                file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+                file.set(LINK, props! {Key::wire("link")=>TARGET}).unwrap(),
+                file.set(FIRST, props! {Key::wire("text")=>"New"}).unwrap(),
+                replace(&file, "Read", "Show"),
+            ] {
+                let xml = markup(&changed);
+                assert!(xml.contains(private), "{xml}");
+                if body.contains("xlink:type") {
+                    assert!(xml.contains(&format!("{sep}xlink:type='simple'")));
+                }
+            }
+        }
+    }
+}
