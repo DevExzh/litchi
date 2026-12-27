@@ -21,6 +21,10 @@ pub(super) enum Leaf {
 
     #[cfg(feature = "doc")]
     Doc(Box<crate::format::doc::StepPatch>),
+    #[cfg(feature = "doc")]
+    /// The DOC owners already retain the exact compound files. Compare
+    /// them at the end of the batch without keeping intermediate patches.
+    DocEndpoints,
     #[cfg(feature = "xlsb")]
     Xlsb(Box<crate::format::xlsb::write::Patch>),
     #[cfg(feature = "xls")]
@@ -190,6 +194,8 @@ impl Steps {
         if let Some(previous) = self.last.take() {
             last.before = previous.before;
             last.leaf = match (previous.leaf, last.leaf) {
+                #[cfg(feature = "doc")]
+                (Leaf::DocEndpoints, _) | (_, Leaf::DocEndpoints) => Leaf::DocEndpoints,
                 #[cfg(feature = "xlsx")]
                 (Leaf::Xlsx(first), Leaf::Xlsx(mut end)) => {
                     end.source = first.source;
@@ -275,6 +281,14 @@ impl Steps {
                     (File::Rtf(before), File::Rtf(after)) => Ok(!before.same_content(after)?),
                     _ => Err(Error::PatchConflict.into()),
                 }
+            },
+            #[cfg(feature = "doc")]
+            Leaf::DocEndpoints => match (&last.before, &last.after) {
+                (File::Doc(before), File::Doc(after)) => Ok(before.retained_source_len()
+                    != after.retained_source_len()
+                    || before.to_bytes()? != after.to_bytes()?),
+                #[allow(unreachable_patterns)]
+                _ => Err(Error::PatchConflict.into()),
             },
             #[cfg(feature = "pptx")]
             Leaf::Pptx(pair) => {

@@ -50,6 +50,12 @@ impl Edit {
             Ok(done)
         };
         if resume {
+            if let Some(step) = &mut self.steps.last
+                && let File::Doc(source) = &step.before
+                && source.signature() == crate::format::signature::Signature::Unsigned
+            {
+                step.leaf = super::Leaf::DocEndpoints;
+            }
             apply(self)
         } else {
             self.isolated(apply).map(|(done, _)| done)
@@ -121,4 +127,38 @@ impl Edit {
         }
         Some(count)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn later_text_groups_keep_the_file_endpoints_without_the_intermediate_patches() {
+    use crate::Props;
+
+    let source = crate::create(litchi_core::FileFormat::Doc).unwrap();
+    let batch = source
+        .edit(|edit| {
+            edit.set("/body/p[1]", Props::from_wire([("text", "first")]))?;
+            edit.flush_pending()?;
+            edit.doc_history(3, true, |edit, index| {
+                edit.isolated(|edit| {
+                    edit.set(
+                        "/body/p[1]",
+                        Props::from_wire([("text", ["short", "longer", "last"][index])]),
+                    )?;
+                    Ok(())
+                })?;
+                Ok(())
+            })?;
+            assert!(!matches!(
+                edit.steps.last.as_ref().map(|step| &step.leaf),
+                Some(super::Leaf::Ends(_))
+            ));
+            assert!(edit.steps.changed()?);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(batch.diagnostics().commits(), 2);
+    assert_eq!(batch.file().text().unwrap().trim(), "last");
+    let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+    assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
 }
