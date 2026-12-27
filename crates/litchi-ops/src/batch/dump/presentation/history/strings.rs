@@ -1,5 +1,5 @@
-//! Decoded strings retained while the media reader checks an append.
-//! XML escaping and the number of bytes in the source slide are irrelevant.
+//! What each item of a replay adds to its slide: the decoded strings that the
+//! media reader retains while it checks an append, and the XML bytes.
 use super::{BatchItem, property};
 use crate::value::{Length, LengthContext};
 use litchi_pptx::media_parts::strings::{CELL, names};
@@ -171,28 +171,34 @@ pub(super) fn grid(item: &BatchItem<'_>) -> Size {
     }
 }
 
-/// `n` markup elements with short names. Their declarations and the few
-/// characters of their fixed attributes fit in the reserve.
-const fn elements(n: usize) -> usize {
-    n * (names(&[], &["prstTxWarp"], &[]) + 16)
-}
+/// A markup element with a short name. Its declaration and the few
+/// characters of its fixed attributes fit in the reserve.
+const ELEMENT: Size = Size {
+    strings: names(&[], &["prstTxWarp"], &[]) + 16,
+    bytes: 2 * "<a:prstTxWarp>".len() + 24,
+};
 
 /// The paragraph and run markup of one line or line segment: both runs, the
 /// break between them and the end mark with their property elements.
-const LINE: usize = names(
-    &[],
-    &["p", "pPr", "r", "rPr", "t", "br", "rPr", "endParaRPr"],
-    &[],
-);
+const LINE: Size = Size {
+    strings: names(
+        &[],
+        &["p", "pPr", "r", "rPr", "t", "br", "rPr", "endParaRPr"],
+        &[],
+    ),
+    bytes: "<a:p><a:pPr></a:pPr><a:r><a:rPr></a:rPr><a:t></a:t></a:r><a:br><a:rPr></a:rPr></a:br><a:endParaRPr></a:endParaRPr></a:p>".len(),
+};
+
+/// A text box without a line.
+const BOX_XML: &str = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:nvSpPr><p:cNvPr id="" name=""></p:cNvPr><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="" y=""/><a:ext cx="" cy=""/></a:xfrm><a:prstGeom prst=""><a:avLst></a:avLst></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"></a:bodyPr><a:lstStyle/></p:txBody></p:sp>"#;
 
 /// The slide and its unfilled placeholders, which are smaller than a box
 /// apart from their lock and their placeholder type.
 pub(super) fn blank(placeholders: usize) -> usize {
-    SLIDE + placeholders * (BOX + elements(4))
+    SLIDE + placeholders * (BOX + 4 * ELEMENT.strings)
 }
 
-/// An upper bound of what each item adds to its slide, in decoded strings
-/// as well as in XML bytes.
+/// An upper bound of what each item adds to its slide.
 ///
 /// The writer emits a fixed box, each shape property once and the text line
 /// by line. A line carries the run properties at most twice (on its run, and
@@ -200,18 +206,28 @@ pub(super) fn blank(placeholders: usize) -> usize {
 /// once. A property writes a limited number of elements around its value;
 /// only gradients, effects and guides write several per part of the value.
 ///
-/// XML spells the name of an element twice, but the reader charges the
-/// namespace of each: over 50 bytes, more than the tags and quotes around
-/// the few attributes. Escaping adds at most five bytes per character.
+/// The reader charges the namespace of each element, XML spells its name
+/// twice. Escaping adds at most five bytes per character.
 #[derive(Default)]
 pub(super) struct Bound {
     /// The text properties of the last box, which a later text repeats.
-    copied: usize,
+    copied: Cost,
+}
+
+/// The characters of values and attributes, and the elements around them.
+#[derive(Clone, Copy, Default)]
+struct Cost(usize, usize);
+
+impl Cost {
+    fn add(&mut self, elements: usize, size: usize) {
+        self.0 = self.0.saturating_add(size);
+        self.1 += elements;
+    }
 }
 
 impl Bound {
-    pub(super) fn item(&mut self, item: &BatchItem<'_>) -> usize {
-        let (mut once, mut copied) = (0usize, 0usize);
+    pub(super) fn item(&mut self, item: &BatchItem<'_>) -> Size {
+        let (mut once, mut copied) = (Cost::default(), Cost::default());
         let mut lines = 0usize;
         for (key, value) in item.props.iter().flat_map(crate::Props::iter) {
             let text = value.as_text().unwrap_or_default();
@@ -221,51 +237,60 @@ impl Bound {
             let size = super::attribute_bytes(text);
             match key.as_str() {
                 "text" => {
-                    once += size;
+                    once.add(0, size);
                     lines = 1 + text.bytes().filter(|&b| matches!(b, b'\n' | 11)).count();
                 },
                 "layout" | "shapes" | "zorder" => {},
                 "alt" | "from" | "to" | "fromIdx" | "toIdx" | "crop" | "brightness"
-                | "contrast" | "opacity" | "type" | "startArrow" | "endArrow" => {
-                    once += elements(2) + size
-                },
-                "name" | "x" | "y" | "width" | "height" => once += 24 + size,
+                | "contrast" | "opacity" | "type" | "startArrow" | "endArrow" => once.add(2, size),
+                "name" | "x" | "y" | "width" | "height" => once.add(0, 24 + size),
                 // A preset, and no path of its own.
-                "geometry" if text.bytes().all(|b| b.is_ascii_alphanumeric()) => once += size,
+                "geometry" if text.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+                    once.add(0, size);
+                },
                 // Attributes of an element the box may lack.
                 "wrap" | "valign" | "rotation" | "flipH" | "flipV" | "lineWidth" | "lineCap"
                 | "lineAlign" | "cmpd" | "textDirection" | "columns" | "margin" | "miterLimit" => {
-                    once += elements(2) + size;
+                    once.add(2, size);
                 },
                 "fill" | "line" | "lineJoin" | "lineDash" | "headEnd" | "tailEnd" | "autoFit" => {
-                    once += elements(4) + size;
+                    once.add(4, size);
                 },
                 "adj" | "gradient" | "shadow" | "glow" | "softEdge" | "background"
-                | "transition" => once += elements(24) + 256 * size,
+                | "transition" => once.add(24, 256 * size),
                 // Even one attribute can create a new rPr or pPr. A cell
                 // selector pays for its qualified name in every target.
                 "bold" | "italic" | "size" | "underline" | "strike" | "spacing" | "kern"
                 | "cap" | "lang" | "align" | "indent" | "marginLeft" | "marginRight"
-                | "direction" => copied += names(&[], &["rPr"], &[]) + 12 + size,
-                "font" | "font.latin" | "font.ea" | "font.cs" => copied += elements(3) + 3 * size,
+                | "direction" => copied.add(1, size),
+                "font" | "font.latin" | "font.ea" | "font.cs" => copied.add(3, 3 * size),
                 "color" | "highlight" | "lineSpacing" | "spaceBefore" | "spaceAfter" => {
-                    copied += elements(3) + size;
+                    copied.add(3, size);
                 },
-                "link" | "tooltip" | "list" => copied += elements(5) + size,
-                _ => copied += elements(24) + 256 * size,
+                "link" | "tooltip" | "list" => copied.add(5, size),
+                _ => copied.add(24, 256 * size),
             }
         }
-        if item.kind.as_deref() == Some("shape") {
-            once += BOX + elements(4);
+        let shape = usize::from(item.kind.as_deref() == Some("shape"));
+        if shape == 1 {
+            once.add(4, 0);
             lines = lines.max(1);
             self.copied = copied;
         } else if item.kind.is_some() {
-            once += BOX;
-            self.copied = 0;
-        } else if copied == 0 && lines != 0 {
+            once.add(0, BOX);
+            self.copied = Cost::default();
+        } else if copied.0 + copied.1 == 0 && lines != 0 {
             copied = self.copied;
         }
-        once.saturating_add(lines.saturating_mul(LINE))
-            .saturating_add(copied.saturating_mul(1 + 2 * lines))
+        let total = |base: usize, line: usize, element: usize| {
+            let price = |cost: Cost| cost.0.saturating_add(cost.1 * element);
+            (shape * base + price(once))
+                .saturating_add(lines * line)
+                .saturating_add(price(copied).saturating_mul(1 + 2 * lines))
+        };
+        Size {
+            strings: total(BOX, LINE.strings, ELEMENT.strings),
+            bytes: total(BOX_XML.len(), LINE.bytes, ELEMENT.bytes),
+        }
     }
 }

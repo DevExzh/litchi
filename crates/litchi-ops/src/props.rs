@@ -973,8 +973,8 @@ impl<'a> Props<'a> {
         feature = "doc",
         feature = "docx",
         feature = "odt",
-        feature = "rtf",
-        feature = "pptx"
+        feature = "pptx",
+        feature = "rtf"
     ))]
     #[inline(never)]
     pub(crate) fn retain(&mut self, keep: &mut dyn FnMut(&str, &mut PropValue<'a>) -> bool) {

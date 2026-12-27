@@ -198,7 +198,7 @@ fn bounds_cover_the_replay_of_every_text_box_property() {
     }
     assert!(refused.is_empty(), "{refused:?}");
     for _ in 0..25 {
-        let boxes: Vec<_> = (0..1 + random(5))
+        let boxes: Vec<_> = (0..1 + random(12))
             .map(|_| {
                 let mut props: Vec<(&str, &str)> = Vec::new();
                 for _ in 0..random(7) {
@@ -375,4 +375,58 @@ fn tables_and_boxes_cost_what_the_replay_retains() {
         "{} {actual}",
         plan.history
     );
+}
+
+/// A link on each slide back to the first must not make the measuring of
+/// later slides add all slides before them.
+#[test]
+fn a_slide_with_jumps_is_measured_on_a_deck_of_one_slide() {
+    let mut out = Out::new(FileFormat::Pptx);
+    let mut slides = Vec::new();
+    for i in 1..=12 {
+        let slide = format!("/slide[{i}]");
+        slides.push(Slide {
+            first: out.items.len(),
+            ..blank_slide()
+        });
+        out.add("/", ElementKind::Slide, props(&[("layout", "Blank")]));
+        // The last slide jumps to each of them.
+        let mut links = vec!["slide[1]".to_owned(), format!("slide[{i}]")];
+        if i == 12 {
+            links.extend((1..=12).map(|k| format!("slide[{k}]")));
+            links.push("https://example.org/".to_owned());
+            links.push("slide[1]".to_owned());
+        }
+        for link in links {
+            let shape = [
+                ("width", "3in"),
+                ("height", "1in"),
+                ("text", "Back\nand on"),
+                ("link", &link),
+            ];
+            out.add(&slide, ElementKind::Shape, props(&shape));
+        }
+    }
+    let costs: Vec<_> = (0..12)
+        .map(|i| {
+            let items = &out.items[range(&out, &slides, i)];
+            let commit = measure::replay(&out, items, &vec![true; items.len()]).unwrap();
+            assert!(commit.file().get("/slide[2]").is_err());
+            let exact = measure::slide(&out, &slides, i).unwrap();
+            Charge::read(&out, &slides, i, Some(&exact))
+        })
+        .collect();
+    let blank = crate::create(FileFormat::Pptx).unwrap();
+    let commit = blank
+        .batch(out.items.clone(), crate::BatchMode::Atomic)
+        .unwrap();
+    assert!(admit(&out, &costs, 0).history >= commit.diagnostics().snapshot_bytes());
+    let node = commit.file().get("/slide[12]").unwrap();
+    let xml = node.as_pptx().unwrap().slide_xml().unwrap();
+    let text = std::str::from_utf8(xml).unwrap();
+    assert!(costs[11].bytes >= xml.len());
+    let last = text.rfind("<p:sp ").unwrap()..text.rfind("</p:sp>").unwrap() + 7;
+    let before = [&xml[..last.start], &xml[last.end..]].concat();
+    let read = litchi_pptx::media_parts::strings::slide(&before).unwrap();
+    assert!((read..read + 100).contains(&costs[11].strings), "{read}");
 }
