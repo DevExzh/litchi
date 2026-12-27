@@ -82,6 +82,7 @@ fn prepare(
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
         cascade: Cascade::new(&model),
+        note_formats: Default::default(),
         cp: 0,
         bookmark_starts: Vec::new(),
         pictures: vec![None; model.images.len()],
@@ -396,6 +397,7 @@ struct Writer<'m, 'r, 'o> {
     /// The DOC style index of each model style.
     style_slots: Vec<Option<u16>>,
     cascade: Cascade<'m>,
+    note_formats: [Option<Box<notes::CachedMark>>; 3],
     /// The main-story character position of the next character.
     cp: u32,
     /// Open bookmarks: (id, name, start).
@@ -838,9 +840,14 @@ impl Writer<'_, '_, '_> {
                         }
                         let reference_cp = paragraph_reference_start + reference_ordinal;
                         reference_ordinal += 1;
-                        let reference =
-                            self.character_formatting(paragraph.props.style, props, location)?;
-                        let end = self.character_formatting(
+                        let reference = self.note_format(
+                            notes::Mark::Reference,
+                            paragraph.props.style,
+                            props,
+                            location,
+                        )?;
+                        let end = self.note_format(
+                            notes::Mark::Paragraph,
                             paragraph.props.style,
                             &paragraph.mark,
                             location,

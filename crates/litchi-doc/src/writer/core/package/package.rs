@@ -482,13 +482,13 @@ impl Builder {
                     };
                     text_stream.extend_from_slice(&marker.to_le_bytes());
                     let fc_ref_end = fc_ref + 2;
-                    let format = match kind {
+                    let format: &CharacterFormatting = match kind {
                         MainReferenceKind::Footnote => {
-                            note_end = Some(&self.footnotes[entry_idx].paragraph_end);
+                            note_end = Some(self.footnotes[entry_idx].paragraph_end.as_ref());
                             &self.footnotes[entry_idx].reference
                         },
                         MainReferenceKind::Endnote => {
-                            note_end = Some(&self.endnotes[entry_idx].paragraph_end);
+                            note_end = Some(self.endnotes[entry_idx].paragraph_end.as_ref());
                             &self.endnotes[entry_idx].reference
                         },
                         MainReferenceKind::Comment => &CharacterFormatting {

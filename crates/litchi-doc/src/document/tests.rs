@@ -315,12 +315,14 @@ fn note_references_stop_before_the_host_paragraph_break() {
             superscript: Some(true),
             font_size: Some(34),
             ..Default::default()
-        },
+        }
+        .into(),
         Default::default(),
         CharacterFormatting {
             font_size: Some(22),
             ..Default::default()
-        },
+        }
+        .into(),
     );
     writer.add_endnote(FootnoteEntry::new(4, "two", 1));
     let doc = writer.build().unwrap().document();

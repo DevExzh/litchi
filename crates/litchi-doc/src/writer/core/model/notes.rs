@@ -1,23 +1,28 @@
 //! The two citation marks of a note have independent character formatting.
 
+use std::sync::Arc;
+
 use super::{Builder, CharacterFormatting, FootnoteEntry};
 
 pub(in crate::writer::core) struct FormattedNote {
     pub entry: FootnoteEntry,
-    pub reference: CharacterFormatting,
-    pub mark: CharacterFormatting,
-    pub paragraph_end: CharacterFormatting,
+    pub reference: Arc<CharacterFormatting>,
+    pub mark: Arc<CharacterFormatting>,
+    pub paragraph_end: Arc<CharacterFormatting>,
 }
 
 impl FormattedNote {
     fn new(
         entry: FootnoteEntry,
-        mut reference: CharacterFormatting,
-        mut mark: CharacterFormatting,
-        paragraph_end: CharacterFormatting,
+        mut reference: Arc<CharacterFormatting>,
+        mut mark: Arc<CharacterFormatting>,
+        paragraph_end: Arc<CharacterFormatting>,
     ) -> Self {
-        reference.special = Some(true);
-        mark.special = Some(true);
+        for format in [&mut reference, &mut mark] {
+            if format.special != Some(true) {
+                Arc::make_mut(format).special = Some(true);
+            }
+        }
         Self {
             entry,
             reference,
@@ -29,12 +34,7 @@ impl FormattedNote {
 
 impl From<FootnoteEntry> for FormattedNote {
     fn from(entry: FootnoteEntry) -> Self {
-        Self::new(
-            entry,
-            CharacterFormatting::default(),
-            CharacterFormatting::default(),
-            CharacterFormatting::default(),
-        )
+        Self::new(entry, Arc::default(), Arc::default(), Arc::default())
     }
 }
 
@@ -43,9 +43,9 @@ impl Builder {
     pub fn add_footnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
-        reference: CharacterFormatting,
-        mark: CharacterFormatting,
-        paragraph_end: CharacterFormatting,
+        reference: Arc<CharacterFormatting>,
+        mark: Arc<CharacterFormatting>,
+        paragraph_end: Arc<CharacterFormatting>,
     ) {
         self.footnotes
             .push(FormattedNote::new(entry, reference, mark, paragraph_end));
@@ -55,9 +55,9 @@ impl Builder {
     pub fn add_endnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
-        reference: CharacterFormatting,
-        mark: CharacterFormatting,
-        paragraph_end: CharacterFormatting,
+        reference: Arc<CharacterFormatting>,
+        mark: Arc<CharacterFormatting>,
+        paragraph_end: Arc<CharacterFormatting>,
     ) {
         self.endnotes
             .push(FormattedNote::new(entry, reference, mark, paragraph_end));
