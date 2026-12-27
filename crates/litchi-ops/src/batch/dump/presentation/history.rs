@@ -113,11 +113,14 @@ impl Charge {
         let mut bound = strings::Bound::default();
         if exact.is_none() {
             let own = bound.item(&items[0]);
-            cost.bytes += own;
-            cost.strings += own;
+            cost.bytes += own.bytes;
+            cost.strings += own.strings;
         }
         let mut previous_link = None;
         let mut links = 400usize;
+        // The measured replay gives all jumps one target, so it lacks the
+        // relationships of the others in this and each later link commit.
+        let (mut jump, mut absent, mut retargeted) = (None, 0usize, 0usize);
         let mut adding = false;
         let mut run_end = 0;
         let mut separate = false;
@@ -166,9 +169,9 @@ impl Charge {
                 None => {
                     let added = bound.item(item);
                     if index < last {
-                        cost.strings = cost.strings.saturating_add(added);
+                        cost.strings = cost.strings.saturating_add(added.strings);
                     }
-                    added
+                    added.bytes
                 },
             };
             if !(adding && join) {
@@ -187,15 +190,27 @@ impl Charge {
                 && previous_link != link
             {
                 // The commit also retains the relationships of the slide.
-                links = links.saturating_add(192 + url.len() * 5);
+                let own = 192 + url.len() * 5;
+                links = links.saturating_add(own);
                 cost.history = cost.history.saturating_add(links.saturating_mul(2));
                 previous_link = link;
+                if let Some(target) = measure::jump(item)
+                    && *jump.get_or_insert(target) != target
+                {
+                    absent += own;
+                    retargeted = retargeted.saturating_add(links.saturating_mul(2));
+                } else {
+                    retargeted = retargeted.saturating_add(absent.saturating_mul(2));
+                }
             }
             adding = join;
         }
         if let Some(exact) = exact {
             cost.strings = exact.strings;
-            cost.history = exact.history.saturating_add(parted_history);
+            cost.history = exact
+                .history
+                .saturating_add(parted_history)
+                .saturating_add(retargeted);
             // A long run of additions takes more than one commit.
             cost.commits += (exact.commits + parts).saturating_sub(cost.commits);
         }
@@ -232,7 +247,8 @@ fn last_drawing(items: &[BatchItem<'_>]) -> usize {
 /// limit, the slide concerned is replayed once without its tables, so that a
 /// table is left out only if it does not fit. As soon as these replays show
 /// that no table fits, none follows: all of them cost at most what one replay
-/// of the deck does.
+/// of the deck does. A slide is replayed again with its tables only after
+/// the deck as a whole fits.
 pub(super) fn select(
     out: &Out,
     slides: &[Slide],

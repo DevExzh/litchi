@@ -10,48 +10,49 @@ fn is(item: &BatchItem<'_>, kind: &str) -> bool {
     item.kind.as_deref() == Some(kind)
 }
 
-/// Replay `all` items of slide `i` that `keep` selects on a blank deck, and
-/// the number of the slide there.
-fn replay(
-    out: &Out,
-    all: &[BatchItem<'_>],
-    i: usize,
-    keep: &[bool],
-) -> Option<(BatchCommit, usize)> {
-    let mut deck = crate::create(out.format).ok()?;
-    let mut number = 1;
-    // A jump needs the slide it names.
-    let jumps = |item| property(item, "link").is_some_and(|l| l.starts_with("slide["));
-    if all.iter().any(jumps) {
-        let blank = vec![all[0].clone(); i];
-        deck = deck.batch(&blank, BatchMode::Atomic).ok()?.into_file();
-        number += i;
-    }
-    let path = format!("/slide[{number}]");
+/// Replay on a blank deck the items of a slide that `keep` selects.
+pub(super) fn replay(out: &Out, all: &[BatchItem<'_>], keep: &[bool]) -> Option<BatchCommit> {
     let mut table = 0;
     let mut items = Vec::with_capacity(all.len());
     for (item, _) in all.iter().zip(keep).filter(|(_, keep)| **keep) {
         let mut item = item.clone();
         table += usize::from(is(&item, "table"));
         if table_set(&item) {
-            item.path = Some(format!("{path}/table[{table}]").into());
+            item.path = Some(format!("/slide[1]/table[{table}]").into());
         } else {
             for old in [&mut item.path, &mut item.parent] {
                 if let Some((_, rest)) = old.as_deref().and_then(|p| p.split_once(']')) {
-                    *old = Some(format!("{path}{rest}").into());
+                    *old = Some(format!("/slide[1]{rest}").into());
                 }
             }
         }
+        // Only the relationship names the slide that a link jumps to. The
+        // caller reserves what further targets add.
+        if jump(&item).is_some()
+            && let Some(props) = &mut item.props
+        {
+            props.retain(&mut |key, value| {
+                if key == "link" {
+                    *value = "slide[1]".into();
+                }
+                true
+            });
+        }
         items.push(item);
     }
-    let commit = deck.batch(&items, BatchMode::Atomic).ok()?;
-    Some((commit, number))
+    let deck = crate::create(out.format).ok()?;
+    deck.batch(&items, BatchMode::Atomic).ok()
+}
+
+/// The slide that a link of `item` jumps to.
+pub(super) fn jump<'a>(item: &'a BatchItem<'_>) -> Option<&'a str> {
+    property(item, "link")?.strip_prefix("slide[")
 }
 
 /// Whether slide `i` replays with the tables that `keep` selects.
 pub(super) fn replays(out: &Out, slides: &[Slide], i: usize, keep: &[bool]) -> bool {
     let range = super::range(out, slides, i);
-    replay(out, &out.items[range.clone()], i, &keep[range]).is_some()
+    replay(out, &out.items[range.clone()], &keep[range]).is_some()
 }
 
 /// Replay slide `i` without its tables and read the result with the reader
@@ -63,8 +64,8 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         .iter()
         .map(|i| !is(i, "table") && !table_set(i))
         .collect();
-    let (commit, number) = replay(out, all, i, &keep)?;
-    let node = commit.file().get(&format!("/slide[{number}]")).ok()?;
+    let commit = replay(out, all, &keep)?;
+    let node = commit.file().get("/slide[1]").ok()?;
     let xml = node.as_pptx()?.slide_xml()?;
     let mut boxes = Vec::new();
     for shape in super::super::children(&node) {
@@ -100,6 +101,19 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
     } else {
         0
     };
+    // All jumps share one relationship here. With several targets, the
+    // identities of the relationships can have more digits.
+    let several = {
+        let mut jumps = all.iter().filter_map(jump);
+        let first = jumps.next();
+        jumps.any(|j| Some(j) != first)
+    };
+    let links = all.iter().filter(|i| property(i, "link").is_some()).count();
+    let wider = if several {
+        digits(links as i64 + 1) - 1
+    } else {
+        0
+    };
     // A box holds its identity, also as its default name, and every table
     // ahead raises it.
     let (mut tables, mut longer, mut place) = (0, 0, 0);
@@ -108,10 +122,21 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         if !is(item, "shape") {
             continue;
         }
-        let own = boxes.get(place)?.1;
+        let (span, own) = boxes.get(place)?;
+        let own = *own;
         place += 1;
         let extra = digits((own + tables) as i64) - digits(own as i64);
         let extra = extra * (1 + usize::from(property(item, "name").is_none()));
+        let clicks = if wider == 0 || property(item, "link").is_none() {
+            0
+        } else {
+            let name = b"<a:hlinkClick";
+            xml[span.clone()]
+                .windows(name.len())
+                .filter(|w| w == name)
+                .count()
+        };
+        let extra = extra + clicks * wider;
         longer += extra;
         if place + run <= boxes.len() {
             strings += extra;
@@ -120,10 +145,14 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         }
     }
     // The writer also names the slide after its place.
-    strings += digits(256 + i as i64) - digits(255 + number as i64);
+    strings += digits(256 + i as i64) - digits(256);
     let facts = commit.diagnostics();
     let boxes: Vec<_> = boxes.into_iter().map(|b| b.0.len()).collect();
     let commits = facts.commits();
+    // Each patch may name the slide and its relationships, and hold a target
+    // for each jump, before and after the edit.
+    let jumps = all.iter().filter_map(jump).map(str::len).sum::<usize>();
+    let place = 8 * (digits(i as i64 + 1) - 1) + 2 * jumps;
     Some(Exact {
         rest: xml.len() - boxes.iter().sum::<usize>() + longer,
         boxes,
@@ -135,6 +164,6 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         history: facts
             .snapshot_bytes()
             .saturating_sub(PRESENTATION + LISTED)
-            .saturating_add(2 * longer * commits),
+            .saturating_add((2 * longer + place) * commits),
     })
 }
