@@ -1,6 +1,7 @@
 //! Internal hyperlinks address sheets and defined names by spelling.
 
 use super::{Globals, Result, field_refusal, invalid, stream, user_name};
+use crate::consolidation::{ConsolidationSource, parse_source};
 use crate::defined_names::unicode_name_eq;
 use crate::hyperlinks::parse_hlink_record;
 use crate::sheet_features::encode::hyperlink_string;
@@ -63,6 +64,31 @@ pub(super) fn update(
                 global = true;
             } else if let Some(tab) = tab_name(scope) {
                 new_locals.insert(crate::sheet_name::key(&tab));
+            }
+        }
+    }
+    if let Some(old) = old
+        && (changed || new.is_none())
+    {
+        // A pivot cache finds its source by the spelling of the name.
+        for r in &globals.records {
+            if r.kind == crate::consolidation::DCON_NAME_RECORD_TYPE
+                && let Ok(ConsolidationSource::DefinedName { name, file }) =
+                    parse_source(r.kind, r.payload(bytes))
+                && unicode_name_eq(&name, old)
+                && match file {
+                    Some(file) => original.as_ref().is_some_and(|tab| {
+                        file.encoded_path()
+                            .strip_prefix('\u{2}')
+                            .is_some_and(|s| crate::sheet_name::equivalent(s, tab))
+                    }),
+                    None => from == 0 || !ambiguous,
+                }
+            {
+                return Err(field_refusal(
+                    if from != to { "scope" } else { "name" },
+                    "a pivot table uses this defined name as its source",
+                ));
             }
         }
     }

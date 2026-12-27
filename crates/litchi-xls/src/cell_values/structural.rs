@@ -3,6 +3,8 @@ use super::{
     StructuralChange, StyleIndex, Value,
 };
 use crate::SourceLimits;
+use crate::consolidation::{DCON_NAME_RECORD_TYPE as DCON_NAME, DCON_REF_RECORD_TYPE as DCON_REF};
+use crate::pivot_table::SXVIEW_TYPE as SX_VIEW;
 use crate::writer::row_blocks::{RowBlockLayoutPlan, RowBlockLayoutRow};
 use litchi_biff::Records;
 use litchi_core::binary;
@@ -241,6 +243,7 @@ pub(super) fn update_shared_strings(
     )
 }
 
+mod pivots;
 mod runs;
 pub(crate) use runs::write_run_strings;
 
@@ -1952,13 +1955,26 @@ fn rename_sheet(
     );
     replacement.extend_from_slice(&encoded);
     replace_range_and_adjust_bounds(workbook, bound.record.start, bound.record.end, &replacement)?;
+    // The text of the pivot sources precedes that of the hyperlinks.
+    let restore = std::mem::take(&mut links.restore);
+    let (sources, rest) = restore
+        .strip_prefix('\0')
+        .and_then(|text| text.split_once('\0'))
+        .unwrap_or(("", &restore));
+    let replaced = pivots::rename_sources(workbook, before, after, sources)?;
+    links.restore = rest.to_owned();
     crate::sheet_features::edit::sheet_links(
         workbook,
         &source.raw_record_limits()?,
         before,
         Some(after),
         links,
-    )
+    )?;
+    links.restore = restore;
+    if !replaced.is_empty() {
+        links.source.insert_str(0, &format!("\0{replaced}\0"));
+    }
+    Ok(())
 }
 
 fn rewrite_worksheet(
@@ -2221,7 +2237,10 @@ fn patch_workbook_dependencies(
         ));
     }
     let mut current_book_is_self = false;
+    // The pivot caches of the globals come before every worksheet table.
+    let mut named = false;
     for (position, record) in records.iter().enumerate() {
+        named |= record.kind == DCON_NAME;
         let continued = records
             .get(position + 1)
             .is_some_and(|next| next.kind == CONTINUE);
@@ -2317,6 +2336,11 @@ fn patch_workbook_dependencies(
                     target.contains(&record.start),
                     &target_name,
                 )?;
+            },
+            kind @ (SX_VIEW | DCON_REF | pivots::TABLE_11 | pivots::TABLE_12) => {
+                let on_tab = target.contains(&record.start);
+                let payload = &mut workbook[payload_start..record.end];
+                pivots::shift_record(kind, payload, &target_name, on_tab, named, shift)?;
             },
             // Shared, array, conditional-format and validation formulas of
             // any worksheet keep their 3-D references into the shifted one;

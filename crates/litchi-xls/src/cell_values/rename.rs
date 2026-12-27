@@ -2,7 +2,8 @@
 use super::{Edit, Error, Result, StructuralChange};
 use serde_json::Value;
 
-/// Qualifiers in physical HLink order. A sheet name cannot contain NUL.
+/// Qualifiers in physical HLink order. A sheet name cannot contain NUL. The
+/// sheet texts of pivot sources come first, enclosed in NUL.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LinkSpellings {
     pub(crate) source: String,

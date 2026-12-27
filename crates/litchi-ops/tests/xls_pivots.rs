@@ -218,6 +218,8 @@ fn a_failed_removal_keeps_output_cells_and_other_edits_still_apply() {
 
 #[path = "xls_pivots/removal.rs"]
 mod removal;
+#[path = "xls_pivots/moves.rs"]
+mod moves;
 
 #[test]
 fn pivot_filter_and_measure_order_uses_the_cache_of_the_external_report() {
