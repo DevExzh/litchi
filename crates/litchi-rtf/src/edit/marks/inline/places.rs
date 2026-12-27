@@ -31,10 +31,8 @@ pub struct InlinePlaces {
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
     ends: [Option<Vec<usize>>; 7],
-    /// The end of the header.
-    head: usize,
-    /// Where the switch for footnotes goes, if the document has none.
-    pub(super) switch: Option<usize>,
+    /// Whether the document already specifies footnote placement.
+    switched: bool,
     /// Earlier insertions at a run boundary, with whether each is a line break.
     peers: Vec<(Range<usize>, bool)>,
     /// Source boundaries following each run, located only when needed.
@@ -67,7 +65,7 @@ impl InlinePlaces {
     /// # Errors
     /// Refuses sources that `commit_inline` cannot edit.
     pub fn new(package: &Package) -> Result<Self, Error> {
-        let (bytes, view) = source_text(package)?;
+        let (_, view) = source_text(package)?;
         let arena = Bump::new();
         let source = Source::new(package, &view, &arena)?;
         let mut breaks = Vec::new();
@@ -91,24 +89,10 @@ impl InlinePlaces {
             .iter()
             .filter(|group| matches!(group.word.as_slice(), b"footnote" | b"endnote"));
         let notes: Vec<_> = notes.map(|group| group.range.end).collect();
-        let layout = header::layout(view.as_bytes()).ok();
-        let head = layout
-            .as_ref()
-            .and_then(|l| view.get(..l.insertion))
-            .map_or(0, |prefix| {
-                if view.len() == bytes.len() {
-                    prefix.len()
-                } else {
-                    prefix.chars().count()
-                }
-            });
         let switched = source
             .tokens
             .iter()
             .any(|token| matches!(token, Token::Control(ControlWord::FootnotePlacement(_))));
-        let switch = layout
-            .as_ref()
-            .map(|l| l.group.as_ref().map_or(l.insertion, |g| g.end));
         let comments: Vec<_> = source
             .groups
             .iter()
@@ -159,20 +143,43 @@ impl InlinePlaces {
                 Some(breaks),
                 (comments.len() == package.annotations().len()).then_some(comments),
             ],
-            head,
-            switch: switch.filter(|_| !switched),
+            switched,
             runs: None,
         })
     }
 
-    /// How much longer the header of `source` is than the header the places
-    /// were located behind. Returns nothing if the rest differs.
-    pub(super) fn growth(&self, source: &[u8]) -> Option<usize> {
+    /// Header growth and the insertion point of a missing footnote switch.
+    /// A layout scan covers the whole document, even after the header ends.
+    pub(super) fn header_offsets(
+        &self,
+        source: &[u8],
+        note: bool,
+    ) -> Option<(usize, Option<usize>)> {
         let held = self.package.source_bytes()?;
         let grown = source.len().checked_sub(held.len())?;
-        let same = grown == 0 && source == held
-            || source.get(self.head + grown..) == held.get(self.head..);
-        same.then_some(grown)
+        let switch = note && !self.switched;
+        if !switch && source == held {
+            return Some((0, None));
+        }
+        let (_, view) = source_text(&self.package).ok()?;
+        let layout = header::layout(view.as_bytes()).ok();
+        let head = layout
+            .as_ref()
+            .and_then(|l| view.get(..l.insertion))
+            .map_or(0, |prefix| {
+                if view.len() == held.len() {
+                    prefix.len()
+                } else {
+                    prefix.chars().count()
+                }
+            });
+        if source.get(head + grown..)? != held.get(head..)? {
+            return None;
+        }
+        let at = layout
+            .filter(|_| switch)
+            .map(|l| l.group.map_or(l.insertion, |g| g.end) + grown);
+        Some((grown, at))
     }
 
     /// Place an object after the given number of runs. A field or bookmark
@@ -243,6 +250,21 @@ impl InlinePlaces {
             .binary_search_by_key(&(paragraph, run), |p| p.0)
             .ok()?;
         Some(places.get(index)?.1)
+    }
+
+    /// Locate a readback mismatch on the same run axis as the insertion.
+    #[cold]
+    pub(super) fn run_offset(&self, run: usize) -> Option<usize> {
+        let places = self.runs.as_ref()?;
+        let key = self
+            .package
+            .body()
+            .paragraphs()
+            .enumerate()
+            .flat_map(|(p, paragraph)| paragraph.runs().enumerate().map(move |(i, _)| (p, i + 1)))
+            .nth(run)?;
+        let i = places.binary_search_by_key(&key, |p| p.0).ok()?;
+        Some(places.get(i)?.1.at)
     }
 
     /// The place at the end of a paragraph.

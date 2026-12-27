@@ -8422,6 +8422,8 @@ fn scan_run_sources(
     result
         .try_reserve_exact(source.body().runs().count())
         .map_err(|_error| Error::Write("could not reserve run source map".to_string()))?;
+    let mut ends = run_boundary::ends(source).peekable();
+    let mut position = 0usize;
     let mut paragraph = 0usize;
     let mut run = 0usize;
     let mut run_offset = 0usize;
@@ -8694,6 +8696,9 @@ fn scan_run_sources(
                     ));
                 }
                 paragraph = paragraph.saturating_add(1);
+                position = paragraphs
+                    .get(paragraph)
+                    .map_or(0, |p| p.text_range().start);
                 run = 0;
                 run_offset = 0;
                 run_source_start = None;
@@ -8707,7 +8712,10 @@ fn scan_run_sources(
                 unicode_skip = (*value).max(0) as usize;
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
-                if inline_anchor && run_offset == 0 => {},
+                if inline_anchor && run_offset == 0 =>
+            {
+                position += 1
+            },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineBreak(_))
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineHeight(_)) => {
@@ -8802,10 +8810,18 @@ fn scan_run_sources(
                         "ordinary run source text range is empty",
                     ));
                 }
+                position += expected.len();
                 // An unconsumed token suffix belongs to the next visible run.
                 let anchor = if inline_anchor && text_offset == 0 {
-                    run_boundary::after(&tokens, &spans, token_index + 1, end - body_span.start)
-                        .map(|at| at + body_span.start)
+                    run_boundary::after(
+                        &tokens,
+                        &spans,
+                        token_index + 1,
+                        end - body_span.start,
+                        position,
+                        &mut ends,
+                    )
+                    .map(|at| at + body_span.start)
                 } else {
                     Some(end)
                 };
@@ -9437,6 +9453,12 @@ fn same_layout_resources(left: &Package, right: &Package) -> bool {
 // runs. Compare exact text and every formatting field over their shared
 // byte ranges without allocating a per-character projection.
 fn same_source_runs(left: &Package, right: &Package) -> bool {
+    compare_source_runs(left, right).is_ok()
+}
+
+/// On a mismatch, report the original run whose text or format changed.
+fn compare_source_runs(left: &Package, right: &Package) -> Result<(), usize> {
+    let mut index = 0;
     let mut left_runs = left.body().runs();
     let mut right_runs = right.body().runs();
     let mut left_run = left_runs.next();
@@ -9447,16 +9469,16 @@ fn same_source_runs(left: &Package, right: &Package) -> bool {
         match (left_run, right_run) {
             (Some(left), Some(right)) => {
                 if left.format().raw() != right.format().raw() {
-                    return false;
+                    return Err(index);
                 }
                 let (Some(left_bytes), Some(right_bytes)) = (
                     left.text().as_bytes().get(left_offset..),
                     right.text().as_bytes().get(right_offset..),
                 ) else {
-                    return false;
+                    return Err(index);
                 };
                 if left_bytes.is_empty() != right_bytes.is_empty() {
-                    return false;
+                    return Err(index);
                 }
                 let length = left_bytes.len().min(right_bytes.len());
                 if left_bytes
@@ -9464,11 +9486,12 @@ fn same_source_runs(left: &Package, right: &Package) -> bool {
                     .zip(right_bytes.get(..length))
                     .is_none_or(|(left, right)| left != right)
                 {
-                    return false;
+                    return Err(index);
                 }
                 left_offset += length;
                 right_offset += length;
                 if left_offset == left.text().len() {
+                    index += 1;
                     left_run = left_runs.next();
                     left_offset = 0;
                 }
@@ -9477,8 +9500,8 @@ fn same_source_runs(left: &Package, right: &Package) -> bool {
                     right_offset = 0;
                 }
             },
-            (None, None) => return true,
-            _ => return false,
+            (None, None) => return Ok(()),
+            _ => return Err(index),
         }
     }
 }

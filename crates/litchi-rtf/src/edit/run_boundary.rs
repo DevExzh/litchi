@@ -2,6 +2,8 @@
 
 use crate::lexer::{ControlWord as C, Token};
 use crate::parser::control_symbol_text;
+use crate::{BodyStoryEvent, Package};
+use std::iter::Peekable;
 use std::ops::Range;
 
 enum Step {
@@ -30,8 +32,6 @@ fn classify(token: &Token<'_>) -> Step {
             | C::SectionBreak
             | C::Field
             | C::FormField
-            | C::BookmarkStart
-            | C::AnnotationRangeStart
             | C::Picture
             | C::ShapePicture(_)
             | C::NonShapePicture(_)
@@ -74,6 +74,40 @@ fn close(tokens: &[Token<'_>], mut i: usize) -> Option<usize> {
     }
 }
 
+pub(super) struct RangeEnd {
+    position: usize,
+    bookmark: bool,
+    empty: bool,
+}
+
+/// Closing destinations in source order. Use the reader's resolved pairs
+/// so escaped names, column flags and differently spelled IDs agree.
+pub(super) fn ends(source: &Package) -> impl Iterator<Item = RangeEnd> + '_ {
+    let model = source.model();
+    model
+        .body_story_events()
+        .iter()
+        .filter_map(|event| match *event {
+            BodyStoryEvent::BookmarkEnd(i) => {
+                let mark = model.bookmarks().bookmarks().get(i)?;
+                Some(RangeEnd {
+                    position: mark.position + mark.content.len(),
+                    bookmark: true,
+                    empty: mark.content.is_empty(),
+                })
+            },
+            BodyStoryEvent::AnnotationEnd(i) => {
+                let a = source.annotations().get(i)?;
+                a.has_reference.then_some(RangeEnd {
+                    position: a.range_end,
+                    bookmark: false,
+                    empty: a.position == a.range_end,
+                })
+            },
+            _ => None,
+        })
+}
+
 /// Walk the gap once, on the same token stream that identified the run.
 /// Only a range end advances the insertion past intervening controls.
 pub(super) fn after(
@@ -81,8 +115,12 @@ pub(super) fn after(
     spans: &[Range<usize>],
     mut i: usize,
     end: usize,
+    position: usize,
+    ends: &mut Peekable<impl Iterator<Item = RangeEnd>>,
 ) -> Option<usize> {
     let mut at = end;
+    let mut opened = 0usize;
+    let mut crossing = false;
     let mut undecided = false;
     let mut wrappers = 0usize;
     let mut closing = None;
@@ -102,14 +140,34 @@ pub(super) fn after(
                 let first = tokens.get(head)?;
                 if matches!(
                     first,
-                    Token::Control(C::BookmarkEnd | C::AnnotationRangeEnd)
+                    Token::Control(C::BookmarkStart | C::AnnotationRangeStart)
                 ) {
-                    if undecided {
-                        return None;
-                    }
                     i = close(tokens, head)?;
-                    at = spans.get(i)?.end;
-                    closing = Some(wrappers);
+                    opened += 1;
+                    closing = None;
+                } else if let Token::Control(kind @ (C::BookmarkEnd | C::AnnotationRangeEnd)) =
+                    first
+                {
+                    i = close(tokens, head)?;
+                    while ends.next_if(|m| m.position < position).is_some() {}
+                    let marker = ends.next_if(|m| {
+                        m.position == position && m.bookmark == matches!(kind, C::BookmarkEnd)
+                    });
+                    // A range ending here that did not contain the run must
+                    // have opened in this gap. Pass it only as a whole.
+                    if opened > 0 && marker?.empty {
+                        opened -= 1;
+                    } else {
+                        crossing = true;
+                    }
+                    if crossing && opened == 0 {
+                        if undecided {
+                            return None;
+                        }
+                        at = spans.get(i)?.end;
+                        closing = Some(wrappers);
+                        crossing = false;
+                    }
                 } else if optional || super::ordinary_run_group_is_destination(tokens, i) {
                     if matches!(first, Token::Control(_)) && matches!(classify(first), Step::Stop) {
                         break;
@@ -143,5 +201,7 @@ pub(super) fn after(
         }
         i += 1;
     }
-    Some(at)
+    // An old range ended under a new one that extends past the next
+    // visible item. Neither side of the crossing is a valid insertion.
+    (!crossing).then_some(at)
 }

@@ -35,58 +35,23 @@ pub(crate) fn load_with_limits(
     }
     let slide = package.get_part(slide_name)?;
     require_slide(slide)?;
-    let mut value = parse(slide.blob(), limits)?;
-    let conformance = document_conformance_with_limits(slide.blob(), limits)?;
-    let mut total = 0usize;
-    let mut loaded: BTreeMap<String, Resource> = BTreeMap::new();
+    let (mut value, conformance) = super::codec::parse_slide(
+        slide.blob(),
+        limits,
+        package.read_limits().max_xml_attribute_bytes(),
+    )?;
+    let mut resources = Resources::default();
     for picture in &mut value.pictures {
-        let primary = checked_relationship(
-            slide,
-            &picture.relationship_id,
-            conformance.media_rel(picture.kind),
-        )?;
-        // Office can retain an external legacy video placeholder (including
-        // Target="NULL") alongside the actual embedded p14 media payload.
-        // Read the embedded resource without following the legacy target.
-        let target = if primary.is_external() {
-            let id = picture
-                .office_extension
-                .as_ref()
-                .and_then(|extension| extension.embed_relationship_id.as_deref())
-                .ok_or_else(|| {
-                    invalid(format!(
-                        "external slide-media relationship '{}' is not fetched",
-                        picture.relationship_id
-                    ))
-                })?;
-            relationship_target(slide, id, rt::MEDIA)?
-        } else {
-            primary.target_partname()?
+        let extension = picture.office_extension.as_ref();
+        let reference = Reference {
+            kind: picture.kind,
+            id: &picture.relationship_id,
+            embed: extension.and_then(|x| x.embed_relationship_id.as_deref()),
+            link: extension.and_then(|x| x.link_relationship_id.as_deref()),
         };
-        let resource = load_resource(
-            package,
-            &target,
-            picture.kind,
-            false,
-            &mut total,
-            &mut loaded,
-            limits,
-        )?;
-        picture.resource = Some(resource.clone());
-        if let Some(extension) = &picture.office_extension {
-            for id in extension
-                .embed_relationship_id
-                .iter()
-                .chain(extension.link_relationship_id.iter())
-            {
-                let extension_target = relationship_target(slide, id, rt::MEDIA)?;
-                if extension_target != target {
-                    return Err(invalid(format!(
-                        "p14 media relationship '{id}' does not target the ISO media resource"
-                    )));
-                }
-            }
-        }
+        let primary =
+            checked_relationship(slide, reference.id, conformance.media_rel(picture.kind))?;
+        picture.resource = Some(resources.resolve(package, slide, primary, reference, limits)?);
         if let Some(poster) = picture.poster.as_mut() {
             let target =
                 relationship_target(slide, &poster.relationship_id, conformance.image_rel())?;
@@ -95,13 +60,96 @@ pub(crate) fn load_with_limits(
                 &target,
                 picture.kind,
                 true,
-                &mut total,
-                &mut loaded,
+                &mut resources.total,
+                &mut resources.loaded,
                 limits,
             )?);
         }
     }
     Ok(value)
+}
+
+/// The authoring tree already decoded the picture. Only the part graph
+/// needs resolving, independently of unrelated slide markup.
+#[derive(Default)]
+pub(crate) struct Resources {
+    loaded: BTreeMap<String, Resource>,
+    total: usize,
+    count: usize,
+}
+
+pub(crate) struct Reference<'a> {
+    pub kind: Kind,
+    pub id: &'a str,
+    pub embed: Option<&'a str>,
+    pub link: Option<&'a str>,
+}
+
+impl Resources {
+    pub(crate) fn picture(
+        &mut self,
+        package: &OpcPackage,
+        owner: &PackURI,
+        reference: Reference<'_>,
+    ) -> Option<Resource> {
+        let limits = Limits::from_source(package.read_limits());
+        if self.count >= limits.max_media {
+            return None;
+        }
+        let slide = package.get_part(owner).ok()?;
+        require_slide(slide).ok()?;
+        let primary = slide.rels().get(reference.id)?;
+        if ![Conformance::Transitional, Conformance::Strict]
+            .iter()
+            .any(|c| primary.reltype() == c.media_rel(reference.kind))
+        {
+            return None;
+        }
+        let resource = self
+            .resolve(package, slide, primary, reference, limits)
+            .ok()?;
+        self.count += 1;
+        Some(resource)
+    }
+
+    fn resolve(
+        &mut self,
+        package: &OpcPackage,
+        slide: &dyn Part,
+        primary: &litchi_opc::Relationship,
+        reference: Reference<'_>,
+        limits: Limits,
+    ) -> Result<Resource> {
+        // Office sometimes leaves a legacy external placeholder beside
+        // the actual p14 resource. Never follow the external target.
+        let target = if primary.is_external() {
+            let id = reference.embed.ok_or_else(|| {
+                invalid(format!(
+                    "external slide-media relationship '{}' is not fetched",
+                    reference.id
+                ))
+            })?;
+            relationship_target(slide, id, rt::MEDIA)?
+        } else {
+            primary.target_partname()?
+        };
+        for id in reference.embed.into_iter().chain(reference.link) {
+            if relationship_target(slide, id, rt::MEDIA)? != target {
+                return Err(invalid(format!(
+                    "p14 media relationship '{id}' does not target the ISO media resource"
+                )));
+            }
+        }
+        load_resource(
+            package,
+            &target,
+            reference.kind,
+            false,
+            &mut self.total,
+            &mut self.loaded,
+            limits,
+        )
+    }
 }
 
 /// Validate one payload changed by a typed patch against the recipient's
@@ -750,20 +798,21 @@ fn add_payload(total: &mut usize, size: usize, limits: Limits) -> Result<()> {
             limits.max_payload_bytes,
         ));
     }
-    *total = total.checked_add(size).ok_or_else(|| {
+    let next = total.checked_add(size).ok_or_else(|| {
         limit(
             crate::error::CodecLimitKind::PayloadBytes,
             usize::MAX,
             limits.max_total_payload_bytes,
         )
     })?;
-    if *total > limits.max_total_payload_bytes {
+    if next > limits.max_total_payload_bytes {
         Err(limit(
             crate::error::CodecLimitKind::PayloadBytes,
-            *total,
+            next,
             limits.max_total_payload_bytes,
         ))
     } else {
+        *total = next;
         Ok(())
     }
 }

@@ -344,3 +344,39 @@ fn stale_patches_are_rejected_and_custom_styles_are_reversible() {
     let stale = Snapshot::from_record(sample_document(false), &Limits::default()).unwrap();
     assert!(commit.patch().apply(&stale).is_err());
 }
+
+#[test]
+fn changed_documents_place_external_objects_before_the_environment() {
+    let mut doc = sample_document(false);
+    doc.children
+        .insert(2, container(RecordType::Environment, 15, 0, Vec::new()));
+    doc.children.insert(
+        5,
+        container(
+            RecordType::ExObjList,
+            15,
+            0,
+            vec![atom(RecordType::ExObjListAtom, 0, 0, vec![0; 4])],
+        ),
+    );
+    let source = Snapshot::from_record(doc, &Limits::default()).unwrap();
+    assert_eq!(
+        source.edit().commit().unwrap().snapshot().bytes(),
+        source.bytes()
+    );
+    let mut edit = source.edit();
+    edit.move_slide(0, 1).unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(
+        commit.snapshot().record().children[2].record_type,
+        RecordType::ExObjList
+    );
+    assert_eq!(
+        commit.snapshot().record().children[3].record_type,
+        RecordType::Environment
+    );
+    assert_eq!(
+        commit.patch().inverse().apply(commit.snapshot()).unwrap(),
+        source
+    );
+}

@@ -580,3 +580,158 @@ fn ambiguity_after_the_last_range_does_not_move_the_anchor() {
         );
     }
 }
+
+#[test]
+fn refused_run_publication_names_the_placement() {
+    // Splitting a run from its trailing revision identifier changes its
+    // formatting. This is detected by readback after locating the anchor.
+    for control in [r"\insrsid1", r"\charrsid1"] {
+        let input = format!(r"{{\rtf1\ansi\pard {{\b Word{control} }} Last\par}}");
+        let file = open(input.as_bytes());
+        for (target, key) in [
+            (r#""parent":"/body/p[1]/r[1]""#, "parent"),
+            (r#""parent":"/body/p[1]","index":1"#, "index"),
+        ] {
+            for (kind, props) in [
+                ("footnote", r#""text":"New""#),
+                ("comment", r#""text":"New""#),
+                ("pagebreak", ""),
+                ("linebreak", ""),
+            ] {
+                let json = format!(
+                    r#"[{{"command":"add",{target},"type":"{kind}","props":{{{props}}}}}]"#
+                );
+                let err = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedCapability);
+                assert_eq!(err.property_wire(), Some(key), "{kind} {input}");
+                assert_eq!(source(&file), input);
+            }
+        }
+    }
+}
+
+#[test]
+fn refused_run_publication_names_the_item_in_command_order() {
+    let input = br"{\rtf1\ansi\pard {\b Word\insrsid1 } Last\par\pard Safe\par}";
+    let file = open(input);
+    let good = r#"{"command":"add","parent":"/body/p[2]/r[1]","type":"pagebreak"}"#;
+    let bad = r#"{"command":"add","parent":"/body/p[1]","index":1,"type":"linebreak"}"#;
+    for (json, index) in [
+        (format!("[{good},{bad}]"), 1),
+        (format!("[{bad},{good}]"), 0),
+    ] {
+        let err = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.item(), Some(index));
+        assert_eq!(err.property_wire(), Some("index"));
+        assert_eq!(file.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
+fn empty_bookmarks_do_not_extend_the_range_at_the_run_end() {
+    for anchor in ["Word", r"{\b Word\insrsid1 "] {
+        let close = if anchor.starts_with('{') { "}" } else { "" };
+        let input = format!(
+            r"{{\rtf1\ansi\pard {{\*\bkmkstart A}}{anchor}{{\*\bkmkstart B}}{{\*\bkmkend B}}{{\*\bkmkend A}}{close} Last\par}}"
+        );
+        for index in [false, true] {
+            check_ranges(&input, false, index);
+        }
+        let next = run(
+            &open(input.as_bytes()),
+            r#"[{"command":"add","parent":"/body/p[1]/r[1]","type":"linebreak"}]"#,
+        );
+        assert_eq!(text(&next, "/bookmark[1]"), "Word");
+        assert_eq!(text(&next, "/bookmark[2]"), "");
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        cases: 1_600, failure_persistence: None,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(50812),
+        ..Default::default()
+    })]
+
+    #[test]
+    fn run_placement_matches_open_ranges(
+        order in proptest::array::uniform6(proptest::num::u16::ANY),
+        first in 1usize..=3, cut in 1usize..=6,
+        visible in 0usize..5, index in proptest::bool::ANY,
+    ) {
+        let marks = [
+            [r"{\*\bkmkstart A}", r"{\*\bkmkend A}"],
+            [r"{\*\atrfstart 7}", r"{\*\atrfend 7}"],
+            [r"{\*\bkmkstart B}", r"{\*\bkmkend B}"],
+        ];
+        let content = [
+            r"{\i Six}", r"{\field{\*\fldinst PAGE}{\fldrslt 1}}",
+            r"\line ", r"\par\pard Next", r"\column ",
+        ];
+        // Each pair of occurrences opens and closes one range. Enumerate
+        // the possible slots between the selected run and the next item.
+        let mut events = [0, 1, 2, 3, 4, 5];
+        events.sort_by_key(|&e| order[e]);
+        let cut = cut.max(first);
+        let mut open_ranges = 0;
+        let mut slots = Vec::new();
+        let mut input = String::from(r"{\rtf1\ansi\pard ");
+        for (i, &event) in events.iter().enumerate() {
+            if i == first {
+                input.push_str(r"{\b Five}");
+            }
+            if (first..=cut).contains(&i) {
+                slots.push(open_ranges);
+            }
+            if i == cut {
+                input.push_str(content[visible]);
+            }
+            let id = event % 3;
+            let mask = 1 << id;
+            let marker = marks[id][usize::from(open_ranges & mask != 0)];
+            input.push_str(&format!(r"{{\ul0 {marker}}}"));
+            open_ranges ^= mask;
+        }
+        if cut == events.len() {
+            slots.push(open_ranges);
+            input.push_str(content[visible]);
+        }
+        input.push_str(r" Tail{\*\atnid AM}\chatn{\*\annotation{\*\atnref 7}Old}\par}");
+        // Exactly the ranges covering both visible items must contain the
+        // insertion. A crossing can leave no such slot.
+        let inside = slots[0] & slots.last().unwrap();
+        let file = open(input.as_bytes());
+        let (target, key) = if index {
+            (r#""parent":"/body/p[1]","index":1"#, "index")
+        } else {
+            (r#""parent":"/body/p[1]/r[1]""#, "parent")
+        };
+        let json = format!(
+            r#"[{{"command":"add",{target},"type":"footnote","props":{{"text":"New"}}}}]"#
+        );
+        if !slots.contains(&inside) {
+            let err = file.batch(&commands(&json), BatchMode::Atomic).unwrap_err();
+            assert_eq!(err.property_wire(), Some(key), "{input}");
+            assert_eq!(source(&file), input);
+        } else {
+            let mut expected = ranges(&file);
+            for (name, _, count) in &mut expected {
+                let id = ["A", "Old", "B"].iter().position(|n| *n == name).unwrap();
+                *count += usize::from(inside & (1 << id) != 0);
+            }
+            let edited = run(&file, &json);
+            assert_eq!(ranges(&edited), expected, "{input}");
+        }
+    }
+}
+
+#[test]
+fn resolved_comment_ends_follow_paragraphs_line_breaks_and_unicode() {
+    let file = open(br"{\rtf1\ansi\pard {\*\bkmkstart Prev}First{\*\bkmkend Prev}\par\pard {\*\bkmkstart A}Next\line {\b \u937?}{\*\atrfstart 07}{\*\bkmkend A}{\*\atrfend 7} Last{\*\atnid AM}\chatn{\*\annotation{\*\atnref 7}Old}\par}");
+    let next = run(
+        &file,
+        r#"[{"command":"add","parent":"/body/p[2]/r[2]","type":"pagebreak"}]"#,
+    );
+    assert_eq!(ranges(&next), ranges(&file));
+    assert!(source(&next).contains(r"{\*\atrfend 7}{\page}"));
+}

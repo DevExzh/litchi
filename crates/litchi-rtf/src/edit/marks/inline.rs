@@ -2,8 +2,8 @@
 
 use super::{Bump, Commit, Error, Package, Source, control_name};
 use crate::edit::{
-    Edit, byte_offsets, ensure_changed_publication_allowed, producer_paragraphs::opens_destination,
-    run_transport, same_source_runs, splice_body_ranges,
+    Edit, byte_offsets, compare_source_runs, ensure_changed_publication_allowed,
+    producer_paragraphs::opens_destination, run_transport, same_source_runs, splice_body_ranges,
 };
 use std::borrow::Cow;
 use std::ops::Range;
@@ -225,19 +225,18 @@ impl Edit {
         let mut edits = Vec::with_capacity(count);
         let mut removed = Vec::new();
         if let InlineChange::Insert(places, items) = &mut change {
-            let Some(grown) = places.growth(bytes) else {
+            let note = items
+                .iter()
+                .any(|(_, object)| matches!(object.expected, Expected::Note(..)));
+            let Some((grown, switch)) = places.header_offsets(bytes, note) else {
                 return Err(Error::unsupported_source(
                     "the places for RTF objects come from another document",
                 ));
             };
             // Without this switch, Word reads footnotes as endnotes.
-            if let Some(at) = places.switch
-                && items
-                    .iter()
-                    .any(|(_, object)| matches!(object.expected, Expected::Note(..)))
-            {
-                let switch = super::story::delimiter(input.as_bytes(), at + grown, r"\ftnbj");
-                edits.push((at + grown..at + grown, switch));
+            if let Some(at) = switch {
+                let switch = super::story::delimiter(input.as_bytes(), at, r"\ftnbj");
+                edits.push((at..at, switch));
             }
             bookmark::admit(&package, items)?;
             picture::unwrap_neighbors(&package, items);
@@ -282,9 +281,17 @@ impl Edit {
         };
         if !text_matches
             || next.paragraph_count() != package.paragraph_count()
-            || !same_source_runs(&package, &next)
             || next.tables().len() != package.tables().len()
         {
+            return Err(refused());
+        }
+        if let Err(run) = compare_source_runs(&package, &next) {
+            if let InlineChange::Insert(places, items) = &change
+                && let Some(at) = places.run_offset(run)
+                && let Some(index) = items.iter().position(|(place, _)| place.at == at)
+            {
+                return Err(UNSAFE.at_update(index));
+            }
             return Err(refused());
         }
         match change {

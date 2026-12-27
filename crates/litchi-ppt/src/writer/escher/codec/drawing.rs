@@ -275,29 +275,70 @@ fn append_dg_container_children(
             group_sp_container.add_data(&sp.build()?);
             output.extend_from_slice(&group_sp_container.build()?);
 
-            for (shape_spid, shape) in (bg_spid + 1..).zip(shapes) {
-                append_user_shape_container(output, shape_spid, shape)?;
-            }
-
-            let mut table_group_spid = bg_spid + 1 + shape_count;
-            for table in tables {
-                let table_container =
-                    crate::writer::table::build_table_spgr_container(table, table_group_spid)?;
-                output.extend_from_slice(&table_container);
-                table_group_spid += table.table.shape_count();
-            }
-
-            for (chart_spid, frame) in (table_group_spid..).zip(charts) {
-                let chart_container =
-                    crate::writer::chart::build_chart_sp_container(frame, chart_spid)?;
-                output.extend_from_slice(&chart_container);
-            }
-            let mut group_spid = table_group_spid + u32::try_from(charts.len()).unwrap_or(0);
-            for original in groups {
-                let mut group = original.clone();
-                assign_group_ids(&mut group, &mut group_spid);
-                output.extend_from_slice(&super::super::create_group_member_container(&group)?);
-                group_spid += group_count(&group);
+            // Keep allocated shape IDs stable for animation references. A
+            // media frame separates the drawings before it from those after
+            // it, even though these are stored by family in the writer.
+            let first_media = charts.partition_point(|f| !f.media);
+            let first_ole = charts[..first_media].partition_point(|f| !f.ole);
+            let mut indices = [0usize; 5];
+            let mut table_id = bg_spid + 1 + shape_count;
+            let chart_id = table_id + table_shape_count;
+            let mut group_id = chart_id + charts.len() as u32;
+            let end = [
+                shapes.len(),
+                tables.len(),
+                first_ole,
+                first_media - first_ole,
+                groups.len(),
+            ];
+            for at in first_media..=charts.len() {
+                let frame = charts.get(at);
+                let stop = frame.and_then(|f| f.position).map_or(end, |pos| pos.0);
+                for family in 0..5 {
+                    while indices[family] < stop[family].min(end[family]) {
+                        let i = indices[family];
+                        indices[family] += 1;
+                        match family {
+                            0 => append_user_shape_container(
+                                output,
+                                bg_spid + 1 + i as u32,
+                                &shapes[i],
+                            )?,
+                            1 => {
+                                let table = &tables[i];
+                                output.extend_from_slice(
+                                    &crate::writer::table::build_table_spgr_container(
+                                        table, table_id,
+                                    )?,
+                                );
+                                table_id += table.table.shape_count();
+                            },
+                            2 | 3 => {
+                                let index = if family == 2 { i } else { i + first_ole };
+                                output.extend_from_slice(
+                                    &crate::writer::chart::build_chart_sp_container(
+                                        &charts[index],
+                                        chart_id + index as u32,
+                                    )?,
+                                );
+                            },
+                            _ => {
+                                let mut group = groups[i].clone();
+                                assign_group_ids(&mut group, &mut group_id);
+                                output.extend_from_slice(
+                                    &super::super::create_group_member_container(&group)?,
+                                );
+                                group_id += group_count(&group);
+                            },
+                        }
+                    }
+                }
+                if let Some(frame) = frame {
+                    output.extend_from_slice(&crate::writer::chart::build_chart_sp_container(
+                        frame,
+                        chart_id + at as u32,
+                    )?);
+                }
             }
             Ok::<_, Error>(())
         },
