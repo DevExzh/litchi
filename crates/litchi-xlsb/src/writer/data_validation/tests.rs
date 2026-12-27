@@ -223,6 +223,7 @@ fn test_write_biff12_formula_empty() {
         None,
         None,
         false,
+        false,
         None,
     )
     .unwrap();
@@ -240,6 +241,7 @@ fn test_write_biff12_formula_with_equals() {
         None,
         Some("=A1+B1"),
         false,
+        false,
         None,
     )
     .unwrap();
@@ -255,6 +257,7 @@ fn test_write_biff12_formula_number() {
         CellRange::new(0, 0, 0, 0),
         None,
         Some("100"),
+        false,
         false,
         None,
     )

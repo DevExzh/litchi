@@ -9,7 +9,7 @@ use crate::sheet::model::{
     CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Range, Sheet, Validation,
 };
 use litchi_core::FileFormat;
-use litchi_sheet::formula::rule;
+use litchi_sheet::formula::{classes::Slot, rule};
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::{
     conditional_formatting as cf, data_validation as dv, formula::ParsedFormula, raw::Limits,
@@ -372,12 +372,13 @@ pub(super) fn write(
     ),
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
-    let compile = |f: &Expr, base: (u32, u32)| {
+    let compile = |f: &Expr, base: (u32, u32), root: Slot| {
         compile_names(
             context,
             &super::write::xlsb_text(f),
             sheet as u32,
             Some(base),
+            root,
         )
         .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)))
         .map(|(p, _)| p)
@@ -392,8 +393,9 @@ pub(super) fn write(
             )?;
             continue;
         }
-        if let Some(out) = validation_binary(v, &mut choices, compile)
-            && add_validation(target, out)
+        if let Some(out) = validation_binary(v, &mut choices, |f, base| {
+            compile(f, base, Slot::root(v.kind == DvKind::List, false))
+        }) && add_validation(target, out)
         {
             report_validation_origin(v, sheet, index, rec)?;
             rec.converted(Category::DataValidation, 1);
@@ -450,7 +452,7 @@ pub(super) fn write(
             };
             rule.stop_if_true = v.stop_if_true;
             for expr in formulas {
-                let p = compile(expr, base)?;
+                let p = compile(expr, base, Slot::root(false, true))?;
                 rule.formulas.push(p.rgce);
                 rule.formula_extras.push(p.rgcb);
             }

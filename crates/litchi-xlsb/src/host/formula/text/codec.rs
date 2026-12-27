@@ -148,8 +148,9 @@ impl<'a> Compiler<'a> {
     // functions need attributes inserted between their argument tokens.
     pub(super) fn emit_call(
         function: BuiltinFunction,
-        ends: &[usize],
+        ends: &[super::rpn::ArgumentEnd],
         output: &mut Vec<u8>,
+        steps: &mut [super::classes::Step],
     ) -> Result<()> {
         let count = u8::try_from(ends.len())
             .map_err(|_| Error::InvalidFormula("has more than 255 arguments"))?;
@@ -157,11 +158,19 @@ impl<'a> Compiler<'a> {
             return Err(Error::InvalidFormula("does not accept arguments (range)"));
         }
         if matches!(function.index, 1 | 100 | 480) {
-            let start = ends[0];
+            // Attach each inserted attribute to its preceding operand so
+            // that the reverse class pass can skip the jump table and GoTos.
+            for end in ends {
+                steps[end.step].size += 4;
+            }
+            if function.index == 100 {
+                steps[ends[0].step].size += 2 * ends.len();
+            }
+            let start = ends[0].byte;
             let branches = output.split_off(start);
             let arguments = ends
                 .windows(2)
-                .map(|pair| &branches[pair[0] - start..pair[1] - start]);
+                .map(|pair| &branches[pair[0].byte - start..pair[1].byte - start]);
             if function.index == 100 {
                 return Self::emit_choose(arguments, output, count);
             }
@@ -181,7 +190,13 @@ impl<'a> Compiler<'a> {
             } else {
                 output.extend_from_slice(&[0x41, 0xE0, 0x01]);
             }
-            patch_attribute_offset(output, attr, first - attr)?;
+            // Excel jumps to the GoTo for IFERROR and past it for IF.
+            let target = if function.index == 480 {
+                first - 4
+            } else {
+                first
+            };
+            patch_attribute_offset(output, attr, target - attr)?;
             patch_skip_to_end(output, first)?;
             if first != last {
                 patch_skip_to_end(output, last)?;
@@ -219,7 +234,7 @@ impl<'a> Compiler<'a> {
         for (index, argument) in arguments.enumerate() {
             output.extend_from_slice(argument);
             gotos.push(append_attribute(output, 0x08, 0));
-            let cumulative = output.len() - (attr_choose + attr_size);
+            let cumulative = output.len() - (attr_choose + 4);
             patch_u16(
                 output,
                 attr_choose + 6 + index * 2,
