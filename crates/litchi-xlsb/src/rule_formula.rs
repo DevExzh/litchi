@@ -97,3 +97,29 @@ fn a_list_source_uses_a_reference_class_wrapper() {
     assert!(check(&source).is_err());
     assert!(check_threshold(&source).is_ok());
 }
+
+#[test]
+fn removing_a_neighbour_keeps_the_other_xlsb_rules_operand() {
+    use crate::conditional_formatting::{Formatting, Rule, RuleType};
+    use crate::package::formula::text::Compiler;
+    use crate::raw::Limits;
+
+    let mut group = Formatting::new(vec!["C1".to_owned()]);
+    for (priority, formula) in [(1, "A1>0"), (2, "(A1,B1)")] {
+        let mut rule = Rule::new(RuleType::Expression, priority);
+        rule.formulas
+            .push(Compiler::compile_shared(formula, 0, 2).unwrap().rgce);
+        group.add_rule(rule);
+    }
+    let mut changed = group.clone();
+    changed.rules.remove(0);
+    changed
+        .classic_bytes(Limits::DEFAULT, Some((&group, &changed)))
+        .unwrap();
+    changed.rules[0].formulas[0] = Compiler::compile_shared("(A1,C1)", 0, 2).unwrap().rgce;
+    assert!(
+        changed
+            .classic_bytes(Limits::DEFAULT, Some((&group, &changed)))
+            .is_err()
+    );
+}

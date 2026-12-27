@@ -97,10 +97,28 @@ fn write_single_cond_formatting<W: Write>(
         kind::BEGIN_COND_FORMATTING,
         &serialize_cond_formatting_header(formatting, writer.limits())?,
     )?;
+    // The prior rule moves if the caller removes or inserts a neighbour.
+    // A normal in-place edit needs no index.
+    let mut priorities = None;
     for (index, rule) in formatting.rules.iter().enumerate() {
         let old = original.and_then(|(group, request)| {
-            let previous = group.rules.get(index)?;
-            Some((previous, request.rules.get(index)?))
+            let prior = group
+                .rules
+                .get(index)
+                .filter(|r| r.priority == rule.priority)
+                .or_else(|| {
+                    priorities
+                        .get_or_insert_with(|| {
+                            group
+                                .rules
+                                .iter()
+                                .map(|r| (r.priority, r))
+                                .collect::<std::collections::HashMap<_, _>>()
+                        })
+                        .get(&rule.priority)
+                        .copied()
+                })?;
+            Some((prior, request.rules.get(index)?))
         });
         writer.write_record(
             kind::BEGIN_CF_RULE,
