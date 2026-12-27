@@ -758,3 +758,6 @@ fn unreadable_settings_warn_once_per_group() {
         }
     }
 }
+
+#[path = "settings_names.rs"]
+mod settings_names;

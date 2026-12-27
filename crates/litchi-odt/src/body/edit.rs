@@ -1549,9 +1549,12 @@ fn apply_attribute(
     local: &str,
     value: Option<&str>,
 ) {
-    let mut name = String::new();
-    prefixes.push_name(&mut name, ns, local);
-    match (xml::attribute_span(out, &name), value) {
+    // An inherited prefix and a local alias can name the same attribute.
+    // Keep its spelling on replacement and use the preferred prefix on insert.
+    let existing = xml::attributes(out)
+        .find(|(key, _)| prefixes.is(key.as_bytes(), ns, local))
+        .and_then(|(key, _)| xml::attribute_span(out, key));
+    match (existing, value) {
         (Some((_, range)), Some(value)) => {
             let mut escaped = String::new();
             xml::escape_into(&mut escaped, value);

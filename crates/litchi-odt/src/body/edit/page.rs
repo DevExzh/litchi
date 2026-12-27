@@ -2,9 +2,7 @@
 
 mod columns;
 
-use super::{
-    Body, BodyEdits, Ns, Result, Splice, end_tag, invalid, open_form, push_attribute, xml,
-};
+use super::{Body, BodyEdits, Ns, Result, Splice, end_tag, invalid, open_form, xml};
 use crate::page_layout::{Geometry, Property as P};
 use litchi_odf_common::value::parse_length;
 
@@ -81,22 +79,8 @@ impl BodyEdits {
             let end = props.len() - if props.ends_with("/>") { 2 } else { 1 };
             props.insert_str(end, &format!(r#" xmlns:loext="{}""#, Ns::Loext.uri()));
         }
-        let mut set = |ns, local, value: Option<&str>| {
-            let existing = xml::attributes(&props)
-                .find(|(k, _)| prefixes.is(k.as_bytes(), ns, local))
-                .and_then(|(k, _)| xml::attribute_span(&props, k));
-            if let Some((whole, raw)) = existing {
-                if let Some(value) = value {
-                    props.replace_range(raw, value);
-                } else {
-                    props.replace_range(whole.start - 1..whole.end, "");
-                }
-            } else if let Some(value) = value {
-                let mut pair = String::new();
-                push_attribute(&mut pair, prefixes, ns, local, value);
-                let end = props.len() - if props.ends_with("/>") { 2 } else { 1 };
-                props.insert_str(end, &pair);
-            }
+        let mut set = |ns, local: &str, value: Option<&str>| {
+            super::apply_attribute(&mut props, prefixes, ns, local, value);
         };
         // Expand shorthand before changing a side. Keep all three other
         // effective margins even when the source also carries side values.
