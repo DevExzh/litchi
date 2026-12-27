@@ -271,7 +271,6 @@ pub(super) fn plain_item(out: &mut Out, node: &Node<'_>) -> bool {
         c.kind() == Kind::Text
             && c.range() == p.content_range()
             && c.next_sibling().is_none()
-            && c.xml().len() <= marks::MAX_TEXT
             && literal(c.xml(), true)
     }) else {
         return false;
@@ -330,10 +329,6 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     };
     let mut props = Props::new();
     let raw = child.xml();
-    if raw.len() > marks::MAX_TEXT {
-        // Use the ordinary inline path, which can split a long value.
-        return Ok(false);
-    }
     let spaces = memchr::memchr(b' ', raw.as_bytes()).is_some();
     if literal(raw, spaces) {
         // The metadata history check can reuse this proof for documents
@@ -357,32 +352,6 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     }
     out.add(path, ElementKind::Run, props);
     Ok(true)
-}
-
-/// Leave room for XML events as well as the run byte limit. In particular,
-/// each escaped ampersand becomes a separate event in the authored fragment.
-pub(super) const RUN_CHUNK: usize = marks::MAX_TEXT / 2;
-
-pub(super) fn split_run(
-    out: &mut Out,
-    path: &str,
-    mut text: &str,
-    add: &Props<'static>,
-    rest: &Props<'static>,
-    runs: &mut usize,
-) {
-    while !text.is_empty() {
-        let (part, tail) = text.split_at(text.floor_char_boundary(RUN_CHUNK));
-        let props = add
-            .clone()
-            .with(crate::Key::wire("text"), super::break_lines(part));
-        out.add(path, ElementKind::Run, props);
-        *runs += 1;
-        if !rest.is_empty() {
-            out.set(&format!("{path}/r[{runs}]"), rest.clone());
-        }
-        text = tail;
-    }
 }
 
 /// A missing or unrepresentable target cannot be replayed as an ODT

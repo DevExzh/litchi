@@ -1861,14 +1861,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     runs += 1;
                     continue;
                 }
-                #[cfg(feature = "odt")]
-                if out.format == FileFormat::Odt
-                    && kind == ElementKind::Run
-                    && text.len() > odt::RUN_CHUNK
-                {
-                    odt::split_run(out, path, &text, &add, &rest, &mut runs);
-                    continue;
-                }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
                     add.push(crate::Key::wire("text"), break_lines(&text));
