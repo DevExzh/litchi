@@ -125,3 +125,20 @@ fn descending_comments_and_notes_use_their_own_axes() {
         assert!(result.get(&format!("{path}[2]")).is_err());
     }
 }
+
+fn inherited(body: &str) -> File {
+    let raw = String::from_utf8(numbered().to_bytes().unwrap()).unwrap();
+    let at = raw.find(r"{\pard").unwrap();
+    open_bytes(format!("{}{body}}}", &raw[..at]).into_bytes()).unwrap()
+}
+
+#[test]
+fn joined_removals_preserve_inherited_controls() {
+    for format in [r"\ls1\ilvl0", r"\b", r"\qc", r"\qc\ls1\ilvl0"] {
+        let base = inherited(&format!(r"\pard{format} A\par B\par C\par D\par"));
+        let changes = [3, 1].map(|i| format!(r#"{{"command":"remove","path":"/body/p[{i}]"}}"#));
+        let combined = apply(&base, &changes, 1);
+        let separate = apply(&apply(&base, &changes[..1], 1), &changes[1..], 1);
+        assert_eq!(combined.to_bytes().unwrap(), separate.to_bytes().unwrap());
+    }
+}
