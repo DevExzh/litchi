@@ -80,7 +80,11 @@ fn table_lookup(
         Direction::Horizontal => (&table.values[..table.cols], 1, table.rows, table.cols),
     };
     if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
+        return Ok(if index > limit {
+            CellValue::Error("#REF!".into())
+        } else {
+            lookup_val
+        });
     }
 
     let position = if approximate {
@@ -90,7 +94,7 @@ fn table_lookup(
             .step_by(stride)
             .position(exact_matcher(&lookup_val, true))
     };
-    // Excel looks for the value before it checks the index.
+    // Excel reports a missing value before an index that is too large.
     Ok(match position {
         None => not_available(),
         Some(_) if index > limit => CellValue::Error("#REF!".into()),
