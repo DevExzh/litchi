@@ -509,6 +509,13 @@ impl<'a> ParagraphProperties<'a> {
         }
     }
 
+    /// The explicit page-break flag, without an inferred master-page change.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn explicit_page_break_before(&self) -> Option<bool> {
+        self.fields[8].as_deref().map(|value| value == "page")
+    }
+
     /// Whether a page break precedes the paragraph (`fo:break-before`
     /// `page`).
     #[must_use]
@@ -516,9 +523,7 @@ impl<'a> ParagraphProperties<'a> {
         if self.after_last && self.has_hard_break(true) {
             return None;
         }
-        self.fields[8]
-            .as_deref()
-            .map(|value| value == "page")
+        self.explicit_page_break_before()
             .or_else(|| self.has_page_transition().then_some(true))
     }
 

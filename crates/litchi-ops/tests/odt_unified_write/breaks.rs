@@ -209,3 +209,24 @@ fn numbered_paragraph_breaks_keep_the_list_reference() {
         check(source, P, &[("numId", "1"), ("breakAfter", "column")]);
     }
 }
+
+#[test]
+fn extra_breaks_give_way_to_existing_settings_at_the_item_limit() {
+    let styles = r#"<style:default-style style:family="paragraph"><style:text-properties fo:font-size="14pt"/></style:default-style><style:style style:name="End" style:family="paragraph"><style:paragraph-properties fo:break-after="column"/></style:style>"#;
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let body = format!(
+        r#"{}<text:p text:style-name="End"/>"#,
+        "<text:p/>".repeat(limit - 3)
+    );
+    let dump = document(styles, &body).dump().unwrap();
+    assert_eq!(dump.items().len(), limit);
+    assert_eq!(dump.items().last().unwrap().path.as_deref(), Some("/"));
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("break"))
+    );
+    let copy = apply(&create(FileFormat::Odt).unwrap(), dump.items());
+    assert_eq!(copy.query("break").unwrap().count(), 0);
+    check(&copy, "/", &[("docDefaults.fontSize", "14pt")]);
+}

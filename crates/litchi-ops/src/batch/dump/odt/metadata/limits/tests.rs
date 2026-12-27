@@ -29,6 +29,18 @@ fn compressed_history_bounds_both_replay_modes() {
             if pick(3) == 0 {
                 paragraph["props"] = json!({"spaceBefore":format!("{}pt",pick(40)), "bold":true});
             }
+            if p == cover || pick(5) == 0 {
+                let key = if pick(2) == 0 {
+                    "breakAfter"
+                } else {
+                    "breakBefore"
+                };
+                paragraph["props"][key] = json!(if key == "breakAfter" && pick(2) == 0 {
+                    "page"
+                } else {
+                    "column"
+                });
+            }
             rows.push(paragraph);
             let parent = format!("/body/p[{p}]");
             if p == cover && case % 2 == 0 {
@@ -78,6 +90,11 @@ fn compressed_history_bounds_both_replay_modes() {
                 .iter()
                 .any(|item| item.kind.as_deref() == Some("comment"))
         );
+        assert!(items.iter().any(|item| item.command == "set"
+            && item.props.as_ref().is_some_and(|p| {
+                p.iter()
+                    .any(|(key, _)| matches!(key.as_str(), "breakBefore" | "breakAfter"))
+            })));
         assert!(certainly_fits(items));
         for end in [items.len() / 2, items.len()] {
             let items = &items[..end];

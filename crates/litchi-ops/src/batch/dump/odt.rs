@@ -66,9 +66,6 @@ pub(super) fn omitted(
     let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
         return;
     };
-    if props.get(crate::Key::wire("breakBefore")).is_some() {
-        props.retain(&mut |key, _| key != "pageBreakBefore");
-    }
     let previous = out.list_counts.1.take();
     if p.is_numbered() {
         let id = props
@@ -130,13 +127,6 @@ pub(super) fn omitted(
             *warned |= 1;
             dropped.push("listStyle");
         }
-    }
-    if *warned & 32 == 0
-        && let Some(style) = p.style_name().and_then(|name| p.formatting_style(&name))
-        && style.resolved_properties().0.has_page_transition()
-    {
-        *warned |= 32;
-        dropped.push("page-number");
     }
     if *warned & 6 != 6
         && let Some(name) = p.style_name()
