@@ -175,7 +175,7 @@ impl Edit {
         Ok(true)
     }
 
-    fn refuse_protected(&self) -> Result<()> {
+    pub(super) fn refuse_protected(&self) -> Result<()> {
         let main = self
             .working
             .get_part(&self.source_ref()?.presentation_name)?;

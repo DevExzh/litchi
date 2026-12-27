@@ -1105,6 +1105,41 @@ pub(crate) fn insert_slide_binding<'a, I>(
 where
     I: ExactSizeIterator<Item = (u32, &'a str)>,
 {
+    insert_bindings(xml, current, position, id, relationship_id, &[])
+}
+
+pub(super) fn insert_copies(
+    xml: &[u8],
+    current: &[Slide],
+    position: usize,
+    additions: &[(u32, String)],
+) -> Result<Vec<u8>> {
+    let ((id, rid), rest) = additions
+        .split_first()
+        .ok_or_else(|| invalid("empty slide insertion"))?;
+    insert_bindings(
+        xml,
+        current
+            .iter()
+            .map(|slide| (slide.id, slide.relationship_id.as_str())),
+        position,
+        *id,
+        rid,
+        rest,
+    )
+}
+
+fn insert_bindings<'a, I>(
+    xml: &[u8],
+    current: I,
+    position: usize,
+    id: u32,
+    relationship_id: &str,
+    extra: &[(u32, String)],
+) -> Result<Vec<u8>>
+where
+    I: ExactSizeIterator<Item = (u32, &'a str)>,
+{
     // Insertion callers allocate new relationship IDs using the native authoring
     // grammar. Bound and validate them before copying bytes into an attribute.
     if relationship_id.len() > crate::media_parts::MAX_STRING_BYTES {
@@ -1194,21 +1229,25 @@ where
             resource: "opened-presentation inserted slide entry",
             source,
         })?;
-    fragment.push(b'<');
-    fragment.extend_from_slice(element_name);
-    append_namespace_binding(&mut fragment, element_name, element_namespace)?;
-    append_namespace_binding(
-        &mut fragment,
-        relationship_attribute_name,
-        relationship_namespace,
-    )?;
-    fragment.extend_from_slice(b" id=\"");
-    fragment.extend_from_slice(id.to_string().as_bytes());
-    fragment.extend_from_slice(b"\" ");
-    fragment.extend_from_slice(relationship_attribute_name);
-    fragment.extend_from_slice(b"=\"");
-    fragment.extend_from_slice(relationship_id.as_bytes());
-    fragment.extend_from_slice(b"\"/>");
+    for (id, relationship_id) in std::iter::once((id, relationship_id))
+        .chain(extra.iter().map(|(id, rid)| (*id, rid.as_str())))
+    {
+        fragment.push(b'<');
+        fragment.extend_from_slice(element_name);
+        append_namespace_binding(&mut fragment, element_name, element_namespace)?;
+        append_namespace_binding(
+            &mut fragment,
+            relationship_attribute_name,
+            relationship_namespace,
+        )?;
+        fragment.extend_from_slice(b" id=\"");
+        fragment.extend_from_slice(id.to_string().as_bytes());
+        fragment.extend_from_slice(b"\" ");
+        fragment.extend_from_slice(relationship_attribute_name);
+        fragment.extend_from_slice(b"=\"");
+        fragment.extend_from_slice(relationship_id.as_bytes());
+        fragment.extend_from_slice(b"\"/>");
+    }
     let output_len = xml
         .len()
         .checked_add(fragment.len())

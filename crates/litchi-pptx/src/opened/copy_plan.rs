@@ -7,6 +7,9 @@
 //! the current package model can prove independent, then builds the complete
 //! exact-resource candidate without publishing it.
 
+pub(super) mod duplicate;
+pub(super) mod identities;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
@@ -417,37 +420,7 @@ fn build_copy_candidate(
     let mut candidate = snapshot.package.as_ref().clone();
     for planned in parts {
         let source = snapshot.package.get_part(&planned.source)?;
-        let mut copied = BlobPart::new_shared(
-            planned.target.clone(),
-            planned.content_type.clone(),
-            source.blob_arc(),
-        );
-        for relationship in source.rels().iter() {
-            let (target, mode) = if relationship.is_external() {
-                (relationship.target_ref().to_owned(), TargetMode::External)
-            } else {
-                let source_target = relationship.target_partname()?;
-                let copied_target = if source_target == *reused_layout
-                    && planned.source == source_slide.part_name
-                {
-                    reused_layout
-                } else {
-                    mapping.get(&source_target).ok_or_else(|| {
-                        Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology)
-                    })?
-                };
-                (
-                    copied_target.relative_ref(planned.target.base_uri()),
-                    TargetMode::Internal,
-                )
-            };
-            copied.rels_mut().try_add_relationship(
-                relationship.reltype().to_owned(),
-                target,
-                relationship.r_id().to_owned(),
-                mode,
-            )?;
-        }
+        let copied = duplicate::part(source, &planned.target, &mapping, reused_layout)?;
         candidate.try_add_part(Box::new(copied))?;
     }
 
@@ -504,9 +477,23 @@ pub(super) fn collect_owned_closure(
     slide: &PackURI,
     limits: super::Limits,
 ) -> Result<Closure> {
+    collect_closure(package, slide, limits, false)
+}
+
+fn collect_closure(
+    package: &OpcPackage,
+    slide: &PackURI,
+    limits: super::Limits,
+    duplicate: bool,
+) -> Result<Closure> {
+    let reserve = if duplicate {
+        4
+    } else {
+        limits.max_parts().min(package.part_count())
+    };
     let mut queue = VecDeque::new();
     queue
-        .try_reserve(limits.max_parts().min(package.part_count()).max(1))
+        .try_reserve(reserve.max(1))
         .map_err(|source| Error::Allocation {
             resource: "slide-copy dependency queue",
             source,
@@ -514,14 +501,14 @@ pub(super) fn collect_owned_closure(
     queue.push_back(slide.clone());
     let mut owned = HashSet::new();
     owned
-        .try_reserve(limits.max_parts().min(package.part_count()))
+        .try_reserve(reserve)
         .map_err(|source| Error::Allocation {
             resource: "slide-copy dependency identities",
             source,
         })?;
     let mut edges = HashMap::new();
     edges
-        .try_reserve(limits.max_parts().min(package.part_count()))
+        .try_reserve(reserve)
         .map_err(|source| Error::Allocation {
             resource: "slide-copy dependency edges",
             source,
@@ -610,7 +597,23 @@ pub(super) fn collect_owned_closure(
                 crate::parts::validate_content_type(layout, ct::PML_SLIDE_LAYOUT)?;
                 continue;
             }
-            if is_shared_owner_relationship(relationship_type) {
+            let slide_child = if !duplicate || name != *slide {
+                None
+            } else if office_relationship(relationship_type, "notesSlide") {
+                Some(ct::PML_NOTES_SLIDE)
+            } else if office_relationship(relationship_type, "comments") {
+                Some(ct::PML_COMMENTS)
+            } else if relationship_type == crate::modern_comments::MODERN_COMMENT_RELATIONSHIP_TYPE
+            {
+                Some(crate::modern_comments::MODERN_COMMENT_CONTENT_TYPE)
+            } else {
+                None
+            };
+            if duplicate && duplicate::shared(relationship_type) && !relationship.is_external() {
+                package.get_part(&relationship.target_partname()?)?;
+                continue;
+            }
+            if slide_child.is_none() && is_shared_owner_relationship(relationship_type) {
                 return refusal(
                     SlideCopyRefusal::SharedOwner,
                     "the selected closure reaches notes, comments, another slide, or a presentation owner",
@@ -635,6 +638,12 @@ pub(super) fn collect_owned_closure(
                 );
             }
             let target = relationship.target_partname()?;
+            if let Some(content_type) = slide_child {
+                crate::parts::validate_content_type(package.get_part(&target)?, content_type)?;
+                outgoing.push(target.clone());
+                queue.push_back(target);
+                continue;
+            }
             let Some(role) = owned_role(relationship_type) else {
                 return refusal(
                     SlideCopyRefusal::UnsupportedRelationship,
@@ -643,7 +652,9 @@ pub(super) fn collect_owned_closure(
             };
             let target_part = package.get_part(&target)?;
             validate_owned_target(role, target_part)?;
-            validate_owned_surface(role, target_part)?;
+            if !duplicate {
+                validate_owned_surface(role, target_part)?;
+            }
             outgoing.push(target.clone());
             queue.try_reserve(1).map_err(|source| Error::Allocation {
                 resource: "slide-copy dependency queue",

@@ -4,6 +4,7 @@ mod action_extras;
 pub(super) mod animation;
 mod background;
 mod comments;
+mod copy;
 mod drawing_order;
 #[cfg(feature = "equation")]
 mod equation;
@@ -1675,12 +1676,29 @@ impl Edit {
         source_shape: impl Into<crate::shape::Key<'sk>>,
         destination_slide: impl Into<crate::slide::Selector<'ds>>,
     ) -> Result<u32> {
-        let source_slide = resolve_snapshot_slide(source, source_slide.into())?;
-        let destination = self.resolve_slide(destination_slide.into())?;
+        self.transfer_shape_inner(
+            source,
+            source_slide.into(),
+            source_shape.into(),
+            destination_slide.into(),
+            false,
+        )
+    }
+
+    fn transfer_shape_inner(
+        &mut self,
+        source: &Snapshot,
+        source_slide: crate::slide::Selector<'_>,
+        source_shape: crate::shape::Key<'_>,
+        destination_slide: crate::slide::Selector<'_>,
+        duplicate: bool,
+    ) -> Result<u32> {
+        let source_slide = resolve_snapshot_slide(source, source_slide)?;
+        let destination = self.resolve_slide(destination_slide)?;
         let source_owner = source.package.get_part(&source_slide.part_name)?;
         let source_shape_limits = source.semantic_limits().shape();
         let source_scene = crate::shape::Scene::read(source_owner.blob(), source_shape_limits)?;
-        let key = source_shape.into();
+        let key = source_shape;
         let shape = source_scene.shape(key)?;
         let source_roots: Vec<_> = source_scene.roots().collect();
         let selected_root = source_roots
@@ -1745,6 +1763,11 @@ impl Edit {
                                 "connector endpoint does not identify a transferable source shape",
                             )
                         })?;
+                if duplicate && endpoint_root != selected_root {
+                    return Err(Error::shape_transfer_refused(
+                        crate::ShapeTransferRefusal::UnresolvedConnectorEndpoint,
+                    ));
+                }
                 pending.push_back(endpoint_root);
             }
             planned_roots.push((root_index, root, span));
@@ -1767,7 +1790,9 @@ impl Edit {
             let relationship = source_owner.rels().get(&relationship_id).ok_or_else(|| {
                 invalid("opened-presentation transferred shape relationship is missing")
             })?;
-            if !relationship.is_external() {
+            if !relationship.is_external()
+                && !(duplicate && super::copy_plan::duplicate::shared(relationship.reltype()))
+            {
                 roots.push(relationship.target_partname()?);
             }
             relationships.push(relationship.clone());
@@ -1784,11 +1809,12 @@ impl Edit {
         let destination_scene =
             crate::shape::Scene::read(destination_xml, self.semantic_limits().shape())?;
         let destination_len = destination_scene.len();
-        let plain = super::xml::plain_transfer(
-            source_owner.blob(),
-            planned_roots.iter().map(|(_, _, span)| span.clone()),
-            destination_xml,
-        );
+        let plain = duplicate
+            || super::xml::plain_transfer(
+                source_owner.blob(),
+                planned_roots.iter().map(|(_, _, span)| span.clone()),
+                destination_xml,
+            );
         let floor = if plain {
             let source_conformance = crate::media_parts::edit_conformance(
                 source_owner.blob(),
@@ -1816,6 +1842,11 @@ impl Edit {
                 .max()
                 .unwrap_or(1)
         };
+        let floor = if duplicate {
+            floor.max(source_shape_ids.last().copied().unwrap_or_default())
+        } else {
+            floor
+        };
         let shape_id_mapping = plan_shape_identity_transfer(floor, &source_shape_ids)?;
         let shape_id = *shape_id_mapping.get(&source_shape_id).ok_or_else(|| {
             invalid("opened-presentation transferred root identity mapping disappeared")
@@ -1826,14 +1857,23 @@ impl Edit {
                 relationship.target_ref().to_owned()
             } else {
                 let source_target = relationship.target_partname()?;
-                let copied_target = mapping.get(&source_target).ok_or_else(|| {
-                    invalid("opened-presentation transferred shape dependency is missing")
-                })?;
+                let copied_target =
+                    if duplicate && super::copy_plan::duplicate::shared(relationship.reltype()) {
+                        source.package.get_part(&source_target)?;
+                        &source_target
+                    } else {
+                        mapping.get(&source_target).ok_or_else(|| {
+                            invalid("opened-presentation transferred shape dependency is missing")
+                        })?
+                    };
                 copied_target.relative_ref(destination.part_name.base_uri())
             };
-            let new_id = candidate
-                .get_part_mut(&destination.part_name)?
-                .relate_to(&target, relationship.reltype());
+            let owner = candidate.get_part_mut(&destination.part_name)?;
+            let new_id = if duplicate && relationship.is_external() {
+                owner.relate_to_ext(&target, relationship.reltype())
+            } else {
+                owner.relate_to(&target, relationship.reltype())
+            };
             relationship_mapping.insert(relationship.r_id().to_owned(), new_id);
         }
         let mut xml = candidate.get_part(&destination.part_name)?.blob().to_vec();
@@ -1871,6 +1911,16 @@ impl Edit {
                 &shape_id_mapping,
                 &relationship_mapping,
             )?;
+            let fragment = if duplicate && memchr::memmem::find(&fragment, b"creationId").is_some()
+            {
+                super::copy_plan::identities::rewrite(
+                    &fragment,
+                    shape_id ^ destination.id.rotate_left(16),
+                    None,
+                )?
+            } else {
+                fragment
+            };
             xml = super::xml::append_with_placement(
                 &xml,
                 &fragment,
@@ -4195,7 +4245,7 @@ fn picture_fragment(
     )
 }
 
-fn shape_relationship_ids(
+pub(super) fn shape_relationship_ids(
     fragment: &[u8],
     owner_relationships: &litchi_opc::Relationships,
 ) -> Result<BTreeSet<String>> {
