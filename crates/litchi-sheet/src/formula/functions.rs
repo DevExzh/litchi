@@ -46,6 +46,12 @@ impl Biff8Function {
     /// The class argument `index` expects.
     #[must_use]
     pub fn param(&self, index: usize) -> Class {
+        // COUNTIFS, SUMIFS and AVERAGEIFS repeat range/criterion pairs.
+        let index = match self.index {
+            481 => index % 2,
+            482 | 484 if index > 0 => 1 + (index - 1) % 2,
+            _ => index,
+        };
         self.params
             .get(index)
             .or(self.params.last())
@@ -496,6 +502,41 @@ pub fn biff8_by_index(index: u16) -> Option<&'static Biff8Function> {
         .binary_search_by_key(&index, |function| function.index)
         .ok()
         .and_then(|position| BIFF8.get(position))
+}
+
+/// Parameter and return classes for a BIFF12 worksheet function. The
+/// earlier Ftab entries retain their BIFF8 signatures. BIFF12 arity
+/// limits are checked separately by the XLSB parser and writer.
+#[must_use]
+pub fn biff12_signature(index: u16) -> Option<Biff8Function> {
+    if let Some(function) = biff8_by_index(index) {
+        let mut result = *function;
+        match index {
+            244 => result.volatile = true,                                  // INFO
+            358 => result.params = &[C::Reference, C::Reference, C::Value], // GETPIVOTDATA
+            _ => {},
+        }
+        return Some(result);
+    }
+    let position = BIFF12_ONLY.binary_search_by_key(&index, |f| f.index).ok()?;
+    let f = BIFF12_ONLY[position];
+    Some(F {
+        index,
+        name: f.name,
+        min: f.min,
+        max: f.max,
+        returns: C::Value,
+        params: match index {
+            380 | 480 => &[C::Value, C::Reference], // CUBEVALUE, IFERROR
+            381 | 478 => &[C::Value, C::Reference, C::Value],
+            384..=476 => &[C::Reference], // Analysis ToolPak
+            481 => &[C::Reference, C::Value],
+            483 => &[C::Reference, C::Value, C::Reference],
+            482 | 484 => &[C::Reference, C::Reference, C::Value],
+            _ => &[C::Value],
+        },
+        volatile: index == 464, // RANDBETWEEN
+    })
 }
 
 /// The BIFF12 Ftab index and arity of `name` (upper case).

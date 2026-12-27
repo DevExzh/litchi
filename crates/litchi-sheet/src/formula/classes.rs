@@ -33,6 +33,8 @@ mod ftab {
     pub(super) const INDIRECT: u16 = 148;
     pub(super) const FREQUENCY: u16 = 252;
     pub(super) const MODE: u16 = 330;
+    pub(super) const HYPERLINK: u16 = 359;
+    pub(super) const IFERROR: u16 = 480;
 }
 
 /// What a place in a formula takes.
@@ -138,8 +140,12 @@ impl Slot {
     /// Argument `index` of `function`, whose token here has `class`.
     pub fn argument(self, function: &Biff8Function, class: Class, index: usize) -> Self {
         let id = function.index;
-        let keeps_arrays =
-            index == 0 && matches!(id, ftab::IF | ftab::CHOOSE | ftab::TRANSPOSE | ftab::TYPE);
+        let keeps_arrays = (index == 0
+            && matches!(
+                id,
+                ftab::IF | ftab::CHOOSE | ftab::TRANSPOSE | ftab::TYPE | ftab::IFERROR
+            ))
+            || (index == 1 && id == ftab::HYPERLINK);
         let mut takes = takes(function, index);
         if self.passes_arrays(function, class) {
             takes = match takes {
@@ -193,6 +199,7 @@ impl Slot {
             ftab::OFFSET | ftab::INDIRECT => {
                 matches!(self.takes, Takes::Array | Takes::Inner | Takes::Operand)
             },
+            ftab::IFERROR => false,
             _ => {
                 function.returns == Class::Value
                     && class == Class::Array
@@ -222,7 +229,17 @@ fn takes(function: &Biff8Function, index: usize) -> Takes {
         | (ftab::MATCH, 2)
         | (ftab::LINEST | ftab::LOGEST, _)
         | (ftab::TREND | ftab::GROWTH, _) => Takes::Single,
-        (_, 1) if database(function) => Takes::Single,
+        (_, 1 | 2) if database(function) => Takes::Single,
+        (358, 0 | 1) => Takes::Single, // GETPIVOTDATA
+        // Analysis ToolPak functions take individual values except for
+        // series, schedules, collections and holiday calendars.
+        (412 | 413 | 473..=475, _)
+        | (414, 3)
+        | (429, 0 | 1)
+        | (430, 1 | 2)
+        | (471 | 472, 2)
+        | (476, 1) => Takes::Reference,
+        (384..=476, _) => Takes::Single,
         (ftab::MODE, _) => Takes::Array,
         (ftab::TRANSPOSE, _) => Takes::Value,
         _ => match function.param(index) {

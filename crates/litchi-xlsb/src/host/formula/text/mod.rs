@@ -3,6 +3,7 @@
 mod ast;
 mod builder_context;
 mod builtin;
+mod classes;
 mod codec;
 mod compiler;
 mod model;

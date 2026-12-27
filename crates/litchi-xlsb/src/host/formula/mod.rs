@@ -1039,7 +1039,7 @@ mod tests {
         let formula = text::Compiler::compile("SUM({1,\"x\";TRUE,#N/A})").unwrap();
         assert_eq!(
             &formula.rgce[..15],
-            &[0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            &[0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         );
         assert_eq!(&formula.rgcb[..8], &[2, 0, 0, 0, 2, 0, 0, 0]);
         let tokens = Parser::with_extra(&formula.rgce, &formula.rgcb, crate::raw::Limits::DEFAULT)
