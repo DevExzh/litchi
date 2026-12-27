@@ -14,6 +14,7 @@ pub(in crate::pivot) fn ensure_empty(
     areas: &[Rect],
     old: &[Rect],
     index: Option<usize>,
+    merged_labels: Option<Rect>,
 ) -> Result<()> {
     // The first cell of the output that something else needs.
     let shared = |other: Rect| -> Result<()> {
@@ -37,7 +38,9 @@ pub(in crate::pivot) fn ensure_empty(
         }
     }
     for range in target.merges()? {
-        shared(range)?;
+        if !merged_labels.is_some_and(|area| area.union(range) == area) {
+            shared(range)?;
+        }
     }
     for table in target.tables()? {
         shared(table.table().range()?)?;

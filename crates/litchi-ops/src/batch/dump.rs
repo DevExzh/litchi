@@ -36,6 +36,8 @@ mod data_bars;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 mod omissions;
 #[cfg(feature = "xlsx")]
+mod pivots;
+#[cfg(feature = "xlsx")]
 mod sorts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -2057,6 +2059,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut sorted = false;
     #[cfg(feature = "xlsx")]
     let mut tables = xlsx_tables::Tables::default();
+    #[cfg(feature = "xlsx")]
+    let mut pivots = pivots::Pivots::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -2142,6 +2146,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         {
             bars.collect(&child, sheets);
             tables.collect(&child, sheets, out);
+            pivots.collect(&child, sheets);
         }
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
@@ -2293,6 +2298,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if sorted {
             sorts::check_limit(out);
         }
+        pivots.emit(out, file);
     }
     Ok(())
 }
@@ -2453,13 +2459,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     if let Some(node) = sheet.as_xlsx() {
         let written = out.items.get(first_item..).unwrap_or_default();
         omissions::merges(&mut out.warnings, written, node.dump_merge_count(), index);
-    }
-    #[cfg(feature = "xlsx")]
-    if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
-        ));
     }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
