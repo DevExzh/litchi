@@ -4108,7 +4108,7 @@ impl Edit {
         start: u16,
         count: u16,
     ) -> Result<()> {
-        self.stage_rows(selector, start, count, true)
+        self.stage_rows(selector, start, count, true, structural::ShiftPurpose::Edit)
     }
 
     /// Deletes row coordinates and their cells, moving later rows upward.
@@ -4123,7 +4123,13 @@ impl Edit {
         start: u16,
         count: u16,
     ) -> Result<()> {
-        self.stage_rows(selector, start, count, false)
+        self.stage_rows(
+            selector,
+            start,
+            count,
+            false,
+            structural::ShiftPurpose::Edit,
+        )
     }
 
     /// Inserts empty column coordinates and moves every retained cell right.
@@ -4137,7 +4143,7 @@ impl Edit {
         start: u8,
         count: u8,
     ) -> Result<()> {
-        self.stage_columns(selector, start, count, true)
+        self.stage_columns(selector, start, count, true, structural::ShiftPurpose::Edit)
     }
 
     /// Deletes column coordinates and their cells, moving later cells left.
@@ -4152,7 +4158,13 @@ impl Edit {
         start: u8,
         count: u8,
     ) -> Result<()> {
-        self.stage_columns(selector, start, count, false)
+        self.stage_columns(
+            selector,
+            start,
+            count,
+            false,
+            structural::ShiftPurpose::Edit,
+        )
     }
 
     /// Renames one worksheet tab while preserving its `BoundSheet` identity.
@@ -4427,6 +4439,7 @@ impl Edit {
         start: u16,
         count: u16,
         insert: bool,
+        purpose: structural::ShiftPurpose,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4449,6 +4462,7 @@ impl Edit {
                 count,
                 insert,
             },
+            purpose,
         )?;
         self.stage_structural(StructuralChange::Rows {
             sheet,
@@ -4464,6 +4478,7 @@ impl Edit {
         start: u8,
         count: u8,
         insert: bool,
+        purpose: structural::ShiftPurpose,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4486,6 +4501,7 @@ impl Edit {
                 count,
                 insert,
             },
+            purpose,
         )?;
         self.stage_structural(StructuralChange::Columns {
             sheet,
@@ -6541,6 +6557,11 @@ fn append_structural_semantic(
             )
         },
     };
+    // Only a deletion's inverse may reinsert lines through an unchanged
+    // merge touching the edge. A transferred insertion is a fresh edit.
+    if matches!(op, "rows.delete" | "columns.delete") {
+        inverse_value["restore"] = serde_json::Value::Bool(true);
+    }
     let mut target_group = None;
     if let StructuralChange::Cell {
         sheet,
@@ -7160,7 +7181,13 @@ fn apply_semantic_operation(
             verify_semantic_sheet(source, sheet_names, sheet, operation)?;
             let count = parse_count(&operation.value, "row")?;
             if operation.op == "rows.insert" {
-                transaction.insert_rows(Selector::Position(Position::new(sheet)), start, count)
+                transaction.stage_rows(
+                    Selector::Position(Position::new(sheet)),
+                    start,
+                    count,
+                    true,
+                    structural::ShiftPurpose::from_patch(&operation.value),
+                )
             } else {
                 transaction.delete_rows(Selector::Position(Position::new(sheet)), start, count)
             }
@@ -7173,7 +7200,13 @@ fn apply_semantic_operation(
             let count = u8::try_from(parse_count(&operation.value, "column")?)
                 .map_err(|_error| Error::InvalidData("column patch count exceeds u8".into()))?;
             if operation.op == "columns.insert" {
-                transaction.insert_columns(Selector::Position(Position::new(sheet)), start, count)
+                transaction.stage_columns(
+                    Selector::Position(Position::new(sheet)),
+                    start,
+                    count,
+                    true,
+                    structural::ShiftPurpose::from_patch(&operation.value),
+                )
             } else {
                 transaction.delete_columns(Selector::Position(Position::new(sheet)), start, count)
             }

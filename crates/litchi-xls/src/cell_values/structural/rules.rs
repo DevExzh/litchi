@@ -76,7 +76,7 @@ impl Bound {
 }
 
 /// The shifted axis of `shift`: `(start, count, insert, grid limit)`.
-fn axis(shift: AxisShift) -> (u16, u16, bool, u32) {
+pub(super) fn axis(shift: AxisShift) -> (u16, u16, bool, u32) {
     match shift {
         AxisShift::Rows {
             start,

@@ -243,7 +243,12 @@ pub(super) fn update_shared_strings(
     )
 }
 
+#[cfg(test)]
+mod edge_tests;
 mod pivots;
+mod ranges;
+pub(super) use ranges::ShiftPurpose;
+use ranges::patch_ref8;
 mod runs;
 pub(crate) use runs::write_run_strings;
 
@@ -1106,6 +1111,7 @@ pub(super) fn certify_shift(
     source: &super::Snapshot,
     sheet: usize,
     shift: AxisShift,
+    purpose: ShiftPurpose,
 ) -> Result<()> {
     let workbook = &source.inner.workbook_stream;
     let workbook_index = source
@@ -1141,7 +1147,7 @@ pub(super) fn certify_shift(
     let worksheet = workbook.get(start..end).ok_or_else(|| {
         Error::InvalidData("worksheet dependency range is outside Workbook".into())
     })?;
-    certify_coordinate_shift(worksheet, &raw_records(worksheet)?, shift)
+    certify_coordinate_shift(worksheet, &raw_records(worksheet)?, shift, purpose)
 }
 
 fn resource_insert(resource: &super::ResourceChange) -> bool {
@@ -2599,7 +2605,7 @@ fn rebuild_sheet(
     if shifting {
         for operation in operations {
             if let Some(shift) = axis_shift(operation) {
-                certify_coordinate_shift(worksheet, &records, shift)?;
+                certify_coordinate_shift(worksheet, &records, shift, ShiftPurpose::Restore)?;
             }
         }
     }
@@ -3326,28 +3332,12 @@ fn shift_axis_range(
     insert: bool,
     limit: u32,
 ) -> Result<(u16, u16)> {
-    if first > last {
-        return Err(Error::InvalidData("dependency range is inverted".into()));
-    }
-    if first < last && u32::from(last) + 1 == limit {
-        // A range through the last row or column of the grid (a whole column
-        // `A:A`, a format to the sheet edge) keeps that end: an insertion
-        // cannot push it outside the grid and a deletion does not pull it
-        // in, so insert followed by delete stays an exact inverse.
-        let first = if insert && first < start {
-            first
-        } else {
-            shift_axis_point(first, start, count, insert, limit)?
-        };
-        return Ok((first, last));
-    }
-    if insert && first < start && last >= start {
-        let shifted_last = shift_axis_point(last, start, count, true, limit)?;
-        return Ok((first, shifted_last));
-    }
-    let first = shift_axis_point(first, start, count, insert, limit)?;
-    let last = shift_axis_point(last, start, count, insert, limit)?;
-    Ok((first.min(last), first.max(last)))
+    ranges::shifted(
+        first,
+        last,
+        (start, count, insert, limit),
+        ranges::Kind::Reference,
+    )
 }
 
 fn patch_merged_cells(payload: &mut [u8], shift: AxisShift) -> Result<()> {
@@ -3362,7 +3352,7 @@ fn patch_merged_cells(payload: &mut [u8], shift: AxisShift) -> Result<()> {
         ));
     }
     for range in payload[2..].as_chunks_mut::<8>().0.iter_mut() {
-        patch_ref8(range, shift)?;
+        ranges::patch_merge(range, shift)?;
     }
     Ok(())
 }
@@ -3528,38 +3518,6 @@ fn patch_vertical_breaks(payload: &mut [u8], shift: AxisShift) -> Result<()> {
 
 fn patch_horizontal_breaks(payload: &mut [u8], shift: AxisShift) -> Result<()> {
     patch_page_breaks(payload, shift, true)
-}
-
-fn patch_ref8(range: &mut [u8], shift: AxisShift) -> Result<()> {
-    if range.len() != 8 {
-        return Err(Error::InvalidData("Ref8 payload is not eight bytes".into()));
-    }
-    match shift {
-        AxisShift::Rows {
-            start,
-            count,
-            insert,
-        } => {
-            let first = binary::read_u16_le_at(range, 0)?;
-            let last = binary::read_u16_le_at(range, 2)?;
-            let (first, last) = shift_axis_range(first, last, start, count, insert, 65_536)?;
-            range[0..2].copy_from_slice(&first.to_le_bytes());
-            range[2..4].copy_from_slice(&last.to_le_bytes());
-        },
-        AxisShift::Columns {
-            start,
-            count,
-            insert,
-        } => {
-            let first = binary::read_u16_le_at(range, 4)?;
-            let last = binary::read_u16_le_at(range, 6)?;
-            let (first, last) =
-                shift_axis_range(first, last, u16::from(start), u16::from(count), insert, 256)?;
-            range[4..6].copy_from_slice(&first.to_le_bytes());
-            range[6..8].copy_from_slice(&last.to_le_bytes());
-        },
-    }
-    Ok(())
 }
 
 fn patch_officeart(
@@ -5235,6 +5193,7 @@ fn certify_coordinate_shift(
     worksheet: &[u8],
     records: &[RawRecord],
     shift: AxisShift,
+    purpose: ShiftPurpose,
 ) -> Result<()> {
     const DEPENDENT: &[u16] = &[0x009e, 0x0041, 0x0090];
     if records
@@ -5268,7 +5227,14 @@ fn certify_coordinate_shift(
             TABLE => certify_mutation(payload, shift, rules::patch_table)?,
             kind if rules::RULE_RECORDS.contains(&kind) => has_rules = true,
             SELECTION => certify_mutation(payload, shift, patch_selection_shift)?,
-            MERGED_CELLS => certify_mutation(payload, shift, patch_merged_cells)?,
+            MERGED_CELLS => {
+                certify_mutation(payload, shift, patch_merged_cells)?;
+                // An inverse may put back empty lines inside an unchanged
+                // edge merge. Excel blocks a fresh insertion there.
+                if purpose == ShiftPurpose::Edit {
+                    ranges::check_insertion(&payload[2..], shift)?;
+                }
+            },
             HLINK => certify_mutation(payload, shift, patch_hyperlink)?,
             HLINK_TOOLTIP => certify_mutation(payload, shift, patch_hyperlink_tooltip)?,
             OBJ => certify_simple_drawing_obj(payload)?,
@@ -5707,7 +5673,12 @@ fn patch_formula_row_range(
 ) -> Result<()> {
     let first = binary::read_u16_le_at(tokens, first_offset)?;
     let last = binary::read_u16_le_at(tokens, last_offset)?;
-    let (first, last) = shift_axis_range(first, last, start, count, insert, 65_536)?;
+    let (first, last) = ranges::shifted(
+        first,
+        last,
+        (start, count, insert, 65_536),
+        ranges::Kind::Formula,
+    )?;
     write_formula_u16(tokens, first_offset, first)?;
     write_formula_u16(tokens, last_offset, last)
 }
@@ -5735,13 +5706,11 @@ fn patch_formula_column_range(
 ) -> Result<()> {
     let first_flags = binary::read_u16_le_at(tokens, first_offset)?;
     let last_flags = binary::read_u16_le_at(tokens, last_offset)?;
-    let (first, last) = shift_axis_range(
+    let (first, last) = ranges::shifted(
         first_flags & 0x00ff,
         last_flags & 0x00ff,
-        u16::from(start),
-        u16::from(count),
-        insert,
-        256,
+        (u16::from(start), u16::from(count), insert, 256),
+        ranges::Kind::Formula,
     )?;
     write_formula_u16(tokens, first_offset, (first_flags & 0xff00) | first)?;
     write_formula_u16(tokens, last_offset, (last_flags & 0xff00) | last)
