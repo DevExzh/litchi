@@ -490,6 +490,8 @@ pub(crate) struct ChartFrame {
     ex_obj_id: u32,
     pub(super) preview: Option<super::PictureId>,
     pub(super) media: bool,
+    pub(super) ole: bool,
+    pub(super) position: Option<super::MediaPosition>,
 }
 
 impl ChartFrame {
@@ -527,6 +529,8 @@ impl ChartFrame {
             ex_obj_id,
             preview: None,
             media: false,
+            ole: false,
+            position: None,
         })
     }
 }

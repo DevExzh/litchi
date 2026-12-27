@@ -397,6 +397,7 @@ pub(super) struct PositionedMedia {
     pub(super) width: i32,
     pub(super) height: i32,
     pub(super) object: ExternalMediaObject,
+    pub(super) position: Option<crate::writer::MediaPosition>,
     pub(super) preview: Option<PictureId>,
 }
 

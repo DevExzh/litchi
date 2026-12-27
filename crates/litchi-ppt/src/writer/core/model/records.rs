@@ -12,25 +12,50 @@ use crate::writer::persist::PersistPtrBuilder;
 use crate::writer::records::{RecordBuilder, record_type};
 
 impl Builder {
-    /// Set the poster of the last media frame on the slide.
+    /// Remember the current drawing order before registering a shared sound.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown slide.
+    pub fn media_position(&self, slide: usize) -> Result<crate::writer::MediaPosition, WriteError> {
+        let s = self
+            .slides
+            .get(slide)
+            .ok_or_else(|| WriteError::InvalidData("missing media slide".into()))?;
+        Ok(crate::writer::MediaPosition([
+            s.shapes.len(),
+            s.tables.len(),
+            s.charts.len(),
+            s.ole_objects.len(),
+            s.groups.len(),
+        ]))
+    }
+
+    /// Place the last media frame at the captured drawing position with an optional poster.
     ///
     /// # Errors
     ///
     /// The frame and its picture must already be registered.
-    pub fn set_last_media_preview(
+    pub fn place_last_media(
         &mut self,
         slide: usize,
-        picture: crate::writer::PictureId,
+        position: crate::writer::MediaPosition,
+        preview: Option<crate::writer::PictureId>,
     ) -> Result<(), WriteError> {
-        if u32::from(picture) as usize > self.blip_store.len() {
-            return Err(WriteError::InvalidData("unknown media poster".into()));
+        let end = self.media_position(slide)?;
+        if preview.is_some_and(|picture| u32::from(picture) as usize > self.blip_store.len())
+            || position.0.iter().zip(end.0).any(|(a, b)| *a > b)
+        {
+            return Err(WriteError::InvalidData(
+                "unknown media poster or position".into(),
+            ));
         }
-        let frame = self
-            .slides
-            .get_mut(slide)
-            .and_then(|s| s.media_objects.last_mut())
+        let frame = self.slides[slide]
+            .media_objects
+            .last_mut()
             .ok_or_else(|| WriteError::InvalidData("missing media frame".into()))?;
-        frame.preview = Some(picture);
+        frame.preview = preview;
+        frame.position = Some(position);
         Ok(())
     }
 

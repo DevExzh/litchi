@@ -3,6 +3,7 @@
 //!
 //! Slide masters and layouts are mapped to native master drawings.
 
+mod placement;
 mod sounds;
 
 use litchi_core::{FileFormat, Position, RGBColor};
@@ -970,6 +971,16 @@ impl Writer<'_, '_, '_> {
         match &shape.kind {
             ShapeKind::Group { children, child } => {
                 let Some(group) = xfrm else { return Ok(()) };
+                if placement::has_media(children) {
+                    self.recorder
+                        .degraded(Category::Shapes, location, Reason::Approximated)?;
+                    return self.flatten_media(
+                        slide,
+                        children,
+                        placement::Transform::group(group, *child),
+                        location,
+                    );
+                }
                 self.builder
                     .begin_group(
                         slide,
@@ -1132,6 +1143,7 @@ impl Writer<'_, '_, '_> {
                         sounds::Frame {
                             slide,
                             rect: frame,
+                            position: self.builder.media_position(slide).map_err(write_error)?,
                             preview,
                         },
                     );

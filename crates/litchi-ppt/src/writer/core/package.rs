@@ -534,13 +534,15 @@ impl Builder {
                 let mut ole_frames = Vec::new();
                 for plan in ole_plans.iter().filter(|plan| plan.slide == i) {
                     let object = &slide.ole_objects[plan.object];
-                    ole_frames.push(super::super::chart::ChartFrame::new(
+                    let mut frame = super::super::chart::ChartFrame::new(
                         object.x,
                         object.y,
                         object.width,
                         object.height,
                         plan.ex_obj_id,
-                    )?);
+                    )?;
+                    frame.ole = true;
+                    ole_frames.push(frame);
                 }
                 let mut object_frames = chart_frames;
                 object_frames.extend(ole_frames);
@@ -554,6 +556,7 @@ impl Builder {
                         plan.ex_obj_id,
                     )?;
                     frame.media = true;
+                    frame.position = object.position;
                     frame.preview = object.preview;
                     object_frames.push(frame);
                 }

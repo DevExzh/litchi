@@ -24,6 +24,7 @@ pub(super) struct Frame {
     pub slide: usize,
     pub rect: Xfrm,
     pub preview: Option<PictureId>,
+    pub position: litchi_ppt::writer::MediaPosition,
 }
 
 pub(super) struct Sounds<'a> {
@@ -129,11 +130,9 @@ impl<'a> Sounds<'a> {
                     object,
                 )
                 .map_err(write_error)?;
-            if let Some(id) = frame.preview {
-                builder
-                    .set_last_media_preview(frame.slide, id)
-                    .map_err(write_error)?;
-            }
+            builder
+                .place_last_media(frame.slide, frame.position, frame.preview)
+                .map_err(write_error)?;
             recorder.converted(Category::Media, 1);
         }
         Ok(())

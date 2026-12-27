@@ -256,3 +256,6 @@ fn wav_frames_keep_their_poster() {
 
 #[path = "media/validation.rs"]
 mod validation;
+
+#[path = "media/placement.rs"]
+mod placement;
