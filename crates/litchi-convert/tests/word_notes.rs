@@ -281,3 +281,62 @@ fn a_comment_reference_does_not_style_the_host_paragraph_mark() {
     assert_eq!(host.mark.style, None);
     assert_eq!(host.mark.size, None);
 }
+
+#[test]
+fn a_reference_before_a_break_or_hyphen_reports_displacement() {
+    use litchi_convert::{Category, OnLoss, Reason};
+    use litchi_docx::compose::{
+        Block, BreakKind, Document, Inline, Note, NoteKind, Paragraph, RunProps, write,
+    };
+    for tail in [
+        Inline::Break {
+            kind: BreakKind::Line,
+            props: RunProps::default(),
+        },
+        Inline::NoBreakHyphen(RunProps::default()),
+        Inline::SoftHyphen(RunProps::default()),
+        Inline::Symbol {
+            font: "Symbol".into(),
+            character: 0xF061,
+            props: RunProps::default(),
+        },
+    ] {
+        let mut doc = Document::default();
+        doc.footnotes.push(Note {
+            blocks: vec![Block::Paragraph(Paragraph::default())],
+        });
+        doc.body.push(Block::Paragraph(Paragraph {
+            inlines: vec![
+                Inline::Text {
+                    text: "Start".into(),
+                    props: RunProps::default(),
+                },
+                Inline::NoteReference {
+                    kind: NoteKind::Footnote,
+                    index: 0,
+                    props: RunProps::default(),
+                },
+                tail,
+            ],
+            ..Default::default()
+        }));
+        let input = write(&doc).unwrap().package.to_bytes().unwrap();
+        let result = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::FootnotesEndnotes
+                    && f.reason == Reason::Approximated)
+        );
+        assert!(
+            convert(
+                &input,
+                FileFormat::Doc,
+                &Options::new().on_loss(OnLoss::Fail)
+            )
+            .is_err()
+        );
+    }
+}

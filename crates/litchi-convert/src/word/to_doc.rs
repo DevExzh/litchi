@@ -718,20 +718,9 @@ impl Writer<'_, '_, '_> {
         }
         let mut items = Vec::new();
         let mut paragraph_offset = 0u32;
-        let paragraph_reference_start = self
-            .cp
-            .saturating_add(paragraph_output_length(paragraph).max(1));
+        let (output_length, last_content) = paragraph_output(paragraph);
+        let paragraph_reference_start = self.cp.saturating_add(output_length.max(1));
         let mut reference_ordinal = 0u32;
-        let last_content = paragraph.inlines.iter().rposition(|rest| {
-            matches!(
-                rest,
-                Inline::Text { .. }
-                    | Inline::Tab(_)
-                    | Inline::Picture(_)
-                    | Inline::Equation { .. }
-                    | Inline::TextBox { .. }
-            )
-        });
         for (position, inline, keep) in projected_fields(paragraph) {
             if !keep {
                 self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
@@ -827,10 +816,7 @@ impl Writer<'_, '_, '_> {
                             Reason::NotYetSupported,
                         )?;
                     } else {
-                        if paragraph_output_length(paragraph) == 0
-                            && items.is_empty()
-                            && paragraph_offset == 0
-                        {
+                        if output_length == 0 && items.is_empty() && paragraph_offset == 0 {
                             items.push(ParagraphItem::Text(
                                 " ".to_owned(),
                                 CharacterFormatting::default(),
@@ -890,10 +876,7 @@ impl Writer<'_, '_, '_> {
                     if !main {
                         self.loss_once(Category::Comments, location, Reason::NotYetSupported)?;
                     } else {
-                        if paragraph_output_length(paragraph) == 0
-                            && items.is_empty()
-                            && paragraph_offset == 0
-                        {
+                        if output_length == 0 && items.is_empty() && paragraph_offset == 0 {
                             items.push(ParagraphItem::Text(
                                 " ".to_owned(),
                                 CharacterFormatting::default(),
@@ -1315,11 +1298,19 @@ fn projected_fields(paragraph: &Paragraph) -> impl Iterator<Item = (usize, &Inli
 }
 
 fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
-    projected_fields(paragraph).fold(0u32, |length, (_, inline, keep)| {
+    paragraph_output(paragraph).0
+}
+
+/// Only inlines that contribute characters to the projected DOC story
+/// can displace a reference injected at the end of the paragraph.
+fn paragraph_output(paragraph: &Paragraph) -> (u32, Option<usize>) {
+    let mut length = 0u32;
+    let mut last = None;
+    for (position, inline, keep) in projected_fields(paragraph) {
         if !keep {
-            return length;
+            continue;
         }
-        length.saturating_add(match inline {
+        let added = match inline {
             Inline::Text { text, .. } | Inline::FieldCode { code: text, .. } => utf16_len(text),
             Inline::Tab(_)
             | Inline::Break { .. }
@@ -1339,8 +1330,13 @@ fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
             | Inline::CommentStart { .. }
             | Inline::CommentEnd { .. }
             | Inline::CommentReference { .. } => 0,
-        })
-    })
+        };
+        if added != 0 {
+            length = length.saturating_add(added);
+            last = Some(position);
+        }
+    }
+    (length, last)
 }
 
 /// The plain text of a story, paragraphs separated by line breaks.
