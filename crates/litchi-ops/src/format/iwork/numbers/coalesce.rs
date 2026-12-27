@@ -79,22 +79,37 @@ impl Iwork {
             return Ok(None);
         };
         let located = match tables {
-            Some(tables) => self.cached_cell(path.path(), tables, value.as_text()),
+            Some(tables) => self.cached_cell(path.path(), tables),
             None => None,
         };
-        let (address, stored) = match located {
-            Some(located) => located,
+        let (address, stored, same) = match located {
+            Some((address, stored)) => {
+                use super::{CellValue, Scalar};
+                let scalar = match stored {
+                    Some(CellValue::Text(text) | CellValue::Error(text)) => {
+                        Some(Scalar::Text(text))
+                    },
+                    Some(CellValue::Number(n) | CellValue::Date(n) | CellValue::Duration(n)) => {
+                        Some(Scalar::Number(n.get()))
+                    },
+                    Some(CellValue::Boolean(b)) => Some(Scalar::Bool(*b)),
+                    _ => None,
+                };
+                let same = (key.eq_ignore_ascii_case("value") || key.eq_ignore_ascii_case("text"))
+                    && scalar.is_some_and(|old| super::assignment::same_scalar(old, value));
+                (address, stored.is_some(), same)
+            },
             None => match node_at::<Numbers>(self, path) {
                 Ok(node) if node.item().type_name() == "cell" => {
                     if super::assignment::same_assignment(&node, props) {
                         return Ok(None);
                     }
-                    (cell_address(&node), true)
+                    (cell_address(&node), true, false)
                 },
                 Ok(_) => return Ok(None),
                 Err(error) if error.code() == Code::PathNotFound => {
                     match empty_cell(self, path.path()) {
-                        Some(address) => (address, false),
+                        Some(address) => (address, false, false),
                         None => return Ok(None),
                     }
                 },
@@ -108,7 +123,7 @@ impl Iwork {
         }) else {
             return Ok(None);
         };
-        let changes = stored || !matches!(write, super::CellWrite::Value(None));
+        let changes = !same && (stored || !matches!(write, super::CellWrite::Value(None)));
         Ok(Some(Plan {
             address,
             change: write.change(address.position()),
@@ -121,15 +136,14 @@ impl Iwork {
         }))
     }
 
-    /// The address of the bare A1 cell `path` names and whether the leaf
-    /// stores it, through the run's table cache; `None` sends the caller to
+    /// The address and stored value of the bare A1 cell `path` names,
+    /// through the run's table cache; `None` sends the caller to
     /// the tree walk.
     fn cached_cell(
         &self,
         path: &Path<'_>,
         tables: &mut Tables,
-        text: Option<&str>,
-    ) -> Option<(Address, bool)> {
+    ) -> Option<(Address, Option<&super::CellValue>)> {
         let (last, parent) = path.steps().split_last()?;
         if !last.predicates().is_empty() || parent.is_empty() {
             return None;
@@ -188,19 +202,11 @@ impl Iwork {
             .tables()
             .nth(info.table)?
             .get(address.position());
-        // Compare native formulas and values whose displayed type differs
-        // from storage through the same projection as a single set.
-        use super::CellValue;
-        match stored {
-            Some(
-                CellValue::Date(_)
-                | CellValue::Duration(_)
-                | CellValue::Formula(_)
-                | CellValue::Error(_),
-            ) => None,
-            Some(CellValue::Number(_) | CellValue::Boolean(_)) if text.is_some() => None,
-            _ => Some((address, stored.is_some())),
+        if matches!(stored, Some(super::CellValue::Formula(_))) {
+            // The full projection also carries this formula's cache.
+            return None;
         }
+        Some((address, stored))
     }
 }
 
@@ -283,6 +289,9 @@ impl Run {
             .with_format(litchi_core::FileFormat::Numbers));
         }
         self.operations = operations;
+        if plan.stored && !plan.changes {
+            return Ok(false);
+        }
         self.first.get_or_insert(index);
         self.planned.insert(cell_key(plan.address));
         self.formula |= plan.formula;

@@ -687,7 +687,7 @@ impl Pending {
         line: usize,
         value: String,
         index: usize,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let missing = || refusal(Code::PathNotFound, "the paragraph is no longer in its text");
         self.touch(file, text, Touched::Lines(line, line))?;
         let group = self
@@ -699,6 +699,9 @@ impl Pending {
             Some((Staged::Text(current), at)) => {
                 let mut lines = current.split(is_break).collect::<Vec<_>>();
                 let slot = lines.get_mut(line).ok_or_else(missing)?;
+                if *slot == value {
+                    return Ok(false);
+                }
                 *slot = &value;
                 *current = join_paragraphs(&lines, current.matches(is_break));
                 *at = index;
@@ -707,6 +710,9 @@ impl Pending {
                 if line >= group.count() {
                     return Err(missing());
                 }
+                if group.line(line) == Some(&value) {
+                    return Ok(false);
+                }
                 group.set_line(line, value);
                 *at = index;
             },
@@ -714,11 +720,14 @@ impl Pending {
                 if line >= group.count() {
                     return Err(missing());
                 }
+                if group.line(line) == Some(&value) {
+                    return Ok(false);
+                }
                 group.set_line(line, value);
                 self.texts.insert(text, (Staged::Paragraphs, index));
             },
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Whether setting `key` to `value` on `node` would bring a staged
@@ -1061,18 +1070,32 @@ impl Pending {
         key: &str,
         value: &PropValue<'_>,
         index: usize,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let item = node.item();
         let [slide, _, line, drawable] = item.leaf().map(|value| value as usize);
         match (item.type_name(), key) {
             ("slide", "hidden") => {
                 let hidden = super::super::write::boolean(value, "hidden")?;
+                let current =
+                    self.hidden
+                        .get(&slide)
+                        .map(|(value, _)| *value)
+                        .or_else(|| match item.value("hidden") {
+                            Some(crate::node::Value::Bool(value)) => Some(*value),
+                            _ => None,
+                        });
+                if current == Some(hidden) {
+                    return Ok(false);
+                }
                 self.hidden.insert(slide, (hidden, index));
             },
             ("placeholder" | "notes" | "shape", "text") => {
                 let text = Text::of(node)
                     .ok_or_else(|| refusal(Code::InternalError, "the text is missing"))?;
                 let value = super::super::write::text(value, "text")?.unwrap_or_default();
+                if self.staged(text).as_deref().or_else(|| item.text()) == Some(&value) {
+                    return Ok(false);
+                }
                 self.touch(file, text, Touched::Whole)?;
                 self.stage_text(text, value, index);
             },
@@ -1080,7 +1103,7 @@ impl Pending {
                 let text = Text::of(node)
                     .ok_or_else(|| refusal(Code::InternalError, "the text is missing"))?;
                 let value = paragraph_text(value)?;
-                self.stage_paragraph(file, text, line, value, index)?;
+                return self.stage_paragraph(file, text, line, value, index);
             },
             ("tc", "comment") => self.stage_cell(file, node, key, value, index)?,
             ("chart", "font.size") => {
@@ -1119,9 +1142,10 @@ impl Pending {
                 }
                 // Coordinates are rounded to EMUs in a view. Do not feed
                 // an unchanged frame through a second conversion.
-                if geometry != current {
-                    self.frames.insert((slide, drawable), (geometry, index));
+                if geometry == current {
+                    return Ok(false);
                 }
+                self.frames.insert((slide, drawable), (geometry, index));
             },
             ("run", "bold" | "italic" | "underline" | "size" | "color" | "font.latin") => {
                 if let Some(current) = item.value(key)
@@ -1130,7 +1154,7 @@ impl Pending {
                         .with_coerced(property.ty, |v| Ok(v == Some(current.as_scalar())))
                         .unwrap_or(false)
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 self.stage_run_style(file, node, key, value, index)?;
             },
@@ -1151,7 +1175,7 @@ impl Pending {
             ) => return Err(key_refusal(node, key)),
             _ => return Err(element_refusal("set", node)),
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Stage the removal of one drawable.

@@ -202,3 +202,79 @@ fn a_changed_value_followed_by_the_original_uses_the_staged_cell() {
         }
     }
 }
+
+#[test]
+fn coalesced_numbers_edits_compare_each_stored_value() {
+    use litchi_ops::batch::{BatchItem, BatchMode, ItemResult};
+
+    let set = |cell: &str, value: PropValue<'static>| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(format!("/sheet[1]/table[1]/{cell}").into());
+        item.props = Some(Props::from_wire([("value", value)]));
+        item
+    };
+    let base = fixture("numbers/basic.numbers")
+        .batch(
+            [set("C4", 7_i64.into()), set("D4", true.into())],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    let edited = base
+        .file()
+        .batch(
+            [
+                set("B4", 5_i64.into()),
+                set("C4", 7_i64.into()),
+                set("D4", true.into()),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    for (index, result) in edited.value().iter().enumerate() {
+        let ItemResult::Applied(item) = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(item.changed, index == 0, "{index}");
+    }
+}
+
+#[test]
+fn mixed_batches_report_only_the_items_that_changed() {
+    use litchi_ops::batch::{BatchItem, BatchMode, ItemResult};
+
+    for (name, path, other, key, same) in [
+        (
+            "keynote/basic.key",
+            "/slide[1]/placeholder[1]",
+            "/slide[1]/shape[1]",
+            "rotation",
+            "0",
+        ),
+        (
+            "pages/basic.pages",
+            "/body/p[1]",
+            "/body/p[3]",
+            "text",
+            "2026-08-07",
+        ),
+    ] {
+        let sets = [
+            (path, "text", "replacement"),
+            (other, key, same),
+            (path, "text", "replacement"),
+        ];
+        let items = sets.map(|(target, key, value)| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(target.into());
+            item.props = Some(Props::from_wire([(key, value)]));
+            item
+        });
+        let result = fixture(name).batch(items, BatchMode::Atomic).unwrap();
+        for (index, item) in result.value().iter().enumerate() {
+            assert!(
+                matches!(item, ItemResult::Applied(a) if a.changed == (index == 0)),
+                "{name} {index} {item:?}"
+            );
+        }
+    }
+}

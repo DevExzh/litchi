@@ -49,7 +49,6 @@ pub(super) fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, C
 /// A rendered formula and its cache form one assignment. Compare both
 /// before asking the authoring parser to compile a possibly read-only formula.
 pub(super) fn same_assignment(node: &super::Node<'_>, props: &Props<'_>) -> bool {
-    use super::{PropValue, Value};
     let mut matched = false;
     for (key, value) in props.iter() {
         let name = if key.eq_ignore_ascii_case("formula") {
@@ -61,22 +60,30 @@ pub(super) fn same_assignment(node: &super::Node<'_>, props: &Props<'_>) -> bool
         } else {
             continue;
         };
-        matched = match (node.item().value(name), value) {
-            (Some(Value::Text(old)), PropValue::Text(new)) => old == new,
-            (Some(old @ Value::Number(_)), PropValue::Text(new)) => old.to_string() == *new,
-            (Some(Value::Bool(old)), PropValue::Text(new)) => {
-                new.eq_ignore_ascii_case(if *old { "true" } else { "false" })
-            },
-            (Some(Value::Number(old)), PropValue::Number(new)) => old == new,
-            (Some(Value::Number(old)), PropValue::Int(new)) => {
-                super::super::write::cell_integer(*new).is_ok_and(|n| n == *old)
-            },
-            (Some(Value::Bool(old)), PropValue::Bool(new)) => old == new,
-            _ => false,
-        };
+        matched = node
+            .item()
+            .value(name)
+            .is_some_and(|old| same_scalar(old.as_scalar(), value));
         if !matched {
             break;
         }
     }
     matched
+}
+
+pub(super) fn same_scalar(old: super::Scalar<'_>, value: &super::PropValue<'_>) -> bool {
+    use super::{PropValue, Scalar};
+    match (old, value) {
+        (Scalar::Text(old), PropValue::Text(new)) => old == new,
+        (Scalar::Number(_), PropValue::Text(new)) => old.to_string() == *new,
+        (Scalar::Bool(old), PropValue::Text(new)) => {
+            new.eq_ignore_ascii_case(if old { "true" } else { "false" })
+        },
+        (Scalar::Number(old), PropValue::Number(new)) => old == *new,
+        (Scalar::Number(old), PropValue::Int(new)) => {
+            super::super::write::cell_integer(*new).is_ok_and(|n| n == old)
+        },
+        (Scalar::Bool(old), PropValue::Bool(new)) => old == *new,
+        _ => false,
+    }
 }

@@ -2386,6 +2386,7 @@ fn line_count(text: &str) -> usize {
 pub(crate) struct Run {
     base: Iwork,
     pending: Pending,
+    last: BTreeMap<(usize, usize), usize>,
     limits: SemanticLimits,
     first_index: Option<usize>,
     operations: usize,
@@ -2397,6 +2398,7 @@ impl Run {
         Self {
             base: base.clone(),
             pending: Pending::default(),
+            last: BTreeMap::new(),
             limits: *limits,
             first_index: None,
             operations: 0,
@@ -2420,8 +2422,35 @@ impl Run {
             operations,
             self.limits.max_operations(),
         )?;
-        self.pending.stage(plan.section, plan.line, plan.text);
+        let Some(package) = self.base.pages() else {
+            return Err(refusal(
+                Code::InternalError,
+                "the Pages run lost its package",
+            ));
+        };
+        let key = (plan.section, plan.line);
+        let current = match self.last.get(&key) {
+            Some(&previous) => self
+                .pending
+                .0
+                .get(&plan.section)
+                .and_then(|lines| lines.get(previous))
+                .map(|(_, text)| text),
+            None => {
+                let starts = self.base.paragraph_starts(|| paragraph_starts(package));
+                let texts = crate::view::document::pages_paragraphs(&self.base, package)?;
+                starts
+                    .get(plan.section)
+                    .and_then(|start| texts.get(start + plan.line))
+            },
+        };
         self.operations = operations;
+        if current == Some(&plan.text) {
+            return Ok(false);
+        }
+        let runs = self.pending.0.entry(plan.section).or_default();
+        self.last.insert(key, runs.len());
+        runs.push((plan.line, plan.text));
         self.first_index.get_or_insert(index);
         Ok(true)
     }
