@@ -180,11 +180,22 @@ pub(super) fn properties(
 ) -> Result<Vec<super::Property>> {
     let owner = tag.map_or(style, |tag| spans.partition_point(|s| s.start < tag.start));
     let mut out = keys.to_vec();
-    for (key, _) in &mut out {
+    let mut declarations = std::collections::BTreeMap::new();
+    for (key, value) in &mut out {
         *key = match name(xml, spans, owner, key)? {
             Some(k) => k,
-            None => binding(xml, spans, owner, key)?.0,
+            None => {
+                let (qualified, declare) = binding(xml, spans, owner, key)?;
+                if value.is_some()
+                    && let Some(uri) = declare
+                    && let Some((prefix, _)) = qualified.split_once(':')
+                {
+                    declarations.insert(format!("xmlns:{prefix}"), Some(uri.to_owned()));
+                }
+                qualified
+            },
         };
     }
+    out.extend(declarations);
     Ok(out)
 }

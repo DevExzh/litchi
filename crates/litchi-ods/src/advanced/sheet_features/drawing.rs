@@ -518,7 +518,11 @@ impl Editor<'_> {
                 .split_once('>')
                 .is_some_and(|(tag, _)| tag.contains(&format!("xmlns:{prefix}=")))
             {
-                xml = bind(xml, self.styles.xml, prefix, uri);
+                xml = if source_index.is_none() {
+                    super::bind_local(xml, prefix, uri)
+                } else {
+                    bind(xml, self.styles.xml, prefix, uri)
+                };
             }
         }
         if self.markup.len().saturating_add(xml.len()) > self.limit {

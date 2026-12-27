@@ -932,3 +932,27 @@ fn changing_drawing_labels_keeps_their_language_and_prefix() {
         "{xml}"
     );
 }
+
+#[test]
+fn foreign_bindings_do_not_capture_new_drawing_fields() {
+    let file = modify(&workbook(), |s| {
+        s.replace("office:version=",r#"xmlns:draw="urn:foreign" xmlns:svg="urn:foreign" xmlns:style="urn:foreign" xmlns:fo="urn:foreign" office:version="#)
+    });
+    let added = file
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("rotation"), 30)
+                .prop(Key::wire("cropLeft"), 20)
+                .prop(Key::wire("alt"), "View"),
+        )
+        .must()
+        .file;
+    assert_drawing_namespaces(&added);
+    for (key, value) in [("rotation", "30"), ("cropLeft", "20"), ("alt", "View")] {
+        assert_eq!(prop(&added, PIC, key).as_deref(), Some(value), "{key}");
+    }
+    let changed = added.set(PIC, props! {Key::wire("cropLeft")=>40}).must();
+    assert_drawing_namespaces(&changed);
+    assert_eq!(prop(&changed, PIC, "cropLeft").as_deref(), Some("40"));
+}

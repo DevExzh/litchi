@@ -1066,6 +1066,11 @@ fn bind(markup: String, xml: &str, prefix: &str, namespace: &str) -> String {
     if root_namespace_declared(xml, prefix) {
         return markup;
     }
+    bind_local(markup, prefix, namespace)
+}
+
+// A new drawing can be inserted below a producer's local rebinding.
+fn bind_local(markup: String, prefix: &str, namespace: &str) -> String {
     let Some(space) = markup.find([' ', '>', '/']) else {
         return markup;
     };
@@ -2729,20 +2734,18 @@ pub(crate) fn add_drawing(
             Some(None) => graphic.push_str(" draw:stroke=\"none\""),
             None => {},
         }
-        let markup = bind(
-            bind(
+        let markup = bind_local(
+            bind_local(
                 format!(
                     "<style:style style:name=\"{name}\" style:family=\"graphic\"><style:graphic-properties{graphic}/></style:style>"
                 ),
-                &xml,
                 "draw",
                 DRAW,
             ),
-            &xml,
             "svg",
             SVG,
         );
-        let markup = bind(markup, &xml, "style", STYLE);
+        let markup = bind_local(markup, "style", STYLE);
         edits.push(append_automatic_styles(&xml, &spans, markup)?);
         attributes.push_str(&format!(" draw:style-name=\"{name}\""));
     }
@@ -2786,7 +2789,7 @@ pub(crate) fn add_drawing(
         ("text", TEXT),
         ("table", TABLE),
     ] {
-        element = bind(element, &xml, prefix, namespace);
+        element = bind_local(element, prefix, namespace);
     }
     let insertion = match placement.cell {
         Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element)?,
