@@ -350,6 +350,13 @@ underline in DOCX. The run border `bdr` takes values such as `single;8;336699;0`
 For patterned shading, use `shading` with a pattern, background and foreground
 such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
 
+On a DOCX cell, use `shd` or `shading` when adding or editing the cell.
+A single color such as `4472C4`, `red` or `rgb(68,114,196)` sets the background.
+Use `pct25;FFFFFF;112233` for a pattern or `clear;4472C4` to replace it with
+a plain background. Read or query the background with `fill` and the full
+pattern with `shd`. Set `shd` to `null` or `transparent` to remove the cell
+shading. On DOCX runs, `shd` is another spelling of `shading`.
+
 ### DOCX text effects
 
 These keys work on runs, on the runs of a paragraph or cell, on styles and

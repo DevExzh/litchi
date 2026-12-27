@@ -3231,7 +3231,13 @@
         },
         "fill": {
           "type": "color",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "add": true,
           "set": true,
           "get": true
         },

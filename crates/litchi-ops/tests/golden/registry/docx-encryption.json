@@ -2870,6 +2870,9 @@
         },
         "shading": {
           "type": "string",
+          "aliases": [
+            "shd"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -3865,7 +3868,20 @@
           "type": "color",
           "colorContext": "word",
           "clearable": true,
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "aliases": [
+            "shading"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
           "set": true,
           "get": true
         },

@@ -175,7 +175,7 @@
     {"id": "tracked-removal", "keys": ["corpus:G4"], "disposition": "deferred", "reason": "revision-tracked removal belongs to tracked-change workflows (priority P2)"},
     {"id": "officecli-path-forms", "keys": ["corpus:G5"], "disposition": "deferred", "reason": "OfficeCLI-only path forms (`cell[R,C]`, `@id`/`@author` identities) are other spellings of positions the selector grammar already addresses"},
     {"id": "value-vocabulary", "keys": ["corpus:G6", "corpus:pptx|add|shape|unsupported_capability|", "corpus:pptx|add|picture|unsupported_capability|"], "disposition": "deferred", "reason": "value forms the coercion refuses for the target: theme-colour and `none` fills, gradients, data-URI sources, shape list styles"},
-    {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "DOCX P1/P2 elements and formatting breadth the help schemas do not list"},
+    {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "Remaining DOCX example properties include paragraph frames and cell merges that would remove other cells."},
     {"id": "corpus-xlsx-breadth", "keys": ["corpus:xlsx|*|*|*|*"], "disposition": "deferred", "reason": "XLSX P1/P2 elements and formatting breadth the help schemas do not list"},
     {"id": "corpus-pptx-breadth", "keys": ["corpus:pptx|*|*|*|*"], "disposition": "deferred", "reason": "PPTX P1/P2 elements and formatting breadth the help schemas do not list"}
   ],
