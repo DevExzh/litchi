@@ -22,7 +22,7 @@ pub(crate) fn plan_set(
             && values.ungroup
         {
             plan.separate = true;
-            plan.changes.push(Change::Ungroup {
+            plan.cell_text.push(Change::Ungroup {
                 object: object.clone(),
             });
             continue;
@@ -64,6 +64,11 @@ pub(crate) fn plan_set(
             plan.staged,
             limits.max_staged_bytes(),
         )?;
+    }
+    if let Some(node) = nodes.first()
+        && matches!(plan.cell_text.first(), Some(Change::Ungroup { .. }))
+    {
+        super::stack::promote(node.scene(), &mut plan);
     }
     Ok(plan)
 }

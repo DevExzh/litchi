@@ -138,3 +138,41 @@ fn new_drawings_take_their_visible_slot_and_return_the_right_path() {
         }
     }
 }
+
+#[test]
+fn ungroup_uses_member_order_within_the_parent_stack() {
+    let slide = r#"<d:page d:name="Two"><d:rect d:name="front" d:z-index="7"/><d:g><d:rect d:name="second" d:z-index="9"/><d:rect d:name="first" d:z-index="1"/></d:g><d:rect d:name="back" d:z-index="0"/></d:page>"#;
+    let source = FLAT.replace(
+        r#"<d:page d:name="Two" d:style-name="dp" d:master-page-name="Default"/>"#,
+        slide,
+    );
+    for file in presentations(&source) {
+        let loose = file
+            .set(
+                "/slide[2]/group[1]",
+                Props::from_wire([("ungroup", "true")]),
+            )
+            .unwrap();
+        let scene = litchi_odp::scene::Scene::parse(&xml(&loose)).unwrap();
+        let mut order: Vec<_> = scene.pages()[1]
+            .objects()
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                (
+                    o.z_index().map_or(i, |s| s.parse().unwrap()),
+                    i,
+                    o.name().unwrap(),
+                )
+            })
+            .collect();
+        order.sort();
+        assert_eq!(
+            order
+                .into_iter()
+                .map(|(_, _, name)| name)
+                .collect::<Vec<_>>(),
+            ["back", "first", "second", "front"]
+        );
+    }
+}

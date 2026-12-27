@@ -39,12 +39,71 @@ pub(super) fn write(
     mut edits: Vec<Change>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let mut first = Vec::new();
+    let mut changes = Vec::new();
+    reorder(page, order, &mut changes);
+    changes.append(&mut edits);
+    super::commit_scene(file, insert, &changes, limits)
+}
+
+fn reorder(page: usize, order: Vec<usize>, changes: &mut Vec<Change>) {
     if !order.iter().copied().eq(0..order.len()) {
-        first.push(Change::Reorder { page, order });
+        changes.push(Change::Reorder { page, order });
     }
-    first.append(&mut edits);
-    super::commit_scene(file, insert, &first, limits)
+}
+
+/// Ungrouped members take consecutive slots at the group's visible position.
+/// Resolve all groups on the original page before assigning any new positions.
+pub(super) fn promote(scene: &super::Scene, plan: &mut super::Plan) {
+    let mut selected = std::collections::HashSet::new();
+    for change in &plan.cell_text {
+        if let Change::Ungroup { object } = change
+            && object.scope == Scope::Page
+            && object.path.len() == 1
+        {
+            selected.insert((object.page, object.path[0]));
+        }
+    }
+    if selected.is_empty() {
+        return;
+    }
+    let mut clear = Vec::new();
+    for (page, slide) in scene.pages().iter().enumerate() {
+        let objects = slide.objects();
+        let expands = |i| selected.contains(&(page, i));
+        if !(0..objects.len()).any(expands)
+            || !objects.iter().enumerate().any(|(i, o)| {
+                o.z_index().is_some()
+                    || expands(i) && o.children().iter().any(|c| c.z_index().is_some())
+            })
+        {
+            continue;
+        }
+        let mut offsets = Vec::with_capacity(objects.len());
+        let mut count = 0;
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(count);
+            count += if expands(i) {
+                object.children().len()
+            } else {
+                1
+            };
+        }
+        let mut order = Vec::with_capacity(count);
+        for i in effective(objects, None) {
+            if expands(i) {
+                order.extend(
+                    effective(objects[i].children(), None)
+                        .into_iter()
+                        .map(|j| offsets[i] + j),
+                );
+            } else {
+                order.push(offsets[i]);
+            }
+        }
+        reorder(page, order, &mut plan.changes);
+        clear.extend((0..count).map(|i| index(page, i, None)));
+    }
+    plan.changes.extend(clear);
 }
 
 fn move_drawings(
