@@ -2211,7 +2211,7 @@ fn rewrite_scoped_properties(
     }
     let mut output = Vec::with_capacity(element.len() + 64);
     output.extend_from_slice(&start_tag);
-    pending.sort_by_key(|change| change.rank);
+    litchi_core::private::sort_by_key(&mut pending, |change| change.rank);
     let mut cursor = node.open_end;
     let mut pending_index = 0;
     for kid in &kids {
