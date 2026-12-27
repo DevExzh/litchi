@@ -30,7 +30,33 @@ pub(super) fn publication(
     if removed.is_empty() {
         return Ok(bytes);
     }
-    let updated = filter(&bytes, &mut |shows| {
+    let updated = show_lists(&bytes, &mut |atom| {
+        let (ids, tail) = wire::payload(atom)?.as_chunks::<4>();
+        let keep = |id: &[u8; 4]| !removed.contains(&u32::from_le_bytes(*id));
+        if ids.iter().all(keep) {
+            return Ok(None);
+        }
+        let mut data = Vec::new();
+        for id in ids.iter().filter(|id| keep(id)) {
+            data.extend_from_slice(id);
+        }
+        data.extend_from_slice(tail);
+        Ok(Some(if data.is_empty() {
+            Vec::new()
+        } else {
+            wire::rebuild(atom, &data)?
+        }))
+    })?;
+    Ok(updated.unwrap_or(bytes))
+}
+
+/// Read the ID lists independently of the names and any future records.
+/// When the visitor returns no replacement, the walk allocates nothing.
+fn show_lists(
+    document: &[u8],
+    visit: &mut dyn FnMut(&[u8]) -> Result<Option<Vec<u8>>>,
+) -> Result<Option<Vec<u8>>> {
+    filter(document, &mut |shows| {
         if wire::record_type(shows)? != T::NamedShows.as_u16() {
             return Ok(None);
         }
@@ -39,72 +65,68 @@ pub(super) fn publication(
                 return Ok(None);
             }
             filter(show, &mut |atom| {
-                if wire::record_type(atom)? != T::NamedShowSlides.as_u16() {
-                    return Ok(None);
+                if wire::record_type(atom)? == T::NamedShowSlides.as_u16() {
+                    return visit(atom);
                 }
-                let (ids, tail) = wire::payload(atom)?.as_chunks::<4>();
-                let keep = |id: &[u8; 4]| !removed.contains(&u32::from_le_bytes(*id));
-                if ids.iter().all(keep) {
-                    return Ok(None);
-                }
-                let mut data = Vec::new();
-                for id in ids.iter().filter(|id| keep(id)) {
-                    data.extend_from_slice(id);
-                }
-                data.extend_from_slice(tail);
-                Ok(Some(if data.is_empty() {
-                    Vec::new()
-                } else {
-                    wire::rebuild(atom, &data)?
-                }))
+                Ok(None)
             })
         })
-    })?;
-    Ok(updated.unwrap_or(bytes))
+    })
 }
 
-/// External addresses can have their own slide subaddresses. Only an
-/// internal location names a slide in this presentation.
-fn location(link: &crate::Record) -> Option<(u32, String)> {
+struct Location {
+    link: u32,
+    slide: Option<u32>,
+    number: Option<usize>,
+}
+
+/// Read only the two numeric fields of a local subaddress. An unknown
+/// sibling, the title and any data after the terminator stay opaque.
+fn location(link: &crate::Record) -> Option<Location> {
     if link.record_type != T::ExternalHyperlink {
         return None;
     }
-    let mut location = None;
+    let mut id = None;
+    let mut address = None;
     for field in &link.children {
-        if field.record_type == T::CString {
-            match field.instance {
-                1 if !field.data.is_empty() => return None,
-                3 => location = Some(field),
-                _ => {},
-            }
+        match (field.record_type, field.instance) {
+            (T::ExternalHyperlinkAtom, _) => id = read_payload_u32(&field.data, 0).ok(),
+            // A nonempty address names another file.
+            (T::CString, 1) if !field.data.is_empty() && !field.data.starts_with(&[0, 0]) => {
+                return None;
+            },
+            (T::CString, 3) => address = Some(field.data.as_chunks::<2>().0),
+            _ => {},
         }
     }
-    let id = read_payload_u32(&link.children.first()?.data, 0).ok()?;
-    Some((id, crate::text_edit::decode_utf16(&location?.data).ok()?))
+    let units = address?;
+    let end = units
+        .iter()
+        .position(|u| *u == [0, 0])
+        .unwrap_or(units.len());
+    let mut fields = units[..end].split(|u| *u == [b',', 0]);
+    let mut number = || {
+        crate::text_edit::decode_utf16(fields.next()?.as_flattened())
+            .ok()?
+            .trim()
+            .parse::<u32>()
+            .ok()
+    };
+    Some(Location {
+        link: id?,
+        slide: number(),
+        number: number().map(|n| n as usize),
+    })
 }
 
-fn previous_ids(mut history: &[u8], reserve: &mut dyn FnMut(u32)) -> Result<()> {
-    // The older records may be incomplete. Only walk framed records, and
-    // only inspect slide lists inside earlier documents.
-    while let Ok(payload) = wire::payload(history) {
-        if wire::record_type(history)? == T::Document.as_u16() {
-            for list in wire::children(history)?.map_while(std::result::Result::ok) {
-                if wire::record_type(list)? != T::SlideListWithText.as_u16()
-                    || wire::record_instance(list)? != 0
-                {
-                    continue;
-                }
-                for atom in wire::children(list)?.map_while(std::result::Result::ok) {
-                    if wire::record_type(atom)? == T::SlidePersistAtom.as_u16() && atom.len() == 28
-                    {
-                        reserve(read_payload_u32(atom, 20)?);
-                    }
-                }
-            }
-        }
-        history = &history[wire::HEADER_LEN + payload.len()..];
-    }
-    Ok(())
+fn locations(document: &document_structure::Snapshot) -> impl Iterator<Item = Location> {
+    document
+        .record()
+        .children
+        .iter()
+        .filter(|r| r.record_type == T::ExObjList)
+        .flat_map(|r| &r.children)
+        .filter_map(location)
 }
 
 impl Transaction {
@@ -118,32 +140,34 @@ impl Transaction {
             }
         };
         let doc = &self.allocation_base.document;
-        for slide in doc.slides() {
-            reserve(slide.slide_id());
+        for id in locations(doc).filter_map(|location| location.slide) {
+            reserve(id);
         }
-        for r in &doc.record().children {
-            if r.record_type == T::ExObjList {
-                for (_, link) in r.children.iter().filter_map(location) {
-                    if let Ok(id) = link.split(',').next().unwrap_or_default().trim().parse() {
-                        reserve(id);
-                    }
-                }
-            }
-        }
-        if let Ok(Some(named)) =
-            crate::NamedShows::parse_with_limits(doc.record(), self.source.limits)
+        if doc
+            .record()
+            .children
+            .iter()
+            .any(|r| r.record_type == T::NamedShows)
         {
-            for show in named.shows {
-                for id in show.slide_ids.into_iter().flatten() {
-                    reserve(id);
+            let mut collect = |atom: &[u8]| {
+                for id in wire::payload(atom)?.as_chunks::<4>().0 {
+                    reserve(u32::from_le_bytes(*id));
                 }
+                Ok(None)
+            };
+            show_lists(doc.bytes(), &mut collect)?;
+            // Old show lists can survive in the incremental save history.
+            // Only traverse framed records. An incomplete older document
+            // is not a reason to refuse an edit of the live document.
+            let view = self.working_presentation()?;
+            let mut history = &view.document_stream()[..view.slide_directory().document_offset()];
+            while let Ok(payload) = wire::payload(history) {
+                if wire::record_type(history)? == T::Document.as_u16() {
+                    let _ = show_lists(history, &mut collect);
+                }
+                history = &history[wire::HEADER_LEN + payload.len()..];
             }
         }
-        let view = self.working_presentation()?;
-        previous_ids(
-            &view.document_stream()[..view.slide_directory().document_offset()],
-            &mut reserve,
-        )?;
         for id in reserved {
             if id > first.saturating_add(last) {
                 break;
@@ -157,7 +181,11 @@ impl Transaction {
     /// The object scan determines whether any surviving action uses one.
     pub(super) fn update_navigation(&self, cleanup: &mut Option<Vec<u8>>) -> Result<HashSet<u32>> {
         let mut gone = HashSet::new();
-        if self.structural.is_empty() {
+        if self
+            .structural
+            .iter()
+            .all(|c| matches!(c, StructuralChange::Document(..)))
+        {
             return Ok(gone);
         }
         let doc = &self.working.document;
@@ -174,14 +202,7 @@ impl Transaction {
             return Err(Error::Refused(Refusal::SharedSlideOwner));
         }
         let mut replacements = HashMap::new();
-        let mut links = doc
-            .record()
-            .children
-            .iter()
-            .filter(|r| r.record_type == T::ExObjList)
-            .flat_map(|r| &r.children)
-            .filter_map(location)
-            .peekable();
+        let mut links = locations(doc).peekable();
         if links.peek().is_none() {
             return Ok(gone);
         }
@@ -190,15 +211,17 @@ impl Transaction {
             order.insert(slide.slide_id(), index + 1);
         }
         let original: HashSet<_> = doc.slides().iter().map(|s| s.slide_id()).collect();
-        for (id, link) in links {
-            let mut fields = link.splitn(3, ',');
-            let target = fields.next().and_then(|s| s.trim().parse::<u32>().ok());
-            let number = fields.next().and_then(|s| s.trim().parse::<usize>().ok());
+        for Location {
+            link: id,
+            slide: target,
+            number,
+        } in links
+        {
             // PowerPoint leaves the ordinal unchanged for ID-based links.
             if target.is_some_and(|key| order.contains_key(&key)) {
                 continue;
             }
-            if target.is_some_and(|key| key >= 256 && original.contains(&key)) {
+            if target.is_some_and(|key| original.contains(&key)) {
                 gone.insert(id);
                 continue;
             }
@@ -216,38 +239,57 @@ impl Transaction {
                     gone.insert(id);
                 },
                 Some(&new) if Some(new) != number => {
-                    let suffix = fields.next().unwrap_or_default();
-                    replacements.insert(id, wire::utf16(&format!("{target},{new},{suffix}")));
+                    replacements.insert(id, (target, new));
                 },
                 _ => {},
             }
         }
-        if !replacements.is_empty() {
-            let updated = filter(cleanup.as_deref().unwrap_or(doc.bytes()), &mut |list| {
-                if wire::record_type(list)? != T::ExObjList.as_u16() {
-                    return Ok(None);
-                }
-                filter(list, &mut |link| {
-                    if wire::record_type(link)? != T::ExternalHyperlink.as_u16() {
-                        return Ok(None);
-                    }
-                    let Some(data) = replacements.get(&read_payload_u32(link, 16)?) else {
-                        return Ok(None);
-                    };
-                    filter(link, &mut |field| {
-                        if wire::record_type(field)? == T::CString.as_u16()
-                            && wire::record_instance(field)? == 3
-                        {
-                            return Ok(Some(wire::rebuild(field, data)?));
-                        }
-                        Ok(None)
-                    })
-                })
-            })?;
-            if updated.is_some() {
-                *cleanup = updated;
-            }
+        if !replacements.is_empty()
+            && let Some(updated) =
+                rewrite_ordinals(cleanup.as_deref().unwrap_or(doc.bytes()), &replacements)?
+        {
+            *cleanup = Some(updated);
         }
         Ok(gone)
     }
+}
+
+fn rewrite_ordinals(
+    document: &[u8],
+    replacements: &HashMap<u32, (u32, usize)>,
+) -> Result<Option<Vec<u8>>> {
+    filter(document, &mut |list| {
+        if wire::record_type(list)? != T::ExObjList.as_u16() {
+            return Ok(None);
+        }
+        filter(list, &mut |link| {
+            if wire::record_type(link)? != T::ExternalHyperlink.as_u16() {
+                return Ok(None);
+            }
+            let Some((slide, number)) =
+                super::objects::definition(link).and_then(|(id, _, _)| replacements.get(&id))
+            else {
+                return Ok(None);
+            };
+            filter(link, &mut |field| {
+                if wire::record_type(field)? != T::CString.as_u16()
+                    || wire::record_instance(field)? != 3
+                {
+                    return Ok(None);
+                }
+                // Keep the title, terminator and any ignored suffix verbatim.
+                let bytes = wire::payload(field)?;
+                let mut data = wire::utf16(&format!("{slide},{number}"));
+                let mut comma = false;
+                for (i, unit) in bytes.as_chunks::<2>().0.iter().enumerate() {
+                    if *unit == [0, 0] || (comma && *unit == [b',', 0]) {
+                        data.extend_from_slice(&bytes[2 * i..]);
+                        break;
+                    }
+                    comma |= *unit == [b',', 0];
+                }
+                Ok(Some(wire::rebuild(field, &data)?))
+            })
+        })
+    })
 }

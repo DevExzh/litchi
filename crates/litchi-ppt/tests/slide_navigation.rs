@@ -122,6 +122,8 @@ fn every_occurrence_is_removed_but_the_show_and_its_order_survive() {
     }
     writer.add_custom_show(writer::CustomShow::new("repeated", &[2, 1, 0, 1, 2]));
     writer.add_custom_show(writer::CustomShow::new("empty", &[1, 1]));
+    // PowerPoint may retain IDs of previously deleted slides.
+    writer.add_custom_show(writer::CustomShow::new("missing", &[3]));
     let mut bytes = std::io::Cursor::new(Vec::new());
     litchi_ppt::raw::encode(&mut writer, &mut bytes).unwrap();
     let source = Package::from_bytes(bytes.get_ref()).unwrap();
@@ -132,6 +134,12 @@ fn every_occurrence_is_removed_but_the_show_and_its_order_survive() {
     assert_eq!(named.shows[0].slide_ids, Some(vec![258, 256, 258]));
     assert_eq!(named.shows[1].name, "empty");
     assert_eq!(named.shows[1].slide_ids, None);
+    let mut edit = deleted.edit().unwrap();
+    edit.insert_slide(Position::new(2)).unwrap();
+    let added = edit.commit().unwrap().into_package();
+    let view = added.presentation().unwrap();
+    assert_eq!(view.slide_at(2).unwrap().unwrap().slide_id(), 260);
+    assert!(view.custom_shows().unwrap()[2].slide_indices.is_empty());
 }
 
 #[test]

@@ -371,7 +371,7 @@ impl Transaction {
 }
 
 // (ExObjId, optional storage persist ID, optional embedded sound ID)
-fn definition(entry: &[u8]) -> Option<(u32, u32, u32)> {
+pub(super) fn definition(entry: &[u8]) -> Option<(u32, u32, u32)> {
     let ty = T::from(wire::record_type(entry).ok()?);
     if !matches!(
         ty,
