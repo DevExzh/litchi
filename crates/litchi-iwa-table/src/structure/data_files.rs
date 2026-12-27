@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use litchi_core::{Error, Resource, ResourceLimit, Result};
 use litchi_iwa_codecs::package::media::{
-    DataInfoSnapshot, DecodeError, DecodeLimit, DecodeOptions, PackageMetadataMediaVisitor,
-    visit_package_metadata_media,
+    ComponentSnapshot, DataInfoSnapshot, DecodeError, DecodeLimit, DecodeOptions,
+    PackageMetadataMediaVisitor, visit_package_metadata_media,
 };
 
 use crate::TableSource;
@@ -13,22 +13,41 @@ use crate::cell_format::metadata::{ENTRY_NAME, MESSAGE_TYPE};
 
 struct Files<'a> {
     names: HashSet<&'a str>,
-    missing: bool,
+    components: &'a litchi_iwa_archive::ComponentCatalog,
+    missing: Option<String>,
 }
 
 impl PackageMetadataMediaVisitor for Files<'_> {
+    fn visit_component(
+        &mut self,
+        component: ComponentSnapshot<'_>,
+    ) -> std::result::Result<(), DecodeError> {
+        if !component.is_versioned() && self.missing.is_none() {
+            let locator = component.effective_locator();
+            let path = format!("Index/{locator}.iwa");
+            if self.components.get(&path).is_none() {
+                self.missing = Some(path);
+            }
+        }
+        Ok(())
+    }
+
     fn visit_data_info(
         &mut self,
         info: DataInfoSnapshot<'_>,
     ) -> std::result::Result<(), DecodeError> {
         // Apple also lists assets that have no local copy. Only a declared
         // materialized length commits the package to supplying a member.
-        if info.materialized_length().is_some()
+        if self.missing.is_none()
+            && info.materialized_length().is_some()
             && !info
                 .file_name()
                 .is_some_and(|name| self.names.contains(name))
         {
-            self.missing = true;
+            self.missing = Some(info.file_name().map_or_else(
+                || "Index/Metadata.iwa".to_owned(),
+                |name| format!("Data/{name}"),
+            ));
         }
         Ok(())
     }
@@ -43,8 +62,17 @@ pub fn validate(source: &dyn TableSource) -> Result<()> {
     let Some(catalog) = source.physical() else {
         return Err(Error::Unsupported("no physical iWork package".into()));
     };
-    let invalid = || Error::InvalidFormat("invalid iWork media inventory".into());
-    let component = source.catalog().get(ENTRY_NAME).ok_or_else(invalid)?;
+    validate_members(catalog)
+}
+
+/// Check member names on an admitted physical package, even if workbook
+/// projection failed while reading a required component.
+///
+/// # Errors
+/// Returns the first missing member or a metadata or resource failure.
+pub fn validate_members(catalog: &litchi_iwa_archive::SourceCatalog) -> Result<()> {
+    let invalid = || Error::InvalidFormat(ENTRY_NAME.into());
+    let component = catalog.components().get(ENTRY_NAME).ok_or_else(invalid)?;
     let mut messages = component
         .archive()
         .objects
@@ -57,7 +85,8 @@ pub fn validate(source: &dyn TableSource) -> Result<()> {
     }
     let mut files = Files {
         names: HashSet::new(),
-        missing: false,
+        missing: None,
+        components: catalog.components(),
     };
     files
         .names
@@ -74,8 +103,8 @@ pub fn validate(source: &dyn TableSource) -> Result<()> {
     );
     visit_package_metadata_media(payload, DecodeOptions::for_source(payload), &mut files)
         .map_err(|error| error.resource_limit().map_or_else(invalid, limit))?;
-    if files.missing {
-        return Err(Error::ComponentNotFound("iWork data file".into()));
+    if let Some(name) = files.missing {
+        return Err(Error::ComponentNotFound(name));
     }
     Ok(())
 }

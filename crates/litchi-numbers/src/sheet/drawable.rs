@@ -695,6 +695,19 @@ impl Drawable {
 }
 
 impl crate::Package {
+    /// Locate a missing member when the worksheet reader could not open a table.
+    #[doc(hidden)]
+    pub fn missing_member(source: litchi_iwa_detect::PreparedSource) -> Option<String> {
+        if source.format() != litchi_iwa_detect::Format::Numbers {
+            return None;
+        }
+        let catalog = source.__into_source_catalog()?;
+        match litchi_iwa_table::structure::data_files::validate_members(&catalog) {
+            Err(litchi_core::Error::ComponentNotFound(part)) => Some(part),
+            _ => None,
+        }
+    }
+
     /// Check registered authors and the data files declared as stored.
     ///
     /// # Errors

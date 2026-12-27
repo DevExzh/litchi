@@ -90,6 +90,18 @@ fn validate_reports_missing_tiles_and_media_at_open_or_on_lazy_read() {
         assert_eq!(finding["valid"], false);
         assert_eq!(finding["format"], valid["format"]);
         assert_eq!(finding["issues"][0]["severity"], "error");
+        let location = &finding["issues"][0]["locations"][0];
+        assert_eq!(location["part"], member);
+        if name.starts_with("pages/") {
+            assert_eq!(location["path"], "/body/tbl[1]");
+        }
+        if !name.contains("cell-value-native") {
+            let view = cli("view", &broken, &["issues", "--json"], 0);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&view.stdout).unwrap(),
+                finding
+            );
+        }
     }
 }
 

@@ -31,6 +31,18 @@ impl Validation {
                 )?,
             });
         }
+        #[cfg(feature = "numbers")]
+        if error.format() == Some(FileFormat::Numbers)
+            && error.code() == Code::CorruptFile
+            && let Ok(Some(source)) =
+                litchi_iwa_detect::PreparedSource::from_path(path, Default::default())
+            && let Some(member) = litchi_numbers::Package::missing_member(source)
+        {
+            return Ok(Self {
+                format: FileFormat::Numbers,
+                report: at(Some(MISSING), &member, "/")?,
+            });
+        }
         Self::from_iwork_open_error(error)
     }
 
@@ -57,6 +69,8 @@ impl Validation {
         })
     }
 }
+
+const MISSING: &str = "A declared iWork package member is missing.";
 
 fn report(message: Option<&'static str>) -> Result<ValidateReport> {
     at(message, "Index/Document.iwa", "/")
@@ -96,59 +110,72 @@ fn at(message: Option<&'static str>, member: &str, path: &str) -> Result<Validat
 }
 
 #[cfg(feature = "pages")]
-fn pages_tables(package: &litchi_pages::Package) -> Result<()> {
+fn pages_tables(package: &litchi_pages::Package) -> Result<Option<String>> {
     let map = |error| leaf_error(LeafError::PagesTableCells(error), FileFormat::Pages);
     let tables = package.body_table_reader().map_err(map)?;
     let mut index = 0;
     while let Some(table) = tables.table(index) {
-        table.cells().map_err(map)?;
+        if let Err(error) = table.cells().map_err(map) {
+            return match error.code() {
+                Code::CorruptFile | Code::InvalidValue => {
+                    Ok(Some(format!("/body/tbl[{}]", index + 1)))
+                },
+                _ => Err(error),
+            };
+        }
         index += 1;
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
     let format = owner.format();
-    let data = match owner {
+    let (data, problem) = match owner {
         #[cfg(feature = "pages")]
         Owner::Pages(package) => {
-            if let Err(error) = package.validate() {
-                return Validation::from_iwork_open_error(error.into()).map(|v| v.report);
-            }
-            if let Err(error) = pages_tables(package) {
-                return match error.code() {
-                    Code::CorruptFile | Code::InvalidValue => report(Some(
-                        "The Pages table grid or its cell references are invalid.",
-                    )),
-                    _ => Err(error),
-                };
-            }
-            package.validate_package_references()
+            let problem = match package
+                .validate()
+                .map_err(crate::Error::from)
+                .and_then(|()| pages_tables(package))
+            {
+                Ok(path) => path,
+                Err(e) if matches!(e.code(), Code::CorruptFile | Code::InvalidValue) => {
+                    Some("/body".to_owned())
+                },
+                Err(e) => return Err(e),
+            };
+            (package.validate_package_references(), problem)
         },
         #[cfg(feature = "keynote")]
         Owner::Keynote(package) => {
             // Resolving the show decodes its slide references and tables.
-            if let Err(error) = package.validate() {
-                return Validation::from_iwork_open_error(leaf_error(
-                    LeafError::Keynote(error),
-                    format,
-                ))
-                .map(|v| v.report);
-            }
-            package.validate_package_references()
+            let problem = match package
+                .validate()
+                .map_err(|e| leaf_error(LeafError::Keynote(e), format))
+            {
+                Ok(()) => None,
+                Err(e) if e.code() == Code::CorruptFile => Some("/".to_owned()),
+                Err(e) => return Err(e),
+            };
+            (package.validate_package_references(), problem)
         },
-        // Numbers validates the full workbook at open under the caller's limits.
         #[cfg(feature = "numbers")]
-        Owner::Numbers(package) => package.validate_package_references(),
+        Owner::Numbers(package) => (package.validate_package_references(), None::<String>),
     };
+    let path = problem.as_deref().unwrap_or("/");
     match data {
+        Ok(()) if problem.is_some() => at(
+            Some("The iWork table grid or its object references are invalid."),
+            "Index/Document.iwa",
+            path,
+        ),
         Ok(()) => report(None),
-        Err(litchi_core::Error::ComponentNotFound(_)) => {
-            report(Some("A declared iWork data file is missing."))
-        },
-        Err(litchi_core::Error::InvalidFormat(_)) => report(Some(
-            "The iWork package has an invalid author or media reference.",
-        )),
+        Err(litchi_core::Error::ComponentNotFound(member)) => at(Some(MISSING), &member, path),
+        Err(litchi_core::Error::InvalidFormat(member)) => at(
+            Some("The iWork package has an invalid author or media reference."),
+            &member,
+            path,
+        ),
         Err(error) => Err(crate::Error::from(error).with_format(format)),
     }
 }
