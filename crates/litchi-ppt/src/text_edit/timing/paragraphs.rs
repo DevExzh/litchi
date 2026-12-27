@@ -93,6 +93,9 @@ pub(super) fn follow(
         let (from, to) = (&old[i], &old[k]);
         // An unchanged paragraph can keep a range that starts or ends
         // within it.
+        if i == k {
+            return Some(inside(from, first, a, b).unwrap_or((first.start, first.end())));
+        }
         let (left, right) = (
             inside(from, first, a, b.min(from.end())),
             inside(to, last, a.max(to.start), b),
@@ -121,8 +124,63 @@ fn inside(old: &Part<'_>, new: &Part<'_>, a: usize, b: usize) -> Option<(usize, 
     } else if old.end() - a <= suffix + 1 {
         Some((new.end() - (old.end() - a), new.end() - (old.end() - b)))
     } else {
-        None
+        let word = old.text.get(a - old.start..b - old.start)?;
+        let at = interior(old.text, new.text, a - old.start, word)?;
+        Some((new.start + at, new.start + at + word.len()))
     }
+}
+
+/// Find the intact range with the most surviving text on either side.
+/// Each insertion and deletion advances only its own UTF-16 cursor. This
+/// also works when several replacements have already been joined into a
+/// single new paragraph, as in a stored text edit.
+fn interior(old: &[u16], new: &[u16], at: usize, word: &[u16]) -> Option<usize> {
+    let last = new.len().checked_sub(word.len())?;
+    if word.is_empty() {
+        return None;
+    }
+    let (left, right) = (&old[..at], &old[at + word.len()..]);
+    let mut before = vec![0; last + 1];
+    let mut after = vec![0; last + 1];
+    // Use the same work bound as paragraph matching. Long paragraphs
+    // compare the immediate context instead of building a large table.
+    let context = MAX_CELLS / (last + 1);
+    let score = |row: &mut [usize], text: &[u16], reverse: bool| {
+        let n = text.len().min(context);
+        for i in 0..n {
+            let unit = text[if reverse {
+                n - 1 - i
+            } else {
+                text.len() - n + i
+            }];
+            let (mut diagonal, mut previous) = (0, 0);
+            for (j, cell) in row[1..].iter_mut().enumerate() {
+                let other = new[if reverse { new.len() - 1 - j } else { j }];
+                previous = if unit == other {
+                    diagonal + 1
+                } else {
+                    previous.max(*cell)
+                };
+                diagonal = *cell;
+                *cell = previous;
+            }
+        }
+    };
+    score(&mut before, left, false);
+    score(&mut after, right, true);
+    let mut best = None;
+    for (j, text) in new.windows(word.len()).enumerate() {
+        if text == word {
+            let key = (
+                before[j] + after[last - j],
+                std::cmp::Reverse(at.abs_diff(j)),
+            );
+            if best.is_none_or(|(prior, _)| key > prior) {
+                best = Some((key, j));
+            }
+        }
+    }
+    best.map(|(_, j)| j)
 }
 
 struct Matches<'a> {

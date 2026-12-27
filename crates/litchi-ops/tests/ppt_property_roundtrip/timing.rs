@@ -219,3 +219,45 @@ fn repeated_effects_on_local_text_keep_the_legacy_build() {
     let filled = set(&source, "/slide[1]/shape[2]", &["text=Filled"]);
     assert_eq!(inspect(&source, 2, 6), inspect(&filled, 0, 7));
 }
+
+/// Change only the first timing target in the Office fixture.
+fn word_effect() -> File {
+    let mut bytes = open(TEXT).to_bytes().unwrap().to_vec();
+    let target: Vec<_> = [2u32, 1, 5122, 0, 21]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let pos = bytes
+        .windows(target.len())
+        .position(|w| w == target)
+        .unwrap();
+    bytes[pos + 12..pos + 16].copy_from_slice(&6u32.to_le_bytes());
+    bytes[pos + 16..pos + 20].copy_from_slice(&12u32.to_le_bytes());
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    assert_eq!(ranges(&file)[0], (6, 12));
+    file
+}
+
+#[test]
+fn changes_on_both_sides_keep_the_effect_on_the_same_word() {
+    let source = word_effect();
+    for (replacement, expected) in [("S", (6, 12)), ("ss", (7, 13)), ("😀😀", (9, 15))] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(FIRST.into());
+        item.props = Some(Props::from_wire([("find", "s"), ("replace", replacement)]));
+        let result = source.apply(&item).unwrap();
+        assert_eq!(result.value().matched(), Some(2));
+        assert_eq!(ranges(result.file())[0], expected);
+    }
+}
+
+#[test]
+fn a_direct_paragraph_edit_keeps_an_interior_effect() {
+    let source = word_effect();
+    for (value, expected) in [
+        ("text=First! bullet: plum", (7, 13)),
+        ("text=A sentence", (0, 11)),
+    ] {
+        assert_eq!(ranges(&set(&source, FIRST, &[value]))[0], expected);
+    }
+}
