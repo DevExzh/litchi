@@ -697,6 +697,17 @@ impl<'a> Planner<'a> {
         self.prefix(self.scene.prefixes.text.as_ref(), "text")
     }
 
+    // A paragraph or span is already known to be a text element.
+    // Its own prefix stays valid even when the root prefix is masked.
+    fn inline_prefix(&self, tag: &Range<usize>) -> Result<&'a str> {
+        let root = self.text_prefix()?;
+        Ok(self.xml[tag.clone()]
+            .get(1..)
+            .and_then(|raw| raw.split_ascii_whitespace().next())
+            .and_then(|name| name.split_once(':'))
+            .map_or(root, |(prefix, _)| prefix))
+    }
+
     fn page(&self, page: usize) -> Result<&'a Page> {
         self.scene.pages.get(page).ok_or_else(|| missing("page"))
     }
@@ -1057,7 +1068,7 @@ impl<'a> Planner<'a> {
         if let Some((_, name)) = paragraph.objects.first() {
             return Err(dropped(name));
         }
-        let prefix = self.text_prefix()?;
+        let prefix = self.inline_prefix(&paragraph.start_tag)?;
         let encoded = encode(prefix, text)?;
         self.replace_content(
             paragraph.range.clone(),
@@ -1137,7 +1148,12 @@ impl<'a> Planner<'a> {
         {
             return Err(dropped(name));
         }
-        let prefix = self.text_prefix()?;
+        let tag = if selected.kind == RunKind::Text {
+            &paragraph.start_tag
+        } else {
+            &selected.start_tag
+        };
+        let prefix = self.inline_prefix(tag)?;
         let encoded = encode(prefix, text)?;
         match selected.kind {
             RunKind::Link => unreachable!(),

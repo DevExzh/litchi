@@ -66,6 +66,14 @@ impl<'a> Bindings<'a> {
         names
     }
 
+    pub(crate) fn prefix_for(&self, uri: &str) -> Option<&'a str> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(p, u)| !p.is_empty() && *u == uri && self.uri(p) == Some(uri))
+            .map(|(p, _)| *p)
+    }
+
     pub(crate) fn matches(&self, key: &str, uri: &str, local: &str) -> bool {
         key.split_once(':')
             .is_some_and(|(p, n)| n == local && p != "xmlns" && self.uri(p) == Some(uri))
@@ -120,11 +128,8 @@ impl<'a> Bindings<'a> {
             }
         } else if let Some(value) = value {
             let prefix = self
-                .0
-                .iter()
-                .rev()
-                .find(|(p, u)| !p.is_empty() && *u == uri && self.uri(p) == Some(uri))
-                .map(|(p, _)| (*p).to_owned())
+                .prefix_for(uri)
+                .map(str::to_owned)
                 .unwrap_or_else(|| self.available(preferred, uri));
             let mut add = String::new();
             if self.uri(&prefix) != Some(uri) {

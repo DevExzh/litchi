@@ -93,7 +93,9 @@ impl<'a> Planner<'a> {
             // whitespace-only run can contribute a visible space even when
             // its own trimmed text equals the requested empty replacement.
             if !edit.pieces.is_empty() && run.kind != RunKind::Link {
-                self.replace_pieces(run, text, &edit.pieces)?;
+                let scope = cursor.before(run.content.start)?;
+                let prefix = scope.prefix_for(TEXTNS).unwrap_or(text);
+                self.replace_pieces(run, prefix, &edit.pieces)?;
                 continue;
             }
             let mut scope = cursor.before(run.range.start)?;
@@ -123,7 +125,7 @@ impl<'a> Planner<'a> {
                 writer.begin(&mut target, &scope, raw)?;
             } else if run.kind != RunKind::Link {
                 let fresh = format!(r#"<{text}:a xmlns:xlink="{XLINKNS}" xlink:type="simple">"#);
-                let mut local = Bindings::default();
+                let mut local = Bindings(vec![(text, TEXTNS)]);
                 local.enter(&fresh);
                 writer.begin(&mut target, &local, &fresh)?;
             }
@@ -382,6 +384,17 @@ impl Pieces<'_> {
                         }
                     } else if !replacing || local == b"span" {
                         let mut tag = raw.to_owned();
+                        // A newly encoded whitespace control can end up under
+                        // a relocated span that rebinds the document prefix.
+                        if matches!(local, b"s" | b"tab" | b"line-break")
+                            && e.name()
+                                .prefix()
+                                .is_some_and(|p| p.as_ref() == prefix.as_bytes())
+                            && scope.uri(prefix).is_some_and(|uri| uri != TEXTNS)
+                        {
+                            let at = 1 + e.name().as_ref().len();
+                            tag.insert_str(at, &format!(r#" xmlns:{prefix}="{TEXTNS}""#));
+                        }
                         if let Some(style) = derived {
                             scope.set(&mut tag, TEXTNS, prefix, "style-name", Some(style));
                         }

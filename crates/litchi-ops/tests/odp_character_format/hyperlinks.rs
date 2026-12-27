@@ -823,3 +823,31 @@ fn moving_a_link_respects_shadowed_names_on_both_sides() {
         }
     }
 }
+
+#[test]
+fn new_space_controls_keep_the_text_namespace_under_a_shadowing_span() {
+    let ns = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+    let alias = format!(r#"xmlns:t="{ns}" xmlns:text="urn:private""#);
+    let link = format!(
+        r#"<t:a {alias} xlink:href="{URL}">Read <t:span text:keep="Y">docs</t:span></t:a>"#
+    );
+    for body in [
+        link.clone(),
+        format!("<text:span>{link}</text:span>"),
+        format!(r#"<text:a xlink:href="{URL}">Read <t:span {alias}>docs</t:span></text:a>"#),
+        format!(r#"<text:a xlink:href="{URL}"><t:span {alias}>Read docs</t:span></text:a>"#),
+        format!(r#"<t:span {alias}>Read docs</t:span>"#),
+    ] {
+        let file = deck(&body);
+        let saved = file
+            .set(FIRST, props! {Key::wire("text")=>"Test  new"})
+            .unwrap();
+        assert_eq!(displayed(&reopen(&saved)), "Test  new", "{body}");
+        let replacement = replace(&file, "docs", "new   words");
+        assert_eq!(displayed(&replacement), "Read new   words", "{body}");
+        let repeated = replacement
+            .set(FIRST, props! {Key::wire("italic")=>true})
+            .unwrap();
+        assert_eq!(displayed(&reopen(&repeated)), "Read new   words", "{body}");
+    }
+}
