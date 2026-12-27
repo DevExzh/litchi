@@ -47,6 +47,7 @@ pub(super) fn prepare<'a>(
                     "Numbers requires a decimal that round-trips without rounding",
                 )
                 .with_property_wire(key)
+                .with_suggestion("use type=string to keep the original digits as text")
             })
     };
     let next = if let Some((key, ty)) = kind {

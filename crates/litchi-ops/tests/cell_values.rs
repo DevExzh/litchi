@@ -58,3 +58,15 @@ fn same_numeric_assignment_preserves_percentage_and_currency() {
         }
     }
 }
+
+#[cfg(feature = "numbers")]
+#[test]
+fn numbers_long_identifier_suggests_explicit_text() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Numbers).unwrap();
+    let args = ["value=12345678901234567890".to_string()];
+    let err = file
+        .set("/sheet[1]/table[1]/A1", Props::from_cli(&args).unwrap())
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::InvalidValue);
+    assert!(err.suggestion().unwrap_or_default().contains("type=string"));
+}
