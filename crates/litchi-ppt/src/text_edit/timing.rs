@@ -111,7 +111,7 @@ impl TextEffects {
         self.0.iter().any(|target| target.shape == shape)
     }
 
-    /// Whether every effect on the text of `shape` has a paragraph left when
+    /// Whether the text effects on `shape` can be updated or removed when
     /// the untrimmed text of the native atom becomes `after`.
     #[must_use]
     pub fn survive(&self, shape: u32, before: &str, after: &str) -> bool {

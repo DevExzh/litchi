@@ -67,10 +67,9 @@ fn changed_paragraph_lengths_move_the_corresponding_effects() {
     let source = open(TEXT);
     let shorter = set(&source, FIRST, &["text=Short"]);
     assert_eq!(ranges(&shorter), [(0, 6), (6, 27), (27, 45)]);
-    // PowerPoint cannot play an effect on two paragraphs. The first part of
-    // a split paragraph keeps it.
+    // Both the e in One and the paragraph mark after Two survive.
     let split = set(&source, FIRST, &["text=One\nTwo"]);
-    assert_eq!(ranges(&split), [(0, 4), (8, 29), (29, 47)]);
+    assert_eq!(ranges(&split), [(2, 8), (8, 29), (29, 47)]);
     let other = set(
         &source,
         "/slide[2]/shape[1]/paragraph[1]",
@@ -123,28 +122,26 @@ fn moving_or_removing_text_keeps_each_surviving_target() {
 }
 
 #[test]
-fn a_new_body_text_takes_over_the_effects_of_the_replaced_paragraphs() {
+fn replacing_the_body_keeps_only_effects_with_surviving_marks_or_text() {
     let source = open(TEXT);
     for (value, expected) in [
-        ("text=Fruit", [(0, 6); 3]),
-        ("text=Fruit\rTea", [(0, 6), (6, 10), (6, 10)]),
-        ("text=1\r2\r3\r4", [(0, 2), (2, 4), (4, 6)]),
+        ("text=甲", &[(0, 2)][..]),
+        ("text=甲\r乙", &[(0, 2), (2, 4)]),
+        ("text=甲\r乙\r丙", &[(0, 2), (2, 4), (4, 6)]),
     ] {
         assert_eq!(ranges(&set(&source, BODY, &[value])), expected, "{value}");
     }
 }
 
 #[test]
-fn a_lost_animation_target_refuses_the_text_property() {
+fn deleting_a_paragraph_removes_only_its_lost_effect() {
     let source = open(TEXT);
-    let err = source
-        .set(
-            BODY,
-            Props::from_wire([("TeXt", "Second bullet: pears\rThird bullet: tea")]),
-        )
-        .unwrap_err();
-    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
-    assert_eq!(err.property_wire(), Some("TeXt"));
+    let result = set(
+        &source,
+        BODY,
+        &["TeXt=Second bullet: pears\rThird bullet: tea"],
+    );
+    assert_eq!(ranges(&result), [(0, 21), (21, 39)]);
 }
 
 #[test]
@@ -275,7 +272,14 @@ fn a_replacement_can_itself_contain_the_animated_word() {
 
 /// Give each of the Office fixture's three effects a separate text range.
 fn targeted(text: &str, spans: [(u32, u32); 3]) -> File {
-    let file = set(&open(TEXT), BODY, &[&format!("text={text}")]);
+    // Start with all three effects on the same mark. Changing the
+    // fixture's text must not delete one before we set its range.
+    let seed = retarget(&open(TEXT), [(42, 60); 3]);
+    let file = set(&seed, BODY, &[&format!("text={text}")]);
+    retarget(&file, spans)
+}
+
+pub(super) fn retarget(file: &File, spans: [(u32, u32); 3]) -> File {
     let mut bytes = file.to_bytes().unwrap().to_vec();
     let header = [
         0, 0, 0xfb, 0x2a, 20, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 20, 0, 0,
@@ -400,4 +404,39 @@ fn a_preexisting_empty_effect_survives_an_edit_of_another_paragraph() {
         [(0, 1), (1, 22), (22, 43)],
     );
     replace_and_check(&source, "First bullet: apples", "", &[(0, 1), (2, 23)]);
+}
+
+#[test]
+fn splitting_before_an_animated_word_and_joining_again_keeps_the_range() {
+    let source = targeted(
+        "First bullet: apples\rSecond bullet: pears\rThird bullet: tea",
+        [(14, 21), (21, 42), (42, 60)],
+    );
+    let split = set(&source, FIRST, &["text=First bullet:\napples"]);
+    assert_eq!(ranges(&split), ranges(&source));
+    let joined = set(
+        &split,
+        BODY,
+        &["text=First bullet: apples\rSecond bullet: pears\rThird bullet: tea"],
+    );
+    assert_eq!(ranges(&joined), ranges(&source));
+}
+
+#[test]
+fn a_cross_paragraph_effect_retains_the_surviving_middle() {
+    let source = targeted("XQ\rй\rQ🌵", [(1, 6), (0, 1), (6, 8)]);
+    let expected = [(2, 4), (0, 1), (4, 6)];
+    replace_and_check(&source, "Q", "", &expected);
+    assert_eq!(ranges(&set(&source, BODY, &["text=X\rй\r🌵"])), expected);
+}
+
+#[test]
+fn the_paragraph_mark_distinguishes_a_full_effect_from_all_its_words() {
+    let source = open(TEXT);
+    let words = retarget(&source, [(0, 20), (21, 42), (42, 60)]);
+    let expected = [(0, 3), (3, 24), (24, 42)];
+    for (file, spans) in [(&source, &expected[..]), (&words, &expected[1..])] {
+        replace_and_check(file, "First bullet: apples", "海星", spans);
+        assert_eq!(ranges(&set(file, FIRST, &["text=海星"])), spans);
+    }
 }

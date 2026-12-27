@@ -9,20 +9,22 @@ fn units(parts: &[&str]) -> Vec<u16> {
 }
 
 fn moved(old: &[&str], new: &[&str], timed: &[usize]) -> Vec<Option<usize>> {
-    let from = units(old);
-    let to = units(new);
-    let mut flags = vec![false; old.len()];
-    for &i in timed {
-        flags[i] = true;
-    }
-    let mut budget = super::MAX_CELLS;
-    let matched = super::destinations(
-        &super::parts(&from),
-        &super::parts(&to),
-        &mut flags,
-        &mut budget,
-    );
-    timed.iter().map(|&i| matched[i]).collect()
+    let spans = |list: &[&str]| {
+        let mut at = 0;
+        list.iter()
+            .map(|s| {
+                let start = at;
+                at += s.encode_utf16().count() + 1;
+                (start, at)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (before, after) = (spans(old), spans(new));
+    let targets = timed.iter().map(|&i| before[i]).collect::<Vec<_>>();
+    follow(&units(old), &units(new), &targets)
+        .into_iter()
+        .map(|r| r.and_then(|pair| after.iter().position(|&span| span == pair)))
+        .collect()
 }
 
 fn all(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
@@ -76,50 +78,13 @@ fn repeated_neighbours_do_not_stop_a_move() {
 }
 
 #[test]
-fn a_changed_paragraph_takes_the_text_in_its_place() {
-    // Split, joined, shortened to nothing and rewritten texts.
-    for (old, new, expected) in [
-        ("a|b|c", "a|One|Two|c", "0 1 3"),
-        ("a|b|c", "a b|c", "0 0 1"),
-        ("a|b|c", "a||c", "0 1 2"),
-        ("a|b|c", "Fruit", "0 0 0"),
-        ("a|b|c", "", "0 0 0"),
-        ("a|b|c", "1|2|3|4", "0 1 2"),
-        // Removed paragraphs lose their effect.
-        ("a|b|c", "b|c", "- 0 1"),
-        ("a|b|c", "b|c|new", "- 0 1"),
-        // A text equal to a neighbour is not a removal.
-        ("a|b|c", "b|b|c", "0 1 2"),
-        ("a|b|c", "a|a|c", "0 1 2"),
-        ("a|b|c|d", "b|b|c|e", "0 1 2 3"),
-        // The neighbours changed places as well.
-        ("a|b|c", "B|c|a", "2 0 1"),
-        ("a|b|c", "c|a|B", "1 2 0"),
-        // Blank lines do not stop the search.
-        ("||a", "Filled", "0 0 0"),
-        ("a||c", "New|Title|", "0 2 1"),
-        ("|a||c", "", "0 0 0 0"),
-        ("a||c", "A||C", "0 1 2"),
-    ] {
-        let split = |s: &'static str| s.split('|').collect::<Vec<_>>();
-        let places: Vec<_> = expected.split(' ').map(|p| p.parse().ok()).collect();
-        assert_eq!(all(&split(old), &split(new)), places, "{old} -> {new}");
+fn equal_copies_keep_the_same_identity_regardless_of_which_one_is_timed() {
+    let old = ["a", "a", "b"];
+    let new = ["a", "b"];
+    for indices in [&[0][..], &[1], &[0, 1], &[1, 0]] {
+        let expected: Vec<_> = indices.iter().map(|&i| (i == 0).then_some(0)).collect();
+        assert_eq!(moved(&old, &new, indices), expected);
     }
-}
-
-#[test]
-fn an_equal_neighbour_without_an_effect_is_removed_first() {
-    assert_eq!(moved(&["a", "a", "b"], &["a", "b"], &[1]), [Some(0)]);
-    assert_eq!(moved(&["a", "a", "b"], &["a", "b"], &[0]), [Some(0)]);
-    assert_eq!(
-        moved(&["a", "a", "b"], &["a", "b"], &[0, 1]),
-        [Some(0), None]
-    );
-    assert_eq!(
-        moved(&["a", "a", "a"], &["a"], &[1, 2]),
-        [Some(0), None],
-        "one free neighbour takes one effect"
-    );
 }
 
 #[test]
@@ -138,9 +103,9 @@ fn only_surviving_characters_keep_a_partial_effect() {
         follow(&old, &units(&["x", "one 2 three"]), &[(6, 9)]),
         [None]
     );
-    // "one two three" without its mark is the whole paragraph.
+    // A range without the mark excludes new text at the boundary.
     let longer = units(&["x", "one two three four"]);
-    assert_eq!(follow(&old, &longer, &[(2, 15)]), [Some((2, 21))]);
+    assert_eq!(follow(&old, &longer, &[(2, 15)]), [Some((2, 15))]);
 }
 
 #[test]
@@ -151,7 +116,10 @@ fn a_range_over_paragraphs_keeps_its_ends_in_sequence() {
         follow(&old, &units(&["a", "new", "b", "c"]), &ends),
         [Some((0, 8))]
     );
-    assert_eq!(follow(&old, &units(&["b", "a", "c"]), &ends), [None]);
+    assert_eq!(
+        follow(&old, &units(&["b", "a", "c"]), &ends),
+        [Some((0, 4))]
+    );
     assert_eq!(
         follow(&old, &units(&["x", "a", "b", "c"]), &[(3, 3)]),
         [None]
@@ -172,10 +140,10 @@ impl Random {
 }
 
 #[test]
-fn random_edits_of_unique_paragraphs_follow_the_text() {
+fn random_edits_of_unique_words_follow_the_text() {
     let mut rng = Random(0x9e37_79b9_7f4a_7c15);
     for _ in 0..5_000 {
-        let names: Vec<_> = (0..20).map(|i| format!("text {i}")).collect();
+        let names: Vec<_> = (0..20).map(|i| format!("text{i}")).collect();
         let count = rng.below(1..8);
         let old: Vec<&str> = names[..count].iter().map(String::as_str).collect();
         let mut new = old.clone();
@@ -210,41 +178,38 @@ fn random_edits_of_unique_paragraphs_follow_the_text() {
 }
 
 #[test]
-fn one_changed_paragraph_never_moves_another_effect() {
-    // With few different texts nearly every body has repetitions.
-    let words = ["a", "b", "c", ""];
+fn a_local_edit_only_changes_its_own_middle() {
     let mut rng = Random(7);
-    for _ in 0..20_000 {
-        let old: Vec<_> = (0..rng.below(1..7))
+    let words = ["a", "b", "c", ""];
+    for _ in 0..2000 {
+        let old: Vec<&str> = (0..rng.below(2..7))
             .map(|_| words[rng.below(0..4)])
             .collect();
         let at = rng.below(0..old.len());
         let mut new = old.clone();
-        new[at] = words[rng.below(0..4)];
-        let kept: Vec<_> = (0..old.len()).map(Some).collect();
-        assert_eq!(all(&old, &new), kept, "{old:?} {new:?}");
-        // Neither a split nor an added paragraph can lose an effect.
-        new.insert(rng.below(at..at + 2), words[rng.below(0..4)]);
-        assert!(
-            all(&old, &new).iter().all(Option::is_some),
-            "{old:?} {new:?}"
-        );
+        new[at] = "changed";
+        let timed: Vec<_> = (0..old.len())
+            .filter(|&i| i != at && !old[i].is_empty())
+            .collect();
+        let destinations = moved(&old, &new, &timed);
+        for (i, j) in timed.iter().zip(destinations) {
+            assert_eq!(j, Some(*i), "{old:?} {new:?}");
+        }
     }
 }
 
 #[test]
-fn very_long_bodies_are_matched_with_bounded_work() {
-    let names: Vec<_> = (0..20_000).map(|i| (i % 9_000).to_string()).collect();
-    let old: Vec<&str> = names.iter().map(String::as_str).collect();
-    let mut new = old.clone();
-    new.rotate_left(5);
-    new.insert(10_000, "added");
-    new.insert(19_000, "added");
-    new.push("last");
-    let timed: Vec<_> = (8_000..8_010).collect();
-    for (i, place) in timed.iter().zip(moved(&old, &new, &timed)) {
-        assert_eq!(new[place.unwrap()], old[*i]);
-    }
+fn a_very_long_changed_middle_is_clamped_without_dropping_effects() {
+    let from = "abc\r".repeat(20_000);
+    let to = "def\r".repeat(9_000);
+    let moved = follow(
+        &units(&[&from]),
+        &units(&[&to]),
+        &[(100, 103), (70_000, 70_003)],
+    );
+    assert_eq!(moved[0], Some((100, 103)));
+    let (a, b) = moved[1].expect("the late range survives");
+    assert!(a < b && b <= to.len() + 1);
 }
 
 #[test]
@@ -382,8 +347,6 @@ fn inserted_words_preserve_the_marks_on_every_original_word() {
         let mut new = old.clone();
         let (mut spans, mut expected) = (Vec::new(), Vec::new());
         for _ in 0..rng.below(1..18) {
-            // A range covering all text, even without the mark, is
-            // a whole-paragraph effect. Mark only strict subranges.
             if old.ends_with('\r') {
                 old.push_str("• ");
                 new.push_str("• ");
@@ -493,8 +456,52 @@ fn long_edits_keep_ranges_in_both_effect_orders() {
         assert_eq!(follow(&from, &to, &targets), targets.map(Some));
         targets.swap(0, 1);
     }
+    let mut rng = Random(35);
     let middle = "好".repeat(1042);
     let from = units(&[&format!("A{middle}B")]);
     let to = units(&[&format!("X{middle}Y")]);
-    assert_eq!(follow(&from, &to, &[(200, 207)]), [Some((200, 207))]);
+    let spans: Vec<_> = (0..100)
+        .map(|_| {
+            let start = rng.below(1..1043);
+            (start, rng.below(start + 1..1044))
+        })
+        .collect();
+    assert_eq!(
+        follow(&from, &to, &spans),
+        spans.into_iter().map(Some).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn marked_characters_keep_their_span_through_splits_and_joins() {
+    let mut rng = Random(0xd3a5_7207_0885);
+    let words = ["今天", "茶", "𐐷", "🌵", "茶", "й", "ن"];
+    for _ in 0..500 {
+        let (mut old, mut new, mut marks) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..rng.below(3..18) {
+            let word = words[rng.below(0..words.len())];
+            for c in word.chars() {
+                let (a, b) = (old.len(), new.len());
+                let mut pair = [0; 2];
+                let units = c.encode_utf16(&mut pair);
+                old.extend_from_slice(units);
+                new.extend_from_slice(units);
+                marks.push((a, old.len(), b, new.len()));
+            }
+            let gap = [" ", "\r", "\r\r", "\t"];
+            old.extend(gap[rng.below(0..4)].encode_utf16());
+            new.extend(gap[rng.below(0..4)].encode_utf16());
+        }
+        // Each word survives in order. Only the separators between
+        // the two marked endpoints can change the length of the span.
+        let mut ranges = Vec::new();
+        let mut expected = Vec::new();
+        for _ in 0..12 {
+            let a = rng.below(0..marks.len());
+            let b = rng.below(a..marks.len());
+            ranges.push((marks[a].0, marks[b].1));
+            expected.push(Some((marks[a].2, marks[b].3)));
+        }
+        assert_eq!(follow(&old, &new, &ranges), expected, "{old:?} -> {new:?}");
+    }
 }

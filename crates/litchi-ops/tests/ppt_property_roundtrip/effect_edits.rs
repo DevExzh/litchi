@@ -5,7 +5,7 @@ use super::{
     timing::{BODY, ranges},
 };
 use litchi_ops::{
-    BatchItem, Code, File, Key, NewNode, Placement, Props,
+    BatchItem, File, Key, NewNode, Placement, Props,
     batch::{BatchMode, ItemResult, Options, Unsupported},
 };
 
@@ -17,28 +17,23 @@ fn paragraph(i: usize) -> String {
     format!("{BODY}/paragraph[{}]", i + 1)
 }
 
-/// Every effect is on exactly one whole paragraph.
 fn check_places(file: &File) {
-    let mut spans = Vec::new();
-    let mut at = 0;
-    for part in body(file) {
-        let end = at + part.encode_utf16().count() as u32 + 1;
-        spans.push((at, end));
-        at = end;
-    }
-    for range in ranges(file) {
-        assert!(spans.contains(&range), "{range:?} {spans:?}");
+    let mut chars: Vec<_> = text(file, BODY).encode_utf16().collect();
+    chars.push(13);
+    for (start, end) in ranges(file) {
+        assert!(start < end);
+        String::from_utf16(&chars[start as usize..end as usize]).unwrap();
     }
 }
 
 #[test]
-fn a_split_paragraph_leaves_its_effect_on_the_first_part() {
+fn a_split_keeps_survivors_on_both_sides_of_the_break() {
     let split = set(
         &open(TEXT),
         &paragraph(1),
-        &["text=One\nTwo", "align=center"],
+        &["text=Second bullet:\npears", "align=center"],
     );
-    assert_eq!(ranges(&split), [(0, 21), (21, 25), (29, 47)]);
+    assert_eq!(ranges(&split), [(0, 21), (21, 42), (42, 60)]);
 }
 
 #[test]
@@ -51,7 +46,6 @@ fn body_and_paragraph_edits_give_the_same_targets() {
         seed ^= seed << 17;
         (seed % n as u64) as usize
     };
-    let mut refused = 0;
     for _ in 0..12 {
         let mut file = source.clone();
         for step in 0..6 {
@@ -89,13 +83,7 @@ fn body_and_paragraph_edits_give_the_same_targets() {
                 _ if parts.len() > 1 => {
                     new.remove(at);
                     let text = new.join("\r");
-                    match file.set(BODY, Props::from_wire([("text", text)])) {
-                        Ok(next) => file = next,
-                        Err(error) => {
-                            assert_eq!(error.code(), Code::UnsupportedProperty);
-                            refused += 1;
-                        },
-                    }
+                    file = file.set(BODY, Props::from_wire([("text", text)])).unwrap();
                     check_places(&file);
                     continue;
                 },
@@ -109,7 +97,6 @@ fn body_and_paragraph_edits_give_the_same_targets() {
             file = edited;
         }
     }
-    assert!(refused > 0);
 }
 
 #[test]
@@ -150,10 +137,10 @@ fn item(path: &str, fields: [(&'static str, &'static str); 2]) -> BatchItem<'sta
 }
 
 #[test]
-fn only_the_text_that_would_lose_an_effect_is_skipped() {
+fn malformed_timing_skips_only_the_unsafe_text_property() {
     const LOST: &str = "Second bullet: pears\rThird bullet: tea";
     const TITLE: &str = "/slide[2]/shape[1]";
-    let source = open(TEXT);
+    let source = super::timing::retarget(&open(TEXT), [(0, 999), (21, 42), (42, 60)]);
     let original = text(&source, BODY);
     let warn = Options::new().unsupported(Unsupported::Warn);
     for (key, geometry) in [("TeXT", "x"), ("text", "width"), ("TeXT", "width")] {
@@ -209,19 +196,19 @@ fn only_the_text_that_would_lose_an_effect_is_skipped() {
 #[test]
 fn a_text_follows_the_earlier_text_of_the_same_batch() {
     let source = open(TEXT);
-    // Against the opened file the second text would lose the first effect.
+    // The second command must start at the staged offsets.
     let items = [
-        item(BODY, [("text", "New"), ("x", "1cm")]),
+        item(BODY, [("text", "A\rB\rC"), ("x", "1cm")]),
         item(
             BODY,
             [
-                ("text", "Second bullet: pears\rThird bullet: tea"),
+                ("text", "New\rSecond bullet: pears\rThird bullet: tea"),
                 ("x", "2cm"),
             ],
         ),
     ];
     let batch = source.batch(&items, BatchMode::Atomic).unwrap();
-    assert_eq!(ranges(batch.file()), [(0, 21); 3]);
+    assert_eq!(ranges(batch.file()), [(0, 4), (4, 25), (25, 43)]);
     assert_eq!(props(batch.file(), BODY)["x"], "56.75pt");
 }
 
