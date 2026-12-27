@@ -152,9 +152,16 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
                         || k.eq_ignore_ascii_case("textbox")
                         || crate::format::pptx::animation::kind(k)
                 }) && !item.props.as_ref().is_some_and(|props| {
-                    props
-                        .iter()
-                        .any(|(k, _)| crate::format::pptx::stacking::key(k.as_str()))
+                    // A linked box needs its own relationship edit. Leave it
+                    // in the stream so groups on both sides can still join.
+                    props.iter().any(|(k, value)| {
+                        crate::format::pptx::stacking::key(k.as_str())
+                            || (k.eq_ignore_ascii_case("link")
+                                && value.as_text().is_some_and(|link| {
+                                    let link = link.trim();
+                                    !link.is_empty() && !link.eq_ignore_ascii_case("none")
+                                }))
+                    })
                 })
             },
             Verb::Remove => item.path.is_some(),

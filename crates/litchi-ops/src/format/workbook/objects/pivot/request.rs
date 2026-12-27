@@ -185,6 +185,7 @@ fn current(report: &Report) -> Create {
 }
 
 /// Read the properties of a new report, or those that change `present`.
+#[inline(never)]
 pub(crate) fn parse(
     format: litchi_core::FileFormat,
     props: &Props<'_>,
