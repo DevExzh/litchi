@@ -2,7 +2,9 @@
 //! Copy the source style's properties, including attributes we don't model.
 
 use super::super::{append_automatic_styles, drawing, root_namespace_declared, set_attr};
-use super::{BTreeMap, OFFICE, Result, STYLE, Span, Splice, attribute, is_element, lookup, rule};
+use super::{
+    BTreeMap, Fragment, OFFICE, Plan, Result, STYLE, Span, attribute, is_element, lookup, rule,
+};
 use crate::advanced::{replace_attribute_value, write_style_open};
 
 struct Binding {
@@ -202,20 +204,6 @@ impl Styles {
         lookup(&self.mapped, name).map_or("", |&i| self.bindings[i].maps.as_str())
     }
 
-    // Calc can hoist a mapped cell style into the default of the entire
-    // column. Restore the ordinary default when projecting direct maps.
-    pub(super) fn default_tag(&mut self, tag: &str, name: &str) -> Result<String> {
-        if !self.mapped(name) {
-            return Ok(tag.to_owned());
-        }
-        let ordinary = self.select(name, "", "")?;
-        set_attr(
-            tag,
-            "table:default-cell-style-name",
-            (!ordinary.is_empty()).then_some(&ordinary),
-        )
-    }
-
     #[cold]
     pub(super) fn select(&mut self, current: &str, default: &str, maps: &str) -> Result<String> {
         if maps.is_empty() && !self.mapped(current) {
@@ -234,10 +222,8 @@ impl Styles {
                         .zip(lookup(&self.bases, current))
                         .is_some_and(|(a, b)| {
                             a == b
-                                || super::super::content::normalized(a, true).is_some_and(|left| {
-                                    super::super::content::normalized(b, true).as_ref()
-                                        == Some(&left)
-                                })
+                                || normalized(a)
+                                    .is_some_and(|left| normalized(b).as_ref() == Some(&left))
                         })
             })
         } else if !current.is_empty() || !default.is_empty() && !self.mapped(default) {
@@ -396,7 +382,7 @@ impl Styles {
         old: &str,
         shared: Option<&str>,
         spans: &[Span],
-        edits: &mut Vec<Splice>,
+        edits: &mut Plan,
     ) -> Result<()> {
         if self.bindings.iter().any(|b| !b.used && !b.touched) && old != xml {
             self.references(old, &super::scan(old)?, false)?;
@@ -407,15 +393,45 @@ impl Styles {
                 && binding.touched
                 && !shared.is_some_and(|part| part.contains(&xml[s.start..s.end]))
             {
-                edits.push((s.start..s.end, Vec::new()));
+                edits.edits.push((s.start..s.end, Fragment::deletion()));
             }
         }
         if !self.added.is_empty() {
             let (range, style) = append_automatic_styles(xml, spans, self.added)?;
             let style = String::from_utf8(style)
                 .map_err(|_| super::super::invalid_error("invalid automatic style"))?;
-            edits.push((range, super::super::layout::compact(style)?));
+            let Ok(markup) = Fragment::markup(super::super::layout::compact(style)?) else {
+                edits.edits.clear();
+                return Ok(());
+            };
+            edits.edits.push((range, markup));
         }
         Ok(())
+    }
+}
+
+fn normalized(base: &str) -> Option<String> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(base);
+    let mut out = String::new();
+    loop {
+        let start = usize::try_from(reader.buffer_position()).ok()?;
+        let event = reader.read_event().ok()?;
+        let text = &base[start..usize::try_from(reader.buffer_position()).ok()?];
+        match event {
+            Event::Start(_) | Event::Empty(_) => {
+                let (tag, mut attrs, empty) = super::super::tag_parts(text).ok()?;
+                {
+                    let mut ordered = BTreeMap::new();
+                    for (name, value) in attrs.drain(..) {
+                        ordered.insert(name, value);
+                    }
+                    attrs.extend(ordered);
+                }
+                out.push_str(&super::super::render_tag(&tag, &attrs, empty));
+            },
+            Event::Eof => return Some(out),
+            _ => out.push_str(text),
+        }
     }
 }

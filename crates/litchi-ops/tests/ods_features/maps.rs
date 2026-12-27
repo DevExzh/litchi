@@ -893,3 +893,6 @@ mod namespaces;
 
 #[path = "maps/warnings.rs"]
 mod warnings;
+
+#[path = "maps/spelling.rs"]
+mod spelling;

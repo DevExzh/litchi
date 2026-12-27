@@ -1,12 +1,11 @@
 //! Intersect physical row and cell runs with rule boundaries. Missing runs
 //! are represented by a single empty tail. Excel needs direct maps even on empty cells.
 
-use super::super::{
-    RowRun, column_runs,
-    layout::{compact, shift::Grid},
-    set_attr,
+use super::super::{RowRun, column_runs, layout::shift::Grid, set_attr};
+use super::{
+    Change, Fragment, Plan, Result, Rules, Splice, after_rows, attribute, cell_runs, row_runs,
+    splice, styles::Styles,
 };
-use super::{Result, Rules, Splice, after_rows, attribute, cell_runs, row_runs, styles::Styles};
 
 const ROWS: &str = "table:number-rows-repeated";
 const COLS: &str = "table:number-columns-repeated";
@@ -141,7 +140,7 @@ pub(super) fn project(
     grid: &Grid<'_>,
     rules: &Rules,
     styles: &mut Styles,
-    edits: &mut Vec<Splice>,
+    edits: &mut Plan,
     reconcile: bool,
 ) -> Result<usize> {
     use crate::worksheet::validation::{MAX_LOGICAL_CELLS, MAX_PHYSICAL_RUNS};
@@ -173,7 +172,7 @@ pub(super) fn project(
             grid,
             rules,
             styles,
-            &mut Vec::new(),
+            &mut Plan::default(),
             mode(),
             &mut costs,
             cutoff,
@@ -207,7 +206,7 @@ pub(super) fn coverage(grid: &Grid<'_>, rules: &Rules, styles: &mut Styles) -> R
         grid,
         rules,
         styles,
-        &mut Vec::new(),
+        &mut Plan::default(),
         Mode::Coverage(&mut covered),
         &mut [],
         rules.maps.len(),
@@ -217,19 +216,71 @@ pub(super) fn coverage(grid: &Grid<'_>, rules: &Rules, styles: &mut Styles) -> R
 
 pub(super) fn check(
     grid: &Grid<'_>,
-    rules: &Rules,
+    request: &super::Request<'_>,
     styles: &mut Styles,
-    cutoff: usize,
 ) -> Result<()> {
+    let mut observed = Plan {
+        cells: Some(Vec::new()),
+        ..Plan::default()
+    };
     walk(
         grid,
-        rules,
+        &request.rules,
         styles,
-        &mut Vec::new(),
+        &mut observed,
         Mode::Check,
         &mut [],
-        cutoff,
-    )
+        request.cutoff,
+    )?;
+    let after = observed.cells.as_deref().unwrap_or_default();
+    if request.cells.len() != after.len() {
+        return super::super::invalid(format!(
+            "ODS conditional formatting changed the populated cells of {}",
+            grid.sheet
+        ));
+    }
+    for (&(rect, old), &(pos, new)) in request.cells.iter().zip(after) {
+        if rect != pos
+            || !same_payload(
+                (request.xml, request.spans, old),
+                (grid.xml, grid.spans, new),
+            )?
+        {
+            return super::super::invalid(format!(
+                "ODS conditional formatting changed a value or formula at {}.{}{}",
+                grid.sheet,
+                super::super::column_letters(rect.1),
+                rect.0 + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Splitting a run may move its drawings or notes. Only compare actual
+// cell values, formulas and their text, once per physical interval.
+fn same_payload(
+    a: (&str, &[super::Span], usize),
+    b: (&str, &[super::Span], usize),
+) -> Result<bool> {
+    fn tag<'a>((xml, spans, i): (&'a str, &[super::Span], usize)) -> &'a str {
+        &xml[spans[i].start..spans[i].tag_end]
+    }
+    let attrs = |tag: &str| -> Result<_> {
+        let (_, mut attrs, _) = super::super::tag_parts(tag)?;
+        attrs.retain(|(name, _)| name == "table:formula" || name.starts_with("office:"));
+        Ok(attrs)
+    };
+    fn text<'a>(
+        (xml, spans, i): (&'a str, &'a [super::Span], usize),
+    ) -> impl Iterator<Item = &'a str> {
+        super::super::drawing::descendants(spans, i)
+            .filter(move |(_, s)| {
+                s.parent == Some(i) && s.namespace.as_deref() == Some(super::super::TEXT)
+            })
+            .map(|(_, s)| &xml[s.start..s.end])
+    }
+    Ok((tag(a) == tag(b) || attrs(tag(a))? == attrs(tag(b))?) && text(a).eq(text(b)))
 }
 
 #[cold]
@@ -237,7 +288,7 @@ fn walk(
     grid: &Grid<'_>,
     rules: &Rules,
     styles: &mut Styles,
-    edits: &mut Vec<Splice>,
+    edits: &mut Plan,
     mut mode: Mode<'_>,
     costs: &mut [u64],
     cutoff: usize,
@@ -254,7 +305,7 @@ fn walk(
     {
         let s = &spans[last.span];
         if !measure {
-            edits.push((s.start..s.end, Vec::new()));
+            edits.edits.push((s.start..s.end, Fragment::deletion()));
         }
         rows.pop();
     }
@@ -277,15 +328,20 @@ fn walk(
         let span = &spans[c.span];
         if let Some(name) = attribute(xml, span, DEFAULT)? {
             if !measure && !inspect && styles.mapped(&name) {
-                let mut tag = styles.default_tag(&xml[span.start..span.tag_end], &name)?;
-                tag.push_str(&xml[span.tag_end..span.end]);
-                edits.push((span.start..span.end, compact(tag)?));
+                let ordinary = styles.select(&name, "", "")?;
+                edits.edits.push(splice::assignment(
+                    xml,
+                    span,
+                    "table:default-cell-style-name",
+                    true,
+                    &ordinary,
+                )?);
             }
             defaults.push((c.first, c.first.saturating_add(c.repeat), name));
         }
     }
     let mut extra = String::new();
-    let mut replacement = String::new();
+    let mut replacement = Fragment::empty();
     let mut idx = 0;
     for part in breaks.windows(2) {
         let (first, end) = (part[0], part[1]);
@@ -344,8 +400,9 @@ fn walk(
             boundaries.sort_unstable();
             boundaries.dedup();
         }
+        let mut changes = Vec::new();
+        let mut copies = Fragment::empty();
         let mut body = String::new();
-        let mut cursor = row.map_or(0, |r| r.tag_end);
         let mut ci = 0;
         for part in boundaries.windows(2) {
             let (col, next) = (part[0], part[1]);
@@ -411,6 +468,18 @@ fn walk(
                 }
                 continue;
             }
+            if let Some(cells) = &mut edits.cells
+                && let Some(cell) = cell
+            {
+                let span = &spans[cell.span];
+                let tag = &xml[span.start..span.tag_end];
+                if tag.contains(":formula")
+                    || tag.contains("value")
+                    || xml[span.tag_end..span.close_start].contains("<text:")
+                {
+                    cells.push(((first, col, end, next), cell.span));
+                }
+            }
             let mut maps = String::new();
             if let Mode::Coverage(covered) = &mut mode {
                 let mut remaining = styles.actual(&current, default);
@@ -448,37 +517,37 @@ fn walk(
                 continue;
             }
             let name = styles.select(&current, default, &maps)?;
-            let mut tag = s.map_or_else(blank_cell, |s| xml[s.start..s.tag_end].to_owned());
-            if let Some(s) = s
-                && cursor < s.start
-            {
-                body.push_str(&xml[cursor..s.start]);
-            }
-            if current != name {
-                tag = set_attr(&tag, key, (!name.is_empty()).then_some(&name))?;
-            }
-            if cell.is_none() && next - col != 1 {
-                tag = repeated(&tag, COLS, next - col)?;
-            }
             if let (Some(s), Some(cell)) = (s, cell) {
-                let original = col == cell.first && run.is_some_and(|r| first == r.first);
-                if original && next - col == cell.repeat {
-                    body.push_str(&tag);
-                    body.push_str(&xml[s.tag_end..s.end]);
-                } else {
-                    body.push_str(&grid.fragment(
-                        cell,
-                        next - col,
-                        COLS,
-                        &[(s.start..s.tag_end, tag.into_bytes())],
-                        original,
-                    )?);
+                let at = changes.len();
+                if current != name {
+                    changes.push(splice::assignment(xml, s, key, !current.is_empty(), &name)?);
                 }
-                cursor = s.end;
+                let original = col == cell.first && run.is_some_and(|r| first == r.first);
+                split(
+                    grid,
+                    edits,
+                    &mut changes,
+                    at,
+                    cell,
+                    next - col,
+                    COLS,
+                    original,
+                    &mut copies,
+                )?;
                 if cell.first.saturating_add(cell.repeat) == next {
+                    if !copies.bytes().is_empty() {
+                        changes.push((
+                            s.start..s.end,
+                            std::mem::replace(&mut copies, Fragment::empty()),
+                        ));
+                    }
                     ci += 1;
                 }
             } else {
+                let mut tag = repeated(&blank_cell(), COLS, next - col)?;
+                if !name.is_empty() {
+                    tag = set_attr(&tag, key, Some(&name))?;
+                }
                 body.push_str(&tag);
             }
         }
@@ -489,43 +558,46 @@ fn walk(
             continue;
         }
         if let (Some(s), Some(run)) = (row, run) {
+            if let Some(parent) = parent.as_deref().filter(|name| styles.mapped(name)) {
+                let ordinary = styles.select(parent, "", "")?;
+                changes.push(splice::assignment(
+                    xml,
+                    s,
+                    "table:default-cell-style-name",
+                    true,
+                    &ordinary,
+                )?);
+            }
             if let Some((a, b)) = trimmed {
-                body.push_str(&xml[cursor..a]);
-                cursor = b;
+                changes.push((a..b, Fragment::deletion()));
             }
-            if cursor < s.close_start {
-                body.push_str(&xml[cursor..s.close_start]);
+            if !body.is_empty() {
+                changes.push(splice::children(
+                    xml,
+                    s,
+                    Fragment::markup(body)?,
+                    "</table:table-row>",
+                )?);
             }
-            let tag = &xml[s.start..s.tag_end];
-            let count = end - first;
-            let ordinary = styles.default_tag(tag, parent.as_deref().unwrap_or(""))?;
-            if ordinary == tag
-                && count == run.repeat
-                && body == xml[s.tag_end..s.close_start.max(s.tag_end)]
-            {
-                idx += 1;
-                continue;
-            }
-            let mut tag = ordinary;
-            if tag.ends_with("/>") {
-                tag.truncate(tag.len() - 2);
-                tag.push('>');
-                if count != run.repeat {
-                    tag = repeated(&tag, ROWS, count)?;
-                }
-                replacement.push_str(&tag);
-                replacement.push_str(&body);
-                replacement.push_str("</table:table-row>");
-            } else {
-                let parts = [
-                    (s.start..s.tag_end, tag.into_bytes()),
-                    (s.tag_end..s.close_start, body.into_bytes()),
-                ];
-                // The individual cell fragments already omitted every later anchor.
-                replacement.push_str(&grid.fragment(run, count, ROWS, &parts, true)?);
-            }
+            split(
+                grid,
+                edits,
+                &mut changes,
+                0,
+                run,
+                end - first,
+                ROWS,
+                true,
+                &mut replacement,
+            )?;
+            edits.edits.append(&mut changes);
             if end == run.first.saturating_add(run.repeat) {
-                edits.push((s.start..s.end, compact(std::mem::take(&mut replacement))?));
+                if !replacement.bytes().is_empty() {
+                    edits.edits.push((
+                        s.start..s.end,
+                        std::mem::replace(&mut replacement, Fragment::empty()),
+                    ));
+                }
                 idx += 1;
             }
         } else {
@@ -540,7 +612,42 @@ fn walk(
     }
     if !extra.is_empty() {
         let at = after_rows(spans, table);
-        edits.push((at..at, extra.into_bytes()));
+        edits.edits.push((at..at, Fragment::markup(extra)?));
     }
+    Ok(())
+}
+
+// Split only where a rule actually crosses a run boundary. On a later
+// occurrence the anchor belongs to the first physical copy.
+#[allow(clippy::too_many_arguments)]
+fn split(
+    grid: &Grid<'_>,
+    plan: &mut Plan,
+    changes: &mut Vec<Change>,
+    at: usize,
+    run: &RowRun,
+    n: u32,
+    key: &str,
+    original: bool,
+    copies: &mut Fragment,
+) -> Result<()> {
+    let s = &grid.spans[run.span];
+    if !original {
+        for item in super::super::drawing::anchor::objects(grid.spans, run.span) {
+            changes.push((item.start..item.end, Fragment::deletion()));
+        }
+    }
+    if n == run.repeat {
+        return Ok(());
+    }
+    changes.push(splice::assignment(
+        grid.xml,
+        s,
+        key,
+        true,
+        &if n == 1 { String::new() } else { n.to_string() },
+    )?);
+    copies.append(plan.copy(grid.package, s, &mut changes[at..])?);
+    changes.truncate(at);
     Ok(())
 }

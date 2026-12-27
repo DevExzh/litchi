@@ -5,7 +5,9 @@
 mod grid;
 mod namespaces;
 pub use namespaces::map_namespaces;
+mod splice;
 mod styles;
+use splice::{Change, Fragment, Plan};
 
 use super::{
     Archive, CALCEXT, Format, OFFICE, Rect, Result, STYLE, Span, Splice, TABLE, address,
@@ -487,6 +489,9 @@ pub(crate) enum Update<'a> {
 // change the grid and automatic styles. Check its actual output, including
 // the fallback path, before the caller can publish either representation.
 struct Request<'a> {
+    xml: &'a str,
+    spans: &'a [Span],
+    cells: Vec<(Rect, usize)>,
     position: usize,
     sheet: String,
     catalog: &'a str,
@@ -529,7 +534,7 @@ fn verify(
             table,
             sheet,
         };
-        grid::check(&grid, &request.rules, &mut styles, request.cutoff)?;
+        grid::check(&grid, request, &mut styles)?;
     }
     Ok(())
 }
@@ -564,7 +569,7 @@ pub(crate) fn refresh(
         }
     }
     let mut styles = styles::Styles::read(xml, &spans, &names)?;
-    let mut edits = Vec::new();
+    let mut edits = Plan::default();
     let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
     if let Update::Sheet(sheet, ..) = &update {
         styles.prepare_sheet(xml, &spans, &tables, sheet, &names)?;
@@ -642,14 +647,15 @@ pub(crate) fn refresh(
                     styles.sheet_references(xml, &spans, table, true)?;
                     continue;
                 }
-                edits.push(promote(
+                let (range, markup) = promote(
                     xml,
                     &spans,
                     table,
                     containers.first().copied(),
                     &formats,
                     max,
-                )?);
+                )?;
+                edits.edits.push((range, Fragment::markup(markup)?));
                 for format in &formats {
                     rules.push(format, &names);
                 }
@@ -662,6 +668,9 @@ pub(crate) fn refresh(
             table,
             sheet: &sheet,
         };
+        if affected.is_some() || matches!(update, Update::Reconcile(_)) {
+            edits.cells = Some(Vec::new());
+        }
         let cutoff = grid::project(
             &grid,
             &rules,
@@ -673,8 +682,11 @@ pub(crate) fn refresh(
         if cutoff < rules.maps.len() && xml.contains(":map") {
             notice.lost(&grid, &rules, cutoff, &names, &mut styles, &update)?;
         }
-        if affected.is_some() || matches!(update, Update::Reconcile(_)) {
+        if let Some(cells) = edits.cells.take() {
             requests.push(Request {
+                cells,
+                xml,
+                spans: &spans,
                 position,
                 sheet,
                 catalog: catalog(xml, &spans, containers.first().copied()),
@@ -687,16 +699,7 @@ pub(crate) fn refresh(
         return Ok(None);
     }
     styles.finish(xml, old, package.styles_xml(), &spans, &mut edits)?;
-    let result = if edits.is_empty() {
-        None
-    } else {
-        let result = super::content::project(package, edits, max)?;
-        if result.is_none() {
-            notice.skipped = true;
-            notice.displaced.clear();
-        }
-        result
-    };
+    let result = edits.publish(package, max)?;
     if requests.is_empty() {
         return Ok(result);
     }
