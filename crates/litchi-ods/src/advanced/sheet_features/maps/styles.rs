@@ -206,6 +206,31 @@ impl Styles {
         Ok(styles)
     }
 
+    // A flat workbook exposes the same automatic styles in both parts.
+    // Removing a sheet cannot remove just one view of a shared style.
+    pub(super) fn retain_shared(
+        &mut self,
+        xml: &str,
+        spans: &[Span],
+        names: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        if self.mapped.is_empty() {
+            return Ok(());
+        }
+        for (i, s) in spans.iter().enumerate() {
+            if s.parent
+                .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
+                && let Some(name) = super::cell_style(xml, spans, i)?
+                && let Some(&slot) = lookup(&self.mapped, &name)
+            {
+                let (base, maps) = meaning(xml, spans, i, names)?;
+                let binding = &mut self.bindings[slot];
+                binding.used |= binding.maps == maps && lookup(&self.bases, &name) == Some(&base);
+            }
+        }
+        Ok(())
+    }
+
     // In a generated tail an inherited style came from the row or column,
     // so its ordinary properties are not cell content. A recorded direct
     // assignment, even an empty style, must stay on the cell.

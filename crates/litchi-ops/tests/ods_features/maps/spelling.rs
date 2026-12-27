@@ -250,3 +250,23 @@ fn a_style_name_is_not_a_value_in_the_publication_check() {
     assert_eq!(removed.query("cf").must().count(), 0);
     assert_eq!(prop(&removed, "/S/A1", "value"), None);
 }
+
+#[test]
+fn deleting_a_sheet_respects_the_other_view_of_a_shared_automatic_style() {
+    let rule = MAP
+        .replace(r#" style:base-cell-address="S.A1""#, "")
+        .replace("of:", "");
+    let styles = mapped("ce", &rule);
+    let file = source(
+        &styles,
+        r#"<table:table-row><table:table-cell table:style-name="ce"/></table:table-row>"#,
+    );
+    let other = styles
+        .replace("style:map ", "style:map  ")
+        .replace("&gt;1", "&#62;1")
+        .replace("/>", "></style:map>");
+    let common = part(&file,"styles.xml").replace("</office:document-styles>", &format!("<office:automatic-styles>\n{other}\n</office:automatic-styles></office:document-styles>"));
+    let shared = raw_parts(&xml(&file), &common);
+    assert!(xml(&shared.remove("/S").must()).contains(&styles));
+    assert!(!xml(&file.remove("/S").must()).contains(&rule));
+}

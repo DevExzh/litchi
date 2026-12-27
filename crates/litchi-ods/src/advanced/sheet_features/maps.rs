@@ -571,6 +571,7 @@ pub(crate) fn refresh(
     }
     let spans = scan(xml)?;
     let mut names = BTreeMap::new();
+    let mut shared = None;
     if let Some(styles) = package.styles_xml() {
         let common = scan(styles)?;
         for i in 0..common.len() {
@@ -581,8 +582,14 @@ pub(crate) fn refresh(
                 names.insert(name.clone(), name);
             }
         }
+        if styles.contains(":map") {
+            shared = Some((styles, common));
+        }
     }
     let mut styles = styles::Styles::read(xml, &spans, &names)?;
+    if let Some((part, common)) = shared {
+        styles.retain_shared(part, &common, &names)?;
+    }
     let mut edits = Plan::default();
     let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
     if let Update::Sheet(sheet, ..) = &update {
