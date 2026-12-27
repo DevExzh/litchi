@@ -52,6 +52,20 @@ fn adjust(
     id: u32,
     units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
 ) -> Result<()> {
+    for_each_change(targets, id, units, &mut |at, left, right| {
+        let slide = staged.get_or_insert_with(|| source.to_vec());
+        slide[at..at + 4].copy_from_slice(&left.to_le_bytes());
+        slide[at + 4..at + 8].copy_from_slice(&right.to_le_bytes());
+    })
+}
+
+/// Preflight checks exactly the same UTF-16 ranges that publication writes.
+fn for_each_change(
+    targets: &[Target],
+    id: u32,
+    units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
+    write: &mut dyn FnMut(usize, u32, u32),
+) -> Result<()> {
     let ranges = ranges(targets, id);
     if ranges.is_empty() {
         return Ok(());
@@ -67,10 +81,7 @@ fn adjust(
         if !target.sized || right > i32::MAX as usize {
             return Err(unsafe_range());
         }
-        let slide = staged.get_or_insert_with(|| source.to_vec());
-        let at = target.at;
-        slide[at..at + 4].copy_from_slice(&(left as u32).to_le_bytes());
-        slide[at + 4..at + 8].copy_from_slice(&(right as u32).to_le_bytes());
+        write(target.at, left as u32, right as u32);
     }
     Ok(())
 }
@@ -87,17 +98,28 @@ impl TextEffects {
         Self(targets(slide.record().data.as_slice()).unwrap_or_default())
     }
 
+    /// Whether this shape has a timed range in its text atom.
+    #[must_use]
+    pub fn targets(&self, shape: u32) -> bool {
+        self.0.iter().any(|target| target.shape == shape)
+    }
+
     /// Whether every effect on the text of `shape` has a paragraph left when
-    /// `before` becomes `after`.
+    /// the untrimmed text of the native atom becomes `after`.
     #[must_use]
     pub fn survive(&self, shape: u32, before: &str, after: &str) -> bool {
-        let ranges = ranges(&self.0, shape);
-        ranges.is_empty() || {
-            let units = |s: &str| s.replace('\n', "\u{b}").encode_utf16().collect::<Vec<_>>();
-            paragraphs::follow(&units(before), &units(after), &ranges)
-                .iter()
-                .all(Option::is_some)
-        }
+        for_each_change(
+            &self.0,
+            shape,
+            &|| {
+                (
+                    before.encode_utf16().collect(),
+                    after.encode_utf16().collect(),
+                )
+            },
+            &mut |_, _, _| {},
+        )
+        .is_ok()
     }
 }
 

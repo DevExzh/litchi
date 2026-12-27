@@ -621,7 +621,21 @@ pub(crate) fn shape_plan(
     // path without decoding a text body. A requested text value reads the
     // native body once. Unsigned plans borrow the body for comparison, while
     // signed plans retain the same read as their cancellation proof.
-    let current_text = if values.text.is_some() {
+    // Display text can omit empty paragraphs and trailing whitespace.
+    // Effects refer to the original text atom, including those positions.
+    let timed = values.text.is_some() && cached.effects.targets(shape.id());
+    let body = if timed {
+        file.reader()?
+            .shared_shape_text_runs(slide, shape.id())
+            .map_err(|e| super::text_edit_error(e.into()))?
+    } else {
+        None
+    };
+    let current_text = if let Some(body) = &body {
+        Some(Cow::Borrowed(body.text()))
+    } else if timed {
+        return Ok(None);
+    } else if values.text.is_some() {
         Some(match shape {
             ShapeEnum::TextBox(textbox) => Cow::Borrowed(textbox.text()),
             ShapeEnum::AutoShape(autoshape) => Cow::Borrowed(autoshape.text()),
@@ -637,6 +651,7 @@ pub(crate) fn shape_plan(
     // Refuse the text before the command joins a run. Warning mode can then
     // leave out this property alone.
     if text_changed
+        && timed
         && let Some((before, after)) = current_text.as_deref().zip(values.text.as_deref())
         && !cached.effects.survive(shape.id(), before, after)
     {
@@ -666,7 +681,8 @@ pub(crate) fn shape_plan(
         picture,
         fill,
         target,
-        text_owner: (text_changed && super::super::node::has_text_body(shape)).then(|| shape.id()),
+        text_owner: (text_changed && !timed && super::super::node::has_text_body(shape))
+            .then(|| shape.id()),
         text,
         anchor,
         changed,

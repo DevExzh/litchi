@@ -224,3 +224,37 @@ fn a_text_follows_the_earlier_text_of_the_same_batch() {
     assert_eq!(ranges(batch.file()), [(0, 21); 3]);
     assert_eq!(props(batch.file(), BODY)["x"], "56.75pt");
 }
+
+#[test]
+fn preflight_uses_the_native_placeholder_with_its_blank_lines_and_tabs() {
+    let source = open("poi/test-data/slideshow/45543.ppt");
+    for slide in [1, 11] {
+        let path = format!("/slide[{slide}]/shape[2]");
+        for fields in [
+            [("TeXt", "Filled"), ("x", "2cm")],
+            [("x", "2cm"), ("TeXt", "Filled")],
+        ] {
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let opts = Options::new().unsupported(Unsupported::Warn).mode(mode);
+                let result = source.batch_with([item(&path, fields)], &opts).unwrap();
+                assert_eq!(text(result.file(), &path), "Filled");
+                let ItemResult::Applied(applied) = &result.value()[0] else {
+                    panic!("expected the text edit");
+                };
+                assert!(applied.warnings.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_repeated_animated_text_includes_its_outer_whitespace() {
+    for value in ["Filled ", "  Filled", "\r\r\t\t\t", "😀\t "] {
+        let mut edit = BatchItem::new("set");
+        edit.path = Some(BODY.into());
+        edit.props = Some(Props::from_wire([("text", value)]));
+        let first = open(TEXT).batch([&edit], BatchMode::Atomic).unwrap();
+        let again = first.file().batch([&edit], BatchMode::Atomic).unwrap();
+        assert!(again.file().to_bytes().unwrap() == first.file().to_bytes().unwrap());
+    }
+}
