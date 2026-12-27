@@ -475,6 +475,12 @@ Use `name` to rename main or title masters. Without an embedded theme,
 For a paragraph alone in its text box, set `tabs=720:center,1in:right`.
 Bare numbers are twips. Tab stops share one ruler across the text box.
 
+When you split or join PPT paragraphs, a text animation follows the span
+from its first surviving character to its last. An effect on a whole
+paragraph includes its paragraph mark, so replacing all the words keeps
+the effect on the new text. Emptying the paragraph removes the effect.
+An effect on just the words disappears when none of their characters survive.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This
