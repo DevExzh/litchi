@@ -11,6 +11,7 @@
 //! for cell, shared, array, defined-name, validation and conditional-format
 //! formulas alike.
 
+use classes::Slot;
 use litchi_sheet::formula::functions::{self, Biff8Function, Class};
 use litchi_sheet::formula::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, NameRef, Reference, SheetScope,
@@ -59,6 +60,12 @@ pub const MAX_COLUMN: u32 = 255;
 pub const MAX_ARGUMENTS: usize = 30;
 /// The deepest function nesting Excel 97-2003 accepts.
 pub const MAX_NESTING: usize = 7;
+/// The deepest function nesting of a rule. Excel opens more levels than its
+/// 97 version lets a user type.
+const MAX_RULE_NESTING: usize = 64;
+/// The deepest nesting of `IF` and `CHOOSE` in a rule. Excel opens no file
+/// with more.
+const MAX_RULE_JUMPS: usize = 38;
 /// The most characters of formula text Excel 97-2003 accepts.
 pub const MAX_FORMULA_CHARS: usize = 1024;
 /// The most bytes of tokens one formula may use.
@@ -272,8 +279,12 @@ fn decode_with_origin(
     decoder.run()
 }
 
+mod choose;
+mod classes;
 pub(crate) mod legacy;
 mod operators;
+pub(crate) mod rule;
+pub(crate) mod same_sheet;
 
 /// Decode the scalar grammar of a PivotParsedFormula ([MS-XLS] 2.5.198.24).
 /// PtgSxName addresses the following SxName records, not workbook NAMEs.
@@ -894,7 +905,7 @@ pub enum Root {
     Cell,
     /// An array formula.
     Array,
-    /// A defined name, conditional-format or validation formula.
+    /// A defined name.
     Name,
 }
 
@@ -913,21 +924,82 @@ pub fn encode(
     root: Root,
     context: &mut dyn EncodeContext,
 ) -> Result<Encoded, EncodeError> {
-    encode_with_origin(expr, root, context, None)
+    let kind = match root {
+        Root::Cell => Kind::Cell(None),
+        Root::Array => Kind::Array,
+        Root::Name => Kind::Name,
+    };
+    encode_limited(expr, kind, context)
 }
 
-pub(crate) fn encode_with_origin(
+/// The first cell of a rule or of the cells that share a formula, from which
+/// relative references count.
+type Origin = Option<(u32, u32)>;
+
+/// What the formula belongs to. Excel calculates each kind in its own way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A cell, or cells that share a formula from this anchor.
+    Cell(Origin),
+    /// An array formula.
+    Array,
+    /// A defined name.
+    Name,
+    /// A conditional format: a value.
+    Format(Origin),
+    /// A validation that tests or compares a value.
+    Validation(Origin),
+    /// The source of a list validation: a reference.
+    ListSource(Origin),
+}
+
+impl Kind {
+    const fn origin(self) -> Origin {
+        match self {
+            Self::Cell(origin)
+            | Self::Format(origin)
+            | Self::Validation(origin)
+            | Self::ListSource(origin) => origin,
+            Self::Array | Self::Name => None,
+        }
+    }
+
+    /// Whether the formula is a conditional format or a validation.
+    const fn is_rule(self) -> bool {
+        matches!(
+            self,
+            Self::Format(_) | Self::Validation(_) | Self::ListSource(_)
+        )
+    }
+
+    /// The place of the whole formula. Excel calculates names and conditional
+    /// formats as it does array formulas, but not cells and validations.
+    const fn slot(self) -> Slot {
+        match self {
+            Self::Cell(_) | Self::Validation(_) => Slot::root(false, false),
+            Self::ListSource(_) => Slot::root(true, false),
+            Self::Array | Self::Format(_) => Slot::root(false, true),
+            Self::Name => Slot::root(true, true),
+        }
+    }
+}
+
+fn encode_limited(
     expr: &Expr,
-    root: Root,
+    kind: Kind,
     context: &mut dyn EncodeContext,
-    rule_origin: Option<(u32, u32)>,
 ) -> Result<Encoded, EncodeError> {
     let depth = expr.call_depth();
-    if depth > MAX_NESTING {
+    let nesting = if kind.is_rule() {
+        MAX_RULE_NESTING
+    } else {
+        MAX_NESTING
+    };
+    if depth > nesting {
         return Err(EncodeError::Limit {
             limit: FormulaLimit::Nesting,
             value: depth as u64,
-            maximum: MAX_NESTING as u64,
+            maximum: nesting as u64,
         });
     }
     let length = litchi_sheet::formula::text::print(expr).chars().count();
@@ -938,10 +1010,30 @@ pub(crate) fn encode_with_origin(
             maximum: MAX_FORMULA_CHARS as u64,
         });
     }
+    let encoded = encode_any_length(expr, kind, context)?;
+    if encoded.rgce.len() > MAX_TOKEN_BYTES {
+        return Err(EncodeError::Limit {
+            limit: FormulaLimit::TokenBytes,
+            value: encoded.rgce.len() as u64,
+            maximum: MAX_TOKEN_BYTES as u64,
+        });
+    }
+    Ok(encoded)
+}
+
+/// Encodes without the length and nesting limits of Excel 97-2003, which
+/// later versions do not apply to the files they open.
+fn encode_any_length(
+    expr: &Expr,
+    kind: Kind,
+    context: &mut dyn EncodeContext,
+) -> Result<Encoded, EncodeError> {
     let mut encoder = Encoder {
         out: Encoded::default(),
         context,
-        rule_origin,
+        rule_origin: kind.origin(),
+        rule: kind.is_rule(),
+        jumps: 0,
     };
     let volatile = is_volatile(expr);
     if volatile {
@@ -950,19 +1042,7 @@ pub(crate) fn encode_with_origin(
             .rgce
             .extend_from_slice(&[0x19, 0x01, 0x00, 0x00]);
     }
-    let class = match root {
-        Root::Cell => Class::Value,
-        Root::Array => Class::Array,
-        Root::Name => Class::Reference,
-    };
-    encoder.emit(expr, class, false)?;
-    if encoder.out.rgce.len() > MAX_TOKEN_BYTES {
-        return Err(EncodeError::Limit {
-            limit: FormulaLimit::TokenBytes,
-            value: encoder.out.rgce.len() as u64,
-            maximum: MAX_TOKEN_BYTES as u64,
-        });
-    }
+    encoder.emit(expr, kind.slot())?;
     Ok(encoder.out)
 }
 
@@ -980,6 +1060,9 @@ fn is_volatile(expr: &Expr) -> bool {
 
 struct Encoder<'a> {
     rule_origin: Option<(u32, u32)>,
+    rule: bool,
+    /// How many `IF` and `CHOOSE` surround the place being written.
+    jumps: usize,
     out: Encoded,
     context: &'a mut dyn EncodeContext,
 }
@@ -991,17 +1074,6 @@ const fn class_bits(class: Class) -> u8 {
         Class::Reference => 0x20,
         Class::Value => 0x40,
         Class::Array => 0x60,
-    }
-}
-
-/// The class an operand token takes given the class its parent expects
-/// (Apache POI's `OperandClassTransformer.transformClass`).
-const fn operand_class(current: Class, desired: Class, force_array: bool) -> Class {
-    match desired {
-        Class::Value if !force_array => Class::Value,
-        Class::Value | Class::Array => Class::Array,
-        Class::Reference if !force_array => current,
-        Class::Reference => Class::Reference,
     }
 }
 
@@ -1091,12 +1163,7 @@ impl Encoder<'_> {
     }
 
     /// Encode an expression that is not an operator.
-    fn operand(
-        &mut self,
-        expr: &Expr,
-        desired: Class,
-        force_array: bool,
-    ) -> Result<(), EncodeError> {
+    fn operand(&mut self, expr: &Expr, slot: Slot) -> Result<(), EncodeError> {
         match expr {
             Expr::Number(value) => {
                 if value.fract() == 0.0 && (0.0..=65_535.0).contains(value) {
@@ -1125,14 +1192,13 @@ impl Encoder<'_> {
             },
             Expr::Missing => self.push(0x16),
             Expr::Array(rows) => {
-                let class = operand_class(Class::Array, desired, force_array);
-                self.push(class_bits(class));
+                self.push(class_bits(slot.array_class()));
                 self.out.rgce.extend_from_slice(&[0; 7]);
                 self.array_data(rows)?;
             },
-            Expr::Reference(reference) => self.reference(reference, desired, force_array)?,
+            Expr::Reference(reference) => self.reference(reference, slot)?,
             Expr::Name(name) => {
-                let class = operand_class(Class::Reference, desired, force_array);
+                let class = slot.reference_class();
                 match self.context.name(name).ok_or(EncodeError::Reference)? {
                     NameToken::Name(index) => {
                         self.push(0x03 | class_bits(class));
@@ -1150,24 +1216,18 @@ impl Encoder<'_> {
             },
             Expr::Structured(_) => return Err(EncodeError::Reference),
             Expr::Call(function, arguments) => {
-                self.call(function, arguments, desired, force_array)?;
+                self.call(function, arguments, slot)?;
             },
             // The caller follows operators to their first operand.
             Expr::Unary(..) | Expr::Binary(..) | Expr::Percent(_) | Expr::Paren(_) => {
-                return self.emit(expr, desired, force_array);
+                return self.emit(expr, slot);
             },
         }
         Ok(())
     }
 
-    fn reference(
-        &mut self,
-        reference: &Reference,
-        desired: Class,
-        force_array: bool,
-    ) -> Result<(), EncodeError> {
-        let class = operand_class(Class::Reference, desired, force_array);
-        let bits = class_bits(class);
+    fn reference(&mut self, reference: &Reference, slot: Slot) -> Result<(), EncodeError> {
+        let bits = class_bits(slot.reference_class());
         let three_d = match &reference.scope {
             SheetScope::Local => None,
             scope => Some(self.context.ixti(scope).ok_or(EncodeError::Reference)?),
@@ -1275,8 +1335,7 @@ impl Encoder<'_> {
         &mut self,
         function: &Function,
         arguments: &[Expr],
-        desired: Class,
-        force_array: bool,
+        slot: Slot,
     ) -> Result<(), EncodeError> {
         if arguments.len() > MAX_ARGUMENTS {
             return Err(EncodeError::Limit {
@@ -1290,18 +1349,32 @@ impl Encoder<'_> {
             Function::Custom(_) => None,
         };
         let Some(builtin) = builtin else {
-            return self.custom_call(function, arguments, desired, force_array);
+            return self.custom_call(function, arguments, slot);
         };
         if arguments.len() < usize::from(builtin.min) || arguments.len() > usize::from(builtin.max)
         {
             return Err(EncodeError::Function);
         }
-        let (class, local_force) = function_class(builtin, arguments.len(), desired, force_array);
-        if builtin.name == "IF" {
-            return self.if_call(builtin, arguments, class, local_force);
+        let class = slot.function_class(builtin.returns);
+        if matches!(builtin.name, "IF" | "CHOOSE") && arguments.len() > 1 {
+            self.jumps += 1;
+            if self.rule && self.jumps > MAX_RULE_JUMPS {
+                return Err(EncodeError::Limit {
+                    limit: FormulaLimit::Nesting,
+                    value: self.jumps as u64,
+                    maximum: MAX_RULE_JUMPS as u64,
+                });
+            }
+            if builtin.name == "IF" {
+                self.if_call(builtin, arguments, class, slot)?;
+            } else {
+                self.choose_call(builtin, arguments, class, slot)?;
+            }
+            self.jumps -= 1;
+            return Ok(());
         }
         for (index, argument) in arguments.iter().enumerate() {
-            self.emit(argument, builtin.param(index), local_force)?;
+            self.emit(argument, slot.argument(builtin, class, index))?;
         }
         self.function_token(builtin, arguments.len(), class);
         Ok(())
@@ -1325,18 +1398,18 @@ impl Encoder<'_> {
         function: &Biff8Function,
         arguments: &[Expr],
         class: Class,
-        force: bool,
+        slot: Slot,
     ) -> Result<(), EncodeError> {
-        self.emit(&arguments[0], function.param(0), force)?;
+        self.emit(&arguments[0], slot.argument(function, class, 0))?;
         let if_at = self.out.rgce.len();
         self.out.rgce.extend_from_slice(&[0x19, 0x02, 0, 0]);
-        self.emit(&arguments[1], function.param(1), force)?;
+        self.emit(&arguments[1], slot.argument(function, class, 1))?;
         let goto_at = self.out.rgce.len();
         self.out.rgce.extend_from_slice(&[0x19, 0x08, 0, 0]);
         let after_true = self.out.rgce.len();
         let mut second_goto = None;
         if let Some(otherwise) = arguments.get(2) {
-            self.emit(otherwise, function.param(2), force)?;
+            self.emit(otherwise, slot.argument(function, class, 2))?;
             second_goto = Some(self.out.rgce.len());
             self.out.rgce.extend_from_slice(&[0x19, 0x08, 0, 0]);
         }
@@ -1361,8 +1434,7 @@ impl Encoder<'_> {
         &mut self,
         function: &Function,
         arguments: &[Expr],
-        desired: Class,
-        force_array: bool,
+        slot: Slot,
     ) -> Result<(), EncodeError> {
         if arguments.len() + 1 > MAX_ARGUMENTS {
             return Err(EncodeError::Limit {
@@ -1389,63 +1461,14 @@ impl Encoder<'_> {
                 self.out.rgce.extend_from_slice(&[0, 0]);
             },
         }
+        let class = slot.function_class(Class::Value);
         for argument in arguments {
-            self.emit(argument, Class::Reference, force_array)?;
+            self.emit(argument, slot.named_argument(class))?;
         }
-        let class = if force_array || desired == Class::Array {
-            Class::Array
-        } else {
-            Class::Value
-        };
         self.push(0x02 | class_bits(class));
         self.push(u8::try_from(arguments.len() + 1).unwrap_or(0));
         self.out.rgce.extend_from_slice(&0x00FF_u16.to_le_bytes());
         Ok(())
-    }
-}
-
-/// The class a function token takes and whether its arguments are forced
-/// into array class (Apache POI's `transformFunctionNode`).
-fn function_class(
-    function: &Biff8Function,
-    count: usize,
-    desired: Class,
-    force_array: bool,
-) -> (Class, bool) {
-    let simple_value = function.returns == Class::Value
-        && (0..count).all(|index| function.param(index) == Class::Value);
-    if simple_value {
-        let class = if force_array || desired == Class::Array {
-            Class::Array
-        } else {
-            Class::Value
-        };
-        return (class, desired == Class::Array);
-    }
-    let returns = function.returns;
-    if force_array {
-        return match returns {
-            Class::Reference if desired == Class::Reference => (Class::Reference, false),
-            Class::Reference | Class::Array => (Class::Array, false),
-            Class::Value => (Class::Array, true),
-        };
-    }
-    if returns == desired {
-        return (returns, false);
-    }
-    match desired {
-        Class::Value => (Class::Value, false),
-        Class::Array => match returns {
-            // An array result must supply values even when a function such
-            // as IF or INDEX can return a reference. Keep the reference
-            // parameters of the function itself in their declared classes.
-            Class::Reference => (Class::Array, false),
-            _ => (Class::Array, true),
-        },
-        Class::Reference => match returns {
-            Class::Array => (Class::Array, false),
-            _ => (Class::Value, false),
-        },
     }
 }
 
@@ -1583,11 +1606,13 @@ mod tests {
                             let text = formula.strip_prefix('=').unwrap_or(formula);
                             if let Ok(bytes) = tokenizer.compile_cell(text) {
                                 let rendered = crate::formula::render_cell(&bytes, None).unwrap();
-                                assert_eq!(
-                                    tokenizer.compile_cell(rendered.display()).unwrap(),
-                                    bytes,
-                                    "{formula}"
-                                );
+                                let again = tokenizer.compile_cell(rendered.display()).unwrap();
+                                if again != bytes {
+                                    // Only groups that the text makes explicit may differ.
+                                    let text = crate::formula::render_cell(&again, None).unwrap();
+                                    assert_eq!(text.display(), rendered.display(), "{formula}");
+                                    assert!(formula.contains('%'), "{formula}");
+                                }
                                 compiled += 1;
                             }
                             // The typed codec also covers names, functions and sheet scopes
@@ -1876,7 +1901,7 @@ mod tests {
         for ptg in [0x44, 0x4c] {
             let expr = decode_rule(&[ptg, 1, 0, 2, 0x80], (1, 4), &book).unwrap();
             assert_eq!(text::print(&expr), "$C3");
-            let encoded = encode_with_origin(&expr, Root::Cell, &mut book, Some((1, 4))).unwrap();
+            let encoded = encode_limited(&expr, Kind::Format(Some((1, 4))), &mut book).unwrap();
             assert_eq!(encoded.rgce, [0x4c, 1, 0, 2, 0x80]);
         }
     }

@@ -103,7 +103,7 @@ fn url_slide_and_jump_links_round_trip() {
     assert_eq!(click(removed.package(), 0, 0), None);
     assert!(click(removed.package(), 0, 1).is_some());
 
-    // Replacing a link keeps the old definition and adds a new one.
+    // Replacing a link releases the last reference to the old definition.
     let mut edit = published.edit().unwrap();
     let other = Click {
         target: Target::Url("https://example.org/".into()),
@@ -128,7 +128,6 @@ fn url_slide_and_jump_links_round_trip() {
             .unwrap()
             .hyperlinks
             .len()
-            + 1
     );
 }
 
@@ -186,8 +185,13 @@ fn elements_exobjlist_hyperlink_add_reopens_with_chart_and_content_intact() {
 
     let published_presentation = published.presentation().unwrap();
     let published_hyperlinks = published_presentation.hyperlinks().unwrap();
+    assert_eq!(published_hyperlinks.hyperlinks.len(), 2);
     for hyperlink in source_hyperlinks.hyperlinks {
-        assert!(published_hyperlinks.hyperlinks.contains(&hyperlink));
+        // The shape click used ID 1, the text range still uses ID 2.
+        assert_eq!(
+            published_hyperlinks.hyperlinks.contains(&hyperlink),
+            hyperlink.id != 1
+        );
     }
     assert!(
         published_hyperlinks

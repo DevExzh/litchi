@@ -22,6 +22,9 @@ use super::{
 pub(crate) enum Owner {
     /// The live `DocumentContainer`.
     Document,
+    /// The Office link cache includes producer-specific hashes that cannot
+    /// be reconstructed from the URL when reversing a deletion.
+    LinkCache,
     /// The root Pictures stream containing delayed OfficeArt BLIPs.
     Pictures,
     /// A first BLIP creates this stream. Its inverse restores absence.
@@ -145,9 +148,9 @@ impl Replacement {
 
 fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
     match owner {
-        Owner::Pictures | Owner::NewPictures => {
-            Err(super::invalid_durable_patch("Pictures is a stream"))
-        },
+        Owner::Pictures | Owner::NewPictures | Owner::LinkCache => Err(
+            super::invalid_durable_patch("expected a persisted record, found a stream"),
+        ),
         Owner::Document => Ok(snapshot.document_persist_id),
         Owner::Slide(position) => snapshot
             .document
@@ -163,6 +166,10 @@ fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
 pub(crate) fn owner_record(snapshot: &Snapshot, owner: Owner) -> Result<Vec<u8>> {
     match owner {
         Owner::Pictures | Owner::NewPictures => super::picture_stream(snapshot),
+        Owner::LinkCache => super::records_of(snapshot)?
+            .presentation_stream(super::link_cache::STREAM)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| super::invalid_durable_patch("missing Office hyperlink cache")),
         Owner::Document => Ok(snapshot.document.bytes().to_vec()),
         Owner::Slide(_) => persisted_record(snapshot, owner_persist_id(snapshot, owner)?),
         Owner::Persist(persist_id) => persisted_object_record(snapshot, persist_id),
@@ -189,6 +196,10 @@ fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
     if long.len() - short.len() == 2 && one_click_difference(short, long, before.limits) {
         return true;
     }
+    if long.len() >= short.len() + 2 && split_interaction(short, long, before.limits) == Some(true)
+    {
+        return true;
+    }
     if long.len() == short.len() + 1 {
         let at = short.iter().zip(long).take_while(|(a, b)| a == b).count();
         if long[at].record_type == crate::RecordType::TextSpecInfoAtom {
@@ -201,6 +212,63 @@ fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
         .iter()
         .filter(keep)
         .eq(b.children.iter().filter(keep))
+}
+
+/// A run inserted through a link can add a second action/range pair to
+/// the outline. Reproduce the splice in that body and require byte equality
+/// for every record, including those that follow on other slides.
+fn split_interaction(
+    short: &[crate::Record],
+    long: &[crate::Record],
+    limits: crate::SourceLimits,
+) -> Option<bool> {
+    use crate::{RecordType as T, text_edit::runs};
+    let first = short.iter().zip(long).position(|(a, b)| a != b)?;
+    if !matches!(
+        short[first].record_type,
+        T::TextBytesAtom | T::TextCharsAtom
+    ) {
+        return None;
+    }
+    let header = first.checked_sub(1)?;
+    if short[header].record_type != T::TextHeaderAtom {
+        return None;
+    }
+    let end = short[first..]
+        .iter()
+        .position(|r| matches!(r.record_type, T::TextHeaderAtom | T::SlidePersistAtom))
+        .map_or(short.len(), |n| n + first);
+    let extra = long.len() - short.len();
+    if short[end..] != long[end + extra..] {
+        return None;
+    }
+    let before = &short[header..end];
+    let after = &long[header..end + extra];
+    let pair = before
+        .iter()
+        .zip(after)
+        .position(|(a, b)| a.record_type == T::TextInteractiveInfoAtom && a != b)?;
+    let at = super::read_payload_u32(&after[pair].data, 4).ok()? as usize;
+    let next = super::read_payload_u32(&after.get(pair + 2)?.data, 0).ok()? as usize;
+    let units = after[1].text().encode_utf16().collect::<Vec<_>>();
+    let text = String::from_utf16(units.get(at..next)?).ok()?;
+    let encode = |records: &[crate::Record]| {
+        let mut bytes = Vec::new();
+        for r in records {
+            bytes.extend(super::encode_record(r).ok()?);
+        }
+        Some(bytes)
+    };
+    let bytes = encode(before)?;
+    let records = crate::record_wire::sequence(&bytes).ok()?;
+    let expected = runs::replace_run(
+        &records,
+        at..at,
+        &text,
+        runs::interaction_limits_for_source(limits),
+    )
+    .ok()??;
+    Some(expected == encode(after)?)
 }
 
 /// Verify a single added or removed click and its adjacent UTF-16 range.
@@ -259,24 +327,32 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     )?;
     let mut related = None;
     for rewrite in rewrites {
-        if matches!(rewrite.owner, Owner::Pictures | Owner::NewPictures) {
+        if matches!(
+            rewrite.owner,
+            Owner::Pictures | Owner::NewPictures | Owner::LinkCache
+        ) {
+            let stream = if rewrite.owner == Owner::LinkCache {
+                super::link_cache::STREAM
+            } else {
+                "Pictures"
+            };
             let added = rewrite.owner == Owner::NewPictures;
             let expected = if added && rewrite.before.is_empty() {
                 None
             } else {
                 Some(rewrite.before.as_ref())
             };
-            if related.is_some() || editor.presentation_stream("Pictures") != expected {
+            if related.is_some() || editor.presentation_stream(stream) != expected {
                 return Err(PackageError::Corrupted(
-                    "PPT picture stream changed before publication".into(),
+                    "PPT stream changed before publication".into(),
                 )
                 .into());
             }
-            let path = editor.presentation_stream_path("Pictures");
+            let path = editor.presentation_stream_path(stream);
             if added && rewrite.after.is_empty() {
                 editor.undo_pictures_stream();
             } else {
-                editor.replace_presentation_stream("Pictures", rewrite.after.to_vec())?;
+                editor.replace_presentation_stream(stream, rewrite.after.to_vec())?;
             }
             related = Some((path, Cow::Borrowed(rewrite.after.as_ref())));
             continue;
@@ -284,7 +360,10 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         let persist_id = owner_persist_id(snapshot, rewrite.owner)?;
         if rewrite.before.is_empty()
             && matches!(rewrite.owner, Owner::Persist(_))
-            && crate::record_wire::record_type(&rewrite.after)? == crate::RecordType::Notes.as_u16()
+            && matches!(
+                crate::RecordType::from(crate::record_wire::record_type(&rewrite.after)?),
+                crate::RecordType::Notes | crate::RecordType::ExternalOleObjectStg
+            )
         {
             editor.insert_persisted_record(persist_id, rewrite.after.to_vec())?;
             continue;
@@ -295,9 +374,18 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
             )
             .into());
         }
-        editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
+        if rewrite.after.is_empty()
+            && matches!(rewrite.owner, Owner::Persist(_))
+            && crate::record_wire::record_type(&rewrite.before)?
+                == crate::RecordType::ExternalOleObjectStg.as_u16()
+        {
+            editor.remove_persisted_record(persist_id)?;
+        } else {
+            editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
+        }
     }
-    if let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
+    if !rewrites.iter().any(|r| r.owner == Owner::LinkCache)
+        && let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
         && let Some(source) = editor.presentation_stream(super::link_cache::STREAM)
         && let Some(updated) =
             super::link_cache::update(source, &document.before, &document.after, &snapshot.limits)?
@@ -332,14 +420,18 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     // One look at the stored records of the slides serves all of them.
     let mut stored = None;
     for rewrite in rewrites {
-        let after = if let Owner::Slide(_) = rewrite.owner
+        let after = if matches!(rewrite.owner, Owner::Slide(_) | Owner::Persist(_))
             && !published.has_signature
         {
             let editor = match &mut stored {
                 Some(editor) => editor,
                 stored => stored.insert(super::records_of(&published)?),
             };
-            editor.persisted_record(owner_persist_id(&published, rewrite.owner)?)?
+            let id = owner_persist_id(&published, rewrite.owner)?;
+            if rewrite.after.is_empty() && editor.source_record(id).is_err() {
+                continue;
+            }
+            editor.persisted_record(id)?
         } else {
             owner_record(&published, rewrite.owner)?
         };
@@ -380,6 +472,7 @@ pub(crate) fn durable_operation(
 
 fn owner_label(owner: Owner) -> String {
     match owner {
+        Owner::LinkCache => "link-cache".to_owned(),
         Owner::Pictures => "pictures".to_owned(),
         Owner::NewPictures => "new-pictures".to_owned(),
         Owner::Document => "document".to_owned(),
@@ -389,6 +482,9 @@ fn owner_label(owner: Owner) -> String {
 }
 
 fn parse_owner(label: &str) -> Result<Owner> {
+    if label == "link-cache" {
+        return Ok(Owner::LinkCache);
+    }
     if label == "new-pictures" {
         return Ok(Owner::NewPictures);
     }
@@ -436,10 +532,17 @@ pub(crate) fn apply_durable(
                 .ok_or_else(|| super::invalid_durable_patch("element record field is missing"))
         };
         let owner = parse_owner(field("owner")?)?;
-        let before = owner_record(snapshot, owner)?;
+        let before = if matches!(owner, Owner::Persist(_))
+            && field("before_sha256")? == super::artifact_hash(&[])
+        {
+            // Insertion checks that the identifier is absent.
+            Vec::new()
+        } else {
+            owner_record(snapshot, owner)?
+        };
         if super::artifact_hash(&before) != field("before_sha256")? {
             return Err(PackageError::InvalidFormat(
-                "PPT durable element-record precondition does not match".into(),
+                "PPT durable element-record precondition does not match. Recreate the patch from the original presentation".into(),
             )
             .into());
         }

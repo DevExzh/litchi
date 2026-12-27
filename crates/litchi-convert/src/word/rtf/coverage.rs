@@ -900,6 +900,8 @@ impl Tracker {
             {
                 true
             },
+            // The native model has no value for this switch.
+            D::Text | D::Styles if name == "hyphpar" && arg == Some("0") => false,
             D::Text if name == "pard" => {
                 f.cell = false;
                 true
@@ -1058,6 +1060,7 @@ impl Tracker {
                 name,
                 "listid" | "listtemplateid" | "listsimple" | "listhybrid"
             ),
+            D::Level if run_control(name) => true,
             D::Level => matches!(
                 name,
                 "levelnfc"
@@ -1070,6 +1073,7 @@ impl Tracker {
                     | "levelnorestart"
                     | "li"
                     | "fi"
+                    | "tx"
             ),
             D::Override => matches!(
                 name,
@@ -1193,7 +1197,27 @@ fn run_control(name: &str) -> bool {
             | "rtlch"
             | "cs"
             | "fcs"
-    )
+            | "ulthd"
+            | "ulthdash"
+            | "ulthdashd"
+            | "ulthdashdd"
+            | "ulhwave"
+            | "ulldash"
+            | "ulthldash"
+            | "ululdbwave"
+            | "loch"
+            | "hich"
+            | "dbch"
+            | "accnone"
+            | "accdot"
+            | "acccomma"
+            | "acccircle"
+            | "accunderdot"
+            | "chbrdr"
+            | "chcfpat"
+            | "chshdng"
+    ) || name.starts_with("chbg")
+        || border_control(name)
 }
 pub(in crate::word) fn paragraph_control(name: &str) -> bool {
     matches!(
@@ -1244,7 +1268,23 @@ pub(in crate::word) fn paragraph_control(name: &str) -> bool {
             | "tlhyph"
             | "tlul"
             | "tlmdot"
-    )
+            | "tlth"
+            | "lisb"
+            | "lisa"
+            | "nocwrap"
+            | "nowwrap"
+            | "nooverflow"
+            | "brdrt"
+            | "brdrl"
+            | "brdrb"
+            | "brdrr"
+            | "brdrbtw"
+            | "brdrbar"
+            | "box"
+            | "cfpat"
+            | "shading"
+    ) || name.starts_with("bg")
+        || border_control(name)
 }
 fn section_control(name: &str) -> bool {
     matches!(
@@ -1285,6 +1325,24 @@ fn section_control(name: &str) -> bool {
             | "colw"
             | "colsr"
             | "pgnstarts"
+            | "pgnrestart"
+            | "pgncont"
+            | "pgndec"
+            | "pgnucrm"
+            | "pgnlcrm"
+            | "pgnucltr"
+            | "pgnlcltr"
+            | "linemod"
+            | "linex"
+            | "linestarts"
+            | "lineppage"
+            | "linerestart"
+            | "linecont"
+            | "sectlinegrid"
+            | "sectspecifyl"
+            | "sectspecifycl"
+            | "sectspecifygenN"
+            | "sectdefaultcl"
             | "vertalt"
             | "vertalc"
             | "vertalj"
@@ -1292,9 +1350,39 @@ fn section_control(name: &str) -> bool {
     )
 }
 fn table_control(name: &str) -> bool {
+    // The four sides of a distance and of its unit.
+    let distance = |prefix| {
+        name.strip_prefix(prefix).is_some_and(|side: &str| {
+            matches!(
+                side.strip_prefix('f').unwrap_or(side),
+                "l" | "t" | "b" | "r"
+            )
+        })
+    };
     matches!(
         name,
         "cellx"
+            | "ts"
+            | "trql"
+            | "trqr"
+            | "trqc"
+            | "trgaph"
+            | "trleft"
+            | "trftsWidth"
+            | "trwWidth"
+            | "trautofit"
+            | "tblind"
+            | "tblindtype"
+            | "taprtl"
+            | "trcbpat"
+            | "trcfpat"
+            | "trshdng"
+            | "trbrdrt"
+            | "trbrdrl"
+            | "trbrdrb"
+            | "trbrdrr"
+            | "trbrdrh"
+            | "trbrdrv"
             | "trrh"
             | "trhdr"
             | "trkeep"
@@ -1305,21 +1393,33 @@ fn table_control(name: &str) -> bool {
             | "clvertalt"
             | "clvertalc"
             | "clvertalb"
-            | "clfittext"
-            | "clnowrap"
+            | "clFitText"
+            | "clNoWrap"
+            | "cltxlrtb"
+            | "cltxtbrl"
+            | "cltxbtlr"
+            | "cltxlrtbv"
+            | "cltxtbrlv"
             | "clcbpat"
+            | "clcfpat"
+            | "clshdng"
             | "clbrdrt"
             | "clbrdrl"
             | "clbrdrb"
             | "clbrdrr"
-            | "brdrw"
-            | "brdrcf"
-            | "brsp"
-            | "brdrs"
-            | "brdrdb"
-            | "brdrdot"
-            | "brdrdash"
-    )
+    ) || border_control(name)
+        || name.starts_with("clbg")
+        || distance("clpad")
+        || distance("trpadd")
+        || distance("trspd")
+}
+
+/// The style, line and colour of a border.
+fn border_control(name: &str) -> bool {
+    matches!(
+        name,
+        "brdrw" | "brdrcf" | "brsp" | "brdrsh" | "brdrnone" | "brdrnil"
+    ) || decoration::is_border_style(name)
 }
 
 #[cfg(test)]

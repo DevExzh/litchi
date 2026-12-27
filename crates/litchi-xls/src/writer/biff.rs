@@ -44,12 +44,13 @@ pub(crate) use cells::{write_formula, write_formula_with_metadata};
 pub(crate) use comment::CommentConfig;
 
 /// The comment shape container (without its text box atom) and `Obj`
-/// record of a hidden note, for the worksheet-feature editor.
+/// record of a note, for the worksheet-feature editor.
 pub(crate) fn note_shape(
     row: u16,
     column: u8,
     author: &str,
     text: &str,
+    visible: bool,
     anchor: crate::writer::shape::Anchor,
     guid: [u8; 16],
     object_id: u16,
@@ -60,7 +61,7 @@ pub(crate) fn note_shape(
         column,
         author,
         text,
-        visible: false,
+        visible,
         shared: false,
         anchor,
         text_runs: &[],

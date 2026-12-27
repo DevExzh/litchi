@@ -18,6 +18,7 @@ mod codec;
 mod formula;
 mod model;
 mod package;
+mod report;
 #[cfg(test)]
 mod tests;
 
@@ -27,4 +28,6 @@ pub use package::PivotTable;
 
 pub(crate) use codec::is_worksheet_view_record;
 pub(crate) use model::pivot_cache_data_flags;
-pub(crate) use package::{PivotTableCollector, is_query_table_sxaddl, validate_pivot_cache_link};
+pub(crate) use package::{
+    PivotTableCollector, ViewSlot, is_query_table_sxaddl, validate_pivot_cache_link,
+};
