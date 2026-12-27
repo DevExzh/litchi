@@ -16,13 +16,17 @@ type Items = Vec<BatchItem<'static>>;
 /// only the required items are left.
 const MARGINS: [usize; 4] = [16, 16, 4, 2];
 
-/// How many times the trials of a dump may fill the history. A trial takes
-/// time for all that it retains. What shows how the required items replay
-/// alone does not count, as it is needed once at most in each mode.
+/// How many times the refused replays of a dump may fill the history. A replay
+/// takes time for all that it retains. The replays of the required items alone
+/// do not count, as each mode needs one at most.
 const WORK: usize = 2;
 
 /// What a replay does with the items to weigh.
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "pptx"),
+    allow(dead_code, reason = "other formats measure both modes alike")
+)]
 pub(super) struct Replay {
     pub(super) mode: BatchMode,
     /// It was refused at the item behind them.
@@ -75,23 +79,34 @@ pub(super) fn settle(
         return;
     }
     let Ok(blank) = create(format) else { return };
+    let all = |mode| {
+        let stopped = false;
+        weigh(&mut items.iter(), Replay { mode, stopped })
+    };
+    // The mode that retains more is the likelier one to refuse, so the other
+    // need not run in vain. If both retain the same, one step is faster.
+    let mut modes = [BatchMode::Atomic, BatchMode::BestEffort];
+    if all(BatchMode::BestEffort) > all(BatchMode::Atomic) {
+        modes.reverse();
+    }
     let mut trials = Trials {
         blank,
+        modes,
         weigh,
         work: 0,
         required: [None, None],
     };
     let mut first = true;
     for margin in MARGINS.into_iter().map(Some).chain([None]) {
-        let Some((mode, at)) = trials.refused(items, ranks) else {
+        let Some(refusal) = trials.refused(items, ranks) else {
             return;
         };
         let spent = trials.work > WORK * limits.max_snapshot_bytes();
-        kept = match (margin, at) {
-            (None, _) => 0,
+        kept = match (margin, refusal) {
+            (None, _) | (_, Refusal::Always) => 0,
             _ if spent => 0,
             // The items before the refused one show how much fits.
-            (Some(margin), Some(at)) => {
+            (Some(margin), Refusal::At(mode, Some(at))) => {
                 let before = |stopped| weigh(&mut items[..at].iter(), Replay { mode, stopped });
                 let mut fits = before(true);
                 let weight = |kept: usize| {
@@ -121,7 +136,7 @@ pub(super) fn settle(
                 }
                 low
             },
-            (Some(_), None) => kept / 2,
+            (Some(_), Refusal::At(_, None)) => kept / 2,
         };
         cut(items, ranks, kept, omit);
         if kept == 0 {
@@ -159,57 +174,70 @@ fn cut(
 /// item, or as a whole when it is published.
 type Outcome = Result<Vec<usize>, Option<usize>>;
 
+enum Refusal {
+    /// The mode, and where it stopped or what failed.
+    At(BatchMode, Option<usize>),
+    /// The required items alone are refused as well.
+    Always,
+}
+
 struct Trials<'a> {
     blank: File,
     weigh: Weigh<'a>,
-    /// What the trials have retained so far.
+    /// What the refused replays have retained so far.
     work: usize,
-    /// How the required items alone replay in best effort and atomically.
+    modes: [BatchMode; 2],
+    /// How the required items alone replay, atomically and in best effort.
     required: [Option<Outcome>; 2],
 }
 
 impl Trials<'_> {
-    /// The mode that refuses the items, and where. Best effort retains the
-    /// most, so it goes first. It does not count if it stops at the required
-    /// items alone, and nor does an item that fails in the same way in them.
-    fn refused(&mut self, items: &Items, ranks: &[u32]) -> Option<(BatchMode, Option<usize>)> {
-        for (slot, mode) in [BatchMode::BestEffort, BatchMode::Atomic]
-            .into_iter()
-            .enumerate()
-        {
+    /// The mode that refuses the items, and where. Best effort does not count
+    /// if it stops at the required items alone, and nor does an item that
+    /// fails in the same way in them. If they stop an atomic replay, no
+    /// other choice helps.
+    fn refused(&mut self, items: &Items, ranks: &[u32]) -> Option<Refusal> {
+        for mode in self.modes {
+            let slot = usize::from(mode == BatchMode::BestEffort);
             if matches!(self.required[slot], Some(Err(_))) {
                 continue;
             }
             let outcome = self.replay(&mut items.iter(), mode);
-            // Atomically, the end is the same if the required items stop too.
+            // Best effort retains more, so it answers for the atomic mode too.
+            let sound = mode == BatchMode::Atomic && matches!(self.required[1], Some(Ok(_)));
             let doubt = match &outcome {
                 Ok(failed) => !failed.is_empty(),
-                Err(_) => mode == BatchMode::BestEffort,
+                Err(_) => !sound,
             };
             if doubt && self.required[slot].is_none() {
                 let required = items.iter().zip(ranks).filter(|(_, rank)| **rank == 0);
                 self.required[slot] = Some(self.replay(&mut required.map(|r| r.0), mode));
                 if matches!(self.required[slot], Some(Err(_))) {
+                    if mode == BatchMode::Atomic {
+                        return Some(Refusal::Always);
+                    }
                     continue;
                 }
             }
-            let stopped = outcome.as_ref().err().copied().flatten();
-            let seen = &mut items[..stopped.unwrap_or(items.len())].iter();
-            let stopped = stopped.is_some();
-            // No replay retains more than the limit, whatever the measure says.
-            self.work += (self.weigh)(seen, Replay { mode, stopped })
-                .min(SemanticLimits::default().max_snapshot_bytes());
-            let failed = match (outcome, &self.required[slot]) {
-                (Err(at), _) => return Some((mode, at)),
-                (Ok(failed), required) => failed.into_iter().find(|&at| {
-                    let before = ranks[..at].iter().filter(|rank| **rank == 0).count();
-                    let known =
-                        matches!(required, Some(Ok(known)) if known.binary_search(&before).is_ok());
-                    ranks[at] != 0 || !known
-                }),
+            let refused = match (outcome, &self.required[slot]) {
+                (Err(at), _) => Some(at),
+                (Ok(failed), required) => {
+                    let new = |&at: &usize| {
+                        let before = ranks[..at].iter().filter(|rank| **rank == 0).count();
+                        ranks[at] != 0
+                            || !matches!(required, Some(Ok(known)) if known.binary_search(&before).is_ok())
+                    };
+                    failed.into_iter().find(new).map(Some)
+                },
             };
-            if failed.is_some() {
-                return Some((mode, failed));
+            if let Some(at) = refused {
+                let stopped = at.is_some();
+                let seen = &mut items[..at.unwrap_or(items.len())].iter();
+                let work = (self.weigh)(seen, Replay { mode, stopped });
+                // No replay retains more than the limit, whatever the measure
+                // says.
+                self.work += work.min(SemanticLimits::default().max_snapshot_bytes());
+                return Some(Refusal::At(mode, at));
             }
         }
         None
