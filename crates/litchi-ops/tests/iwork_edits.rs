@@ -500,3 +500,49 @@ fn materialized_media_without_a_filename_is_invalid_metadata() {
     assert!(issue.message().contains("invalid"));
     assert_eq!(issue.locations()[0].part(), Some(name));
 }
+
+#[test]
+fn numbers_compares_resolved_types_alongside_a_matching_formula_cache() {
+    let at = "/sheet[1]/table[1]/B3";
+    let file = fixture("numbers/cell-value-native.numbers")
+        .set(at, Props::from_wire([("value", 42.5)]))
+        .unwrap();
+    let formula = "/sheet[1]/table[1]/B6";
+    let cli = ["value=42.5".to_owned()];
+    // B2 feeds the formula and cannot be rewritten even with the same number.
+    unchanged(
+        &file,
+        "/sheet[1]/table[1]/B2",
+        Props::from_cli(&cli).unwrap(),
+    );
+    let expression = ("formula", PropValue::from("=(B2+1)"));
+    let cache = ("cachedValue", PropValue::from(43.5));
+    let value = ("value", PropValue::from(42.5));
+    let kind = ("type", PropValue::from("string"));
+    for (cell, pair) in [
+        (
+            [kind.clone(), value.clone()],
+            [expression.clone(), cache.clone()],
+        ),
+        ([value, kind], [cache, expression]),
+    ] {
+        let set = Props::from_wire(cell);
+        let cached = Props::from_wire(pair);
+        let edit = file
+            .edit(|tx| {
+                tx.set(at, &set)?;
+                tx.set(formula, &cached)
+            })
+            .unwrap();
+        assert!(edit.diagnostics().changed());
+        let text = edit.file();
+        assert_eq!(property(text, at, "type").as_deref(), Some("text"));
+        unchanged(text, at, set);
+        unchanged(text, formula, cached);
+        let number = text.set(at, Props::from_cli(&cli).unwrap()).unwrap();
+        assert_eq!(property(&number, at, "type").as_deref(), Some("number"));
+        unchanged(&number, at, Props::from_cli(&cli).unwrap());
+        let undo = edit.patch().inverse().apply(text).unwrap();
+        assert!(undo.to_bytes().unwrap() == file.to_bytes().unwrap());
+    }
+}

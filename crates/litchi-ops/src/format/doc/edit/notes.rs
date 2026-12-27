@@ -112,7 +112,7 @@ pub(super) fn sets(key: &str) -> bool {
 
 /// Stage the text, the alignment and the direction of a note.
 pub(super) fn stage(
-    edit: &mut litchi_doc::Edit<'static>,
+    edit: &mut crate::format::doc::edit::slot::BodyEdit,
     node: &Node<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,

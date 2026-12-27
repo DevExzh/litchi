@@ -283,6 +283,18 @@ impl Document {
         self.0.sections.sections()
     }
 
+    /// Whether the section explicitly sets the left and right page margins.
+    /// Word can use one-inch margins when these properties are absent.
+    #[must_use]
+    pub fn explicit_side_margins(&self, index: usize) -> [bool; 2] {
+        self.0
+            .sections
+            .side_margins
+            .get(index)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Top, left, bottom and right page border lines of a zero-based section,
     /// including full RGB colours. Art borders remain on the section model.
     pub fn page_border_lines(

@@ -48,6 +48,8 @@ pub const FRT_END: Kind = Kind(0x0024);
 pub const AC_BEGIN: Kind = Kind(0x0025);
 pub const AC_END: Kind = Kind(0x0026);
 pub const UID: Kind = Kind(0x028B);
+/// The unique number of a revision of a part.
+pub const REVISION_PTR: Kind = Kind(3072);
 pub(crate) const RANGE_PROTECTION14: Kind = Kind(1103);
 pub(crate) const RANGE_PROTECTION_ISO14: Kind = Kind(1104);
 pub(crate) const BEGIN_CELL_IGNORE_ECS14: Kind = Kind(1169);
@@ -669,6 +671,9 @@ pub const BEGIN_SX_VIEW14: Kind = Kind(1062);
 pub const END_SX_VIEW14: Kind = Kind(1063);
 pub const BEGIN_SX_VIEW16: Kind = Kind(1064);
 pub const END_SX_VIEW16: Kind = Kind(1065);
+/// Defaults for fields that are added to a PivotTable, as Excel writes them.
+pub const BEGIN_SX_VIEW_DEFAULTS: Kind = Kind(5000);
+pub const END_SX_VIEW_DEFAULTS: Kind = Kind(5001);
 pub const BEGIN_SX_EDITS: Kind = Kind(1120);
 pub const END_SX_EDITS: Kind = Kind(1121);
 pub const BEGIN_SX_CHANGE: Kind = Kind(1122);

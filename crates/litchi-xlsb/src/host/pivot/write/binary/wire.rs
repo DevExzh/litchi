@@ -20,7 +20,7 @@ pub(super) const PCD_H14: crate::raw::Kind = rt::PCD_H14;
 // `BrtBeginPivotCacheDef` flags byte 1 (MS-XLSB 2.4.168).
 pub(super) const DEF_SAVE_DATA: u8 = 1 << 0;
 const DEF_INVALID: u8 = 1 << 1;
-const DEF_REFRESH_ON_LOAD: u8 = 1 << 2;
+pub(super) const DEF_REFRESH_ON_LOAD: u8 = 1 << 2;
 const DEF_OPTIMIZE_CACHE: u8 = 1 << 3;
 pub(super) const DEF_ENABLE_REFRESH: u8 = 1 << 4;
 const DEF_BACKGROUND_QUERY: u8 = 1 << 5;

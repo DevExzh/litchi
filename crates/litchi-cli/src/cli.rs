@@ -284,7 +284,8 @@ pub(crate) struct Set {
     pub(crate) file: PathBuf,
     /// The node path or scoped selector.
     pub(crate) path: String,
-    /// A property assignment `key=value`; repeat for several.
+    /// Repeat `key=value` for several properties. A numeric cell `value=3` writes a number.
+    /// Use `type=string` to keep the spelling as text.
     #[arg(
         long = "prop",
         value_name = "KEY=VALUE",
@@ -321,7 +322,8 @@ pub(crate) struct Add {
     /// type (OfficeCLI `--from`).
     #[arg(long, value_name = "PATH")]
     pub(crate) from: Option<String>,
-    /// A property assignment `key=value`; repeat for several.
+    /// Repeat `key=value` for several properties. A numeric cell `value=3` writes a number.
+    /// Use `type=string` to keep the spelling as text.
     #[arg(long = "prop", value_name = "KEY=VALUE")]
     pub(crate) props: Vec<String>,
     #[command(flatten)]
