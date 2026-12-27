@@ -281,3 +281,40 @@ fn named_show_flag_or_non_slide_action_excludes_a_numeric_location() {
         edit.commit().unwrap();
     }
 }
+
+fn beta_list(bytes: &mut [u8]) -> &mut [u8] {
+    let needle = [0, 0, 18, 4, 12, 0, 0, 0, 5, 1, 0, 0, 3, 1, 0, 0, 0, 1, 0, 0];
+    let at = bytes
+        .windows(needle.len())
+        .position(|b| b == needle)
+        .unwrap();
+    &mut bytes[at..at + needle.len()]
+}
+
+#[test]
+fn damaged_show_does_not_hide_a_healthy_sibling() {
+    for size in [11, 16] {
+        let mut bytes = NAV.to_vec();
+        let damaged = beta_list(&mut bytes);
+        damaged[4] = size;
+        let expected = damaged.to_vec();
+        let source = Package::from_bytes(&bytes).unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.insert_slide(Position::new(6)).unwrap();
+        edit.remove_slide(Position::new(1)).unwrap();
+        let changed = edit.commit().unwrap().into_package();
+        let view = changed.presentation().unwrap();
+        let doc = view.live_document_ref().unwrap();
+        let data = &doc
+            .children
+            .iter()
+            .find(|r| r.record_type == litchi_ppt::RecordType::NamedShows)
+            .unwrap()
+            .data;
+        assert!(data.ends_with(&expected));
+        assert!(
+            data.windows(16)
+                .any(|b| b == [0, 0, 18, 4, 8, 0, 0, 0, 0, 1, 0, 0, 4, 1, 0, 0])
+        );
+    }
+}

@@ -56,6 +56,12 @@ fn show_lists(
     document: &[u8],
     visit: &mut dyn FnMut(&[u8]) -> Result<Option<Vec<u8>>>,
 ) -> Result<Option<Vec<u8>>> {
+    // A malformed child sequence is opaque up to its enclosing record.
+    // A well-framed sibling still participates in the edit.
+    let preserve = |error| match error {
+        Error::Package(super::PackageError::Corrupted(_)) => Ok(None),
+        other => Err(other),
+    };
     filter(document, &mut |shows| {
         if wire::record_type(shows)? != T::NamedShows.as_u16() {
             return Ok(None);
@@ -65,12 +71,17 @@ fn show_lists(
                 return Ok(None);
             }
             filter(show, &mut |atom| {
-                if wire::record_type(atom)? == T::NamedShowSlides.as_u16() {
+                if wire::record_type(atom)? == T::NamedShowSlides.as_u16()
+                    && atom[..2] == [0, 0]
+                    && atom.len().is_multiple_of(4)
+                {
                     return visit(atom);
                 }
                 Ok(None)
             })
+            .or_else(preserve)
         })
+        .or_else(preserve)
     })
 }
 
