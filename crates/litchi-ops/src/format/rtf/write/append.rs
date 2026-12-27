@@ -287,7 +287,14 @@ impl Appends {
             let Some(text) = plain(parent, node) else {
                 return Ok(None);
             };
+            // Close the pending body before copying a command that
+            // would exceed the staging allowance, including its separator.
             if !body.is_empty() {
+                if body.len().saturating_add(1).saturating_add(text.len())
+                    > limits.max_staged_bytes()
+                {
+                    return Ok(None);
+                }
                 body.push('\n');
             }
             body.push_str(text);

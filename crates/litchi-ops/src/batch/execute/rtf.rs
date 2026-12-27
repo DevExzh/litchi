@@ -86,30 +86,6 @@ pub(super) fn apply(
     }
 }
 
-fn add(edit: &mut Edit, item: &BatchItem<'_>, i: usize, separate: &mut bool) -> Result<Applied> {
-    let format = Some(FileFormat::Rtf);
-    let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, item, format)? else {
-        unreachable!("add admission returned a different command");
-    };
-    if let Some(path) = edit.coalesce_add(parent, node, i)? {
-        return Ok(Applied {
-            path: Some(Box::new(path)),
-            changed: true,
-            warnings: Box::default(),
-            found: 0,
-        });
-    }
-    edit.flush_pending()?;
-    *separate = true;
-    apply_item(format, edit, Verb::Add, item, Unsupported::Refuse, i)
-}
-
-#[derive(Default)]
-struct Recovery {
-    failed: Option<super::Error>,
-    warnings: Vec<super::Error>,
-}
-
 fn single_add(
     edit: &mut Edit,
     item: &BatchItem<'_>,
@@ -135,116 +111,69 @@ fn single_add(
     Ok(())
 }
 
-/// The table, its following paragraph and that paragraph's runs need one
-/// body publication. Drop only rejected commands or keys, retaining their
-/// original slots for results and for subsequent error attribution.
-pub(super) fn replay_adds(
+/// Try the whole window under one savepoint. A refusal, even one which
+/// warning mode can skip, invalidates the editor and all its item reports.
+fn attempt(edit: &mut Edit, items: &[BatchItem<'_>], results: &mut Vec<ItemResult>) -> Result<()> {
+    let format = Some(FileFormat::Rtf);
+    edit.isolated(|edit| {
+        for item in items {
+            let index = results.len();
+            let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, item, format)?
+            else {
+                unreachable!("add admission returned a different command");
+            };
+            let applied = if let Some(path) = edit.coalesce_add(parent, node, index)? {
+                Applied {
+                    path: Some(Box::new(path)),
+                    changed: true,
+                    warnings: Box::default(),
+                    found: 0,
+                }
+            } else {
+                edit.flush_pending()?;
+                apply_item(format, edit, Verb::Add, item, Unsupported::Refuse, index)?
+            };
+            results.push(ItemResult::Applied(applied));
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Publish a verified prefix, reducing the window on failure. Only the
+/// individual editor decides which keys to skip or which command failed.
+pub(super) fn publish(
     edit: &mut Edit,
-    group: &mut [BatchItem<'_>],
+    mut items: &[BatchItem<'_>],
     options: &super::Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
-    let first = results.len();
-    if let [item] = group {
-        return single_add(edit, item, options, results);
-    }
-    let group_len = group.len();
     results
-        .try_reserve(group_len)
+        .try_reserve(items.len())
         .map_err(|source| super::TransactionError::Allocation { source })?;
-    let mut recovery = Vec::<Recovery>::new();
-    loop {
-        results.truncate(first);
-        let mut retry = None;
-        let attempt = edit.isolated(|edit| {
-            for (n, item) in group.iter_mut().enumerate() {
-                let i = first + n;
-                if let Some(error) = recovery.get(n).and_then(|r| r.failed.as_ref()) {
-                    results.push(ItemResult::Failed(error.clone()));
-                    continue;
-                }
-                let mut separate = false;
-                loop {
-                    let error = match add(edit, item, i, &mut separate) {
-                        Ok(mut applied) => {
-                            if let Some(r) = recovery.get(n) {
-                                applied.warnings = r.warnings.clone().into_boxed_slice();
-                            }
-                            results.push(ItemResult::Applied(applied));
-                            break;
-                        },
-                        Err(e) if !separate && e.item().is_some() => return Err(e),
-                        Err(e) => e.with_item(i),
-                    };
-                    recovery.resize_with(group_len, Recovery::default);
-                    let r = &mut recovery[n];
-                    if options.unsupported == Unsupported::Warn
-                        && let Some(props) = &item.props
-                        && let Some(rest) =
-                            super::warnings::without_refused(Some(FileFormat::Rtf), props, &error)
-                    {
-                        item.props = Some(rest);
-                        r.warnings.push(error.clone());
-                    } else if options.mode == super::BatchMode::Atomic || super::fatal(&error) {
-                        return Err(
-                            error.with_warnings(std::mem::take(&mut r.warnings).into_boxed_slice())
-                        );
-                    } else {
-                        r.failed = Some(
-                            error
-                                .clone()
-                                .with_warnings(std::mem::take(&mut r.warnings).into_boxed_slice()),
-                        );
+    let mut width = items.len();
+    while let Some((item, tail)) = items.split_first() {
+        let count = width.min(items.len());
+        if count > 1 {
+            let first = results.len();
+            match attempt(edit, &items[..count], results) {
+                Ok(()) => {
+                    items = &items[count..];
+                    width = count.saturating_mul(2);
+                },
+                Err(e) => {
+                    results.truncate(first);
+                    if super::fatal(&e) && e.code() != Code::LimitExceeded {
+                        return Err(e);
                     }
-                    // A standalone command has flushed the prefix already.
-                    // Rejoin it before trying any dependent additions.
-                    retry = Some(error.clone());
-                    if separate || r.failed.is_none() {
-                        return Err(error);
-                    }
-                    if r.failed.is_some() {
-                        break;
-                    }
-                }
+                    width = count / 2;
+                },
             }
-            // Discard any resources allocated while planning rejected items.
-            // All staging errors in this pass share the same restart.
-            retry.clone().map_or(Ok(()), Err)
-        });
-        if retry.is_some() {
-            continue;
+        } else {
+            single_add(edit, item, options, results)?;
+            items = tail;
+            width = 2;
         }
-        let Err(error) = attempt else { return Ok(()) };
-        if options.mode == super::BatchMode::Atomic || super::fatal(&error) {
-            return Err(error);
-        }
-        // A deferred refusal can carry the first item's index for a whole
-        // native edit. Locate the first failing prefix without committing
-        // its preceding tables and paragraphs separately.
-        recovery.resize_with(group_len, Recovery::default);
-        let mut low = 0;
-        let mut high = group_len;
-        while high - low > 1 {
-            let mid = low + (high - low) / 2;
-            let mut valid = false;
-            let _ = edit.isolated(|edit| {
-                for (n, item) in group[..mid].iter().enumerate() {
-                    if recovery[n].failed.is_none() {
-                        add(edit, item, first + n, &mut false)?;
-                    }
-                }
-                edit.flush_pending()?;
-                valid = true;
-                Err::<(), _>(error.clone())
-            });
-            if valid {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        let r = &mut recovery[low];
-        let warnings = std::mem::take(&mut r.warnings).into_boxed_slice();
-        r.failed = Some(error.with_item(first + low).with_warnings(warnings));
     }
+    Ok(())
 }

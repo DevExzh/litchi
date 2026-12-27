@@ -398,12 +398,6 @@ impl File {
         } = *options;
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
-        // Custom best-effort limits apply to one command at a time.
-        #[cfg(feature = "rtf")]
-        let group_rtf_adds = match mode {
-            BatchMode::Atomic => unsupported == Unsupported::Warn,
-            BatchMode::BestEffort => limits == crate::transaction::SemanticLimits::default(),
-        };
         let mut results = Vec::new();
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let results = &mut results;
@@ -560,14 +554,14 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "rtf")]
-                if group_rtf_adds && edit.rtf_replay && verb == Verb::Add {
+                if edit.rtf_replay && verb == Verb::Add {
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
                         *n < limits.max_operations() && Verb::of(next) == Verb::Add
                     }) {
                         group.push(next);
                     }
-                    rtf::replay_adds(edit, &mut group, options, results)?;
+                    rtf::publish(edit, &group, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "rtf")]

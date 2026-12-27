@@ -88,3 +88,62 @@ fn replay_run_after_a_table_also_works_in_a_separate_command() {
         }
     }
 }
+
+#[test]
+fn custom_limits_close_groups_without_changing_the_replay_editor() {
+    use litchi_ops::transaction::SemanticLimits;
+    let blank = create(FileFormat::Rtf).unwrap();
+    let script = format!("[{META},{TABLE},{PARA},{RUN},{LATER}]");
+    let items = commands(&script);
+    let grouped = blank.batch(&items, BatchMode::BestEffort).unwrap();
+    let expected = bytes(grouped.file());
+    for limits in [
+        SemanticLimits::builder().max_operations(10_001).unwrap(),
+        SemanticLimits::builder().max_expanded_targets(256).unwrap(),
+        SemanticLimits::builder()
+            .max_snapshot_bytes(1 << 20)
+            .unwrap(),
+        SemanticLimits::builder().max_staged_bytes(1 << 20).unwrap(),
+        SemanticLimits::builder().max_staged_bytes(512).unwrap(),
+    ] {
+        let limits = limits.build().unwrap();
+        let opts = Options::new()
+            .mode(BatchMode::BestEffort)
+            .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+        let batch = blank.batch_with(&items, &opts).unwrap();
+        assert!(
+            batch
+                .value()
+                .iter()
+                .all(|v| matches!(v, ItemResult::Applied(_)))
+        );
+        assert_eq!(bytes(batch.file()), expected);
+        if limits.max_staged_bytes() > 512 {
+            assert_eq!(batch.diagnostics().commits(), 1);
+        }
+    }
+}
+
+#[test]
+fn full_staging_window_keeps_both_large_paragraphs() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let size = litchi_ops::transaction::SemanticLimits::default().max_staged_bytes() / 2;
+    let json = format!(
+        r#"[{META},{{"command":"add","parent":"/body","type":"paragraph","props":{{"text":"{}"}}}},{{"command":"add","parent":"/body","type":"paragraph","props":{{"text":"{}"}}}}]"#,
+        "A".repeat(size),
+        "B".repeat(size)
+    );
+    let items = commands(&json);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = blank.batch(&items, mode).unwrap();
+        assert!(
+            batch
+                .value()
+                .iter()
+                .all(|v| matches!(v, ItemResult::Applied(_)))
+        );
+        assert_eq!(super::text(batch.file(), "/body/p[1]").len(), size);
+        assert_eq!(super::text(batch.file(), "/body/p[2]").len(), size);
+        assert!(bytes(&batch.patch().inverse().apply(batch.file()).unwrap()) == bytes(&blank));
+    }
+}
