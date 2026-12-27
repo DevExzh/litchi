@@ -166,7 +166,11 @@ fn notes_that_do_not_fit_are_the_last_by_row() {
     let refs: Vec<_> = refs.map(str::to_owned).collect();
     assert!((30..121).contains(&refs.len()), "{}", refs.len());
     assert!((1..).zip(&refs).all(|(row, at)| *at == format!("A{row}")));
-    let first = format!("first at /sheet[1]/A{})", refs.len() + 1);
+    let first = format!(
+        "({}, first at /sheet[1]/A{})",
+        121 - refs.len(),
+        refs.len() + 1
+    );
     let mut warnings = dump.warnings().iter();
     assert!(
         warnings.any(|w| w.message().contains("XLSX notes on") && w.message().contains(&first))

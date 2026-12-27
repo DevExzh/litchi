@@ -307,7 +307,11 @@ impl Additions<'_> {
             } else {
                 extent(&item)
             };
-            self.sheets.skipped.count(sheet, what, n, &|| place(&item));
+            // These commands preceded any tail already omitted while
+            // collecting the sheet, so their addresses come first.
+            self.sheets
+                .skipped
+                .count_ranked(tag as u32, sheet, what, n, &|| place(&item));
         }
     }
 
