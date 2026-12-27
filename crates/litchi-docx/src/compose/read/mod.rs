@@ -144,6 +144,7 @@ fn read_document(
         reported: Vec::new(),
         conditional_styles: Vec::new(),
         default_table_style: None,
+        default_cells: None,
         conditional_tables: 0,
         mirrored: false,
         #[cfg(feature = "equation")]
@@ -255,6 +256,7 @@ struct Reader<'p, 'r> {
     /// The parts of a table that each style formats apart, if any does.
     conditional_styles: Vec<u16>,
     default_table_style: Option<usize>,
+    default_cells: Option<Box<table_look::Defaults>>,
     /// Whether the margins of even pages are those of odd ones exchanged.
     mirrored: bool,
     /// The tables that show such a part.
@@ -392,8 +394,9 @@ impl<'p> Reader<'p, '_> {
                     .filter(|other| *other != index)
             };
             let is_default = matches!(style.attr("default"), Some("1" | "true" | "on"));
-            if kind == StyleKind::Table && is_default {
-                self.default_table_style.get_or_insert(index);
+            if kind == StyleKind::Table && is_default && self.default_table_style.is_none() {
+                self.default_table_style = Some(index);
+                self.default_cells = table_look::Defaults::read(style);
             }
             let parts = table_look::parts(style);
             if parts != 0 {
@@ -887,7 +890,7 @@ impl<'p> Reader<'p, '_> {
 
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
-        let style = props.style.or(self.default_table_style);
+        let style = props.style;
         if !self.conditional_styles.is_empty()
             && self.conditional(style, table_look::shown(node.child("tblPr")))
         {
@@ -932,6 +935,26 @@ impl<'p> Reader<'p, '_> {
                 ),
                 cells,
             });
+        }
+        if props.style.is_none()
+            && let Some(defaults) = &self.default_cells
+        {
+            let shown = table_look::shown(node.child("tblPr"));
+            let (whole, first) = defaults.losses(
+                &props,
+                &rows,
+                shown,
+                &self.model.styles,
+                self.default_table_style,
+            );
+            if whole {
+                self.ids
+                    .unread
+                    .note(Aspect::Tables, "table style cell and row formatting");
+            }
+            if first {
+                self.conditional_tables = self.conditional_tables.saturating_add(1);
+            }
         }
         Ok(Table { props, grid, rows })
     }

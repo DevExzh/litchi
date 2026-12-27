@@ -4,7 +4,7 @@ use super::dom::Node;
 use super::props::{self, enabled};
 use super::{Aspect, Reader};
 use crate::compose::model::{
-    BorderStyle, Cell, RowProps, TableAlignment, TableBorders, TableProps,
+    BorderStyle, Cell, Row, RowProps, Shading, Style, TableAlignment, TableBorders, TableProps,
 };
 
 fn visible(b: TableBorders) -> TableBorders {
@@ -29,6 +29,108 @@ fn changes_lines(
         let direct = cell.props.borders;
         visible(changed.for_cell(direct, edges)) != visible(base.for_cell(direct, edges))
     })
+}
+
+/// Keep the direct cell properties separately from the table's own
+/// defaults. Only report an effect we can establish on an actual cell.
+#[derive(Default)]
+pub(super) struct Defaults {
+    whole: LinesAndFill,
+    first: LinesAndFill,
+}
+
+#[derive(Default)]
+struct LinesAndFill {
+    borders: TableBorders,
+    fill: Option<Shading>,
+}
+
+impl LinesAndFill {
+    fn read(node: Option<Node<'_>>) -> Self {
+        Self {
+            borders: props::table_borders(node.and_then(|n| n.child("tcBorders"))),
+            fill: props::shading(node.and_then(|n| n.child("shd"))),
+        }
+    }
+}
+
+fn fill_visible(value: Option<Shading>) -> Option<Shading> {
+    use crate::compose::model::ShadingPattern;
+    value.filter(|s| s.pattern != ShadingPattern::NIL && (s.pattern.0 != 0 || s.fill.is_some()))
+}
+
+impl Defaults {
+    pub(super) fn read(style: Node<'_>) -> Option<Box<Self>> {
+        let whole = style.child("tcPr");
+        let first = style
+            .children_named("tblStylePr")
+            .find(|part| part.attr("type") == Some("firstRow"))
+            .and_then(|part| part.child("tcPr"));
+        (whole.is_some() || first.is_some()).then(|| {
+            Box::new(Self {
+                whole: LinesAndFill::read(whole),
+                first: LinesAndFill::read(first),
+            })
+        })
+    }
+
+    pub(super) fn losses(
+        &self,
+        table: &TableProps,
+        rows: &[Row],
+        shown: u16,
+        styles: &[Style],
+        mut style: Option<usize>,
+    ) -> (bool, bool) {
+        let mut fill = table.shading;
+        let mut borders = table.borders;
+        for _ in 0..64 {
+            let Some(parent) = style.and_then(|index| styles.get(index)) else {
+                break;
+            };
+            if let Some(t) = &parent.table {
+                fill = fill.or(t.shading);
+                borders = borders.over(t.borders);
+            }
+            style = parent.based_on;
+        }
+        let mut losses = (false, false);
+        for (r, row) in rows.iter().enumerate() {
+            let first = r == 0 && shown & FIRST_ROW != 0;
+            for (c, cell) in row.cells.iter().enumerate() {
+                let direct = &cell.props;
+                let edges = [
+                    r == 0,
+                    c == 0,
+                    r + 1 == rows.len(),
+                    c + 1 == row.cells.len(),
+                ];
+                let base = borders.for_cell(direct.borders, edges);
+                let whole = direct.borders.over(self.whole.borders);
+                let styled = if first {
+                    direct.borders.over(self.first.borders).over(whole)
+                } else {
+                    whole
+                };
+                let actual = visible(borders.for_cell(styled, edges));
+                if actual != visible(base) {
+                    if first && actual != visible(borders.for_cell(whole, edges)) {
+                        losses.1 = true;
+                    } else {
+                        losses.0 = true;
+                    }
+                }
+                if direct.shading.is_none() {
+                    if first && self.first.fill.is_some() {
+                        losses.1 |= fill_visible(self.first.fill) != fill_visible(fill);
+                    } else if self.whole.fill.is_some() {
+                        losses.0 |= fill_visible(self.whole.fill) != fill_visible(fill);
+                    }
+                }
+            }
+        }
+        losses
+    }
 }
 
 impl Reader<'_, '_> {
@@ -113,6 +215,10 @@ pub(super) fn parts(style: Node<'_>) -> u16 {
     };
     style
         .children_named("tblStylePr")
+        .filter(|part| {
+            part.elements()
+                .any(|props| props.elements().next().is_some())
+        })
         .fold(whole, |parts, part| {
             parts
                 | match part.attr("type") {
@@ -232,12 +338,13 @@ mod tests {
 
     #[test]
     fn a_table_shows_the_parts_that_its_look_switches_on() {
-        let first = r#"<tblStylePr type="firstRow"/>"#;
-        let bands = r#"<tblStylePr type="band1Vert"/>"#;
-        let corner = r#"<tblStylePr type="seCell"/>"#;
+        let first = r#"<tblStylePr type="firstRow"><rPr><b/></rPr></tblStylePr>"#;
+        let bands = r#"<tblStylePr type="band1Vert"><rPr><b/></rPr></tblStylePr>"#;
+        let corner = r#"<tblStylePr type="seCell"><rPr><b/></rPr></tblStylePr>"#;
         for (style, look, expected) in [
             ("", r#"<tblLook val="01E0"/>"#, false),
             (first, "", true),
+            (r#"<tblStylePr type="firstRow"/>"#, "", false),
             (bands, "", false),
             (first, r#"<tblLook val="0000"/>"#, false),
             (first, r#"<tblLook val="0600"/>"#, false),
