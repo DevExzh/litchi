@@ -459,3 +459,16 @@ fn xnpv_ignores_time_of_day() {
         &[("XNPV(0.1,B1:B3,D1:D3)", Float(5.031846214704219))],
     );
 }
+
+#[test]
+fn percentrank_uses_the_first_duplicate_but_interpolates_from_the_last() {
+    let book = mixed();
+    book.add_range("Data", 1, 3, 6, 1, [1, 2, 2, 2, 4, 5].map(Int).into());
+    check(
+        &book,
+        &[
+            ("PERCENTRANK(C1:C6,2)", Float(0.2)),
+            ("PERCENTRANK(C1:C6,3)", Float(0.7)),
+        ],
+    );
+}
