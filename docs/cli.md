@@ -154,6 +154,10 @@ In XLSX, `remove book.xlsx /Sheet1/B2:C4` erases the stored values,
 formulas and cell formatting. Use `--shift left` or `--shift up` to close
 the gap within those rows or columns. Cell shifts leave formulas, hyperlinks, conditional formatting and validation ranges unchanged.
 
+To set a whole band in XLSX, use `set book.xlsx /Sheet1/B:D --prop width=15`
+or `set book.xlsx /Sheet1/2:5 --prop height=24pt`. Both ranges include their
+endpoints, even on an empty sheet.
+
 Use `add book.xlsx /Sheet1 --type row --index 1 --prop height=24pt` to
 insert a row before row 2. The index starts at zero. Omit it to append,
 or use `--type column --prop name=B --prop width=15` to insert a column
@@ -224,8 +228,9 @@ Renaming requires a workbook without charts, slicers or timelines.
 `subtotals` changes the outermost field of each axis. Use `defaultSubtotal`
 instead to change every row and column field. `layout=classic` enables
 in-grid drop zones. Choosing `compact`, `outline` or `tabular` turns them off.
-`repeatLabels` reads as true when any row or column field repeats labels.
-Enabling it adds repetition to the outer fields if none already repeat.
+`repeatLabels` reads as true when all fields with a level below them repeat
+their labels, or just the outer ones. It is absent for other selections of fields.
+Enabling it repeats the outer fields if none already repeat, or else all of them.
 Disabling it clears repetition on both axes. Compact fields can hide repeated labels.
 
 Changes to totals, captions, blank rows, repeated labels or layout require a refreshable
@@ -300,6 +305,9 @@ or retain only their fallback text or picture.
 **Use PPTX for PowerPoint.** The legacy PPT writer can produce files that
 PowerPoint refuses to open after an equation is added, even when
 LibreOffice Impress displays the preview.
+
+On a PPTX slide, add equations last. Once a slide contains one, adding
+other shapes, pictures or tables to it can be refused.
 
 To include all formats and OLE equation objects, install with
 `cargo install --git https://github.com/DevExzh/litchi --features equation litchi-cli`.

@@ -265,3 +265,39 @@ fn labels_of_logical_values_are_text() {
         Some("SharedString")
     );
 }
+
+#[test]
+fn automatic_label_order_follows_excel_across_error_and_date_types() {
+    let labels = [
+        r##""#REF!","type":"error""##,
+        r##""#NULL!","type":"error""##,
+        r##""#DIV/0!","type":"error""##,
+        r##""#VALUE!","type":"error""##,
+        r##""#NAME?","type":"error""##,
+        r##""#NUM!","type":"error""##,
+        r##""#N/A","type":"error""##,
+        "true",
+        DATE,
+        "5",
+        r#""X""#,
+        "",
+    ];
+    let input = run(
+        &source(&labels),
+        &add("Region:count", labels.len() + 1).replace(r#""rows":"Region""#, r#""rows":"Value""#),
+    );
+    let asc = set(&input, r#""sort":"asc""#);
+    assert_eq!(
+        cells(&asc, "A2:A10").concat(),
+        [
+            "5", "X", "TRUE", "#N/A", "#NUM!", "#NAME?", "#REF!", "#VALUE!", "#DIV/0!"
+        ]
+    );
+    assert_eq!(cells(&asc, "A11:A11"), [["#NULL!"]]);
+    assert_eq!(cells(&asc, "A13:A13"), [["(blank)"]]);
+    let desc = set(&asc, r#""sort":"locale-desc""#);
+    assert_eq!(
+        cells(&desc, "A2:A13"),
+        cells(&asc, "A2:A13").into_iter().rev().collect::<Vec<_>>()
+    );
+}

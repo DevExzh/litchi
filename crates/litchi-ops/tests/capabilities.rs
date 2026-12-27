@@ -1228,7 +1228,6 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             property.add(),
             match property.name() {
                 "showDrill" => true,
-                "blankRows" | "repeatLabels" => false,
                 _ => property.set(),
             }
         );
@@ -1243,6 +1242,11 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     | "filters"
                     | "values"
                     | "aggregate"
+                    | "sort"
+                    | "topN"
+                    | "labelFilter"
+                    | "showDataAs"
+                    | "mergeLabels"
                     | "name"
                     | "style"
                     | "showRowHeaders"

@@ -49,6 +49,20 @@ fn invalid(k: &'static str) -> Error {
         .with_format(FileFormat::Xlsx)
 }
 
+#[inline(never)]
+pub(super) fn valid_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    !(s.encode_utf16().count() > 255
+        || !chars
+            .next()
+            .is_some_and(|c| c == '_' || c == '\\' || c.is_alphabetic())
+        || !chars.all(|c| c == '_' || c == '.' || c == '\\' || c.is_alphanumeric())
+        || litchi_sheet::Cell::from_a1(s).is_ok()
+        || ["R", "C", "TRUE", "FALSE"]
+            .iter()
+            .any(|v| s.eq_ignore_ascii_case(v)))
+}
+
 impl Xlsx {
     fn change_name(
         &self,
@@ -73,18 +87,7 @@ impl Xlsx {
                 match key {
                     Key::Name => {
                         let s = text()?;
-                        let mut chars = s.chars();
-                        if s.encode_utf16().count() > 255
-                            || !chars
-                                .next()
-                                .is_some_and(|c| c == '_' || c == '\\' || c.is_alphabetic())
-                            || !chars
-                                .all(|c| c == '_' || c == '.' || c == '\\' || c.is_alphanumeric())
-                            || litchi_sheet::Cell::from_a1(s).is_ok()
-                            || ["R", "C", "TRUE", "FALSE"]
-                                .iter()
-                                .any(|v| s.eq_ignore_ascii_case(v))
-                        {
+                        if !valid_name(s) {
                             return Err(invalid("name"));
                         }
                         name.name = s.to_owned();

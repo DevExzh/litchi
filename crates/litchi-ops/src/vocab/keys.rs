@@ -78,10 +78,10 @@ pub const APPLICATION: PropKey<Text> = PropKey::new("application");
 /// `areafill` (string): chart in docx, pptx, xlsb, xlsx.
 pub const AREAFILL: PropKey<Text> = PropKey::new("areafill");
 
-/// `arrayformula` (bool, read only): cell in xlsb, xlsx.
+/// `arrayformula` (bool, read only): cell in xls, xlsb, xlsx.
 pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
 
-/// `arrayref` (string, read only): cell in xlsb, xlsx.
+/// `arrayref` (string, read only): cell in xls, xlsb, xlsx.
 pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 
 /// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, odb, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -702,7 +702,7 @@ pub const ERROR_STYLE: PropKey<Text> = PropKey::new("errorStyle");
 /// `errorTitle` (string): dataValidation in ods, xls, xlsb, xlsx.
 pub const ERROR_TITLE: PropKey<Text> = PropKey::new("errorTitle");
 
-/// `evaluated` (bool, read only): cell, field in doc, docx, odm, odt, oth, rtf, xlsb, xlsx.
+/// `evaluated` (bool, read only): cell, field in doc, docx, odm, odt, oth, rtf, xls, xlsb, xlsx.
 pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 
 /// `evenAndOddHeaders` (bool): document in doc, docx.
@@ -1014,6 +1014,9 @@ pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 /// `label` (string): series in odc.
 pub const LABEL: PropKey<Text> = PropKey::new("label");
 
+/// `labelFilter` (string): pivottable in xlsx.
+pub const LABEL_FILTER: PropKey<Text> = PropKey::new("labelFilter");
+
 /// `labelOffset` (number): axis, chart in docx, pptx, xls, xlsb, xlsx.
 pub const LABEL_OFFSET: PropKey<f64> = PropKey::new("labelOffset");
 
@@ -1241,6 +1244,9 @@ pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
 /// `mergeCount` (int, read only): table in numbers.
 pub const MERGE_COUNT: PropKey<i64> = PropKey::new("mergeCount");
+
+/// `mergeLabels` (bool): pivottable in xlsx.
+pub const MERGE_LABELS: PropKey<bool> = PropKey::new("mergeLabels");
 
 /// `midColor` (color): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const MID_COLOR: PropKey<Color> = PropKey::new("midColor");
@@ -1809,13 +1815,16 @@ pub const SHOW_COL_HEADERS: PropKey<bool> = PropKey::new("showColHeaders");
 /// `showColStripes` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
+/// `showDataAs` (string): pivottable in xlsx.
+pub const SHOW_DATA_AS: PropKey<Text> = PropKey::new("showDataAs");
+
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
 /// `showDrill` (bool): pivottable in xlsb, xlsx.
 pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
-/// `showDropDown` (bool): dataValidation in xlsb, xlsx.
+/// `showDropDown` (bool): dataValidation in xls, xlsb, xlsx.
 pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
 /// `showError` (bool): dataValidation in ods, xls, xlsb, xlsx.
@@ -1890,7 +1899,7 @@ pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 /// `softEdge` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
-/// `sort` (string): range, sheet in xlsx.
+/// `sort` (string): pivottable, range, sheet in xlsx.
 pub const SORT: PropKey<Text> = PropKey::new("sort");
 
 /// `sortByField` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -2069,6 +2078,9 @@ pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
 /// `topLinePunct` (bool): paragraph, style in doc, docx.
 pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
+
+/// `topN` (string): pivottable in xlsx.
+pub const TOP_N: PropKey<Text> = PropKey::new("topN");
 
 /// `totalColor` (string): chart in docx, pptx, xlsb, xlsx.
 pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
@@ -2819,11 +2831,11 @@ pub mod cell {
     pub const ALIGN: PropKey<tokens::cell::Align> = PropKey::new("align");
 
     /// `arrayformula` (bool, read only), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
 
     /// `arrayref` (string, read only), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 
     /// `border` (enum), scoped to the `cell` element.
@@ -2867,7 +2879,7 @@ pub mod cell {
     pub const EMPTY: PropKey<bool> = PropKey::new("empty");
 
     /// `evaluated` (bool, read only), scoped to the `cell` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 
     /// `fill` (color), scoped to the `cell` element.
@@ -3867,7 +3879,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb, xlsx.
+    /// Declared by odb, xls, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -4385,7 +4397,7 @@ pub mod data_validation {
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `showDropDown` (bool), scoped to the `dataValidation` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
     /// `showError` (bool), scoped to the `dataValidation` element.
@@ -8454,6 +8466,10 @@ pub mod pivottable {
     /// Declared by xls, xlsb, xlsx.
     pub const GRAND_TOTALS: PropKey<tokens::pivottable::GrandTotals> = PropKey::new("grandTotals");
 
+    /// `labelFilter` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const LABEL_FILTER: PropKey<Text> = PropKey::new("labelFilter");
+
     /// `layout` (enum), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const LAYOUT: PropKey<tokens::pivottable::Layout> = PropKey::new("layout");
@@ -8461,6 +8477,10 @@ pub mod pivottable {
     /// `location` (string, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const LOCATION: PropKey<Text> = PropKey::new("location");
+
+    /// `mergeLabels` (bool), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const MERGE_LABELS: PropKey<bool> = PropKey::new("mergeLabels");
 
     /// `name` (string), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
@@ -8498,6 +8518,10 @@ pub mod pivottable {
     /// Declared by xls, xlsb, xlsx.
     pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
+    /// `showDataAs` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const SHOW_DATA_AS: PropKey<Text> = PropKey::new("showDataAs");
+
     /// `showDrill` (bool), scoped to the `pivottable` element.
     /// Declared by xlsb, xlsx.
     pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
@@ -8513,6 +8537,10 @@ pub mod pivottable {
     /// `showRowStripes` (bool), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const SHOW_ROW_STRIPES: PropKey<bool> = PropKey::new("showRowStripes");
+
+    /// `sort` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const SORT: PropKey<Text> = PropKey::new("sort");
 
     /// `sortByField` (string, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
@@ -8541,6 +8569,10 @@ pub mod pivottable {
     /// `subtotals` (enum), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const SUBTOTALS: PropKey<tokens::pivottable::Subtotals> = PropKey::new("subtotals");
+
+    /// `topN` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const TOP_N: PropKey<Text> = PropKey::new("topN");
 
     /// `values` (string), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
@@ -9708,7 +9740,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx, rtf, xlsx.
+    /// Declared by docx, rtf, xls, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.

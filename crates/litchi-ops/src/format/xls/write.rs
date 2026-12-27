@@ -25,6 +25,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
 mod cell_add;
+mod typed;
 pub(super) use cell_add::add_cell;
 mod cell_format;
 mod cells;
@@ -51,8 +52,8 @@ pub(crate) enum StepPatch {
     Features(litchi_xls::sheet_features::edit::Patch),
     /// A worksheet filter, with the number of rows it could not judge.
     Filtered(litchi_xls::sheet_features::edit::Patch, usize),
-    /// One operation followed by its worksheet features, such as tab color or merged cells.
-    WithFeatures(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
+    /// Two dependent native edits published as a single operation.
+    Sequence(Box<(Self, Self)>),
 }
 
 impl StepPatch {
@@ -62,7 +63,7 @@ impl StepPatch {
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) | Self::Filtered(patch, _) => patch.before(),
-            Self::WithFeatures(insert, _) => insert.before(),
+            Self::Sequence(pair) => pair.0.before(),
         }
     }
 
@@ -71,9 +72,8 @@ impl StepPatch {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Features(patch) | Self::Filtered(patch, _) | Self::WithFeatures(_, patch) => {
-                patch.after()
-            },
+            Self::Sequence(pair) => pair.1.after(),
+            Self::Features(patch) | Self::Filtered(patch, _) => patch.after(),
         }
     }
 }
@@ -383,7 +383,27 @@ fn set_sheet_with_limits(
         .with_property_wire(key.as_str())
         .with_format(FileFormat::Xls));
     }
-    let (assignment, staged_bytes) = admit_sheet_property(props.as_slice(), limits)?;
+    let (assignment, staged_bytes) = match admit_sheet_property(props.as_slice(), limits) {
+        Err(error) if error.code() == Code::InvalidArgument && props.len() > 1 => {
+            // A rename normally runs separately. Preserve a specific link
+            // refusal so warning mode can still apply the other settings.
+            let mut names = props.iter().filter(|(k, _)| k.eq_ignore_ascii_case("name"));
+            if let Some((key, value)) = names.next()
+                && names.next().is_none()
+                && let Err(reason) = set_sheet_with_limits(
+                    file,
+                    target,
+                    &Props::new().with(key.reborrow(), value.reborrow()),
+                    limits,
+                )
+                && reason.code() == Code::UnsupportedProperty
+            {
+                return Err(reason);
+            }
+            return Err(error);
+        },
+        result => result?,
+    };
     let positions = resolve_sheet_targets(file, &target, limits)?;
     let staged = positions
         .len()
@@ -472,7 +492,21 @@ fn set_sheet_with_limits(
         .map_err(native_edit_error)?;
     edit.rename_sheet(Selector::Position(Position::new(position)), &name)
         .map_err(native_edit_error)?;
-    let native = edit.commit().map_err(native_edit_error)?;
+    let native = edit.commit().map_err(|error| {
+        if let litchi_xls::package::edit::Error::CellValues(
+            litchi_xls::Error::UnsupportedFeature(message),
+        ) = error
+        {
+            return Error::new(Code::UnsupportedProperty, message)
+                .with_format(FileFormat::Xls)
+                .with_property_wire(props.as_slice()[0].0.as_str());
+        }
+        let error = native_edit_error(error);
+        if error.code() == Code::UnsupportedProperty {
+            return error.with_property_wire(props.as_slice()[0].0.as_str());
+        }
+        error
+    })?;
     finish_commit(file, native, 1, limits)
 }
 

@@ -387,6 +387,13 @@ impl Serialize for Schema {
         if !self.registered() {
             map.serialize_entry("pending", &self.capabilities.verb(Verb::Get))?;
         }
+        #[cfg(feature = "docx")]
+        if self.format == FileFormat::Docx && self.registered() {
+            map.serialize_entry(
+                "batchReplay",
+                &crate::format::docx::stories::Stories::descriptor(),
+            )?;
+        }
         map.serialize_entry("elements", &ElementsJson(*self))?;
         map.serialize_entry("gaps", &FormatGapsJson(*self))?;
         if self.registered() {

@@ -356,6 +356,15 @@ impl Reader<'_> {
 }
 
 impl WorksheetRecords<'_> {
+    /// Whether the sheet contains OfficeArt records, including comment
+    /// anchors and objects without a visible drawing projection.
+    pub fn has_drawing_records(&self) -> bool {
+        self.layout
+            .records
+            .iter()
+            .any(|r| r.kind == stream::MSO_DRAWING)
+    }
+
     /// Whether the worksheet contains an embedded chart substream.
     pub fn has_chart(&self) -> bool {
         self.layout.records.iter().skip(1).any(|r| {
