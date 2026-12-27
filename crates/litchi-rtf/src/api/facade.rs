@@ -710,7 +710,10 @@ impl Package {
     /// replacement is provided by [`Self::save`].
     ///
     /// # Errors
-    /// Returns an error when writing to the underlying output fails.
+    /// Returns a sink error or [`io::ErrorKind::InvalidInput`] for a story
+    /// view that borrows the document's tables. Use
+    /// [`StoryPlaces::document`](crate::edit::StoryPlaces::document) to
+    /// obtain a self-contained package for serialization.
     pub fn write_to(&self, output: impl Write) -> io::Result<()> {
         let mut writer = crate::write::Writer::new(output);
         writer.write(self)?;
@@ -720,7 +723,10 @@ impl Package {
     /// Serialize this snapshot to a newly allocated byte buffer.
     ///
     /// # Errors
-    /// Returns an error when writing to the underlying output fails.
+    /// Returns a sink error or [`io::ErrorKind::InvalidInput`] for a story
+    /// view that borrows the document's tables. Use
+    /// [`StoryPlaces::document`](crate::edit::StoryPlaces::document) to
+    /// obtain a self-contained package for serialization.
     pub fn to_bytes(&self) -> io::Result<Vec<u8>> {
         let mut output = Vec::new();
         self.write_to(&mut output)?;

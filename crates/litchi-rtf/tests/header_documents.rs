@@ -25,6 +25,12 @@ fn a_header_for_reading_borrows_the_tables_of_its_document() {
             view.to_bytes().unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput
         );
+        let mut output = Vec::new();
+        let error = view.write_to(&mut output).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(output.is_empty());
+        whole.write_to(&mut output).unwrap();
+        assert_eq!(output, whole.to_bytes().unwrap());
         whole.save(file.path()).unwrap();
         let saved = Package::open(file.path()).unwrap();
         assert_eq!(saved.text(), whole.text());
