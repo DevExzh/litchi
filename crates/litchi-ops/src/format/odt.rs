@@ -99,6 +99,7 @@ struct OdtState {
     /// Project page attributes only when accessed. Dump consults the
     /// same projection to decide what the root edit can reproduce.
     page: OnceLock<Option<Box<document::Page>>>,
+    defaults: OnceLock<Option<Box<write::defaults::Values>>>,
     origin: Option<Arc<Path>>,
     /// The flat single-XML document (`.fodt`) this handle reads, whose
     /// bytes it publishes; the package is its read projection.
@@ -231,6 +232,7 @@ impl Odt {
             kinds: OnceLock::new(),
             parts: OnceLock::new(),
             page: OnceLock::new(),
+            defaults: OnceLock::new(),
             origin,
             flat,
         })))
@@ -327,6 +329,7 @@ impl Odt {
             kinds: OnceLock::new(),
             parts: OnceLock::new(),
             page: OnceLock::new(),
+            defaults: OnceLock::new(),
             origin: None,
             flat: None,
         }))
@@ -650,6 +653,7 @@ impl Odt {
             target,
             props,
             &crate::transaction::SemanticLimits::default(),
+            false,
         )
         .map_err(|error| self.retag(error))
     }
@@ -660,8 +664,10 @@ impl Odt {
         target: crate::TargetArg<'p>,
         props: impl crate::IntoProps<'v>,
         limits: &crate::transaction::SemanticLimits,
+        replay: bool,
     ) -> Result<write::Commit> {
-        write::set_with_limits(self, target, props, limits).map_err(|error| self.retag(error))
+        write::set_with_limits(self, target, props, limits, replay)
+            .map_err(|error| self.retag(error))
     }
 
     /// Add one element with the default unified limits.
