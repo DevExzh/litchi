@@ -39,12 +39,25 @@ fn rewrite(file: &File, change: impl FnOnce(&str) -> String) -> File {
     litchi_ops::open_bytes(bytes).unwrap()
 }
 
+/// The replay, which has to work in both modes.
 fn replay(file: &File) -> File {
-    litchi_ops::create(FileFormat::Pptx)
-        .unwrap()
-        .batch(file.dump().unwrap().into_items(), BatchMode::Atomic)
-        .unwrap()
-        .into_file()
+    let items = file.dump().unwrap().into_items();
+    let run = |mode| {
+        litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&items, mode)
+            .unwrap()
+    };
+    let single = run(BatchMode::BestEffort).into_file();
+    let file = run(BatchMode::Atomic).into_file();
+    let slide = |file: &File| {
+        let bytes = file.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+        package.get_part(&name).unwrap().blob().to_vec()
+    };
+    assert!(slide(&single) == slide(&file));
+    file
 }
 
 #[test]

@@ -55,12 +55,6 @@ pub(super) fn jump<'a>(item: &'a BatchItem<'_>) -> Option<&'a str> {
     property(item, "link")?.strip_prefix("slide[")
 }
 
-/// Whether slide `i` replays with the tables that `keep` selects.
-pub(super) fn replays(out: &Out, slides: &[Slide], i: usize, keep: &[bool]) -> bool {
-    let range = super::range(out, slides, i);
-    replay(out, &out.items[range.clone()], &keep[range]).is_some()
-}
-
 /// Replay slide `i` without its tables and read the result with the reader
 /// of the media parts. `None` if it does not replay: then no table can
 /// follow either.
@@ -83,30 +77,13 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
     let id = boxes.iter().map(|b| b.1).max().unwrap_or(1);
     let added = all.iter().filter(|i| is(i, "shape")).count();
     boxes.drain(..boxes.len().checked_sub(added)?);
-    // An append reads the slide without the drawings it adds. Adjacent boxes
-    // usually form one append. If they do not, the last is read alone.
-    let last = last_drawing(all);
-    let plain = |item: &&BatchItem<'_>| is(item, "shape") && property(item, "link").is_none();
-    let alone = usize::from(is(&all[last], "shape"));
-    let run = all[..=last]
-        .iter()
-        .rev()
-        .take_while(plain)
-        .count()
-        .max(alone);
-    let without = |n: usize| {
-        let Some(first) = boxes.len().checked_sub(n).and_then(|n| boxes.get(n)) else {
-            return count(xml);
-        };
-        let end = boxes[boxes.len() - 1].0.end;
-        count(&[&xml[..first.0.start], &xml[end..]].concat())
-    };
-    let mut strings = without(run)?;
-    let mut joined = if run > alone {
-        without(alone)? - strings
-    } else {
-        0
-    };
+    // An append reads the slide without the drawing it adds. A replay that
+    // is not atomic adds even adjacent boxes one by one.
+    let alone = usize::from(is(&all[last_drawing(all)], "shape"));
+    let mut strings = match boxes.last() {
+        Some((last, _)) if alone == 1 => count(&[&xml[..last.start], &xml[last.end..]].concat()),
+        _ => count(xml),
+    }?;
     // All jumps share one relationship here. With several targets, the
     // identities of the relationships can have more digits.
     let several = {
@@ -144,10 +121,8 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         };
         let extra = extra + clicks * wider;
         longer += extra;
-        if place + run <= boxes.len() {
+        if place + alone <= boxes.len() {
             strings += extra;
-        } else if place + alone <= boxes.len() {
-            joined += extra;
         }
     }
     // The writer also names the slide after its place.
@@ -163,8 +138,7 @@ pub(super) fn slide(out: &Out, slides: &[Slide], i: usize) -> Option<Exact> {
         rest: xml.len() - boxes.iter().sum::<usize>() + longer,
         boxes,
         strings,
-        joined,
-        id: id - run,
+        id: id - alone,
         // The slide is there before the first of these commits.
         commits: commits.saturating_sub(1),
         history: facts
