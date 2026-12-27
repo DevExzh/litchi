@@ -40,6 +40,9 @@ pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
                 Expr::Array(_) => {
                     Some("Excel does not accept an array constant in this rule formula")
                 },
+                Expr::Name(name) if format == FileFormat::Xlsx && r1c1(&name.name) => {
+                    Some("Excel does not accept an R1C1 reference in an A1 rule formula")
+                },
                 Expr::Structured(_) if format == FileFormat::Xlsx => {
                     Some("Excel does not accept a structured reference in this rule formula")
                 },
@@ -60,11 +63,24 @@ fn cell(expr: &Expr) -> bool {
     matches!(expr, Expr::Reference(reference) if matches!(reference.target, Target::Cell(_)))
 }
 
+// Test only parsed names. RC1, R1 and C1 are valid A1-style cells.
+fn r1c1(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(['R', 'r']) else {
+        return false;
+    };
+    let Some((row, column)) = rest.split_once(['C', 'c']) else {
+        return false;
+    };
+    row.bytes().all(|c| c.is_ascii_digit()) && column.bytes().all(|c| c.is_ascii_digit())
+}
+
 /// Check recognized Excel rule syntax, leaving other syntax to the format's
 /// own formula parser. Simple references and numeric bounds need no tree.
 #[must_use]
 pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
-    if !formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r']) {
+    if !(format == FileFormat::Xlsx && formula.contains(['r', 'R']) && formula.contains(['c', 'C']))
+        && !formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r'])
+    {
         return None;
     }
     let formula = formula.trim();
@@ -154,4 +170,25 @@ fn spaced_calls_are_distinct_from_intersections() {
             .unwrap()
             .contains("intersection")
     );
+}
+
+#[test]
+fn rule_names_cannot_be_r1c1_references() {
+    for formula in ["R1C1>1", "RC>1", "SUM(R2C3)", "rc"] {
+        assert!(
+            text_refusal(FileFormat::Xlsx, formula).is_some(),
+            "{formula}"
+        );
+    }
+    for formula in [
+        "R1>1",
+        "C1",
+        "RC1",
+        "RCost",
+        r#"A1="R1C1""#,
+        "'RC'!A1",
+        "RC!A1",
+    ] {
+        assert_eq!(text_refusal(FileFormat::Xlsx, formula), None, "{formula}");
+    }
 }
