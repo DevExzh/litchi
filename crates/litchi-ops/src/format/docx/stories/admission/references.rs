@@ -84,8 +84,9 @@ impl<'a> Graph<'a> {
         if flag & OWNED != 0 && state.1 & OWNED != 0 {
             return None;
         }
-        // An unresolved reference is the fault of the entry that refers.
-        if flag == USED && state.1 & USED == 0 {
+        // An unresolved reference is the fault of the entry that refers, and of
+        // several of the first key.
+        if flag == USED && (state.1 & USED == 0 || key < state.0) {
             state.0 = key;
         }
         state.1 |= flag;
