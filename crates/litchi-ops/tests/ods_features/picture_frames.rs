@@ -677,3 +677,143 @@ fn unknown_clip_refuses_replacement_and_warns_at_its_path() {
                 && e.to_string().contains("crop"))
     );
 }
+
+fn assert_drawing_namespaces(book: &File) {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    let xml = part(book, "content.xml");
+    let mut reader = NsReader::from_str(&xml);
+    loop {
+        let (ns, event) = reader.read_resolved_event().unwrap();
+        assert!(!matches!(ns, ResolveResult::Unknown(_)));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let mut names = Vec::new();
+                for attr in tag.attributes() {
+                    let attr = attr.unwrap();
+                    if attr.key.as_ref().starts_with(b"xmlns") {
+                        continue;
+                    }
+                    let (uri, local) = reader.resolver().resolve_attribute(attr.key);
+                    assert!(!matches!(uri, ResolveResult::Unknown(_)), "{:?}", attr.key);
+                    assert!(
+                        !names.contains(&(uri.clone(), local)),
+                        "duplicate {:?} on {:?}",
+                        attr.key,
+                        tag.name()
+                    );
+                    names.push((uri, local));
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+}
+
+fn aliased_drawings() -> File {
+    let file = workbook()
+        .set("/Sheet1/H12", props! {Key::wire("value")=>1})
+        .must()
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("anchor"), "C3:E6")
+                .prop(Key::wire("name"), "Photo")
+                .prop(Key::wire("alt"), "View")
+                .prop(Key::wire("cropLeft"), 20)
+                .prop(Key::wire("rotation"), 30),
+        )
+        .must()
+        .file
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("anchor"), "C3:E6")
+                .prop(Key::wire("name"), "Box")
+                .prop(Key::wire("rotation"), 30),
+        )
+        .must()
+        .file;
+    modify(&file, |s| {
+        let mut s = s
+            .replace(
+                "office:version=",
+                r#"xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="#,
+            )
+            .replace(" table:end-", " t:end-");
+        for (prefix, alias) in [
+            ("draw", "d"),
+            ("svg", "v"),
+            ("fo", "f"),
+            ("style", "s"),
+            ("xlink", "l"),
+        ] {
+            s = s
+                .replace(&format!("xmlns:{prefix}="), &format!("xmlns:{alias}="))
+                .replace(&format!("{prefix}:"), &format!("{alias}:"))
+                .replace(
+                    &format!("xmlns:{alias}:1.0"),
+                    &format!("xmlns:{prefix}:1.0"),
+                );
+        }
+        s
+    })
+}
+
+#[test]
+fn renamed_drawing_attributes_survive_read_edit_and_replay() {
+    let file = aliased_drawings();
+    assert_drawing_namespaces(&file);
+    for (path, kind, name) in [(PIC, "picture", "Photo"), (SHAPE, "shape", "Box")] {
+        assert_eq!(file.query(kind).must().count(), 1);
+        assert_eq!(prop(&file, path, "name").as_deref(), Some(name));
+        assert_eq!(prop(&file, path, "rotation").as_deref(), Some("30"));
+        assert_eq!(prop(&file, path, "width").as_deref(), Some("3"));
+        let same = file
+            .set(
+                path,
+                props! {Key::wire("name")=>name, Key::wire("rotation")=>30},
+            )
+            .must();
+        assert_eq!(same.to_bytes().must(), file.to_bytes().must());
+        let changed=file.set(path,props!{Key::wire("name")=>"New",Key::wire("alt")=>"After",Key::wire("width")=>4,Key::wire("rotation")=>45}).must();
+        assert_drawing_namespaces(&changed);
+        for (k, v) in [
+            ("name", "New"),
+            ("alt", "After"),
+            ("width", "4"),
+            ("rotation", "45"),
+        ] {
+            assert_eq!(prop(&changed, path, k).as_deref(), Some(v), "{path} {k}");
+        }
+        let moved = changed
+            .set(path, props! {Key::wire("X")=>3,Key::wire("rotation")=>0})
+            .must();
+        assert_drawing_namespaces(&moved);
+        assert_eq!(prop(&moved, path, "x").as_deref(), Some("3"));
+        let removed = moved.remove(path).must();
+        assert_drawing_namespaces(&removed);
+        assert_eq!(removed.query(kind).must().count(), 0);
+    }
+    assert_eq!(prop(&file, PIC, "cropLeft").as_deref(), Some("20"));
+    let changed=file.set(PIC,props!{Key::wire("cropLeft")=>40, Key::wire("title")=>"Changed",Key::wire("brightness")=>10}).must();
+    assert_drawing_namespaces(&changed);
+    assert_eq!(prop(&changed, PIC, "cropLeft").as_deref(), Some("40"));
+    let added = changed
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("anchor"), "F7:G9")
+                .prop(Key::wire("name"), "More"),
+        )
+        .must()
+        .file;
+    assert_drawing_namespaces(&added);
+    let replay = workbook()
+        .batch(added.dump().must().items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_drawing_namespaces(&replay);
+    assert_eq!(prop(&replay, PIC, "cropLeft").as_deref(), Some("40"));
+    assert_eq!(prop(&replay, PIC, "anchorMode").as_deref(), Some("twoCell"));
+}

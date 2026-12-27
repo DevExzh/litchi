@@ -1,6 +1,7 @@
 //! Direct formatting of spreadsheet drawings and their text.
 
 pub(crate) mod anchor;
+pub(super) mod fields;
 mod references;
 
 /// Width of an unstyled column and height of an unstyled row when
@@ -247,8 +248,8 @@ impl<'a> Styles<'a> {
         source
     }
 
-    fn overlay(&self, i: usize, key: &[u8], family: &str, result: &mut Format) -> Result<()> {
-        let Some(name) = attribute(self.xml, &self.spans[i], key)? else {
+    fn overlay(&self, i: usize, key: &str, family: &str, result: &mut Format) -> Result<()> {
+        let Some(name) = fields::read(self.xml, self.spans, i, key)? else {
             return Ok(());
         };
         let Some(&at) = self.by_name.get(&format!("{family}:{name}")) else {
@@ -288,7 +289,7 @@ impl<'a> Styles<'a> {
                     result.retain(|(k, _)| *k != Attr::Font);
                     if let Some(&face) = self.by_name.get(&format!("face:{name}"))
                         && let Some(family) =
-                            attribute(self.xml, &self.spans[face], b"svg:font-family")?
+                            fields::read(self.xml, self.spans, face, "svg:font-family")?
                     {
                         result.push((Attr::Font, family));
                     }
@@ -306,12 +307,12 @@ impl<'a> Styles<'a> {
 
     fn read(&self, i: usize) -> Result<Format> {
         let mut base = Vec::new();
-        self.overlay(i, b"draw:style-name", "graphic", &mut base)?;
-        self.overlay(i, b"draw:text-style-name", "paragraph", &mut base)?;
+        self.overlay(i, "draw:style-name", "graphic", &mut base)?;
+        self.overlay(i, "draw:text-style-name", "paragraph", &mut base)?;
         let mut common: Option<Format> = None;
         for (p, _) in descendants(self.spans, i).filter(|(_, s)| is_element(s, TEXT, "p")) {
             let mut style = base.clone();
-            self.overlay(p, b"text:style-name", "paragraph", &mut style)?;
+            self.overlay(p, "text:style-name", "paragraph", &mut style)?;
             // A paragraph containing only styled spans has no characters
             // that take their formatting directly from the paragraph.
             let mut cursor = self.spans[p].tag_end;
@@ -323,7 +324,7 @@ impl<'a> Styles<'a> {
                         cursor = s.end;
                     }
                     let mut run = style.clone();
-                    self.overlay(j, b"text:style-name", "text", &mut run)?;
+                    self.overlay(j, "text:style-name", "text", &mut run)?;
                     intersect(&mut common, run);
                 }
             }
@@ -380,21 +381,21 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
             let mut parent = spans[i].parent;
             while let Some(p) = parent.filter(|&p| spans[p].namespace.as_deref() == Some(DRAW)) {
                 if is_element(&spans[p], DRAW, "a")
-                    && let Some(link) = attribute(xml, &spans[p], b"xlink:href")?
+                    && let Some(link) = fields::read(xml, &spans, p, "xlink:href")?
                 {
                     format.push((Attr::Link, link));
                     break;
                 }
                 parent = spans[p].parent;
             }
-            if tag.contains("draw:transform")
-                && let Some(value) = attribute(xml, &spans[i], b"draw:transform")?
+            if tag.contains(":transform")
+                && let Some(value) = fields::read(xml, &spans, i, "draw:transform")?
             {
                 format.push((Attr::Transform, value));
             }
-            if tag.contains("table:end-") {
+            if tag.contains(":end-") {
                 for key in [Attr::EndX, Attr::EndY] {
-                    if let Some(v) = attribute(xml, &spans[i], key.as_str().as_bytes())? {
+                    if let Some(v) = fields::read(xml, &spans, i, key.as_str())? {
                         format.push((key, v));
                     }
                 }
@@ -420,11 +421,17 @@ type Property = (String, Option<String>);
 // Calc measures a rotated two-cell frame from the translated corner
 // to the end marker. Move both by the same delta, keeping any inset.
 #[inline(never)]
-fn turn_offsets(xml: &str, span: &Span, value: &str, changes: &mut Vec<Property>) -> Result<()> {
+fn turn_offsets(
+    xml: &str,
+    spans: &[Span],
+    i: usize,
+    value: &str,
+    changes: &mut Vec<Property>,
+) -> Result<()> {
     use litchi_odf_common::drawing::transform::Motion;
     let offset = |s: &str| Motion::parse(s, super::length_cm).map(|m| m.offset);
     let length = |k: &str| {
-        attribute(xml, span, k.as_bytes())
+        fields::read(xml, spans, i, k)
             .ok()
             .flatten()
             .as_deref()
@@ -432,7 +439,7 @@ fn turn_offsets(xml: &str, span: &Span, value: &str, changes: &mut Vec<Property>
             .unwrap_or_default()
     };
     let initial = [length("svg:x"), length("svg:y")];
-    let old = attribute(xml, span, b"draw:transform")?
+    let old = fields::read(xml, spans, i, "draw:transform")?
         .as_deref()
         .and_then(offset)
         .unwrap_or(initial);
@@ -456,9 +463,10 @@ impl Editor<'_> {
         attrs: &[Property],
         paragraph: &[Property],
     ) -> Result<String> {
-        let source = base
+        let source_index = base
             .and_then(|n| self.styles.by_name.get(&format!("{family}:{n}")))
-            .map(|&i| self.styles.source(i, family == "graphic"));
+            .copied();
+        let source = source_index.map(|i| self.styles.source(i, family == "graphic"));
         let parent = if source.is_some() { None } else { base };
         let name = loop {
             self.serial += 1;
@@ -467,15 +475,43 @@ impl Editor<'_> {
                 break candidate;
             }
         };
-        let mut xml = copy_with_tags(
-            &self.styles.tags,
-            source,
-            family,
-            parent,
-            &name,
-            (attrs, paragraph),
-            "style",
-        )?;
+        let mut xml = if let (Some(i), Some(source)) = (source_index, source.as_ref())
+            && self
+                .styles
+                .tags
+                .check(source.start_tag.start, source.end)
+                .is_err()
+        {
+            let Styles { xml, spans, .. } = self.styles;
+            let qualified = fields::name(xml, spans, i, "style:name")?
+                .ok_or_else(|| invalid_error("missing drawing style name"))?;
+            let prefix = qualified
+                .split_once(':')
+                .ok_or_else(|| invalid_error("missing drawing style namespace"))?
+                .0;
+            let properties =
+                fields::properties(xml, spans, i, source.property_tag.as_ref(), attrs)?;
+            let paragraph =
+                fields::properties(xml, spans, i, source.paragraph_tag.as_ref(), paragraph)?;
+            litchi_odf_common::drawing::style::copy_style(
+                Some(self.styles.source(i, family == "graphic")),
+                family,
+                parent,
+                &name,
+                (&properties, &paragraph),
+                prefix,
+            )?
+        } else {
+            copy_with_tags(
+                &self.styles.tags,
+                source,
+                family,
+                parent,
+                &name,
+                (attrs, paragraph),
+                "style",
+            )?
+        };
         for (prefix, uri) in [("draw", DRAW), ("style", STYLE), ("fo", FO)] {
             if !xml
                 .split_once('>')
@@ -496,11 +532,19 @@ impl Editor<'_> {
             return Ok(());
         }
         let span = &self.styles.spans[i];
-        for (key, _) in changes {
-            self.references.release(self.styles.xml, span, key);
+        let mut tag = self.styles.xml[span.start..span.tag_end].to_owned();
+        for (key, value) in changes {
+            self.references
+                .release(self.styles.xml, self.styles.spans, i, key);
+            fields::change(
+                self.styles.xml,
+                self.styles.spans,
+                i,
+                &mut tag,
+                key,
+                value.as_deref(),
+            )?;
         }
-        let raw = &self.styles.xml[span.start..span.tag_end];
-        let tag = StartTag::parse(raw)?.write(changes, raw.ends_with("/>"), false);
         self.edits
             .push((span.start..span.tag_end, tag.into_bytes()));
         Ok(())
@@ -512,8 +556,8 @@ impl Editor<'_> {
         let mut groups: [Vec<Property>; 3] = Default::default();
         for (key, value) in format {
             if *key == Attr::Transform {
-                if attribute(xml, &spans[i], b"table:end-cell-address")?.is_some() {
-                    turn_offsets(xml, &spans[i], value, &mut changes)?;
+                if fields::read(xml, spans, i, "table:end-cell-address")?.is_some() {
+                    turn_offsets(xml, spans, i, value, &mut changes)?;
                     if spans[i].local == "custom-shape" {
                         groups[0].push(("draw:auto-grow-height".into(), Some("false".into())));
                         groups[0].push(("draw:auto-grow-width".into(), Some("false".into())));
@@ -543,12 +587,12 @@ impl Editor<'_> {
         }
         let [graphic, paragraph, text] = groups;
         if !graphic.is_empty() {
-            let base = attribute(xml, &spans[i], b"draw:style-name")?;
+            let base = fields::read(xml, spans, i, "draw:style-name")?;
             let name = self.derive(base.as_deref(), "graphic", &graphic, &[])?;
             changes.push(("draw:style-name".into(), Some(name)));
         }
         if !text.is_empty() || !paragraph.is_empty() {
-            let base = attribute(xml, &spans[i], b"draw:text-style-name")?;
+            let base = fields::read(xml, spans, i, "draw:text-style-name")?;
             let mut derived = HashMap::new();
             let name = self.derive(base.as_deref(), "paragraph", &text, &paragraph)?;
             changes.push(("draw:text-style-name".into(), Some(name.clone())));
@@ -563,7 +607,7 @@ impl Editor<'_> {
                 } else {
                     continue;
                 };
-                let old = attribute(xml, s, b"text:style-name")?;
+                let old = fields::read(xml, spans, j, "text:style-name")?;
                 if family == "text" && old.is_none() {
                     continue;
                 }
@@ -706,10 +750,10 @@ pub(super) fn insert(xml: &str, parent: &Span, at: usize, body: String) -> Resul
 pub(super) fn release_styles(xml: &str, spans: &[Span], i: usize, edits: &mut Vec<Splice>) {
     let mut references = References::count(xml, spans);
     for key in ["draw:style-name", "draw:text-style-name"] {
-        references.release(xml, &spans[i], key);
+        references.release(xml, spans, i, key);
     }
-    for (_, s) in descendants(spans, i) {
-        references.release(xml, s, "text:style-name");
+    for (index, _) in descendants(spans, i) {
+        references.release(xml, spans, index, "text:style-name");
     }
     references.prune(xml, spans, edits, true);
 }
@@ -763,7 +807,7 @@ pub(super) fn inserted(bytes: &[u8], sheet: &str, kind: DrawingKind, name: &str)
         .into_iter()
         .enumerate()
     {
-        if attribute(&xml, &spans[at], b"draw:name")?.as_deref() == Some(name) {
+        if fields::read(&xml, &spans, at, "draw:name")?.as_deref() == Some(name) {
             return Ok(i);
         }
     }

@@ -579,11 +579,11 @@ fn read_spans(
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
     let positions = cell_positions(xml, spans, table)?;
-    let graphics = style_properties(xml, spans, "graphic", "graphic-properties");
+    let mut graphics = None;
     for (index, kind, cell) in drawing::locations(spans, table, &positions) {
         drawings.push(index);
         out.drawings
-            .push(drawing(xml, spans, index, kind, cell, &graphics)?);
+            .push(drawing(xml, spans, index, kind, cell, &mut graphics)?);
     }
     // Conditional formats.
     for container in children(spans, table, CALCEXT, "conditional-formats") {
@@ -742,12 +742,12 @@ fn drawing(
     index: usize,
     kind: DrawingKind,
     cell: Option<(u32, u32)>,
-    graphics: &BTreeMap<String, String>,
+    graphics: &mut Option<BTreeMap<String, usize>>,
 ) -> Result<Drawing> {
     let span = &spans[index];
     // Read the frame tag once. Its name, style, end cell and geometry
     // would otherwise each open another XML reader on the same bytes.
-    let (_, attributes, _) = tag_parts(&xml[span.start..span.tag_end])?;
+    let attributes = drawing::fields::attributes(xml, spans, index)?;
     let field = |key: &str| {
         attributes
             .iter()
@@ -759,12 +759,16 @@ fn drawing(
         .map(|(_, rect)| (rect.0, rect.1));
     let image = drawing::direct(spans, index, DRAW, "image")
         .first()
-        .and_then(|image| attribute(xml, &spans[*image], b"xlink:href").ok().flatten());
+        .and_then(|image| {
+            drawing::fields::read(xml, spans, *image, "xlink:href")
+                .ok()
+                .flatten()
+        });
     let geometry = match span.local.as_str() {
         "custom-shape" => drawing::direct(spans, index, DRAW, "enhanced-geometry")
             .first()
             .and_then(|geometry| {
-                attribute(xml, &spans[*geometry], b"draw:type")
+                drawing::fields::read(xml, spans, *geometry, "draw:type")
                     .ok()
                     .flatten()
             }),
@@ -782,24 +786,27 @@ fn drawing(
     } else {
         None
     };
-    let style = field("draw:style-name").and_then(|name| graphics.get(name));
-    let (fill, line) = match (&style, kind) {
-        (Some(tag), DrawingKind::Shape) => {
-            let fill = match attr_in(tag, "draw:fill").as_deref() {
-                Some("none") => Some(None),
-                Some("solid") => attr_in(tag, "draw:fill-color").map(Some),
-                _ => None,
-            };
-            let line = match attr_in(tag, "draw:stroke").as_deref() {
-                Some("none") => Some(None),
-                Some(_) => attr_in(tag, "svg:stroke-color")
-                    .map(|color| Some((color, attr_in(tag, "svg:stroke-width")))),
-                None => None,
-            };
-            (fill, line)
-        },
-        _ => (None, None),
-    };
+    let mut fill = None;
+    let mut line = None;
+    if kind == DrawingKind::Shape
+        && let Some(name) = field("draw:style-name")
+        && let Some(&at) = graphics
+            .get_or_insert_with(|| drawing::fields::graphics(xml, spans))
+            .get(name)
+    {
+        let read = |key| drawing::fields::read(xml, spans, at, key);
+        fill = match read("draw:fill")?.as_deref() {
+            Some("none") => Some(None),
+            Some("solid") => read("draw:fill-color")?.map(Some),
+            _ => None,
+        };
+        line = match read("draw:stroke")?.as_deref() {
+            Some("none") => Some(None),
+            Some(_) => read("svg:stroke-color")?
+                .map(|color| Some((color, read("svg:stroke-width").ok().flatten()))),
+            None => None,
+        };
+    }
     Ok(Drawing {
         kind,
         name: field("draw:name").map(str::to_owned),
@@ -2313,7 +2320,11 @@ fn automatic_styles(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<String>) {
     let names = container.map_or_else(Vec::new, |container| {
         children(spans, container, STYLE, "style")
             .into_iter()
-            .filter_map(|index| attribute(xml, &spans[index], b"style:name").ok().flatten())
+            .filter_map(|index| {
+                drawing::fields::read(xml, spans, index, "style:name")
+                    .ok()
+                    .flatten()
+            })
             .collect()
     });
     (container, names)
@@ -2636,7 +2647,11 @@ fn drawing_names(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<String>> 
         .filter(|(index, span)| {
             span.namespace.as_deref() == Some(DRAW) && super::is_descendant(spans, *index, table)
         })
-        .filter_map(|(_, span)| attribute(xml, span, b"draw:name").ok().flatten())
+        .filter_map(|(i, _)| {
+            drawing::fields::read(xml, spans, i, "draw:name")
+                .ok()
+                .flatten()
+        })
         .collect())
 }
 
@@ -2809,32 +2824,35 @@ pub(crate) fn set_drawing(
         .ok_or_else(|| invalid_error("ODS drawing tag is invalid"))?
         .to_owned();
     let original = tag.clone();
+    let mut set = |key: &str, value: Option<&str>| {
+        drawing::fields::change(&xml, &spans, at, &mut tag, key, value)
+    };
     if let Some(frame) = change.frame {
         validate_geometry(&frame)?;
         for (name, value) in ["svg:x", "svg:y", "svg:width", "svg:height"]
             .iter()
             .zip(frame)
         {
-            tag = set_attr(&tag, name, Some(&cm(value)))?;
+            set(name, Some(&cm(value)))?;
         }
     }
     if let Some(end) = change.end_cell {
         let value = end.map(|(row, column)| address(sheet, (row, column, row, column)));
-        tag = set_attr(&tag, "table:end-cell-address", value.as_deref())?;
+        set("table:end-cell-address", value.as_deref())?;
         if end.is_none() {
-            tag = set_attr(&tag, "table:end-x", None)?;
-            tag = set_attr(&tag, "table:end-y", None)?;
+            set("table:end-x", None)?;
+            set("table:end-y", None)?;
         }
     }
     if let Some(name) = &change.name {
-        let current = attribute(&xml, span, b"draw:name")?;
+        let current = drawing::fields::read(&xml, &spans, at, "draw:name")?;
         if name.is_empty()
             || (current.as_deref() != Some(name.as_str())
                 && drawing_names(&xml, &spans, sheet)?.contains(name))
         {
             return invalid("ODS drawing name is empty or already used on the sheet");
         }
-        tag = set_attr(&tag, "draw:name", Some(name))?;
+        set("draw:name", Some(name))?;
     }
     let mut edits = Vec::new();
     if tag != original {
