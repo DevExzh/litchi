@@ -375,7 +375,7 @@ fn slides_by_layout(
             .map(|(i, (shape, _))| (shape, placeholders_kept + i + 1));
         #[cfg(feature = "pptx")]
         if let Some(slide) = sizes.last_mut() {
-            slide.placeholders = count;
+            slide.placeholders = placeholders.len();
         }
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
@@ -624,12 +624,13 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let more_drawings = have_drawings || link_count != 0;
     #[cfg(feature = "pptx")]
-    let (keep, fits) =
-        if !tables.is_empty() || more_drawings || matched_type || !animations.is_empty() {
-            history::plan(out, &sizes, animations.len() + link_count)
-        } else {
-            (Vec::new(), true)
-        };
+    let (keep, fits) = if !tables.is_empty() || more_drawings || matched_type {
+        history::plan(out, &sizes, animations.len() + link_count)
+    } else if !animations.is_empty() {
+        (Vec::new(), history::fits(out, &sizes))
+    } else {
+        (Vec::new(), true)
+    };
     #[cfg(feature = "pptx")]
     if _selected.is_empty()
         && let Some(selected) = tables.select(out, &mut sizes, keep, !more_drawings)

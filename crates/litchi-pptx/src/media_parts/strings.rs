@@ -27,6 +27,21 @@ pub const CELL: usize = names(
     &[],
 );
 
+/// What the reader charges for `slide`, even above its limit.
+#[must_use]
+pub fn slide(slide: &[u8]) -> Option<usize> {
+    let limits = super::Limits {
+        max_string_bytes: usize::MAX,
+        ..super::Limits::DEFAULT
+    };
+    Some(
+        super::slide_conformance_usage(slide, limits)
+            .ok()?
+            .1
+            .strings,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
