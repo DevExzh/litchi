@@ -253,6 +253,28 @@ timelines, so remove those in Excel first.
 Removing a pivot also removes its cells, their formats and a cache that no
 other pivot uses. Removing an XLSX sheet removes its pivots.
 
+## Chart presets
+
+On DOCX, PPTX, XLSX and XLSB charts, use `preset` with `add` or `set`.
+The names are `minimal`, `dark`, `corporate`, `magazine`, `dashboard`,
+`colorful` and `monochrome` (also `mono`). The keys `theme` and
+`style.preset` are aliases for `preset`.
+
+```sh
+litchi add sales.xlsx /Sheet1 --type chart --prop preset=corporate \
+  --prop title=Sales --prop categories=Jan,Feb --prop 'data=East:8,9;West:5,7'
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop legend=right --prop preset=minimal
+```
+
+The second command keeps a right-hand legend even though `minimal` normally
+hides it. Explicit properties take precedence in either order. A preset
+sets a palette for the first six series or, on a single-series pie or
+doughnut chart, the first six slices. It also sets legend placement, the font
+of an existing title and, where present, axis fonts and gridlines. Classic charts
+also get chart and plot fills, a hidden chart border and a legend font.
+Use `get` or `query` to read the resulting properties. The preset name is
+not stored.
+
 ## Chart plot options
 
 On classic DOCX, PPTX and XLSX charts, use these properties with `add` or
