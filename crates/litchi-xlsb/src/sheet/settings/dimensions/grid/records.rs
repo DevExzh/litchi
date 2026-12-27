@@ -364,7 +364,7 @@ impl Shift<'_> {
                     return Err(self.unknown_result(cell));
                 },
                 k if affected.changed && is_cell_kind(k) => {
-                    effects.cells.insert((effects.sheet, row, get(bytes, 0)?));
+                    effects.insert(row, get(bytes, 0)?);
                 },
                 _ => {},
             }

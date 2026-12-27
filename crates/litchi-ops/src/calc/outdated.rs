@@ -72,64 +72,20 @@ const LOST: &str = "#REF!";
 
 /// Functions whose result is an error if one of their areas was deleted. The
 /// engine takes the error for the only cell of the area.
-const AREA_FUNCTIONS: [&str; 24] = [
-    "SUMIF",
-    "SUMIFS",
-    "COUNTIF",
-    "COUNTIFS",
-    "AVERAGEIF",
-    "AVERAGEIFS",
-    "MATCH",
-    "VLOOKUP",
-    "HLOOKUP",
-    "LOOKUP",
-    "XLOOKUP",
-    "XMATCH",
-    "INDEX",
-    "ROWS",
-    "COLUMNS",
-    "ROW",
-    "COLUMN",
-    "COUNTBLANK",
-    "SUBTOTAL",
-    "RANK",
-    "LARGE",
-    "SMALL",
-    "MEDIAN",
-    "AREAS",
-];
+const AREA_FUNCTIONS: &str = "\
+    SUMIF SUMIFS COUNTIF COUNTIFS AVERAGEIF AVERAGEIFS MATCH VLOOKUP HLOOKUP LOOKUP \
+    XLOOKUP XMATCH INDEX ROWS COLUMNS ROW COLUMN COUNTBLANK SUBTOTAL RANK LARGE SMALL \
+    MEDIAN AREAS";
 
 /// Functions the engine calculates correctly from an error value.
-const VALUE_FUNCTIONS: [&str; 24] = [
-    "SUM",
-    "AVERAGE",
-    "MIN",
-    "MAX",
-    "PRODUCT",
-    "COUNT",
-    "COUNTA",
-    "SUMPRODUCT",
-    "IF",
-    "IFERROR",
-    "AND",
-    "OR",
-    "NOT",
-    "ISERROR",
-    "ISNUMBER",
-    "ABS",
-    "INT",
-    "ROUND",
-    "LEFT",
-    "RIGHT",
-    "MID",
-    "LEN",
-    "TRIM",
-    "UPPER",
-];
+const VALUE_FUNCTIONS: &str = "\
+    SUM AVERAGE MIN MAX PRODUCT COUNT COUNTA SUMPRODUCT IF IFERROR AND OR NOT ISERROR \
+    ISNUMBER ABS INT ROUND LEFT RIGHT MID LEN TRIM UPPER";
 
-fn is_in(names: &[&str], name: &str) -> bool {
+/// Look up a function in a list of names separated by spaces.
+fn is_in(names: &str, name: &str) -> bool {
     names
-        .iter()
+        .split(' ')
         .any(|n| n.eq_ignore_ascii_case(strip_prefix(name)))
 }
 
@@ -160,7 +116,7 @@ fn lost(formula: &str) -> Option<String> {
                         }
                         if ch == ')'
                             && let Some((start, open, true)) = calls.pop()
-                            && is_in(&AREA_FUNCTIONS, &formula[start..open])
+                            && is_in(AREA_FUNCTIONS, &formula[start..open])
                         {
                             formula.replace_range(start..=at, LOST);
                             continue 'again;
@@ -172,8 +128,8 @@ fn lost(formula: &str) -> Option<String> {
             if quote.is_some() || !(ch.is_alphanumeric() || matches!(ch, '_' | '.')) {
                 if ch == '('
                     && word < at
-                    && !is_in(&VALUE_FUNCTIONS, &formula[word..at])
-                    && !is_in(&AREA_FUNCTIONS, &formula[word..at])
+                    && !is_in(VALUE_FUNCTIONS, &formula[word..at])
+                    && !is_in(AREA_FUNCTIONS, &formula[word..at])
                 {
                     return None;
                 }
@@ -185,29 +141,9 @@ fn lost(formula: &str) -> Option<String> {
 }
 
 /// Functions that give the same result without the blank end of an area.
-const SKIP_BLANK_END: [&str; 21] = [
-    "SUM",
-    "AVERAGE",
-    "COUNT",
-    "COUNTA",
-    "MIN",
-    "MAX",
-    "PRODUCT",
-    "MEDIAN",
-    "SUBTOTAL",
-    "SUMIF",
-    "SUMIFS",
-    "AVERAGEIF",
-    "AVERAGEIFS",
-    "MATCH",
-    "VLOOKUP",
-    "IF",
-    "IFERROR",
-    "IFNA",
-    "ROUND",
-    "AND",
-    "OR",
-];
+const SKIP_BLANK_END: &str = "\
+    SUM AVERAGE COUNT COUNTA MIN MAX PRODUCT MEDIAN SUBTOTAL SUMIF SUMIFS AVERAGEIF \
+    AVERAGEIFS MATCH VLOOKUP IF IFERROR IFNA ROUND AND OR";
 
 fn shorten(formula: &str, rows: u32) -> Option<String> {
     const LAST: &str = "1048576";
@@ -220,7 +156,7 @@ fn shorten(formula: &str, rows: u32) -> Option<String> {
             && (ch.is_alphanumeric() || matches!(ch, '_' | '.' | '$'));
         if quote.is_none() && ch == '(' {
             let name = &formula[word..at];
-            if !name.is_empty() && !is_in(&SKIP_BLANK_END, name) {
+            if !name.is_empty() && !is_in(SKIP_BLANK_END, name) {
                 return None;
             }
         }

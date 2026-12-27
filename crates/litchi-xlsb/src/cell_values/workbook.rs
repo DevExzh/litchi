@@ -135,6 +135,7 @@ pub(crate) fn validate_rewritten(workbook: &crate::Workbook, rewritten: &[PackUR
     Ok(())
 }
 
+#[inline(never)]
 fn validate_dependencies(snapshot: &Snapshot, workbook: &crate::Workbook) -> Result<()> {
     for cell in snapshot.cells() {
         let reference = cell.reference();

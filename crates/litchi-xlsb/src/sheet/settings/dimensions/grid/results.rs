@@ -50,8 +50,8 @@ pub(super) struct Effects {
     /// Tab whose stream is read.
     pub(super) sheet: usize,
     pub(super) names: Vec<Name>,
-    /// Formulas that need a new result.
-    pub(super) cells: BTreeSet<ResultCell>,
+    /// Formulas that need a new result, see [`pack`].
+    cells: BTreeSet<u64>,
 }
 
 // Functions of [MS-XLS] 2.5.198.17, which [MS-XLSB] shares. The first group
@@ -474,8 +474,7 @@ impl Graph {
     /// directions soon reach the end of a chain.
     fn spread(&mut self, effects: &mut Effects) {
         const PASSES: usize = 64;
-        // Ordered by column, because an area has few columns but many rows.
-        let mut cells: BTreeSet<_> = effects.cells.iter().map(|&(s, r, c)| (s, c, r)).collect();
+        let cells = &mut effects.cells;
         for pass in 0..=PASSES {
             let mut changed = false;
             let count = self.nodes.len();
@@ -491,7 +490,7 @@ impl Graph {
                         .any(|&n| effects.names.get(n).is_none_or(|n| n.changed))
                     || self.areas[node.areas.clone()]
                         .iter()
-                        .any(|&(a, b, area)| meets(&cells, a, b, area));
+                        .any(|&(a, b, area)| meets(cells, a, b, area));
                 if !node.dirty {
                     continue;
                 }
@@ -503,7 +502,7 @@ impl Graph {
                         }
                     },
                     Target::Cell((s, r, c)) => {
-                        cells.insert((s, c, r));
+                        cells.insert(pack(s, r, c));
                     },
                     Target::Group(_) => {},
                 }
@@ -512,34 +511,83 @@ impl Graph {
                 break;
             }
         }
-        effects.cells = cells.into_iter().map(|(s, c, r)| (s, r, c)).collect();
     }
 }
 
 fn meets(
-    cells: &BTreeSet<(usize, u32, u32)>,
+    cells: &BTreeSet<u64>,
     first: usize,
     last: usize,
     [top, bottom, left, right]: [u32; 4],
 ) -> bool {
-    let mut from = (first, left, top);
-    while let Some(&(s, c, r)) = cells.range(from..).next() {
+    let mut from = pack(first, top, left);
+    while let Some(&cell) = cells.range(from..).next() {
+        let (s, r, c) = unpack(cell);
         if s > last {
             return false;
         }
         from = if c < left {
-            (s, left, top)
+            pack(s, top, left)
         } else if c > right {
-            (s + 1, left, top)
+            pack(s + 1, top, left)
         } else if r < top {
-            (s, c, top)
+            pack(s, top, c)
         } else if r > bottom {
-            (s, c + 1, top)
+            pack(s, top, c + 1)
         } else {
             return true;
         };
     }
     false
+}
+
+/// A cell as one number, ordered by tab, column and row, because an area has
+/// few columns but many rows.
+fn pack(sheet: usize, row: u32, column: u32) -> u64 {
+    ((sheet as u64) << 34) + (u64::from(column) << 20) + u64::from(row)
+}
+
+fn unpack(cell: u64) -> ResultCell {
+    (
+        (cell >> 34) as usize,
+        cell as u32 & 0xf_ffff,
+        (cell >> 20) as u32 & 0x3fff,
+    )
+}
+
+impl Effects {
+    /// Note a formula that needs a new result.
+    pub(super) fn insert(&mut self, row: u32, column: u32) {
+        self.cells.insert(pack(self.sheet, row, column));
+    }
+
+    /// Whether other formulas can depend on what changed.
+    pub(super) fn any(&self) -> bool {
+        !self.cells.is_empty() || self.names.iter().any(|n| n.changed)
+    }
+
+    /// The noted formulas by tab, row and column.
+    pub(super) fn into_cells(self) -> Vec<ResultCell> {
+        let mut cells: Vec<u64> = self
+            .cells
+            .into_iter()
+            .map(|cell| {
+                let (sheet, row, column) = unpack(cell);
+                ((sheet as u64) << 34) + (u64::from(row) << 14) + u64::from(column)
+            })
+            .collect();
+        cells.sort_unstable();
+        cells
+            .into_iter()
+            .map(|n| {
+                (
+                    (n >> 34) as usize,
+                    (n >> 14) as u32 & 0xf_ffff,
+                    n as u32 & 0x3fff,
+                )
+            })
+            .collect()
+    }
 }
 
 #[cold]
@@ -659,5 +707,41 @@ impl Edit {
         }
         self.outdated.clear();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn areas_meet_only_the_cells_inside_them() {
+        let (row, column) = (litchi_sheet::ROWS - 1, litchi_sheet::COLUMNS - 1);
+        let mut effects = Effects::default();
+        effects.insert(row, column);
+        effects.insert(4, 7);
+        effects.sheet = 2;
+        effects.insert(3, 0);
+        let all = [0, row, 0, column];
+        for (first, last, area, want) in [
+            (0, 0, [row, row, column, column], true),
+            (0, 0, [0, row - 1, 8, column], false),
+            (0, 0, [4, 4, 0, 7], true),
+            (0, 0, [5, row, 0, column - 1], false),
+            (0, 1, [3, 3, 0, 0], false),
+            (0, 2, [3, 3, 0, 0], true),
+            (1, 1, all, false),
+            (3, 9, all, false),
+        ] {
+            assert_eq!(
+                meets(&effects.cells, first, last, area),
+                want,
+                "{first} {last} {area:?}"
+            );
+        }
+        assert_eq!(
+            effects.into_cells(),
+            [(0, 4, 7), (0, row, column), (2, 3, 0)]
+        );
     }
 }

@@ -358,7 +358,9 @@ impl Shift<'_> {
         let mut changed = false;
         let mut effects = Effects::default();
         // The names come first, because the cells can depend on them.
-        parts.sort_by_key(|(uri, ..)| uri != &main);
+        if let Some(book) = parts.iter().position(|(uri, ..)| uri == &main) {
+            parts.swap(0, book);
+        }
         let mut sheets = Vec::new();
         for i in 0..self.context.worksheet_names.len() {
             if let Ok(uri) = staged.worksheet(i) {
@@ -431,9 +433,9 @@ impl Shift<'_> {
                     )
                 })?;
             }
-            if !effects.cells.is_empty() || effects.names.iter().any(|n| n.changed) {
+            if effects.any() {
                 self.spread(edit, &sheets, &tables, &main, &mut effects)?;
-                edit.outdated = effects.cells.into_iter().collect();
+                edit.outdated = effects.into_cells();
             }
             let mut calc = edit.staged.workbook()?.calc().clone();
             calc.set_opt(crate::calc::Opts::FULL_ON_LOAD, true)?;
