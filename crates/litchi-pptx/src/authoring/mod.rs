@@ -39,7 +39,7 @@ mod tests;
 pub use model::*;
 pub(crate) use reader::placeholder_family;
 pub use reader::{adjust_hsl, read, read_slide_content, read_slide_content_with_media};
-pub use writer::{assemble, write};
+pub use writer::{assemble, assemble_with_media, write};
 
 /// DrawingML chart data and appearance for native chart frames.
 pub use litchi_drawingml::chart::{authoring as chart, types::LegendPosition};

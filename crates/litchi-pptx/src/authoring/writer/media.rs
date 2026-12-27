@@ -2,7 +2,6 @@
 
 use super::{MediaKind, PartDraft, Writer, file_name, rt};
 use crate::media_parts::{MEDIA_EXTENSION_URI, P14};
-use std::hash::BuildHasher;
 
 impl Writer<'_> {
     pub(super) fn media_xml(
@@ -22,10 +21,14 @@ impl Writer<'_> {
             let id = part.relate(rel_type, target.clone(), true);
             return format!(r#"<a:{tag} r:link="{id}"/>"#);
         }
+        let shared = payload.target.as_ref().filter(|name| {
+            payload.bytes.is_empty()
+                && (self.shared.contains_key(*name) || self.waves.contains_key(*name))
+        });
         let wave = kind == MediaKind::Audio
-            && !payload.bytes.is_empty()
+            && (shared.is_some() || !payload.bytes.is_empty())
             && matches!(payload.content_type.as_str(), "audio/wav" | "audio/x-wav");
-        let target = self.media_target(payload, wave);
+        let target = self.media_target(payload, shared);
         let id = part.relate(rel_type, &target, false);
         if !wave {
             return format!(r#"<a:{tag} r:link="{id}"/>"#);
@@ -38,17 +41,23 @@ impl Writer<'_> {
         )
     }
 
-    fn media_target(&mut self, payload: &crate::authoring::OpaquePayload, wave: bool) -> String {
-        if wave {
-            let key = self.waves.hasher().hash_one(&payload.bytes);
-            if let Some(&index) = self.waves.get(&key) {
-                let (name, content_type, bytes) = &self.media_parts[index];
-                if *content_type == payload.content_type && *bytes == payload.bytes {
-                    return format!("../media/{}", file_name(name));
-                }
+    fn media_target(
+        &mut self,
+        payload: &crate::authoring::OpaquePayload,
+        shared: Option<&String>,
+    ) -> String {
+        let bytes = if let Some(key) = shared {
+            if let Some(&index) = self.waves.get(key) {
+                return format!("../media/{}", file_name(&self.media_parts[index].0));
             }
-            self.waves.insert(key, self.media_parts.len());
-        }
+            self.waves.insert(key.clone(), self.media_parts.len());
+            self.shared
+                .remove(key)
+                .map(|d| d.try_into_vec().unwrap_or_else(|d| d.to_vec()))
+                .unwrap_or_default()
+        } else {
+            payload.bytes.clone()
+        };
         let extension = payload
             .content_type
             .rsplit_once('/')
@@ -65,11 +74,8 @@ impl Writer<'_> {
             .unwrap_or("bin");
         let name = format!("/ppt/media/media{}.{}", self.next_media, extension);
         self.next_media += 1;
-        self.media_parts.push((
-            name.clone(),
-            payload.content_type.clone(),
-            payload.bytes.clone(),
-        ));
+        self.media_parts
+            .push((name.clone(), payload.content_type.clone(), bytes));
         format!("../media/{}", file_name(&name))
     }
 }

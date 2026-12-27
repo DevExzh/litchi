@@ -72,7 +72,7 @@ pub(super) fn assemble(
 ) -> Result<litchi_opc::OpcPackage> {
     let authoring::SourceDeck {
         mut deck,
-        media: _,
+        media,
         document_summary,
         thumbnail,
     } = source;
@@ -118,7 +118,8 @@ pub(super) fn assemble(
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;
     }
     let metadata = deck.metadata.take();
-    let opc = authoring::assemble(deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
+    let opc = authoring::assemble_with_media(deck, media)
+        .map_err(|error| Error::write(FileFormat::Pptx, error))?;
     let audit = xml_minifier::audit::Limits::builder()
         .attributes(recorder.options().limits.max_xml_attributes)
         .map_err(|e| Error::LimitExceeded {

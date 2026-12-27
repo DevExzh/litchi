@@ -126,7 +126,7 @@ impl PartDraft {
 /// Returns an error when the assembled package cannot be serialized or
 /// reopened.
 pub fn write(deck: &Deck) -> Result<crate::Package> {
-    let opc = assemble_parts(deck, Images::Borrowed(&deck.images))?;
+    let opc = assemble_parts(deck, Images::Borrowed(&deck.images), HashMap::new())?;
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes)
         .map_err(|error| write_error(error.to_string()))?;
@@ -139,9 +139,21 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
 /// # Errors
 ///
 /// Returns an error if a part or relationship cannot be constructed.
-pub fn assemble(mut deck: Deck) -> Result<OpcPackage> {
+pub fn assemble(deck: Deck) -> Result<OpcPackage> {
+    assemble_with_media(deck, HashMap::new())
+}
+
+/// Assemble a deck whose media payloads refer to shared parts by target name.
+///
+/// # Errors
+///
+/// Returns an error if a part or relationship cannot be constructed.
+pub fn assemble_with_media(
+    mut deck: Deck,
+    shared: HashMap<String, crate::media_parts::Data>,
+) -> Result<OpcPackage> {
     let images = std::mem::take(&mut deck.images);
-    assemble_parts(&deck, Images::Owned(images))
+    assemble_parts(&deck, Images::Owned(images), shared)
 }
 
 enum Images<'a> {
@@ -164,12 +176,17 @@ impl Images<'_> {
     }
 }
 
-fn assemble_parts<'a>(deck: &'a Deck, images: Images<'a>) -> Result<OpcPackage> {
+fn assemble_parts<'a>(
+    deck: &'a Deck,
+    images: Images<'a>,
+    shared: HashMap<String, crate::media_parts::Data>,
+) -> Result<OpcPackage> {
     let mut writer = Writer {
         deck,
         images,
         media: HashMap::new(),
         media_parts: Vec::new(),
+        shared,
         waves: HashMap::new(),
         embedded_parts: Vec::new(),
         next_media: 1,
@@ -230,7 +247,8 @@ struct Writer<'d> {
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
     media_parts: Vec<(String, String, Vec<u8>)>,
-    waves: HashMap<u64, usize>,
+    shared: HashMap<String, crate::media_parts::Data>,
+    waves: HashMap<String, usize>,
     embedded_parts: Vec<(String, String, Vec<u8>)>,
     next_media: usize,
     next_embedded: usize,

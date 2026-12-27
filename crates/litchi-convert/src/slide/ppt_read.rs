@@ -292,6 +292,9 @@ struct Reader<'p, 'r, 'o> {
     deck_images: Vec<Image>,
     slide_ids: Vec<u32>,
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
+    media: HashMap<String, litchi_pptx::media_parts::Data>,
+    objects_by_id: Option<litchi_ppt::external_media::Collection>,
+    sounds: Option<litchi_ppt::sound_collection::Collection<'p>>,
     retained_media_bytes: usize,
     compact_paths: bool,
     drawing_fields: super::headers::Fields,
@@ -345,6 +348,9 @@ pub(crate) fn read(
         deck_images: Vec::new(),
         slide_ids,
         objects: HashMap::new(),
+        media: HashMap::new(),
+        objects_by_id: None,
+        sounds: None,
         retained_media_bytes: 0,
         compact_paths: false,
         drawing_fields: Default::default(),
@@ -357,7 +363,7 @@ pub(crate) fn read(
     deck.metadata = Some(metadata);
     Ok(super::model::SourceDeck {
         deck,
-        media: Default::default(),
+        media: reader.media,
         document_summary,
         thumbnail,
     })
@@ -1664,9 +1670,25 @@ impl Reader<'_, '_, '_> {
         Ok(())
     }
 
-    fn media_payload(&self, id: u32) -> Option<OpaquePayload> {
-        let media = self.presentation.external_media().ok().flatten()?;
-        let object = media.get(id)?;
+    fn wave_part(&mut self, id: u32) -> Option<String> {
+        let target = format!("/ppt/media/sound{id}.wav");
+        if !self.media.contains_key(&target) {
+            if self.sounds.is_none() {
+                self.sounds = self.presentation.embedded_sounds().ok()?;
+            }
+            let sound = self.sounds.as_ref()?.get(id)?;
+            super::wave::duration(sound.data)?;
+            self.media
+                .insert(target.clone(), sound.data.to_vec().into());
+        }
+        Some(target)
+    }
+
+    fn media_payload(&mut self, id: u32) -> Option<OpaquePayload> {
+        if self.objects_by_id.is_none() {
+            self.objects_by_id = self.presentation.external_media().ok()?;
+        }
+        let object = self.objects_by_id.as_ref()?.get(id)?;
         match object {
             litchi_ppt::external_media::Object::LinkedAudio(value) => Some(OpaquePayload {
                 content_type: match value.kind {
@@ -1690,14 +1712,12 @@ impl Reader<'_, '_, '_> {
             }),
             litchi_ppt::external_media::Object::EmbeddedWav(value) => {
                 let sound_id = value.sound_id?;
-                let sounds = self.presentation.embedded_sounds().ok().flatten()?;
-                let sound = sounds.get(sound_id)?;
-                super::wave::duration(sound.data)?;
+                let target = self.wave_part(sound_id)?;
                 Some(OpaquePayload {
                     content_type: "audio/wav".into(),
-                    bytes: sound.data.to_vec(),
+                    bytes: Vec::new(),
                     media_kind: Some(MediaKind::Audio),
-                    target: None,
+                    target: Some(target),
                 })
             },
             litchi_ppt::external_media::Object::CdAudio(_) => None,
@@ -2873,3 +2893,6 @@ mod tests {
         assert_eq!(spacing(-96), Some(Spacing::Points(1200)));
     }
 }
+
+#[cfg(test)]
+mod shared_sound_tests;
