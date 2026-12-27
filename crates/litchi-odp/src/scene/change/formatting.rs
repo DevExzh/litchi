@@ -404,7 +404,7 @@ impl<'a> Planner<'a> {
                 page, connector, ..
             } = drawing
             {
-                self.connector(*page, None, connector, graphic.as_deref())?;
+                self.connector(*page, None, connector, graphic.as_deref(), [None; 2])?;
             } else if let Change::InsertStyledTextBox {
                 page,
                 text_box,

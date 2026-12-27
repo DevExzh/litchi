@@ -30,6 +30,13 @@ pub enum Change {
         /// Local graphic properties.
         properties: Vec<(GraphicAttribute, String)>,
     },
+    /// Change glue points without replacing existing ID references into groups.
+    #[doc(hidden)]
+    SetMemberSites {
+        object: ObjectRef,
+        connector: Box<Connector>,
+        sites: [Option<u32>; 2],
+    },
     /// Edit the route or label of a connector.
     SetConnector {
         /// Existing line or connector.
@@ -348,19 +355,30 @@ impl<'a> Planner<'a> {
     pub(super) fn change(&mut self, change: &'a Change) -> Result<()> {
         match change {
             Change::AreaFill { .. } => Ok(()),
+            Change::SetMemberSites {
+                object,
+                connector,
+                sites,
+            } => {
+                let shape = self.object(object)?;
+                if shape.kind() != ObjectKind::Connector {
+                    return Err(invalid("expected a connector"));
+                }
+                self.connector(object.page, Some(shape), connector, None, *sites)
+            },
             Change::SetConnector { object, connector } => {
                 let shape = self.object(object)?;
                 if !matches!(shape.kind(), ObjectKind::Line | ObjectKind::Connector) {
                     return Err(invalid("expected a line or connector"));
                 }
-                self.connector(object.page, Some(shape), connector, None)
+                self.connector(object.page, Some(shape), connector, None, [None; 2])
             },
             Change::InsertConnector {
                 page,
                 connector,
                 properties,
             } if properties.is_empty() && self.drawings.is_empty() => {
-                self.connector(*page, None, connector, None)
+                self.connector(*page, None, connector, None, [None; 2])
             },
             Change::SetTableProperties { .. } => {
                 self.tables.push(change);

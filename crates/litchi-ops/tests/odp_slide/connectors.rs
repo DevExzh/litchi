@@ -557,3 +557,59 @@ fn free_line_replay_keeps_marker_kind_and_width_at_the_physical_ends() {
         }
     }
 }
+
+#[test]
+fn side_edits_follow_existing_targets_into_groups() {
+    for f in presentations(&FLAT.replace("<p:notes>", &format!("{SHAPES}<p:notes>"))) {
+        let linked = f
+            .add(
+                FIRST,
+                NewNode::wire("connector")
+                    .with_props(Props::from_wire([
+                        ("from", "3"),
+                        ("to", "4"),
+                        ("fromSide", "right"),
+                        ("toSide", "left"),
+                    ]))
+                    .unwrap(),
+            )
+            .unwrap()
+            .file;
+        let grouped = linked
+            .add(
+                FIRST,
+                NewNode::wire("group")
+                    .with_props(Props::from_wire([("shapes", "3,4")]))
+                    .unwrap(),
+            )
+            .unwrap()
+            .file;
+        for (side, idx) in [("fRomSiDe", "fromIdx"), ("ToSide", "toIdx")] {
+            let next = grouped
+                .set(PATH, Props::from_wire([(side, "top")]))
+                .unwrap();
+            check(&next, PATH, idx, "0");
+            let same = next.set(PATH, Props::from_wire([(side, "top")])).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), next.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn transformed_member_side_refusals_preserve_the_independent_name() {
+    let markup = r#"<d:g d:transform="rotate (1)"><d:g><d:rect d:id="A" svg:x="2cm" svg:y="1cm" svg:width="3cm" svg:height="3cm"/></d:g></d:g><d:connector d:start-shape="A" d:start-glue-point="2" svg:x1="0cm" svg:y1="1cm" svg:x2="9cm" svg:y2="2cm"/>"#;
+    for file in presentations(&FLAT.replace("<p:notes>", &format!("{markup}<p:notes>"))) {
+        let props = Props::from_wire([("fRomSiDe", "top"), ("name", "Kept")]);
+        let mut cmd = set("name", "Kept");
+        cmd.props = Some(props);
+        let err = file.apply(&cmd).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("fRomSiDe"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let next = file.batch_with([cmd.clone()], &opts).unwrap();
+            check(next.file(), PATH, "name", "Kept");
+            check(next.file(), PATH, "fromSide", "bottom");
+        }
+    }
+}
