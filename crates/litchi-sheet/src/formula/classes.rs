@@ -28,6 +28,7 @@ mod ftab {
     pub(super) const CHOOSE: u16 = 100;
     pub(super) const HLOOKUP: u16 = 101;
     pub(super) const VLOOKUP: u16 = 102;
+    pub(super) const CELL: u16 = 125;
     pub(super) const T: u16 = 130;
     pub(super) const N: u16 = 131;
     pub(super) const INDIRECT: u16 = 148;
@@ -195,11 +196,10 @@ impl Slot {
     /// Whether `function` calculates once for each value of an array.
     fn passes_arrays(self, function: &Biff8Function, class: Class) -> bool {
         match function.index {
-            ftab::VLOOKUP | ftab::HLOOKUP => false,
+            ftab::VLOOKUP | ftab::HLOOKUP | ftab::CELL | ftab::HYPERLINK | ftab::IFERROR => false,
             ftab::OFFSET | ftab::INDIRECT => {
                 matches!(self.takes, Takes::Array | Takes::Inner | Takes::Operand)
             },
-            ftab::IFERROR => false,
             _ => {
                 function.returns == Class::Value
                     && class == Class::Array

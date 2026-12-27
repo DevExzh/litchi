@@ -33,6 +33,18 @@ fn classes_follow_the_formula_owner_and_nested_calls() {
     let list = Slot::root(true, false);
     let name = Slot::root(true, true);
     for (root, origin, text, expected) in [
+        (
+            name,
+            None,
+            "CELL(Data!$A$1,Data!$A$1)",
+            &[0x5a, 0x3a, 0x62][..],
+        ),
+        (
+            name,
+            None,
+            "HYPERLINK(Data!$A$1,Data!$A$1)",
+            &[0x5a, 0x7a, 0x62],
+        ),
         (cell, None, "SUM(ABS(A1:A2))", &[0x45, 0x41][..]),
         (array, None, "SUM(ABS(A1:A2))", &[0x65, 0x61]),
         (array, Some((0, 0)), "SUM(ABS(A1:A2))", &[0x6d, 0x61]),
