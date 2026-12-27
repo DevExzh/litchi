@@ -191,3 +191,18 @@ fn a_late_native_history_failure_names_the_first_item_over_budget() {
     assert_eq!(error.item(), Some(39));
     assert_eq!(source.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn reverting_every_slide_across_the_boundary_restores_the_original_zip() {
+    let source = deck(40);
+    let before = source.to_bytes().unwrap();
+    let items = ["changed", "before"]
+        .into_iter()
+        .flat_map(|value| (1..=40).map(move |i| set(i, value)))
+        .collect::<Vec<_>>();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = source.batch(&items, mode).unwrap();
+        assert!(!commit.diagnostics().changed());
+        assert_eq!(commit.file().to_bytes().unwrap(), before);
+    }
+}

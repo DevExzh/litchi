@@ -160,10 +160,13 @@ impl Commit {
     }
 }
 impl Editable {
-    pub(crate) fn same_content(&self, other: &Self) -> Result<bool> {
+    pub(crate) fn same_content(&self, other: &Self, resumed: bool) -> Result<bool> {
         match (self, other) {
             (Self::Source(left), Self::Source(right)) => Ok(left.same_content(right)?),
             (Self::Eager(left), Self::Eager(right)) => Ok(left.same_content(right)?),
+            (Self::Source(left), Self::Eager(right)) if resumed => {
+                Ok(left.same_eager_content(right)?)
+            },
             _ => Ok(false),
         }
     }

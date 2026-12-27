@@ -341,6 +341,8 @@ struct PptxState {
     promotion: OnceLock<Mutex<Option<pptx::source::Package>>>,
     /// Current native revision, including slide topology, order and text overlays.
     revision: Option<pptx::source::Package>,
+    /// Compare across source and eager owners if a wide edit is later reversed.
+    resumed: bool,
     /// Explicit signature removal never replaces the original source cache.
     unsigned_promotion: OnceLock<Mutex<Option<Arc<pptx::Package>>>>,
     /// The last table a coalesced cell batch read on this handle: its slide,
@@ -589,9 +591,14 @@ impl Pptx {
     }
 
     fn adopt_eager(&self, package: Arc<pptx::Package>) -> Self {
+        self.adopt_opened(package, self.0.resumed)
+    }
+
+    fn adopt_opened(&self, package: Arc<pptx::Package>, resumed: bool) -> Self {
         let source_guard = self.eager_source_guard();
         Self(Opened::new(PptxState {
             owner: PptxOwner::Eager(package),
+            resumed,
             source_guard,
             metadata: self.0.metadata.clone(),
             retain_source: self.0.retain_source,
@@ -653,6 +660,7 @@ impl Pptx {
         Self(Opened::new(PptxState {
             owner,
             source_guard: None,
+            resumed: false,
             metadata,
             retain_source: options.retain_source,
             one_shot: options.one_shot.clone(),
@@ -716,6 +724,7 @@ impl Pptx {
             metadata_package: OnceLock::new(),
             promotion: OnceLock::new(),
             revision: Some(revision),
+            resumed: false,
             unsigned_promotion: OnceLock::new(),
             cells: Mutex::new(None),
             notes: Mutex::new(None),

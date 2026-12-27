@@ -20,6 +20,10 @@ pub(super) fn slide_limit(error: &Error) -> bool {
 }
 
 impl Pptx {
+    pub(crate) fn resumed(&self) -> bool {
+        self.0.resumed
+    }
+
     pub(super) fn commit_story_text_edits(
         &self,
         groups: &[(usize, Vec<TextAssignment<'_>>)],
@@ -46,7 +50,7 @@ impl Pptx {
             return Err(error);
         }
         let source = self.editable_owner_for_write()?;
-        Ok(self.adopt_eager(self.eager_base(&source)?))
+        Ok(self.adopt_opened(self.eager_base(&source)?, true))
     }
 
     pub(super) fn set_across_slides(

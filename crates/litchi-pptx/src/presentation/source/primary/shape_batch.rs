@@ -9,6 +9,66 @@ enum Change<'a> {
 }
 
 impl super::Package {
+    /// Check a possible cancellation after exhausting the slide overlay budget.
+    #[doc(hidden)]
+    pub fn same_eager_content(&self, other: &crate::Package) -> Result<bool> {
+        self.check()?;
+        let opc = other.opc()?;
+        let source = &self.owner.package;
+        let root = self.owner._presentation.source_partname();
+        if self.root.as_bytes() != opc.get_part(root)?.blob()
+            || source.non_part_members() != opc.non_part_members()
+        {
+            return Ok(false);
+        }
+        // Check the same part identities, relationships and payloads as
+        // the opened package proof, reading only one source part at a time.
+        let payload = |name: &super::PackURI, kind: &str, rels: &litchi_opc::Relationships| {
+            let part = opc.get_part(name).ok()?;
+            (part.partname() == name
+                && part.content_type() == kind
+                && rels.same_entries(part.rels()))
+            .then(|| part.blob())
+        };
+        if let Some(revision) = &self.topology {
+            let parts = revision.prepared.iter_parts()?;
+            if parts.len() != opc.part_count() || !revision.prepared.rels().same_entries(opc.rels())
+            {
+                return Ok(false);
+            }
+            for part in parts {
+                if payload(part.partname(), part.content_type(), part.rels())
+                    != Some(part.data()?.as_bytes())
+                {
+                    return Ok(false);
+                }
+            }
+        } else {
+            if source.iter_parts().count() != opc.part_count()
+                || !source.rels().same_entries(opc.rels())
+            {
+                return Ok(false);
+            }
+            for part in source.iter_parts() {
+                let name = part.partname();
+                let data;
+                let bytes = if name == root {
+                    self.root.as_bytes()
+                } else if let Some(overlay) = self.overlays.iter().find(|s| &s.part_uri == name) {
+                    overlay.xml.as_bytes()
+                } else {
+                    data = part.data()?;
+                    data.as_bytes()
+                };
+                if payload(name, part.content_type(), part.rels()) != Some(bytes) {
+                    return Ok(false);
+                }
+            }
+        }
+        self.check()?;
+        Ok(true)
+    }
+
     /// Whether another distinct slide would exceed this revision's overlay budget.
     #[doc(hidden)]
     #[must_use]
