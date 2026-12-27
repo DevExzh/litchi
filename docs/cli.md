@@ -206,7 +206,6 @@ have a theme.
 
 Use `add --type pivottable` on an XLSX or XLSB sheet to
 [create a pivot table](guide/editing.md#creating-a-pivot-table-in-xlsx-or-xlsb).
-Changing or removing an existing pivot table requires XLSX.
 For example, to group a sales range by region and year, run
 
 ```sh
@@ -217,9 +216,9 @@ litchi add sales.xlsx /Report --type pivottable --prop 'source=Orders!A1:C101' \
 For an existing XLSX or XLSB pivot such as `/Sheet2/pivottable[1]`, `get` lists the
 source, row and column fields, page filters and `Field:aggregate` values.
 `dataFieldNumberFormats` lists stored number format IDs in value order,
-with an empty entry for an unspecified format. In XLSX, use `set` to change the name,
+with an empty entry for an unspecified format. Use `set` to change the name,
 style, headers, stripes, totals, grand total caption, blank rows or layout.
-Renaming requires a workbook without charts, slicers or timelines.
+Renaming may require removing dependent charts, slicers or timelines first.
 `blankRows=true` requires a row axis and applies to its outermost field.
 `subtotals` changes the outermost field of each axis. Use `defaultSubtotal`
 instead to change every row and column field. `layout=classic` enables
@@ -233,7 +232,7 @@ local worksheet range. They set `refreshOnLoad` on the shared cache.
 Field subtotal items change immediately. Saved cells, row and column items,
 and cache records stay unchanged until the spreadsheet application refreshes
 the report. You can also
-[change the source, fields, values and position](guide/editing.md#changing-or-removing-an-xlsx-pivot-table)
+[change the source, fields, values and position](guide/editing.md#changing-or-removing-a-pivot-table-in-xlsx-or-xlsb)
 or remove the pivot. These changes write the saved cells again.
 
 For a Numbers cell, `set --prop value=42.5` assigns text. To write a number

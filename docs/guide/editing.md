@@ -74,8 +74,7 @@ anything is written; a write never applies part of a change.
 
 ## Creating a pivot table in XLSX or XLSB
 
-Both formats support creating and reading pivot tables. Changing or removing
-an existing pivot table is available only in XLSX.
+Both formats support creating, reading, changing and removing pivot tables.
 
 Add the report to the destination sheet. The source needs a header row
 with nonempty headings and at least one data row. A repeated heading is
@@ -128,12 +127,19 @@ If an XLSX or XLSB pivot would take a command over its 32 MiB label budget,
 only the name, cache ID and location are shown, so filters on other
 properties do not match it.
 
-## Changing or removing an XLSX pivot table
+## Changing or removing a pivot table in XLSX or XLSB
+
+In XLSB, you can change presentation settings on existing reports. Changes to
+fields, values, source or position require a report and cache that Litchi
+can reproduce from the current source. If the cache is stale or the report
+has additional records, Litchi refuses the change to preserve them. Removing
+a report leaves the source cells, the gap below the filters and any cache
+used by another report intact.
 
 Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or
 `position` writes the report again from the present source cells. Everything
 you do not name stays, including captions, number formats and the order of the
-items. This also works on pivots that Excel saved.
+items. In XLSX this also works on pivots that Excel saved.
 
 ```rust
 use litchi::{keys::pivottable, props};
@@ -168,7 +174,7 @@ refuse both its change and its removal. Litchi cannot remove slicers and
 timelines, so remove those in Excel first.
 
 Removing a pivot also removes its cells, their formats and a cache that no
-other pivot uses. Removing a sheet removes its pivots.
+other pivot uses. Removing an XLSX sheet removes its pivots.
 
 ## Chart plot options
 
