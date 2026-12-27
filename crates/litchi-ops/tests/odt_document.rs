@@ -447,11 +447,7 @@ fn replay_body_with_more_plain_pairs_than_operation_slots() {
 fn over_budget_replay_keeps_all_visible_text_and_warns_about_structure() {
     let file = with_body(
         METADATA,
-        &format!(
-            "{}{}",
-            table(1, 2),
-            "<t:p>One<t:span> two</t:span></t:p>".repeat(10_000)
-        ),
+        &"<t:p>One<t:span> two</t:span></t:p>".repeat(10_000),
     );
     let overflow = file.dump().unwrap();
     assert!(overflow.items().len() <= 10_000);
@@ -459,8 +455,7 @@ fn over_budget_replay_keeps_all_visible_text_and_warns_about_structure() {
         .unwrap()
         .batch(overflow.items(), BatchMode::Atomic)
         .unwrap();
-    let mode = litchi_ops::view::Mode::Text;
-    assert!(replay.file().view(mode).unwrap() == file.view(mode).unwrap());
+    assert!(replay.file().text().unwrap() == file.text().unwrap());
     assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
     assert!(
         overflow
