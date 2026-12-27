@@ -5,7 +5,9 @@ use super::{
     Result, STANDARD, TargetMode, image_type, part, relate, rt,
 };
 use std::collections::HashSet;
+mod embedded;
 mod references;
+mod svg;
 pub(super) use references::capture;
 use std::borrow::Cow;
 
@@ -116,25 +118,25 @@ pub(super) fn check<'a>(
                 };
                 let data = STANDARD.decode(data).map_err(|_| bad())?;
                 if kind == "embeddings" {
-                    if !embedded(ext, ct, &data) {
+                    if !embedded::admits(ext, ct, &data) {
                         return Err(bad());
                     }
-                } else if ext != "svg"
-                    && litchi_docx::ImageFormat::detect_from_bytes(&data)
-                        .is_none_or(|format| format.mime_type() != ct)
-                {
-                    return Err(bad());
-                }
-                if ext == "svg"
-                    && (!litchi_docx::document::NewPicture::is_svg(&data)
+                } else if ext == "svg" {
+                    if !litchi_docx::document::NewPicture::is_svg(&data)
+                        || !svg::is_contained(&data)
                         || litchi_opc::validate_source_xml_bytes(
                             &part(key)?,
                             &data,
                             Default::default(),
                         )
-                        .is_err())
+                        .is_err()
+                    {
+                        return Err(error(key, "invalid SVG payload"));
+                    }
+                } else if litchi_docx::ImageFormat::detect_from_bytes(&data)
+                    .is_none_or(|format| format.mime_type() != ct)
                 {
-                    return Err(error(key, "invalid SVG payload"));
+                    return Err(bad());
                 }
                 if let Some(opc) = opc.as_deref_mut() {
                     opc.try_add_part(Box::new(BlobPart::new(part(key)?, ct.to_owned(), data)))
@@ -268,75 +270,25 @@ pub(super) fn check<'a>(
 }
 
 fn allowed_link(link: &str) -> bool {
+    web_link(link)
+        || link
+            .get(..12)
+            .is_some_and(|start| start.eq_ignore_ascii_case("about:blank?"))
+            && !link.contains(BREAKS)
+}
+
+const BREAKS: [char; 4] = ['\\', '\r', '\n', '\0'];
+
+fn web_link(link: &str) -> bool {
     let Some((scheme, rest)) = link.split_once(':') else {
         return false;
     };
-    !link.contains(['\\', '\r', '\n', '\0'])
+    !link.contains(BREAKS)
         && match scheme.to_ascii_lowercase().as_str() {
             "https" | "http" => rest
                 .strip_prefix("//")
                 .is_some_and(|s| !s.is_empty() && !s.starts_with('/')),
             "mailto" => rest.contains('@'),
-            "about" => rest.starts_with("blank?"),
             _ => false,
         }
-}
-
-// Replay only a known file family, with its own signature and directory.
-// A package renamed from a macro-enabled format remains ineligible.
-fn embedded(ext: &str, ct: &str, data: &[u8]) -> bool {
-    if !super::super::ole::content::matches_type(ext, ct) {
-        return false;
-    }
-    let expected = match ext {
-        "docx" => super::ct::WML_DOCUMENT_MAIN,
-        "xlsx" => super::ct::SML_SHEET_MAIN,
-        "pptx" => super::ct::PML_PRESENTATION_MAIN,
-        "doc" | "xls" | "ppt" | "bin" => {
-            let Ok(ole) = litchi_cfb::OleFile::open_slice(data, Default::default()) else {
-                return false;
-            };
-            let mut found = false;
-            for path in ole.list_streams() {
-                if path.iter().any(|name| {
-                    name.to_ascii_lowercase().contains("vba") || name.eq_ignore_ascii_case("macros")
-                }) {
-                    return false;
-                }
-                if let [stream] = path.as_slice() {
-                    found |= matches!(
-                        (ext, stream.as_str()),
-                        ("doc", "WordDocument")
-                            | ("xls", "Workbook" | "Book")
-                            | ("ppt", "PowerPoint Document")
-                            | ("bin", "Equation Native")
-                    );
-                }
-            }
-            return found;
-        },
-        _ => return false,
-    };
-    let Ok(limits) = litchi_opc::SourceLimits::builder()
-        .max_total_part_bytes(64 * 1024 * 1024)
-        .and_then(|l| l.build())
-    else {
-        return false;
-    };
-    let Ok(pkg) = OpcPackage::from_bytes(data, limits) else {
-        return false;
-    };
-    let safe = |r: &litchi_opc::Relationship| !r.is_external() || allowed_link(r.target_ref());
-    pkg.main_document_part()
-        .is_ok_and(|p| p.content_type() == expected)
-        && pkg.rels().iter().all(safe)
-        && pkg.iter_parts().all(|p| {
-            let ty = p.content_type().to_ascii_lowercase();
-            !ty.contains("macro")
-                && !ty.contains("vba")
-                && !ty.contains("activex")
-                && !ty.contains("oleobject")
-                && !p.partname().as_str().to_ascii_lowercase().contains("vba")
-                && p.rels().iter().all(safe)
-        })
 }

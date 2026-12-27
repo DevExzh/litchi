@@ -315,3 +315,6 @@ mod water;
 
 #[path = "docx_story_dumps/discovery.rs"]
 mod discovery;
+
+#[path = "docx_story_dumps/payloads.rs"]
+mod payloads;

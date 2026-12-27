@@ -1,7 +1,7 @@
 use super::{BatchMode, NS, blank, import, modify, paragraph, sample};
 use serde_json::{Value, json};
 
-fn refuses(props: Value, key: &str, reason: &str) {
+pub(super) fn refuses(props: Value, key: &str, reason: &str) {
     let mut a = import(props);
     let mut add = litchi_ops::BatchItem::new("add");
     add.parent = Some("/body".into());

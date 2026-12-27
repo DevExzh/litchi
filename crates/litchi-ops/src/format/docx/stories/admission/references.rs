@@ -287,6 +287,10 @@ impl<'a> Graph<'a> {
             if !capture && uri == WORD {
                 if name == "bookmarkStart" {
                     self.mark(key, format!("bookmark/{owner}/{}", record?), DEFINED | USED)?;
+                } else if name == "bookmarkEnd" {
+                    // Each end closes one start, which can be in another block.
+                    self.mark(key, format!("end/{owner}/{}", record?), DEFINED | USED)?;
+                    self.mark(key, format!("bookmark/{owner}/{}", record?), USED)?;
                 }
                 if let Some(&(_, note, define)) = NOTES.iter().find(|r| r.0 == name) {
                     let id = record?;
@@ -294,10 +298,12 @@ impl<'a> Graph<'a> {
                         if depth != 1 || note != kind {
                             return None;
                         }
-                        if !separator || note == "comments" {
-                            entries += 1;
-                            self.mark(key, format!("{note}:{id}"), DEFINED)?;
-                        }
+                        // Nothing refers to a separator, but its number is
+                        // taken all the same.
+                        let ordinary = !separator || note == "comments";
+                        entries += usize::from(ordinary);
+                        let flags = if ordinary { DEFINED } else { DEFINED | USED };
+                        self.mark(key, format!("{note}:{id}"), flags)?;
                     } else {
                         if owner != "body" {
                             return None;
