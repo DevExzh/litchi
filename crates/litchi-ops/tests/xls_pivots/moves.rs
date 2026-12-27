@@ -221,3 +221,12 @@ fn a_table_that_feeds_a_pivot_is_not_left_behind_by_its_rows() {
     }
     add("row", 9).unwrap();
 }
+
+#[test]
+fn consolidation_sources_of_a_worksheet_do_not_block_row_edits() {
+    // Sheet 4 consolidates Source_A_015!A1:B3, which is sheet 2.
+    let file = open("microsoft-office/excel/excel-metadata.xls");
+    for axis in ["row", "column"] {
+        file.add("/sheet[2]", at(NewNode::wire(axis), 1)).unwrap();
+    }
+}

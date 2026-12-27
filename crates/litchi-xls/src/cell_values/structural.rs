@@ -2237,10 +2237,17 @@ fn patch_workbook_dependencies(
         ));
     }
     let mut current_book_is_self = false;
-    // The pivot caches of the globals come before every worksheet table.
+    // Pivot caches lie in the globals. The same records on a worksheet are the
+    // sources of its consolidation.
+    let first_sheet = bounds
+        .iter()
+        .map(|b| b.position as usize)
+        .min()
+        .unwrap_or(0);
     let mut named = false;
     for (position, record) in records.iter().enumerate() {
-        named |= record.kind == DCON_NAME;
+        let global = record.start < first_sheet;
+        named |= global && record.kind == DCON_NAME;
         let continued = records
             .get(position + 1)
             .is_some_and(|next| next.kind == CONTINUE);
@@ -2337,6 +2344,7 @@ fn patch_workbook_dependencies(
                     &target_name,
                 )?;
             },
+            DCON_REF if !global => {},
             kind @ (SX_VIEW | DCON_REF | pivots::TABLE_11 | pivots::TABLE_12) => {
                 let on_tab = target.contains(&record.start);
                 let payload = &mut workbook[payload_start..record.end];

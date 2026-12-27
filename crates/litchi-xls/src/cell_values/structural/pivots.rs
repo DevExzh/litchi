@@ -153,43 +153,104 @@ pub(super) fn rename_sources(
     let records: Vec<RawRecord> = raw_records(&workbook[..first_sheet])?;
     let mut replaced = String::new();
     let mut forms = restore.split_terminator(' ');
-    // Later records first, so that the offsets of the others stay valid.
-    for record in records.iter().rev() {
-        if !matches!(
-            record.kind,
-            DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
-        ) {
-            continue;
+    // One splice for all sources on either side of the shared strings, whose
+    // index needs its own correction. Later bytes first keeps offsets valid.
+    for group in records.split(|r| r.kind == super::super::SST).rev() {
+        let mut span: Option<(usize, usize)> = None;
+        let mut bytes = Vec::new();
+        for record in group.iter().filter(|r| {
+            matches!(
+                r.kind,
+                DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
+            )
+        }) {
+            let payload = &workbook[record.start + 4..record.end];
+            let Some((at, _)) =
+                sheet_of(record.kind, payload).filter(|(_, s)| equivalent(s, before))
+            else {
+                continue;
+            };
+            replaced.extend(
+                payload[at..]
+                    .iter()
+                    .filter_map(|b| char::from_u32(0x100 + u32::from(*b))),
+            );
+            replaced.push(' ');
+            let text = match forms.next() {
+                Some(form) => form.chars().map(|c| c as u8).collect(),
+                None => encode_bound_name(&format!("\u{2}{after}"))?,
+            };
+            let mut data = payload[..at - 2].to_vec();
+            let units = 1 + after.encode_utf16().count() as u16;
+            data.extend_from_slice(&units.to_le_bytes());
+            data.extend_from_slice(&text);
+            if !sheet_of(record.kind, &data).is_some_and(|(_, s)| equivalent(&s, after)) {
+                return Err(Error::PatchConflict {
+                    operation: "rename sheet",
+                    reason: "stale pivot source",
+                });
+            }
+            let (start, end) = span.unwrap_or((record.start, record.start));
+            bytes.extend_from_slice(&workbook[end..record.start]);
+            bytes.extend_from_slice(&record.kind.to_le_bytes());
+            bytes.extend_from_slice(&(data.len() as u16).to_le_bytes());
+            bytes.extend_from_slice(&data);
+            span = Some((start, record.end));
         }
-        let payload = &workbook[record.start + 4..record.end];
-        let Some((at, _)) = sheet_of(record.kind, payload).filter(|(_, s)| equivalent(s, before))
-        else {
-            continue;
-        };
-        replaced.extend(
-            payload[at..]
-                .iter()
-                .map(|b| char::from_u32(0x100 + u32::from(*b)).unwrap_or(' ')),
-        );
-        replaced.push(' ');
-        let text = match forms.next() {
-            Some(form) => form.chars().map(|c| c as u8).collect(),
-            None => encode_bound_name(&format!("\u{2}{after}"))?,
-        };
-        let mut data = payload[..at - 2].to_vec();
-        let units = 1 + after.encode_utf16().count() as u16;
-        data.extend_from_slice(&units.to_le_bytes());
-        data.extend_from_slice(&text);
-        if !sheet_of(record.kind, &data).is_some_and(|(_, s)| equivalent(&s, after)) {
-            return Err(Error::PatchConflict {
-                operation: "rename sheet",
-                reason: "stale pivot source",
-            });
+        if let Some((start, end)) = span {
+            replace_range_and_adjust_bounds(workbook, start, end, &bytes)?;
         }
-        let mut replacement = record.kind.to_le_bytes().to_vec();
-        replacement.extend_from_slice(&(data.len() as u16).to_le_bytes());
-        replacement.extend_from_slice(&data);
-        replace_range_and_adjust_bounds(workbook, record.start, record.end, &replacement)?;
     }
     Ok(replaced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(kind: u16, data: &[u8]) -> Vec<u8> {
+        let mut bytes = kind.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(data);
+        bytes
+    }
+
+    #[test]
+    fn a_rename_reaches_every_source_and_restores_each_spelling() {
+        let bof = record(0x0809, &[0, 6, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let eof = record(0x000a, &[]);
+        let source = |name: &[u8], tail: &[u8]| {
+            let mut data = vec![0, 0, 3, 0, 1, 2, name.len() as u8 + 1, 0, 0, 2];
+            data.extend_from_slice(name);
+            data.extend_from_slice(tail);
+            record(DCON_REF_RECORD_TYPE, &data)
+        };
+        let mut globals = [
+            bof.clone(),
+            record(0x0085, b"\0\0\0\0\0\0\x04\0Data"),
+            source(b"Data", b"\0"),
+            source(b"Other", b""),
+            source(b"DATA", b""),
+            eof.clone(),
+        ]
+        .concat();
+        let position = globals.len() as u32;
+        let at = bof.len() + 4;
+        globals[at..at + 4].copy_from_slice(&position.to_le_bytes());
+        let original = [globals, bof, eof].concat();
+        let mut workbook = original.clone();
+        let replaced = rename_sources(&mut workbook, "Data", "Long name", "").unwrap();
+        let names = |bytes: &[u8]| {
+            raw_records(bytes)
+                .unwrap()
+                .iter()
+                .filter_map(|r| sheet_of(r.kind, &bytes[r.start + 4..r.end]))
+                .map(|(_, name)| name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&workbook), ["Long name", "Other", "Long name"]);
+        assert_eq!(names(&original), ["Data", "Other", "DATA"]);
+        rename_sources(&mut workbook, "Long name", "Data", &replaced).unwrap();
+        assert!(workbook == original);
+    }
 }
