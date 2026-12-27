@@ -12,9 +12,12 @@ pub(super) enum Mark {
     Paragraph,
 }
 
-/// Adjacent notes usually share all three formats. Keep one previous value
-/// per role, so documents with many distinct styles need no lookup table.
-pub(super) struct CachedMark {
+/// Bound the cache even when every note has a different format. Size
+/// selects a slot, then the full style and direct properties must match.
+#[derive(Default)]
+pub(super) struct Formats([Option<Box<CachedMark>>; 32]);
+
+struct CachedMark {
     style: Option<usize>,
     direct: RunProps,
     format: Arc<CharacterFormatting>,
@@ -28,7 +31,9 @@ impl Writer<'_, '_, '_> {
         direct: &RunProps,
         location: Location,
     ) -> Result<Arc<CharacterFormatting>> {
-        if let Some(last) = &self.note_formats[role as usize]
+        let cache = &self.note_formats[role as usize].0;
+        let slot = usize::from(direct.size.unwrap_or(0)) % cache.len();
+        if let Some(last) = &cache[slot]
             && last.style == style
             && last.direct == *direct
         {
@@ -47,7 +52,7 @@ impl Writer<'_, '_, '_> {
         }
         let format = Arc::new(format);
         if reusable {
-            self.note_formats[role as usize] = Some(Box::new(CachedMark {
+            self.note_formats[role as usize].0[slot] = Some(Box::new(CachedMark {
                 style,
                 direct: direct.clone(),
                 format: Arc::clone(&format),
@@ -109,4 +114,43 @@ impl Writer<'_, '_, '_> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn alternating_notes_reuse_a_format_without_mixing_direct_properties() {
+    use super::{Cascade, Document, Ledger, Recorder};
+    let model = Document::default();
+    let options = crate::Options::new();
+    let mut writer = Writer {
+        model: &model,
+        recorder: &mut Recorder::new(&options),
+        builder: litchi_doc::Builder::new(),
+        style_slots: Vec::new(),
+        cascade: Cascade::new(&model),
+        note_formats: Default::default(),
+        cp: 0,
+        bookmark_starts: Vec::new(),
+        pictures: Vec::new(),
+        reported: Vec::new(),
+        pending_equations: Vec::new(),
+        lost: Ledger::default(),
+        comment_ranges: Default::default(),
+    };
+    let mut mark = |size, bold| {
+        let props = RunProps {
+            size: Some(size),
+            bold,
+            ..Default::default()
+        };
+        writer
+            .note_format(Mark::Reference, None, &props, Location::Document)
+            .unwrap()
+    };
+    let first = mark(22, None);
+    let second = mark(28, None);
+    assert_eq!(second.font_size, Some(28));
+    assert!(Arc::ptr_eq(&first, &mark(22, None)));
+    assert_eq!(mark(54, None).font_size, Some(54));
+    assert_eq!(mark(22, Some(true)).bold, Some(true));
+    assert_eq!(mark(22, None).bold, None);
 }

@@ -397,7 +397,7 @@ struct Writer<'m, 'r, 'o> {
     /// The DOC style index of each model style.
     style_slots: Vec<Option<u16>>,
     cascade: Cascade<'m>,
-    note_formats: [Option<Box<notes::CachedMark>>; 3],
+    note_formats: [notes::Formats; 3],
     /// The main-story character position of the next character.
     cp: u32,
     /// Open bookmarks: (id, name, start).
