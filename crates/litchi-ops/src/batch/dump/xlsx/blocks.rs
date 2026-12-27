@@ -1,7 +1,7 @@
 //! Preserve the cells when individual formatted sets would retain a copy
 //! of the worksheet for every change, or exhaust the command count.
 use super::{BatchItem, Key, Out, Props, SemanticLimits};
-use super::{Omissions, order, row_sheet, sheet_number, trial};
+use super::{order, row_sheet, trial};
 use litchi_sheet::Cell;
 
 fn cell(path: Option<&str>) -> Option<(&str, &str)> {
@@ -13,7 +13,11 @@ fn cell(path: Option<&str>) -> Option<(&str, &str)> {
 /// When plain assignments do not replay, try a single native edit per
 /// block instead. Only the transaction's staging and target limits affect
 /// block boundaries. The batch trial decides whether the result fits.
-pub(super) fn prepare(out: &mut Out, extra: usize, omitted: &mut Omissions) -> Option<usize> {
+pub(super) fn prepare(
+    out: &mut Out,
+    extra: usize,
+    styles: &mut Vec<BatchItem<'static>>,
+) -> Option<usize> {
     let limit = SemanticLimits::default().max_operations();
     let crowded = out.items.len() + extra > limit;
     if (!crowded && !order::near_limit(&out.items))
@@ -26,33 +30,44 @@ pub(super) fn prepare(out: &mut Out, extra: usize, omitted: &mut Omissions) -> O
     if !order::near_limit(&out.items) || trial::accepts(out.format, &out.items) {
         return None;
     }
-    // The values have priority over their formatting. A full worksheet
-    // can fit without the styles even when publication of both failed.
-    let mut changed = false;
-    out.items.retain_mut(|item| {
-        if item.kind.as_deref() != Some("cells") {
-            return true;
-        }
-        let Some(fields) = &mut item.props else {
-            return false;
-        };
-        let len = fields.len();
-        fields.retain(&mut |k, _| {
-            k.ends_with(".value") || k.ends_with(".formula") || k.ends_with(".type")
-        });
-        if fields.len() != len {
-            changed = true;
-            let sheet = item.path.as_deref().and_then(sheet_number).unwrap_or(0);
-            omitted.note(sheet, "cell formatting");
-        }
-        !fields.is_empty()
-    });
-    if changed && trial::accepts(out.format, &out.items) {
+    separate_styles(out, styles);
+    if !styles.is_empty() && trial::accepts(out.format, &out.items) {
         return None;
     }
     // If the cells alone still fail, keep the original scalar command
     // prefix whenever it replays, and let settle rank the remaining blocks.
     Some(prefix(out, limit - 1))
+}
+
+fn separate_styles(out: &mut Out, styles: &mut Vec<BatchItem<'static>>) {
+    // Keep values before formatting, even within a block. Give the
+    // original style assignments their own places in the trial instead
+    // of discarding all of them on the first publication failure.
+    out.items.retain_mut(|item| {
+        if item.kind.as_deref() != Some("cells") {
+            return true;
+        }
+        let Some(props) = &mut item.props else {
+            return false;
+        };
+        let mut format = Props::new();
+        for (k, v) in std::mem::take(props) {
+            let key = k.as_str();
+            if key.ends_with(".value") || key.ends_with(".formula") || key.ends_with(".type") {
+                props.push(k, v);
+            } else {
+                format.push(k, v);
+            }
+        }
+        if !format.is_empty() {
+            let mut block = BatchItem::new("import");
+            block.kind = Some("cells".into());
+            block.path = item.path.clone();
+            block.props = Some(format);
+            styles.push(block);
+        }
+        !props.is_empty()
+    });
 }
 
 /// Split a refused block only between complete cells. Avoid a single
@@ -97,11 +112,11 @@ fn prefix(out: &mut Out, limit: usize) -> usize {
                 .and_then(|(k, _)| k.as_str().split_once('.'))
                 .map(|(addr, _)| addr);
             if previous != Some(at) {
-                if n > 0 && (kept == limit || n == step) {
+                if n > 0 && (kept == limit || n == step || (total <= limit && kept == 1)) {
                     flush(out, &mut fields);
                     n = 0;
                 }
-                if kept == limit {
+                if kept == limit || (total <= limit && kept == 1) {
                     end = out.items.len();
                 }
                 kept += 1;
@@ -124,11 +139,14 @@ fn prefix(out: &mut Out, limit: usize) -> usize {
 }
 
 pub(super) fn count(item: &BatchItem<'_>) -> usize {
-    item.props
-        .iter()
-        .flat_map(|p| p.iter())
-        .filter(|(k, _)| k.as_str().ends_with(".value") || k.as_str().ends_with(".formula"))
-        .count()
+    fn address(key: &str) -> &str {
+        key.split_once('.').map_or(key, |(at, _)| at)
+    }
+    item.props.as_ref().map_or(0, |p| {
+        p.as_slice()
+            .chunk_by(|a, b| address(a.0.as_str()) == address(b.0.as_str()))
+            .count()
+    })
 }
 
 pub(super) fn empty(item: &BatchItem<'_>) -> bool {
@@ -221,4 +239,30 @@ fn dependency_ranks_precede_unreferenced_items_and_rule_updates() {
     assert!(ranks[4] < ranks[3] && ranks[3] < ranks[5] && ranks[5] < ranks[6]);
     assert_eq!(labels[by_rank[ranks[7] as usize - 1]].what, CACHES);
     assert!(ranks[2] < ranks[7] && ranks[7] < ranks[5]);
+}
+
+#[cfg(test)]
+#[test]
+fn retrying_without_formatting_keeps_the_cell_type_and_value_together() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    let mut block = BatchItem::new("import");
+    block.kind = Some("cells".into());
+    block.path = Some("/sheet[1]".into());
+    block.props = Some(Props::from_wire([
+        ("A1.font.bold", "true"),
+        ("A1.type", "error"),
+        ("A1.value", "#N/A"),
+        ("B1.formula", "ISERROR(A1)"),
+        ("B1.font.italic", "true"),
+    ]));
+    out.items.push(block);
+    let mut styles = Vec::new();
+    separate_styles(&mut out, &mut styles);
+    assert_eq!(styles.len(), 1);
+    assert_eq!(count(&styles[0]), 2);
+    assert_eq!(styles[0].props.as_ref().unwrap().len(), 2);
+    let body = out.items.last().unwrap().props.as_ref().unwrap();
+    assert!(body.get(Key::wire("A1.type")).is_some());
+    assert!(body.get(Key::wire("A1.value")).is_some());
+    assert!(body.get(Key::wire("B1.formula")).is_some());
 }

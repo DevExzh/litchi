@@ -66,7 +66,7 @@ pub(super) fn arrange(
         keys.push(match label.what {
             NAMES => (
                 1,
-                usize::from(!label.name.is_some_and(|n| used.get(n) == Some(&true))),
+                usize::from(label.name.is_none_or(|n| used.get(n) != Some(&true))),
                 i,
             ),
             super::AREA | super::TITLES if first => (1, 0, i),

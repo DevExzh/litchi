@@ -521,7 +521,8 @@ impl Sheets {
         if extra + out.items.len() > SemanticLimits::default().max_operations() {
             crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
         }
-        let grid = blocks::prepare(out, extra, &mut self.skipped);
+        let mut styles = Vec::new();
+        let grid = blocks::prepare(out, extra, &mut styles);
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
             self.add(
                 index,
@@ -551,6 +552,14 @@ impl Sheets {
                 name: None,
             });
             out.items.push(band.command());
+        }
+        for style in styles {
+            labels.push(Label {
+                sheet: style.path.as_deref().and_then(sheet_number).unwrap_or(0),
+                what: FORMATTING,
+                name: None,
+            });
+            out.items.push(style);
         }
         tables.emit(out, &mut |sheet| {
             labels.push(Label {
@@ -703,6 +712,7 @@ const TABLES: &str = "tables";
 const AREA: &str = "print area";
 const TITLES: &str = "print titles";
 const RULES: &str = "conditional formatting details";
+const FORMATTING: &str = "cell formatting";
 const CACHES: &str = "empty text caches";
 const CELLS: &str = "cells at the worksheet XML or history limit";
 const NAMES: &str = "named ranges";
@@ -765,7 +775,7 @@ fn rank(
         NAMES | AREA | TITLES if label.name.is_some_and(|name| used[name]) => 1,
         CELLS => 2,
         CACHES => 3,
-        TABLES | "merged ranges" => 4,
+        FORMATTING | TABLES | "merged ranges" => 4,
         AREA | TITLES | "print settings" | PROTECTION => 5,
         NAMES => 6,
         "data validations" => 7,
