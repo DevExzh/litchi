@@ -93,12 +93,14 @@ pub(super) fn publish(
             let options = edit.options();
             let result = edit.commit_paragraph_appearances(&positions, &patches);
             if let Err(litchi_rtf::edit::Error::Update { index, source }) = result {
+                // The native validator already identified this patch. Restore
+                // its refusal so warning mode can skip just the original key.
                 failed = index;
                 return Err(*source);
             }
             if result.is_err() {
-                // Only unattributed errors need a prefix search. Each prefix
-                // uses the same resource slots and original paragraph positions.
+                // Search only on failure. Every prefix uses the same resource
+                // slots and the same original paragraph positions.
                 let mut end = positions.len();
                 while end - failed > 1 {
                     let n = failed + (end - failed) / 2;

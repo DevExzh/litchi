@@ -296,3 +296,68 @@ fn repeated_removal_reports_the_first_unknown_survivor() {
         );
     }
 }
+
+#[test]
+fn best_effort_replay_shares_history_and_isolates_a_bad_addition() {
+    let list = numbered();
+    let dump = list.dump().unwrap();
+    let blank = create(FileFormat::Rtf).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
+    assert_eq!(replay.diagnostics().commits(), 1);
+    let restored = litchi_rtf::Package::from_bytes(&replay.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(restored.paragraph_count(), 32);
+    assert!(
+        restored
+            .body()
+            .paragraphs()
+            .all(|p| p.format().list_override() == Some(1) && !p.is_empty())
+    );
+    let json=br#"[
+      {"command":"meta","dumpVersion":2},
+      {"command":"add","parent":"/body","type":"paragraph","props":{"text":"First","listStyle":"ordered"}},
+      {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Invalid","numId":42}},
+      {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Last","listStyle":"ordered"}}
+    ]"#;
+    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    let replay = blank.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(
+        matches!(&replay.value()[2], litchi_ops::ItemResult::Failed(e) if e.item()==Some(2)&&e.property_wire()==Some("numId"))
+    );
+    let restored = litchi_rtf::Package::from_bytes(&replay.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        restored
+            .body()
+            .paragraphs()
+            .map(|p| p.to_text())
+            .collect::<Vec<_>>(),
+        ["First", "Last"]
+    );
+    assert_eq!(
+        replay
+            .patch()
+            .inverse()
+            .apply(replay.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn best_effort_notes_share_the_replayed_body_snapshot() {
+    let source = open_bytes(br"{\rtf1\ansi\pard Body\par}".as_slice()).unwrap();
+    let additions: Vec<_> = (1..=8)
+        .map(|i| format!(r#"{{"command":"add","type":"footnote","parent":"/body/p[1]","props":{{"text":"Note{i}"}}}}"#))
+        .collect();
+    let file = apply(&source, &additions, 1);
+    let dump = file.dump().unwrap();
+    let blank = create(FileFormat::Rtf).unwrap();
+    let best = blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
+    assert_eq!(best.diagnostics().commits(), 2);
+    let atomic = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(
+        best.file().to_bytes().unwrap(),
+        atomic.file().to_bytes().unwrap()
+    );
+}
