@@ -61,6 +61,10 @@ fn illustrated() -> File {
         .unwrap()
         .read_to_end(&mut image)
         .unwrap();
+    with_cover(&image)
+}
+
+fn with_cover(image: &[u8]) -> File {
     let mut body = String::new();
     // Six runs before the picture and 476 after it. The body fits in both
     // modes, but best effort has less than one package of history left.
@@ -80,7 +84,7 @@ fn illustrated() -> File {
             body.push_str("</text:p>");
         }
     }
-    document(&body, &image)
+    document(&body, image)
 }
 
 #[test]
@@ -188,4 +192,43 @@ fn ordinary_settings_still_share_the_document_command() {
     ] {
         assert!(props.get(litchi_ops::Key::wire(key)).is_some(), "{key}");
     }
+}
+
+fn check_guide(file: File) {
+    let titled = file
+        .set("/", Props::from_wire([("title", "Guide")]))
+        .unwrap();
+    let dump = titled.dump().unwrap();
+    let mut roots = dump
+        .items()
+        .iter()
+        .filter(|row| row.path.as_deref() == Some("/"));
+    let props = roots.next().unwrap().props.as_ref().unwrap();
+    assert!(roots.next().is_none(), "the document settings were split");
+    for key in ["title", "docDefaults.fontSize"] {
+        assert!(props.get(litchi_ops::Key::wire(key)).is_some(), "{key}");
+    }
+}
+
+#[test]
+fn short_formatted_runs_keep_one_document_assignment() {
+    let mut body = String::new();
+    for p in 0..136 {
+        body.push_str("<text:p>");
+        for n in (p..1274).step_by(136) {
+            write!(body,r#"<text:span text:style-name="Inline">Section {n} of the presentation guide.</text:span>"#).unwrap();
+        }
+        body.push_str("</text:p>");
+    }
+    check_guide(document(&body, &[]));
+}
+
+#[test]
+fn illustrated_guide_keeps_one_document_assignment() {
+    let picture = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/images/jpg/abstract3.jpg"
+    ))
+    .unwrap();
+    check_guide(with_cover(&picture));
 }
