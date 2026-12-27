@@ -573,16 +573,11 @@ impl Sheets {
         if extra + out.items.len() > SemanticLimits::default().max_operations() {
             crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
         }
-        let mut styles = Vec::new();
-        let grid = if out.xlsx_core {
-            None
-        } else {
-            blocks::prepare(out, extra, &mut styles)
-        };
+        let compact = !out.xlsx_core && blocks::prepare(out, extra);
         let mut labels = Vec::new();
         self.make_room(out, &mut labels);
         let required = out.items.len();
-        out.items.reserve_exact(extra + styles.len());
+        out.items.reserve_exact(extra);
         for band in std::mem::take(&mut self.columns) {
             labels.push(Label {
                 sheet: band.sheet,
@@ -590,14 +585,6 @@ impl Sheets {
                 name: None,
             });
             out.items.push(band.command());
-        }
-        for style in styles {
-            labels.push(Label {
-                sheet: style.path.as_deref().and_then(sheet_number).unwrap_or(0),
-                what: FORMATTING,
-                name: None,
-            });
-            out.items.push(style);
         }
         tables.emit(out, &mut |sheet| {
             labels.push(Label {
@@ -640,54 +627,44 @@ impl Sheets {
             return;
         }
         let crowded = out.items.len() > SemanticLimits::default().max_operations();
-        let dependencies = labels.iter().any(|l| l.name.is_some() || l.what == TABLES);
-        let check_uses =
-            dependencies && (crowded || grid.is_some() || order::near_limit(&out.items, false));
+        let near = compact || crowded || !labels.is_empty() && order::near_limit(&out.items, false);
         let mut referenced_tables = std::collections::HashSet::new();
-        let used = if check_uses {
+        let used = if near {
             let collect = labels.iter().any(|l| l.what == TABLES);
             book.dump_name_uses(false, &out.items, collect.then_some(&mut referenced_tables))
         } else {
             Vec::new()
         };
-        let (tags, moved) = order::arrange(&mut out.items, required, rows, &labels, &used, false);
-        // An unchanged grid has already passed the grid check. Measure
-        // any new or reordered sequence in its actual replay order.
-        let changed = !labels.is_empty() || moved;
-        let near = grid.is_some() || changed && order::near_limit(&out.items, false);
-        if near || crowded {
-            let used = if dependencies && !check_uses {
+        let (mut tags, moved) =
+            order::arrange(&mut out.items, required, rows, &labels, &used, false);
+        let check = near || moved && order::near_limit(&out.items, false);
+        if crowded || check && !trial::accepts(out.format, &out.items) {
+            let used = if !near {
                 book.dump_name_uses(false, &out.items, Some(&mut referenced_tables))
             } else {
                 used
             };
-            if !crowded && trial::accepts(out.format, &out.items) {
-                self.skipped.emit(out);
-                book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
-                return;
-            }
-            if let Some(core) = project()
-                && trial::accepts(out.format, &core.items)
-            {
+            if let Some(core) = project().and_then(core::verified) {
                 core::extend(&mut self, out, core, &labels, &tags, &used);
-                self.skipped.emit(out);
-                book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
-                return;
+            } else {
+                if compact {
+                    blocks::separate_styles(out, &mut tags, &mut labels);
+                }
+                let (ranks, by_rank) = rank(
+                    &out.items,
+                    tags,
+                    &mut labels,
+                    &used,
+                    &referenced_tables,
+                    compact,
+                );
+                plan::Plan {
+                    labels: &labels,
+                    by_rank: &by_rank,
+                    sheets: &mut self,
+                }
+                .reduce(out, ranks);
             }
-            let (ranks, by_rank) = rank(
-                &out.items,
-                tags,
-                &mut labels,
-                &used,
-                &referenced_tables,
-                grid,
-            );
-            plan::Plan {
-                labels: &labels,
-                by_rank: &by_rank,
-                sheets: &mut self,
-            }
-            .reduce(out, ranks);
         }
         self.skipped.emit(out);
         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
@@ -771,41 +748,16 @@ fn rank(
     labels: &mut Vec<Label>,
     used: &[bool],
     tables: &std::collections::HashSet<String>,
-    grid: Option<usize>,
+    compact: bool,
 ) -> (Vec<u32>, Vec<usize>) {
-    // The verified prefix needs its own sheets, not every tab in the
-    // source. Sheet creation alone can exhaust the history on large books.
-    let required_tab = grid.map_or(usize::MAX, |prefix| {
-        items
-            .iter()
-            .filter(|i| i.kind.as_deref() == Some("cells"))
-            .take(prefix)
-            .filter_map(|i| i.path.as_deref().and_then(sheet_number))
-            .max()
-            .unwrap_or(1)
-    });
-    let mut tab = 1;
-    let mut block = 0;
     for (item, tag) in items.iter().zip(&mut tags) {
         if *tag != 0 {
             continue;
         }
         let path = item.path.as_deref().unwrap_or_default();
         let what = match item.kind.as_deref() {
-            Some("cells") => {
-                block += 1;
-                if grid.is_none_or(|prefix| block <= prefix) {
-                    continue;
-                }
-                CELLS
-            },
-            Some("sheet") => {
-                tab += 1;
-                if tab <= required_tab {
-                    continue;
-                }
-                "sheets"
-            },
+            Some("cells") => CELLS,
+            Some("sheet") if compact => "sheets",
             None if blocks::empty(item) => CACHES,
             _ => continue,
         };
@@ -854,7 +806,7 @@ fn number(tags: Vec<u32>, labels: &[Label], used: &[bool]) -> (Vec<u32>, Vec<usi
         "page breaks" => 9,
         "notes" => 10,
         ROWS => 11,
-        CELLS => 12,
+        CELLS => 2,
         CACHES => 14,
         FORMATTING => 15,
         HIDDEN => 16,

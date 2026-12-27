@@ -1,8 +1,8 @@
 //! Reduce the worksheet plan only when the scalar projection cannot
 //! replay. Keep each positional rule update behind all its dependencies.
 use super::{
-    EXTENSION, HIDDEN, LINKED, Label, NAMES, Out, PREFIX, RULES, Sheets, TABLES,
-    USED_TABLES, blocks, extent, fallback, order, place, trial,
+    EXTENSION, HIDDEN, LINKED, Label, NAMES, Out, PREFIX, RULES, Sheets, TABLES, USED_TABLES,
+    blocks, extent, fallback, order, place, trial,
 };
 
 pub(super) struct Plan<'a> {

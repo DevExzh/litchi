@@ -1,9 +1,12 @@
 //! The scalar worksheet projection. Keep this plan independent of
 //! additional content, including empty strings and hidden names.
 use super::{
-    BatchItem, Key, Label, NAMES, Out, SemanticLimits, Sheets, extent, fallback, order, place,
+    AREA, BatchItem, CELLS, EXTENSION, FORMATTING, Key, LINKED, Label, NAMES, Out, PREFIX, RULES,
+    SemanticLimits, Sheets, TABLES, TITLES, blocks, extent, fallback, order, place, sheet_number,
     trial,
 };
+use litchi_sheet::Cell;
+use std::collections::HashSet;
 
 pub(super) fn project(
     sheets: &mut Sheets,
@@ -42,12 +45,6 @@ pub(super) fn project(
         );
     }
 }
-use super::{
-    AREA, CELLS, EXTENSION, FORMATTING, LINKED, PREFIX, RULES, TABLES, TITLES, blocks, sheet_number,
-};
-use litchi_sheet::Cell;
-use std::collections::HashSet;
-
 type Item = BatchItem<'static>;
 type Group = Vec<(usize, Item)>;
 
@@ -85,6 +82,54 @@ fn key(item: &Item) -> (&str, &str, &str, &str) {
     )
 }
 
+/// A scalar plan can fit atomically but fail under best effort if many
+/// tabs have to precede a formula. Keep all its commands, moving only the
+/// independent cells back beside the tab that owns them.
+pub(super) fn verified(mut out: Out) -> Option<Out> {
+    if trial::accepts(out.format, &out.items) {
+        return Some(out);
+    }
+    if interleave(&mut out.items) && trial::accepts(out.format, &out.items) {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn interleave(items: &mut [Item]) -> bool {
+    let Some(end) = items
+        .iter()
+        .rposition(|i| i.kind.as_deref() == Some("sheet"))
+    else {
+        return false;
+    };
+    let mut sheet = 1;
+    let mut keys = Vec::with_capacity(items.len());
+    let mut moved = false;
+    for (i, item) in items.iter().enumerate() {
+        let key = if item.kind.as_deref() == Some("sheet") {
+            sheet += 1;
+            sheet
+        } else if let Some((owner, _)) = cell(item)
+            && field(item, "formula").is_none()
+        {
+            moved |= owner < sheet;
+            owner
+        } else if i < end {
+            sheet
+        } else {
+            usize::MAX
+        };
+        keys.push(key);
+    }
+    if moved {
+        let mut order: Vec<_> = (0..items.len()).collect();
+        order.sort_by_key(|&i| keys[i]);
+        order::permute(items, &mut vec![0; order.len()], order);
+    }
+    moved
+}
+
 /// Grow a successful projection in independent steps. A rejected group
 /// leaves every previously verified command in place.
 pub(super) fn extend(
@@ -101,6 +146,7 @@ pub(super) fn extend(
     let mut names = Vec::new();
     let mut rules = Vec::new();
     let mut cells = Vec::new();
+    let mut empty = Vec::new();
     let mut styles = Vec::new();
     let kept: HashSet<_> = core.items.iter().filter_map(cell).collect();
     let other: HashSet<_> = core
@@ -132,12 +178,39 @@ pub(super) fn extend(
             packed = true;
             let sheet = sheet_number(item.path.as_deref().unwrap()).unwrap();
             let props = item.props.as_mut().unwrap();
-            props.retain(&mut |key, _| {
-                let at = key
+            // A stored empty text is absent from the scalar projection.
+            // Keep these cells in their own step, even inside a block.
+            let mut blanks = crate::Props::new();
+            let mut fields = crate::Props::new();
+            let mut blank = false;
+            let mut previous = None;
+            let mut include = false;
+            for (k, v) in std::mem::take(props) {
+                let at = k
+                    .as_str()
                     .split_once('.')
                     .and_then(|(at, _)| Cell::from_a1(at).ok());
-                at.is_none_or(|at| !kept.contains(&(sheet, at)))
-            });
+                if previous != at {
+                    previous = at;
+                    include = at.is_none_or(|at| !kept.contains(&(sheet, at)));
+                    blank = k.as_str().ends_with(".value") && v.as_text() == Some("");
+                }
+                if include {
+                    if blank {
+                        blanks.push(k, v);
+                    } else {
+                        fields.push(k, v);
+                    }
+                }
+            }
+            if !blanks.is_empty() {
+                let mut block = BatchItem::new("import");
+                block.kind = Some("cells".into());
+                block.path = item.path.clone();
+                block.props = Some(blanks);
+                empty.push((0, block));
+            }
+            *props = fields;
             if props.is_empty() {
                 continue;
             }
@@ -168,6 +241,17 @@ pub(super) fn extend(
     }
     // Keep all fields of the scalar prefix together. Packing can reclaim
     // slots for additional values, but only if that encoding replays.
+    if core.items.len()
+        + names.len()
+        + dependencies.len()
+        + rules.len()
+        + settings.len()
+        + cells.len()
+        + empty.len()
+        > SemanticLimits::default().max_operations()
+    {
+        crate::format::xlsx::write::dump::remove_default_rename(&mut core.items, 1);
+    }
     if packed && !kept.is_empty() {
         let original = core.items.clone();
         blocks::pack(&mut core);
@@ -190,6 +274,7 @@ pub(super) fn extend(
     }
     additions.try_group(&mut core, names, true);
     additions.rules(&mut core, rules);
+    additions.try_group(&mut core, empty, false);
     if !cells.is_empty() {
         let rest = cells.split_off(1);
         if !additions.try_group(&mut core, cells, false) {
@@ -282,17 +367,14 @@ impl Additions<'_> {
         if group.is_empty() {
             return;
         }
-        let mut saved = Vec::new();
-        let mut at = 0;
-        core.items.retain_mut(|i| {
-            if i.kind.as_deref() == Some("conditionalFormatting") {
-                saved.push((at, std::mem::take(i)));
-                false
-            } else {
-                at += 1;
-                true
-            }
-        });
+        let mut original = std::mem::take(&mut core.items);
+        let is_bar = |i: &Item| i.kind.as_deref() == Some("conditionalFormatting");
+        core.items.extend(
+            original
+                .iter_mut()
+                .filter(|i| !is_bar(i))
+                .map(std::mem::take),
+        );
         let mut room = SemanticLimits::default()
             .max_operations()
             .saturating_sub(core.items.len());
@@ -315,9 +397,52 @@ impl Additions<'_> {
         });
         self.omit(skipped);
         if !self.try_group(core, group, false) {
-            for (at, item) in saved.into_iter().rev() {
-                core.items.insert(at, item);
+            for (slot, item) in original
+                .iter_mut()
+                .filter(|i| !is_bar(i))
+                .zip(core.items.drain(..))
+            {
+                *slot = item;
             }
+            core.items = original;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_scalar_retry_keeps_the_name_and_validation_around_a_forward_formula() {
+    use super::super::ElementKind;
+    use crate::Props;
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.add(
+        "/",
+        ElementKind::Sheet,
+        Props::from_wire([("name", "Later")]),
+    );
+    out.add(
+        "/",
+        ElementKind::NamedRange,
+        Props::from_wire([("name", "Target"), ("scope", "Later"), ("ref", "Later!A1")]),
+    );
+    out.set(
+        "/sheet[1]/A1",
+        Props::from_wire([("formula", "Later!Target")]),
+    );
+    out.set("/sheet[1]/B1", Props::from_wire([("value", "1")]));
+    out.add(
+        "/sheet[1]",
+        ElementKind::DataValidation,
+        Props::from_wire([
+            ("ref", "A1"),
+            ("type", "whole"),
+            ("operator", "greaterThan"),
+            ("formula1", "0"),
+        ]),
+    );
+    assert!(interleave(&mut out.items));
+    assert_eq!(out.items[0].path.as_deref(), Some("/sheet[1]/B1"));
+    assert_eq!(out.items[2].kind.as_deref(), Some("namedrange"));
+    assert_eq!(out.items[4].kind.as_deref(), Some("dataValidation"));
+    assert!(trial::accepts(out.format, &out.items));
 }

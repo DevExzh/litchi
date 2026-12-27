@@ -609,7 +609,7 @@ fn expanded_text_fits_the_published_worksheet_across_blocks() {
 }
 
 #[test]
-fn formula_alias_chain_precedes_unreferenced_names_at_the_history_limit() {
+fn scalar_catalog_keeps_its_prefix_and_alias_targets_at_the_history_limit() {
     let xml = format!(
         r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><f>Current*2</f></c></row></sheetData></worksheet>"#
     );
@@ -633,7 +633,23 @@ fn formula_alias_chain_precedes_unreferenced_names_at_the_history_limit() {
                 .as_text()
         })
         .collect();
-    assert_eq!(&catalog[..2], ["Target", "Current"]);
+    // The scalar projection retains its declaration order. Earlier
+    // unrelated names can stay as long as the whole dependency chain
+    // precedes the cell that uses it.
+    assert_eq!(&catalog[..2], ["Unused_0", "Unused_1"]);
+    assert!(catalog.windows(2).any(|pair| pair == ["Target", "Current"]));
+    let position = |path| {
+        dump.items()
+            .iter()
+            .position(|i| i.path.as_deref() == Some(path))
+            .unwrap()
+    };
+    let last_name = dump
+        .items()
+        .iter()
+        .rposition(|i| i.kind.as_deref() == Some("namedrange"))
+        .unwrap();
+    assert!(last_name < position("/sheet[1]/A1"));
     assert!(catalog.len() < 1_200);
     assert_eq!(
         dump.warnings()

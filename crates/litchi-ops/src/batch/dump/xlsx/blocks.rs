@@ -1,7 +1,7 @@
 //! Preserve the cells when individual formatted sets would retain a copy
 //! of the worksheet for every change, or exhaust the command count.
 use super::{BatchItem, Key, Out, Props, SemanticLimits};
-use super::{order, row_sheet, trial};
+use super::{order, row_sheet};
 use litchi_sheet::Cell;
 
 fn cell(path: Option<&str>) -> Option<(&str, &str)> {
@@ -10,53 +10,32 @@ fn cell(path: Option<&str>) -> Option<(&str, &str)> {
     Some((sheet, at))
 }
 
-/// When plain assignments do not replay, try a single native edit per
-/// block instead. Only the transaction's staging and target limits affect
-/// block boundaries. The batch trial decides whether the result fits.
-pub(super) fn prepare(
-    out: &mut Out,
-    extra: usize,
-    styles: &mut Vec<BatchItem<'static>>,
-) -> Option<usize> {
-    let limit = SemanticLimits::default().max_operations();
-    let crowded = out.items.len() + extra > limit;
-    if !crowded && !order::near_limit(&out.items, true) {
-        return None;
-    }
-    if !out.items.iter().any(|i| cell(i.path.as_deref()).is_some()) {
-        return out
-            .items
-            .iter()
-            .any(|i| i.kind.as_deref() == Some("sheet"))
-            .then_some(0);
-    }
-    if !crowded && trial::accepts(out.format, &out.items) {
-        return None;
+/// Pack only when the scalar grid can reach a limit. Do not split off
+/// formatting or decide on a prefix before trying the complete plan.
+pub(super) fn prepare(out: &mut Out, extra: usize) -> bool {
+    if out.items.len() + extra <= SemanticLimits::default().max_operations()
+        && !order::near_limit(&out.items, true)
+    {
+        return false;
     }
     pack(out);
-    if !order::near_limit(&out.items, true) || trial::accepts(out.format, &out.items) {
-        return None;
-    }
-    separate_styles(out, styles);
-    if !styles.is_empty() && trial::accepts(out.format, &out.items) {
-        return None;
-    }
-    // If the cells alone still fail, keep the original scalar command
-    // prefix whenever it replays, and let settle rank the remaining blocks.
-    Some(prefix(out, limit - 1))
+    true
 }
 
-fn separate_styles(out: &mut Out, styles: &mut Vec<BatchItem<'static>>) {
+/// Only used when neither a complete nor a scalar replay fits.
+pub(super) fn separate_styles(out: &mut Out, tags: &mut Vec<u32>, labels: &mut Vec<super::Label>) {
+    let mut styles = Vec::new();
+    let mut index = 0;
     // Keep values before formatting, even within a block. Give the
     // original style assignments their own places in the trial instead
     // of discarding all of them on the first publication failure.
     out.items.retain_mut(|item| {
+        let tag = &mut tags[index];
+        index += 1;
         if item.kind.as_deref() != Some("cells") {
             return true;
         }
-        let Some(props) = &mut item.props else {
-            return false;
-        };
+        let props = item.props.as_mut().expect("block assignments");
         let mut format = Props::new();
         for (k, v) in std::mem::take(props) {
             let key = k.as_str();
@@ -73,75 +52,24 @@ fn separate_styles(out: &mut Out, styles: &mut Vec<BatchItem<'static>>) {
             block.props = Some(format);
             styles.push(block);
         }
+        if props.is_empty() {
+            *tag = u32::MAX;
+        }
         !props.is_empty()
     });
-}
-
-/// Split a refused block only between complete cells. Avoid a single
-/// all-or-nothing item even for a very large shared string expanded often.
-#[cold]
-fn prefix(out: &mut Out, limit: usize) -> usize {
-    let total = out
-        .items
-        .iter()
-        .filter(|i| i.kind.as_deref() == Some("cells"))
-        .map(count)
-        .sum::<usize>();
-    let mut kept = 0;
-    let mut end = 0;
-    for item in std::mem::take(&mut out.items) {
-        if item.kind.as_deref() != Some("cells") {
-            out.items.push(item);
-            continue;
-        }
-        let mut fields = Props::new();
-        let flush = |out: &mut Out, fields: &mut Props<'static>| {
-            let mut part = BatchItem::new("import");
-            part.path = item.path.clone();
-            part.kind = Some("cells".into());
-            part.props = Some(std::mem::take(fields));
-            out.items.push(part);
-        };
-        let Some(props) = item.props else { continue };
-        let step = if total <= limit {
-            total.div_ceil(8).max(1)
-        } else {
-            limit
-        };
-        let mut n = 0;
-        for (key, value) in props {
-            let Some((at, _)) = key.as_str().split_once('.') else {
-                continue;
-            };
-            let previous = fields
-                .as_slice()
-                .last()
-                .and_then(|(k, _)| k.as_str().split_once('.'))
-                .map(|(addr, _)| addr);
-            if previous != Some(at) {
-                if n > 0 && (kept == limit || n == step || (total <= limit && kept == 1)) {
-                    flush(out, &mut fields);
-                    n = 0;
-                }
-                if kept == limit || (total <= limit && kept == 1) {
-                    end = out.items.len();
-                }
-                kept += 1;
-                n += 1;
-            }
-            fields.push(key, value);
-        }
-        if n > 0 {
-            flush(out, &mut fields);
-        }
-    }
-    if end > 0 && trial::accepts(out.format, &out.items[..end]) {
-        out.items[..end]
-            .iter()
-            .filter(|i| i.kind.as_deref() == Some("cells"))
-            .count()
-    } else {
-        0
+    tags.retain(|t| *t != u32::MAX);
+    for style in styles {
+        labels.push(super::Label {
+            sheet: style
+                .path
+                .as_deref()
+                .and_then(super::sheet_number)
+                .unwrap_or(0),
+            what: super::FORMATTING,
+            name: None,
+        });
+        tags.push(labels.len() as u32);
+        out.items.push(style);
     }
 }
 
@@ -240,7 +168,7 @@ fn dependency_ranks_precede_unreferenced_items_and_rule_updates() {
         &mut labels,
         &[false, true, true],
         &["SALES".to_owned()].into(),
-        None,
+        false,
     );
     assert!(ranks[1] < ranks[2] && ranks[2] < ranks[0]);
     assert!(ranks[4] < ranks[3] && ranks[3] < ranks[5] && ranks[5] < ranks[6]);
@@ -263,12 +191,12 @@ fn retrying_without_formatting_keeps_the_cell_type_and_value_together() {
         ("B1.font.italic", "true"),
     ]));
     out.items.push(block);
-    let mut styles = Vec::new();
-    separate_styles(&mut out, &mut styles);
-    assert_eq!(styles.len(), 1);
-    assert_eq!(count(&styles[0]), 2);
-    assert_eq!(styles[0].props.as_ref().unwrap().len(), 2);
-    let body = out.items.last().unwrap().props.as_ref().unwrap();
+    let mut tags = vec![0];
+    separate_styles(&mut out, &mut tags, &mut Vec::new());
+    assert_eq!(tags, [0, 1]);
+    assert_eq!(count(&out.items[1]), 2);
+    assert_eq!(out.items[1].props.as_ref().unwrap().len(), 2);
+    let body = out.items[0].props.as_ref().unwrap();
     assert!(body.get(Key::wire("A1.type")).is_some());
     assert!(body.get(Key::wire("A1.value")).is_some());
     assert!(body.get(Key::wire("B1.formula")).is_some());
@@ -276,26 +204,19 @@ fn retrying_without_formatting_keeps_the_cell_type_and_value_together() {
 
 #[cfg(test)]
 #[test]
-fn a_verified_cell_prefix_requires_only_its_own_tabs() {
-    use super::rank;
-    let mut items = vec![
-        BatchItem::new("add"),
-        BatchItem::new("add"),
-        BatchItem::new("import"),
-    ];
-    items[0].kind = Some("sheet".into());
-    items[1].kind = Some("sheet".into());
-    items[2].kind = Some("cells".into());
-    items[2].path = Some("/sheet[2]".into());
-    let (ranks, _) = rank(
-        &items,
-        vec![0; 3],
-        &mut Vec::new(),
-        &[],
-        &Default::default(),
-        Some(1),
+fn packing_keeps_the_whole_formatted_scalar_assignment() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.set(
+        "/sheet[1]/A1",
+        Props::from_wire([("numberformat", "#,##0.00"), ("value", "1")]),
     );
-    assert_eq!(ranks, [0, 1, 0]);
+    out.set("/sheet[1]/A10000", Props::from_wire([("formula", "40+2")]));
+    pack(&mut out);
+    assert_eq!(count(&out.items[0]), 2);
+    let props = out.items[0].props.as_ref().unwrap();
+    for key in ["A1.numberformat", "A1.value", "A10000.formula"] {
+        assert!(props.get(Key::wire(key)).is_some());
+    }
 }
 
 #[cfg(test)]
