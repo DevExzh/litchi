@@ -432,10 +432,10 @@ pub(crate) fn eval_xnpv(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     let mut dates = Vec::new();
 
     for v in values_range.values {
-        if let Some(n) = to_number(&v) {
-            cash_flows.push(n);
-        } else {
-            cash_flows.push(0.0);
+        match v {
+            CellValue::Error(_) => return Ok(v),
+            CellValue::String(_) => return Ok(CellValue::Error("#VALUE!".into())),
+            _ => cash_flows.push(to_number(&v).unwrap_or(0.0)),
         }
     }
 

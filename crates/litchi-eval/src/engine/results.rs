@@ -677,3 +677,15 @@ fn ztest_reports_overflow_in_the_sample_deviation() {
     book.add_range("Data", 1, 3, 2, 1, vec![Float(1e300), Float(-1e300)]);
     check(&book, &[("ZTEST(C1:C2,3)", error("#NUM!"))]);
 }
+
+#[test]
+fn xnpv_rejects_text_payments_before_comparing_dates() {
+    let book = mixed();
+    check(
+        &book,
+        &[
+            ("XNPV(0.1,A5:A7,B1:B3)", error("#VALUE!")),
+            ("XNPV(0.1,A5:A7,A8:A10)", error("#VALUE!")),
+        ],
+    );
+}
