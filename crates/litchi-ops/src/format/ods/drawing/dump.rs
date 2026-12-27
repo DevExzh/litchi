@@ -11,7 +11,16 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::media::authoring::Format;
 use litchi_ods::document::Resource;
 
-type Sink<'a> = dyn FnMut(usize, Option<Props<'static>>, Option<(u32, &'static str)>) + 'a;
+pub(crate) enum PictureItem {
+    Add(u32, Props<'static>),
+    Limit {
+        count: usize,
+        index: u32,
+        name: String,
+    },
+    Warning(u32, &'static str),
+    Unsupported,
+}
 
 #[derive(Default)]
 pub(crate) struct Pictures {
@@ -34,14 +43,22 @@ impl Pictures {
     }
 
     #[cold]
-    pub(crate) fn emit(mut self, mut slots: usize, send: &mut Sink<'_>) {
+    pub(crate) fn emit(mut self, send: &mut dyn FnMut(usize, PictureItem) -> bool) {
+        let mut full = false;
         for (file, sheet, count) in std::mem::take(&mut self.sheets) {
-            if slots == 0 {
-                send(sheet, None, None);
+            if full {
+                send(
+                    sheet,
+                    PictureItem::Limit {
+                        count,
+                        index: 1,
+                        name: String::new(),
+                    },
+                );
                 continue;
             }
             let Ok(frames) = features::list(&file, (sheet - 1) as u32, Kind::Picture) else {
-                send(sheet, None, None);
+                send(sheet, PictureItem::Unsupported);
                 continue;
             };
             let mut skip = frames.len() != count;
@@ -57,7 +74,10 @@ impl Pictures {
                     && frame.image.crop(&file, d, &frame.format).is_none()
                 {
                     if !crop_warning {
-                        send(sheet, None, Some((feature.index + 1, "unreadable crop")));
+                        send(
+                            sheet,
+                            PictureItem::Warning(feature.index + 1, "unreadable crop"),
+                        );
                         crop_warning = true;
                     }
                     continue;
@@ -77,7 +97,7 @@ impl Pictures {
                     + d.title.as_ref().map_or(0, String::len)
                     + d.description.as_ref().map_or(0, String::len);
                 let mut props = Props::new();
-                if text > 65536 || !frame.usable(&file) || slots == 0 {
+                if text > 65536 || !frame.usable(&file) {
                     skip = true;
                     continue;
                 }
@@ -123,11 +143,23 @@ impl Pictures {
                     continue;
                 };
                 props.push(Key::wire("src"), src);
-                slots -= 1;
-                send(sheet, Some(props), None);
+                if !send(sheet, PictureItem::Add(feature.index + 1, props)) {
+                    full = true;
+                    send(
+                        sheet,
+                        PictureItem::Limit {
+                            count: frames.len() - feature.index as usize,
+                            index: feature.index + 1,
+                            name: name.to_owned(),
+                        },
+                    );
+                    break;
+                }
             }
-            if (skip && !crop_warning) || offset.is_some() {
-                send(sheet, None, offset);
+            if let Some((index, reason)) = offset {
+                send(sheet, PictureItem::Warning(index, reason));
+            } else if skip && !crop_warning {
+                send(sheet, PictureItem::Unsupported);
             }
         }
     }

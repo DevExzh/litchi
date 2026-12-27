@@ -52,10 +52,7 @@ impl Layout {
                     for (_, value) in p.iter() {
                         bytes = bytes.saturating_add(32 + value.as_text().map_or(0, str::len));
                     }
-                    p.len() != 1
-                        || !["value", "formula", "text"]
-                            .iter()
-                            .any(|&k| p.get(Key::wire(k)).is_some())
+                    !plain_cell(p)
                 })
             })
             .count();
@@ -74,34 +71,119 @@ impl Layout {
     }
 }
 
+fn plain_cell(props: &Props<'_>) -> bool {
+    props.len() == 1
+        && ["value", "text", "formula"]
+            .iter()
+            .any(|&k| props.get(Key::wire(k)).is_some())
+}
+
+// A trial republishes the growing workbook for every styled cell and
+// picture. Plain consecutive cells share a publication. Charge the bytes
+// written so far on every publication, including embedded data only once
+// in the size of the document. Later references are short package paths.
+struct Work {
+    bytes: usize,
+    left: usize,
+}
+
+impl Work {
+    fn grid(items: &[BatchItem<'_>]) -> Self {
+        let mut work = Self {
+            bytes: 4096,
+            left: 192 * 1024 * 1024,
+        };
+        let mut pending = false;
+        for item in items {
+            let Some(props) = &item.props else { continue };
+            let plain = plain_cell(props);
+            if !plain && pending {
+                work.charge();
+            }
+            work.grow(props, if plain { 128 } else { 1024 });
+            if !plain {
+                work.charge();
+            }
+            pending = plain;
+        }
+        if pending {
+            work.charge();
+        }
+        work
+    }
+
+    fn grow(&mut self, props: &Props<'_>, markup: usize) {
+        self.bytes = self.bytes.saturating_add(markup);
+        for (_, v) in props.iter() {
+            self.bytes = self.bytes.saturating_add(v.as_text().map_or(0, str::len));
+        }
+    }
+
+    fn charge(&mut self) -> bool {
+        self.left = self.left.saturating_sub(self.bytes);
+        self.left > 0
+    }
+}
+
+#[derive(Clone, Default)]
+struct Omitted {
+    count: usize,
+    index: u32,
+    name: String,
+}
+
+impl Omitted {
+    fn add(&mut self, count: usize, index: u32, name: &str) {
+        if self.count == 0 || index < self.index {
+            self.index = index;
+            self.name = name.chars().take(120).collect();
+        }
+        self.count += count;
+    }
+}
+
 // A picture can refer to a member embedded by an earlier picture. Keep
 // them in order and let trial replay remove only suffixes of this list.
 fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: usize) {
+    use crate::format::ods::PictureItem;
     let limits = SemanticLimits::default();
     let required = out.items.len();
-    let slots = limits.max_operations().saturating_sub(required);
-    let mut skipped = vec![false; sheets + 1];
+    let mut work = Work::grid(&out.items);
+    let mut skipped = vec![Omitted::default(); sheets + 1];
     let mut owners = Vec::new();
-    pictures.emit(slots, &mut |sheet, props, loss| match (props, loss) {
-        (Some(props), _) => {
-            owners.push(sheet);
-            out.add(
-                &format!("/sheet[{sheet}]"),
-                crate::ElementKind::Picture,
-                props,
-            )
-        },
-        (None, Some((i, reason))) => out.warnings.push(crate::Error::new(
-            crate::Code::UnsupportedProperty,
-            format!(
-                "dump skipped {reason} or unsupported ODS pictures on /sheet[{sheet}]/picture[{i}]"
-            ),
-        )),
-        (None, None) => {
-            skipped[sheet] = true;
-        },
+    pictures.emit(&mut |sheet, item| {
+        match item {
+            PictureItem::Add(index, props) => {
+                // A picture with effects also writes a graphic style.
+                let styled = props.iter().any(|(key, _)| {
+                    matches!(
+                        key.as_str(),
+                        "rotation" | "brightness" | "contrast" | "opacity" | "shadow" | "crop"
+                    )
+                });
+                work.grow(&props, if styled { 3072 } else { 1024 });
+                if out.items.len() >= limits.max_operations() || !work.charge() {
+                    return false;
+                }
+                owners.push((sheet, index));
+                out.add(
+                    &format!("/sheet[{sheet}]"),
+                    crate::ElementKind::Picture,
+                    props,
+                );
+            },
+            PictureItem::Limit { count, index, name } => skipped[sheet].add(count, index, &name),
+            PictureItem::Warning(i, reason) => out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                format!(
+                    "dump skipped {reason} or unsupported ODS pictures on /sheet[{sheet}]/picture[{i}]"
+                ),
+            )),
+            PictureItem::Unsupported => out.skip_sheet_format(sheet, "unsupported ODS pictures"),
+        }
+        true
     });
-    let count = out.items.len() - required;
+    let count = owners.len();
     if count != 0 && history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4 {
         let mut ranks = vec![0; required];
         ranks.extend((1u32..).take(count));
@@ -111,17 +193,34 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
             &mut ranks,
             true,
             &history,
-            &mut |_, rank, _| skipped[owners[rank as usize - 1]] = true,
+            &mut |_, rank, item| {
+                let (sheet, index) = owners[rank as usize - 1];
+                let name = item
+                    .props
+                    .as_ref()
+                    .and_then(|props| props.get(Key::wire("name")))
+                    .and_then(crate::PropValue::as_text)
+                    .unwrap_or_default();
+                skipped[sheet].add(1, index, name);
+            },
         );
     }
-    for (sheet, omitted) in skipped.into_iter().enumerate() {
-        if !omitted {
-            continue;
+    for (sheet, loss) in skipped.into_iter().enumerate() {
+        if loss.count > 0 {
+            let plural = if loss.count == 1 { "" } else { "s" };
+            let name = if loss.name.is_empty() {
+                String::new()
+            } else {
+                format!(" ({:?})", loss.name)
+            };
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                format!(
+                    "dump skipped {} ODS picture{plural} at the replay limit starting at /sheet[{sheet}]/picture[{}]{name}",
+                    loss.count, loss.index
+                ),
+            ));
         }
-        out.skip_sheet_format(
-            sheet,
-            "unreplayable ODS pictures or pictures beyond replay limits",
-        );
     }
 }
 

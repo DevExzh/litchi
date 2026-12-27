@@ -219,3 +219,41 @@ fn picture_budget_never_changes_existing_grid_commands() {
         );
     }
 }
+
+#[test]
+fn pictures_beyond_the_grid_budget_are_counted() {
+    let row = r#"<table:table-row><table:table-cell office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">hello</text:p></table:table-cell></table:table-row>"#;
+    let styles = r#"<style:style xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:name="Bold" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#;
+    let styled = row.replace(
+        "office:value-type=",
+        r#"table:style-name="Bold" office:value-type="#,
+    );
+    for rows in [row.repeat(9997), styled.repeat(700)] {
+        let grid = super::structure::input(styles, "", &rows, "", "");
+        let main = grid.dump().must();
+        assert!(matches!(main.items().len(), 703 | 10000));
+        let mut book = grid;
+        for name in ["First", "Second"] {
+            book = book
+                .add(
+                    "/S",
+                    NewNode::wire("picture")
+                        .prop(Key::wire("src"), PNG)
+                        .prop(Key::wire("name"), name),
+                )
+                .must()
+                .file;
+        }
+        let dump = book.dump().must();
+        assert_eq!(dump.items(), main.items());
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("2 ODS pictures")
+                    && w.to_string().contains("First")
+                    && w.to_string().contains("/sheet[1]/picture[1]")),
+            "{:?}",
+            dump.warnings()
+        );
+    }
+}
