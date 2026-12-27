@@ -2,6 +2,7 @@
 
 pub(super) mod compatibility;
 pub(super) mod external;
+mod insert;
 
 use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};
 use crate::parts::styles::StyleSheet;
@@ -14,10 +15,8 @@ use crate::sprm::Grpprl;
 use crate::sprm_operations as op;
 use crate::writer::tap::{append_full_border, append_shading};
 
-/// Direct properties on one row mark. Distances are in twips. Side masks
-/// use top, left, bottom and right in the four low bits. For borders the
-/// next two bits select the down and up diagonals of a cell or the inside
-/// horizontal and vertical borders of a table.
+/// Direct row-mark properties in twips. Side bits select top, left, bottom,
+/// right, then diagonal down and up or inside horizontal and vertical.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TableValue {
@@ -45,6 +44,8 @@ pub enum TableValue {
     CantSplit(bool),
     /// Logical table alignment.
     Align(TableJustification),
+    /// Automatically resize columns to fit their contents.
+    AutoFit(bool),
     /// Preferred table indent.
     Indent(i16),
     /// Cell spacing.
@@ -328,6 +329,7 @@ fn same_value(
         V::Header(b) => tap.is_header_row == b,
         V::CantSplit(b) => tap.allow_row_break != b,
         V::Align(a) => tap.justification == a,
+        V::AutoFit(b) => tap.auto_fit == b,
         V::Indent(i) => tap.preferred_indent == Some(twips(i)),
         V::CellSpacing(n) => tap.cell_spacing.map_or(0, |v| i32::from(v.width)) == i32::from(n),
         V::Width(w) if w > 0 => width_is(tap, None, w),
@@ -678,12 +680,11 @@ fn format_copy(
                 put(&mut body, op::SPRM_T_DXA_LEFT, &[], &left.to_le_bytes())?;
                 put(&mut body, op::SPRM_T_WIDTH_INDENT, &[], &[3, lo, hi])?;
             },
-            (None, &V::CellSpacing(_)) => put(
-                &mut body,
-                op::SPRM_T_CELL_SPACING_DEFAULT,
-                &[],
-                &[0, 1, 15, 3, lo, hi],
-            )?,
+            (None, &V::CellSpacing(_)) => {
+                let code = op::SPRM_T_CELL_SPACING_DEFAULT;
+                put(&mut body, code, &[], &[0, 1, 15, 3, lo, hi])?;
+            },
+            (None, &V::AutoFit(b)) => put(&mut body, op::SPRM_T_F_AUTOFIT, &[], &[b.into()])?,
             (None, &V::Style(id)) => put(&mut body, op::SPRM_T_ISTD, &[], &id.to_le_bytes())?,
             (None, &V::Align(v)) => {
                 let physical = if tap.right_to_left {
