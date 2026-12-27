@@ -8,6 +8,10 @@
 mod formatting;
 mod lists;
 mod notes;
+
+/// A symbol run stores this placeholder in the main text. Its font and
+/// character come from the run properties.
+pub(super) const SYMBOL_PLACEHOLDER: &str = "(";
 mod tables;
 
 use std::collections::HashMap;
@@ -397,7 +401,7 @@ struct Writer<'m, 'r, 'o> {
     /// The DOC style index of each model style.
     style_slots: Vec<Option<u16>>,
     cascade: Cascade<'m>,
-    note_formats: [notes::Formats; 3],
+    note_formats: notes::Formats,
     /// The main-story character position of the next character.
     cp: u32,
     /// Open bookmarks: (id, name, start).
@@ -773,7 +777,7 @@ impl Writer<'_, '_, '_> {
                         self.character_formatting(paragraph.props.style, props, location)?;
                     formatting.special = Some(true);
                     formatting.symbol = Some((font.clone(), *character));
-                    let text = "(".to_owned();
+                    let text = SYMBOL_PLACEHOLDER.to_owned();
                     if main {
                         self.cp += utf16_len(&text);
                         paragraph_offset = paragraph_offset.saturating_add(utf16_len(&text));
@@ -826,18 +830,9 @@ impl Writer<'_, '_, '_> {
                         }
                         let reference_cp = paragraph_reference_start + reference_ordinal;
                         reference_ordinal += 1;
-                        let reference = self.note_format(
-                            notes::Mark::Reference,
-                            paragraph.props.style,
-                            props,
-                            location,
-                        )?;
-                        let end = self.note_format(
-                            notes::Mark::Paragraph,
-                            paragraph.props.style,
-                            &paragraph.mark,
-                            location,
-                        )?;
+                        let reference = self.note_format(paragraph.props.style, props, location)?;
+                        let end =
+                            self.note_format(paragraph.props.style, &paragraph.mark, location)?;
                         self.note(
                             *kind,
                             *index,
@@ -1087,12 +1082,7 @@ impl Writer<'_, '_, '_> {
             .comment_ranges
             .get(&index)
             .and_then(|(start, end)| (*end > *start).then_some((*start, *end)));
-        let end = self.note_format(
-            notes::Mark::Paragraph,
-            paragraph.props.style,
-            &paragraph.mark,
-            location,
-        )?;
+        let end = self.note_format(paragraph.props.style, &paragraph.mark, location)?;
         self.builder.add_comment_with_mark(entry, end);
         self.cp += 1;
         self.recorder.converted(Category::Comments, 1);
@@ -1104,6 +1094,9 @@ impl Writer<'_, '_, '_> {
     }
 
     fn main_paragraph(&mut self, paragraph: &Paragraph, index: usize) -> Result<()> {
+        if self.simple_note_host(paragraph, index)? {
+            return Ok(());
+        }
         let (items, formatting) = self.paragraph_items(paragraph, Story::Main, index, true)?;
         self.builder
             .add_paragraph_items(items, formatting)
@@ -1118,7 +1111,7 @@ impl Writer<'_, '_, '_> {
         index: usize,
     ) -> Result<(Vec<(String, CharacterFormatting)>, ParagraphFormatting)> {
         let (items, formatting) = self.paragraph_items(paragraph, story, index, false)?;
-        let mut runs = Vec::new();
+        let mut runs = Vec::with_capacity(items.len());
         for item in items {
             match item {
                 ParagraphItem::Text(text, formatting) => runs.push((text, formatting)),

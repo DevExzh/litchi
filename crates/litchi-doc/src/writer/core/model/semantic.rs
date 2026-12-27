@@ -1285,7 +1285,7 @@ impl Builder {
     pub fn add_comment_with_mark(
         &mut self,
         entry: CommentEntry,
-        end: std::sync::Arc<CharacterFormatting>,
+        end: crate::writer::footnotes::MarkFormat,
     ) {
         self.comments.push((entry, Some(end)));
     }

@@ -39,10 +39,8 @@ pub struct Builder {
     /// Endnote entries
     pub(in crate::writer::core) endnotes: Vec<FormattedNote>,
     /// Comments
-    pub(in crate::writer::core) comments: Vec<(
-        CommentEntry,
-        Option<std::sync::Arc<super::CharacterFormatting>>,
-    )>,
+    pub(in crate::writer::core) comments:
+        Vec<(CommentEntry, Option<crate::writer::footnotes::MarkFormat>)>,
     /// Standard bookmarks
     pub(in crate::writer::core) bookmarks: Vec<BookmarkEntry>,
     /// Embedded smart-tag bookmarks and property bags.

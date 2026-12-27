@@ -68,7 +68,7 @@ impl Builder {
             let fc_ref = fc_para_start;
             text_stream.extend_from_slice(&0x0002u16.to_le_bytes());
             let fc_ref_end = fc_ref + 2;
-            let ref_grpprl = codec::build_chpx_grpprl(&note.mark, font_builder)?;
+            let ref_grpprl = note.mark.encode(true, font_builder)?;
             chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
 
             // 2) Note body runs. A legacy plain entry remains one default run.

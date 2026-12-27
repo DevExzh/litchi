@@ -177,14 +177,6 @@ impl Writer<'_, '_, '_> {
         location: Location,
     ) -> Result<CharacterFormatting> {
         let props = self.cascade.run(paragraph_style, direct);
-        self.resolved_character(props, location)
-    }
-
-    pub(super) fn resolved_character(
-        &mut self,
-        props: RunProps,
-        location: Location,
-    ) -> Result<CharacterFormatting> {
         if props.revision.is_some() {
             self.loss_once(Category::TrackedChanges, location, Reason::NotYetSupported)?;
         }

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 impl Builder {
     /// Append the comment subdocument and build its owner, reference, and text tables.
     pub(in crate::writer::core::package) fn build_comment_story(
-        entries: &[(CommentEntry, Option<std::sync::Arc<CharacterFormatting>>)],
+        entries: &[(CommentEntry, Option<crate::writer::footnotes::MarkFormat>)],
         actual_ref_cps: &[u32],
         ccp_text: u32,
         text_fc_start: u32,

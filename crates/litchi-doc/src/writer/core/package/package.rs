@@ -486,24 +486,26 @@ impl Builder {
                     };
                     text_stream.extend_from_slice(&marker.to_le_bytes());
                     let fc_ref_end = fc_ref + 2;
-                    let format: &CharacterFormatting = match kind {
-                        MainReferenceKind::Footnote => {
-                            note_end = Some(self.footnotes[entry_idx].paragraph_end.as_ref());
-                            &self.footnotes[entry_idx].reference
-                        },
-                        MainReferenceKind::Endnote => {
-                            note_end = Some(self.endnotes[entry_idx].paragraph_end.as_ref());
-                            &self.endnotes[entry_idx].reference
+                    let ref_grpprl = match kind {
+                        MainReferenceKind::Footnote | MainReferenceKind::Endnote => {
+                            let note = match kind {
+                                MainReferenceKind::Footnote => &self.footnotes[entry_idx],
+                                _ => &self.endnotes[entry_idx],
+                            };
+                            note_end = Some(&note.paragraph_end);
+                            note.reference.encode(true, &mut font_builder)?
                         },
                         MainReferenceKind::Comment => {
-                            note_end = note_end.or(self.comments[entry_idx].1.as_deref());
-                            &CharacterFormatting {
-                                special: Some(true),
-                                ..Default::default()
-                            }
+                            note_end = note_end.or(self.comments[entry_idx].1.as_ref());
+                            codec::build_chpx_grpprl(
+                                &CharacterFormatting {
+                                    special: Some(true),
+                                    ..Default::default()
+                                },
+                                &mut font_builder,
+                            )?
                         },
                     };
-                    let ref_grpprl = codec::build_chpx_grpprl(format, &mut font_builder)?;
                     chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
                     para_chars += 1;
                     last_run_index_for_para = Some(chpx_entries.len() - 1);
@@ -529,11 +531,7 @@ impl Builder {
             // its CHPX would turn the paragraph mark into a special character.
             if let Some(end) = note_end {
                 let fc_end = text_fc_start + text_stream.text_len() as u32;
-                chpx_entries.push((
-                    fc_end - 2,
-                    fc_end,
-                    codec::build_chpx_grpprl(end, &mut font_builder)?,
-                ));
+                chpx_entries.push((fc_end - 2, fc_end, end.encode(false, &mut font_builder)?));
             } else if let Some(last_idx) = last_run_index_for_para {
                 chpx_entries[last_idx].1 += 2;
             }
