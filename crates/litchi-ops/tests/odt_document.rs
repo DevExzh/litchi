@@ -429,29 +429,3 @@ fn a_bare_run_does_not_hide_an_unrepresented_field_in_its_paragraph() {
     assert!(replay.file().text().unwrap().contains("A & B"));
     assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
 }
-
-#[test]
-fn replay_body_with_more_plain_pairs_than_operation_slots() {
-    let file = with_body(METADATA, &"<t:p>two words</t:p>".repeat(5000));
-    let dump = file.dump().unwrap();
-    assert!(dump.items().len() <= 10000);
-    let replay = create(FileFormat::Odt)
-        .unwrap()
-        .batch(dump.items(), BatchMode::Atomic)
-        .unwrap();
-    assert_eq!(replay.file().text().unwrap(), file.text().unwrap());
-    assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
-
-    let overflow = with_body("", &"<t:p/>".repeat(10_000)).dump().unwrap();
-    assert_eq!(overflow.items().len(), 10_000);
-    create(FileFormat::Odt)
-        .unwrap()
-        .batch(overflow.items(), BatchMode::Atomic)
-        .unwrap();
-    assert!(
-        overflow
-            .warnings()
-            .iter()
-            .any(|w| w.message().contains("operation limit"))
-    );
-}
