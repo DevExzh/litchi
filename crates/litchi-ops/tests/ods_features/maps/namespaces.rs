@@ -120,3 +120,19 @@ fn fallback_additions_keep_the_normal_per_rule_declarations() {
     );
     assert!(!content.contains("<style:map"));
 }
+
+#[test]
+fn fallback_does_not_expand_or_replace_a_foreign_catalog() {
+    let catalog = format!(r#"<cx:conditional-formats xmlns:cx="{CALC}"/>"#);
+    let file = input("", "", "", &catalog, "");
+    let mut add = BatchItem::new("add");
+    add.kind = Some("cellIs".into());
+    add.parent = Some("/S".into());
+    add.props =
+        Some(Props::from_props(props! {Key::wire("ref")=>"A1",Key::wire("value")=>"1"}).must());
+    let result = file.apply(&add).must();
+    assert_eq!(result.value().warnings.len(), 1);
+    let content = xml(result.file());
+    assert!(content.contains(&catalog));
+    assert!(!content.contains("<style:map"));
+}

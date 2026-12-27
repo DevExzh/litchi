@@ -1303,7 +1303,13 @@ fn put_format_style(
     let office_styles =
         office_styles.ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
     let owner = &spans[office_styles];
-    let edit = insert_child(styles, owner, owner.close_start, markup, max_output)?;
+    let edit = insert_child(
+        styles,
+        project.then_some(owner),
+        owner.close_start,
+        markup,
+        max_output,
+    )?;
     let bytes = splice_part(source, "styles.xml", vec![edit], max_output)?;
     Ok((bytes, name))
 }
@@ -1420,15 +1426,25 @@ pub(crate) fn add_format(
         }
         markup.push_str(&rule);
     }
-    let edit = insert_formats(&xml, &spans, table, container, markup, max_output)?;
+    let edit = insert_formats(&xml, &spans, table, container, markup, project, max_output)?;
     Ok((
         splice_part(&source, "content.xml", vec![edit], max_output)?,
         formats.len(),
     ))
 }
 
-fn insert_child(xml: &str, owner: &Span, at: usize, markup: String, max: usize) -> Result<Splice> {
-    if is_self_closing_span(xml, owner)? {
+// Only the map-aware path may expand an empty owner. On an unsupported
+// binding retain the extension writer's original insertion point.
+fn insert_child(
+    xml: &str,
+    expand: Option<&Span>,
+    at: usize,
+    markup: String,
+    max: usize,
+) -> Result<Splice> {
+    if let Some(owner) = expand
+        && is_self_closing_span(xml, owner)?
+    {
         let bytes =
             super::expanded_self_closing_owner(xml.as_bytes(), owner, markup.as_bytes(), max)?;
         return Ok((owner.start..owner.end, bytes));
@@ -1442,16 +1458,23 @@ fn insert_formats(
     table: usize,
     container: Option<usize>,
     markup: String,
+    project: bool,
     max: usize,
 ) -> Result<Splice> {
     if let Some(i) = container {
         // Promotion uses the binding on the existing calcext container.
-        return insert_child(xml, &spans[i], spans[i].close_start, markup, max);
+        return insert_child(
+            xml,
+            project.then_some(&spans[i]),
+            spans[i].close_start,
+            markup,
+            max,
+        );
     }
     let catalog = format!("<calcext:conditional-formats>{markup}</calcext:conditional-formats>");
     insert_child(
         xml,
-        &spans[table],
+        project.then_some(&spans[table]),
         after_rows(spans, table),
         bind(catalog, xml, "calcext", CALCEXT),
         max,

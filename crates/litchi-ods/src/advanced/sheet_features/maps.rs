@@ -272,7 +272,7 @@ fn promote(
     for format in formats {
         cf::write_format(&mut markup, format, None);
     }
-    super::insert_formats(xml, spans, table, container, markup, max)
+    super::insert_formats(xml, spans, table, container, markup, true, max)
 }
 
 pub(crate) enum Insert {
