@@ -366,10 +366,7 @@ pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
 /// One Unicode control per UTF-16 unit, plus the surrounding groups
 /// and formatting controls for each replay item.
 fn fits_events(file: &crate::format::rtf::Rtf, items: usize) -> bool {
-    file.package()
-        .text()
-        .encode_utf16()
-        .count()
-        .saturating_add(items.saturating_mul(32))
-        < litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS
+    let limit =
+        litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS.saturating_sub(items.saturating_mul(32));
+    file.package().text().encode_utf16().count() < limit.min(file.replay_text_capacity())
 }

@@ -499,7 +499,14 @@ fn a_run_over_the_replay_event_limit_does_not_break_the_batch() {
     let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
     let text = "a".repeat(litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS);
     let story = format!(r"{}\par ", "a".repeat(65536)).repeat(64);
+    // Each tab adds two controls that a count of the dump items misses.
+    let tabs: String = (1..=48).map(|n| format!(r"\tqr\tx{}", n * 120)).collect();
+    let almost = &text[..text.len() - 110];
     for (input, expected) in [
+        (
+            format!(r"{{\rtf1\ansi\pard\keep\keepn\pagebb\widctlpar{tabs} {almost}}}"),
+            almost,
+        ),
         (format!(r"{{\rtf1\ansi {text}}}"), text.as_str()),
         (format!(r"{{\rtf1\ansi{{\header {story}}}Body}}"), "Body"),
     ] {
