@@ -870,6 +870,19 @@ fn combined_print_and_view_settings_preserve_unrelated_sheet_content() {
         saved
     );
     let dump = file.dump().unwrap();
+    let creation = dump
+        .items()
+        .iter()
+        .find(|i| i.kind.as_deref() == Some("sheet"))
+        .unwrap();
+    assert!(
+        creation
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("fitToPage"))
+            .is_some()
+    );
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let replay = first.batch(dump.items(), mode).unwrap();
         assert_eq!(

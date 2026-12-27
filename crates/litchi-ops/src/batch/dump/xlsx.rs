@@ -74,6 +74,7 @@ struct Pending {
 pub(super) struct Sheets {
     freeze: Option<litchi_sheet::Cell>,
     fitting: bool,
+    page_on_add: bool,
     protect: Vec<usize>,
     items: Vec<Pending>,
     columns: Vec<Band>,
@@ -405,6 +406,10 @@ impl Sheets {
                 "fitToPage" if !self.fitting => {
                     self.skipped.note(index, "inactive fitToPage dimensions")
                 },
+                "paperSize" | "fitToPage" if index > 1 => {
+                    self.page_on_add = true;
+                    create.push(k, v);
+                },
                 "orientation" | "header" | "footer" | "paperSize" | "fitToPage" => print.push(k, v),
                 "freeze" => {
                     if let Some(at) = self.freeze.take() {
@@ -464,6 +469,29 @@ impl Sheets {
     ) {
         if !pivots.is_empty() {
             self.omit_pivot_merges(pivots);
+        }
+        // An extra edit per sheet would retain the growing workbook twice
+        // more. Only split the page keys off when even the sheet creations
+        // and grid alone approach the limit and need an optional fallback.
+        if self.page_on_add && order::near_limit(&out.items) {
+            let mut sheet = 1;
+            for item in &mut out.items {
+                if item.kind.as_deref() == Some("sheet")
+                    && let Some(props) = &mut item.props
+                {
+                    sheet += 1;
+                    let mut page = Props::new();
+                    props.retain(&mut |k, v| {
+                        if let Some(name) = ["paperSize", "fitToPage"].into_iter().find(|n| *n == k)
+                        {
+                            page.push(Key::wire(name), v.clone());
+                            return false;
+                        }
+                        true
+                    });
+                    self.set(sheet, "print settings", page);
+                }
+            }
         }
         out.warnings.append(&mut self.warnings);
         let mut labels = Vec::new();
