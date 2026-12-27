@@ -4,6 +4,7 @@
 //! conversion lives in [codec], and OLE2 stream assembly lives in [package].
 
 mod codec;
+mod media;
 mod model;
 mod package;
 
